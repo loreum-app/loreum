@@ -55,26 +55,29 @@ _\* = Planned model (not yet in schema)_
 
 The person using Loreum. One user owns many projects.
 
-| Field          | Type          | Notes                              |
-| -------------- | ------------- | ---------------------------------- |
-| `id`           | String (cuid) | PK                                 |
-| `email`        | String        | Unique                             |
-| `name`         | String?       | Display name                       |
-| `username`     | String        | Unique, used in URLs               |
-| `avatarUrl`    | String?       | Profile image                      |
-| `roles`        | Role[]        | `[USER]` default, supports `ADMIN` |
-| `lastActiveAt` | DateTime?     | Tracks engagement                  |
-| `createdAt`    | DateTime      |                                    |
-| `updatedAt`    | DateTime      |                                    |
+| Field           | Type          | Notes                              |
+| --------------- | ------------- | ---------------------------------- |
+| `id`            | String (cuid) | PK                                 |
+| `email`         | String        | Not unique                         |
+| `emailVerified` | Boolean       | The account proved the address     |
+| `name`          | String?       | Display name                       |
+| `username`      | String        | Unique, used in URLs               |
+| `avatarUrl`     | String?       | Profile image                      |
+| `roles`         | Role[]        | `[USER]` default, supports `ADMIN` |
+| `lastActiveAt`  | DateTime?     | Tracks engagement                  |
+| `createdAt`     | DateTime      |                                    |
+| `updatedAt`     | DateTime      |                                    |
 
-**Relations:** Account[], Session[], UserProfile?, UserPreferences?, Project[]
+**Relations:** Account (one), Session[], EmailVerification?, UserProfile?, UserPreferences?, Project[]
 **Indexes:** `email`, `lastActiveAt`
+
+**Design rationale:** Each provider account is its own Loreum account, and nothing is linked or joined by email, so `email` is not unique: someone who signs in with Discord and later with Google, confirming the question the web app asks, has two accounts with one address. Matching accounts by email would let whoever first claims an address through a provider that does not check it take over or block the real owner. `emailVerified` is set when Google verified the address at sign-up, or when the user enters the code emailed to the address (Discord's `verified` flag has been abused to claim addresses). Until it is set the API refuses the account everything but verifying, so mail, Stripe, and operator alerts only ever see verified addresses.
 
 ---
 
 ### Account `accounts` - Built
 
-OAuth provider link. One user can have multiple providers (Google, Discord, GitHub, LinkedIn).
+The provider account a user signs in with. Each user has one; the schema still allows one per provider from when linking was planned.
 
 | Field               | Type          | Notes                    |
 | ------------------- | ------------- | ------------------------ |
@@ -85,6 +88,40 @@ OAuth provider link. One user can have multiple providers (Google, Discord, GitH
 | `createdAt`         | DateTime      |                          |
 | `updatedAt`         | DateTime      |                          |
 
+**Unique:** `[provider, providerAccountId]`, `[userId, provider]`
+**Indexes:** `userId`
+
+---
+
+### EmailVerification `email_verifications` - Built
+
+The code an account enters to prove its address. One row per account, replaced by each new code.
+
+| Field             | Type     | Notes                                            |
+| ----------------- | -------- | ------------------------------------------------ |
+| `userId`          | String   | PK, FK -> User                                   |
+| `email`           | String   | Address the code went to; a new address voids it |
+| `codeHash`        | String   | HMAC-SHA256 of the code with the server secret   |
+| `expiresAt`       | DateTime | 15 minutes after sending                         |
+| `attempts`        | Int      | Wrong codes; the code stops working at 5         |
+| `sentAt`          | DateTime | For the minute between codes                     |
+| `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)   |
+| `windowStartedAt` | DateTime |                                                  |
+
+---
+
+### RemovedSignInMethod `removed_sign_in_methods` - Unused
+
+Created for removing sign-in methods, which 0.12.0 dropped before release. Nothing reads or writes it; a later release drops it.
+
+| Field               | Type          | Notes                      |
+| ------------------- | ------------- | -------------------------- |
+| `id`                | String (cuid) | PK                         |
+| `userId`            | String        | FK -> User, who removed it |
+| `provider`          | String        |                            |
+| `providerAccountId` | String        |                            |
+| `removedAt`         | DateTime      |                            |
+
 **Unique:** `[provider, providerAccountId]`
 **Indexes:** `userId`
 
@@ -94,22 +131,23 @@ OAuth provider link. One user can have multiple providers (Google, Discord, GitH
 
 JWT session with rotating refresh tokens. Token family enables refresh token reuse detection.
 
-| Field          | Type           | Notes                                        |
-| -------------- | -------------- | -------------------------------------------- |
-| `id`           | String (cuid)  | PK                                           |
-| `userId`       | String         | FK -> User                                   |
-| `tokenFamily`  | String (uuid)  | Groups refresh chain                         |
-| `lastTokenIat` | Int?           | Last issued-at (replay detection)            |
-| `ipAddress`    | String?        | Client IP                                    |
-| `userAgent`    | String? (Text) | Browser/device                               |
-| `lastActiveAt` | DateTime       | Rolling activity                             |
-| `expiresAt`    | DateTime       | Hard expiration                              |
-| `isValid`      | Boolean        | `true` default, set `false` on logout/revoke |
-| `createdAt`    | DateTime       |                                              |
+| Field              | Type           | Notes                                             |
+| ------------------ | -------------- | ------------------------------------------------- |
+| `id`               | String (cuid)  | PK                                                |
+| `userId`           | String         | FK -> User                                        |
+| `tokenFamily`      | String (uuid)  | Groups refresh chain                              |
+| `lastTokenIat`     | Int?           | Issued-at of the newest token (reuse check)       |
+| `previousTokenIat` | Int?           | Issued-at of the token the last rotation replaced |
+| `ipAddress`        | String?        | Client IP                                         |
+| `userAgent`        | String? (Text) | Browser/device                                    |
+| `lastActiveAt`     | DateTime       | Rolling activity                                  |
+| `expiresAt`        | DateTime       | Hard expiration                                   |
+| `isValid`          | Boolean        | `true` default, set `false` on logout/revoke      |
+| `createdAt`        | DateTime       |                                                   |
 
 **Indexes:** `userId`, `tokenFamily`, `expiresAt`
 
-**Design rationale:** Token family approach detects refresh token theft. If a stolen token is replayed, the family is invalidated, forcing re-auth on all devices in that session.
+**Design rationale:** Every sign-in creates its own session, so two browsers never share one and one's rotation never ends the other's. Each rotation issues a newer token, and the rotation is a compare-and-swap on `lastTokenIat`: of parallel requests that find the token aged, only the one that moves it forward sends a new cookie. For 60 seconds after a rotation, the token it replaced (`previousTokenIat`, recorded by the compare-and-swap) is answered with the session's newest token (re-signed with the same issued-at), which covers requests in flight during the rotation and a browser whose rotation response was lost. Any older token, even within those 60 seconds, ends the session, so a cookie stolen earlier is not upgraded by waiting for the next rotation. After the 60 seconds, presenting the replaced token ends the session too, so a copied cookie stops working once either holder rotates and its use signs both out. `tokenFamily` is still written to tokens but no longer checked.
 
 ---
 
@@ -282,6 +320,7 @@ Extension fields for LOCATION entities. 1:1 with Entity. Optionally pinned on a 
 | `y`         | Float?  | Map Y coordinate                                                       |
 | `region`    | String? |                                                                        |
 | `condition` | String? | ruins, partially_restored, functional, fortified, overgrown, contested |
+| `waypoint`  | Boolean | Default false. A minor place: a dot on maps, left out of place lists   |
 
 ---
 
@@ -519,24 +558,26 @@ A named time period within a project's timeline. Renders as a colored background
 
 A point or span on the timeline. Can be linked to entities with roles.
 
-| Field          | Type           | Notes                                                  |
-| -------------- | -------------- | ------------------------------------------------------ |
-| `id`           | String (cuid)  | PK                                                     |
-| `projectId`    | String         | FK -> Project                                          |
-| `name`         | String         |                                                        |
-| `description`  | String? (Text) |                                                        |
-| `date`         | String         | Human-readable label ("19 BBY", "March 1945")          |
-| `dateValue`    | Float?         | Numeric value for positioning on Gantt                 |
-| `endDate`      | String?        | End label (for duration events)                        |
-| `endDateValue` | Float?         | End numeric value                                      |
-| `sortOrder`    | Int            | Orders events that start at the same place             |
-| `periodStart`  | String?        |                                                        |
-| `periodEnd`    | String?        |                                                        |
-| `significance` | String         | `"moderate"` default. minor, moderate, major, critical |
-| `eraId`        | String?        | FK -> Era (nullable, SetNull on delete)                |
-| `createdAt`    | DateTime       |                                                        |
+| Field             | Type           | Notes                                                                                     |
+| ----------------- | -------------- | ----------------------------------------------------------------------------------------- |
+| `id`              | String (cuid)  | PK                                                                                        |
+| `projectId`       | String         | FK -> Project                                                                             |
+| `name`            | String         |                                                                                           |
+| `description`     | String? (Text) |                                                                                           |
+| `date`            | String         | Human-readable label ("19 BBY", "March 1945")                                             |
+| `dateValue`       | Float?         | Numeric value for positioning on Gantt                                                    |
+| `endDate`         | String?        | End label (for duration events)                                                           |
+| `endDateValue`    | Float?         | End numeric value                                                                         |
+| `sortOrder`       | Int            | Orders events that start at the same place                                                |
+| `periodStart`     | String?        |                                                                                           |
+| `periodEnd`       | String?        |                                                                                           |
+| `significance`    | String         | `"moderate"` default. minor, moderate, major, critical                                    |
+| `eraId`           | String?        | FK -> Era (nullable, SetNull on delete)                                                   |
+| `locationId`      | String?        | FK -> Entity (SetNull on delete): where the event is set; for a journey, where it arrives |
+| `travelledFromId` | String?        | FK -> Entity (SetNull on delete): makes the event a journey that leaves from there        |
+| `createdAt`       | DateTime       |                                                                                           |
 
-**Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`
+**Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`, `[locationId]`, `[travelledFromId]`
 **Relations:** Era?, TimelineEventEntity[], Scene[], PlotPoint[]
 
 **Design rationale:** `date`/`endDate` are human-readable strings; `dateValue`/`endDateValue` are numeric floats for Gantt positioning. This dual representation supports both display ("19 BBY") and computation (grid column placement).
@@ -599,23 +640,64 @@ Custom calendar definition for fantasy/sci-fi worlds.
 
 ### Map `maps` - Built
 
-An uploaded map image with a coordinate grid. Locations can be pinned on it.
+A map image with location entities pinned on it (`map_placements`). A map can show a place (`locationId`): a city map shows its city, and every pin of that city on other maps opens it.
 
-| Field       | Type          | Notes                                     |
-| ----------- | ------------- | ----------------------------------------- |
-| `id`        | String (cuid) | PK                                        |
-| `projectId` | String        | FK -> Project                             |
-| `name`      | String        |                                           |
-| `slug`      | String        |                                           |
-| `imageUrl`  | String        | R2/S3 URL                                 |
-| `width`     | Int           | Image width in pixels                     |
-| `height`    | Int           | Image height in pixels                    |
-| `gridSize`  | Int           | `50` default. Grid cell size for snapping |
-| `createdAt` | DateTime      |                                           |
-| `updatedAt` | DateTime      |                                           |
+| Field            | Type          | Notes                                                                 |
+| ---------------- | ------------- | --------------------------------------------------------------------- |
+| `id`             | String (cuid) | PK                                                                    |
+| `projectId`      | String        | FK -> Project                                                         |
+| `name`           | String        |                                                                       |
+| `slug`           | String        |                                                                       |
+| `imageId`        | String?       | FK -> Image of the same world (composite with `projectId`, no action) |
+| `width`          | Int           | Image width in pixels, copied from the image                          |
+| `height`         | Int           | Image height in pixels, copied from the image                         |
+| `locationId`     | String?       | FK -> Entity (set null): the place the map shows                      |
+| `distanceAcross` | Float?        | The scale: distance across the image's width, in `distanceUnit`       |
+| `distanceUnit`   | String?       | Such as "miles"; a CHECK sets both or neither, the distance positive  |
+| `imageUrl`       | String?       | Deprecated, never written; dropped in a later release                 |
+| `gridSize`       | Int           | Deprecated, never used; dropped in a later release                    |
+| `createdAt`      | DateTime      |                                                                       |
+| `updatedAt`      | DateTime      |                                                                       |
 
-**Unique:** `[projectId, slug]`
-**Relations:** Location[]
+**Unique:** `[projectId, slug]`, `[projectId, id]`
+**Relations:** MapPlacement[], MapRoute[]
+
+### MapPlacement `map_placements` - Built
+
+A location pinned on a map. Pins are part of their map in the history: placing, moving, or removing one is an update of the map.
+
+| Field       | Type   | Notes                                                          |
+| ----------- | ------ | -------------------------------------------------------------- |
+| `projectId` | String | Part of both composite foreign keys                            |
+| `mapId`     | String | FK -> Map (cascade)                                            |
+| `entityId`  | String | FK -> Entity (cascade), a location                             |
+| `x`         | Float  | 0 (left edge) to 1 (right edge) of the image; a CHECK keeps it |
+| `y`         | Float  | 0 (top edge) to 1 (bottom edge) of the image                   |
+
+**Primary key:** `[mapId, entityId]`
+
+**Design rationale:** A join table rather than `locations.mapId/x/y`, so one location can be pinned on several maps. Positions are fractions of the image, so a replaced image of the same area keeps its pins. `locations.mapId`, `x`, and `y` were never written and are dropped in a later release.
+
+### MapRoute `map_routes` - Built
+
+A route drawn on a map between two pinned locations, such as a road or a sea lane. Travel paths between the two places follow it in either direction. Routes are part of their map in the history, like pins.
+
+| Field          | Type          | Notes                                                                   |
+| -------------- | ------------- | ----------------------------------------------------------------------- |
+| `id`           | String (cuid) | PK                                                                      |
+| `mapId`        | String        | FK -> Map (cascade)                                                     |
+| `fromEntityId` | String        | With `mapId`, FK -> MapPlacement (cascade): the pin at one end          |
+| `toEntityId`   | String        | With `mapId`, FK -> MapPlacement (cascade); a CHECK keeps `from` < `to` |
+| `name`         | String?       | Such as "The Ember Road"                                                |
+| `waypoints`    | Json          | `[{ x, y }]` between the two pins, in order from the `from` pin; 0 to 1 |
+| `eventId`      | String?       | FK -> TimelineEvent (cascade): the journey; null for a road             |
+| `createdAt`    | DateTime      |                                                                         |
+| `updatedAt`    | DateTime      |                                                                         |
+
+**Unique:** `[eventId, mapId]`; `map_routes_road_key` on `[mapId, fromEntityId, toEntityId]` where `eventId` is null (partial, in SQL)
+**Indexes:** `[mapId, fromEntityId]`, `[mapId, toEntityId]`
+
+**Design rationale:** The ends refer to pins, so removing a pin, or deleting its location or its map, removes the routes that end there. The ends are stored in id order, so the road key allows one road per pair of places whichever way it was drawn; a route drawn the other way has its waypoints reversed when it is stored. Journeys' routes are left out of that key, so two journeys between the same places can take different ways. The pins themselves are the ends, so moving a pin moves the end of its routes.
 
 ---
 

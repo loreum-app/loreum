@@ -4,7 +4,11 @@ import { Job } from "bullmq";
 import { OutboundMail, OutgoingMessage } from "../../mail/outbound-mail";
 import { ladderBackoff } from "../retry-ladder";
 
-@Processor("notifications", { settings: { backoffStrategy: ladderBackoff } })
+// QueueWorkerGate starts the worker (autorun: false).
+@Processor("notifications", {
+  settings: { backoffStrategy: ladderBackoff },
+  autorun: false,
+})
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 
@@ -37,7 +41,7 @@ export class NotificationProcessor extends WorkerHost {
 
   /**
    * A job past its last try stays in the queue's failed set, the dead-letter
-   * queue, counted in /v1/metrics as loreum_queue_failed_jobs.
+   * queue, counted in the metric loreum_queue_failed_jobs.
    */
   @OnWorkerEvent("failed")
   onFailed(job: Job | undefined, error: Error): void {

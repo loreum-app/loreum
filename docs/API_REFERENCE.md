@@ -122,23 +122,84 @@ Health check. No authentication required.
 }
 ```
 
+#### `GET /ready` - Built
+
+Readiness for an uptime checker. No authentication required. `200 {"status":"ready"}` when Postgres, Redis, and the queue workers answer; `503 {"status":"unavailable"}` otherwise, without naming the failed check. Sent with `Cache-Control: no-store`.
+
+#### `GET /admin/operator-alerts`, `PUT /admin/operator-alerts` - Built
+
+The signed-in admin's operator alert setting. Session auth and the ADMIN role (401 anonymous, 403 for other accounts).
+
+```json
+{ "enabled": true, "email": null, "signInEmail": "ada@example.com" }
+```
+
+`PUT` takes `{ "enabled": boolean, "email": string | null }`; a null or empty `email` sends alerts to the sign-in email, and an invalid address is refused with 400.
+
+#### Complimentary plans - Built
+
+Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP tool: these change another account's plan, and an MCP connection belongs to one world.
+
+- `GET /admin/accounts?q=` finds up to 20 accounts whose username or email contains `q` (2 or more characters), with each account's `plan` and `planSource` (`complimentary`, `paid`, or `free`).
+- `GET /admin/accounts/:userId/plan` returns the account, its active complimentary plan, its paid Stripe subscription if any, and its admin history, newest first.
+- `PUT /admin/accounts/:userId/complimentary-plan` grants a complimentary plan or changes the open one: `{ "plan": "PRO" | "TEAM", "seats"?: number, "endsAt"?: ISO date | null, "note"?: string | null }`. Seats above 1 need Team; `endsAt` must be in the future; `note` is up to 500 characters. Sending the same terms again changes nothing. Returns the account's plan as `GET` does.
+- `DELETE /admin/accounts/:userId/complimentary-plan` ends the plan now; 404 when the account has none.
+- `GET /admin/complimentary-plans` lists active complimentary plans, soonest to end first, with `alsoPaying` set when the account also pays in Stripe.
+
+`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. `POST /billing/checkout` answers 409 while the account has an active complimentary plan.
+
 ---
 
 ### Auth
 
-#### `GET /auth/google` - Built
+#### `GET /auth/providers` - Built
 
-Initiate Google OAuth flow. Redirects to Google login.
+Sign-in providers this server has configured, in display order.
 
-#### `GET /auth/google/callback` - Built
+**Response:** `{ "providers": ["google", "discord", "linkedin"] }`
 
-Google OAuth callback. Sets `auth_token` and `csrf_token` cookies, redirects to `CORS_ORIGIN`.
+#### `GET /auth/:provider` - Built
+
+Starts a sign-in with `google`, `discord`, or `linkedin` (404 when that provider is not configured). Optional `?return_to=/path` is where the browser goes after signing in.
+
+#### `GET /auth/:provider/callback` - Built
+
+The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started, and the flow must have started at most 10 minutes earlier.
+
+Each provider account is its own Loreum account; nothing is linked or joined by email. A provider account seen before signs in its account with a new session. A new one creates an account and signs in to it. When other accounts already give the same address, the API creates nothing: it sets the `pending_signup` cookie (HttpOnly, SameSite=Strict, 10 minutes) and redirects to `/auth/confirm-signup`. Signing in sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing` or `oauth_failed`.
+
+A new account's address is verified when Google verified it. Any other new account is emailed a 6-digit code and must enter it (see the email verification routes below).
+
+#### `GET /auth/pending-signup` - Built
+
+The sign-in waiting in the `pending_signup` cookie. 404 with `error: "signup_expired"` when there is none, it is older than 10 minutes, or it was confirmed or cancelled.
+
+**Response:** `{ "provider": "google", "email": string }`. It does not say how the accounts that already give the address sign in.
+
+#### `POST /auth/pending-signup` - Built
+
+Creates the account, signs in to it, and clears the cookie. Works once; 404 as above, and 409 when the provider account already has an account.
+
+**Response:** `{ "redirectTo": "/projects" }`
+
+#### `DELETE /auth/pending-signup` - Built
+
+Cancels the sign-in and clears the cookie; nothing is created.
+
+**Response:** 204 No Content
+
+#### Email verification - Built
+
+Until an account verifies its address, every route answers it `403` with `error: "email_unverified"`, except `GET /auth/me`, these routes, and `POST /auth/logout`. Routes where signing in is optional treat it as signed out. API keys and MCP credentials of a world whose owner has not verified get `403`.
+
+- `GET /auth/email-verification`: `{ "email": string, "verified": boolean, "codeSentAt": ISO date | null }`.
+- `POST /auth/email-verification/code`: emails a new code to the account's address (204). `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code to that address or after 5 codes in an hour; `409` once verified.
+- `POST /auth/email-verification/verify` with `{ "code": "042917" }`: 204 when the code is right. `400` with `error: "code_wrong"`, or `"code_expired"` when the code is older than 15 minutes, was sent to another address, or had 5 wrong tries.
+- `PUT /auth/email-verification/email` with `{ "email": string }`: changes the address of an unverified account and emails a code to it (204); `409` once verified.
 
 #### `GET /auth/me` - Built
 
-Get current authenticated user.
-
-**Response:** User object with profile, preferences, accounts.
+The signed-in user: `id`, `email`, `emailVerified`, `signInProvider`, `username`, `displayName`, `avatarUrl`, and `roles`.
 
 #### `GET /auth/sessions` - Built
 
@@ -203,7 +264,7 @@ Records are exported as stored, so the owner's export also holds values the work
 
 - **Order.** `position` orders an entity's `names`, `statuses`, and `gallery`, and a scene's `settings` and `arcs`. `sortOrder` orders `eras`, `timelineEvents`, `loreCategories`, and `plotlines`. `sequenceNumber` orders the chapters of a work, the scenes of a chapter, and the plot points of a plotline. A work has `chronologicalOrder` and `releaseOrder`.
 - **Text.** Text fields are exported as written, with `[[...]]` references in the words the author used (a rename rewrites them in the stored text). The export does not say which record a reference names; Loreum resolves it each time the text is read, by the rules in [Other names](#other-names), so another resolver may pick a different record for an ambiguous reference.
-- **Maps.** `maps` and a location's `mapId`, `x`, and `y` are exported as stored. No route writes maps or coordinates yet. The relationship map's layout is computed when it is drawn and is not stored; the project's `mapRangeStart` and `mapRangeEnd` (the range it opens at) are in `project`.
+- **Maps.** `maps` are exported as stored, each with its pins in `placements` (`x` and `y` are fractions of the image). A location's deprecated `mapId`, `x`, and `y` are exported as stored too; no route writes them. The relationship map's layout is computed when it is drawn and is not stored; the project's `mapRangeStart` and `mapRangeEnd` (the range it opens at) are in `project`.
 
 Images are listed, not embedded: no file's bytes are in the export. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`, which describes the stored files: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). The original is the file as Loreum stores it, so an uploaded SVG is a PNG (see [uploads](#post-projectsprojectslugimages---built)). Resized copies are listed only once they exist: none is as wide as the original, an animated image has only `w160`, and an image uploaded before resizing existed has none until the operator's backfill makes them. Each upload is its own image with its own id, even when two uploads are the same file. An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
 
@@ -279,7 +340,7 @@ Create an entity.
 | `names`        | object[] | no       | Other names in order; see [Other names](#other-names)                                                                                 |
 | `statuses`     | object[] | no       | Status changes; see [Status changes](#status-changes)                                                                                 |
 | `character`    | object   | no       | `{ status?, species?, age?, gender?, pronouns?, role? }`; `status` is deprecated                                                      |
-| `location`     | object   | no       | `{ region?, condition?, mapId? }`                                                                                                     |
+| `location`     | object   | no       | `{ region?, condition?, mapId?, waypoint? }`. A waypoint is a minor place: maps draw it as a dot, and lists of places leave it out    |
 | `organization` | object   | no       | `{ ideology?, territory?, status?, parentOrgId? }`; `parentOrgId` takes the parent's slug or id and is stored as its id; `status` too |
 | `item`         | object   | no       | `{ itemTypeId?, fields? }`; `itemTypeId` takes the custom type's slug or id and is stored as its id                                   |
 | `kind`         | string   | no       | One of the type's kinds (characters, locations, organizations); see [Kinds](#kinds)                                                   |
@@ -543,7 +604,9 @@ Field types: `text`, `textarea`, `number`, `boolean`, `select`, `multi_select`, 
 
 - `options` is required for `select` and `multi_select`.
 - `unit`, `min`, `max`, and `step` apply to `number` fields only, and `min` may not exceed `max`. Values outside `min` and `max` are rejected; `step` is an input hint and values are not rounded to it.
+- `abilityModifier` and `signed` are display options for `number` fields; a field can't have both. `abilityModifier` shows the value as a fifth edition ability score followed by its modifier, (value - 10) / 2 rounded down: `16 (+3)`. `signed` shows the value with its sign, as for a bonus: `+3`, `+0`, `-1`. Only the plain number is stored.
 - `section` groups fields under a heading such as "Offense". Sections are shown in the order their first field appears, after fields without one.
+- `placement` is `summary` (the default when absent) or `sheet`. Summary fields are shown beside the article, in the workspace rail and the wiki infobox. Sheet fields are shown in the main column as a sheet, grouped by section, with ability scores as score boxes.
 - `entityTypeId` (for `entity_ref`) narrows the web picker to a built-in type (`CHARACTER`, `LOCATION`, `ORGANIZATION`) or a custom type, by the type's id or current slug, and is stored as the id, so renaming the type keeps it. A new target must be a type in the project; a stored target whose type was deleted is kept, and the picker then offers any entity. The older `entityTypeSlug` (`characters`, `locations`, `organizations`, or a custom type slug) is still accepted and converted to `entityTypeId` on save; stored slugs were converted by migration `20261202000000_entity_ref_target_ids`.
 - New keys must be lowercase letters, digits, and single underscores. Keys already stored keep their spelling.
 
@@ -738,20 +801,22 @@ Create, update, and delete responses carry a `Loreum-History-Entry` header with 
 
 Create a timeline event.
 
-| Field          | Type     | Required | Notes                                              |
-| -------------- | -------- | -------- | -------------------------------------------------- |
-| `name`         | string   | yes      |                                                    |
-| `date`         | string   | yes      | Human-readable label, e.g. "19 BBY", "March 1945"  |
-| `sortOrder`    | number   | no       | Breaks date ties; defaults to after all events     |
-| `description`  | string   | no       |                                                    |
-| `dateValue`    | number   | no       | Numeric value for Gantt positioning                |
-| `endDate`      | string   | no       | End date label (for duration events)               |
-| `endDateValue` | number   | no       | End numeric value                                  |
-| `periodStart`  | string   | no       |                                                    |
-| `periodEnd`    | string   | no       |                                                    |
-| `significance` | enum     | no       | `minor`, `moderate` (default), `major`, `critical` |
-| `eraSlug`      | string   | no       | Assign to an era                                   |
-| `entitySlugs`  | string[] | no       | Link entities to this event                        |
+| Field               | Type     | Required | Notes                                                    |
+| ------------------- | -------- | -------- | -------------------------------------------------------- |
+| `name`              | string   | yes      |                                                          |
+| `date`              | string   | yes      | Human-readable label, e.g. "19 BBY", "March 1945"        |
+| `sortOrder`         | number   | no       | Breaks date ties; defaults to after all events           |
+| `description`       | string   | no       |                                                          |
+| `dateValue`         | number   | no       | Numeric value for Gantt positioning                      |
+| `endDate`           | string   | no       | End date label (for duration events)                     |
+| `endDateValue`      | number   | no       | End numeric value                                        |
+| `periodStart`       | string   | no       |                                                          |
+| `periodEnd`         | string   | no       |                                                          |
+| `significance`      | enum     | no       | `minor`, `moderate` (default), `major`, `critical`       |
+| `eraSlug`           | string   | no       | Assign to an era                                         |
+| `entitySlugs`       | string[] | no       | Link entities to this event                              |
+| `locationSlug`      | string   | no       | The location entity where the event is set               |
+| `travelledFromSlug` | string   | no       | Makes the event a journey that leaves from this location |
 
 #### `GET /projects/:projectSlug/timeline` - Built
 
@@ -774,11 +839,47 @@ Scenes give the same two facts for their cast: in single-scene reads, scene list
 
 #### `PATCH /projects/:projectSlug/timeline/:id` - Built
 
-Same fields as create, all optional.
+Same fields as create, all optional. `locationSlug` and `travelledFromSlug` accept `null` to clear.
+
+Responses include `locationId` and `location` (`{ id, name, slug }` or null), and `travelledFromId` and `travelledFrom` in the same shape.
+
+A journey is an event with a travelled-from place: its participants leave from there at its start and arrive at its location at its end. It needs a location other than the travelled-from place and an end date (`endDate` or `endDateValue`); otherwise the write answers 400. Deleting a journey deletes its routes on maps, and undoing the delete restores them.
 
 #### `DELETE /projects/:projectSlug/timeline/:id` - Built
 
 **Response:** 204 No Content
+
+---
+
+### Maps
+
+**Prefix:** `/projects/:projectSlug/maps`
+
+A map is an image uploaded to the world (`POST /projects/:projectSlug/images`) with location entities pinned on it and routes drawn between pins. A location can be pinned on several maps, at most once on each. Writes carry a `Loreum-History-Entry` header; pins and routes are part of their map in the history, so undoing a pin or route change puts the previous pins and routes back.
+
+| Method and path                       | Body or result                                                                                                                                       |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                               | The world's maps by name: `{ id, slug, name, imageId, width, height, location, pinCount, distanceAcross, distanceUnit }`                             |
+| `POST /`                              | `{ name, imageId, locationSlug? }`. `imageId` must be an image of this world; `width` and `height` are copied from it                                |
+| `GET /:mapSlug`                       | The map's view (below)                                                                                                                               |
+| `PATCH /:mapSlug`                     | `{ name?, imageId?, locationSlug?, distanceAcross?, distanceUnit? }`. `locationSlug: null` clears the place the map shows. A rename changes the slug |
+| `DELETE /:mapSlug`                    | 204. The pins go with the map; the locations stay                                                                                                    |
+| `PUT /:mapSlug/pins/:locationSlug`    | `{ x, y }`, fractions of the image from its top-left corner (0 to 1). Pins the location or moves its pin; returns the map's pins                     |
+| `DELETE /:mapSlug/pins/:locationSlug` | Removes the pin and the routes that end there; returns the map's pins                                                                                |
+| `POST /:mapSlug/routes`               | `{ fromSlug, toSlug, waypoints, name? }`. Draws a route between two pinned locations; returns the map's routes                                       |
+| `PATCH /:mapSlug/routes/:routeId`     | `{ waypoints?, name? }`. Reshapes or renames a route; `name: null` or `""` clears the name. Returns the map's routes                                 |
+| `DELETE /:mapSlug/routes/:routeId`    | Removes the route; its pins stay. Returns the map's routes                                                                                           |
+| `POST /:mapSlug/journeys`             | Records a journey (below); returns `{ eventId, toSlug, routeId, arrivalEventId }`                                                                    |
+
+`location` is the place a map shows, such as the city on a city map. Each pin lists in `maps` the other maps that show its place, and has `waypoint`.
+
+A map's scale is `distanceAcross`, the distance across the image's full width, in `distanceUnit` (free text up to 40 characters, such as `miles`). Send both to set it and both `null` to clear it; a positive distance without a unit, or the reverse, answers 400.
+
+`POST /:mapSlug/journeys` takes `{ travelerSlugs, fromSlug, to, waypoints, name?, arrivalEvent?, date, endDate?, dateValue?, endDateValue? }`. `travelerSlugs` are 1 to 100 entities other than locations, and `fromSlug` a location pinned on the map. `to` is `{ slug }` for a location pinned on the map, `{ slug, pin: { x, y } }` for a location without a pin here, which is pinned there, or `{ newPlace: { name, x, y, waypoint } }` for a new location. `waypoints` run from the from pin. Dates follow the world's calendar as for a timeline event, and the journey arrives no earlier than it leaves. When it leaves, each traveler must be at the from place or have no place yet, and none may be dead or on another journey; otherwise the response is 400 with a message that names who is where. `name` defaults to "Journey to" and the destination's name. `arrivalEvent: { name? }` also creates an ordinary event for the arrival: set at the destination, at the arrival date, with the travelers as participants, and named "Arrival at" and the destination's name by default. In a custom calendar the API writes its date label from the world's calendar. `arrivalEventId` is null without it. The new place, its pin, the journey's event, its route, and the arrival event are saved as one history entry, so undoing it removes them all.
+
+A route is `{ id, fromEntityId, toEntityId, name, waypoints, eventId }`. Its ends are the two pins, and `waypoints` are up to 500 points `{ x, y }` between them (fractions of the image, 0 to 1), in order from the `fromEntityId` pin. A road (`eventId` null) is unique to its pair of places on a map, whichever way it was drawn, so a second one answers 409. A journey's route has its event's id and doesn't count against that; a journey has one route per map. The API stores the ends in id order, so `fromEntityId` may be the place a route was drawn to; its waypoints are then reversed to match. `POST` takes waypoints in order from `fromSlug`, and `PATCH` takes them in order from the route's `fromEntityId`. Both ends must be pinned on the map, and a name is at most 100 characters; otherwise the request answers 400. A travel path between two places follows the journey's own route when the leg is a journey with one, else the road between them, reversed when the traveler starts at the `toEntityId` end; without either it is a straight line.
+
+The view is `{ map, calendar, range, eras, pins, routes, events, scenes, visits, travelers, locations }`. `events` are the timeline events with a location and a position on the timeline, each with `locationId`, `fromLocationId` (a journey's travelled-from place, or null), `start`, `end`, and `entityIds` (participants that aren't locations). `scenes` are the scenes with a main location and a timeline event, placed at the event's start, with their cast in `entityIds`. Each participant and cast member makes a visit `{ entityId, locationId, at, source, journey }`. A journey's participant makes a departure visit at the travelled-from place at its start, with `journey: { toLocationId, arrives }`, and an arrival visit at its location at its end; between them the entity is on the way, part way along in proportion to the time passed. An entity is at the location of its latest visit at or before a time; visits after a death are ignored until a return. `travelers` carry their `deaths` (`{ at, until }`), read from life-start and life-end status changes even without a recorded birth. Positions are era years in standard calendars and values in custom ones.
 
 ---
 
@@ -1090,6 +1191,14 @@ Every relationship of the world, each with the fields above and with `sourceEnti
 
 The relationship map of a public world, in the shape of [`GET /projects/:projectSlug/galaxy`](#get-projectsprojectsluggalaxy---built). Secret other names and secret status changes are left out, so lives, ages, and statuses come only from non-secret status changes, and an event's `entityIds` don't count secret ones.
 
+#### `GET /worlds/:slug/maps` - Built
+
+The world's maps as in [`GET /projects/:projectSlug/maps`](#maps), without maps of a place the story cutoff hides.
+
+#### `GET /worlds/:slug/maps/:mapSlug` - Built
+
+A map's view as in the workspace, within the story cutoff: events, eras, scenes, and entities the cutoff hides are left out, and so are routes to a place it hides and journeys (with their routes) that leave from one. Deaths come only from non-secret status changes. The slider's range ends at the cutoff.
+
 #### `GET /worlds/:slug/timeline` - Built
 
 Timeline events with era and entity info, in the workspace list's order. Each entity has `displayName` and `age`, worked out as in the workspace from non-secret names and status changes only. `statusChanges` lists the non-secret status changes at each event, without `secret`.
@@ -1203,26 +1312,28 @@ All tools are scoped to the credential's project; there is no `projectSlug` para
 
 Read (all credentials):
 
-| Tool                 | Input                            | Returns                                                                                                                                                     |
-| -------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_project`        | —                                | Name, description, timeline settings, content counts                                                                                                        |
-| `search_project`     | `query`, `types?`, `limit?`      | Entities, lore, timeline events, scenes with excerpts                                                                                                       |
-| `list_entities`      | `type?`, `q?`                    | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                      |
-| `get_entity`         | `entitySlug`                     | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values, gallery |
-| `get_entity_types`   | —                                | Custom item types and field schemas                                                                                                                         |
-| `list_tags`          | —                                | Tags                                                                                                                                                        |
-| `search`             | `query`                          | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                                                                 |
-| `fetch`              | `id`                             | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` ids                                       |
-| `list_relationships` | `entitySlug?`                    | Graph edges with both labels, kind, period, and each side's age at the start                                                                                |
-| `list_lore_articles` | `q?`, `category?`, `entitySlug?` | Article summaries                                                                                                                                           |
-| `get_lore_article`   | `articleSlug`                    | Full article                                                                                                                                                |
-| `get_timeline`       | `entitySlug?`, `significance?`   | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                                                              |
-| `get_timeline_event` | `eventId`                        | One event, with `statusChanges` and `displayName` per entity                                                                                                |
-| `list_eras`          | —                                | Eras                                                                                                                                                        |
-| `get_storyboard`     | —                                | Plotlines + works with chapters                                                                                                                             |
-| `get_plotline`       | `plotlineSlug`                   | Plotline with plot points                                                                                                                                   |
-| `get_work`           | `workSlug`                       | Work with chapters                                                                                                                                          |
-| `list_scenes`        | `chapterId`                      | Scenes with prose, POV, location, plotline                                                                                                                  |
+| Tool                 | Input                                      | Returns                                                                                                                                                                                                                                                                                                          |
+| -------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_project`        | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                             |
+| `search_project`     | `query`, `types?`, `limit?`                | Entities, lore, timeline events, scenes with excerpts                                                                                                                                                                                                                                                            |
+| `list_entities`      | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                           |
+| `get_entity`         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values, gallery                                                                                                                                                      |
+| `get_entity_types`   | —                                          | Custom item types and field schemas                                                                                                                                                                                                                                                                              |
+| `list_tags`          | —                                          | Tags                                                                                                                                                                                                                                                                                                             |
+| `search`             | `query`                                    | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                                                                                                                                                                                                                      |
+| `fetch`              | `id`                                       | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` ids                                                                                                                                                                                            |
+| `list_relationships` | `entitySlug?`                              | Graph edges with both labels, kind, period, and each side's age at the start                                                                                                                                                                                                                                     |
+| `list_lore_articles` | `q?`, `category?`, `entitySlug?`           | Article summaries                                                                                                                                                                                                                                                                                                |
+| `get_lore_article`   | `articleSlug`                              | Full article                                                                                                                                                                                                                                                                                                     |
+| `get_timeline`       | `entitySlug?`, `significance?`             | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                                                                                                                                                                                                                   |
+| `get_timeline_event` | `eventId`                                  | One event, with `statusChanges` and `displayName` per entity                                                                                                                                                                                                                                                     |
+| `list_eras`          | —                                          | Eras                                                                                                                                                                                                                                                                                                             |
+| `get_storyboard`     | —                                          | Plotlines + works with chapters                                                                                                                                                                                                                                                                                  |
+| `get_plotline`       | `plotlineSlug`                             | Plotline with plot points                                                                                                                                                                                                                                                                                        |
+| `get_work`           | `workSlug`                                 | Work with chapters                                                                                                                                                                                                                                                                                               |
+| `list_scenes`        | `chapterId`                                | Scenes with prose, POV, location, plotline                                                                                                                                                                                                                                                                       |
+| `list_maps`          | —                                          | Maps with their image, the place each shows, and pin counts                                                                                                                                                                                                                                                      |
+| `get_map`            | `mapSlug`, `at?`, `within?`, `entitySlug?` | A map with its pins, routes, and journeys, with lengths when the map has a scale; with `at`, where entities are then (`onTheWay` with progress during a journey) and the events and scenes within `within` of it; with `entitySlug`, the places that entity went, with `byRoute` on a stop reached along a route |
 
 Write (`READ_WRITE` only). There is one write tool per kind of record, plus `delete`. Each write tool's input is an object of optional lists, one per operation, and each list item takes the same fields as the REST DTO of that operation. `world` takes single objects, since a world has one of each setting.
 
@@ -1236,12 +1347,13 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `tags`          | `create`, `update`                                                                                                                                                                                                                                                           |
 | `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`                                                                                                                                                                                                             |
 | `gallery`       | `add`, `update`, `reorder`                                                                                                                                                                                                                                                   |
+| `maps`          | `create`, `update`, `place_pins`, `set_routes`                                                                                                                                                                                                                               |
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
-| `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, entities?, moveTo? }`                                                                                                                                                                                          |
+| `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                           |
 
 Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, account settings, and the OAuth protocol.
 
-`delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
+`delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; `map` by `slug`, `map_pin` by the map's `slug` and `locationSlug`, and `map_route` by the map's `slug` and the route's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 
 How a write or delete call runs:
 
@@ -1288,7 +1400,7 @@ A valid API key or OAuth access token is counted on its own, so many users behin
 | Project export  | 2          | 5              | 10         |
 | Metrics scrape  | 2          | 10             | 30         |
 
-Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them.
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
 
 Scheduled backups of your own projects are fine. A well-behaved job:
 
@@ -1322,37 +1434,42 @@ A project with thousands of entities and images fits these limits: the data is o
 
 ### Optional Environment Variables
 
-| Variable                                     | Default                  | Description                                                                                                                               |
-| -------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_TTL`                             | `2h`                     | JWT expiration                                                                                                                            |
-| `TOKEN_ROTATION_MINUTES`                     | `100`                    | Token rotation interval                                                                                                                   |
-| `SESSION_TTL_DAYS`                           | `60`                     | Session TTL                                                                                                                               |
-| `REDIS_URL`                                  | `redis://localhost:6379` | Redis connection                                                                                                                          |
-| `COOKIE_DOMAIN`                              | -                        | Cookie domain scope                                                                                                                       |
-| `PUBLIC_API_URL`                             | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
-| `WEB_URL`                                    | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
-| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`             | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
-| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`            | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
-| `OAUTH_ALLOWED_REDIRECT_URIS`                | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
-| `BILLING_ENABLED`                            | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
-| `R2_KEY_PREFIX`                              | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
-| `DATABASE_POOL_SIZE`                         | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
-| `DATABASE_LOCK_TIMEOUT_MS`                   | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
-| `TRUST_PROXY`                                | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
-| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
-| `BULLMQ_PREFIX`                              | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
-| `IMAGE_LINK_TTL_SECONDS`                     | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
-| `EXPORT_CURSOR_SECRET`                       | -                        | Key that signs project export cursors. Required in production                                                                             |
-| `METRICS_TOKEN`                              | -                        | Bearer token for `GET /v1/metrics` (Prometheus). The endpoint is off without it                                                           |
-| `ALERT_WEBHOOK_URL`                          | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
-| `ALERT_EMAIL_TO`                             | -                        | Comma-separated addresses that receive operator alerts by email                                                                           |
-| `SMTP_HOST`                                  | -                        | SMTP server for outbound email; without it emails are logged, not sent                                                                    |
-| `SMTP_PORT`                                  | `465`                    | SMTP port: 465 uses implicit TLS, any other port requires STARTTLS                                                                        |
-| `SMTP_USER`, `SMTP_PASSWORD`                 | -                        | SMTP login, set together or not at all                                                                                                    |
-| `MAIL_FROM`                                  | -                        | Sender for outbound email; required with `SMTP_HOST`, as is `ALERT_EMAIL_TO`                                                              |
-| `ABUSE_THROTTLED_PER_5_MIN`                  | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
-| `ABUSE_IMAGE_GIB_PER_HOUR`                   | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
-| `ABUSE_EXPORTS_PER_DAY`                      | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
+| Variable                                                                | Default                  | Description                                                                                                                               |
+| ----------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_TTL`                                                        | `2h`                     | JWT expiration                                                                                                                            |
+| `TOKEN_ROTATION_MINUTES`                                                | `100`                    | Token rotation interval                                                                                                                   |
+| `SESSION_TTL_DAYS`                                                      | `60`                     | Session TTL                                                                                                                               |
+| `REDIS_URL`                                                             | `redis://localhost:6379` | Redis connection                                                                                                                          |
+| `COOKIE_DOMAIN`                                                         | -                        | Cookie domain scope                                                                                                                       |
+| `PUBLIC_API_URL`                                                        | `http://localhost:3021`  | Public API origin; OAuth issuer and base of every MCP URL. Must be exactly what clients paste                                             |
+| `WEB_URL`                                                               | `CORS_ORIGIN`            | Web app origin (consent page, post-login redirect)                                                                                        |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`                                        | `3600`                   | MCP OAuth access token lifetime                                                                                                           |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS`                                       | `7776000`                | MCP OAuth refresh token lifetime (90 days)                                                                                                |
+| `OAUTH_ALLOWED_REDIRECT_URIS`                                           | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                             |
+| `BILLING_ENABLED`                                                       | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                          |
+| `R2_KEY_PREFIX`                                                         | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                               |
+| `DATABASE_POOL_SIZE`                                                    | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                   |
+| `DATABASE_LOCK_TIMEOUT_MS`                                              | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                     |
+| `TRUST_PROXY`                                                           | -                        | Proxies whose forwarding headers name the client: `loopback` (the default), `cloudflare`, IP addresses, or CIDR ranges. See DEPLOYMENT.md |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN`                            | -                        | Zone and API token (Cache Purge permission) used to purge images from Cloudflare's cache; purges are skipped without them                 |
+| `BULLMQ_PREFIX`                                                         | `bull`                   | Optional prefix of the job queue keys in Redis, to separate several Loreum instances on one Redis server                                  |
+| `IMAGE_LINK_TTL_SECONDS`                                                | `3600`                   | How long the signed image links in a project export work, from 60 seconds to 7 days                                                       |
+| `EXPORT_CURSOR_SECRET`                                                  | -                        | Key that signs project export cursors. Required in production                                                                             |
+| `METRICS_PORT`                                                          | -                        | Port of the Prometheus metrics server on 127.0.0.1. Off without it                                                                        |
+| `SENTRY_DSN`                                                            | -                        | GlitchTip or Sentry DSN for error reports. Off without it                                                                                 |
+| `SENTRY_ENVIRONMENT`                                                    | `NODE_ENV`               | Environment name on error reports                                                                                                         |
+| `SENTRY_TRACES_SAMPLE_RATE`                                             | `0`                      | Share of requests traced, 0 to 1; 0 reports errors only                                                                                   |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_CALLBACK_URL`    | -                        | Discord sign-in; on when all three are set. See DEPLOYMENT.md                                                                             |
+| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_CALLBACK_URL` | -                        | LinkedIn sign-in; on when all three are set. See DEPLOYMENT.md                                                                            |
+| `ALERT_WEBHOOK_URL`                                                     | -                        | Slack- or Discord-compatible webhook that receives alerts                                                                                 |
+| `ALERT_EMAIL_TO`                                                        | -                        | Deprecated. Comma-separated addresses that receive operator alerts while no admin has turned them on                                      |
+| `SMTP_HOST`                                                             | -                        | SMTP server for outbound email; without it emails are logged, not sent                                                                    |
+| `SMTP_PORT`                                                             | `465`                    | SMTP port: 465 uses implicit TLS, any other port requires STARTTLS                                                                        |
+| `SMTP_USER`, `SMTP_PASSWORD`                                            | -                        | SMTP login, set together or not at all                                                                                                    |
+| `MAIL_FROM`                                                             | -                        | Sender for outbound email; required with `SMTP_HOST`                                                                                      |
+| `ABUSE_THROTTLED_PER_5_MIN`                                             | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                         |
+| `ABUSE_IMAGE_GIB_PER_HOUR`                                              | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                           |
+| `ABUSE_EXPORTS_PER_DAY`                                                 | `50`                     | Exports requested by one client in a day that raise an alert                                                                              |
 
 ---
 

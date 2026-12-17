@@ -1,10 +1,14 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FieldDefinition } from "@loreum/types";
+import type { FieldDefinition, Project } from "@loreum/types";
 import { api } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import type { FieldValues } from "@/lib/field-values";
-import { CustomFieldsSection } from "./custom-fields-section";
+import { ProjectProvider } from "@/lib/project-context";
+import {
+  CustomFieldsSection,
+  type CustomFieldParts,
+} from "./custom-fields-section";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -15,6 +19,14 @@ const SCHEMA: FieldDefinition[] = [
   { key: "rank", label: "Rank", type: "text" },
   { key: "ship", label: "Ship", type: "text" },
 ];
+
+/** The page layout: the rail's summary beside the main column's sheet. */
+const page = ({ summary, sheet }: CustomFieldParts) => (
+  <>
+    <aside aria-label="Rail">{summary}</aside>
+    <main>{sheet}</main>
+  </>
+);
 
 const noTypes = {
   types: [],
@@ -47,7 +59,10 @@ describe("CustomFieldsSection", () => {
           onKindChange={async () => {}}
           draftKey="reach/entity-1/custom-fields"
           onSave={onSave}
-        />
+          sheetTitle="Character sheet"
+        >
+          {page}
+        </CustomFieldsSection>
       </CustomTypesValueProvider>,
     );
 
@@ -93,7 +108,10 @@ describe("CustomFieldsSection", () => {
             onKindChange={onKindChange}
             draftKey="reach/entity-2/custom-fields"
             onSave={async () => {}}
-          />
+            sheetTitle="Character sheet"
+          >
+            {page}
+          </CustomFieldsSection>
         </CustomTypesValueProvider>,
       );
     });
@@ -106,5 +124,214 @@ describe("CustomFieldsSection", () => {
       target: { value: "Clone" },
     });
     expect(onKindChange).toHaveBeenCalledWith("Clone");
+  });
+
+  it("shows long text under its label with its line breaks kept", async () => {
+    vi.mocked(api).mockImplementation((async (url: string) =>
+      url.endsWith("/kinds")
+        ? []
+        : [
+            { key: "rank", label: "Rank", type: "text" },
+            { key: "features", label: "Features and traits", type: "textarea" },
+          ]) as typeof api);
+
+    await act(async () => {
+      render(
+        <CustomTypesValueProvider value={noTypes}>
+          <CustomFieldsSection
+            projectSlug="reach"
+            entityType="CHARACTER"
+            entityTypeLabel="Characters"
+            customFields={{
+              rank: "Bosun",
+              features: "Second Wind.\nAction Surge.",
+            }}
+            kind={null}
+            onKindChange={async () => {}}
+            draftKey="reach/entity-3/custom-fields"
+            onSave={async () => {}}
+            sheetTitle="Character sheet"
+          >
+            {page}
+          </CustomFieldsSection>
+        </CustomTypesValueProvider>,
+      );
+    });
+
+    const value = screen.getByText(/Second Wind/);
+    expect(value.textContent).toBe("Second Wind.\nAction Surge.");
+    expect(value.className).toContain("whitespace-pre-line");
+    expect(value.className).not.toContain("text-right");
+    expect(screen.getByText("Bosun").className).toContain("text-right");
+  });
+
+  it("offers no editing in a read-only world and shows the kind as text", async () => {
+    vi.mocked(api).mockImplementation((async (url: string) =>
+      url.endsWith("/kinds") ? ["Droid", "Clone"] : SCHEMA) as typeof api);
+    const readOnlyWorld: Project = {
+      id: "project-1",
+      name: "Reach",
+      slug: "reach",
+      description: null,
+      visibility: "PRIVATE",
+      ownerId: "user-1",
+      usePronouns: false,
+      theme: "loreum",
+      creditKind: "NONE",
+      creditName: null,
+      creditUrl: null,
+      grandfathered: false,
+      readOnlySince: "2026-12-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    await act(async () => {
+      render(
+        <ProjectProvider
+          value={{ project: readOnlyWorld, setProject: () => {} }}
+        >
+          <CustomTypesValueProvider value={noTypes}>
+            <CustomFieldsSection
+              projectSlug="reach"
+              entityType="CHARACTER"
+              entityTypeLabel="Characters"
+              customFields={{ rank: "Bosun" }}
+              kind="Droid"
+              onKindChange={async () => {}}
+              draftKey="reach/entity-4/custom-fields"
+              onSave={async () => {}}
+              sheetTitle="Character sheet"
+            >
+              {page}
+            </CustomFieldsSection>
+          </CustomTypesValueProvider>
+        </ProjectProvider>,
+      );
+    });
+
+    expect(screen.getByText("Bosun")).toBeInTheDocument();
+    expect(screen.getByText("Droid")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  describe("with sheet fields", () => {
+    const SHEET_SCHEMA: FieldDefinition[] = [
+      { key: "rank", label: "Rank", type: "text" },
+      {
+        key: "strength",
+        label: "Strength",
+        type: "number",
+        abilityModifier: true,
+        section: "Ability scores",
+        placement: "sheet",
+      },
+      {
+        key: "armor_class",
+        label: "Armor class",
+        type: "number",
+        section: "Combat",
+        placement: "sheet",
+      },
+      {
+        key: "actions",
+        label: "Actions",
+        type: "textarea",
+        section: "Combat",
+        placement: "sheet",
+      },
+    ];
+
+    async function renderSheet(
+      customFields: FieldValues,
+      onSave: (changes: FieldValues) => Promise<void> = async () => {},
+    ) {
+      vi.mocked(api).mockImplementation((async (url: string) =>
+        url.endsWith("/kinds") ? [] : SHEET_SCHEMA) as typeof api);
+      await act(async () => {
+        render(
+          <CustomTypesValueProvider value={noTypes}>
+            <CustomFieldsSection
+              projectSlug="reach"
+              entityType="CHARACTER"
+              entityTypeLabel="Characters"
+              customFields={customFields}
+              kind={null}
+              onKindChange={async () => {}}
+              draftKey="reach/entity-5/custom-fields"
+              onSave={onSave}
+              sheetTitle="Character sheet"
+            >
+              {page}
+            </CustomFieldsSection>
+          </CustomTypesValueProvider>,
+        );
+      });
+      return {
+        rail: within(screen.getByRole("complementary", { name: "Rail" })),
+        main: within(screen.getByRole("main")),
+      };
+    }
+
+    it("shows a blank sheet as one line, and its button opens the sheet and summary forms", async () => {
+      const { rail, main } = await renderSheet({ rank: "Bosun" });
+
+      expect(
+        main.queryByRole("heading", { name: "Character sheet" }),
+      ).not.toBeInTheDocument();
+      expect(main.queryAllByRole("term")).toEqual([]);
+      expect(main.getByText("No sheet yet")).toBeInTheDocument();
+      expect(rail.getByText("Bosun")).toBeInTheDocument();
+      expect(rail.queryByText("Strength")).not.toBeInTheDocument();
+
+      fireEvent.click(main.getByRole("button", { name: "Fill in the sheet" }));
+
+      expect(main.getByLabelText("Strength")).toBeInTheDocument();
+      expect(main.getByLabelText("Actions")).toBeInTheDocument();
+      expect(rail.getByLabelText("Rank")).toBeInTheDocument();
+    });
+
+    it("shows every sheet field, empty ones as a dash, once one has a value", async () => {
+      const { main } = await renderSheet({ rank: "Bosun", strength: 12 });
+
+      expect(
+        main.getByRole("heading", { name: "Character sheet" }),
+      ).toBeInTheDocument();
+      expect(main.getAllByRole("term").map((term) => term.textContent)).toEqual(
+        ["Strength", "Armor class", "Actions"],
+      );
+      expect(main.getAllByText("Not filled in")).toHaveLength(2);
+    });
+
+    it("saves the summary and sheet fields the user changed as one change", async () => {
+      const onSave = vi.fn<(changes: FieldValues) => Promise<void>>(
+        async () => {},
+      );
+      const { rail, main } = await renderSheet(
+        { rank: "Bosun", strength: 12 },
+        onSave,
+      );
+
+      expect(
+        main.queryByRole("button", { name: "Fill in the sheet" }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        main.getByRole("button", { name: "Edit character sheet" }),
+      );
+      fireEvent.change(rail.getByLabelText("Rank"), {
+        target: { value: "First mate" },
+      });
+      fireEvent.change(main.getByLabelText("Strength"), {
+        target: { value: "16" },
+      });
+      await act(async () => {
+        fireEvent.click(main.getByRole("button", { name: "Save" }));
+      });
+
+      expect(onSave.mock.calls).toEqual([
+        [{ rank: "First mate", strength: 16 }],
+      ]);
+    });
   });
 });

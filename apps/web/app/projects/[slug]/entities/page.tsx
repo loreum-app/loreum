@@ -12,6 +12,7 @@ import type { ProjectSummaryResponse } from "@loreum/types";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import { api, ApiError } from "@/lib/api";
+import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
 import { SignalDot } from "@/components/signal-panel";
 
 interface TypeTile {
@@ -67,7 +68,7 @@ export default function EntitiesOverviewPage() {
     {
       href: `${base}/characters`,
       name: "Characters",
-      description: "People, creatures, and minds",
+      description: BUILT_IN_TYPE_DESCRIPTIONS.CHARACTER,
       count: counts.CHARACTER ?? 0,
       Icon: Users,
       color: builtInColors?.CHARACTER,
@@ -75,7 +76,7 @@ export default function EntitiesOverviewPage() {
     {
       href: `${base}/locations`,
       name: "Locations",
-      description: "Places, regions, and landmarks",
+      description: BUILT_IN_TYPE_DESCRIPTIONS.LOCATION,
       count: counts.LOCATION ?? 0,
       Icon: MapPin,
       color: builtInColors?.LOCATION,
@@ -83,7 +84,7 @@ export default function EntitiesOverviewPage() {
     {
       href: `${base}/organizations`,
       name: "Organizations",
-      description: "Factions, orders, and institutions",
+      description: BUILT_IN_TYPE_DESCRIPTIONS.ORGANIZATION,
       count: counts.ORGANIZATION ?? 0,
       Icon: Building2,
       color: builtInColors?.ORGANIZATION,

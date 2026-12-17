@@ -1,20 +1,138 @@
-import { Controller, Get, UseGuards } from "@nestjs/common";
-import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Post,
+  Put,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  ApiCookieAuth,
+  ApiExcludeEndpoint,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
+import { SkipThrottle } from "@nestjs/throttler";
+import type { Request } from "express";
+import { IsIn, IsInt, IsString, Max, Min } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { EntitlementsService } from "./entitlements.service";
+import { BillingService, MAX_STORAGE_ADDON_BLOCKS } from "./billing.service";
+import { PlanLimitsService } from "./plan-limits.service";
+import type { BillingInterval } from "./stripe-subscription";
+
+/** A billing interval, for checkout and for switching. */
+class IntervalDto {
+  @IsIn(["month", "year"])
+  interval!: BillingInterval;
+}
+
+class StorageAddonDto {
+  @IsInt()
+  @Min(0)
+  @Max(MAX_STORAGE_ADDON_BLOCKS)
+  blocks!: number;
+}
+
+class KeptWorldDto {
+  @IsString()
+  projectId!: string;
+}
 
 @ApiTags("Billing")
 @Controller("billing")
-@UseGuards(JwtAuthGuard)
-@ApiCookieAuth("auth_token")
 export class BillingController {
-  constructor(private entitlements: EntitlementsService) {}
+  constructor(
+    private billing: BillingService,
+    private planLimits: PlanLimitsService,
+  ) {}
 
   @Get("me")
-  @ApiOperation({ summary: "Current user's plan, features, and limits" })
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({
+    summary:
+      "Current user's plan, features, limits, subscription, and over-limit notice",
+  })
   me(@User() user: AuthUser) {
-    return this.entitlements.summary(user.id);
+    return this.billing.summary(user.id);
+  }
+
+  @Get("availability")
+  @ApiOperation({ summary: "Whether plans can be bought on this server" })
+  availability() {
+    return { checkout: this.billing.checkoutAvailable };
+  }
+
+  @Post("checkout")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "Start a Stripe Checkout for Pro" })
+  checkout(@User() user: AuthUser, @Body() dto: IntervalDto) {
+    return this.billing.startCheckout(user.id, dto.interval);
+  }
+
+  @Post("portal")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "Open the Stripe customer portal" })
+  portal(@User() user: AuthUser) {
+    return this.billing.openPortal(user.id);
+  }
+
+  @Put("storage-addon")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "Set the number of 10 GB storage add-on blocks" })
+  storageAddon(@User() user: AuthUser, @Body() dto: StorageAddonDto) {
+    return this.billing.setStorageAddon(user.id, dto.blocks);
+  }
+
+  @Put("interval")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({
+    summary: "Switch Pro between monthly and yearly billing",
+  })
+  interval(@User() user: AuthUser, @Body() dto: IntervalDto) {
+    return this.billing.changeInterval(user.id, dto.interval);
+  }
+
+  @Put("kept-world")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({
+    summary: "Choose the world that stays editable while over the plan limit",
+  })
+  async keptWorld(@User() user: AuthUser, @Body() dto: KeptWorldDto) {
+    await this.planLimits.keepWorld(user.id, dto.projectId);
+    return this.billing.summary(user.id);
+  }
+
+  /**
+   * Stripe's events; authenticated by their signature (see
+   * stripeWebhookBody). Not rate limited: Stripe sends bursts from shared
+   * addresses (a refund or a cancellation sends several events at once), and
+   * a refused delivery would only be retried later. A request without a
+   * valid signature is refused before it does any work.
+   */
+  @Post("webhook")
+  @SkipThrottle({ short: true, medium: true, long: true })
+  @HttpCode(200)
+  @ApiExcludeEndpoint()
+  async webhook(
+    @Req() req: Request,
+    @Headers("stripe-signature") signature: string | undefined,
+  ) {
+    const body: unknown = req.body;
+    await this.billing.handleWebhook(
+      Buffer.isBuffer(body) ? body : Buffer.alloc(0),
+      signature,
+    );
+    return { received: true };
   }
 }

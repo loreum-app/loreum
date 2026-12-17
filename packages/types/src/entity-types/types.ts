@@ -10,6 +10,12 @@ export type FieldType =
   | "entity_ref";
 
 /**
+ * Where a record's page shows a field: in the summary beside the article (the
+ * workspace rail and the wiki infobox) or on the sheet in the main column.
+ */
+export type FieldPlacement = "summary" | "sheet";
+
+/**
  * One field in a custom field schema. Values are stored as JSON keyed by
  * `key`: numbers as numbers, booleans as booleans, multi_select as a list of
  * option strings, entity_ref as the referenced entity's id, everything else as
@@ -38,10 +44,24 @@ export interface FieldDefinition {
   /** Number fields only: the input increment. A hint; values are not rounded. */
   step?: number;
   /**
+   * Number fields only: show the value as a fifth edition ability score, with
+   * its modifier, (value - 10) / 2 rounded down, after it: "16 (+3)". Only
+   * the score is stored.
+   */
+  abilityModifier?: boolean;
+  /**
+   * Number fields only: show the value with its sign, as for a bonus: "+3",
+   * "+0", "-1". Not combined with abilityModifier, which shows a score
+   * unsigned with its signed modifier.
+   */
+  signed?: boolean;
+  /**
    * Named group the field is shown under, e.g. "Offense". Sections appear in
    * the order their first field appears; fields without one come first.
    */
   section?: string;
+  /** Where the field is shown; the summary when absent. */
+  placement?: FieldPlacement;
   /**
    * The kind the field belongs to (one of the type's kinds). Only entities of
    * that kind have the field; a field without a kind applies to every entity

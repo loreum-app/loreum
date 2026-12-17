@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { Logo } from "./logo";
+import { DISCORD_INVITE_URL } from "@/lib/community";
+import { DiscordIcon, GitHubIcon } from "./brand-icons";
 
 export function SiteFooter() {
   return (
@@ -111,18 +113,20 @@ export function SiteFooter() {
                   href="https://github.com/loreum-app/loreum"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:text-foreground"
+                  className="inline-flex items-center gap-2 hover:text-foreground"
                 >
+                  <GitHubIcon className="size-4" />
                   GitHub
                 </a>
               </li>
               <li>
                 <a
-                  href="https://discord.gg/A2s5gZ8rcz"
+                  href={DISCORD_INVITE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:text-foreground"
+                  className="inline-flex items-center gap-2 hover:text-foreground"
                 >
+                  <DiscordIcon className="size-4" />
                   Discord
                 </a>
               </li>

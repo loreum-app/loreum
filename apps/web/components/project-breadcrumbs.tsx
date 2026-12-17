@@ -19,6 +19,7 @@ const labelMap: Record<string, string> = {
   entities: "Entities",
   relationships: "Relationships",
   timeline: "Timeline",
+  maps: "Maps",
   lore: "Lore",
   storyboard: "Storyboard",
   tags: "Tags",

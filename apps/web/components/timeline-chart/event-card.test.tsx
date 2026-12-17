@@ -53,11 +53,15 @@ type Save = (update: EventUpdate) => Promise<void>;
 
 function renderCard({
   event = FOUNDING,
+  placement = { start: 100, end: null },
+  calendar = CALENDAR,
   save = vi.fn<Save>(async () => {}),
   startInEditMode = false,
   onEditStateChange = vi.fn<(state: CardEditState | null) => void>(),
 }: {
   event?: TimelineEvent;
+  placement?: { start: number; end: number | null };
+  calendar?: ChartCalendar;
   save?: ReturnType<typeof vi.fn<Save>>;
   startInEditMode?: boolean;
   onEditStateChange?: (state: CardEditState | null) => void;
@@ -66,8 +70,8 @@ function renderCard({
     <>
       <EventCard
         event={event}
-        placement={{ start: 100, end: null }}
-        calendar={CALENDAR}
+        placement={placement}
+        calendar={calendar}
         eras={[]}
         projectSlug="reach"
         previous={null}
@@ -402,6 +406,92 @@ function EditorHarness() {
     </>
   );
 }
+
+/** A standard calendar, where the date fields are typed date pickers. */
+const STANDARD: ChartCalendar = {
+  mode: "standard",
+  labels: CALENDAR.labels,
+};
+
+/** Local midnight of a day, as the date fields read it. */
+function day(year: number, month: number, date: number): number {
+  const value = new Date(0);
+  value.setFullYear(year, month - 1, date);
+  value.setHours(0, 0, 0, 0);
+  return value.getTime();
+}
+
+/** A span from 1 to 10 June 1492. */
+const VOYAGE: TimelineEvent = {
+  ...FOUNDING,
+  name: "The voyage",
+  date: "1492-06-01",
+  dateValue: null,
+  endDate: "1492-06-10",
+  endDateValue: null,
+};
+
+function renderVoyage(save = vi.fn<Save>(async () => {})) {
+  return renderCard({
+    event: VOYAGE,
+    placement: { start: day(1492, 6, 1), end: day(1492, 6, 10) },
+    calendar: STANDARD,
+    save,
+  });
+}
+
+const endInput = () => screen.getByRole("textbox", { name: "End" });
+
+describe("EventCard in a standard calendar", () => {
+  it("saves a typed end date on Ctrl+S while the field still has focus", async () => {
+    const { save } = renderVoyage();
+    openEditor();
+
+    fireEvent.change(endInput(), { target: { value: "20 June 1492" } });
+    await act(async () => {
+      fireEvent.keyDown(endInput(), { key: "s", ctrlKey: true });
+    });
+
+    expect(save.mock.calls).toEqual([
+      [{ date: "1492-06-01", endDate: "1492-06-20" }],
+    ]);
+  });
+
+  it("asks before Escape discards a typed date", async () => {
+    const { save } = renderVoyage();
+    openEditor();
+
+    fireEvent.change(endInput(), { target: { value: "20 June 1492" } });
+    fireEvent.keyDown(endInput(), { key: "Escape" });
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Discard changes?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Stay" }));
+    });
+
+    expect(endInput()).toHaveValue("20 June 1492");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("refuses to save an end date that is not a date, and names the field", async () => {
+    const { save } = renderVoyage();
+    openEditor();
+
+    fireEvent.change(endInput(), { target: { value: "31 June 1492" } });
+    await act(async () => {
+      fireEvent.keyDown(endInput(), { key: "s", ctrlKey: true });
+    });
+
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The end date isn't a date. Type a date like 2 March 1492.",
+    );
+    expect(endInput()).toHaveValue("31 June 1492");
+  });
+});
 
 describe("EventCard with the timeline editor", () => {
   it("records one Save as one history entry and one undo step", async () => {

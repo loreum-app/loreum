@@ -24,3 +24,20 @@ export function useProject(): ProjectContextValue {
   }
   return ctx;
 }
+
+/**
+ * Whether the open world is read-only: the owner's plan covers fewer worlds
+ * than they have, and the API refuses every write to this one. Create, edit,
+ * and delete controls check this one flag and are hidden while it is set; the
+ * workspace's ReadOnlyWorldBanner explains why. False outside a world's
+ * workspace, so shared components can ask without a project layout.
+ */
+export function useWorldReadOnly(): boolean {
+  const ctx = useContext(ProjectContext);
+  return ctx !== null && ctx.project.readOnlySince !== null;
+}
+
+/** Renders its children only while the open world accepts writes. */
+export function WhenWritable({ children }: { children: React.ReactNode }) {
+  return useWorldReadOnly() ? null : children;
+}

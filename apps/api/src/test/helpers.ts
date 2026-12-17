@@ -13,8 +13,14 @@ import { AppConfig } from "../config/app.config";
 import { corsOptionsDelegate } from "../common/cors";
 import { MCP_PATH, mcpJsonBody } from "../mcp/mcp-body-parser";
 import { McpCredentials } from "../mcp/mcp-auth.guard";
+import {
+  STRIPE_WEBHOOK_PATH,
+  stripeWebhookBody,
+} from "../billing/stripe-webhook-body";
 import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
+import { ErrorReportingFilter } from "../common/filters/error-reporting.filter";
+import { HttpAdapterHost } from "@nestjs/core";
 import { assertTestDatabase } from "./db-guard";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
 import { InMemoryImageStorage } from "./in-memory-image-storage";
@@ -51,8 +57,12 @@ export async function createTestApp(options?: {
   app.use(cookieParser());
   // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
   app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
+  app.use(STRIPE_WEBHOOK_PATH, stripeWebhookBody());
   app.enableCors(corsOptionsDelegate(app.get(AppConfig)));
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  app.useGlobalFilters(
+    new ErrorReportingFilter(app.get(HttpAdapterHost).httpAdapter),
+    new PrismaExceptionFilter(),
+  );
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
@@ -78,7 +88,7 @@ export async function createTestApp(options?: {
 export async function createAuthenticatedUser(
   prisma: PrismaService,
   module: TestingModule,
-  overrides?: { email?: string; name?: string },
+  overrides?: { email?: string; name?: string; emailVerified?: boolean },
 ) {
   const jwtService = module.get(JwtService);
 
@@ -89,6 +99,7 @@ export async function createAuthenticatedUser(
   const user = await prisma.user.create({
     data: {
       email,
+      emailVerified: overrides?.emailVerified ?? true,
       name,
       username:
         email.split("@")[0] + "-" + Math.random().toString(36).slice(2, 6),

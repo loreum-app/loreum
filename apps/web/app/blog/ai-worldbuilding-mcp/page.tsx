@@ -102,7 +102,7 @@ export default function AiWorldbuildingMcpPost() {
             Create, update, and delete entities, entity types, relationships,
             lore articles, and timeline events, add eras, build out plotlines,
             plot points, works, chapters, and scenes, and update field schemas,
-            the style guide, and project settings. They are only offered to
+            the style guide, and world settings. They are only offered to
             connections you approved with read and write access.
           </p>
 

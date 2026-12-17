@@ -59,6 +59,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The Until date field, once the calendar has loaded and it takes typing. */
+async function untilDateField(): Promise<HTMLElement> {
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Until date" })).toBeEnabled(),
+  );
+  return screen.getByRole("textbox", { name: "Until date" });
+}
+
 describe("NamesSection", () => {
   it("lists other names with their periods and marks secret ones", () => {
     render(
@@ -328,5 +336,60 @@ describe("NamesSection", () => {
         },
       ]),
     );
+  });
+  it("saves a period date typed into the field when Ctrl+S is pressed before leaving it", async () => {
+    const onSave = vi.fn(async () => {});
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[vader]}
+        formerSlugs={[]}
+        draftKey="galaxy/anakin/names"
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+    const until = await untilDateField();
+    fireEvent.change(until, { target: { value: "4 May 24" } });
+    fireEvent.keyDown(until, { key: "s", ctrlKey: true });
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([
+        {
+          id: "n1",
+          name: "Darth Vader",
+          secret: false,
+          start: { eventId: "fall" },
+          end: { date: "0024-05-04" },
+        },
+      ]),
+    );
+  });
+
+  it("refuses to save a period date that is not a date, and says so beside it", async () => {
+    const onSave = vi.fn(async () => {});
+    render(
+      <NamesSection
+        projectSlug="galaxy"
+        names={[vader]}
+        formerSlugs={[]}
+        draftKey="galaxy/anakin/names"
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit other names" }));
+    const until = await untilDateField();
+    fireEvent.change(until, { target: { value: "31 June 24" } });
+    fireEvent.keyDown(until, { key: "s", ctrlKey: true });
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      "The until date isn't a date. Type a date like 2 March 1492.",
+      "The until date isn't a date. Type a date like 2 March 1492.",
+    ]);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(until).toHaveValue("31 June 24");
   });
 });

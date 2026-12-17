@@ -10,6 +10,13 @@ export interface CreateTimelineEventRequest {
   periodEnd?: string;
   significance?: Significance;
   entitySlugs?: string[];
+  /** Slug of the location entity where the event is set. */
+  locationSlug?: string;
+  /**
+   * Slug of the location a journey leaves from; the event's location is
+   * where it arrives. Needs a location and an end date.
+   */
+  travelledFromSlug?: string;
   tags?: string[];
 }
 
@@ -22,6 +29,10 @@ export interface UpdateTimelineEventRequest {
   periodEnd?: string;
   significance?: Significance;
   entitySlugs?: string[];
+  /** Slug of the location entity where the event is set; null clears it. */
+  locationSlug?: string | null;
+  /** Slug of the location a journey leaves from; null clears it. */
+  travelledFromSlug?: string | null;
   tags?: string[];
 }
 

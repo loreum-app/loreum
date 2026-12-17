@@ -4,6 +4,7 @@ import { AppBar } from "@/components/app-bar";
 import { SiteChrome } from "@/components/site-chrome";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { SignOutDialog } from "@/components/sign-out-dialog";
+import { EmailVerificationGate } from "@/components/email-verification-gate";
 import { THEME_BOOT_SCRIPT } from "@/lib/themes/boot-script";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -25,6 +26,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen font-sans antialiased">
         <AuthProvider>
+          <EmailVerificationGate />
           <AppBar />
           {/* Fills the viewport below the 3.5rem app bar, so full-height pages end flush with the footer. */}
           <main className="min-h-[calc(100svh-3.5rem)]">{children}</main>

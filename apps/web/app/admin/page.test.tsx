@@ -118,7 +118,9 @@ const metrics: AdminMetrics = {
 };
 
 async function renderDashboard() {
-  vi.mocked(api).mockResolvedValue(metrics);
+  vi.mocked(api).mockImplementation(async (path: string) =>
+    path === "/admin/metrics" ? metrics : [],
+  );
   render(<AdminPage />);
   await screen.findByText("As of", { exact: false });
 }

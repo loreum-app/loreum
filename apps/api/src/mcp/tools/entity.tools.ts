@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
-import { FIELD_TYPES } from "../../entity-field-schemas/field-schema";
+import {
+  FIELD_PLACEMENTS,
+  FIELD_TYPES,
+} from "../../entity-field-schemas/field-schema";
+import { WORLD_TEMPLATES } from "../../templates/world-templates";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -73,6 +77,18 @@ export const fieldDefinitionSchema = z.object({
     .positive()
     .optional()
     .describe("Number fields only: input increment (not enforced)"),
+  abilityModifier: z
+    .boolean()
+    .optional()
+    .describe(
+      'Number fields only: show the value as a fifth edition ability score with its modifier, e.g. "16 (+3)". Only the score is stored; never store the modifier in another field. Not combined with signed.',
+    ),
+  signed: z
+    .boolean()
+    .optional()
+    .describe(
+      'Number fields only: show the value with its sign, as for a bonus, e.g. "+3", "+0", "-1". Store the plain number. Not combined with abilityModifier.',
+    ),
   section: z
     .string()
     .min(1)
@@ -80,6 +96,12 @@ export const fieldDefinitionSchema = z.object({
     .optional()
     .describe(
       'Section the field is grouped under, e.g. "Offense" or "Defense". Sections show in the order their first field appears.',
+    ),
+  placement: z
+    .enum(FIELD_PLACEMENTS)
+    .optional()
+    .describe(
+      'Where an entity\'s page shows the field: "summary" (the default) in the infobox beside the article, for a few identifying facts, or "sheet" in the main column, laid out as a character sheet with ability scores as score boxes. Use "sheet" for stat blocks and other long sets of numbers.',
     ),
   kind: z
     .string()
@@ -133,6 +155,12 @@ const locationFields = z
       .string()
       .optional()
       .describe("e.g. ruins, functional, fortified, contested"),
+    waypoint: z
+      .boolean()
+      .optional()
+      .describe(
+        "A minor place on a map, such as a camp on a journey: maps draw it as a small dot, and lists of places (the workspace Locations list and the public wiki) leave it out. Still found by search.",
+      ),
     customFields: customFieldsSchema,
   })
   .optional()
@@ -590,11 +618,29 @@ export function registerEntityTools(
       }),
     );
 
+    reg.tool(
+      "get_world_templates",
+      {
+        title: "Describe the world templates",
+        description:
+          "The templates the web app offers when a world is created, such as a 5e campaign: each one's custom types and fields, the kinds and fields it gives the built-in types, tags, calendar, and the relationship labels its descriptions ask for (inventory as Carries / Carried by, for example). Use it to fill a templated world's fields the way the template means them; the connected world's own fields, which its owner may have changed since, are in get_entity_field_schema and get_entity_types. In a refersTo, customType names another type of the same template by its key. A template with an attribution must show it wherever its content is reproduced.",
+        access: "read",
+        input: z.object({
+          key: z
+            .enum(WORLD_TEMPLATES.map((t) => t.key) as [string, ...string[]])
+            .optional()
+            .describe("One template's key; leave out for all of them"),
+        }),
+      },
+      async ({ key }) =>
+        WORLD_TEMPLATES.filter((t) => key === undefined || t.key === key),
+    );
+
     reg.operation(
       "update_entity_field_schema",
       {
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, kind, and for number fields unit, min, max, and step. A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
+          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, placement (summary or sheet), kind, and for number fields unit, min, max, step, abilityModifier (an ability score shown with its modifier), and signed (a bonus shown with its sign; not both). A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)

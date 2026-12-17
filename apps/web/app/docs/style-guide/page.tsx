@@ -12,9 +12,9 @@ export default function StyleGuideDocsPage() {
         lede="Write down how the prose of this world should read, once, so every scene and every AI session follows it."
       />
 
-      <H2 id="guide">The project guide</H2>
+      <H2 id="guide">The world guide</H2>
       <P>
-        Open <Ui>Style Guide</Ui> in the project sidebar. It covers:
+        Open <Ui>Style Guide</Ui> in the world sidebar. It covers:
       </P>
       <List
         items={[

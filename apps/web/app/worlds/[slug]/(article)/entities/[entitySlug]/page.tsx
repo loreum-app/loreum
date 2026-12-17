@@ -36,7 +36,9 @@ import {
   TYPE_SINGULAR,
   WikiPageHeader,
   WikiSection,
+  CustomFieldSheet,
   customFieldRows,
+  filledSheetFields,
   type InfoboxRow,
 } from "@/components/wiki/parts";
 import {
@@ -247,6 +249,14 @@ export default async function EntityArticlePage({ params }: Props) {
     entity.location?.customFields ??
     entity.organization?.customFields ??
     entity.item?.fields;
+  // Sheet fields show in the article column, so a full character sheet
+  // doesn't make the infobox one long column of numbers.
+  const sheetFields = filledSheetFields(
+    entity.fieldSchema,
+    customValues,
+    entity.fieldEntities,
+  );
+  const sheetTitle = entity.type === "CHARACTER" ? "Character sheet" : "Sheet";
   const infobox = [
     ...builtIn,
     ...customFieldRows(entity.fieldSchema, customValues, entity.fieldEntities),
@@ -259,6 +269,13 @@ export default async function EntityArticlePage({ params }: Props) {
     else infoboxGroups.push({ section: row.section, rows: [row] });
   }
   const tags = entity.entityTags.map(({ tag }) => tag);
+  // An infobox with nothing but the name would repeat the title, so the
+  // article takes the full width instead.
+  const hasInfobox =
+    entity.gallery.length > 0 ||
+    Boolean(entity.imageUrl) ||
+    infobox.length > 0 ||
+    tags.length > 0;
 
   // Relationships read from this entity's side. Memberships get their own
   // sections; the chart covers every relationship with a period.
@@ -305,10 +322,19 @@ export default async function EntityArticlePage({ params }: Props) {
     .map((link) => link.timelineEvent)
     .sort((a, b) => (a.dateValue ?? 0) - (b.dateValue ?? 0));
 
-  // The infobox spans the full height beside the header and article on wide
-  // screens, as on Wikipedia; on phones it sits between the header and text.
+  // The infobox has a fixed width and spans the full height beside the header
+  // and article on wide screens, as on Wikipedia; the article takes the rest.
+  // On phones the infobox sits between the header and text. The article row
+  // takes any height the infobox adds, so the header row keeps its own height
+  // and the article starts right under it.
   return (
-    <div className="grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] xl:grid-cols-[minmax(0,1fr)_18rem]">
+    <div
+      className={
+        hasInfobox
+          ? "grid gap-x-8 md:grid-cols-[minmax(0,1fr)_16rem] md:grid-rows-[auto_1fr] xl:grid-cols-[minmax(0,1fr)_18rem]"
+          : "grid"
+      }
+    >
       <div className="order-1 min-w-0 md:order-none md:col-start-1 md:row-start-1">
         <WikiPageHeader
           trail={[
@@ -366,6 +392,19 @@ export default async function EntityArticlePage({ params }: Props) {
             <RichText worldSlug={slug} idPrefix="overview">
               {entity.description}
             </RichText>
+          </WikiSection>
+        )}
+        {customValues && sheetFields.length > 0 && (
+          <WikiSection
+            id="sheet"
+            title={sheetTitle}
+            className={entity.description ? undefined : "pt-0"}
+          >
+            <CustomFieldSheet
+              fields={sheetFields}
+              values={customValues}
+              fieldEntities={entity.fieldEntities}
+            />
           </WikiSection>
         )}
         {entity.backstory && (
@@ -594,62 +633,68 @@ export default async function EntityArticlePage({ params }: Props) {
         )}
 
         {!entity.description &&
+          sheetFields.length === 0 &&
           !entity.backstory &&
           !entity.notes &&
           relationships.length === 0 &&
           appearances.length === 0 &&
           events.length === 0 && (
-            <p className="py-10 text-muted-foreground">
+            <p className="pb-10 text-muted-foreground">
               There&apos;s nothing more about {entity.name} in this wiki yet.
             </p>
           )}
       </div>
 
-      <aside
-        aria-label={`${entity.name} at a glance`}
-        className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
-      >
-        <InfoboxGallery
-          gallery={entity.gallery}
-          imageUrl={entity.imageUrl}
-          imageCrop={entity.imageCrop}
-          name={entity.name}
-        />
-        <div className="p-4">
-          <p className="font-display font-semibold tracking-[-0.02em]">
+      {hasInfobox && (
+        <aside
+          aria-label={`${entity.name} at a glance`}
+          className="order-2 mt-8 w-full self-start overflow-hidden md:order-none rounded-xl border bg-card md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0"
+        >
+          <InfoboxGallery
+            gallery={entity.gallery}
+            imageUrl={entity.imageUrl}
+            imageCrop={entity.imageCrop}
+            name={entity.name}
+          />
+          <p className="p-4 font-display font-semibold tracking-[-0.02em]">
             {entity.name}
           </p>
-          <p className="eyebrow mt-0.5 text-muted-foreground">
-            {typeLabel(entity)}
-            {entity.kind && ` · ${entity.kind}`}
-          </p>
-        </div>
-        {infoboxGroups.map((group, index) => (
-          <div key={group.section ?? `group-${index}`} className="border-t">
-            {group.section && (
-              <p className="eyebrow bg-muted/40 px-4 py-1.5 text-muted-foreground">
-                {group.section}
-              </p>
-            )}
-            <dl className="divide-y text-sm">
-              {group.rows.map((row) => (
-                <div
-                  key={row.label}
-                  className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
-                >
-                  <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd className="min-w-0 break-words">{row.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        ))}
-        {tags.length > 0 && (
-          <div className="border-t p-4">
-            <TagList tags={tags} />
-          </div>
-        )}
-      </aside>
+          {infoboxGroups.map((group, index) => (
+            <div key={group.section ?? `group-${index}`} className="border-t">
+              {group.section && (
+                <p className="eyebrow bg-muted/40 px-4 py-1.5 text-muted-foreground">
+                  {group.section}
+                </p>
+              )}
+              <dl className="divide-y text-sm">
+                {group.rows.map((row) =>
+                  row.block ? (
+                    <div key={row.label} className="px-4 py-2">
+                      <dt className="text-muted-foreground">{row.label}</dt>
+                      <dd className="mt-1 whitespace-pre-line break-words">
+                        {row.value}
+                      </dd>
+                    </div>
+                  ) : (
+                    <div
+                      key={row.label}
+                      className="grid grid-cols-[6.5rem_1fr] gap-3 px-4 py-2"
+                    >
+                      <dt className="text-muted-foreground">{row.label}</dt>
+                      <dd className="min-w-0 break-words">{row.value}</dd>
+                    </div>
+                  ),
+                )}
+              </dl>
+            </div>
+          ))}
+          {tags.length > 0 && (
+            <div className="border-t p-4">
+              <TagList tags={tags} />
+            </div>
+          )}
+        </aside>
+      )}
     </div>
   );
 }

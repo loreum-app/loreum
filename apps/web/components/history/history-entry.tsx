@@ -6,6 +6,7 @@ import type { HistoryChange, HistoryEntry } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useWorldReadOnly } from "@/lib/project-context";
 
 /** Who made a change, as the history shows it. */
 export function actorDisplay(entry: HistoryEntry): string {
@@ -66,10 +67,14 @@ export function HistoryEntryItem({
   entry: HistoryEntry;
   /** Name the record, for lists that mix records. */
   showRecord: boolean;
-  /** Shown as an Undo button when the entry can be undone. */
+  /**
+   * Shown as an Undo button when the entry can be undone and the world
+   * accepts writes.
+   */
   onUndo?: () => void;
   undoing?: boolean;
 }) {
+  const readOnly = useWorldReadOnly();
   const isUndone = !!entry.undoneByEntryId;
   const listed = listedChanges(entry);
   const [only] = entry.changes;
@@ -93,7 +98,7 @@ export function HistoryEntryItem({
             {formatHistoryDate(entry.createdAt)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        {onUndo && canUndo(entry) && (
+        {onUndo && !readOnly && canUndo(entry) && (
           <Button
             size="sm"
             variant="ghost"

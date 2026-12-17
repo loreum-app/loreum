@@ -121,6 +121,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         "tags",
         "entity_types",
         "gallery",
+        "maps",
         "world",
         "delete",
       ]);
@@ -926,7 +927,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
 
       expect(error).toEqual({
         error:
-          'items[0] failed, so nothing was saved: unknown field "force"; known: kind, slug, id, name, characterSlug, entities, moveTo',
+          'items[0] failed, so nothing was saved: unknown field "force"; known: kind, slug, id, name, characterSlug, locationSlug, entities, moveTo',
         failed: { list: "items", index: 0 },
       });
     });
@@ -1423,7 +1424,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
             id: expect.any(String),
             at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
             operation: "UPDATE",
-            summary: "Added Summary",
+            summary: "Added summary",
             record: { kind: "character", name: "Ilsa" },
             targetModel: "Entity",
             targetId: ilsa.id,

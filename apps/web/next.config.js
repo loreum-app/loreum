@@ -1,3 +1,9 @@
+import { readFileSync } from "node:fs";
+
+const { version } = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Uploaded images do not go through the Next image optimiser, so no remote
@@ -6,6 +12,9 @@ const nextConfig = {
   // browsers load them directly, which also sends the session cookie a
   // private world's images need. next/image is used only for files under
   // /public.
+
+  // The release name in error reports (see lib/error-reporting.ts).
+  env: { NEXT_PUBLIC_APP_VERSION: version },
 };
 
 export default nextConfig;

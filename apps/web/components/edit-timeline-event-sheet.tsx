@@ -9,6 +9,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { EventLocationField } from "@/components/maps/event-location-field";
 import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
@@ -28,6 +29,7 @@ import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   formatIsoDate,
   isoDateToPickerValue,
@@ -44,6 +46,8 @@ interface EventSheetFields {
   description: string;
   significance: string;
   eraSlug: string;
+  locationSlug: string;
+  travelledFromSlug: string;
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -56,6 +60,8 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     description: event.description ?? "",
     significance: event.significance,
     eraSlug: event.era?.slug ?? "",
+    locationSlug: event.location?.slug ?? "",
+    travelledFromSlug: event.travelledFrom?.slug ?? "",
   };
 }
 
@@ -84,9 +90,14 @@ export function EditTimelineEventSheet({
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
+  const [locationSlug, setLocationSlug] = useState("");
+  const [travelledFromSlug, setTravelledFromSlug] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which date pickers hold text that is not a date. Only the pickers set
+  // these, so they always match what the fields show.
+  const [unreadable, setUnreadable] = useState({ start: false, end: false });
 
   const [eras, setEras] = useState<Era[]>([]);
   const [config, setConfig] = useState<TimelineConfig | null>(null);
@@ -101,9 +112,14 @@ export function EditTimelineEventSheet({
     description,
     significance,
     eraSlug,
+    locationSlug,
+    travelledFromSlug,
   };
+  const standard = config?.timelineMode === "standard";
   const dirty =
-    stored !== null && JSON.stringify(fields) !== JSON.stringify(stored);
+    stored !== null &&
+    (JSON.stringify(fields) !== JSON.stringify(stored) ||
+      (standard && (unreadable.start || unreadable.end)));
 
   const resetFields = (from: EventSheetFields) => {
     setName(from.name);
@@ -114,6 +130,8 @@ export function EditTimelineEventSheet({
     setDescription(from.description);
     setSignificance(from.significance);
     setEraSlug(from.eraSlug);
+    setLocationSlug(from.locationSlug);
+    setTravelledFromSlug(from.travelledFromSlug);
   };
 
   useEffect(() => {
@@ -144,6 +162,16 @@ export function EditTimelineEventSheet({
   if (!event) return null;
 
   const handleSave = async () => {
+    if (standard && (unreadable.start || unreadable.end)) {
+      // The field keeps its last date while its text is not one; saving that
+      // date would drop what the author typed.
+      const field = unreadable.start ? "start" : "end";
+      setError(unreadableDateMessage(`${field} date`));
+      document
+        .getElementById(field === "start" ? "edit-te-date" : "edit-te-end-date")
+        ?.focus();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -165,6 +193,8 @@ export function EditTimelineEventSheet({
             significance,
             // An empty slug clears the era.
             eraSlug,
+            locationSlug: locationSlug || null,
+            travelledFromSlug: travelledFromSlug || null,
           }),
         },
       );
@@ -206,13 +236,17 @@ export function EditTimelineEventSheet({
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-          {config?.timelineMode === "standard" ? (
+          {standard ? (
             <>
               <div className="space-y-2">
-                <Label>Start date</Label>
+                <Label htmlFor="edit-te-date">Start date</Label>
                 <DatePicker
+                  id="edit-te-date"
                   value={isoDateToPickerValue(date)}
                   onChange={(d) => setDate(d ? formatIsoDate(d.getTime()) : "")}
+                  onUnreadableChange={(start) =>
+                    setUnreadable((current) => ({ ...current, start }))
+                  }
                   className="w-full"
                   minYear={
                     config?.timelineStart != null
@@ -225,16 +259,20 @@ export function EditTimelineEventSheet({
                 />
               </div>
               <div className="space-y-2">
-                <Label>
+                <Label htmlFor="edit-te-end-date">
                   End date{" "}
                   <span className="text-muted-foreground font-normal">
                     (optional)
                   </span>
                 </Label>
                 <DatePicker
+                  id="edit-te-end-date"
                   value={isoDateToPickerValue(endDate)}
                   onChange={(d) =>
                     setEndDate(d ? formatIsoDate(d.getTime()) : "")
+                  }
+                  onUnreadableChange={(end) =>
+                    setUnreadable((current) => ({ ...current, end }))
                   }
                   className="w-full"
                   placeholder="Single point"
@@ -333,6 +371,27 @@ export function EditTimelineEventSheet({
             </div>
           )}
 
+          {/* Only a journey, recorded on a map, has a travelled-from place;
+              clearing it makes the event an ordinary one. */}
+          {stored?.travelledFromSlug && (
+            <EventLocationField
+              id="edit-te-travelled-from"
+              projectSlug={projectSlug}
+              label="Travelled from"
+              placeholder="Where the journey leaves from..."
+              value={travelledFromSlug}
+              onChange={setTravelledFromSlug}
+            />
+          )}
+
+          <EventLocationField
+            id="edit-te-location"
+            projectSlug={projectSlug}
+            label={stored?.travelledFromSlug ? "Arrives at" : "Location"}
+            value={locationSlug}
+            onChange={setLocationSlug}
+          />
+
           <div className="space-y-2">
             <Label htmlFor="edit-te-desc">Description</Label>
             <ReferenceTextarea
@@ -343,7 +402,11 @@ export function EditTimelineEventSheet({
               rows={6}
             />
           </div>
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <LinkedFromSection
             projectSlug={projectSlug}
             targetModel="TimelineEvent"
@@ -369,7 +432,7 @@ export function EditTimelineEventSheet({
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
         title={`Delete "${event.name}"?`}
-        description="This removes the event from the timeline. You can restore it from the project history."
+        description="This removes the event from the timeline. You can restore it from the world's history."
         onConfirm={handleDelete}
       />
     </Sheet>

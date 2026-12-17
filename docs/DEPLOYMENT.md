@@ -4,16 +4,18 @@ How to deploy Loreum to production.
 
 ## Infrastructure
 
-| Service     | Provider      | Purpose                         |
-| ----------- | ------------- | ------------------------------- |
-| Application | TBD           | API + Web                       |
-| Database    | PostgreSQL 18 | Primary data store              |
-| Cache/Queue | Redis 7       | Session cache, BullMQ job queue |
-| Storage     | Cloudflare R2 | Images, file uploads            |
-| CDN         | Cloudflare    | Static assets, tunnel/proxy     |
-| Email       | Cloudflare    | Email Service, over SMTP        |
-| Payments    | Stripe        | Subscriptions, checkout         |
-| DNS         | Cloudflare    | loreum.app                      |
+| Service     | Provider        | Purpose                                     |
+| ----------- | --------------- | ------------------------------------------- |
+| Application | Home-lab server | API + Web in blue/green slots behind Caddy  |
+| Database    | PostgreSQL 18   | Primary data store                          |
+| Cache/Queue | Redis 7         | Session cache, BullMQ job queue             |
+| Storage     | Cloudflare R2   | Images, file uploads                        |
+| Backups     | Cloudflare R2   | Nightly encrypted database and env backups  |
+| Monitoring  | Healthchecks.io | Alerts when a nightly backup fails or skips |
+| CDN         | Cloudflare      | Static assets, tunnel/proxy                 |
+| Email       | Cloudflare      | Email Service, over SMTP                    |
+| Payments    | Stripe          | Subscriptions, checkout                     |
+| DNS         | Cloudflare      | loreum.app                                  |
 
 ## Environment Variables
 
@@ -56,17 +58,30 @@ CSRF_SECRET=
 # MCP / OAuth: the exact public origins clients use (HTTPS in production)
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
+# Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
+# settings are all or nothing, and BILLING_ENABLED=true needs them.
 BILLING_ENABLED=false
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PRICE_PRO_MONTHLY=
+STRIPE_PRICE_PRO_YEARLY=
+STRIPE_PRICE_STORAGE_ADDON=
+STRIPE_PRICE_STORAGE_ADDON_YEARLY=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
+# Optional. Discord and LinkedIn sign-in, each on when its three variables
+# are set and USER_EMAIL_ENABLED is true. See "Sign-in providers" below.
 DISCORD_CLIENT_ID=
 DISCORD_CLIENT_SECRET=
+DISCORD_CALLBACK_URL=https://api.loreum.app/v1/auth/discord/callback
+LINKEDIN_CLIENT_ID=
+LINKEDIN_CLIENT_SECRET=
+LINKEDIN_CALLBACK_URL=https://api.loreum.app/v1/auth/linkedin/callback
 R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_BUCKET=
 R2_ENDPOINT=
-STRIPE_SECRET_KEY=
-STRIPE_WEBHOOK_SECRET=
 # Optional, positive integers. Postgres connections per API process, and how
 # long a request waits for a lock before it gets a retryable 409.
 DATABASE_POOL_SIZE=10
@@ -78,7 +93,6 @@ WIKI_REVALIDATE_SECRET=
 # cloudflare, IP addresses, or CIDR ranges, comma-separated. Defaults to
 # loopback. See "Client IPs" below.
 TRUST_PROXY=loopback,cloudflare
-# Optional. Turns on GET /v1/metrics for Prometheus; sent as a Bearer token.
 # Required in production. Signs project export cursors so clients cannot
 # forge them; a random string of 32 or more characters.
 EXPORT_CURSOR_SECRET=
@@ -94,13 +108,24 @@ IMAGE_LINK_TTL_SECONDS=
 # being public. Without them, purges are skipped and logged.
 CLOUDFLARE_ZONE_ID=
 CLOUDFLARE_API_TOKEN=
-METRICS_TOKEN=
-# Optional. Slack- or Discord-compatible URL that receives abuse alerts.
+# Optional. Port of the Prometheus metrics server, which listens on
+# 127.0.0.1 only. Off when unset. See "Monitoring" below.
+METRICS_PORT=9464
+# Optional. GlitchTip DSN for error reports; off when unset.
+# SENTRY_ENVIRONMENT defaults to NODE_ENV. SENTRY_TRACES_SAMPLE_RATE (0 to 1)
+# defaults to 0, which reports errors only.
+SENTRY_DSN=
+SENTRY_ENVIRONMENT=production
+# Optional. Slack- or Discord-compatible URL that receives operator alerts.
 ALERT_WEBHOOK_URL=
+# Set by ops/deploy/ecosystem.config.cjs for each blue/green slot; leave them
+# out of .env. Set together: the slot's name, and the file that names the
+# live slot. The API runs its queue workers only while its slot is live.
+# LOREUM_SLOT=
+# LOREUM_LIVE_SLOT_FILE=
 # Optional. Email over SMTP. Without SMTP_HOST the API logs each email
-# instead of sending it. With it, MAIL_FROM and ALERT_EMAIL_TO (the
-# comma-separated addresses that receive operator alerts) are required, and
-# the API refuses to start without them. SMTP_PORT defaults to 465, which
+# instead of sending it. With it, MAIL_FROM is required, and the API refuses
+# to start without it. SMTP_PORT defaults to 465, which
 # uses implicit TLS; on any other port the server must offer STARTTLS.
 # SMTP_USER and SMTP_PASSWORD are set together, or both left empty for a
 # server that takes no login. Changing provider means changing these
@@ -113,6 +138,13 @@ SMTP_PORT=465
 SMTP_USER=api_token
 SMTP_PASSWORD=
 MAIL_FROM=Loreum alerts <alerts@loreum.app>
+# Optional. "true" once SMTP delivers to any user's address, which Discord
+# and LinkedIn sign-in need for their verification codes. With it, the API
+# refuses to start in production without SMTP_HOST. Off by default.
+USER_EMAIL_ENABLED=true
+# Optional, and deprecated. Comma-separated addresses that receive operator
+# alerts while no admin has turned them on (see "Operator alerts" below).
+# Remove it once an admin has; a later release stops reading it.
 ALERT_EMAIL_TO=ops@example.com
 ```
 
@@ -131,11 +163,17 @@ WIKI_REVALIDATE_SECRET=
 # Optional. The API's address on this machine, used by server-side
 # rendering; NEXT_PUBLIC_API_URL when unset. Production: the API's port.
 API_INTERNAL_URL=http://127.0.0.1:3021/v1
+# Optional. GlitchTip DSN for error reports from the browser and the server.
+# Built into the bundle, so set it before `next build`. Off when unset.
+NEXT_PUBLIC_SENTRY_DSN=
+# Optional. Defaults to NODE_ENV.
+NEXT_PUBLIC_SENTRY_ENVIRONMENT=production
 ```
 
 The web app reads `API_INTERNAL_URL` when it starts (`next start` loads
 `.env`); it is not built into the bundle, so changing it needs a restart,
-not a rebuild. `NEXT_PUBLIC_API_URL` is built
+not a rebuild. In blue/green slots the PM2 config sets it to the slot's own
+API, overriding `.env`. `NEXT_PUBLIC_API_URL` is built
 in, so changing it needs a rebuild.
 
 Without `WIKI_REVALIDATE_SECRET`, public wiki pages show a change up to a
@@ -144,7 +182,75 @@ in both apps, the next visit after a change shows it. A failed refresh
 request is logged as a warning by the API and the page refreshes on that
 schedule instead. Creator profiles always refresh on that schedule.
 
+## Sign-in providers
+
+Google sign-in is required. Discord and LinkedIn are optional: each one is
+on when its client ID, client secret, and callback URL are all set and
+`USER_EMAIL_ENABLED` is `true`, and the sign-in page shows its button only
+then. The API refuses to start when only some of a provider's three
+variables are set.
+
+Each provider sends the browser back to one callback URL on the API.
+Register both URLs with the provider, and set the callback variable to the
+one for that environment:
+
+| Provider | Production                                         | Local development                                 |
+| -------- | -------------------------------------------------- | ------------------------------------------------- |
+| Google   | `https://api.loreum.app/v1/auth/google/callback`   | `http://localhost:3021/v1/auth/google/callback`   |
+| Discord  | `https://api.loreum.app/v1/auth/discord/callback`  | `http://localhost:3021/v1/auth/discord/callback`  |
+| LinkedIn | `https://api.loreum.app/v1/auth/linkedin/callback` | `http://localhost:3021/v1/auth/linkedin/callback` |
+
+Each provider account is its own Loreum account, and nothing is linked or
+joined by email. A provider account's first sign-in creates an account. When
+other accounts already give the same address, the web app asks first ("A
+Loreum account already uses this email. Do you still want to create a new
+account with Google?"), and the API creates nothing until the user confirms;
+cancelling returns to the sign-in page. The question does not name the
+existing account's provider, so it reveals no more than that an account
+uses the address. Several accounts can therefore share an address.
+
+An address counts as verified when Google verified it. Discord's
+verification has been abused to claim other people's addresses, so Discord
+and LinkedIn accounts, and Google accounts whose address Google did not
+verify, are emailed a 6-digit code. Until the account enters it, the API
+refuses it everything except reading itself, the verification routes, and
+signing out, including API keys, the MCP endpoint, and OAuth consent. A code
+expires after 15 minutes or 5 wrong tries; an account can have one code sent
+a minute to the same address and 5 an hour. `outbound_emails` records each
+code email's subject, which does not contain the code.
+
+The admin storage script (`admin:storage`) takes an email or a username.
+When several accounts give the email, it lists their usernames and changes
+nothing.
+
+### Discord
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications),
+   create an application.
+2. On its **OAuth2** page, copy the client ID, reset and copy the client
+   secret, and add both redirect URLs.
+3. Set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and
+   `DISCORD_CALLBACK_URL`. The API asks for the `identify` and `email`
+   scopes.
+
+### LinkedIn
+
+1. In the [LinkedIn Developer Portal](https://www.linkedin.com/developers/apps),
+   create an app. LinkedIn requires a company page for it, and a page admin
+   must verify the app.
+2. On the **Products** tab, add **Sign In with LinkedIn using OpenID
+   Connect**.
+3. On the **Auth** tab, copy the client ID and primary client secret, and
+   add both URLs under **Authorized redirect URLs for your app**.
+4. Set `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, and
+   `LINKEDIN_CALLBACK_URL`. The API asks for the `openid`, `profile`, and
+   `email` scopes.
+
 ## Build & Deploy
+
+Production deploys with `ops/deploy/loreum-deploy` (see "Blue/green
+deploys"), which runs these steps in the idle slot. The commands below are
+for other setups.
 
 ```sh
 # Apply database migrations and regenerate the Prisma client.
@@ -161,6 +267,7 @@ pnpm --filter api db:backfill-word-counts
 pnpm --filter api images:backfill-variants
 pnpm --filter api db:backfill-slugs --apply
 pnpm --filter api db:backfill-name-slugs --apply
+pnpm --filter api db:backfill-event-locations
 
 # Start production
 pnpm --filter api start
@@ -187,6 +294,7 @@ fresh database, is harmless.
 | Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                            |
 | Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
 | Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                   |
+| Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`    | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                   |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -200,6 +308,114 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.12.0:** Expand-only migrations and no maintenance window. Production
+  moves from the single `/opt/loreum` checkout to blue/green slots behind
+  Caddy, with a few seconds of downtime at the cutover. Do these in order.
+  1. Follow steps 1 to 3 of "Moving to blue/green": install Caddy, move the
+     env files to `/opt/loreum-shared/env`, and clone both slots.
+  2. Edit the shared env files before any slot starts.
+     `GET /v1/metrics` and `METRICS_TOKEN` are gone: remove
+     `METRICS_TOKEN`. Each slot's API serves metrics on its own loopback
+     port, which the deploy script sets (see "Monitoring").
+     `ALERT_EMAIL_TO` is no longer required with `SMTP_HOST`; keep it until
+     step 6. Optionally set `SENTRY_DSN` in `api.env` and
+     `NEXT_PUBLIC_SENTRY_DSN` in `web.env` (read at build time), and the
+     Discord or LinkedIn sign-in variables with `USER_EMAIL_ENABLED=true`
+     (see "Sign-in providers"). Leave `BILLING_ENABLED` off.
+  3. Continue "Moving to blue/green" from step 4. The deploy installs the
+     new packages (`@sentry/node` and `stripe` in the API, `@sentry/nextjs`
+     in the web app) and applies these migrations, in this order.
+     `20261220000000_billing`, `20261222000000_operator_alert_settings`,
+     `20261224000200_user_email_verified`,
+     `20261224000300_session_previous_token_iat`, and
+     `20261224000400_email_verification` each wait at most 5
+     seconds for their table locks, because 0.11.2 keeps querying those
+     tables. If a long transaction holds one, the migration fails with
+     nothing changed; run
+     `pnpm --filter api exec prisma migrate resolve --rolled-back <migration name>`
+     in the new slot's checkout and deploy again.
+     - `20261220000000_billing` marks every existing world as
+       grandfathered: it never counts toward a plan's world limit. Worlds
+       created while `BILLING_ENABLED` is off are grandfathered too, so
+       turning billing on is the moment the limit starts.
+     - `20261220000100_subscription_customer_index` builds a unique index
+       on `subscriptions` concurrently; if it fails, follow the note in its
+       migration file.
+     - `20261221000000_removed_sign_in_methods` adds a table that 0.12.0
+       does not use; a later release drops it.
+     - `20261222000000_operator_alert_settings` adds two columns to `users`
+       with constant defaults and rewrites nothing.
+     - `20261224000000_accounts_one_per_provider_check` stops the deploy if
+       a user has two accounts of one provider, which no release creates on
+       purpose. If it fails, its migration file says what to do.
+     - `20261224000100_accounts_user_provider_unique` builds a unique index
+       on `accounts` concurrently; if it fails, follow the note in its
+       migration file.
+     - `20261224000200_user_email_verified` adds a column to `users` and
+       marks every account with a Google sign-in as verified, so no
+       existing user is asked for a code.
+     - `20261224000300_session_previous_token_iat` adds a nullable column
+       to `sessions`.
+     - `20261224000400_email_verification` drops the unique index on
+       `users.email`, since several accounts can now give one address,
+       adds the `email_verifications` table for emailed codes, and marks
+       again the Google accounts that 0.11.2 created since
+       `20261224000200`. An account 0.11.2 creates after that is marked at
+       its next Google sign-in; until then 0.12.0 shows it the code page,
+       where it can verify by code or sign out and sign in with Google.
+     - `20261224100000_billing_start` adds the table where the API records
+       when billing first started. Worlds the old slot creates during the
+       deploy are not marked as grandfathered, and the API marks them when
+       billing starts.
+     - `20261230000200_event_locations_backfill` sets the location of
+       each event that has none and exactly one location participant.
+       Events 0.11.2 saves during the deploy get no location, so once the
+       old slot has stopped serving, run
+       `pnpm --filter api db:backfill-event-locations` in the new slot's
+       checkout. Run it promptly: it also sets a location an author has
+       cleared since. Like the migration, it writes no history entries.
+
+     The API's queue workers now run only in the live slot, and
+     `GET /v1/health` adds `queueWorkers`.
+
+  4. After the cutover, a session token stops working 60 seconds after it
+     is rotated, and using it later ends its session. Each sign-in now gets
+     its own session; 0.11 gave a second sign-in from the same IP address
+     and browser version the existing session, so a private window and a
+     normal one, or two computers behind one router, may share one. When
+     both of those browsers are used after the cutover, the one holding the
+     older token ends the shared session and both are signed out once.
+     Signing in again gives each its own session. A browser whose last
+     rotation response from 0.11 never arrived is signed out once too, as
+     is one whose token 0.11.2 rotates during the cutover while another
+     of its requests is in flight.
+     Everyone else stays signed in. A sign-in that is
+     at the provider during the cutover comes back without the new state
+     cookie and fails once; signing in again works.
+  5. While 0.11.2 still serves requests during the cutover, or after a
+     rollback to 0.11.x, a Google sign-in there joins the first account
+     that gives its email, which can be one created through Discord or
+     LinkedIn in 0.12.0, and 0.11 does not check addresses. Plan no
+     rollback to 0.11 once Discord or LinkedIn sign-in is on.
+  6. Have an admin turn on operator alerts in account settings, then remove
+     `ALERT_EMAIL_TO` from `api.env`. The live API keeps the old value until
+     its slot next starts, which does no harm: it sends to that address only
+     while no admin has alerts on. Don't restart the live slot for this (see
+     "Env files" under "Blue/green deploys"); the next deploy starts without
+     it.
+  7. Set up "Monitoring" and then "Backups".
+  8. Billing stays off until you set it up as "Billing with Stripe"
+     describes.
+  9. Linking and removing sign-in methods were dropped before release.
+     `removed_sign_in_methods` and the unique index on
+     `accounts ("userId", "provider")` stay until a later contract
+     release.
+- **0.11.2:** One expand-only migration and no maintenance window.
+  `20261223000000_oauth_client_last_authorize` adds a nullable column to
+  `oauth_clients`. Dynamic OAuth client registration gets its own rate
+  limit, and a daily maintenance job deletes registered MCP clients that
+  never received a grant. The MCP endpoint refuses JSON-RPC batch requests,
+  so a client that sends one gets an error instead of the batched calls.
 - **0.11.1:** No migrations and no maintenance window. Wiki pages are now
   rendered for each request from cached API data, so the first page views
   after the restart are slower while the cache fills. While the API is
@@ -344,7 +560,7 @@ note and needs a maintenance window.
   Tokens > Create Custom Token) with the account permission "Email Sending:
   Edit". In `apps/api/.env`, set `SMTP_HOST=smtp.mx.cloudflare.net`,
   `SMTP_PORT=465`, `SMTP_USER=api_token`, `SMTP_PASSWORD` to the token,
-  `MAIL_FROM` to an address on the onboarded domain, and `ALERT_EMAIL_TO`.
+  `MAIL_FROM` to an address on the onboarded domain.
   This command connects with those settings and logs in without sending
   anything; it prints `SMTP login OK`, or the error and reply codes:
 
@@ -739,6 +955,514 @@ curl -sS -H "Authorization: Bearer $API_KEY" \
 
 The test image is not attached to anything, so it is deleted after a day.
 
+## Blue/green deploys
+
+Production runs two checkouts of the repository, blue and green. One slot is
+live; the other holds the previous release for rollback. Caddy listens on
+the ports cloudflared targets and forwards each request to the slot named
+in `traffic-slot`, which it reads per request, so the tunnel's config never
+changes and a switch needs no Caddy reload.
+
+| Path or port                            | Use                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------- |
+| `/opt/loreum-blue`, `/opt/loreum-green` | Slot checkouts                                                                     |
+| `/opt/loreum`                           | Link to `/opt/loreum-shared/current`                                               |
+| `/opt/loreum-shared/current`            | Link to the live slot, updated at each switch                                      |
+| `/opt/loreum-shared/env/`               | `compose.env`, `api.env`, `web.env`; each slot's `.env` files link here            |
+| `/opt/loreum-shared/live-slot`          | Slot whose queue workers run: `blue`, `green`, or `none` (before the first switch) |
+| `/opt/loreum-shared/traffic-slot`       | Slot Caddy sends traffic to                                                        |
+| `/opt/loreum-shared/deploy.log`         | One line per deploy and switch                                                     |
+| `/opt/loreum-shared/no-rollback`        | Slot that rollback refuses after a `--maintenance` deploy                          |
+| 127.0.0.1:3020, 3021                    | Caddy: web and API of the live slot                                                |
+| 127.0.0.1:3120, 3121                    | Blue: web, API (`loreum-web-blue`, `loreum-api-blue` in PM2)                       |
+| 127.0.0.1:3220, 3221                    | Green: web, API (`loreum-web-green`, `loreum-api-green`)                           |
+| 127.0.0.1:9465, 9466                    | Blue and green API metrics, scraped by Alloy                                       |
+
+`loreum-deploy deploy <ref>` does this, in order, and stops at the first
+failure with the live slot still serving:
+
+1. Stops the idle slot, checks out `<ref>` there, links the shared env
+   files, deletes the old build, installs, and builds every package.
+2. Runs `prisma migrate deploy`. The live release keeps working, because
+   migrations are expand-only (see "Database migrations" in CLAUDE.md).
+3. Starts the idle slot under PM2 and checks it directly: `/v1/ready` must
+   answer 200 (Postgres, Redis, and queue workers as intended) within two
+   minutes, each path in `SMOKE_PATHS` must answer 2xx or 3xx, and its queue
+   workers must be paused.
+4. Writes the slot to `live-slot`. Both APIs read it, so the new slot's
+   queue workers start and the old slot's pause; the script waits until the
+   new slot reports its workers running.
+5. Replaces `traffic-slot` with the slot's name. New requests go to the new
+   slot at once, and requests in flight finish on the old one. The script
+   then checks that both proxy ports answer from the new slot (Caddy adds a
+   `Loreum-Slot` response header). If the check fails, the script gives the
+   previous slot its traffic and workers back. It then logs the switch and
+   updates the `current` link; if the link can't be written, the script
+   finishes the remaining steps and exits with an error naming the command
+   that fixes it.
+6. Waits up to ten minutes for the old slot's workers to finish their
+   active jobs and pause, saves the PM2 process list, and prunes the pnpm
+   store. The old slot keeps serving HTTP on its own ports.
+
+`loreum-deploy rollback` checks the other slot, starting it first if it is
+stopped, and switches to it the same way; running it again rolls forward.
+If that slot's workers are still finishing a job from before the last
+switch, traffic moves at once and its workers start when the job ends.
+`loreum-deploy status` prints the live slot, each slot's version, PM2 state,
+and worker state, and which slot each proxy port reaches. `stop-idle` stops
+the idle slot to free its memory. `switch <slot>` moves to a running slot,
+for example after `deploy <ref> --no-switch`. `--dry-run` on any command
+prints what it would change. Run the script from the live release, through
+`/usr/local/bin/loreum-deploy` (a link to
+`/opt/loreum/ops/deploy/loreum-deploy`).
+
+**Queue workers.** Both slots' APIs share Redis, so both could take jobs.
+The API runs its BullMQ workers only while `live-slot` names its slot
+(`LOREUM_SLOT`, set by `ops/deploy/ecosystem.config.cjs`) and checks the
+file every two seconds. The new slot's workers start before traffic moves,
+so for a moment the new release runs jobs the old one queued, as after an
+in-place restart. Once its workers pause, the old release takes no more
+jobs; pausing waits for the jobs it is running. Each API registers the
+repeatable job schedulers at startup under fixed ids, replacing the
+existing ones, so two slots never schedule a job twice; the schedule in Redis is the one
+from the last API started. Only the live slot's API raises the failed-jobs
+alert. Without `LOREUM_SLOT` (development, tests) the workers always run.
+
+If `live-slot` is missing, both slots' workers pause and each API logs an
+error, because running them would let both slots take jobs. To recover,
+write the name of the slot that `traffic-slot` names; its workers start
+within two seconds:
+
+```sh
+cat /opt/loreum-shared/traffic-slot > /opt/loreum-shared/live-slot
+```
+
+**Stopping a slot.** PM2 stops an API with SIGINT. The API stops accepting
+connections, finishes its open requests (including MCP tool calls) and
+running queue jobs, then closes its database and Redis connections. PM2
+kills it after 60 seconds (`kill_timeout` in `ecosystem.config.cjs`); a job
+cut off that way is retried.
+
+**Caches.** Each slot has its own `.next` build and data cache. The API asks
+`WEB_URL` (through Cloudflare and Caddy) to refresh wiki pages, which reaches
+only the live slot, so the idle slot's cache goes stale. After a rollback it
+can show a page read before the switch, never more than two minutes old.
+Both slots use the same `WIKI_REVALIDATE_SECRET` from `web.env` and
+`api.env`.
+
+**Env files.** `/opt/loreum-shared/env` holds the only copy, and each slot's
+`.env`, `apps/api/.env`, and `apps/web/.env` link to it. The PM2 config
+adds only per-slot values: `API_PORT`, `METRICS_PORT`, `LOREUM_SLOT`, and
+`LOREUM_LIVE_SLOT_FILE` for the API, and `API_INTERNAL_URL` and the port for
+the web app. A changed env file takes effect when a slot starts. To apply
+one without dropping requests, deploy the live release again
+(`loreum-deploy deploy <live tag>`): the deploy starts the idle slot with the
+new env, checks it, and switches to it. The slot that was live keeps the old
+env until it next starts, so a rollback to it runs with the old values; run
+the same deploy again once the change is confirmed to give both slots the
+new env. Web variables named `NEXT_PUBLIC_*` are built into the bundle, and
+the deploy's build picks them up.
+
+Restarting the live slot in place (`pm2 restart loreum-api-blue --update-env`)
+also applies the change, but PM2 stops the old process first, and the API
+finishes its open requests and jobs for up to 60 seconds before the new one
+starts. Caddy has no other upstream for the live slot, so requests fail with
+502 for up to a minute.
+
+**Releases that need a maintenance window.** `deploy <ref> --maintenance`
+stops the live API before migrating (the old web app keeps serving cached
+pages), stops the old slot after the switch, and writes `no-rollback`:
+`rollback` refuses that slot until a database restore, then needs `--force`.
+
+**Resources.** Both slots run at once, so the server needs memory for two
+API and two web processes, and Postgres connections for two pools
+(`DATABASE_POOL_SIZE` each). Each deploy replaces the idle slot's build, so
+builds don't accumulate; the script refuses to start with less than
+`MIN_FREE_MB` free.
+
+**Docker Compose.** Postgres, Redis, and OpenSearch keep running across
+deploys. Run Compose with the project name pinned, so a slot directory's
+name never creates new, empty volumes:
+`cd /opt/loreum && docker compose -p loreum up -d`.
+
+**Settings.** Environment variables of `loreum-deploy`, all optional:
+
+| Variable               | Default                      | Meaning                                                  |
+| ---------------------- | ---------------------------- | -------------------------------------------------------- |
+| `LOREUM_BASE`          | `/opt`                       | Parent of the `loreum-blue` and `loreum-green` checkouts |
+| `LOREUM_SHARED`        | `/opt/loreum-shared`         | Shared env files and state                               |
+| `LOREUM_CURRENT_LINK`  | `/opt/loreum-shared/current` | Link to the live slot                                    |
+| `PM2_HOME`             | `/opt/pm2`                   | PM2's state directory                                    |
+| `PROXY_START_CMD`      | `sudo systemctl start caddy` | Starts Caddy for `switch --cutover`                      |
+| `SMOKE_PATHS`          | `/`                          | Space-separated web paths checked before a switch        |
+| `HEALTH_TIMEOUT`       | 120                          | Seconds a new API gets to report healthy                 |
+| `WORKER_PAUSE_TIMEOUT` | 600                          | Seconds to wait for the old slot's workers to pause      |
+| `MIN_FREE_MB`          | 4096                         | Free disk space a deploy needs                           |
+
+The ports are fixed in both `loreum-deploy` and `ops/deploy/Caddyfile`.
+
+**Why Caddy, switched by a file.** Caddy needs no TLS or certificate setup
+here, its config is short, it passes the client address headers the API
+needs, and it can read a file per request to choose an upstream. Reloading
+Caddy with new upstreams was tried first: in the test container, about one
+request in 60 reloads under load was reset or refused. With the
+`traffic-slot` file, 44 switches under load dropped none. The admin API is
+off; a change to the Caddyfile itself takes `sudo systemctl restart caddy`,
+which drops connections for a moment.
+
+**Testing the scripts.** `ops/test/run.sh` runs shellcheck, the retention
+rules, the switch and rollback logic behind a real Caddy with stand-in
+slots (including switches under load), and a backup and restore of the
+development database with the signature and tampering checks, in a Linux
+container. It needs Docker and the
+Compose Postgres running.
+
+### Moving to blue/green
+
+A one-time change from the single `/opt/loreum` checkout, done once v0.12.0
+is tagged. Traffic stops for the few seconds of step 6. Run as the user
+that owns `/opt/loreum` and PM2, with `export PM2_HOME=/opt/pm2`. `/opt`
+belongs to root, so step 2 creates the new directories with `sudo` and
+gives them to that user, and step 8 changes `/opt/loreum` with `sudo`. After
+that, the deploy script writes only inside those directories.
+
+1. Install Caddy from its apt repository
+   (<https://caddyserver.com/docs/install#debian-ubuntu-raspbian>). The
+   package starts Caddy on port 80 at once; stop it until the cutover, and
+   install the Loreum config:
+
+   ```sh
+   sudo systemctl disable --now caddy
+   git -C /opt/loreum fetch --tags
+   git -C /opt/loreum show v0.12.0:ops/deploy/Caddyfile | sudo tee /etc/caddy/Caddyfile >/dev/null
+   ```
+
+2. Create the shared and slot directories, then move the env files to the
+   shared directory and link them back, so the running processes and every
+   slot read the same files:
+
+   ```sh
+   sudo install -d -o "$USER" -g "$(id -gn)" /opt/loreum-shared /opt/loreum-blue /opt/loreum-green
+   mkdir -p /opt/loreum-shared/env
+   chmod 700 /opt/loreum-shared/env   # /opt/loreum-shared stays readable: Caddy reads traffic-slot
+   mv /opt/loreum/.env /opt/loreum-shared/env/compose.env
+   mv /opt/loreum/apps/api/.env /opt/loreum-shared/env/api.env
+   mv /opt/loreum/apps/web/.env /opt/loreum-shared/env/web.env
+   ln -s /opt/loreum-shared/env/compose.env /opt/loreum/.env
+   ln -s /opt/loreum-shared/env/api.env /opt/loreum/apps/api/.env
+   ln -s /opt/loreum-shared/env/web.env /opt/loreum/apps/web/.env
+   ```
+
+   `api.env` must keep `NODE_ENV=production`; the PM2 config does not set
+   it.
+
+3. Clone both slots, and check out v0.12.0 in green so its copy of the
+   script can deploy blue:
+
+   ```sh
+   git clone https://github.com/loreum-app/loreum.git /opt/loreum-blue
+   git clone https://github.com/loreum-app/loreum.git /opt/loreum-green
+   git -C /opt/loreum-green checkout --detach v0.12.0
+   ```
+
+4. Build and start blue next to the running release. It writes `none` to
+   `live-slot`, so blue's queue workers stay paused while the old API runs
+   its own:
+
+   ```sh
+   /opt/loreum-green/ops/deploy/loreum-deploy deploy v0.12.0 --no-switch
+   ```
+
+5. Check blue directly: `curl -s 127.0.0.1:3121/v1/health` reports
+   `"status":"healthy"` and `"queueWorkers":"paused"`, and
+   `curl -sI 127.0.0.1:3120/` answers 200.
+
+6. Cut over. This stops the old processes, which frees ports 3020 and 3021,
+   starts Caddy, moves workers and traffic to blue, and checks both proxy
+   ports:
+
+   ```sh
+   pm2 stop loreum-api loreum-web && \
+     /opt/loreum-green/ops/deploy/loreum-deploy switch blue --cutover
+   ```
+
+   If it fails, go back with
+   `sudo systemctl stop caddy; pm2 start loreum-api loreum-web`.
+
+7. Check that `ss -ltnp | grep -E ':30(20|21) '` shows Caddy on 127.0.0.1
+   and ::1, that https://loreum.app and https://api.loreum.app/v1/health load
+   through the tunnel, and that the API's failed-request log shows visitor
+   addresses in `ip=`. Then make Caddy start at boot:
+   `sudo systemctl enable caddy`.
+
+8. Retire the old layout and point the shortcuts at the live slot:
+
+   ```sh
+   pm2 delete loreum-api loreum-web && pm2 save
+   sudo mv /opt/loreum /opt/loreum-0.11.2
+   sudo ln -s /opt/loreum-shared/current /opt/loreum
+   sudo ln -s /opt/loreum/ops/deploy/loreum-deploy /usr/local/bin/loreum-deploy
+   loreum-deploy status
+   ```
+
+   Delete `/opt/loreum-0.11.2` after the next deploy succeeds. Compose
+   commands from now on: `cd /opt/loreum && docker compose -p loreum ...`.
+
+The next release deploys to green with `loreum-deploy deploy <ref>`.
+
+## Backups
+
+`loreum-backup` runs nightly at 02:30 UTC from a systemd timer, before the
+API's 03:00 maintenance jobs. It dumps the database with `pg_dump -Fc` from
+the Compose Postgres container, checks that `pg_restore` can read the dump,
+encrypts it and a tarball of the env files with
+[age](https://age-encryption.org/), writes a `MANIFEST` naming the backup
+and each file's SHA-256, signs it with an SSH key (`ssh-keygen -Y sign`),
+and uploads the files with rclone to `BACKUP_REMOTE/<YYYY-MM-DDTHHMMSSZ>/`
+in a separate R2 bucket, `MANIFEST.sig` last. A backup without
+`MANIFEST.sig` is incomplete: its upload failed, and listing, retention, and
+restore ignore it. After a successful upload the run deletes incomplete
+backups and the backups outside the retention: the newest backup of each of the 7 newest days, 4
+newest ISO weeks, and 12 newest months that have one. A backup name dated
+after the run means someone else wrote to the bucket; the run then prunes
+nothing and fails. It pings Healthchecks.io at the start, on success, and
+on failure with the log, so a failed or missed night alerts. Settings are
+in `/etc/loreum/backup.env`; `ops/backup/backup.env.example` describes each
+one.
+
+Keys and what each protects against:
+
+| Key                           | Kept                                  | Without it                                               |
+| ----------------------------- | ------------------------------------- | -------------------------------------------------------- |
+| age private key               | Password manager and an offline copy  | Nobody can read a backup, including a compromised server |
+| SSH signing key               | Server only, `/etc/loreum`, root, 600 | Nobody can make a backup that `loreum-restore` accepts   |
+| R2 token, Object Read & Write | Server only, in `backup.env`          | Nobody can add or delete backups                         |
+| R2 token, Object Read         | Restore machines                      | Nobody can download backups                              |
+
+Anyone can encrypt to the age public key, so a backup's ciphertext proves
+nothing about who made it; the signature does. `loreum-restore` verifies it
+against a pinned public key (`BACKUP_ALLOWED_SIGNERS`) and every checksum
+before it decrypts anything, so someone holding only an R2 key cannot plant
+a backup that a restore accepts. A compromised server can sign; the
+protection against that is restoring only a backup named on purpose, from
+before the compromise.
+
+The env files are backed up because a lost server would otherwise lose every
+secret at once; encrypted to the same keys, they add little exposure beside
+the database dump, which is the more sensitive file. rclone was chosen over
+the AWS CLI because it is one static binary with a Cloudflare R2 provider,
+reads its remote from environment variables, and verifies each upload's
+size and MD5.
+
+**What R2 can enforce.** R2 API tokens are scoped to buckets and grant
+Admin, Object Read & Write, or Object Read; there is no write-only or
+append-only token, and the server's token needs read and delete to list and
+prune. A bucket lock rule makes objects under a prefix impossible to delete
+or overwrite until they reach an age, whoever asks; it is the only R2
+control that keeps a stolen server token from destroying recent backups.
+Keep it shorter than the 7-day daily retention, or pruning fails and alerts.
+`rclone copy --immutable` refuses to overwrite a backup, but that is the
+client's own check.
+
+### Setting up backups
+
+1. Install the tools: `sudo apt install age`, and rclone 1.60 or later
+   from <https://rclone.org/downloads/> (the `.deb` package; Ubuntu 22.04's
+   apt rclone is too old for the R2 provider). `ssh-keygen` comes with
+   OpenSSH.
+2. On your own machine, create the age key pair. Keep
+   `loreum-backup-key.txt` in the password manager and one offline copy;
+   never put it on the server:
+
+   ```sh
+   age-keygen -o loreum-backup-key.txt   # prints "Public key: age1..."
+   ```
+
+   A second key pair, held by someone else, guards against losing the
+   first; list both public keys and either decrypts.
+
+3. In Cloudflare, create the bucket `loreum-backups`, an R2 API token with
+   Object Read & Write on that bucket only, and a second token with Object
+   Read on it for restores. Add a bucket lock rule (R2 > bucket > Settings >
+   Bucket lock) of 5 days on the `production/` prefix.
+4. In Healthchecks.io, create a check with the cron schedule `30 2 * * *`
+   in UTC and a grace time of 1 hour, and copy its ping URL.
+5. On the server, from the live slot:
+
+   ```sh
+   sudo install -d -m 700 /etc/loreum
+   sudo install -m 600 /opt/loreum/ops/backup/backup.env.example /etc/loreum/backup.env
+   sudoedit /etc/loreum/backup.env    # R2 token, endpoint, ping URL
+   echo "age1..." | sudo tee /etc/loreum/backup-recipients.txt
+   sudo ssh-keygen -t ed25519 -N '' -C loreum-backup -f /etc/loreum/backup-signing-key
+   # The allowed signers line for restore machines:
+   echo "loreum-backup namespaces=\"loreum-backup\" $(sudo cat /etc/loreum/backup-signing-key.pub)"
+   sudo install -D -m 755 -t /usr/local/lib/loreum-backup \
+     /opt/loreum/ops/backup/loreum-backup /opt/loreum/ops/backup/loreum-restore \
+     /opt/loreum/ops/backup/retention.sh
+   sudo install -m 644 -t /etc/systemd/system \
+     /opt/loreum/ops/backup/loreum-backup.service /opt/loreum/ops/backup/loreum-backup.timer
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now loreum-backup.timer
+   sudo systemctl start loreum-backup.service
+   journalctl -u loreum-backup -n 30
+   ```
+
+   Save the allowed signers line in the password manager beside the age
+   key: restore machines pin it. The service runs as root, which can read
+   the env files and use Docker. The installed copies are owned by root;
+   repeat the two `install` commands when a release changes `ops/backup`.
+
+6. Run the restore drill below once, and again after any change to the
+   backup setup.
+
+### Restoring a backup
+
+`loreum-restore` restores only a backup named with `--backup`
+(`--list` prints the names) and refuses names dated in the future. It
+downloads that backup, verifies the manifest's signature against
+`BACKUP_ALLOWED_SIGNERS` and that the manifest names this backup, checks
+every file against the manifest, and only then decrypts. By default it
+restores into a throwaway `postgres:18-alpine` container with no network,
+checks that every migration in the backup finished and that the main tables
+are readable, prints their row counts, and removes the container (`--keep`
+leaves it for inspection). With `--env-dir` it also decrypts the env files
+into a new directory, refusing an archive with links, special files, or
+absolute or `..` paths.
+
+**Drill.** Run it on your own machine, so the private key stays off the
+server. It needs age, rclone, OpenSSH, and Docker. Put a `backup.env` there
+with `BACKUP_REMOTE`, the read-only R2 token, and `BACKUP_ALLOWED_SIGNERS`
+pointing at a file holding the saved allowed signers line, then:
+
+```sh
+export BACKUP_CONFIG=./backup.env
+ops/backup/loreum-restore --list | head -n 3
+ops/backup/loreum-restore --backup 2026-12-15T023012Z --identity ~/loreum-backup-key.txt
+```
+
+Compare the printed counts with production's, which differ only by the
+writes since the backup.
+
+**Recovery.** To replace the production database, stop both slots' APIs
+(`pm2 stop loreum-api-blue loreum-api-green`), rename the damaged database
+(`ALTER DATABASE lorekeeper RENAME TO lorekeeper_damaged`), and restore the
+chosen backup into the running Compose container. It asks you to type the
+backup's name before it writes:
+
+```sh
+loreum-restore --backup <name> --identity <key file> \
+  --into-container loreum-postgres --target-db lorekeeper
+```
+
+On a new server, add `--env-dir <new directory>` to recover the env files.
+Start the live slot's API, and drop the renamed database once the restored
+one is confirmed. This path runs the dump's SQL as the Compose superuser,
+which is why it takes only a signed backup named on purpose.
+
+## Billing with Stripe
+
+Billing is off until `BILLING_ENABLED=true`. Before that, every account has
+every feature and Free's image storage (or its complimentary plan's), and
+no billing endpoint works. Set up Stripe in test mode first, then repeat in
+live mode with live keys.
+
+1. **Products and prices.** Create a product "Loreum Pro" with two recurring
+   prices in USD, $8 a month and $80 a year, and a product "Extra storage"
+   with two recurring prices billed per unit (one unit is one 10 GB block),
+   $2 a month and $20 a year. A subscription's items must share one billing
+   interval, so each Pro interval has its own add-on price. Set every
+   price's tax behavior to **exclusive**. Put the price ids in
+   `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`,
+   `STRIPE_PRICE_STORAGE_ADDON` (monthly; the name predates the yearly
+   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`. Team is not sold yet.
+2. **Stripe Tax.** Turn on Stripe Tax, set the origin address and the
+   products' tax code (software as a service), and add a registration for
+   each place Loreum must collect tax. Checkout collects a billing address
+   and adds tax where a registration applies.
+3. **Customer portal** (Settings > Billing > Customer portal). Allow
+   updating payment methods and viewing invoices. Allow cancelling
+   subscriptions **at the end of the billing period**. Leave **switching
+   plans off**, and set the default return URL to
+   `https://loreum.app/account`. Owners switch between monthly and yearly
+   and change storage blocks on the account page: Loreum moves the add-on
+   to the new interval's price in the same update, which the portal can't
+   do, and the portal can't add an item to a subscription.
+4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
+   on Stripe's emails for failed payments, set the retry schedule, and
+   choose to cancel the subscription when retries run out. A past-due
+   account keeps Pro during the retries.
+5. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
+   on API version `2026-11-18.endive` (the version the API's SDK uses; see
+   `STRIPE_API_VERSION`), listening for `checkout.session.completed`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid`, and
+   `invoice.payment_failed`. Put its signing secret in
+   `STRIPE_WEBHOOK_SECRET`.
+6. **Keys.** Put the secret key (or a restricted key with write access to
+   Customers, Checkout Sessions, Customer portal, Subscriptions, and
+   Refunds, and read access to Invoices) in `STRIPE_SECRET_KEY`. The API refuses webhook events whose mode differs
+   from the key's.
+7. Set `BILLING_ENABLED=true` and restart the live slot's API
+   (`pm2 restart loreum-api-<slot> --update-env`). On its first start with
+   billing on, the API records the moment in `billing_start` and marks
+   every world that exists then as grandfathered, so those worlds stay
+   editable on every plan. Later starts leave worlds as they are.
+
+To test locally, install the Stripe CLI and forward events to the API; the
+command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
+
+```bash
+stripe listen --forward-to localhost:3021/v1/billing/webhook
+stripe trigger customer.subscription.updated
+```
+
+Checkout in test mode takes the card `4242 4242 4242 4242`; the card
+`4000 0000 0000 0341` attaches and then fails, which tests past-due accounts.
+
+Starting a checkout expires the account's other open checkouts. If two
+checkouts still both complete, the webhook keeps the subscription the
+account already has, refunds the second one's payment, cancels it, and logs
+a warning naming both.
+
+When an account drops to a plan with fewer worlds than it has made since
+billing started, its owner is emailed and has 30 days to choose the world
+that stays editable. The hourly `plan-limits` maintenance job then makes the
+others read-only; nothing is deleted, and upgrading or deleting worlds makes
+them editable again.
+
+### Complimentary plans
+
+An admin can give an account Pro (or Team with a number of seats) without
+payment, from the **Accounts** section of `/admin`:
+
+1. Search for the account by part of its username or email, and choose
+   **Open**.
+2. Choose the plan, an optional end date, and a private note such as why the
+   account has it, then choose **Grant complimentary plan**. The same form
+   changes the plan later, and **End complimentary plan now** ends it.
+
+A complimentary plan counts as the account's plan everywhere a paid one
+does: the world limit, history retention, and image storage (per seat on
+Team). With billing off, every account already has every feature, so the
+plan raises the account's image storage to the plan's allowance. A storage
+override set with `pnpm --filter api admin:storage` still replaces the
+allowance, since it is set for one account on purpose.
+
+The account page shows the plan as complimentary with its end date, and
+the API refuses a checkout while it is active. Stripe's webhook never
+changes or removes it. When the account also pays for a plan, the
+complimentary plan applies unless the paid plan is higher, the admin page
+says the account also pays, and the Stripe subscription keeps running until
+someone cancels or refunds it in the Stripe dashboard.
+
+The hourly `plan-limits` maintenance job ends a complimentary plan once its
+end date passes. The account then falls back to its paid plan or to Free,
+and if it has more worlds than that plan allows, the 30-day notice above
+starts. The admin page lists every active complimentary plan and each
+account's history of grants, changes, and ends with the admin who made them
+(recorded in `admin_actions`).
+
 ## Releasing
 
 Every production deploy is a release. Changelog entries are one short line
@@ -760,14 +1484,29 @@ own.
    (`apps/web/app/roadmap/page.tsx`): mark shipped items done and add items
    for shipped work it does not list.
 3. Wait for CI, and squash-merge the PR.
-4. Deploy the merge commit.
-5. Tag it, push the tag, and publish the release:
+4. Tag the merge commit and push the tag. The deploy and the upgrade notes
+   name the release by its tag, so it must exist first:
+
+   ```sh
+   git fetch origin
+   git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+   A pushed tag is never moved: if the deploy fails and needs a code change,
+   that change ships as the next patch release.
+
+5. On the server, deploy the tag (see "Blue/green deploys"); follow the
+   release's upgrade note, and add `--maintenance` when it asks for a
+   maintenance window:
+
+   ```sh
+   loreum-deploy deploy vX.Y.Z
+   ```
+
+6. Publish the release:
 
 ```sh
-git fetch origin
-git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
-git push origin vX.Y.Z
-
 # The CHANGELOG section for X.Y.Z, without its heading
 awk -v v='X.Y.Z' 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## / {exit} f' CHANGELOG.md \
   | sed -e '/./,$!d' > release-notes.md
@@ -815,8 +1554,10 @@ Choose the value from the path a request takes:
 
 - Cloudflare, then a reverse proxy on the same host: `loopback,cloudflare`.
   The proxy must append to `X-Forwarded-For` (nginx:
-  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`) and pass
-  `CF-Connecting-IP` through.
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`; Caddy:
+  `trusted_proxies` covering cloudflared's loopback address, as in
+  `ops/deploy/Caddyfile`) and pass `CF-Connecting-IP` through. Production
+  runs this way: cloudflared, then Caddy, then the live slot.
 - A reverse proxy on the same host, no Cloudflare: `loopback` (the default).
 - A proxy on another host: its address or subnet, such as `10.0.0.5`.
 
@@ -866,25 +1607,40 @@ the API's server accepts are answered as not found without a read. An answer is 
 read, even if the cache still holds it. The web app reads nothing outside a
 visitor's request.
 
-**Metrics.** Set `METRICS_TOKEN` to turn on `GET /v1/metrics`, which
-Prometheus can scrape with `authorization: { credentials: <token> }`.
-Series: `loreum_http_requests_total` and
-`loreum_http_request_duration_seconds` by method, route pattern, and
-status; `loreum_http_throttled_total` by route and whether the client was a
-credential or an IP; `loreum_image_bytes_served_total`;
-`loreum_project_exports_total`; `loreum_redis_up` (1 while the process is
-connected to Redis); `loreum_rate_limit_storage_failures_total` (rate limit
-checks that could not reach Redis and allowed the request); and Node process
-metrics. Which client is
-responsible appears in the alerts and logs, not in labels. Counters belong to
-one API process, so scrape each process.
+**Metrics.** Set `METRICS_PORT` to serve `GET /metrics` for Prometheus on
+`127.0.0.1:<METRICS_PORT>`, a server separate from the public API. It
+listens on loopback only, so only a process on the same machine (Alloy, see
+"Monitoring") can reach it, and it needs no token. The public API has no
+metrics route. Series:
+
+- `loreum_http_requests_total` by method, route pattern, and status class
+  (`2xx`, `4xx`, `5xx`), and `loreum_http_request_duration_seconds` by
+  method and route pattern. Paths that match no route share the label
+  `unmatched`, and ids never appear in a label.
+- `loreum_http_throttled_total`: rate-limit refusals by route and whether
+  the client was a credential or an IP.
+- `loreum_queue_jobs` by queue and state (`waiting`, `active`, `delayed`),
+  and `loreum_queue_failed_jobs` by queue.
+- `loreum_readiness_check` by check (`postgres`, `redis`,
+  `queue_workers`): 1 while it passes.
+- `loreum_db_pool_connections` by state (`in_use`, `idle`),
+  `loreum_db_pool_waiting_queries`, and `loreum_db_connection_errors_total`.
+- `loreum_outbound_email_failures_total` by kind.
+- `loreum_image_bytes_served_total`, `loreum_project_exports_total`,
+  `loreum_redis_up`, `loreum_rate_limit_storage_failures_total` (rate limit
+  checks that could not reach Redis and allowed the request), and Node
+  process metrics.
+
+Which client is responsible appears in the alerts and logs, not in labels.
+Counters belong to one API process: give each process its own
+`METRICS_PORT` and scrape each one.
 
 **Alerts.** The API counts, per credential or IP and across processes,
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
 The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
-repeatedly" is logged, emailed to `ALERT_EMAIL_TO` when it is set (see
-"Email" below), and posted
+repeatedly" is logged, emailed to the operator alert recipients (see
+"Operator alerts" below and "Email"), and posted
 to `ALERT_WEBHOOK_URL` when that is set, as JSON with `text` (Slack) and
 `content` (Discord). The credential is shortened so the message cannot be
 used to look it up, and messages never contain tokens or passwords. When an
@@ -912,7 +1668,7 @@ but its reply was lost, or when the row could not be updated after the
 send. A failed send is tried again 5
 minutes, 20 minutes, 1 hour, 2 hours, and 4 hours after the first try; a job
 that fails every try stays in the queue's failed set for 30 days (up to 10,000 per queue; an alert goes out when a queue holds 1,000), its last error is
-logged, and `loreum_queue_failed_jobs` in `/v1/metrics` counts it. The Redis
+logged, and the metric `loreum_queue_failed_jobs` counts it. The Redis
 outage alert cannot use a queue kept in Redis, so the API process sends it
 directly, in the background. Each step of a send has its own 10-second
 limit: connecting, the server's greeting, and each wait for the server's
@@ -921,6 +1677,50 @@ emails go out per UTC day across all processes; alerts past that are
 recorded as held back and listed in a digest, sent hourly once the day's
 limit allows. Without `SMTP_HOST` each email is written to the log
 instead.
+
+## Monitoring
+
+The app server runs Grafana Alloy, which scrapes the API's metrics port and
+the host's CPU, memory, and disk, tails the PM2 logs, and pushes both to the
+monitoring host. There, Prometheus and Grafana alerting evaluate the rules
+in `ops/monitoring/alerts.yml` and notify Discord and email; GlitchTip
+receives error reports from the API and the web app. An external uptime
+checker requests `GET https://api.loreum.app/v1/ready`. Nothing pages while
+everything works.
+
+- `ops/monitoring/alloy.alloy`: the Alloy configuration for the app server.
+  Its header lists the environment variables to set (remote write and Loki
+  URLs and their basic auth). It scrapes both blue/green slots, whose APIs
+  `loreum-deploy` starts with `METRICS_PORT` 9465 (blue) and 9466 (green);
+  `METRICS_PORT` in `api.env` applies only to an API started outside the
+  slots.
+- `ops/monitoring/alerts.yml`: alert rules for the API (down, not ready,
+  Postgres or Redis unreachable, 5xx rate, p95 latency, database pool,
+  queue backlog, failed jobs, email failures) and the host (CPU, memory,
+  disk). Lines marked `FILL IN` need values from the monitoring host. Check
+  them with `promtool check rules alerts.yml`.
+- Backups report to Healthchecks, which alerts on a missed run itself.
+- Error reports: set `SENTRY_DSN` for the API and `NEXT_PUBLIC_SENTRY_DSN`
+  for the web app to a GlitchTip project's DSN. Only errors are sent:
+  server errors and uncaught exceptions, never expected 4xx responses.
+  Events carry no cookies, request bodies, query strings, or headers other
+  than `Accept`, `Content-Type`, `Host`, and `User-Agent`. Tokens and
+  passwords in messages are replaced with `[redacted]`, URLs of other sites
+  (such as the alert webhook) are cut to their origin, and database errors
+  are reported by class, code, and model only, since their messages can
+  quote stored values. Releases are named
+  `loreum-api@<version>` and `loreum-web@<version>`. Browser stack traces
+  stay minified, since no source maps are uploaded.
+
+**Operator alerts.** The API's own alerts (possible abuse, a Redis outage,
+failed jobs piling up, and the daily digest of held-back alerts) are emailed
+to every admin who turned on "Email me operator alerts" in the Operator
+alerts section of their account page, at the address they entered there or
+their sign-in email. Accounts without the ADMIN role cannot see or use the
+setting. While no admin has turned it on, alerts go to `ALERT_EMAIL_TO`;
+once one has, remove `ALERT_EMAIL_TO`, which a later release stops reading.
+If the database cannot be read when an alert is sent, the API uses the last
+list it read.
 
 ## Cloudflare edge caching of images
 
@@ -976,7 +1776,23 @@ curl -si -X POST https://api.loreum.app/v1/mcp/<slug> -H 'content-type: applicat
 ## Health Checks
 
 ```
+GET /v1/ready
+```
+
+Readiness, for an external uptime checker: `200 {"status":"ready"}` when
+Postgres answers a query, Redis answers `PING`, and the queue workers are
+running (or, in the idle blue/green slot, paused), each within 2 seconds;
+otherwise `503 {"status":"unavailable"}`. The body never says which check
+failed: the API logs that when the result changes, and
+`loreum_readiness_check` shows it. A result is reused for 5 seconds, so
+frequent requests cost one round of checks.
+
+```
 GET /v1/health
 ```
 
-Returns status of database, Redis, and R2 connectivity.
+Liveness: answers while the process runs. Returns `status` (`healthy` or
+`degraded`, by whether the database answered), the database check, and
+`queueWorkers`: `running`, or `pausing` and then `paused` in the idle
+blue/green slot. The answer is 200 in every case, so checks must read
+`status`.

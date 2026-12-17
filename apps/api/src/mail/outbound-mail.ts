@@ -2,12 +2,20 @@ import { Injectable, Logger } from "@nestjs/common";
 import nodemailer from "nodemailer";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
+import { MetricsService } from "../observability/metrics.service";
 
-export type OutboundEmailKind = "OPS_ALERT";
+/**
+ * OPS_ALERT goes to the operator; PLAN_LIMIT_NOTICE tells an account owner
+ * that their plan no longer covers all their worlds (PlanLimitsService);
+ * EMAIL_VERIFICATION_CODE carries the code an account enters to prove its
+ * address (EmailVerificationService).
+ */
+export type OutboundEmailKind =
+  "OPS_ALERT" | "PLAN_LIMIT_NOTICE" | "EMAIL_VERIFICATION_CODE";
 
 export interface OutgoingMessage {
   kind: OutboundEmailKind;
-  /** The period a recurring email covers; at most one is sent per kind and period. Null for operator alerts. */
+  /** The period a recurring email covers, or the occasion of a one-off notice; at most one is sent per kind and period. Null for operator alerts. */
   periodKey: string | null;
   to: readonly string[];
   subject: string;
@@ -83,6 +91,7 @@ export class OutboundMail {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: AppConfig,
+    private readonly metrics: MetricsService,
   ) {}
 
   async send(message: OutgoingMessage): Promise<SendOutcome> {
@@ -124,18 +133,18 @@ export class OutboundMail {
     const outcome = await this.deliver(message, smtp);
     await this.record(message, outcome, claimed);
     if (outcome.status === "FAILED") {
+      this.metrics.emailFailures.inc({ kind: message.kind });
       this.logger.warn(`${message.kind} email not sent: ${outcome.error}`);
     }
     return outcome;
   }
 
   /**
-   * Emails one digest of the operator alerts held back by the daily cap, if
-   * the cap now allows an email, and marks them listed. Returns how many it
-   * listed. Run hourly by the maintenance queue.
+   * Emails `to` one digest of the operator alerts held back by the daily
+   * cap, if the cap now allows an email, and marks them listed. Returns how
+   * many it listed. Run hourly by the maintenance queue.
    */
-  async sendDigest(): Promise<number> {
-    const to = this.config.mail.alertTo;
+  async sendDigest(to: readonly string[]): Promise<number> {
     if (to.length === 0 || (await this.opsAlertCapReached())) return 0;
     const held = await this.prisma.outboundEmail.findMany({
       where: { kind: "OPS_ALERT", status: "OVER_BUDGET", digestedAt: null },

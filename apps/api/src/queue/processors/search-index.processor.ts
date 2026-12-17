@@ -2,7 +2,8 @@ import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger } from "@nestjs/common";
 import { Job } from "bullmq";
 
-@Processor("search-index")
+// QueueWorkerGate starts the worker (autorun: false).
+@Processor("search-index", { autorun: false })
 export class SearchIndexProcessor extends WorkerHost {
   private readonly logger = new Logger(SearchIndexProcessor.name);
 

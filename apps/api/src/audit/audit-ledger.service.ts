@@ -415,6 +415,15 @@ export class AuditLedgerService {
     let renameLocked = batch?.renameLocked ?? false;
     // The last entry recorded for each record, keyed "Model:id".
     const recordedEntries = new Map<string, string>();
+    // Projects this transaction has found writable (see assertWritable).
+    const writableProjects = new Set<string>();
+    // Every write captures or records, so checking both refuses any write
+    // to a read-only world before it commits.
+    const assertWritable = async (projectId: string) => {
+      if (writableProjects.has(projectId)) return;
+      await this.entitlements.assertProjectWritable(tx, projectId);
+      writableProjects.add(projectId);
+    };
 
     const ledger: LedgerWriter = {
       enabled: audit !== undefined,
@@ -422,6 +431,7 @@ export class AuditLedgerService {
         changedProjects.add(projectId);
       },
       capture: async (projectId, model, targetId, purpose, options) => {
+        await assertWritable(projectId);
         const ref = { projectId, model, targetId };
         const newName = isRenameableModel(model) ? options?.newName : undefined;
         // Decided from an unlocked read, so plain edits that resend the
@@ -459,6 +469,7 @@ export class AuditLedgerService {
         });
       },
       record: async (input) => {
+        await assertWritable(input.projectId);
         const rename = await renameOf(tx, input, priorNames);
         if (rename && !renameLocked) {
           // A write renamed a record without declaring newName; renaming
@@ -787,6 +798,8 @@ export class AuditLedgerService {
   ) {
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx, ledger) => {
+      // An undo writes its entries directly, not through the ledger writer.
+      await this.entitlements.assertProjectWritable(tx, projectId);
       const found = await tx.ledgerEntry.findFirst({
         where: {
           id: entryId,

@@ -1,0 +1,178 @@
+# Prometheus alerting rules for Loreum. Load into Prometheus (rule_files) or
+# import into Grafana alerting as data-source-managed rules. Every rule names
+# a condition that needs a person; nothing here fires during normal traffic.
+#
+# The lead must check before loading:
+#   - FILL IN: the `job` names match the Alloy config (loreum-api, node).
+#   - FILL IN: `instance` labels; rules group by instance so a second server
+#     alerts separately.
+#   - FILL IN: LoreumPublicEndpointDown needs the external uptime checker to
+#     write probe_success (blackbox exporter or Grafana synthetic monitoring)
+#     with job="loreum-ready". Delete the rule if the checker alerts by itself.
+#   - Backups are checked by Healthchecks (a missed ping alerts from there),
+#     so no rule here covers them.
+groups:
+  - name: loreum-api
+    rules:
+      - alert: LoreumApiDown
+        # Neither blue/green slot answers. The idle slot is stopped during
+        # each deploy's build and after stop-idle, so one slot down is
+        # normal; LoreumPublicEndpointDown covers the live slot behind Caddy.
+        expr: max by (instance) (up{job="loreum-api"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No Loreum API process on {{ $labels.instance }} has answered a metrics scrape for 2 minutes."
+
+      - alert: LoreumApiMetricsMissing
+        # Alloy stopped sending: the API, Alloy, or the push path is down.
+        expr: absent_over_time(up{job="loreum-api"}[5m])
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No Loreum API metrics have arrived for 10 minutes; check the API process and Alloy."
+
+      - alert: LoreumNotReady
+        expr: min by (instance) (loreum_readiness_check) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Loreum API on {{ $labels.instance }} is not ready: a readiness check has failed for 2 minutes."
+
+      - alert: LoreumPostgresDown
+        expr: loreum_readiness_check{check="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The Loreum API on {{ $labels.instance }} cannot query Postgres."
+
+      - alert: LoreumRedisDown
+        expr: loreum_readiness_check{check="redis"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The Loreum API on {{ $labels.instance }} cannot reach Redis; rate limits and the job queue are off."
+
+      - alert: LoreumQueueWorkersStopped
+        expr: loreum_readiness_check{check="queue_workers"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A queue worker in the Loreum API on {{ $labels.instance }} has stopped taking jobs."
+
+      - alert: LoreumPublicEndpointDown
+        # FILL IN: requires probe_success from the external uptime checker.
+        expr: probe_success{job="loreum-ready"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "https://api.loreum.app/v1/ready has failed from outside for 3 minutes."
+
+      - alert: LoreumHigh5xxRate
+        expr: |
+          sum by (instance) (rate(loreum_http_requests_total{status_class="5xx"}[5m]))
+            / sum by (instance) (rate(loreum_http_requests_total[5m]))
+            > 0.05
+          and sum by (instance) (rate(loreum_http_requests_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of Loreum API requests on {{ $labels.instance }} have failed with a server error for 10 minutes."
+
+      - alert: LoreumSlowRequests
+        expr: |
+          histogram_quantile(0.95,
+            sum by (instance, le) (rate(loreum_http_request_duration_seconds_bucket{route!="unmatched"}[5m]))
+          ) > 2
+          and sum by (instance) (rate(loreum_http_requests_total[5m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The 95th percentile Loreum API response time on {{ $labels.instance }} has been over 2 seconds for 15 minutes."
+
+      - alert: LoreumDatabasePoolExhausted
+        expr: loreum_db_pool_waiting_queries > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queries on {{ $labels.instance }} have waited for a free Postgres connection for 5 minutes."
+
+      - alert: LoreumQueueBacklog
+        # Waiting jobs that keep growing: workers are stuck or too slow.
+        # Every API process reports the same Redis queues, so max, not sum,
+        # while both blue/green slots run.
+        expr: |
+          max by (instance, queue) (loreum_queue_jobs{state="waiting"}) > 100
+          and max by (instance, queue) (delta(loreum_queue_jobs{state="waiting"}[30m])) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The {{ $labels.queue }} queue has more than 100 waiting jobs and has kept growing for 30 minutes."
+
+      - alert: LoreumFailedJobs
+        # New jobs that failed every try. The API also emails at 1,000.
+        # Each process reports the same queues, so max, not sum.
+        expr: max by (instance, queue) (increase(loreum_queue_failed_jobs[1h])) > 10
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 10 jobs in the {{ $labels.queue }} queue failed every try in the last hour; their errors are in the API log."
+
+      - alert: LoreumEmailFailing
+        expr: increase(loreum_outbound_email_failures_total[1h]) > 3
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Loreum could not send {{ $value | humanize }} emails in the last hour; alert email may not be arriving."
+
+  - name: loreum-host
+    rules:
+      - alert: HostCpuHigh
+        expr: |
+          1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU on {{ $labels.instance }} has been over 90% busy for 15 minutes."
+
+      - alert: HostMemoryLow
+        expr: |
+          node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Less than 10% of memory on {{ $labels.instance }} has been available for 10 minutes."
+
+      - alert: HostDiskLow
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Less than 10% of {{ $labels.mountpoint }} on {{ $labels.instance }} is free."
+
+      - alert: HostDiskFillingUp
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 24 * 3600) < 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} will be full within a day at the current rate."

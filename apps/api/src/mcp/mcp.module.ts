@@ -15,6 +15,7 @@ import { OAuthModule } from "../oauth/oauth.module";
 import { ReferencesModule } from "../references/references.module";
 import { ImagesModule } from "../images/images.module";
 import { ImageStorageModule } from "../images/image-storage.module";
+import { MapsModule } from "../maps/maps.module";
 import {
   NodeRemoteImageTransport,
   REMOTE_IMAGE_TRANSPORT,
@@ -43,6 +44,7 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
     ReferencesModule,
     ImagesModule,
     ImageStorageModule,
+    MapsModule,
   ],
   controllers: [McpController],
   providers: [

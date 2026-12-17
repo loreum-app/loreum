@@ -80,17 +80,19 @@ describe("the wiki's world layout", () => {
 
   // The relationship map fills the page below the wiki header, so it is the
   // one wiki page outside the article grid's route group.
-  it("puts every wiki page except the relationship map in the article grid", () => {
+  it("puts every wiki page except the relationship map and maps in the article grid", () => {
     expect(wikiPageFiles()).toEqual([
       "(article)/entities/[entitySlug]/page.tsx",
       "(article)/entities/page.tsx",
       "(article)/lore/[loreSlug]/page.tsx",
       "(article)/lore/page.tsx",
+      "(article)/maps/page.tsx",
       "(article)/page.tsx",
       "(article)/storyboard/page.tsx",
       "(article)/storyboard/plotlines/[plotlineSlug]/page.tsx",
       "(article)/storyboard/works/[workSlug]/page.tsx",
       "(article)/timeline/page.tsx",
+      "maps/[mapSlug]/page.tsx",
       "relationships/page.tsx",
     ]);
   });

@@ -101,8 +101,8 @@ function TagPicker({
         if (stale) return;
         setLoadError(
           err instanceof ApiError
-            ? `Couldn't load the project's tags: ${err.message}`
-            : "Couldn't load the project's tags",
+            ? `Couldn't load the world's tags: ${err.message}`
+            : "Couldn't load the world's tags",
         );
       });
     return () => {

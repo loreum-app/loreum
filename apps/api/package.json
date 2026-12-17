@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
@@ -19,6 +19,7 @@
     "db:backfill-name-slugs": "tsx prisma/backfill-name-slugs.ts",
     "db:backfill-slugs": "tsx prisma/backfill-slugs.ts",
     "db:backfill-word-counts": "tsx prisma/backfill-word-counts.ts",
+    "db:backfill-event-locations": "tsx prisma/backfill-event-locations.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
     "images:backfill-variants": "tsx scripts/backfill-image-variants.ts"
@@ -44,6 +45,7 @@
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "@prometheus-io/client": "^0.16.1",
+    "@sentry/node": "^11.27.0",
     "bullmq": "^6.3.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -58,12 +60,14 @@
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "passport-jwt": "^4.0.1",
+    "passport-oauth2": "^1.8.0",
     "pg": "^8.23.0",
     "pg-connection-string": "^2.14.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "saxes": "6.0.0",
     "sharp": "0.35.6",
+    "stripe": "23.3.0",
     "zod": "^4.5.4"
   },
   "devDependencies": {
@@ -76,10 +80,12 @@
     "@types/node": "^26.4.1",
     "@types/passport-google-oauth20": "^2.0.17",
     "@types/passport-jwt": "^4.0.1",
+    "@types/passport-oauth2": "^1.8.0",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^5.0.0",
     "eslint": "^10.10.0",
+    "nock": "^15.0.7",
     "prisma": "^7.10.0",
     "supertest": "^7.2.2",
     "tsx": "^4.23.13",

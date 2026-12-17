@@ -13,6 +13,8 @@ import {
   TimelineHud,
   WikiHud,
 } from "@/components/landing/hud";
+import { DISCORD_INVITE_URL } from "@/lib/community";
+import { DiscordIcon } from "@/components/brand-icons";
 
 const index = [
   { n: "01", label: "Knowledge graph", href: "#graph" },
@@ -68,7 +70,7 @@ const features = [
     n: "04",
     label: "Public wiki",
     title: "Publish your world for readers and players.",
-    body: "Turn any project into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your project.",
+    body: "Turn any world into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your world.",
     points: [
       "Public, unlisted, or private, switchable at any time",
       "Clean, readable pages with your world's links intact",
@@ -129,7 +131,7 @@ const more = [
   {
     title: "Connections & API keys",
     tag: "OAuth 2.1 · REST",
-    body: "AI apps connect through OAuth and appear in your connected apps, where you can revoke them. Scripts use project-scoped API keys.",
+    body: "AI apps connect through OAuth and appear in your connected apps, where you can revoke them. Scripts use API keys that each work for one world.",
   },
 ];
 
@@ -193,7 +195,7 @@ export default function Home() {
           className="absolute inset-x-0 bottom-0 -z-10 h-32 bg-gradient-to-b from-transparent to-background"
         />
 
-        <div className="mx-auto flex min-h-[calc(100svh-3.5rem)] max-w-7xl flex-col px-4 sm:px-6">
+        <div className="relative mx-auto flex min-h-[calc(100svh-3.5rem)] max-w-7xl flex-col px-4 sm:px-6">
           {/*
            * The copy column must end left of the hologram panels, at about
            * 40% of the viewport. On large screens that means subtracting the
@@ -225,6 +227,15 @@ export default function Home() {
             <p className="eyebrow animate-rise mt-8 text-muted-foreground [animation-delay:360ms]">
               Free plan · Open source (AGPL-3.0) · Works with any MCP client
             </p>
+            <a
+              href={DISCORD_INVITE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="eyebrow animate-rise mt-6 inline-flex items-center gap-2 self-start text-foreground/80 transition-colors [animation-delay:420ms] hover:text-foreground sm:hidden"
+            >
+              <DiscordIcon className="size-4" />
+              Join our Discord
+            </a>
           </div>
 
           <nav
@@ -240,6 +251,19 @@ export default function Home() {
               </a>
             ))}
           </nav>
+
+          <a
+            href={DISCORD_INVITE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group absolute right-6 top-1/2 hidden -translate-y-1/2 flex-col items-center gap-3 rounded-full border border-foreground/15 bg-background/75 px-2 py-4 shadow-sm backdrop-blur-md transition-colors hover:bg-background/90 sm:flex"
+          >
+            <span className="eyebrow rotate-180 text-foreground [writing-mode:vertical-rl]">
+              Join our Discord
+            </span>
+            <span aria-hidden className="h-6 w-px bg-foreground/25" />
+            <DiscordIcon className="size-5 text-foreground transition-colors group-hover:text-signal" />
+          </a>
         </div>
       </section>
 
@@ -437,7 +461,7 @@ export default function Home() {
                 View on GitHub
               </a>
               <a
-                href="https://discord.gg/A2s5gZ8rcz"
+                href={DISCORD_INVITE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={secondaryCta}

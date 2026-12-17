@@ -7,6 +7,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
+import { WhenWritable } from "@/lib/project-context";
 import {
   SectionEditButton,
   SectionForm,
@@ -16,7 +17,8 @@ import {
 /**
  * Top of a storyboard record (a work or a plotline): eyebrow, title, and a
  * line of facts. The title is its own section with an Edit button, as on
- * entity and lore records. Delete asks for confirmation first.
+ * entity and lore records. Delete asks for confirmation first; a read-only
+ * world hides it.
  */
 export function RecordHeader({
   eyebrow,
@@ -70,14 +72,16 @@ export function RecordHeader({
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {actions}
-          <Button
-            variant="ghost"
-            onClick={() => setConfirmingDelete(true)}
-            className="text-muted-foreground hover:text-destructive"
-          >
-            <Trash2 />
-            Delete
-          </Button>
+          <WhenWritable>
+            <Button
+              variant="ghost"
+              onClick={() => setConfirmingDelete(true)}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <Trash2 />
+              Delete
+            </Button>
+          </WhenWritable>
         </div>
       </div>
       <ConfirmDeleteDialog

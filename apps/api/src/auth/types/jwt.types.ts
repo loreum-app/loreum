@@ -1,4 +1,5 @@
 import { Role, ApiKeyPermission } from "../../../generated/prisma/client";
+import type { OAuthProvider } from "../oauth/providers";
 
 export interface JwtPayload {
   sub: string; // userId
@@ -13,6 +14,12 @@ export interface JwtPayload {
 export interface AuthUser {
   id: string;
   email: string;
+  /**
+   * Whether the account proved its address. False only for a signed-in
+   * session; EmailVerifiedInterceptor then refuses every route not marked
+   * @AllowUnverifiedEmail().
+   */
+  emailVerified: boolean;
   roles: Role[];
   sessionId: string;
   /** Present when authenticated via API key instead of JWT session */
@@ -24,15 +31,32 @@ export interface AuthUser {
   };
 }
 
+/** A provider account as the provider describes it after a sign-in. */
 export interface OAuthUserData {
-  provider: string;
+  provider: OAuthProvider;
   providerId: string;
-  email: string;
+  /** Null when the provider account has no email address. */
+  email: string | null;
+  /**
+   * True only when the provider states it has verified the email. Only
+   * Google's statement is trusted (trustsEmailVerification).
+   */
+  emailVerified: boolean;
   name?: string;
   avatarUrl?: string;
 }
 
-export interface OAuthResult {
-  user: AuthUser;
-  token: string;
-}
+export type OAuthLoginResult =
+  | { kind: "signed-in"; user: AuthUser; token: string }
+  /**
+   * A first sign-in whose address another account gives: the user confirms
+   * a new account first (see PendingSignup). Nothing was created.
+   */
+  | { kind: "confirm-signup"; email: string }
+  | { kind: "refused"; reason: OAuthSignInRefusal };
+
+/**
+ * Why a sign-in was refused. Every account needs an address, and a new
+ * account's address comes from the provider.
+ */
+export type OAuthSignInRefusal = "email_missing";

@@ -76,6 +76,7 @@ const WORLD_COLLECTIONS = new Set([
   "galaxy",
   "relationships",
   "search-index",
+  "maps",
 ]);
 
 /** Records of one world, addressed by slug. */
@@ -96,7 +97,7 @@ const WORLD_RECORDS = new Set(["entities", "lore", "plotlines", "works"]);
  * choose them.
  */
 type CachePolicy =
-  | { kind: "record"; field: "slug" | "handle"; key: string }
+  | { kind: "record"; field: "slug" | "handle" | "map.slug"; key: string }
   | { kind: "collection" }
   | { kind: "entity-filter"; world: string; query: string }
   | { kind: "none" };
@@ -144,6 +145,11 @@ function cachePolicy(path: string): CachePolicy {
   ) {
     const slug = decoded(record!);
     if (slug !== null) return { kind: "record", field: "slug", key: slug };
+  }
+  // A map's view names its map's slug under `map`.
+  if (segments.length === 4 && query === undefined && collection === "maps") {
+    const slug = decoded(record!);
+    if (slug !== null) return { kind: "record", field: "map.slug", key: slug };
   }
   if (
     segments.length === 4 &&
@@ -267,11 +273,14 @@ export async function wikiGet<T>(path: string): Promise<T | null> {
 
 function isCanonical(body: unknown, policy: CachePolicy): boolean {
   if (policy.kind !== "record") return true;
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    (body as Record<string, unknown>)[policy.field] === policy.key
-  );
+  let value: unknown = body;
+  for (const key of policy.field.split(".")) {
+    value =
+      typeof value === "object" && value !== null
+        ? (value as Record<string, unknown>)[key]
+        : undefined;
+  }
+  return value === policy.key;
 }
 
 function bodyOf<T>(answer: WikiAnswer): T | null {

@@ -1,94 +1,16 @@
-import type { FieldDefinition } from "@loreum/types";
+import type { FieldDefinition, FieldPlacement } from "@loreum/types";
+import { isEmptyFieldValue } from "@loreum/references";
+
+export {
+  abilityModifierLabel,
+  formatFieldValue,
+  isEmptyFieldValue,
+  readFieldValue,
+  type ReadFieldValue,
+} from "@loreum/references";
 
 /** Custom field values keyed by field key; null clears a value on save. */
 export type FieldValues = Record<string, unknown>;
-
-/**
- * A stored value read as its field's type. `legacy` is true when the stored
- * value cannot be read as that type without guessing, for example "lots" in a
- * number field: `value` is then the stored value unchanged, so it can still be
- * shown and is never overwritten unless the user replaces it.
- */
-export interface ReadFieldValue {
-  value: unknown;
-  legacy: boolean;
-}
-
-const TRUE_WORDS = new Set(["true", "yes", "y", "1"]);
-const FALSE_WORDS = new Set(["false", "no", "n", "0"]);
-
-function typed(value: unknown): ReadFieldValue {
-  return { value, legacy: false };
-}
-
-function legacy(value: unknown): ReadFieldValue {
-  return { value, legacy: true };
-}
-
-/**
- * Reads a stored value as its field's type. Values saved before the API
- * stored typed JSON are strings ("240", "true", "Common, Elvish"); those that
- * convert without loss come back typed, the rest come back as stored.
- */
-export function readFieldValue(
-  field: Pick<FieldDefinition, "type">,
-  raw: unknown,
-): ReadFieldValue {
-  if (raw === undefined || raw === null) return typed(null);
-
-  switch (field.type) {
-    case "number": {
-      if (typeof raw === "number")
-        return Number.isFinite(raw) ? typed(raw) : legacy(raw);
-      if (typeof raw === "string" && raw.trim() !== "") {
-        const parsed = Number(raw.trim());
-        return Number.isFinite(parsed) ? typed(parsed) : legacy(raw);
-      }
-      return raw === "" ? typed(null) : legacy(raw);
-    }
-    case "boolean": {
-      if (typeof raw === "boolean") return typed(raw);
-      if (typeof raw === "string") {
-        const word = raw.trim().toLowerCase();
-        if (word === "") return typed(null);
-        if (TRUE_WORDS.has(word)) return typed(true);
-        if (FALSE_WORDS.has(word)) return typed(false);
-      }
-      return legacy(raw);
-    }
-    case "multi_select": {
-      if (Array.isArray(raw)) {
-        return raw.every((v) => typeof v === "string")
-          ? typed(raw)
-          : legacy(raw);
-      }
-      if (typeof raw === "string") {
-        const items = raw
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        return typed(items.length ? items : null);
-      }
-      return legacy(raw);
-    }
-    default: {
-      if (typeof raw === "string") return typed(raw === "" ? null : raw);
-      if (typeof raw === "number" || typeof raw === "boolean") {
-        return typed(String(raw));
-      }
-      return legacy(raw);
-    }
-  }
-}
-
-export function isEmptyFieldValue(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === null ||
-    value === "" ||
-    (Array.isArray(value) && value.length === 0)
-  );
-}
 
 /**
  * The changes to send on save: schema fields whose value differs from the
@@ -132,50 +54,78 @@ export function missingRequiredFields(
 export function httpUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
-    const { protocol } = new URL(value);
-    return protocol === "http:" || protocol === "https:" ? value : null;
+    // Return the parsed form, not the stored text, so the link the browser
+    // follows is exactly the address that was checked.
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.href
+      : null;
   } catch {
     return null;
   }
 }
 
 /**
- * A value as plain text: numbers with their unit, booleans as Yes or No, lists
- * joined with commas. Entity references are shown by the caller, which knows
- * the entity names.
+ * Whether a field's values read better as a block under the label than beside
+ * it: long text, which can run to paragraphs with line breaks.
  */
-export function formatFieldValue(
-  field: Pick<FieldDefinition, "type" | "unit"> | undefined,
-  raw: unknown,
-): string {
-  const { value } = field ? readFieldValue(field, raw) : typed(raw);
-  if (isEmptyFieldValue(value)) return "";
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "number") {
-    const text = value.toLocaleString("en-US", { maximumFractionDigits: 6 });
-    return field?.unit ? `${text} ${field.unit}` : text;
-  }
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+export function isBlockField(field: Pick<FieldDefinition, "type">): boolean {
+  return field.type === "textarea";
+}
+
+/** Where a record's page shows the field; the summary unless it says sheet. */
+export function fieldPlacement(
+  field: Pick<FieldDefinition, "placement">,
+): FieldPlacement {
+  return field.placement === "sheet" ? "sheet" : "summary";
+}
+
+/** The schema's fields shown in one placement, in schema order. */
+export function fieldsPlacedIn(
+  schema: FieldDefinition[],
+  placement: FieldPlacement,
+): FieldDefinition[] {
+  return schema.filter((f) => fieldPlacement(f) === placement);
 }
 
 /**
- * Where a number sits between its field's min and max, from 0 to 1, for a
- * stat bar. Null unless both bounds are set, distinct, and the value is a
- * number; values outside the range are clamped.
+ * How a sheet lays a field out, by its type and display options: an ability
+ * score as a score box with its modifier, long text as a block across the
+ * sheet, a list of options as a cell two columns wide, and anything else as
+ * a cell of the grid.
  */
-export function statFraction(
-  field: Pick<FieldDefinition, "type" | "min" | "max">,
-  raw: unknown,
-): number | null {
-  if (field.type !== "number") return null;
-  if (field.min === undefined || field.max === undefined) return null;
-  if (field.max <= field.min) return null;
-  const { value } = readFieldValue(field, raw);
-  if (typeof value !== "number") return null;
-  const fraction = (value - field.min) / (field.max - field.min);
-  return Math.min(1, Math.max(0, fraction));
+export type SheetCellKind = "score" | "block" | "wide" | "cell";
+
+export function sheetCellKind(
+  field: Pick<FieldDefinition, "type" | "abilityModifier">,
+): SheetCellKind {
+  if (field.type === "number" && field.abilityModifier) return "score";
+  if (isBlockField(field)) return "block";
+  if (field.type === "multi_select") return "wide";
+  return "cell";
+}
+
+/** One section of a sheet: its score boxes, then its cells, then its blocks. */
+export interface SheetSection {
+  /** Null for fields that belong to no section. */
+  name: string | null;
+  scores: FieldDefinition[];
+  /** Cells and wide cells, in schema order. */
+  cells: FieldDefinition[];
+  blocks: FieldDefinition[];
+}
+
+/** Fields grouped as groupFieldsBySection does, each group split by layout. */
+export function sheetSections(schema: FieldDefinition[]): SheetSection[] {
+  return groupFieldsBySection(schema).map(({ name, fields }) => ({
+    name,
+    scores: fields.filter((f) => sheetCellKind(f) === "score"),
+    cells: fields.filter((f) => {
+      const kind = sheetCellKind(f);
+      return kind === "cell" || kind === "wide";
+    }),
+    blocks: fields.filter((f) => sheetCellKind(f) === "block"),
+  }));
 }
 
 export interface FieldSection {

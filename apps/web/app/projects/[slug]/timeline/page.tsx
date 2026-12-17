@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -22,6 +22,7 @@ import { ListHeader } from "@/components/workspace/entity-list";
 import { InlineReferences } from "@/components/references/inline-references";
 import { DEFAULT_ERA_COLOR, SIGNIFICANCE_COLORS } from "@/lib/timeline-style";
 import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { cn } from "@/lib/utils";
 import {
   compareEventsChronologically,
   formatEraRange,
@@ -41,6 +42,7 @@ type View = "gantt" | "list";
 export default function TimelinePage() {
   const params = useRouteParams<{ slug: string }>();
   const { project } = useProject();
+  const readOnly = useWorldReadOnly();
   const [data, setData] = useState<TimelineData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -196,14 +198,18 @@ export default function TimelinePage() {
         actions={
           <>
             {!isEmpty && <ViewToggle view={view} onChange={setView} />}
-            <Button variant="outline" onClick={openNewEra}>
-              <Layers />
-              New era
-            </Button>
-            <Button onClick={() => openNewEvent()}>
-              <Plus />
-              New event
-            </Button>
+            {!readOnly && (
+              <>
+                <Button variant="outline" onClick={openNewEra}>
+                  <Layers />
+                  New era
+                </Button>
+                <Button onClick={() => openNewEvent()}>
+                  <Plus />
+                  New event
+                </Button>
+              </>
+            )}
           </>
         }
       />
@@ -213,20 +219,24 @@ export default function TimelinePage() {
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16 text-center">
             <Clock className="mb-4 size-10 text-muted-foreground" />
             <p className="mb-1 text-lg font-medium">No timeline events yet</p>
-            <p className="mb-6 text-sm text-muted-foreground">
-              Add events to build your world&apos;s history, and group them into
-              eras.
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={openNewEra}>
-                <Layers />
-                New era
-              </Button>
-              <Button onClick={() => openNewEvent()}>
-                <Plus />
-                New event
-              </Button>
-            </div>
+            {!readOnly && (
+              <>
+                <p className="mb-6 text-sm text-muted-foreground">
+                  Add events to build your world&apos;s history, and group them
+                  into eras.
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={openNewEra}>
+                    <Layers />
+                    New era
+                  </Button>
+                  <Button onClick={() => openNewEvent()}>
+                    <Plus />
+                    New event
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         ) : view === "gantt" ? (
           <>
@@ -266,8 +276,8 @@ export default function TimelinePage() {
             eras={eras}
             config={config}
             projectSlug={params.slug}
-            onEventClick={setEditingEvent}
-            onEraClick={openEra}
+            onEventClick={readOnly ? undefined : setEditingEvent}
+            onEraClick={readOnly ? undefined : openEra}
           />
         )}
       </div>
@@ -316,7 +326,8 @@ export default function TimelinePage() {
 
 /**
  * The chart with editing. The workspace is open only to the world's owner,
- * who can always edit it.
+ * who can edit it unless the world is read-only; then the chart shows events
+ * without editing and era names don't open the era form.
  */
 function EditableTimelineChart({
   events,
@@ -348,6 +359,7 @@ function EditableTimelineChart({
   ) => void;
   onReload: () => void;
 }) {
+  const readOnly = useWorldReadOnly();
   const editing = useTimelineEditor({
     projectId,
     projectSlug,
@@ -367,11 +379,15 @@ function EditableTimelineChart({
       eras={eras}
       config={config}
       projectSlug={projectSlug}
-      editing={editing}
-      onEraOpen={(eraId) => {
-        const era = eras.find((e) => e.id === eraId);
-        if (era) onEraOpen(era);
-      }}
+      editing={readOnly ? undefined : editing}
+      onEraOpen={
+        readOnly
+          ? undefined
+          : (eraId) => {
+              const era = eras.find((e) => e.id === eraId);
+              if (era) onEraOpen(era);
+            }
+      }
     />
   );
 }
@@ -411,7 +427,8 @@ function ViewToggle({
 
 /**
  * Events in chronological order, grouped under their eras (earliest era
- * first), with events outside any era last.
+ * first), with events outside any era last. Without the click handlers, as
+ * in a read-only world, events and eras are plain text.
  */
 function TimelineList({
   events,
@@ -425,8 +442,10 @@ function TimelineList({
   eras: Era[];
   config: TimelineConfig;
   projectSlug: string;
-  onEventClick: (event: TimelineEvent) => void;
-  onEraClick: (era: Era) => void;
+  /** Opens the event's edit form. */
+  onEventClick?: (event: TimelineEvent) => void;
+  /** Opens the era's edit form. */
+  onEraClick?: (era: Era) => void;
 }) {
   const sorted = [...events].sort(
     compareEventsChronologically(timelineMode(config)),
@@ -448,26 +467,7 @@ function TimelineList({
     <div className="space-y-8">
       {groups.map(({ era, events: eraEvents }) => (
         <section key={era.id} aria-labelledby={`era-${era.id}`}>
-          <button
-            type="button"
-            onClick={() => onEraClick(era)}
-            className="group mb-3 flex w-full items-baseline gap-3 text-left"
-          >
-            <span
-              aria-hidden
-              className="h-3 w-1 shrink-0 self-center rounded-full"
-              style={{ backgroundColor: era.color || DEFAULT_ERA_COLOR }}
-            />
-            <h2
-              id={`era-${era.id}`}
-              className="text-lg group-hover:underline group-hover:underline-offset-4"
-            >
-              {era.name}
-            </h2>
-            <span className="font-mono text-xs text-muted-foreground">
-              {formatEraRange(era, config)}
-            </span>
-          </button>
+          <EraHeading era={era} config={config} onClick={onEraClick} />
           {eraEvents.length > 0 ? (
             <EventRows
               events={eraEvents}
@@ -500,6 +500,47 @@ function TimelineList({
   );
 }
 
+/** An era's name and range, a button that opens the era when clickable. */
+function EraHeading({
+  era,
+  config,
+  onClick,
+}: {
+  era: Era;
+  config: TimelineConfig;
+  onClick?: (era: Era) => void;
+}) {
+  const content = (
+    <>
+      <span
+        aria-hidden
+        className="h-3 w-1 shrink-0 self-center rounded-full"
+        style={{ backgroundColor: era.color || DEFAULT_ERA_COLOR }}
+      />
+      <h2
+        id={`era-${era.id}`}
+        className={cn(
+          "text-lg",
+          onClick && "group-hover:underline group-hover:underline-offset-4",
+        )}
+      >
+        {era.name}
+      </h2>
+      <span className="font-mono text-xs text-muted-foreground">
+        {formatEraRange(era, config)}
+      </span>
+    </>
+  );
+  const className = "group mb-3 flex w-full items-baseline gap-3 text-left";
+  return onClick ? (
+    <button type="button" onClick={() => onClick(era)} className={className}>
+      {content}
+    </button>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+}
+
 function EventRows({
   events,
   projectSlug,
@@ -507,14 +548,17 @@ function EventRows({
 }: {
   events: TimelineEvent[];
   projectSlug: string;
-  onEventClick: (event: TimelineEvent) => void;
+  onEventClick?: (event: TimelineEvent) => void;
 }) {
   return (
     <ul className="divide-y rounded-xl border">
       {events.map((event) => (
         <li
           key={event.id}
-          className="relative flex items-start gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
+          className={cn(
+            "relative flex items-start gap-4 px-4 py-3",
+            onEventClick && "transition-colors hover:bg-muted/50",
+          )}
         >
           <span
             aria-hidden
@@ -525,13 +569,17 @@ function EventRows({
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               {/* The button's overlay makes the whole row open the event;
                   reference links below sit above it. */}
-              <button
-                type="button"
-                onClick={() => onEventClick(event)}
-                className="text-left font-medium after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-              >
-                {event.name}
-              </button>
+              {onEventClick ? (
+                <button
+                  type="button"
+                  onClick={() => onEventClick(event)}
+                  className="text-left font-medium after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                >
+                  {event.name}
+                </button>
+              ) : (
+                <span className="font-medium">{event.name}</span>
+              )}
               <span className="font-mono text-xs text-muted-foreground">
                 {event.endDate
                   ? `${event.date} to ${event.endDate}`
@@ -539,7 +587,13 @@ function EventRows({
               </span>
             </div>
             {event.description && (
-              <p className="pointer-events-none relative mt-0.5 line-clamp-2 text-sm text-muted-foreground [&_a]:pointer-events-auto">
+              // A row that can't be opened shows the whole description.
+              <p
+                className={cn(
+                  "pointer-events-none relative mt-0.5 text-sm text-muted-foreground [&_a]:pointer-events-auto",
+                  onEventClick && "line-clamp-2",
+                )}
+              >
                 <InlineReferences
                   projectSlug={projectSlug}
                   text={event.description}

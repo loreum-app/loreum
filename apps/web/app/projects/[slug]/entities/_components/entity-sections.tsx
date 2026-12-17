@@ -21,6 +21,7 @@ import {
 } from "@/components/relationships/relationship-text";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { cn } from "@/lib/utils";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { useRouteParams } from "@/lib/use-route-params";
 import { RichTextField } from "@/components/workspace/rich-text-field";
 import {
@@ -139,6 +140,7 @@ export function RelationshipsSection({
   onChanged?: () => void;
 }) {
   const editor = useRelationshipEditor(projectSlug, onChanged);
+  const readOnly = useWorldReadOnly();
   const rows = sideRows({
     name: entityName,
     sourceRelationships,
@@ -190,15 +192,17 @@ export function RelationshipsSection({
                 />
               )}
             </div>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 shrink-0"
-              aria-label={`Edit relationship with ${row.other.name}`}
-              onClick={() => editor.edit(row.id)}
-            >
-              <Pencil className="size-3.5" />
-            </Button>
+            {!readOnly && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0"
+                aria-label={`Edit relationship with ${row.other.name}`}
+                onClick={() => editor.edit(row.id)}
+              >
+                <Pencil className="size-3.5" />
+              </Button>
+            )}
           </li>
         );
       })}

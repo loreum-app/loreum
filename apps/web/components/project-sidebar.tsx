@@ -36,6 +36,7 @@ import {
 } from "@loreum/ui/dropdown-menu";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
 import {
@@ -50,6 +51,7 @@ import {
   Clock,
   ScrollText,
   Map,
+  MapPinned,
   ChevronRight,
   Plus,
   Check,
@@ -117,6 +119,7 @@ const builtInTypes: {
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
+  { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
   { icon: Map, label: "Storyboard", href: "storyboard" },
 ];
@@ -127,6 +130,7 @@ export function ProjectSidebar({
 }: ProjectSidebarProps) {
   const pathname = useDecodedPathname();
   const router = useRouter();
+  const readOnly = useWorldReadOnly();
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -288,32 +292,34 @@ export function ProjectSidebar({
                       <EntityTypeIcon icon={it.icon} color={it.color} />
                       {it.name}
                     </SidebarMenuButton>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <SidebarMenuAction
-                            showOnHover
-                            aria-label={`${it.name} options`}
-                          />
-                        }
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40">
-                        <DropdownMenuItem onClick={() => openEdit(it)}>
-                          <Pencil className="h-4 w-4" />
-                          Rename or edit
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() => openEdit(it, true)}
+                    {!readOnly && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <SidebarMenuAction
+                              showOnHover
+                              aria-label={`${it.name} options`}
+                            />
+                          }
                         >
-                          <Trash2 className="h-4 w-4" />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                          <MoreHorizontal className="h-4 w-4" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-40">
+                          <DropdownMenuItem onClick={() => openEdit(it)}>
+                            <Pencil className="h-4 w-4" />
+                            Rename or edit
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => openEdit(it, true)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </SidebarMenuItem>
                 ))}
                 {untypedCount > 0 && (
@@ -335,65 +341,67 @@ export function ProjectSidebar({
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
-                <SidebarMenuItem>
-                  {addingType ? (
-                    <div className="px-2 py-1">
-                      <div className="flex items-center gap-1">
-                        <Input
-                          value={newTypeName}
-                          onChange={(e) => {
-                            setNewTypeName(e.target.value);
-                            setAddTypeError(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") handleAddType();
-                            if (e.key !== "Escape") return;
-                            // Escape asks before dropping a typed name; the
-                            // X button is the field's Cancel.
-                            if (!newTypeName.trim()) closeAddType();
-                            else
-                              void confirmDiscard().then(
-                                (discard) => discard && closeAddType(),
-                              );
-                          }}
-                          placeholder="Type name..."
-                          className="h-7 text-sm"
-                          autoFocus
-                          disabled={submitting}
-                          aria-invalid={addTypeError !== null}
-                        />
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          onClick={handleAddType}
-                          disabled={!newTypeName.trim() || submitting}
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          onClick={closeAddType}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
+                {!readOnly && (
+                  <SidebarMenuItem>
+                    {addingType ? (
+                      <div className="px-2 py-1">
+                        <div className="flex items-center gap-1">
+                          <Input
+                            value={newTypeName}
+                            onChange={(e) => {
+                              setNewTypeName(e.target.value);
+                              setAddTypeError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") handleAddType();
+                              if (e.key !== "Escape") return;
+                              // Escape asks before dropping a typed name; the
+                              // X button is the field's Cancel.
+                              if (!newTypeName.trim()) closeAddType();
+                              else
+                                void confirmDiscard().then(
+                                  (discard) => discard && closeAddType(),
+                                );
+                            }}
+                            placeholder="Type name..."
+                            className="h-7 text-sm"
+                            autoFocus
+                            disabled={submitting}
+                            aria-invalid={addTypeError !== null}
+                          />
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={handleAddType}
+                            disabled={!newTypeName.trim() || submitting}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={closeAddType}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                        {addTypeError && (
+                          <p
+                            role="alert"
+                            className="mt-1 text-xs text-destructive"
+                          >
+                            {addTypeError}
+                          </p>
+                        )}
                       </div>
-                      {addTypeError && (
-                        <p
-                          role="alert"
-                          className="mt-1 text-xs text-destructive"
-                        >
-                          {addTypeError}
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <SidebarMenuButton onClick={() => setAddingType(true)}>
-                      <Plus className="h-4 w-4" />
-                      Add new type
-                    </SidebarMenuButton>
-                  )}
-                </SidebarMenuItem>
+                    ) : (
+                      <SidebarMenuButton onClick={() => setAddingType(true)}>
+                        <Plus className="h-4 w-4" />
+                        Add new type
+                      </SidebarMenuButton>
+                    )}
+                  </SidebarMenuItem>
+                )}
               </SidebarMenu>
             </CollapsibleContent>
           </Collapsible>

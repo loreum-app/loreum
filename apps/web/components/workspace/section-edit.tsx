@@ -14,6 +14,7 @@ import {
   writeDraft,
 } from "@/lib/drafts";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { cn } from "@/lib/utils";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { WorkspaceSection } from "./section";
@@ -74,7 +75,11 @@ export interface SectionEdit<T> {
   error: string | null;
   /** True when the form opened with a draft kept from an earlier visit. */
   restoredDraft: boolean;
-  open: () => void;
+  /**
+   * Opens the form with the stored values. Focus moves to the first field
+   * of the named part (see formPartProps), or of the form given formProps.
+   */
+  open: (part?: string) => void;
   /** Closes the form and discards its values and draft. */
   cancel: () => void;
   /** Saves and closes; closes without a request when nothing changed. */
@@ -82,6 +87,16 @@ export interface SectionEdit<T> {
   /** Spread on the element wrapping the form for the keyboard shortcuts. */
   formProps: {
     ref: React.RefObject<HTMLDivElement | null>;
+    onKeyDownCapture: (event: React.KeyboardEvent) => void;
+    onKeyDown: (event: React.KeyboardEvent) => void;
+  };
+  /**
+   * The same shortcuts for another part of the form shown elsewhere on the
+   * page, such as a record's sheet beside the rail: spread on the element
+   * wrapping that part, and pass its name to open to focus it.
+   */
+  formPartProps: (part: string) => {
+    ref: (element: HTMLDivElement | null) => void;
     onKeyDownCapture: (event: React.KeyboardEvent) => void;
     onKeyDown: (event: React.KeyboardEvent) => void;
   };
@@ -120,7 +135,10 @@ export function useSectionEdit<T>({
       ? { draft }
       : null;
   });
-  const [editing, setEditing] = useState(restorable !== null);
+  // A read-only world keeps any draft but never opens the form, since the
+  // API would refuse the save.
+  const readOnly = useWorldReadOnly();
+  const [editing, setEditing] = useState(restorable !== null && !readOnly);
   const [values, setValues] = useState<T>(restorable?.draft ?? initial);
   // The values the form opened with, for the dirty check.
   const [baseline, setBaseline] = useState<T>(initial);
@@ -128,13 +146,18 @@ export function useSectionEdit<T>({
   const [error, setError] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(restorable !== null);
   const formRef = useRef<HTMLDivElement | null>(null);
+  // The other parts of the form, by name (see formPartProps).
+  const formParts = useRef(new Map<string, HTMLElement>());
   const editButton = useRef<HTMLButtonElement | null>(null);
   const attachEditButton = useCallback((button: HTMLButtonElement | null) => {
     editButton.current = button;
   }, []);
-  // Focus moves into the form when the user opens it, and back to the Edit
-  // button when it closes; a draft restored on load leaves focus alone.
-  const focusOnRender = useRef<"form" | "button" | null>(null);
+  // Focus moves into the form, or the part it was opened from, when the user
+  // opens it, and back to the Edit button when it closes; a draft restored
+  // on load leaves focus alone.
+  const focusOnRender = useRef<{ part: string | undefined } | "button" | null>(
+    null,
+  );
 
   const dirty = editing && !sameValues(values, baseline);
 
@@ -153,8 +176,10 @@ export function useSectionEdit<T>({
     const target = focusOnRender.current;
     focusOnRender.current = null;
     if (target === "button") editButton.current?.focus();
-    if (target === "form") {
-      formRef.current
+    if (target && target !== "button") {
+      const container =
+        (target.part && formParts.current.get(target.part)) || formRef.current;
+      container
         ?.querySelector<HTMLElement>(
           'input:not([type="hidden"]), textarea, [contenteditable="true"], [role="combobox"], button',
         )
@@ -162,14 +187,18 @@ export function useSectionEdit<T>({
     }
   }, [editing]);
 
-  const open = useCallback(() => {
-    setBaseline(initial);
-    setValues(initial);
-    setRestoredDraft(false);
-    setError(null);
-    focusOnRender.current = "form";
-    setEditing(true);
-  }, [initial]);
+  const open = useCallback(
+    (part?: string) => {
+      if (readOnly) return;
+      setBaseline(initial);
+      setValues(initial);
+      setRestoredDraft(false);
+      setError(null);
+      focusOnRender.current = { part };
+      setEditing(true);
+    },
+    [initial, readOnly],
+  );
 
   const close = useCallback(() => {
     clearDraft(draftKey);
@@ -224,10 +253,23 @@ export function useSectionEdit<T>({
     }
     // Menus render in portals outside the form; their Escape closes the menu.
     if (!(event.target instanceof Node)) return;
-    if (!formRef.current?.contains(event.target)) return;
+    const target = event.target;
+    const inForm =
+      formRef.current?.contains(target) ||
+      [...formParts.current.values()].some((part) => part.contains(target));
+    if (!inForm) return;
     event.preventDefault();
     close();
   };
+
+  const formPartProps = (part: string) => ({
+    ref: (element: HTMLDivElement | null) => {
+      if (element) formParts.current.set(part, element);
+      else formParts.current.delete(part);
+    },
+    onKeyDownCapture,
+    onKeyDown,
+  });
 
   return {
     editing,
@@ -241,13 +283,17 @@ export function useSectionEdit<T>({
     cancel: close,
     save,
     formProps: { ref: formRef, onKeyDownCapture, onKeyDown },
+    formPartProps,
     attachEditButton,
   };
 }
 
 // ── Pieces for the section's markup ──
 
-/** The pencil button in a section heading; hidden while the form is open. */
+/**
+ * The pencil button in a section heading; hidden while the form is open and
+ * in a read-only world.
+ */
 export function SectionEditButton({
   section,
   label,
@@ -259,14 +305,15 @@ export function SectionEditButton({
   className?: string;
 }) {
   const { editing, open, attachEditButton } = section;
-  if (editing) return null;
+  const readOnly = useWorldReadOnly();
+  if (editing || readOnly) return null;
   return (
     <Button
       ref={attachEditButton}
       variant="ghost"
       size="sm"
       aria-label={`Edit ${label}`}
-      onClick={open}
+      onClick={() => open()}
       className={cn("text-muted-foreground", className)}
     >
       <Pencil />
@@ -294,25 +341,42 @@ export function SectionForm<T>({
   return (
     <div {...section.formProps} className={className}>
       {children}
-      <div className={footerClassName}>
-        {section.restoredDraft && <RestoredDraftNote className="mt-3" />}
-        {section.error && (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {section.error}
-          </p>
-        )}
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-          <Button
-            variant="ghost"
-            onClick={section.cancel}
-            disabled={section.saving}
-          >
-            Cancel
-          </Button>
-          <Button onClick={() => void section.save()} disabled={section.saving}>
-            {section.saving ? "Saving..." : "Save"}
-          </Button>
-        </div>
+      <SectionFormFooter section={section} className={footerClassName} />
+    </div>
+  );
+}
+
+/**
+ * The restored-draft note, any save error, and Cancel and Save, as
+ * SectionForm shows them under its inputs. A section whose inputs are split
+ * across the page shows one under each part.
+ */
+export function SectionFormFooter<T>({
+  section,
+  className,
+}: {
+  section: SectionEdit<T>;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      {section.restoredDraft && <RestoredDraftNote className="mt-3" />}
+      {section.error && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {section.error}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <Button
+          variant="ghost"
+          onClick={section.cancel}
+          disabled={section.saving}
+        >
+          Cancel
+        </Button>
+        <Button onClick={() => void section.save()} disabled={section.saving}>
+          {section.saving ? "Saving..." : "Save"}
+        </Button>
       </div>
     </div>
   );

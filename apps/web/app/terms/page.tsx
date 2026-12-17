@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/page-header";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 const sections = [
   {
@@ -26,7 +27,7 @@ const sections = [
           (storing it, displaying it, backing it up).
         </p>
         <p className="mt-3">
-          If you set a project to Public, you&apos;re choosing to make that
+          If you set a world to Public, you&apos;re choosing to make that
           content viewable by anyone. You can change visibility back to Private
           at any time.
         </p>
@@ -63,9 +64,9 @@ const sections = [
     body: (
       <>
         <p>
-          You need a Google account to sign in. You&apos;re responsible for
-          maintaining the security of your Google account. One person, one
-          account. Don&apos;t share credentials.
+          You sign in with a Google, Discord, or LinkedIn account. You&apos;re
+          responsible for maintaining the security of each account you link. One
+          person, one account. Don&apos;t share credentials.
         </p>
       </>
     ),
@@ -166,10 +167,7 @@ const sections = [
       <>
         <p>
           Questions about these terms? Reach out via{" "}
-          <a
-            href="https://discord.gg/A2s5gZ8rcz"
-            className="text-foreground underline"
-          >
+          <a href={DISCORD_INVITE_URL} className="text-foreground underline">
             Discord
           </a>{" "}
           or{" "}

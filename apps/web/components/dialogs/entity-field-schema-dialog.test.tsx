@@ -44,7 +44,7 @@ async function renderDialog() {
       />
     </CustomTypesValueProvider>,
   );
-  await screen.findByRole("textbox", { name: "Name" });
+  await screen.findAllByRole("textbox", { name: "Name" });
 }
 
 /** The field schema the dialog sent with its PUT. */
@@ -148,6 +148,100 @@ describe("EntityFieldSchemaDialog", () => {
   });
 });
 
+/** Opens a select and picks one of its options. */
+async function choose(trigger: HTMLElement, option: string) {
+  fireEvent.click(trigger);
+  await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "true"));
+  const listbox = document.getElementById(
+    trigger.getAttribute("aria-controls")!,
+  )!;
+  const item = within(listbox).getByRole("option", { name: option });
+  fireEvent.pointerDown(item);
+  fireEvent.click(item);
+  await waitFor(() => expect(trigger).toHaveTextContent(option));
+}
+
+describe("EntityFieldSchemaDialog placement", () => {
+  it("moves a field to the sheet and another back to the summary, storing only the sheet", async () => {
+    serveSchema([
+      { key: "rank", label: "Rank", type: "text" },
+      { key: "might", label: "Might", type: "number", placement: "sheet" },
+    ]);
+    await renderDialog();
+    const [rankShowIn, mightShowIn] = screen.getAllByRole("combobox", {
+      name: "Show in",
+    });
+    expect(rankShowIn).toHaveTextContent("Summary");
+    expect(mightShowIn).toHaveTextContent("Sheet");
+
+    await choose(rankShowIn!, "Sheet");
+    await choose(mightShowIn!, "Summary");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "rank", label: "Rank", type: "text", placement: "sheet" },
+        { key: "might", label: "Might", type: "number" },
+      ]),
+    );
+  });
+});
+
+describe("EntityFieldSchemaDialog ability scores", () => {
+  it("saves a number field shown as an ability score", async () => {
+    serveSchema([{ key: "strength", label: "Strength", type: "number" }]);
+    await renderDialog();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Ability score: show its modifier, as in 16 (+3)",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        {
+          key: "strength",
+          label: "Strength",
+          type: "number",
+          abilityModifier: true,
+        },
+      ]),
+    );
+  });
+
+  it("saves a bonus shown with its sign, turning off the ability score option", async () => {
+    serveSchema([
+      {
+        key: "initiative_bonus",
+        label: "Initiative bonus",
+        type: "number",
+        abilityModifier: true,
+      },
+    ]);
+    await renderDialog();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Bonus: show its sign, as in +3 or -1",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        {
+          key: "initiative_bonus",
+          label: "Initiative bonus",
+          type: "number",
+          signed: true,
+        },
+      ]),
+    );
+  });
+});
+
 describe("closing EntityFieldSchemaDialog", () => {
   async function renderClosable() {
     serveSchema([{ key: "rank", label: "Rank", type: "text" }]);
@@ -237,5 +331,88 @@ describe("closing EntityFieldSchemaDialog", () => {
         },
       ],
     ]);
+  });
+});
+
+describe("EntityFieldSchemaDialog sections", () => {
+  /** Opens a field's Section picker and returns its popup. */
+  async function openSection(trigger: HTMLElement) {
+    fireEvent.click(trigger);
+    return screen.findByRole("textbox", {
+      name: "Search or type a section...",
+    });
+  }
+
+  it("puts a field in a new section typed into its Section box", async () => {
+    serveSchema([{ key: "might", label: "Might", type: "number" }]);
+    await renderDialog();
+
+    const search = await openSection(
+      screen.getByRole("button", { name: "Section" }),
+    );
+    fireEvent.change(search, { target: { value: " Combat " } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Section" })).toHaveTextContent(
+      "Combat",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "might", label: "Might", type: "number", section: "Combat" },
+      ]),
+    );
+  });
+
+  it("suggests the sections the type's fields already use, spelled as stored", async () => {
+    serveSchema([
+      { key: "might", label: "Might", type: "number", section: "Combat" },
+      { key: "wits", label: "Wits", type: "number", section: "Mind" },
+      { key: "rank", label: "Rank", type: "text" },
+    ]);
+    await renderDialog();
+
+    const rankSection = screen.getAllByRole("button", { name: "Section" })[2]!;
+    expect(rankSection).toHaveTextContent("No section");
+    const search = await openSection(rankSection);
+    const popup = search.closest<HTMLElement>("[data-open]")!;
+    expect(
+      within(popup)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Combat", "Mind"]);
+
+    // Typing a suggestion in another case uses the suggestion's spelling.
+    fireEvent.change(search, { target: { value: "combat" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "might", label: "Might", type: "number", section: "Combat" },
+        { key: "wits", label: "Wits", type: "number", section: "Mind" },
+        { key: "rank", label: "Rank", type: "text", section: "Combat" },
+      ]),
+    );
+  });
+
+  it("takes a field out of its section when the section is cleared", async () => {
+    serveSchema([
+      { key: "might", label: "Might", type: "number", section: "Combat" },
+    ]);
+    await renderDialog();
+
+    await openSection(screen.getByRole("button", { name: "Section" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear section" }));
+    expect(screen.getByRole("button", { name: "Section" })).toHaveTextContent(
+      "No section",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "might", label: "Might", type: "number" },
+      ]),
+    );
   });
 });

@@ -19,3 +19,5 @@ export * from "./images";
 export * from "./profiles";
 export * from "./history";
 export * from "./admin";
+export * from "./templates";
+export * from "./maps";

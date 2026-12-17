@@ -4,7 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
-import { useProject } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
@@ -134,6 +134,7 @@ export default function OrganizationDetailPage() {
   // confirmation closes, so the dialog's text doesn't change as it fades.
   const [removingMember, setRemovingMember] = useState<SideRow | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const readOnly = useWorldReadOnly();
   const refetch = () => {
     setReloadKey((k) => k + 1);
     setHistoryKey((k) => k + 1);
@@ -268,281 +269,291 @@ export default function OrganizationDetailPage() {
     sectionDraftKey(project.id, entity.id, section);
 
   return (
-    <EntityRecord
-      gallery={
-        <GallerySection
-          projectSlug={params.slug}
-          entitySlug={entity.slug}
-          entityName={entity.name}
-          icon={Building2}
-          iconColor={iconColor}
-          gallery={entity.gallery}
-          onChange={(gallery) => {
-            setEntity((current) => current && { ...current, gallery });
-            setHistoryKey((k) => k + 1);
-          }}
-        />
-      }
-      header={
-        <EntityHeader
-          projectSlug={params.slug}
-          kind="Organization"
-          name={entity.name}
-          summary={entity.summary}
-          draftKey={draftKey("header")}
-          onSave={patch}
-          onDelete={handleDelete}
-          names={
-            <NamesSection
+    <CustomFieldsSection
+      projectSlug={params.slug}
+      entityType="ORGANIZATION"
+      entityTypeLabel="Organizations"
+      customFields={entity.organization?.customFields ?? {}}
+      kind={entity.kind}
+      onKindChange={(kind) => patch({ kind })}
+      draftKey={draftKey("custom-fields")}
+      onSave={(customFields: FieldValues) => saveOrganization({ customFields })}
+      sheetTitle="Sheet"
+    >
+      {(customFieldParts) => (
+        <EntityRecord
+          gallery={
+            <GallerySection
               projectSlug={params.slug}
-              names={entity.names}
-              formerSlugs={entity.formerSlugs}
-              draftKey={draftKey("names")}
-              onSave={(names) => patch({ names })}
+              entitySlug={entity.slug}
+              entityName={entity.name}
+              icon={Building2}
+              iconColor={iconColor}
+              gallery={entity.gallery}
+              onChange={(gallery) => {
+                setEntity((current) => current && { ...current, gallery });
+                setHistoryKey((k) => k + 1);
+              }}
             />
           }
-          tags={
-            <TagsSection
+          header={
+            <EntityHeader
               projectSlug={params.slug}
-              tags={entity.entityTags.map((t) => t.tag)}
-              draftKey={draftKey("tags")}
-              onSave={(tags) => patch({ tags })}
-              className="mt-3"
-            />
-          }
-        />
-      }
-      rail={
-        <>
-          <StatusSection
-            projectSlug={params.slug}
-            statuses={entity.statuses}
-            oldStatus={optionLabel(
-              ORGANIZATION_STATUS_OPTIONS,
-              entity.organization?.status,
-            )}
-            draftKey={draftKey("statuses")}
-            onSave={(statuses) => patch({ statuses })}
-          />
-          <FactsPanel
-            label="Charter"
-            fields={ORGANIZATION_FIELDS}
-            values={{
-              territory: entity.organization?.territory,
-            }}
-            draftKey={draftKey("facts")}
-            onSave={saveOrganization}
-            extraRows={parentRows}
-          >
-            <CustomFieldsSection
-              projectSlug={params.slug}
-              entityType="ORGANIZATION"
-              entityTypeLabel="Organizations"
-              customFields={entity.organization?.customFields ?? {}}
-              kind={entity.kind}
-              onKindChange={(kind) => patch({ kind })}
-              draftKey={draftKey("custom-fields")}
-              onSave={(customFields: FieldValues) =>
-                saveOrganization({ customFields })
+              kind="Organization"
+              name={entity.name}
+              summary={entity.summary}
+              draftKey={draftKey("header")}
+              onSave={patch}
+              onDelete={handleDelete}
+              names={
+                <NamesSection
+                  projectSlug={params.slug}
+                  names={entity.names}
+                  formerSlugs={entity.formerSlugs}
+                  draftKey={draftKey("names")}
+                  onSave={(names) => patch({ names })}
+                />
+              }
+              tags={
+                <TagsSection
+                  projectSlug={params.slug}
+                  tags={entity.entityTags.map((t) => t.tag)}
+                  draftKey={draftKey("tags")}
+                  onSave={(tags) => patch({ tags })}
+                  className="mt-3"
+                />
               }
             />
-          </FactsPanel>
-        </>
-      }
-    >
-      <RichTextSection
-        title="Description"
-        value={entity.description}
-        draftKey={draftKey("description")}
-        onSave={(description) => patch({ description })}
-        placeholder="Detailed description..."
-      />
-      <RichTextSection
-        title="Ideology"
-        value={entity.organization?.ideology ?? null}
-        draftKey={draftKey("ideology")}
-        onSave={(ideology) => saveOrganization({ ideology })}
-        rows={3}
-        placeholder="Core ideology or mission..."
-      />
-      <RichTextSection
-        title="Backstory"
-        value={entity.backstory}
-        draftKey={draftKey("backstory")}
-        onSave={(backstory) => patch({ backstory })}
-        placeholder="Organization history..."
-      />
+          }
+          rail={
+            <>
+              <StatusSection
+                projectSlug={params.slug}
+                statuses={entity.statuses}
+                oldStatus={optionLabel(
+                  ORGANIZATION_STATUS_OPTIONS,
+                  entity.organization?.status,
+                )}
+                draftKey={draftKey("statuses")}
+                onSave={(statuses) => patch({ statuses })}
+              />
+              <FactsPanel
+                label="Charter"
+                fields={ORGANIZATION_FIELDS}
+                values={{
+                  territory: entity.organization?.territory,
+                }}
+                draftKey={draftKey("facts")}
+                onSave={saveOrganization}
+                extraRows={parentRows}
+              >
+                {customFieldParts.summary}
+              </FactsPanel>
+            </>
+          }
+        >
+          <RichTextSection
+            title="Description"
+            value={entity.description}
+            draftKey={draftKey("description")}
+            onSave={(description) => patch({ description })}
+            placeholder="Detailed description..."
+          />
+          {customFieldParts.sheet}
+          <RichTextSection
+            title="Ideology"
+            value={entity.organization?.ideology ?? null}
+            draftKey={draftKey("ideology")}
+            onSave={(ideology) => saveOrganization({ ideology })}
+            rows={3}
+            placeholder="Core ideology or mission..."
+          />
+          <RichTextSection
+            title="Backstory"
+            value={entity.backstory}
+            draftKey={draftKey("backstory")}
+            onSave={(backstory) => patch({ backstory })}
+            placeholder="Organization history..."
+          />
 
-      <WorkspaceSection
-        title="Members"
-        icon={Users}
-        count={members.length}
-        action={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setAddMemberOpen(true)}
+          <WorkspaceSection
+            title="Members"
+            icon={Users}
+            count={members.length}
+            action={
+              !readOnly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAddMemberOpen(true)}
+                >
+                  <Plus />
+                  Add member
+                </Button>
+              )
+            }
           >
-            <Plus />
-            Add member
-          </Button>
-        }
-      >
-        {memberEditor.loadError && (
-          <p role="alert" className="mb-3 text-sm text-destructive">
-            {memberEditor.loadError}
-          </p>
-        )}
-        {members.length > 0 ? (
-          <ul aria-label="Members" className="divide-y rounded-xl border">
-            {members.map((row) => {
-              const record = membershipById.get(row.id)!;
-              const period = namePeriod(row);
-              // Rows of one member differ by period, so it names the buttons.
-              const which = `${row.other.name}'s membership${period ? ` ${period}` : ""}`;
-              return (
-                <li key={row.id} className="flex gap-2 px-4 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p>
-                      <Link
-                        href={`/projects/${params.slug}/${TYPE_ROUTE[row.other.type] ?? "entities"}/${row.other.slug}`}
-                        className="font-medium hover:underline"
-                      >
-                        {row.other.name}
-                      </Link>{" "}
-                      {/* The member's own label is their role here. */}
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {record.label}
-                      </span>
-                      {period && (
-                        <>
-                          {" "}
-                          <span className="text-muted-foreground">
-                            {period}
+            {memberEditor.loadError && (
+              <p role="alert" className="mb-3 text-sm text-destructive">
+                {memberEditor.loadError}
+              </p>
+            )}
+            {members.length > 0 ? (
+              <ul aria-label="Members" className="divide-y rounded-xl border">
+                {members.map((row) => {
+                  const record = membershipById.get(row.id)!;
+                  const period = namePeriod(row);
+                  // Rows of one member differ by period, so it names the buttons.
+                  const which = `${row.other.name}'s membership${period ? ` ${period}` : ""}`;
+                  return (
+                    <li key={row.id} className="flex gap-2 px-4 py-2.5 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <p>
+                          <Link
+                            href={`/projects/${params.slug}/${TYPE_ROUTE[row.other.type] ?? "entities"}/${row.other.slug}`}
+                            className="font-medium hover:underline"
+                          >
+                            {row.other.name}
+                          </Link>{" "}
+                          {/* The member's own label is their role here. */}
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {record.label}
                           </span>
-                        </>
-                      )}
-                      {row.end !== null && (
-                        <>
-                          {" "}
-                          <span className="ml-1 rounded-full border px-2 py-px align-middle text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                            Former
-                          </span>
-                        </>
-                      )}
-                    </p>
-                    {row.description && (
-                      <>
-                        {" "}
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                          {row.description}
+                          {period && (
+                            <>
+                              {" "}
+                              <span className="text-muted-foreground">
+                                {period}
+                              </span>
+                            </>
+                          )}
+                          {row.end !== null && (
+                            <>
+                              {" "}
+                              <span className="ml-1 rounded-full border px-2 py-px align-middle text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                                Former
+                              </span>
+                            </>
+                          )}
                         </p>
-                      </>
-                    )}
-                    <RelationshipFlags
-                      flags={relationshipFlags(record, overlaps)}
-                    />
-                  </div>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7 shrink-0"
-                    aria-label={`Edit ${which}`}
-                    onClick={() => memberEditor.edit(row.id)}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7 shrink-0"
-                    aria-label={`Remove ${which}`}
-                    onClick={() => {
-                      setRemovingMember(row);
-                      setConfirmingRemove(true);
-                    }}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted-foreground">No members yet.</p>
-        )}
-        {memberEditor.dialog}
-        <ConfirmDeleteDialog
-          open={confirmingRemove}
-          onOpenChange={setConfirmingRemove}
-          title={`Remove ${removingMember?.other.name ?? ""}'s membership?`}
-          description={`Both ${removingMember?.other.name ?? ""} and ${entity.name} stay; only this membership is removed. You can undo the delete from History.`}
-          confirmLabel="Remove membership"
-          onConfirm={async () => {
-            if (removingMember) await removeMember(removingMember.id);
-          }}
-        />
-        <CreateRelationshipDialog
-          open={addMemberOpen}
-          onOpenChange={setAddMemberOpen}
-          projectSlug={params.slug}
-          initialTargetSlug={entity.slug}
-          initialKind="membership"
-          onCreated={() => {
-            setAddMemberOpen(false);
-            membersChanged();
-          }}
-        />
-      </WorkspaceSection>
+                        {row.description && (
+                          <>
+                            {" "}
+                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                              {row.description}
+                            </p>
+                          </>
+                        )}
+                        <RelationshipFlags
+                          flags={relationshipFlags(record, overlaps)}
+                        />
+                      </div>
+                      {!readOnly && (
+                        <>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 shrink-0"
+                            aria-label={`Edit ${which}`}
+                            onClick={() => memberEditor.edit(row.id)}
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 shrink-0"
+                            aria-label={`Remove ${which}`}
+                            onClick={() => {
+                              setRemovingMember(row);
+                              setConfirmingRemove(true);
+                            }}
+                          >
+                            <X className="size-3.5" />
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">No members yet.</p>
+            )}
+            {memberEditor.dialog}
+            <ConfirmDeleteDialog
+              open={confirmingRemove}
+              onOpenChange={setConfirmingRemove}
+              title={`Remove ${removingMember?.other.name ?? ""}'s membership?`}
+              description={`Both ${removingMember?.other.name ?? ""} and ${entity.name} stay; only this membership is removed. You can undo the delete from History.`}
+              confirmLabel="Remove membership"
+              onConfirm={async () => {
+                if (removingMember) await removeMember(removingMember.id);
+              }}
+            />
+            <CreateRelationshipDialog
+              open={addMemberOpen}
+              onOpenChange={setAddMemberOpen}
+              projectSlug={params.slug}
+              initialTargetSlug={entity.slug}
+              initialKind="membership"
+              onCreated={() => {
+                setAddMemberOpen(false);
+                membersChanged();
+              }}
+            />
+          </WorkspaceSection>
 
-      <RelationshipsSection
-        entityName={entity.name}
-        sourceRelationships={entity.sourceRelationships}
-        targetRelationships={entity.targetRelationships.filter(
-          (rel) => !isMembership(rel),
-        )}
-        projectSlug={params.slug}
-        onChanged={() => setReloadKey((k) => k + 1)}
-      />
-      <TimelineSection
-        events={entity.timelineEventEntities}
-        projectSlug={params.slug}
-      />
-      <LoreSection
-        articles={entity.loreArticleEntities}
-        projectSlug={params.slug}
-      />
-      <RichTextSection
-        title="Secrets"
-        value={entity.secrets}
-        draftKey={draftKey("secrets")}
-        onSave={(secrets) => patch({ secrets })}
-        rows={4}
-        placeholder="Hidden information..."
-        privateNote="Private. Never shown on the public wiki."
-      />
-      <RichTextSection
-        title="Notes"
-        value={entity.notes}
-        draftKey={draftKey("notes")}
-        onSave={(notes) => patch({ notes })}
-        rows={4}
-        placeholder="Personal notes..."
-      />
+          <RelationshipsSection
+            entityName={entity.name}
+            sourceRelationships={entity.sourceRelationships}
+            targetRelationships={entity.targetRelationships.filter(
+              (rel) => !isMembership(rel),
+            )}
+            projectSlug={params.slug}
+            onChanged={() => setReloadKey((k) => k + 1)}
+          />
+          <TimelineSection
+            events={entity.timelineEventEntities}
+            projectSlug={params.slug}
+          />
+          <LoreSection
+            articles={entity.loreArticleEntities}
+            projectSlug={params.slug}
+          />
+          <RichTextSection
+            title="Secrets"
+            value={entity.secrets}
+            draftKey={draftKey("secrets")}
+            onSave={(secrets) => patch({ secrets })}
+            rows={4}
+            placeholder="Hidden information..."
+            privateNote="Private. Never shown on the public wiki."
+          />
+          <RichTextSection
+            title="Notes"
+            value={entity.notes}
+            draftKey={draftKey("notes")}
+            onSave={(notes) => patch({ notes })}
+            rows={4}
+            placeholder="Personal notes..."
+          />
 
-      <LinkedFromSection
-        projectSlug={params.slug}
-        targetModel="Entity"
-        targetId={entity.id}
-        reloadKey={historyKey}
-      />
-      <HistorySection
-        projectSlug={params.slug}
-        targetModel="Entity"
-        targetId={entity.id}
-        reloadKey={historyKey}
-        onUndone={() => setReloadKey((k) => k + 1)}
-      />
-    </EntityRecord>
+          <LinkedFromSection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+          />
+          <HistorySection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+            onUndone={() => setReloadKey((k) => k + 1)}
+          />
+        </EntityRecord>
+      )}
+    </CustomFieldsSection>
   );
 }

@@ -50,6 +50,8 @@ const REACH: Project = {
   creditKind: "CUSTOM",
   creditName: "Ash",
   creditUrl: null,
+  grandfathered: false,
+  readOnlySince: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
@@ -66,7 +68,7 @@ const DIALOGS: {
   render: (props: DialogProps) => React.ReactNode;
 }[] = [
   {
-    title: "New project",
+    title: "New world",
     field: "Name",
     render: (props) => <CreateProjectDialog {...props} onCreated={vi.fn()} />,
   },
@@ -298,9 +300,130 @@ describe("creating from a dialog", () => {
 });
 
 describe("creating a timeline event", () => {
+  it("sends the location the event is set at", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) {
+        return [{ id: "loc-1", name: "Yavin 4", slug: "yavin-4" }];
+      }
+      if (path.endsWith("/timeline-config")) {
+        return { ...CONFIG, timelineMode: "custom" };
+      }
+      return { id: "event-1", name: "Battle of Yavin" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Battle of Yavin" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Start value"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(
+      await within(form).findByRole("button", { name: /^Location/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Yavin 4" }));
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "Battle of Yavin",
+      locationSlug: "yavin-4",
+    });
+  });
+
+  it("creates an event dated by typing the start date, outside the world's configured range", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/timeline-config")) return CONFIG;
+      return { id: "event-1", name: "Landfall" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Landfall" },
+    });
+    const start = await within(form).findByLabelText("Start date");
+    fireEvent.change(start, { target: { value: "2 Mar 1492" } });
+    fireEvent.blur(start);
+
+    expect(start).toHaveValue("2 March 1492");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "Landfall",
+      date: "1492-03-02",
+    });
+    expect(JSON.parse(String(post?.[1]?.body))).not.toHaveProperty("endDate");
+  });
+
+  it("refuses to create an event while its end date is not a date, and points at the field", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/timeline-config")) return CONFIG;
+      return { id: "event-1", name: "Landfall" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Landfall" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Start date"), {
+      target: { value: "2 June 1492" },
+    });
+    const end = within(form).getByLabelText(/End date/);
+    fireEvent.change(end, { target: { value: "31 June 1492" } });
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    expect(
+      vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST"),
+    ).toBe(false);
+    expect(within(form).getByRole("alert")).toHaveTextContent(
+      "The end date isn't a date. Type a date like 2 March 1492.",
+    );
+    expect(end).toHaveFocus();
+  });
+
   it("accepts a date before the start of the world's configured range", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
       if (path.endsWith("/timeline-config")) {
         return {
           ...CONFIG,

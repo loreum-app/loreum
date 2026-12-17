@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   FieldDefinition,
+  FieldPlacement,
   FieldType,
   ItemType,
   ItemTypeWithCount,
 } from "@loreum/types";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { fieldPlacement } from "@/lib/field-values";
 import { api, ApiError } from "@/lib/api";
+import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -65,6 +68,9 @@ const BUILT_IN_TARGETS = [
   { value: "ORGANIZATION", label: "Organizations" },
 ];
 
+// The API's limit on a section name.
+const SECTION_MAX_LENGTH = 60;
+
 // Mirrors the API's rule for new keys: lowercase letters, digits, single
 // underscores. Saved keys are kept as stored, whatever their format.
 const KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
@@ -88,19 +94,22 @@ interface FieldRowState {
   options: OptionState[];
   required: boolean;
   description: string;
-  /**
-   * Kept as stored: the dialog no longer edits sections, but a field saved
-   * with one keeps it.
-   */
+  /** The section the field is grouped under; "" for none. */
   section: string;
   unit: string;
   minText: string;
   maxText: string;
   stepText: string;
+  /** Number fields: shown as an ability score with its modifier. */
+  abilityModifier: boolean;
+  /** Number fields: shown with its sign, as a bonus. Not with abilityModifier. */
+  signed: boolean;
   /** A built-in type name or a custom type id; "" for any entity. */
   entityTypeId: string;
   /** The kind the field belongs to; "" for every entity of the type. */
   kind: string;
+  /** Where a record's page shows the field. */
+  placement: FieldPlacement;
 }
 
 /** One choice of a select field; the id keeps its input steady while typing. */
@@ -161,8 +170,11 @@ function editedValues(rows: FieldRowState[]): string {
       row.minText,
       row.maxText,
       row.stepText,
+      row.abilityModifier,
+      row.signed,
       row.entityTypeId,
       row.kind,
+      row.placement,
     ]),
   );
 }
@@ -183,8 +195,11 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     minText: field.min !== undefined ? String(field.min) : "",
     maxText: field.max !== undefined ? String(field.max) : "",
     stepText: field.step !== undefined ? String(field.step) : "",
+    abilityModifier: field.abilityModifier ?? false,
+    signed: field.signed ?? false,
     entityTypeId: field.entityTypeId ?? "",
     kind: field.kind ?? "",
+    placement: fieldPlacement(field),
   };
 }
 
@@ -210,11 +225,15 @@ function toDefinition(row: FieldRowState): FieldDefinition {
     if (typeof min === "number") field.min = min;
     if (typeof max === "number") field.max = max;
     if (typeof step === "number") field.step = step;
+    if (row.abilityModifier) field.abilityModifier = true;
+    if (row.signed) field.signed = true;
   }
   if (row.type === "entity_ref" && row.entityTypeId) {
     field.entityTypeId = row.entityTypeId;
   }
   if (row.kind) field.kind = row.kind;
+  // The summary is the default, so only the sheet is stored.
+  if (row.placement === "sheet") field.placement = "sheet";
   return field;
 }
 
@@ -253,8 +272,8 @@ function validate(rows: FieldRowState[]): string | null {
 
 /**
  * Edits the custom field schema of a built-in entity type or the field schema
- * of a custom type: typed fields, their options, number units and ranges, and
- * their order. One editor serves every type.
+ * of a custom type: typed fields, their options, number units and ranges,
+ * sections, and their order. One editor serves every type.
  */
 export function EntityFieldSchemaDialog({
   open,
@@ -376,8 +395,11 @@ function SchemaEditor({
         minText: "",
         maxText: "",
         stepText: "",
+        abilityModifier: false,
+        signed: false,
         entityTypeId: "",
         kind: "",
+        placement: "summary",
       },
     ]);
   };
@@ -449,6 +471,11 @@ function SchemaEditor({
   };
 
   const noun = entityTypeLabel.toLowerCase();
+  // Every section the type's fields use, offered to each field so a sheet's
+  // sections are spelled one way.
+  const sectionNames = [
+    ...new Set(rows.map((r) => r.section.trim()).filter(Boolean)),
+  ];
 
   return (
     <>
@@ -511,6 +538,7 @@ function SchemaEditor({
               row={row}
               customTypes={customTypes}
               kinds={kinds}
+              sectionNames={sectionNames}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
               onChange={(patch) => updateField(row.rowId, patch)}
@@ -556,6 +584,7 @@ function FieldRow({
   row,
   customTypes,
   kinds,
+  sectionNames,
   isFirst,
   isLast,
   onChange,
@@ -566,6 +595,8 @@ function FieldRow({
   customTypes: Pick<ItemType, "id" | "name">[];
   /** The type's kinds; empty for custom types, which have none. */
   kinds: string[];
+  /** The sections the type's fields use, as suggestions. */
+  sectionNames: string[];
   isFirst: boolean;
   isLast: boolean;
   onChange: (patch: Partial<FieldRowState>) => void;
@@ -694,6 +725,58 @@ function FieldRow({
       )}
 
       <div className="space-y-1">
+        <Label htmlFor={id("placement")} className="text-xs">
+          Show in
+        </Label>
+        <Select
+          value={row.placement}
+          onValueChange={(v) =>
+            v && onChange({ placement: v as FieldPlacement })
+          }
+        >
+          <SelectTrigger
+            id={id("placement")}
+            className="w-full"
+            aria-describedby={id("placement-hint")}
+          >
+            <SelectValue>{PLACEMENT_LABELS[row.placement]}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {(["summary", "sheet"] as const).map((placement) => (
+              <SelectItem key={placement} value={placement}>
+                {PLACEMENT_LABELS[placement]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p id={id("placement-hint")} className="text-xs text-muted-foreground">
+          The summary is beside the page&apos;s text. The sheet is in the main
+          column, for stats.
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor={id("section")} className="text-xs">
+          Section
+        </Label>
+        <SuggestedValuePicker
+          id={id("section")}
+          label="Section"
+          options={sectionNames.map((s) => ({ value: s, label: s }))}
+          value={row.section}
+          onValueChange={(section) => onChange({ section })}
+          placeholder="No section"
+          maxLength={SECTION_MAX_LENGTH}
+          typeAhead
+          describedBy={id("section-hint")}
+        />
+        <p id={id("section-hint")} className="text-xs text-muted-foreground">
+          Fields that share a section are shown together under its name, such as
+          Combat or Spells.
+        </p>
+      </div>
+
+      <div className="space-y-1">
         <Label htmlFor={id("key")} className="text-xs">
           Key
         </Label>
@@ -792,9 +875,43 @@ function FieldRow({
               placeholder="Any"
             />
           </div>
-          <p className="col-span-full text-xs text-muted-foreground">
-            With both a minimum and a maximum, the value is also shown as a bar.
-          </p>
+          <label
+            htmlFor={id("ability-modifier")}
+            className="col-span-full flex items-center gap-2 text-sm"
+          >
+            <input
+              id={id("ability-modifier")}
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={row.abilityModifier}
+              // A score shows its modifier signed, so the two don't combine.
+              onChange={(e) =>
+                onChange({
+                  abilityModifier: e.target.checked,
+                  ...(e.target.checked && { signed: false }),
+                })
+              }
+            />
+            Ability score: show its modifier, as in 16 (+3)
+          </label>
+          <label
+            htmlFor={id("signed")}
+            className="col-span-full flex items-center gap-2 text-sm"
+          >
+            <input
+              id={id("signed")}
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={row.signed}
+              onChange={(e) =>
+                onChange({
+                  signed: e.target.checked,
+                  ...(e.target.checked && { abilityModifier: false }),
+                })
+              }
+            />
+            Bonus: show its sign, as in +3 or -1
+          </label>
         </div>
       )}
 
@@ -940,6 +1057,11 @@ function OptionsEditor({
     </fieldset>
   );
 }
+
+const PLACEMENT_LABELS: Record<FieldPlacement, string> = {
+  summary: "Summary",
+  sheet: "Sheet",
+};
 
 /** The kind select's value for a field that applies to every kind. */
 const EVERY_KIND = "__every__";

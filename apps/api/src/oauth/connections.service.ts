@@ -107,7 +107,13 @@ export class ConnectionsService {
           include: {
             client: { select: { clientId: true, name: true } },
             project: {
-              select: { id: true, slug: true, ownerId: true, visibility: true },
+              select: {
+                id: true,
+                slug: true,
+                ownerId: true,
+                visibility: true,
+                owner: { select: { emailVerified: true } },
+              },
             },
           },
         },
@@ -132,6 +138,7 @@ export class ConnectionsService {
       projectId: conn.project.id,
       projectSlug: conn.project.slug,
       ownerId: conn.project.ownerId,
+      ownerEmailVerified: conn.project.owner.emailVerified,
       projectVisibility: conn.project.visibility,
       permissions: conn.permissions,
       scopes: conn.scopes as McpScope[],

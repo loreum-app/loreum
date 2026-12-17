@@ -2,6 +2,74 @@
 
 ## Unreleased
 
+## [0.12.0] - 2026-12-17
+
+Maps with routes and journeys, character sheets, world templates, new sign-in options, and Pro plans.
+
+### Maps
+
+- Pin places on a map image, and see where events, scenes, and characters were at any point in the story.
+- Draw routes between places, and characters' travel paths follow them.
+- Record a party's journey on a map, and watch the travelers move along the way as the time changes.
+- Mark minor places as waypoints, which maps draw as dots and lists of places leave out.
+- Give a map a scale to measure distances and see how long routes and journeys are.
+- Choose what a map shows: routes, journeys, place names, and people's names, or only the people you pick.
+- See who travels on each journey, and create an event for a journey's arrival as you record it.
+
+### Sign-in
+
+- You can sign in with Discord or LinkedIn, and confirm your email address with a code we send you.
+- Each sign-in method is its own account; if your email already has an account, you're asked before a new one is created.
+- Your account page shows how you sign in.
+
+### Plans and billing
+
+- Pro can be bought monthly or yearly, with tax added at checkout, once billing opens.
+- Extra image storage can be added to Pro, monthly or yearly.
+- The account page shows your plan and storage and lets you manage billing.
+- Worlds made before billing opens stay editable on every plan.
+- Finishing two checkouts at once charges you once: the second is refunded and canceled.
+- Read-only worlds are marked in your list of worlds, and their editing controls are hidden.
+- Renewal and plan end dates show the same day in every time zone.
+- The pricing page says who Pro's players are for: game masters and their tabletop groups.
+
+### Templates
+
+- New worlds can start from a 5e campaign or fantasy novel template.
+- Creating a world walks you through choosing a template and its setup.
+- Bonuses on character sheets show their sign, and long text shows at full width.
+- Fields can show on a sheet in a page's main column; a blank sheet takes one line until you fill it in.
+- The field editor sets each field's section again, suggesting the sections a type already uses.
+- Loreum calls your worlds worlds everywhere, including on the pricing page.
+- The change history shows values the way character sheets do.
+
+### Timeline
+
+- You can type dates such as 2 March 1492 into date fields, with the calendar still a button away.
+
+### Wiki
+
+- Entry pages use the full width of the page, and an entry with nothing to show has no empty infobox.
+
+### Community
+
+- The Discord invite is in the Resources menu, the account menu, and beside the home page's opening section.
+- The footer's community links show the GitHub and Discord logos.
+
+### Security
+
+- A copied session cookie stops working soon after your browser replaces it, and using it ends that session.
+- Signing in with a new provider no longer joins an existing account with the same email.
+- An account must confirm its email address before it can do anything else.
+- Each browser you sign in from gets its own session, so one can no longer sign another out.
+- Another site can no longer sign you in to someone else's account through Google sign-in.
+
+### Operations
+
+- Admins can choose to receive operator alerts by email.
+- The service reports its health and errors to monitoring.
+- Releases deploy without downtime, and backups are stored off-site every night.
+
 ## [0.11.2] - 2026-12-15
 
 Security fixes from a full audit, and updated libraries.

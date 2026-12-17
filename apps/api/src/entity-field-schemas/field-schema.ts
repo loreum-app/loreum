@@ -16,10 +16,10 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import type { FieldDefinition, FieldType } from "@loreum/types";
+import type { FieldDefinition, FieldPlacement, FieldType } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 
-export type { FieldDefinition, FieldType };
+export type { FieldDefinition, FieldPlacement, FieldType };
 
 export const FIELD_TYPES = [
   "text",
@@ -33,6 +33,11 @@ export const FIELD_TYPES = [
   "entity_ref",
 ] as const satisfies readonly FieldType[];
 
+export const FIELD_PLACEMENTS = [
+  "summary",
+  "sheet",
+] as const satisfies readonly FieldPlacement[];
+
 /**
  * Format for newly added keys, as the web editor derives them from labels.
  * Keys already stored keep their original spelling: entity values are keyed
@@ -45,7 +50,14 @@ export const MAX_KINDS = 50;
 export const KIND_MAX_LENGTH = 60;
 
 /** Options that only make sense on a number field. */
-const NUMBER_OPTIONS = ["unit", "min", "max", "step"] as const;
+const NUMBER_OPTIONS = [
+  "unit",
+  "min",
+  "max",
+  "step",
+  "abilityModifier",
+  "signed",
+] as const;
 
 const FINITE = { allowNaN: false, allowInfinity: false } as const;
 
@@ -139,6 +151,24 @@ export class FieldDefinitionDto implements FieldDefinition {
   step?: number;
 
   @ApiPropertyOptional({
+    description:
+      "Number fields only: show the value as a fifth edition ability score, with its modifier, (value - 10) / 2 rounded down, after it",
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  abilityModifier?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Number fields only: show the value with its sign, as for a bonus: "+3", "+0", "-1". Not combined with abilityModifier',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  signed?: boolean;
+
+  @ApiPropertyOptional({
     description: "Section the field is grouped under",
     example: "Defense",
   })
@@ -147,6 +177,16 @@ export class FieldDefinitionDto implements FieldDefinition {
   @MinLength(1)
   @MaxLength(60)
   section?: string;
+
+  @ApiPropertyOptional({
+    enum: FIELD_PLACEMENTS,
+    description:
+      "Where a record's page shows the field: the summary beside the article, or the sheet in the main column. The summary when left out.",
+    example: "sheet",
+  })
+  @IsOptional()
+  @IsIn(FIELD_PLACEMENTS)
+  placement?: FieldPlacement;
 
   @ApiPropertyOptional({
     description:
@@ -202,7 +242,8 @@ type IncomingField = FieldDefinition & { entityTypeSlug?: string };
 
 /**
  * Rules shared by REST and MCP: unique keys, options for select types, number
- * options only on number fields with min no greater than max, non-blank
+ * options only on number fields with min no greater than max, signed and
+ * abilityModifier not both set, non-blank
  * sections, a reference target only on entity_ref fields, and the key format
  * for keys not already in the stored schema.
  */
@@ -235,6 +276,13 @@ function assertValidFieldSchema(
           `Field "${field.key}" is a ${field.type} field; ${misplaced.join(", ")} only apply to number fields.`,
         );
       }
+    }
+    // An ability score is shown unsigned with its signed modifier; a signed
+    // score as well would read as "+16 (+3)".
+    if (field.abilityModifier && field.signed) {
+      throw new BadRequestException(
+        `Field "${field.key}" can't be both signed and an ability score; an ability score already shows its modifier with a sign.`,
+      );
     }
     if (
       field.type !== "entity_ref" &&
@@ -511,6 +559,8 @@ export interface DescribedField {
   unit?: string;
   min?: number;
   max?: number;
+  /** The ability modifier of a number shown as an ability score. */
+  modifier?: number;
   /** For an entity_ref value that resolves to an entity in the project. */
   entity?: FieldEntityRef;
   /** True for a stored value whose field was removed from the schema. */
@@ -526,10 +576,34 @@ function displayValue(
   if (Array.isArray(value)) return value.map(String).join(", ");
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (value !== null && typeof value === "object") return JSON.stringify(value);
-  const text = String(value);
+  const modifier = modifierOf(field, value);
+  const text =
+    modifier !== undefined
+      ? `${String(value)} (${signed(modifier)})`
+      : field?.type === "number" && field.signed && typeof value === "number"
+        ? signed(value)
+        : String(value);
   return field?.type === "number" && field.unit
     ? `${text} ${field.unit}`
     : text;
+}
+
+/**
+ * The fifth edition ability modifier of a number field shown as an ability
+ * score. formatFieldValue in @loreum/references uses the same rule.
+ */
+function modifierOf(
+  field: FieldDefinition | undefined,
+  value: unknown,
+): number | undefined {
+  if (field?.type !== "number" || !field.abilityModifier) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.floor((value - 10) / 2);
+}
+
+/** A number with its sign: "+3", "+0", "-1", as formatFieldValue in @loreum/references writes it. */
+function signed(n: number): string {
+  return n < 0 ? String(n) : `+${n}`;
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -575,6 +649,7 @@ export function describeFields(
       field.type === "entity_ref" && typeof value === "string"
         ? entities.get(value)
         : undefined;
+    const modifier = modifierOf(field, value);
     described.push({
       key: field.key,
       label: field.label,
@@ -585,6 +660,7 @@ export function describeFields(
       ...(field.unit && { unit: field.unit }),
       ...(field.min !== undefined && { min: field.min }),
       ...(field.max !== undefined && { max: field.max }),
+      ...(modifier !== undefined && { modifier }),
       ...(entity && { entity }),
     });
   }

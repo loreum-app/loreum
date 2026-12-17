@@ -12,12 +12,17 @@ import {
 import { AddFieldButton } from "@/components/fields/add-field-button";
 import { FieldList } from "@/components/fields/field-list";
 import { SignalPanel } from "@/components/signal-panel";
+import { SheetSection } from "@/components/workspace/sheet-section";
 import {
   SectionEditButton,
   SectionForm,
   useSectionEdit,
 } from "@/components/workspace/section-edit";
-import { changedFieldValues, type FieldValues } from "@/lib/field-values";
+import {
+  changedFieldValues,
+  fieldsPlacedIn,
+  type FieldValues,
+} from "@/lib/field-values";
 
 /** Select needs a non-empty value, so "untyped" stands in for a null type. */
 const UNTYPED_VALUE = "__untyped__";
@@ -29,6 +34,10 @@ interface DetailsValues {
   fields: FieldValues;
 }
 
+function onlySheetFields(schema: FieldDefinition[]): boolean {
+  return schema.length > 0 && fieldsPlacedIn(schema, "summary").length === 0;
+}
+
 /** The part of an item update this panel sends. */
 export interface ItemDetailsChange {
   itemTypeId?: string | null;
@@ -36,9 +45,11 @@ export interface ItemDetailsChange {
 }
 
 /**
- * The rail panel of an item: its custom type and that type's fields, edited
- * as one section because the type decides which fields there are. Moving an
- * item to another type and filling in its fields is one save.
+ * An item's custom type and that type's fields, edited as one section
+ * because the type decides which fields there are. Moving an item to another
+ * type and filling in its fields is one save. The type and summary fields
+ * form a panel of the rail, and sheet fields a sheet in the main column, so
+ * the page receives both through `children` to place them.
  */
 export function ItemDetailsPanel({
   projectSlug,
@@ -47,6 +58,7 @@ export function ItemDetailsPanel({
   storedFields,
   draftKey,
   onSave,
+  children,
 }: {
   projectSlug: string;
   itemTypes: TypeOption[];
@@ -57,6 +69,14 @@ export function ItemDetailsPanel({
   draftKey: string;
   /** Receives the type when it changed and only the changed field values. */
   onSave: (change: ItemDetailsChange) => Promise<void>;
+  /**
+   * Lays out the page with the two parts: `panel` for the rail and `sheet`
+   * for the main column, null when the type has no sheet fields.
+   */
+  children: (parts: {
+    panel: React.ReactNode;
+    sheet: React.ReactNode;
+  }) => React.ReactNode;
 }) {
   const storedTypeId = itemType?.id ?? UNTYPED_VALUE;
   const schemaOf = (typeId: string): FieldDefinition[] =>
@@ -87,8 +107,29 @@ export function ItemDetailsPanel({
   });
 
   const editTypeId = section.values.itemTypeId;
+  // While editing, the fields follow the type chosen in the form.
+  const shownSchema = section.editing
+    ? schemaOf(editTypeId)
+    : (itemType?.fieldSchema ?? []);
+  const setFields = (fields: FieldValues) =>
+    section.setValues((current) => ({ ...current, fields }));
 
-  return (
+  const sheet = (
+    <SheetSection
+      title="Sheet"
+      section={section}
+      projectSlug={projectSlug}
+      schema={shownSchema}
+      stored={storedFields}
+      values={section.values.fields}
+      onValuesChange={setFields}
+      idPrefix="item-field"
+      // The type select keeps the rail's form, so the rail owns it.
+      ownsForm={false}
+    />
+  );
+
+  const panel = (
     <SignalPanel
       label="Details"
       action={<SectionEditButton section={section} label="details" />}
@@ -128,9 +169,7 @@ export function ItemDetailsPanel({
             stored={storedFields}
             editing
             values={section.values.fields}
-            onValuesChange={(fields) =>
-              section.setValues((current) => ({ ...current, fields }))
-            }
+            onValuesChange={setFields}
             idPrefix="item-field"
           />
         </SectionForm>
@@ -142,7 +181,12 @@ export function ItemDetailsPanel({
           editing={false}
           values={storedFields}
           onValuesChange={() => {}}
-          emptyText="No details yet."
+          // A type whose fields are all on the sheet has nothing to say here.
+          emptyText={
+            onlySheetFields(itemType?.fieldSchema ?? [])
+              ? undefined
+              : "No details yet."
+          }
           idPrefix="item-field"
         />
       )}
@@ -157,4 +201,6 @@ export function ItemDetailsPanel({
       )}
     </SignalPanel>
   );
+
+  return children({ panel, sheet });
 }

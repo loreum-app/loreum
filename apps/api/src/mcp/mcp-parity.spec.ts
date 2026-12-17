@@ -83,6 +83,21 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "POST projects/:projectSlug/storyboard/scenes": "story.create_scenes",
   "PATCH projects/:projectSlug/storyboard/scenes/:id": "story.update_scenes",
   "DELETE projects/:projectSlug/storyboard/scenes/:id": "delete.scene",
+  "POST projects/:projectSlug/maps": "maps.create",
+  "PATCH projects/:projectSlug/maps/:mapSlug": "maps.update",
+  "DELETE projects/:projectSlug/maps/:mapSlug": "delete.map",
+  "PUT projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
+    "maps.place_pins",
+  "DELETE projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
+    "delete.map_pin",
+  "POST projects/:projectSlug/maps/:mapSlug/routes": "maps.set_routes",
+  // A journey over MCP is a timeline event with travelledFromSlug (and an
+  // entities create for a new place), then its route through set_routes.
+  "POST projects/:projectSlug/maps/:mapSlug/journeys": "maps.set_routes",
+  "PATCH projects/:projectSlug/maps/:mapSlug/routes/:routeId":
+    "maps.set_routes",
+  "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":
+    "delete.map_route",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",
@@ -101,6 +116,8 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
 const EXCLUDED_ROUTES: Record<string, string> = {
   "POST projects":
     "Creates a world. An MCP connection belongs to one existing world.",
+  "POST templates/:key/worlds":
+    "Creates a world from a template. An MCP connection belongs to one existing world; get_world_templates describes the templates.",
   "DELETE projects/:slug":
     "Deletes a whole world with its history; the owner does this in the web app.",
   "POST projects/:projectSlug/api-keys":
@@ -116,6 +133,25 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",
   "DELETE auth/sessions": "Account-level: sign-in sessions.",
   "POST auth/logout": "Account-level: sign-in sessions.",
+  "POST auth/pending-signup":
+    "Account-level: confirming a new account in the browser.",
+  "DELETE auth/pending-signup":
+    "Account-level: cancelling a new account in the browser.",
+  "POST auth/email-verification/code": "Account-level: email verification.",
+  "POST auth/email-verification/verify": "Account-level: email verification.",
+  "PUT auth/email-verification/email": "Account-level: email verification.",
+  "PUT admin/operator-alerts": "Account-level: an admin's alert email setting.",
+  "POST billing/checkout": "Account-level: buying a plan.",
+  "POST billing/portal": "Account-level: managing billing in Stripe.",
+  "PUT billing/storage-addon": "Account-level: the plan's storage add-ons.",
+  "PUT billing/interval": "Account-level: the plan's billing interval.",
+  "PUT billing/kept-world":
+    "Account-level: which world stays editable after a plan ends; the owner chooses in the web app.",
+  "POST billing/webhook": "Stripe's events, not a world write.",
+  "PUT admin/accounts/:userId/complimentary-plan":
+    "Admin-only, session-only: another account's plan, not a world write.",
+  "DELETE admin/accounts/:userId/complimentary-plan":
+    "Admin-only, session-only: another account's plan, not a world write.",
   "POST oauth/token": "The OAuth protocol itself, not a world write.",
   "POST oauth/register": "The OAuth protocol itself, not a world write.",
   "POST oauth/revoke": "The OAuth protocol itself, not a world write.",

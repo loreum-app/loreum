@@ -24,9 +24,9 @@ export default function OrganizeDndCampaignPost() {
 
       <div className="mt-14 grid gap-12 lg:grid-cols-12">
         <article className={`${prose} lg:col-span-8`}>
-          <h2>1. Set up your project</h2>
+          <h2>1. Set up your world</h2>
           <p>
-            Create a new project in Loreum and name it after your campaign. It
+            Create a new world in Loreum and name it after your campaign. It
             becomes the container for everything: your NPCs, locations,
             factions, lore, and session plans.
           </p>
@@ -85,7 +85,7 @@ export default function OrganizeDndCampaignPost() {
 
           <h2>8. Share with your players</h2>
           <p>
-            Set your project to public and share the wiki URL with your players.
+            Set your world to public and share the wiki URL with your players.
             They can browse NPCs, read lore, and check the timeline, but they
             won&apos;t see any entity&apos;s secrets field. It&apos;s perfect
             for player handouts without spoilers.
@@ -97,8 +97,8 @@ export default function OrganizeDndCampaignPost() {
             <SignalPanel label="Run your campaign">
               <div className="space-y-5 p-6">
                 <p className="text-sm leading-relaxed text-muted-foreground">
-                  Start a free project for your campaign, or browse the demo
-                  world to see a finished one.
+                  Start a free world for your campaign, or browse the demo world
+                  to see a finished one.
                 </p>
                 <div className="flex flex-wrap gap-3">
                   <Link href="/auth/signup" className={primaryCta}>

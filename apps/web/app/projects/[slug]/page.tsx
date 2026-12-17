@@ -6,6 +6,8 @@ import { useRouteParams } from "@/lib/use-route-params";
 import { api } from "@/lib/api";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import { VisibilitySelect } from "@/components/visibility-select";
+import { useWorldReadOnly } from "@/lib/project-context";
+import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
 import {
   Users,
   MapPin,
@@ -22,19 +24,19 @@ const sections = [
   {
     icon: Users,
     title: "Characters",
-    description: "People, creatures, and other beings",
+    description: BUILT_IN_TYPE_DESCRIPTIONS.CHARACTER,
     href: "entities/characters",
   },
   {
     icon: MapPin,
     title: "Locations",
-    description: "Places, regions, and landmarks",
+    description: BUILT_IN_TYPE_DESCRIPTIONS.LOCATION,
     href: "entities/locations",
   },
   {
     icon: Building2,
     title: "Organizations",
-    description: "Factions, groups, and institutions",
+    description: BUILT_IN_TYPE_DESCRIPTIONS.ORGANIZATION,
     href: "entities/organizations",
   },
   {
@@ -65,6 +67,7 @@ const sections = [
 
 export default function ProjectPage() {
   const params = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const [visibility, setVisibility] = useState<ProjectVisibility>("PRIVATE");
 
   useEffect(() => {
@@ -107,6 +110,7 @@ export default function ProjectPage() {
             value={visibility}
             onChange={handleVisibilityChange}
             className="w-36"
+            disabled={readOnly}
           />
         </div>
       </div>

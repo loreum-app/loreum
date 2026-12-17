@@ -28,7 +28,7 @@ export class RequestMetricsMiddleware implements NestMiddleware {
       this.metrics.requests.inc({
         method: req.method,
         route,
-        status: String(res.statusCode),
+        status_class: `${Math.floor(res.statusCode / 100)}xx`,
       });
       this.metrics.duration.observe({ method: req.method, route }, seconds);
 

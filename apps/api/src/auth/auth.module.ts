@@ -9,8 +9,11 @@ import { JwtModule } from "@nestjs/jwt";
 import { AppConfig } from "../config/app.config";
 import { AuthService } from "./services/auth.service";
 import { CookieService } from "./services/cookie.service";
+import { EmailVerificationService } from "./services/email-verification.service";
 import { JwtStrategy } from "./strategies/jwt.strategy";
 import { GoogleStrategy } from "./strategies/google.strategy";
+import { DiscordStrategy } from "./strategies/discord.strategy";
+import { LinkedInStrategy } from "./strategies/linkedin.strategy";
 import { AuthController } from "./controllers/auth.controller";
 import { CsrfMiddleware } from "./middleware/csrf.middleware";
 
@@ -31,13 +34,24 @@ import { CsrfMiddleware } from "./middleware/csrf.middleware";
   controllers: [AuthController],
   providers: [
     AuthService,
+    EmailVerificationService,
     CookieService,
     JwtStrategy,
     GoogleStrategy,
-    // Uncomment as providers are added:
-    // DiscordStrategy,
-    // MicrosoftStrategy,
-    // LinkedInStrategy,
+    // Optional providers register with passport only when configured; the
+    // OAuth guards answer 404 for the others.
+    {
+      provide: DiscordStrategy,
+      inject: [AppConfig],
+      useFactory: (config: AppConfig) =>
+        config.discord ? new DiscordStrategy(config, config.discord) : null,
+    },
+    {
+      provide: LinkedInStrategy,
+      inject: [AppConfig],
+      useFactory: (config: AppConfig) =>
+        config.linkedin ? new LinkedInStrategy(config, config.linkedin) : null,
+    },
   ],
   exports: [AuthService, PassportModule],
 })

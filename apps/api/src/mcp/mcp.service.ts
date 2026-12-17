@@ -45,6 +45,9 @@ import { registerStyleGuideTools } from "./tools/style-guide.tools";
 import { registerChatGptTools } from "./tools/chatgpt.tools";
 import { registerHistoryTools } from "./tools/history.tools";
 import { registerWriteTools } from "./tools/write.tools";
+import { registerMapTools } from "./tools/map.tools";
+import { MapsService } from "../maps/maps.service";
+import { MapViewService } from "../maps/map-view.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 
 export const MCP_SERVER_NAME = "loreum";
@@ -84,6 +87,8 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private referencesService: ReferencesService,
     private imagesService: ImagesService,
     private galleryService: GalleryService,
+    private mapsService: MapsService,
+    private mapViewService: MapViewService,
     private remoteImageFetcher: RemoteImageFetcher,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
@@ -133,7 +138,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           "Entities (characters, locations, organizations, items) are addressed by slug; timeline events, scenes, chapters, plot points, and relationships by id.",
           "Timeline date fields differ by calendar mode; get_project → timeline.dateGuide says exactly which fields to fill and in what format.",
           ctx.permissions === "READ_WRITE"
-            ? "There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting."
+            ? "There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting."
             : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
         ].join(" "),
       },
@@ -191,6 +196,11 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
     });
     registerStoryboardTools(reg, ctx, this.storyboardService);
+    registerMapTools(reg, ctx, {
+      maps: this.mapsService,
+      mapViews: this.mapViewService,
+      projects: this.projectsService,
+    });
     registerHistoryTools(reg, ctx, this.auditLedger);
     // After every operation: the write tools run the operations registered
     // above.

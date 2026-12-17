@@ -1,4 +1,6 @@
-import { NestFactory } from "@nestjs/core";
+// Must stay the first import; see instrument.ts.
+import "./instrument";
+import { HttpAdapterHost, NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Logger, RequestMethod, ValidationPipe } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
@@ -7,10 +9,16 @@ import helmet from "helmet";
 import { AppModule } from "./app.module";
 import { AppConfig } from "./config/app.config";
 import { PrismaExceptionFilter } from "./common/filters/prisma-exception.filter";
+import { ErrorReportingFilter } from "./common/filters/error-reporting.filter";
 import { corsOptionsDelegate } from "./common/cors";
 import { MCP_PATH, mcpJsonBody } from "./mcp/mcp-body-parser";
 import { McpCredentials } from "./mcp/mcp-auth.guard";
+import {
+  STRIPE_WEBHOOK_PATH,
+  stripeWebhookBody,
+} from "./billing/stripe-webhook-body";
 import { checkCloudflareRanges, installClientIp } from "./common/client-ip";
+import { shutDownOnSignals } from "./shutdown";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -23,6 +31,7 @@ async function bootstrap() {
   // failing on first use.
   void config.exportCursorSecret;
   void config.mail;
+  void config.stripe;
   if (config.trustedProxies.includes("cloudflare")) {
     const logger = new Logger("ClientIp");
     void checkCloudflareRanges((message) => logger.warn(message));
@@ -38,6 +47,7 @@ async function bootstrap() {
   app.use(cookieParser());
   // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
   app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
+  app.use(STRIPE_WEBHOOK_PATH, stripeWebhookBody());
 
   // Security headers
   app.use(
@@ -97,8 +107,12 @@ async function bootstrap() {
   // browser-hosted MCP clients, so they are open to any origin.
   app.enableCors(corsOptionsDelegate(config));
 
-  // Exception filters
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  // Exception filters. The catch-all comes first so that the Prisma filter,
+  // which matches only Prisma errors, is tried before it.
+  app.useGlobalFilters(
+    new ErrorReportingFilter(app.get(HttpAdapterHost).httpAdapter),
+    new PrismaExceptionFilter(),
+  );
 
   // Validation
   app.useGlobalPipes(
@@ -124,6 +138,7 @@ async function bootstrap() {
   }
 
   await app.listen(config.api.port);
+  shutDownOnSignals(app, new Logger("Shutdown"));
   console.log(`Loreum API running on http://localhost:${config.api.port}`);
   console.log(`MCP endpoint: ${config.mcp.resourceUrlTemplate}`);
   console.log(`OAuth issuer: ${config.mcp.issuer}`);

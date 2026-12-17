@@ -17,7 +17,7 @@ export const VISIBILITY_OPTIONS: {
   {
     value: "PRIVATE",
     label: "Private",
-    description: "Only you can see this project",
+    description: "Only you can see this world",
   },
   {
     value: "PUBLIC",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { EventLocationField } from "@/components/maps/event-location-field";
 import { api } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -26,6 +27,7 @@ import {
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ApiError } from "@/lib/api";
+import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   customDateLabel,
   formatEraRange,
@@ -58,8 +60,12 @@ export function CreateTimelineEventDialog({
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
+  const [locationSlug, setLocationSlug] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which date pickers hold text that is not a date. Only the pickers set
+  // these, so they always match what the fields show.
+  const [unreadable, setUnreadable] = useState({ start: false, end: false });
 
   const [eras, setEras] = useState<Era[]>([]);
   const [config, setConfig] = useState<TimelineConfig | null>(null);
@@ -87,6 +93,7 @@ export function CreateTimelineEventDialog({
     setDescription("");
     setSignificance("moderate");
     setEraSlug("");
+    setLocationSlug("");
     setError(null);
   };
   const dirty =
@@ -95,9 +102,12 @@ export function CreateTimelineEventDialog({
     endDate !== "" ||
     dateValue !== "" ||
     endDateValue !== "" ||
+    unreadable.start ||
+    unreadable.end ||
     description !== "" ||
     significance !== "moderate" ||
-    eraSlug !== "";
+    eraSlug !== "" ||
+    locationSlug !== "";
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -130,8 +140,20 @@ export function CreateTimelineEventDialog({
     if (matchingEra) setEraSlug(matchingEra.slug);
   }, [dateValue, eras, eraSlug]);
 
+  const isStandard = config?.timelineMode === "standard";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isStandard && (unreadable.start || unreadable.end)) {
+      // The field keeps its last date while its text is not one; saving that
+      // date would drop what the author typed.
+      const field = unreadable.start ? "start" : "end";
+      setError(unreadableDateMessage(`${field} date`));
+      document
+        .getElementById(field === "start" ? "te-date" : "te-end-date")
+        ?.focus();
+      return;
+    }
     if (!name.trim() || !date.trim()) return;
 
     setSubmitting(true);
@@ -154,6 +176,7 @@ export function CreateTimelineEventDialog({
             description: description.trim() || undefined,
             significance,
             eraSlug: eraSlug || undefined,
+            locationSlug: locationSlug || undefined,
           }),
         },
       );
@@ -170,7 +193,6 @@ export function CreateTimelineEventDialog({
     }
   };
 
-  const isStandard = config?.timelineMode === "standard";
   const isCustom = config?.timelineMode === "custom";
   const hasCustomRange =
     isCustom && config?.timelineStart != null && config?.timelineEnd != null;
@@ -202,11 +224,15 @@ export function CreateTimelineEventDialog({
               {isStandard ? (
                 <>
                   <div className="min-w-0 space-y-2">
-                    <Label>Start date</Label>
+                    <Label htmlFor="te-date">Start date</Label>
                     <DatePicker
+                      id="te-date"
                       value={isoDateToPickerValue(date)}
                       onChange={(d) =>
                         setDate(d ? formatIsoDate(d.getTime()) : "")
+                      }
+                      onUnreadableChange={(start) =>
+                        setUnreadable((current) => ({ ...current, start }))
                       }
                       className="w-full"
                       minYear={config?.timelineStart ?? undefined}
@@ -214,16 +240,20 @@ export function CreateTimelineEventDialog({
                     />
                   </div>
                   <div className="min-w-0 space-y-2">
-                    <Label>
+                    <Label htmlFor="te-end-date">
                       End date{" "}
                       <span className="font-normal text-muted-foreground">
                         (optional)
                       </span>
                     </Label>
                     <DatePicker
+                      id="te-end-date"
                       value={isoDateToPickerValue(endDate)}
                       onChange={(d) =>
                         setEndDate(d ? formatIsoDate(d.getTime()) : "")
+                      }
+                      onUnreadableChange={(end) =>
+                        setUnreadable((current) => ({ ...current, end }))
                       }
                       className="w-full"
                       placeholder="Single point"
@@ -346,6 +376,13 @@ export function CreateTimelineEventDialog({
               )}
             </div>
 
+            <EventLocationField
+              id="te-location"
+              projectSlug={projectSlug}
+              value={locationSlug}
+              onChange={setLocationSlug}
+            />
+
             <div className="space-y-2">
               <Label htmlFor="te-desc">Description</Label>
               <ReferenceTextarea
@@ -357,7 +394,11 @@ export function CreateTimelineEventDialog({
                 rows={3}
               />
             </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
           </div>
 
           <DialogFooter className="mt-4">

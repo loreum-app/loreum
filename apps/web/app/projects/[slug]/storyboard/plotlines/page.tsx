@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { Milestone, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { CreatePlotlineDialog } from "@/components/dialogs/create-plotline-dialog";
@@ -15,6 +16,7 @@ import {
 
 export default function PlotlinesPage() {
   const params = useRouteParams<{ slug: string }>();
+  const readOnly = useWorldReadOnly();
   const lists = useStoryboardLists(params.slug);
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -43,7 +45,7 @@ export default function PlotlinesPage() {
         title="Plotlines"
         description="Story arcs and subplots, each with its beats in order."
         count={lists.plotlines.length}
-        actions={newPlotline}
+        actions={readOnly ? undefined : newPlotline}
       />
       <div className="mt-8">
         {lists.plotlines.length ? (

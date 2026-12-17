@@ -4,7 +4,11 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
-import { useProject } from "@/lib/project-context";
+import {
+  useProject,
+  useWorldReadOnly,
+  WhenWritable,
+} from "@/lib/project-context";
 import Link from "next/link";
 import {
   closestCenter,
@@ -250,6 +254,7 @@ type PendingDelete =
 
 export default function WorkDetailPage() {
   const params = useRouteParams<{ slug: string; workSlug: string }>();
+  const readOnly = useWorldReadOnly();
   const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
@@ -826,7 +831,7 @@ export default function WorkDetailPage() {
                 Saving order
               </span>
             )}
-            {!addingChapter && (
+            {!addingChapter && !readOnly && (
               <Button
                 size="sm"
                 variant="outline"
@@ -876,13 +881,15 @@ export default function WorkDetailPage() {
         {shown.length === 0 && !addingChapter ? (
           <div className="rounded-xl border border-dashed py-12 text-center">
             <p className="mb-1 font-medium">No chapters yet</p>
-            <p className="mb-5 text-sm text-muted-foreground">
-              Add a chapter, then add scenes to it and write them here.
-            </p>
-            <Button onClick={() => setAddingChapter(true)}>
-              <Plus />
-              Add chapter
-            </Button>
+            <WhenWritable>
+              <p className="mb-5 text-sm text-muted-foreground">
+                Add a chapter, then add scenes to it and write them here.
+              </p>
+              <Button onClick={() => setAddingChapter(true)}>
+                <Plus />
+                Add chapter
+              </Button>
+            </WhenWritable>
           </div>
         ) : (
           <DndContext
@@ -1037,34 +1044,36 @@ export default function WorkDetailPage() {
                                   <BookOpen />
                                   Read chapter
                                 </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() =>
-                                    leaveChapter(() =>
-                                      setEditingChapter({
+                                <WhenWritable>
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      leaveChapter(() =>
+                                        setEditingChapter({
+                                          id: chapter.id,
+                                          title: chapter.title,
+                                          notes: chapter.notes ?? "",
+                                        }),
+                                      )
+                                    }
+                                  >
+                                    <Pencil />
+                                    Edit chapter
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() =>
+                                      setPendingDelete({
+                                        kind: "chapter",
                                         id: chapter.id,
-                                        title: chapter.title,
-                                        notes: chapter.notes ?? "",
-                                      }),
-                                    )
-                                  }
-                                >
-                                  <Pencil />
-                                  Edit chapter
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onClick={() =>
-                                    setPendingDelete({
-                                      kind: "chapter",
-                                      id: chapter.id,
-                                      name: chapter.title,
-                                      scenes: entry.sceneIds.length,
-                                    })
-                                  }
-                                >
-                                  <Trash2 />
-                                  Delete chapter
-                                </DropdownMenuItem>
+                                        name: chapter.title,
+                                        scenes: entry.sceneIds.length,
+                                      })
+                                    }
+                                  >
+                                    <Trash2 />
+                                    Delete chapter
+                                  </DropdownMenuItem>
+                                </WhenWritable>
                               </RowMenu>
                             </div>
                           )}
@@ -1200,7 +1209,7 @@ export default function WorkDetailPage() {
                                     submitting={submittingScene}
                                   />
                                 </div>
-                              ) : (
+                              ) : readOnly ? null : (
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -1355,18 +1364,20 @@ function WorkDetailsPanel({
             ? "If this world is public, wiki readers can read the prose of every scene in this work."
             : "The public wiki shows chapter and scene titles and descriptions, never the prose."}
         </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onTogglePublish}
-          disabled={publishing}
-        >
-          {publishing
-            ? "Saving..."
-            : work.publishManuscript
-              ? "Make manuscript private"
-              : "Publish manuscript"}
-        </Button>
+        <WhenWritable>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onTogglePublish}
+            disabled={publishing}
+          >
+            {publishing
+              ? "Saving..."
+              : work.publishManuscript
+                ? "Make manuscript private"
+                : "Publish manuscript"}
+          </Button>
+        </WhenWritable>
       </div>
     </SignalPanel>
   );
@@ -1439,33 +1450,37 @@ function SceneRow({
           <span className="hidden shrink-0 pt-1 font-mono text-xs text-muted-foreground sm:inline">
             {formatWords(scene.wordCount)}
           </span>
-          <RowMenu
-            label={`Actions for scene ${name}`}
-            onMoveUp={onMoveUp}
-            onMoveDown={onMoveDown}
-          >
-            {otherChapters.map((chapter) => (
-              <DropdownMenuItem
-                key={chapter.id}
-                onClick={() => onMoveTo(chapter.id)}
-              >
-                <ChevronRight />
-                <span className="truncate">Move to {chapter.label}</span>
+          {/* The scene's name already links to it, so a read-only world
+              has nothing left in the menu. */}
+          <WhenWritable>
+            <RowMenu
+              label={`Actions for scene ${name}`}
+              onMoveUp={onMoveUp}
+              onMoveDown={onMoveDown}
+            >
+              {otherChapters.map((chapter) => (
+                <DropdownMenuItem
+                  key={chapter.id}
+                  onClick={() => onMoveTo(chapter.id)}
+                >
+                  <ChevronRight />
+                  <span className="truncate">Move to {chapter.label}</span>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuItem render={<Link href={href} />}>
+                <PenLine />
+                Write
               </DropdownMenuItem>
-            ))}
-            <DropdownMenuItem render={<Link href={href} />}>
-              <PenLine />
-              Write
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onEdit}>
-              <Pencil />
-              Edit outline
-            </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={onDelete}>
-              <Trash2 />
-              Delete scene
-            </DropdownMenuItem>
-          </RowMenu>
+              <DropdownMenuItem onClick={onEdit}>
+                <Pencil />
+                Edit outline
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                <Trash2 />
+                Delete scene
+              </DropdownMenuItem>
+            </RowMenu>
+          </WhenWritable>
         </div>
       )}
     </SortableRow>

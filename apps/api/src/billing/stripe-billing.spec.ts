@@ -1,0 +1,907 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import request from "supertest";
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import Stripe from "stripe";
+import { AbuseMonitor } from "../observability/abuse-monitor";
+import { PrismaService } from "../prisma/prisma.service";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+} from "../test/helpers";
+import { STRIPE_CLIENT } from "./stripe-subscription";
+
+const GB = 1024 ** 3;
+const WEBHOOK_SECRET = "whsec_test_secret";
+const STRIPE_ENV = {
+  BILLING_ENABLED: "true",
+  STRIPE_SECRET_KEY: "sk_test_loreum",
+  STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  STRIPE_PRICE_PRO_MONTHLY: "price_pro_month",
+  STRIPE_PRICE_PRO_YEARLY: "price_pro_year",
+  STRIPE_PRICE_STORAGE_ADDON: "price_storage",
+  STRIPE_PRICE_STORAGE_ADDON_YEARLY: "price_storage_year",
+};
+// 2027-01-15T00:00:00Z
+const PERIOD_END = 1_799_971_200;
+
+interface FakeSubscription {
+  id: string;
+  customer: string;
+  status: Stripe.Subscription["status"];
+  price: string;
+  storageBlocks?: number;
+  /** The add-on's price; the monthly one unless set. */
+  storagePrice?: string;
+  cancelAtPeriodEnd?: boolean;
+  userId?: string;
+  pendingUpdate?: boolean;
+  latestInvoice?: string;
+}
+
+/** A subscription as Stripe's API returns it, with the fields Loreum reads. */
+function stripeSubscription(fake: FakeSubscription): Stripe.Subscription {
+  const item = (id: string, price: string, quantity: number) => ({
+    id,
+    object: "subscription_item",
+    price: { id: price, object: "price" },
+    quantity,
+    current_period_end: PERIOD_END,
+  });
+  return {
+    id: fake.id,
+    object: "subscription",
+    customer: fake.customer,
+    status: fake.status,
+    cancel_at_period_end: fake.cancelAtPeriodEnd ?? false,
+    cancel_at: null,
+    metadata: fake.userId ? { userId: fake.userId } : {},
+    pending_update: fake.pendingUpdate ? { expires_at: PERIOD_END } : null,
+    latest_invoice: fake.latestInvoice ?? null,
+    items: {
+      object: "list",
+      data: [
+        item(`si_${fake.id}_plan`, fake.price, 1),
+        ...(fake.storageBlocks
+          ? [
+              item(
+                `si_${fake.id}_storage`,
+                fake.storagePrice ?? "price_storage",
+                fake.storageBlocks,
+              ),
+            ]
+          : []),
+      ],
+    },
+  } as unknown as Stripe.Subscription;
+}
+
+describe("Stripe billing (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let stripe: Stripe;
+  let cookie: string;
+  let csrfToken: string;
+  let userId: string;
+  /** Subscriptions as Stripe holds them now, by id. */
+  let stripeSide: Map<string, FakeSubscription>;
+  let eventCounter = 0;
+
+  beforeAll(async () => {
+    Object.assign(process.env, STRIPE_ENV);
+    ({ app, prisma, module } = await createTestApp());
+    stripe = module.get(STRIPE_CLIENT);
+  });
+
+  afterAll(async () => {
+    for (const name of Object.keys(STRIPE_ENV)) delete process.env[name];
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    process.env.BILLING_ENABLED = "true";
+    await cleanDatabase(prisma);
+    const auth = await createAuthenticatedUser(prisma, module, {
+      email: "writer@example.test",
+      name: "Writer",
+    });
+    cookie = auth.cookie;
+    csrfToken = auth.csrfToken;
+    userId = auth.user.id;
+    stripeSide = new Map();
+    vi.spyOn(stripe.customers, "create").mockResolvedValue({
+      id: "cus_writer",
+    } as Stripe.Response<Stripe.Customer>);
+    vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
+      url: "https://checkout.stripe.com/c/pay/cs_test_1",
+    } as Stripe.Response<Stripe.Checkout.Session>);
+    openCheckouts([]);
+    vi.spyOn(stripe.checkout.sessions, "expire").mockResolvedValue(
+      {} as Stripe.Response<Stripe.Checkout.Session>,
+    );
+    vi.spyOn(stripe.billingPortal.sessions, "create").mockResolvedValue({
+      url: "https://billing.stripe.com/p/session/test_1",
+    } as Stripe.Response<Stripe.BillingPortal.Session>);
+    vi.spyOn(stripe.subscriptions, "retrieve").mockImplementation((async (
+      id: string,
+    ) => {
+      const fake = stripeSide.get(id);
+      if (!fake) throw new Error(`no subscription ${id}`);
+      return stripeSubscription(fake);
+    }) as unknown as typeof stripe.subscriptions.retrieve);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The customer's open Checkout sessions, as Stripe lists them. */
+  function openCheckouts(ids: string[]) {
+    return vi.spyOn(stripe.checkout.sessions, "list").mockResolvedValue({
+      object: "list",
+      data: ids.map((id) => ({ id, object: "checkout.session" })),
+      has_more: false,
+    } as unknown as Stripe.Response<Stripe.ApiList<Stripe.Checkout.Session>>);
+  }
+
+  function post(path: string, body: object = {}) {
+    return request(app.getHttpServer())
+      .post(`/v1/billing${path}`)
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrfToken)
+      .send(body);
+  }
+
+  async function billingSummary() {
+    const res = await request(app.getHttpServer())
+      .get("/v1/billing/me")
+      .set("Cookie", cookie)
+      .expect(200);
+    return res.body;
+  }
+
+  /** Posts an event signed the way Stripe signs it. */
+  function deliver(
+    event: { id?: string; type: string; object: object; livemode?: boolean },
+    secret = WEBHOOK_SECRET,
+  ) {
+    const payload = JSON.stringify({
+      id: event.id ?? `evt_${++eventCounter}`,
+      object: "event",
+      type: event.type,
+      livemode: event.livemode ?? false,
+      created: 1_790_000_000,
+      data: { object: event.object },
+    });
+    return request(app.getHttpServer())
+      .post("/v1/billing/webhook")
+      .set("Content-Type", "application/json")
+      .set(
+        "Stripe-Signature",
+        stripe.webhooks.generateTestHeaderString({ payload, secret }),
+      )
+      .send(payload);
+  }
+
+  /** The account finishes checkout for a monthly Pro subscription. */
+  async function completeCheckout(subscriptionId = "sub_1") {
+    stripeSide.set(subscriptionId, {
+      id: subscriptionId,
+      customer: "cus_writer",
+      status: "active",
+      price: "price_pro_month",
+      userId,
+    });
+    await post("/checkout", { interval: "month" }).expect(201);
+    await deliver({
+      type: "checkout.session.completed",
+      object: {
+        id: "cs_test_1",
+        object: "checkout.session",
+        mode: "subscription",
+        subscription: subscriptionId,
+        client_reference_id: userId,
+      },
+    }).expect(200);
+  }
+
+  function subscriptionEvent(
+    type: string,
+    subscriptionId = "sub_1",
+    id?: string,
+  ) {
+    return deliver({
+      id,
+      type,
+      object: { id: subscriptionId, object: "subscription" },
+    });
+  }
+
+  describe("checkout", () => {
+    it("opens a subscription checkout with Stripe Tax and a required billing address for a new customer", async () => {
+      const res = await post("/checkout", { interval: "year" }).expect(201);
+
+      expect(res.body).toEqual({
+        url: "https://checkout.stripe.com/c/pay/cs_test_1",
+      });
+      expect(stripe.customers.create).toHaveBeenCalledWith(
+        {
+          email: "writer@example.test",
+          name: "Writer",
+          metadata: { userId },
+        },
+        { idempotencyKey: `loreum-customer-${userId}` },
+      );
+      expect(stripe.checkout.sessions.create).toHaveBeenCalledWith({
+        mode: "subscription",
+        customer: "cus_writer",
+        client_reference_id: userId,
+        line_items: [{ price: "price_pro_year", quantity: 1 }],
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        customer_update: { address: "auto", name: "auto" },
+        subscription_data: { metadata: { userId } },
+        success_url: "http://localhost:3020/account?checkout=success#plan",
+        cancel_url: "http://localhost:3020/pricing",
+      });
+    });
+
+    it("expires the customer's other open checkouts before opening a new one", async () => {
+      await post("/checkout", { interval: "month" }).expect(201);
+      const list = openCheckouts(["cs_earlier_tab"]);
+
+      await post("/checkout", { interval: "month" }).expect(201);
+
+      expect(list).toHaveBeenLastCalledWith({
+        customer: "cus_writer",
+        status: "open",
+        limit: 100,
+      });
+      expect(stripe.checkout.sessions.expire).toHaveBeenCalledExactlyOnceWith(
+        "cs_earlier_tab",
+      );
+      const [expired] = vi.mocked(stripe.checkout.sessions.expire).mock
+        .invocationCallOrder;
+      const [, created] = vi.mocked(stripe.checkout.sessions.create).mock
+        .invocationCallOrder;
+      expect(expired).toBeLessThan(created!);
+    });
+
+    it("opens the new checkout when an earlier one was completed before it could be expired", async () => {
+      openCheckouts(["cs_just_paid"]);
+      vi.mocked(stripe.checkout.sessions.expire).mockRejectedValue(
+        new Stripe.errors.StripeInvalidRequestError({
+          type: "invalid_request_error",
+          message:
+            "Only Checkout Sessions with a status in [open] can be expired.",
+        }),
+      );
+
+      const res = await post("/checkout", { interval: "month" }).expect(201);
+
+      expect(res.body).toEqual({
+        url: "https://checkout.stripe.com/c/pay/cs_test_1",
+      });
+    });
+
+    it("reuses the account's Stripe customer on a later checkout", async () => {
+      await post("/checkout", { interval: "month" }).expect(201);
+      await post("/checkout", { interval: "month" }).expect(201);
+
+      expect(stripe.customers.create).toHaveBeenCalledTimes(1);
+      expect(
+        await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+      ).toMatchObject({
+        plan: "FREE",
+        externalProvider: "stripe",
+        externalCustomerId: "cus_writer",
+        externalSubscriptionId: null,
+      });
+    });
+
+    it("sends an account that already pays to the portal instead", async () => {
+      await completeCheckout();
+
+      const res = await post("/checkout", { interval: "year" }).expect(409);
+
+      expect(res.body.message).toBe(
+        "You already have a paid plan. Change it with Manage billing on your account page.",
+      );
+    });
+
+    it("refuses an interval other than month or year", async () => {
+      await post("/checkout", { interval: "week" }).expect(400);
+      expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it("is not offered while billing is off", async () => {
+      delete process.env.BILLING_ENABLED;
+
+      await post("/checkout", { interval: "month" }).expect(404);
+      const availability = await request(app.getHttpServer())
+        .get("/v1/billing/availability")
+        .expect(200);
+
+      expect(availability.body).toEqual({ checkout: false });
+      expect(stripe.customers.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("portal", () => {
+    it("opens the portal for the account's customer and returns to the account page", async () => {
+      await completeCheckout();
+
+      const res = await post("/portal").expect(201);
+
+      expect(res.body).toEqual({
+        url: "https://billing.stripe.com/p/session/test_1",
+      });
+      expect(stripe.billingPortal.sessions.create).toHaveBeenCalledWith({
+        customer: "cus_writer",
+        return_url: "http://localhost:3020/account#plan",
+      });
+    });
+
+    it("refuses an account that has never checked out", async () => {
+      await post("/portal").expect(409);
+    });
+  });
+
+  describe("webhook", () => {
+    it("gives the account Pro once its checkout completes", async () => {
+      await completeCheckout();
+
+      const summary = await billingSummary();
+      expect({
+        plan: summary.plan,
+        effectivePlan: summary.effectivePlan,
+        subscription: summary.subscription,
+        canManageBilling: summary.canManageBilling,
+        storageLimit: summary.imageStorage.limitBytes,
+      }).toEqual({
+        plan: "PRO",
+        effectivePlan: "PRO",
+        subscription: {
+          status: "ACTIVE",
+          billingInterval: "month",
+          currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+          cancelAtPeriodEnd: false,
+          addonBlocks: 0,
+        },
+        canManageBilling: true,
+        storageLimit: 10 * GB,
+      });
+    });
+
+    it("refuses a body whose signature does not match, and changes nothing", async () => {
+      stripeSide.set("sub_1", {
+        id: "sub_1",
+        customer: "cus_writer",
+        status: "active",
+        price: "price_pro_month",
+        userId,
+      });
+
+      const res = await deliver(
+        {
+          type: "customer.subscription.created",
+          object: { id: "sub_1", object: "subscription" },
+        },
+        "whsec_someone_else",
+      ).expect(400);
+
+      expect(res.body.message).toBe("The webhook signature does not match.");
+      expect(await prisma.subscription.count()).toBe(0);
+      expect(await prisma.stripeEvent.count()).toBe(0);
+    });
+
+    it("refuses a delivery without a signature", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/billing/webhook")
+        .set("Content-Type", "application/json")
+        .send({ id: "evt_unsigned", type: "customer.subscription.created" })
+        .expect(400);
+    });
+
+    it("refuses a live-mode event on a test-mode key", async () => {
+      const res = await deliver({
+        type: "customer.subscription.created",
+        object: { id: "sub_1", object: "subscription" },
+        livemode: true,
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "This API uses a test Stripe key and refuses live events.",
+      );
+    });
+
+    it("applies a redelivered event once", async () => {
+      await completeCheckout();
+      const reads = vi.mocked(stripe.subscriptions.retrieve).mock.calls.length;
+
+      await subscriptionEvent(
+        "customer.subscription.updated",
+        "sub_1",
+        "evt_same",
+      ).expect(200);
+      await subscriptionEvent(
+        "customer.subscription.updated",
+        "sub_1",
+        "evt_same",
+      ).expect(200);
+
+      expect(
+        vi.mocked(stripe.subscriptions.retrieve).mock.calls.length - reads,
+      ).toBe(1);
+      expect(
+        await prisma.stripeEvent.count({ where: { id: "evt_same" } }),
+      ).toBe(1);
+    });
+
+    it("ends with the subscription's current state when an older event arrives after a newer one", async () => {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.status = "canceled";
+
+      // The deletion is delivered first, then the update that preceded it.
+      await subscriptionEvent("customer.subscription.deleted").expect(200);
+      await subscriptionEvent("customer.subscription.updated").expect(200);
+
+      const summary = await billingSummary();
+      expect([summary.plan, summary.subscription]).toEqual(["FREE", null]);
+      expect(
+        await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+      ).toMatchObject({ plan: "PRO", status: "CANCELED" });
+    });
+
+    it("keeps Pro while Stripe retries a failed payment", async () => {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.status = "past_due";
+
+      await deliver({
+        type: "invoice.payment_failed",
+        object: {
+          id: "in_1",
+          object: "invoice",
+          parent: {
+            type: "subscription_details",
+            subscription_details: { subscription: "sub_1", metadata: {} },
+          },
+        },
+      }).expect(200);
+
+      const summary = await billingSummary();
+      expect([
+        summary.effectivePlan,
+        summary.subscription.status,
+        summary.imageStorage.limitBytes,
+      ]).toEqual(["PRO", "PAST_DUE", 10 * GB]);
+    });
+
+    it("keeps Pro until the period ends after the owner cancels", async () => {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.cancelAtPeriodEnd = true;
+
+      await subscriptionEvent("customer.subscription.updated").expect(200);
+
+      const summary = await billingSummary();
+      expect([summary.effectivePlan, summary.subscription]).toEqual([
+        "PRO",
+        {
+          status: "ACTIVE",
+          billingInterval: "month",
+          currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+          cancelAtPeriodEnd: true,
+          addonBlocks: 0,
+        },
+      ]);
+    });
+
+    it("ignores a late event about an earlier subscription the account has replaced", async () => {
+      await completeCheckout("sub_old");
+      stripeSide.get("sub_old")!.status = "canceled";
+      await subscriptionEvent("customer.subscription.deleted", "sub_old");
+      await completeCheckout("sub_new");
+
+      await subscriptionEvent(
+        "customer.subscription.deleted",
+        "sub_old",
+      ).expect(200);
+
+      expect(
+        await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+      ).toMatchObject({
+        externalSubscriptionId: "sub_new",
+        plan: "PRO",
+        status: "ACTIVE",
+      });
+    });
+
+    describe("a second live subscription", () => {
+      function stripeRefunds() {
+        return vi.spyOn(stripe.refunds, "create").mockResolvedValue({
+          id: "re_1",
+        } as Stripe.Response<Stripe.Refund>);
+      }
+
+      function stripeCancels() {
+        return vi
+          .spyOn(stripe.subscriptions, "cancel")
+          .mockImplementation((async (id: string) => {
+            const fake = stripeSide.get(id)!;
+            fake.status = "canceled";
+            return stripeSubscription(fake);
+          }) as unknown as typeof stripe.subscriptions.cancel);
+      }
+
+      /** A second checkout's subscription, paid with pi_second. */
+      function secondCheckoutCompletes(eventId?: string) {
+        stripeSide.set("sub_2", {
+          id: "sub_2",
+          customer: "cus_writer",
+          status: "active",
+          price: "price_pro_year",
+          userId,
+          latestInvoice: "in_second",
+        });
+        return deliver({
+          id: eventId,
+          type: "checkout.session.completed",
+          object: {
+            id: "cs_test_2",
+            object: "checkout.session",
+            mode: "subscription",
+            subscription: "sub_2",
+            client_reference_id: userId,
+          },
+        });
+      }
+
+      beforeEach(() => {
+        vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
+          object: "list",
+          data: [
+            {
+              id: "inpay_second",
+              object: "invoice_payment",
+              payment: { type: "payment_intent", payment_intent: "pi_second" },
+            },
+          ],
+          has_more: false,
+        } as unknown as Stripe.Response<Stripe.ApiList<Stripe.InvoicePayment>>);
+      });
+
+      it("is refunded and canceled while the account keeps its first", async () => {
+        await completeCheckout("sub_1");
+        const refund = stripeRefunds();
+        const cancel = stripeCancels();
+
+        await secondCheckoutCompletes().expect(200);
+
+        expect(stripe.invoicePayments.list).toHaveBeenCalledExactlyOnceWith({
+          invoice: "in_second",
+          status: "paid",
+          limit: 100,
+        });
+        expect(refund).toHaveBeenCalledExactlyOnceWith(
+          {
+            payment_intent: "pi_second",
+            reason: "duplicate",
+            metadata: { duplicateSubscription: "sub_2" },
+          },
+          { idempotencyKey: "loreum-duplicate-refund-pi_second" },
+        );
+        expect(cancel).toHaveBeenCalledExactlyOnceWith("sub_2", {
+          prorate: false,
+        });
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({
+          externalSubscriptionId: "sub_1",
+          plan: "PRO",
+          status: "ACTIVE",
+          billingInterval: "month",
+        });
+      });
+
+      it("is not refunded again by later events about it", async () => {
+        await completeCheckout("sub_1");
+        const refund = stripeRefunds();
+        const cancel = stripeCancels();
+        await secondCheckoutCompletes().expect(200);
+
+        await subscriptionEvent(
+          "customer.subscription.updated",
+          "sub_2",
+        ).expect(200);
+        await subscriptionEvent(
+          "customer.subscription.deleted",
+          "sub_2",
+        ).expect(200);
+
+        expect([refund.mock.calls.length, cancel.mock.calls.length]).toEqual([
+          1, 1,
+        ]);
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({ externalSubscriptionId: "sub_1", status: "ACTIVE" });
+      });
+
+      it("is canceled on Stripe's redelivery after the cancel failed, taking Stripe's already-refunded answer as done", async () => {
+        await completeCheckout("sub_1");
+        const refund = stripeRefunds();
+        refund.mockResolvedValueOnce({
+          id: "re_1",
+        } as Stripe.Response<Stripe.Refund>);
+        refund.mockRejectedValue(
+          new Stripe.errors.StripeInvalidRequestError({
+            type: "invalid_request_error",
+            code: "charge_already_refunded",
+            message: "Charge has already been refunded.",
+          }),
+        );
+        const cancel = stripeCancels();
+        cancel.mockRejectedValueOnce(
+          new Stripe.errors.StripeAPIError({
+            type: "api_error",
+            message: "Stripe is having trouble.",
+          }),
+        );
+
+        await secondCheckoutCompletes("evt_second").expect(502);
+        await secondCheckoutCompletes("evt_second").expect(200);
+
+        expect([refund.mock.calls.length, cancel.mock.calls.length]).toEqual([
+          2, 2,
+        ]);
+        expect(stripeSide.get("sub_2")!.status).toBe("canceled");
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({ externalSubscriptionId: "sub_1", status: "ACTIVE" });
+      });
+
+      it("becomes the account's subscription when Stripe says the first has already ended", async () => {
+        await completeCheckout("sub_1");
+        // The first ended, and its event has not arrived yet.
+        stripeSide.get("sub_1")!.status = "canceled";
+        const refund = stripeRefunds();
+        const cancel = stripeCancels();
+
+        await secondCheckoutCompletes().expect(200);
+
+        expect(refund).not.toHaveBeenCalled();
+        expect(cancel).not.toHaveBeenCalled();
+        expect(
+          await prisma.subscription.findUniqueOrThrow({ where: { userId } }),
+        ).toMatchObject({
+          externalSubscriptionId: "sub_2",
+          plan: "PRO",
+          status: "ACTIVE",
+          billingInterval: "year",
+        });
+      });
+    });
+
+    it("accepts a burst of deliveries past the rate limit without reporting the sender as abusive", async () => {
+      const abuse = vi.spyOn(module.get(AbuseMonitor), "record");
+      const throttleSetting = process.env.THROTTLE_DISABLED;
+      process.env.THROTTLE_DISABLED = "false";
+      try {
+        // More than the default limit allows one address in ten seconds.
+        const responses = await Promise.all(
+          Array.from({ length: 60 }, () =>
+            deliver({
+              type: "customer.created",
+              object: { id: "cus_writer", object: "customer" },
+            }),
+          ),
+        );
+
+        expect(new Set(responses.map((res) => res.status))).toEqual(
+          new Set([200]),
+        );
+        expect(abuse).not.toHaveBeenCalled();
+      } finally {
+        process.env.THROTTLE_DISABLED = throttleSetting;
+      }
+    });
+
+    it("ignores a subscription that belongs to no Loreum account", async () => {
+      stripeSide.set("sub_stray", {
+        id: "sub_stray",
+        customer: "cus_stranger",
+        status: "active",
+        price: "price_pro_month",
+      });
+
+      await subscriptionEvent(
+        "customer.subscription.created",
+        "sub_stray",
+      ).expect(200);
+
+      expect(await prisma.subscription.count()).toBe(0);
+    });
+
+    it("acknowledges an event type Loreum does not act on", async () => {
+      await deliver({
+        type: "customer.created",
+        object: { id: "cus_writer", object: "customer" },
+      }).expect(200);
+
+      expect(stripe.subscriptions.retrieve).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("storage add-on", () => {
+    function putBlocks(blocks: number) {
+      return request(app.getHttpServer())
+        .put("/v1/billing/storage-addon")
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ blocks });
+    }
+
+    function stripeAppliesUpdates() {
+      return vi
+        .spyOn(stripe.subscriptions, "update")
+        .mockImplementation((async (
+          id: string,
+          params: Stripe.SubscriptionUpdateParams,
+        ) => {
+          const fake = stripeSide.get(id)!;
+          for (const item of params.items!) {
+            if (item.id === `si_${id}_plan`) {
+              fake.price = item.price!;
+            } else if (item.deleted) {
+              fake.storageBlocks = 0;
+            } else {
+              fake.storageBlocks = item.quantity!;
+              fake.storagePrice = item.price!;
+            }
+          }
+          return stripeSubscription(fake);
+        }) as unknown as typeof stripe.subscriptions.update);
+    }
+
+    it("adds storage blocks, invoiced at once and granted once paid", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      const res = await putBlocks(2).expect(200);
+
+      expect(update).toHaveBeenCalledWith("sub_1", {
+        items: [{ price: "price_storage", quantity: 2 }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([
+        res.body.subscription.addonBlocks,
+        res.body.imageStorage.limitBytes,
+      ]).toEqual([2, 30 * GB]);
+    });
+
+    it("removes the add-on with a credit toward the next invoice", async () => {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.storageBlocks = 3;
+      await subscriptionEvent("customer.subscription.updated");
+      const update = stripeAppliesUpdates();
+
+      const res = await putBlocks(0).expect(200);
+
+      expect(update).toHaveBeenCalledWith("sub_1", {
+        items: [{ id: "si_sub_1_storage", deleted: true }],
+        proration_behavior: "create_prorations",
+      });
+      expect(res.body.imageStorage.limitBytes).toBe(10 * GB);
+    });
+
+    it("changes nothing when the account already has that many blocks", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      await putBlocks(0).expect(200);
+
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("leaves storage unchanged when the payment for more fails", async () => {
+      await completeCheckout();
+      vi.spyOn(stripe.subscriptions, "update").mockResolvedValue({
+        ...stripeSubscription({
+          ...stripeSide.get("sub_1")!,
+          pendingUpdate: true,
+        }),
+      } as Stripe.Response<Stripe.Subscription>);
+
+      const res = await putBlocks(1).expect(402);
+
+      expect(res.body.message).toBe(
+        "Your payment didn't go through, so nothing changed. Update your payment method under Manage billing and try again.",
+      );
+      expect((await billingSummary()).imageStorage.limitBytes).toBe(10 * GB);
+    });
+
+    it("adds storage to a yearly plan at the yearly add-on price", async () => {
+      stripeSide.set("sub_1", {
+        id: "sub_1",
+        customer: "cus_writer",
+        status: "active",
+        price: "price_pro_year",
+        userId,
+      });
+      await subscriptionEvent("customer.subscription.created").expect(200);
+      const update = stripeAppliesUpdates();
+
+      const res = await putBlocks(1).expect(200);
+
+      expect(update).toHaveBeenCalledWith("sub_1", {
+        items: [{ price: "price_storage_year", quantity: 1 }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([
+        res.body.subscription.billingInterval,
+        res.body.subscription.addonBlocks,
+        res.body.imageStorage.limitBytes,
+      ]).toEqual(["year", 1, 20 * GB]);
+    });
+
+    it("moves the add-on to the yearly price, keeping its blocks, when the plan switches to yearly", async () => {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.storageBlocks = 3;
+      await subscriptionEvent("customer.subscription.updated");
+      const update = stripeAppliesUpdates();
+
+      const res = await request(app.getHttpServer())
+        .put("/v1/billing/interval")
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ interval: "year" })
+        .expect(200);
+
+      expect(update).toHaveBeenCalledWith("sub_1", {
+        items: [
+          { id: "si_sub_1_plan", price: "price_pro_year" },
+          { id: "si_sub_1_storage", price: "price_storage_year", quantity: 3 },
+        ],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([
+        res.body.subscription.billingInterval,
+        res.body.subscription.addonBlocks,
+        res.body.imageStorage.limitBytes,
+      ]).toEqual(["year", 3, 40 * GB]);
+    });
+
+    it("changes nothing when the plan is already billed at the chosen interval", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      await request(app.getHttpServer())
+        .put("/v1/billing/interval")
+        .set("Cookie", cookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ interval: "month" })
+        .expect(200);
+
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("is not offered on Free", async () => {
+      const res = await putBlocks(1).expect(409);
+      expect(res.body.message).toBe("This needs a Pro plan.");
+    });
+  });
+});

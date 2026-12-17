@@ -4,20 +4,27 @@ import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { primaryCta } from "@/components/landing/cta-styles";
 
+// Must match the 5e campaign template's attribution in the API, which the
+// SRD's CC-BY-4.0 licence requires wherever its terms are reproduced.
+const SRD_ATTRIBUTION =
+  'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.';
+
 const templates = [
+  {
+    icon: Gamepad2,
+    title: "5e campaign",
+    description:
+      "Character sheets with ability scores and modifiers, hit points, armor class, proficiencies, conditions, spell slots, and coins. Spells, equipment, creatures, quests, and sessions as their own types, and the secrets field for GM-only information. Every field can be changed for homebrew and house rules. Compatible with fifth edition and the 5e SRD.",
+    tags: ["TTRPG", "5e", "Campaign"],
+    available: true,
+  },
   {
     icon: Sword,
     title: "Fantasy novel",
     description:
-      "Characters with species and role, locations with region, and organizations with ideology. Custom types for magic systems and artifacts, with the Hero's Journey plot structure pre-loaded.",
+      "Kinds of places and groups, custom types for magic systems and artifacts, and a numbered calendar.",
     tags: ["Novel", "Fantasy"],
-  },
-  {
-    icon: Gamepad2,
-    title: "RPG campaign (5e)",
-    description:
-      "Characters with D&D stat blocks (STR, DEX, CON, INT, WIS, CHA, HP, AC, level, and class), factions, and quest plotlines, plus the secrets field for GM-only information.",
-    tags: ["TTRPG", "D&D", "Campaign"],
+    available: true,
   },
   {
     icon: Rocket,
@@ -25,6 +32,7 @@ const templates = [
     description:
       "Custom types for star systems, ships, weapons, species, and planets, a timeline with a custom calendar, and technology tiers as entity fields.",
     tags: ["Novel", "Sci-fi"],
+    available: false,
   },
   {
     icon: Wand2,
@@ -32,6 +40,7 @@ const templates = [
     description:
       "Custom types for spells, schools, components, and costs, with a relationship graph that maps spell interactions, school hierarchies, and component dependencies.",
     tags: ["Worldbuilding", "System design"],
+    available: false,
   },
   {
     icon: BookOpen,
@@ -39,6 +48,7 @@ const templates = [
     description:
       "Custom types for suspects, clues, and evidence, a timeline for alibis and events, and a storyboard built for non-linear reveals, with red herrings tracked as tagged entities.",
     tags: ["Novel", "Mystery"],
+    available: false,
   },
   {
     icon: Globe,
@@ -46,6 +56,7 @@ const templates = [
     description:
       "Regions with sub-locations, NPCs with stat blocks, quest chains as plotlines, and item and weapon databases, built for game design documents and level planning.",
     tags: ["Game design", "Open world"],
+    available: false,
   },
 ];
 
@@ -56,7 +67,7 @@ const steps = [
   },
   {
     title: "Name your world",
-    description: "Give your project a name and a description.",
+    description: "Give your world a name and a description.",
   },
   {
     title: "Add your first entities",
@@ -65,7 +76,7 @@ const steps = [
   },
   {
     title: "Start building",
-    description: "Land in a pre-configured project, ready to expand.",
+    description: "Land in a pre-configured world, ready to expand.",
   },
 ];
 
@@ -75,12 +86,12 @@ export default function TemplatesPage() {
       <PageHeader
         eyebrow="Templates"
         title="Start from a genre, not a blank page."
-        lede="Genre templates are on the way. Each one will set up entity types, fields, tags, and plot structures for its genre, with a short guided setup to create your first entities."
+        lede="A template sets up entity types, fields, tags, and a calendar for its genre when you create a world, with a short guided setup for your first entities. More templates are on the way."
       />
 
       <section className="mt-16">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal-text">01</span>How it will work
+          <span className="mr-3 text-signal-text">01</span>How it works
         </p>
         <ol className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-4">
           {steps.map((step, i) => (
@@ -99,7 +110,7 @@ export default function TemplatesPage() {
 
       <section className="mt-20">
         <p className="eyebrow text-muted-foreground">
-          <span className="mr-3 text-signal-text">02</span>Planned templates
+          <span className="mr-3 text-signal-text">02</span>Templates
         </p>
         <ul className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {templates.map((t) => (
@@ -110,7 +121,7 @@ export default function TemplatesPage() {
               <div className="flex items-start justify-between gap-4">
                 <t.icon aria-hidden className="size-5 text-signal" />
                 <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
-                  Coming soon
+                  {t.available ? "Available" : "Coming soon"}
                 </span>
               </div>
               <h3 className="mt-5 text-lg tracking-[-0.02em]">{t.title}</h3>
@@ -130,18 +141,21 @@ export default function TemplatesPage() {
             </li>
           ))}
         </ul>
+        <p className="mt-6 max-w-[90ch] text-xs leading-relaxed text-muted-foreground">
+          {SRD_ATTRIBUTION}
+        </p>
       </section>
 
       <SignalFrame className="mt-20 p-8 text-center sm:p-12">
         <h2 className="text-[clamp(1.5rem,2.6vw,2.25rem)] tracking-[-0.03em]">
-          Don&apos;t want to wait?
+          Start your world
         </h2>
         <p className="mx-auto mt-3 max-w-[56ch] leading-relaxed text-muted-foreground">
-          Every feature is available in a blank project today.
+          Choose a template or a blank world when you create a project.
         </p>
         <div className="mt-8">
           <Link href="/auth/signup" className={primaryCta}>
-            Create a blank project
+            Create a world
           </Link>
         </div>
       </SignalFrame>

@@ -1,0 +1,112 @@
+// Grafana Alloy on the Loreum app server: scrapes the API's metrics and the
+// host's, tails PM2's logs, and pushes everything to the monitoring host.
+//
+// The lead must fill in, as environment variables for the Alloy service
+// (for example in /etc/default/alloy), never in this file:
+//   PROM_REMOTE_WRITE_URL   FILL IN: Prometheus remote_write URL on the monitoring host
+//   PROM_USERNAME           FILL IN: basic auth user for that ingest
+//   PROM_PASSWORD           FILL IN: basic auth password
+//   LOKI_PUSH_URL           FILL IN: Loki push URL, e.g. https://.../loki/api/v1/push
+//   LOKI_USERNAME           FILL IN
+//   LOKI_PASSWORD           FILL IN
+// Also FILL IN: the instance label below if the hostname is not the name
+// alerts should show.
+
+// Host CPU, memory, disk, and network: Alloy's built-in node exporter, so no
+// separate node_exporter service is needed.
+prometheus.exporter.unix "host" { }
+
+prometheus.scrape "node" {
+  targets         = prometheus.exporter.unix.host.targets
+  job_name        = "node"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.instance.receiver]
+}
+
+// Each blue/green slot's API serves metrics on its own loopback port, set
+// in ops/deploy/loreum-deploy (see docs/DEPLOYMENT.md). The idle slot is
+// scraped too; while it is stopped its target is down, which the alert
+// rules allow for.
+prometheus.scrape "loreum_api" {
+  targets = [
+    { __address__ = "127.0.0.1:9465", slot = "blue" },
+    { __address__ = "127.0.0.1:9466", slot = "green" },
+  ]
+  job_name        = "loreum-api"
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.relabel.instance.receiver]
+}
+
+prometheus.relabel "instance" {
+  rule {
+    target_label = "instance"
+    replacement  = constants.hostname // FILL IN if another name is wanted
+  }
+  forward_to = [prometheus.remote_write.monitoring.receiver]
+}
+
+prometheus.remote_write "monitoring" {
+  endpoint {
+    url = sys.env("PROM_REMOTE_WRITE_URL")
+    basic_auth {
+      username = sys.env("PROM_USERNAME")
+      password = sys.env("PROM_PASSWORD")
+    }
+  }
+}
+
+// PM2 writes each app's stdout and stderr under /opt/pm2/logs
+// (PM2_HOME=/opt/pm2), e.g. loreum-api-blue-out.log and
+// loreum-web-green-error.log.
+local.file_match "pm2" {
+  path_targets = [{
+    __path__ = "/opt/pm2/logs/*.log",
+    job      = "pm2",
+  }]
+}
+
+// Labels: app (loreum-api, loreum-web), slot (blue, green; absent for a
+// process outside the slots), and stream (out, error) from the file name, and
+// the host. Nothing from a log line becomes a label.
+discovery.relabel "pm2" {
+  targets = local.file_match.pm2.targets
+  rule {
+    source_labels = ["__path__"]
+    regex         = ".*/(.+?)(?:-(?:blue|green))?-(out|error)(?:-\\d+)?\\.log"
+    target_label  = "app"
+    replacement   = "$1"
+  }
+  rule {
+    source_labels = ["__path__"]
+    regex         = ".*/.+?-(blue|green)-(?:out|error)(?:-\\d+)?\\.log"
+    target_label  = "slot"
+    replacement   = "$1"
+  }
+  rule {
+    source_labels = ["__path__"]
+    regex         = ".*/.+?-(out|error)(?:-\\d+)?\\.log"
+    target_label  = "stream"
+    replacement   = "$1"
+  }
+  rule {
+    target_label = "host"
+    replacement  = constants.hostname
+  }
+}
+
+loki.source.file "pm2" {
+  targets    = discovery.relabel.pm2.output
+  forward_to = [loki.write.monitoring.receiver]
+}
+
+loki.write "monitoring" {
+  endpoint {
+    url = sys.env("LOKI_PUSH_URL")
+    basic_auth {
+      username = sys.env("LOKI_USERNAME")
+      password = sys.env("LOKI_PASSWORD")
+    }
+  }
+}

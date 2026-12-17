@@ -1,0 +1,42 @@
+# Loreum's local reverse proxy, installed as /etc/caddy/Caddyfile. cloudflared
+# sends loreum.app to 127.0.0.1:3020 and api.loreum.app to 127.0.0.1:3021;
+# Caddy forwards each request to the slot named in
+# /opt/loreum-shared/traffic-slot ("blue" or "green"), which it reads for
+# every request. loreum-deploy switches slots by replacing that file, so a
+# switch never reloads Caddy: a reload can reset a connection that arrives
+# at that moment, and a file switch cannot. Changing this file needs
+# `sudo systemctl restart caddy`.
+{
+	# Nothing changes the running config, so the admin API stays off.
+	admin off
+	auto_https off
+	servers {
+		# cloudflared connects over loopback. Trusting it makes Caddy append
+		# to its X-Forwarded-For instead of replacing it, so the API can walk
+		# back to the visitor (TRUST_PROXY=loopback,cloudflare). Caddy passes
+		# CF-Connecting-IP through unchanged.
+		trusted_proxies static 127.0.0.1/8 ::1/128
+	}
+}
+
+# args[0] is blue's port and args[1] green's. Any other content of the
+# file leaves the upstream empty, and the request fails.
+(loreum_live) {
+	map {file./opt/loreum-shared/traffic-slot} {loreum_upstream} {
+		blue 127.0.0.1:{args[0]}
+		green 127.0.0.1:{args[1]}
+	}
+	reverse_proxy {loreum_upstream} {
+		header_down Loreum-Slot {file./opt/loreum-shared/traffic-slot}
+	}
+}
+
+http://:3020 {
+	bind 127.0.0.1 [::1]
+	import loreum_live 3120 3220
+}
+
+http://:3021 {
+	bind 127.0.0.1 [::1]
+	import loreum_live 3121 3221
+}

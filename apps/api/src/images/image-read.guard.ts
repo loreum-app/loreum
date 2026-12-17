@@ -55,7 +55,13 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     const token = extractBearerToken(request.headers.authorization);
     if (token) {
       const key = await this.apiKeys.validate(token).catch(() => null);
-      if (image.projectId && key?.project.id === image.projectId) return true;
+      if (
+        image.projectId &&
+        key?.project.id === image.projectId &&
+        key.project.owner.emailVerified
+      ) {
+        return true;
+      }
       throw new NotFoundException("Image not found");
     }
 
@@ -63,7 +69,9 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       // Runs the JWT strategy, which also rotates the session cookie when due.
       await super.canActivate(context);
       const user = request.user as AuthUser | null | undefined;
-      if (user && user.id === imageOwnerUserId(image)) return true;
+      if (user?.emailVerified && user.id === imageOwnerUserId(image)) {
+        return true;
+      }
     }
     throw new NotFoundException("Image not found");
   }

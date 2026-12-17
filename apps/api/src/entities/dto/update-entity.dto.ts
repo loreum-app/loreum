@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   ArrayMaxSize,
   IsString,
   IsOptional,
@@ -50,6 +51,8 @@ class LocationFieldsDto {
   @IsOptional() @IsString() region?: string;
   @IsOptional() @IsString() condition?: string;
   @IsOptional() @IsString() mapId?: string;
+  /** A minor place on a map: drawn as a dot, left out of lists of places. */
+  @IsOptional() @IsBoolean() waypoint?: boolean;
   @IsOptional() @IsObject() customFields?: Record<string, unknown>;
 }
 

@@ -2,6 +2,7 @@
 
 import { Users } from "lucide-react";
 import { BuiltInEntityList } from "../_components/built-in-entity-list";
+import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
 import {
   CHARACTER_ROLE_OPTIONS,
   CHARACTER_SPECIES_OPTIONS,
@@ -14,7 +15,7 @@ export default function CharactersPage() {
       type="CHARACTER"
       title="Characters"
       singular="character"
-      description="The people, AIs, and beings in your world."
+      description={`${BUILT_IN_TYPE_DESCRIPTIONS.CHARACTER} in your world.`}
       emptyHint="Create your first character to start populating your world."
       icon={Users}
       facts={(entity) => [

@@ -40,6 +40,8 @@ const REACH: Project = {
   creditKind: "CUSTOM",
   creditName: "Ash",
   creditUrl: null,
+  grandfathered: false,
+  readOnlySince: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
@@ -193,14 +195,14 @@ describe("project settings", () => {
         : serveSettings(url, init)) as typeof api);
     renderSettings(REACH);
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete world" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Project name"), {
+    fireEvent.change(within(dialog).getByLabelText("World name"), {
       target: { value: "Reach" },
     });
     await act(async () => {
       fireEvent.click(
-        within(dialog).getByRole("button", { name: "Delete project" }),
+        within(dialog).getByRole("button", { name: "Delete world" }),
       );
     });
 

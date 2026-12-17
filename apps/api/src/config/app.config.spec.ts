@@ -1,5 +1,5 @@
 import { ConfigService } from "@nestjs/config";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppConfig } from "./app.config";
 
 const configWith = (env: Record<string, string>) =>
@@ -29,9 +29,9 @@ describe("AppConfig.trustedProxies", () => {
 });
 
 describe("AppConfig.observability", () => {
-  it("has the metrics endpoint and webhook off, and default abuse limits", () => {
+  it("has the metrics server and webhook off, and default abuse limits", () => {
     expect(configWith({}).observability).toEqual({
-      metricsToken: null,
+      metricsPort: null,
       alertWebhookUrl: null,
       abuse: {
         throttledPerFiveMinutes: 100,
@@ -54,11 +54,32 @@ describe("AppConfig.observability", () => {
       exportsPerDay: 50,
     });
   });
+
+  it("reads the metrics port", () => {
+    expect(configWith({ METRICS_PORT: "9464" }).observability.metricsPort).toBe(
+      9464,
+    );
+  });
+
+  it.each(["metrics", "70000", "-1"])(
+    "refuses METRICS_PORT=%s, which is not a port",
+    (value) => {
+      expect(() => configWith({ METRICS_PORT: value }).observability).toThrow(
+        `METRICS_PORT must be a port number, got "${value}".`,
+      );
+    },
+  );
 });
 
 describe("AppConfig.mail", () => {
   it("logs instead of sending, and emails no alerts, when nothing is set", () => {
-    expect(configWith({}).mail).toEqual({ smtp: null, from: "", alertTo: [] });
+    // The test setup turns user email on; the default is off.
+    expect(configWith({ USER_EMAIL_ENABLED: "" }).mail).toEqual({
+      smtp: null,
+      from: "",
+      alertTo: [],
+      userEmailEnabled: false,
+    });
   });
 
   it("reads Cloudflare's SMTP settings, the sender, and the alert addresses, with port 465 by default", () => {
@@ -69,6 +90,7 @@ describe("AppConfig.mail", () => {
         SMTP_PASSWORD: "cf-token",
         MAIL_FROM: "Loreum <alerts@example.test>",
         ALERT_EMAIL_TO: "ops@example.test, oncall@example.test",
+        USER_EMAIL_ENABLED: "",
       }).mail,
     ).toEqual({
       smtp: {
@@ -78,7 +100,39 @@ describe("AppConfig.mail", () => {
       },
       from: "Loreum <alerts@example.test>",
       alertTo: ["ops@example.test", "oncall@example.test"],
+      userEmailEnabled: false,
     });
+  });
+
+  it("turns on mail to users with USER_EMAIL_ENABLED and a server", () => {
+    expect(
+      configWith({
+        SMTP_HOST: "smtp.mx.cloudflare.net",
+        MAIL_FROM: "Loreum <hello@example.test>",
+        USER_EMAIL_ENABLED: "true",
+        NODE_ENV: "production",
+      }).mail.userEmailEnabled,
+    ).toBe(true);
+  });
+
+  it("allows USER_EMAIL_ENABLED without a server outside production, where codes are logged", () => {
+    expect(
+      configWith({ USER_EMAIL_ENABLED: "true", NODE_ENV: "development" }).mail
+        .userEmailEnabled,
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      { USER_EMAIL_ENABLED: "true", NODE_ENV: "production" },
+      "SMTP_HOST must be set when USER_EMAIL_ENABLED is true.",
+    ],
+    [
+      { USER_EMAIL_ENABLED: "yes" },
+      'USER_EMAIL_ENABLED must be "true" or "false", got "yes".',
+    ],
+  ])("refuses %j", (env, message) => {
+    expect(() => configWith(env).mail).toThrow(message);
   });
 
   it("reads a server that takes no login on another port", () => {
@@ -102,14 +156,16 @@ describe("AppConfig.mail", () => {
     ALERT_EMAIL_TO: "ops@example.test",
   };
 
+  it("accepts a server and sender without ALERT_EMAIL_TO, since admins can receive alerts instead", () => {
+    expect(
+      configWith({ ...server, MAIL_FROM: "alerts@example.test" }).mail.alertTo,
+    ).toEqual([]);
+  });
+
   it.each([
     [
       { ...server, ALERT_EMAIL_TO: "ops@example.test" },
-      "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
-    ],
-    [
-      { ...server, MAIL_FROM: "alerts@example.test" },
-      "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
+      "MAIL_FROM must be set when SMTP_HOST is.",
     ],
     [
       { SMTP_PASSWORD: "cf-token", ...addresses },
@@ -129,5 +185,147 @@ describe("AppConfig.mail", () => {
     ],
   ])("refuses %j, which could not send alerts", (env, error) => {
     expect(() => configWith(env).mail).toThrow(error);
+  });
+});
+
+describe("AppConfig optional sign-in providers", () => {
+  // The test setup configures every provider in process.env, which
+  // ConfigService reads too.
+  beforeEach(() => {
+    for (const provider of ["DISCORD", "LINKEDIN"]) {
+      for (const name of ["CLIENT_ID", "CLIENT_SECRET", "CALLBACK_URL"]) {
+        vi.stubEnv(`${provider}_${name}`, undefined);
+      }
+    }
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("leaves Discord and LinkedIn off when their variables are unset", () => {
+    const config = configWith({});
+    expect(config.discord).toBeNull();
+    expect(config.linkedin).toBeNull();
+  });
+
+  it("reads a provider's client when all three variables are set", () => {
+    expect(
+      configWith({
+        LINKEDIN_CLIENT_ID: "client",
+        LINKEDIN_CLIENT_SECRET: "secret",
+        LINKEDIN_CALLBACK_URL:
+          "https://api.loreum.app/v1/auth/linkedin/callback",
+      }).linkedin,
+    ).toEqual({
+      clientId: "client",
+      clientSecret: "secret",
+      callbackUrl: "https://api.loreum.app/v1/auth/linkedin/callback",
+    });
+  });
+
+  it("refuses a client ID without its secret and callback URL", () => {
+    expect(() => configWith({ DISCORD_CLIENT_ID: "client" }).discord).toThrow(
+      "DISCORD_CLIENT_SECRET and DISCORD_CALLBACK_URL must be set when DISCORD_CLIENT_ID is.",
+    );
+  });
+
+  it("refuses a secret without a client ID", () => {
+    expect(
+      () => configWith({ LINKEDIN_CLIENT_SECRET: "secret" }).linkedin,
+    ).toThrow(
+      "LINKEDIN_CLIENT_ID must be set when LINKEDIN_CLIENT_SECRET or LINKEDIN_CALLBACK_URL is.",
+    );
+  });
+});
+
+describe("AppConfig.deploymentSlot", () => {
+  it("is null when the API is not deployed in slots", () => {
+    expect(configWith({}).deploymentSlot).toBeNull();
+  });
+
+  it("reads the slot and the live-slot file", () => {
+    expect(
+      configWith({
+        LOREUM_SLOT: "green",
+        LOREUM_LIVE_SLOT_FILE: "/opt/loreum-shared/live-slot",
+      }).deploymentSlot,
+    ).toEqual({ slot: "green", liveSlotFile: "/opt/loreum-shared/live-slot" });
+  });
+
+  it.each([
+    [{ LOREUM_SLOT: "green" }],
+    [{ LOREUM_LIVE_SLOT_FILE: "/opt/loreum-shared/live-slot" }],
+  ])("refuses %j, which sets only one of the pair", (env) => {
+    expect(() => configWith(env).deploymentSlot).toThrow(
+      "LOREUM_SLOT and LOREUM_LIVE_SLOT_FILE must be set together.",
+    );
+  });
+
+  it("refuses a slot name with characters other than lowercase letters, digits, and hyphens", () => {
+    expect(
+      () =>
+        configWith({
+          LOREUM_SLOT: "Green Slot",
+          LOREUM_LIVE_SLOT_FILE: "/opt/loreum-shared/live-slot",
+        }).deploymentSlot,
+    ).toThrow(
+      "LOREUM_SLOT may hold only lowercase letters, digits, and hyphens.",
+    );
+  });
+});
+
+describe("AppConfig.stripe", () => {
+  const stripeEnv = {
+    STRIPE_SECRET_KEY: "sk_test_abc",
+    STRIPE_WEBHOOK_SECRET: "whsec_abc",
+    STRIPE_PRICE_PRO_MONTHLY: "price_month",
+    STRIPE_PRICE_PRO_YEARLY: "price_year",
+    STRIPE_PRICE_STORAGE_ADDON: "price_addon",
+    STRIPE_PRICE_STORAGE_ADDON_YEARLY: "price_addon_year",
+  };
+
+  it("is off when no Stripe setting is given and billing is off", () => {
+    expect(configWith({}).stripe).toBeNull();
+  });
+
+  it("reads every setting and tells test keys from live ones", () => {
+    expect(configWith(stripeEnv).stripe).toEqual({
+      secretKey: "sk_test_abc",
+      webhookSecret: "whsec_abc",
+      proMonthlyPrice: "price_month",
+      proYearlyPrice: "price_year",
+      storageAddonMonthlyPrice: "price_addon",
+      storageAddonYearlyPrice: "price_addon_year",
+      livemode: false,
+    });
+    expect(
+      configWith({ ...stripeEnv, STRIPE_SECRET_KEY: "rk_live_abc" }).stripe
+        ?.livemode,
+    ).toBe(true);
+  });
+
+  it("refuses to enable billing without Stripe", () => {
+    expect(() => configWith({ BILLING_ENABLED: "true" }).stripe).toThrow(
+      "BILLING_ENABLED=true needs the Stripe settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY, STRIPE_PRICE_STORAGE_ADDON, STRIPE_PRICE_STORAGE_ADDON_YEARLY.",
+    );
+  });
+
+  it("names the settings missing from a partial setup", () => {
+    const { STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_YEARLY, ...partial } =
+      stripeEnv;
+    void STRIPE_WEBHOOK_SECRET;
+    void STRIPE_PRICE_PRO_YEARLY;
+    expect(() => configWith(partial).stripe).toThrow(
+      "Stripe settings must be set together; missing STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_YEARLY.",
+    );
+  });
+
+  it("refuses a price given as a product id", () => {
+    expect(
+      () =>
+        configWith({ ...stripeEnv, STRIPE_PRICE_PRO_MONTHLY: "prod_123" })
+          .stripe,
+    ).toThrow("STRIPE_PRICE_PRO_MONTHLY must start with price_.");
   });
 });

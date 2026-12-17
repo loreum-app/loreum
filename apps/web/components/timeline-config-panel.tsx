@@ -11,6 +11,7 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -128,16 +129,20 @@ export function TimelineConfigPanel({
     timelineMode(config) === "standard" ||
     (config.timelineStart != null && config.timelineEnd != null);
 
+  // A read-only world shows only the summary line, without Settings, and
+  // ignores a kept draft it couldn't save.
+  const readOnly = useWorldReadOnly();
   // Unsaved settings are kept as a draft, which reopens the form.
   const storageKey = draftKey(projectId, "timeline-config");
   const [restored] = useState(() => {
+    if (readOnly) return undefined;
     const draft = restoreDraft(storageKey, fieldsFrom(config), sameConfig);
     return draft && (draft.mode === "standard" || draft.mode === "custom")
       ? draft
       : undefined;
   });
   const [expanded, setExpanded] = useState(
-    restored !== undefined || !isConfigured,
+    !readOnly && (restored !== undefined || !isConfigured),
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,10 +231,12 @@ export function TimelineConfigPanel({
             : "Custom calendar"}
           {range && <span className="ml-2 normal-case">{range}</span>}
         </p>
-        <Button size="xs" variant="ghost" onClick={() => setExpanded(true)}>
-          <Settings />
-          Settings
-        </Button>
+        {!readOnly && (
+          <Button size="xs" variant="ghost" onClick={() => setExpanded(true)}>
+            <Settings />
+            Settings
+          </Button>
+        )}
       </div>
     );
   }

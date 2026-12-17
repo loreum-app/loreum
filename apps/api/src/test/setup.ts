@@ -20,13 +20,35 @@ process.env.GOOGLE_CLIENT_ID = "test-google-client-id";
 process.env.GOOGLE_CLIENT_SECRET = "test-google-client-secret";
 process.env.GOOGLE_CALLBACK_URL =
   "http://localhost:3021/v1/auth/google/callback";
+process.env.DISCORD_CLIENT_ID = "test-discord-client-id";
+process.env.DISCORD_CLIENT_SECRET = "test-discord-client-secret";
+process.env.DISCORD_CALLBACK_URL =
+  "http://localhost:3021/v1/auth/discord/callback";
+process.env.LINKEDIN_CLIENT_ID = "test-linkedin-client-id";
+process.env.LINKEDIN_CLIENT_SECRET = "test-linkedin-client-secret";
+process.env.LINKEDIN_CALLBACK_URL =
+  "http://localhost:3021/v1/auth/linkedin/callback";
 process.env.CORS_ORIGIN = "http://localhost:3020";
 process.env.API_PORT = "3021";
 process.env.PUBLIC_API_URL = "http://localhost:3021";
 process.env.WEB_URL = "http://localhost:3020";
 process.env.BILLING_ENABLED = "false";
+process.env.USER_EMAIL_ENABLED = "true";
 process.env.THROTTLE_DISABLED = "true";
 process.env.OAUTH_CIMD_ALLOW_INSECURE = "true";
+// A developer's .env may hold real SMTP settings for trying sign-ups locally.
+// ConfigModule loads .env but never overrides a variable that is already set,
+// so blanking these keeps tests from sending real mail to fake addresses.
+for (const name of [
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_USER",
+  "SMTP_PASSWORD",
+  "MAIL_FROM",
+  "ALERT_EMAIL_TO",
+]) {
+  process.env[name] = "";
+}
 
 // Fails any test, or a file's afterAll hooks, that sends a query on a
 // connection still running another.

@@ -57,6 +57,8 @@ describe("Billing (integration)", () => {
       expect(res.body).toEqual({
         billingEnabled: false,
         plan: "FREE",
+        planSource: "free",
+        complimentary: null,
         effectivePlan: "TEAM",
         features: { mcp: true, api_keys: true, public_wiki: true },
         limits: {
@@ -77,6 +79,9 @@ describe("Billing (integration)", () => {
         },
         // Storage is enforced with billing off: the Free allowance applies.
         imageStorage: { usedBytes: 0, limitBytes: 250 * MB, source: "plan" },
+        subscription: null,
+        canManageBilling: false,
+        overLimit: null,
       });
     });
 
@@ -93,11 +98,17 @@ describe("Billing (integration)", () => {
         expect(res.body).toEqual({
           billingEnabled: true,
           plan: "PRO",
+          planSource: "paid",
+          complimentary: null,
           effectivePlan: "PRO",
           features: { mcp: true, api_keys: true, public_wiki: true },
           limits: proLimits,
           planLimits: proLimits,
           imageStorage: { usedBytes: 0, limitBytes: 10 * GB, source: "plan" },
+          // Given by an admin, not bought through Stripe.
+          subscription: null,
+          canManageBilling: false,
+          overLimit: null,
         });
       } finally {
         delete process.env.BILLING_ENABLED;

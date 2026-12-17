@@ -34,6 +34,7 @@ const READ_TOOLS = [
   "get_built_in_types",
   "get_entity_type_deletion_impact",
   "list_tags",
+  "get_world_templates",
   "list_entities",
   "get_entity",
   "list_relationships",
@@ -260,6 +261,37 @@ describe("MCP endpoint (integration)", () => {
   // Custom entity types
   // ---------------------------------------------------------------------------
 
+  describe("world templates", () => {
+    it("describes one template's types and the relationship labels it asks for", async () => {
+      const res = await ro.run<
+        {
+          key: string;
+          customTypes: { name: string }[];
+          relationships: { label: string; targetLabel: string }[];
+        }[]
+      >("get_world_templates", { key: "5e-campaign" });
+
+      expect(
+        res.data.map((t) => ({
+          key: t.key,
+          types: t.customTypes.map((c) => c.name),
+          relationships: t.relationships.map((r) => [r.label, r.targetLabel]),
+        })),
+      ).toEqual([
+        {
+          key: "5e-campaign",
+          types: ["Spells", "Equipment", "Creatures", "Quests", "Sessions"],
+          relationships: [
+            ["Carries", "Carried by"],
+            ["Knows", "Known by"],
+            ["Has prepared", "Prepared by"],
+            ["Companion of", "Companion"],
+          ],
+        },
+      ]);
+    });
+  });
+
   describe("entity type tools", () => {
     it("creates, renames, and deletes an empty custom type", async () => {
       const created = await rw.run<{ id: string; slug: string; name: string }>(
@@ -413,6 +445,91 @@ describe("MCP endpoint (integration)", () => {
           unit: "rounds",
           min: 0,
           max: 500,
+        },
+      ]);
+    });
+
+    it("saves a field placed on the sheet and refuses an unknown placement", async () => {
+      const type = await rw.run<{ fieldSchema: unknown[] }>(
+        "create_entity_type",
+        {
+          name: "Duelists",
+          fieldSchema: [
+            { key: "rank", label: "Rank", type: "text" },
+            {
+              key: "might",
+              label: "Might",
+              type: "number",
+              abilityModifier: true,
+              placement: "sheet",
+            },
+          ],
+        },
+      );
+      expect(type.ok, type.text).toBe(true);
+      expect(type.data.fieldSchema).toEqual([
+        { key: "rank", label: "Rank", type: "text" },
+        {
+          key: "might",
+          label: "Might",
+          type: "number",
+          abilityModifier: true,
+          placement: "sheet",
+        },
+      ]);
+
+      const refused = await rw.run("create_entity_type", {
+        name: "Brawlers",
+        fieldSchema: [
+          { key: "rank", label: "Rank", type: "text", placement: "sidebar" },
+        ],
+      });
+      expect(refused.ok).toBe(false);
+    });
+
+    it("reads a signed number field's values back with their sign", async () => {
+      const type = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Duelists",
+        fieldSchema: [
+          {
+            key: "initiative",
+            label: "Initiative",
+            type: "number",
+            signed: true,
+          },
+          { key: "parry", label: "Parry", type: "number", signed: true },
+        ],
+      });
+      expect(type.ok, type.text).toBe(true);
+      const duelist = await rw.run("create_entity", {
+        type: "ITEM",
+        name: "Vess",
+        item: {
+          itemTypeId: type.data.id,
+          fields: { initiative: 0, parry: -2 },
+        },
+      });
+      expect(duelist.ok, duelist.text).toBe(true);
+
+      const read = await ro.run<{ fieldValues: unknown[] }>("get_entity", {
+        entitySlug: "vess",
+      });
+
+      expect(read.ok, read.text).toBe(true);
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "initiative",
+          label: "Initiative",
+          type: "number",
+          value: 0,
+          display: "+0",
+        },
+        {
+          key: "parry",
+          label: "Parry",
+          type: "number",
+          value: -2,
+          display: "-2",
         },
       ]);
     });

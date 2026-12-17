@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ArgumentsHost } from "@nestjs/common";
 import {
   PrismaClientKnownRequestError,
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
 import { PrismaExceptionFilter } from "./prisma-exception.filter";
+
+// vi.mock is hoisted above the imports, so the filter reports to this.
+const captureException = vi.hoisted(() => vi.fn());
+vi.mock("@sentry/node", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sentry/node")>()),
+  captureException: (...args: unknown[]) => captureException(...args),
+}));
 
 function captureResponse() {
   const captured: { status?: number; body?: unknown } = {};
@@ -19,7 +26,10 @@ function captureResponse() {
     },
   };
   const host = {
-    switchToHttp: () => ({ getResponse: () => response }),
+    switchToHttp: () => ({
+      getResponse: () => response,
+      getRequest: () => ({ method: "GET" }),
+    }),
   } as unknown as ArgumentsHost;
   return { captured, host };
 }
@@ -86,5 +96,56 @@ describe("PrismaExceptionFilter", () => {
     new PrismaExceptionFilter().catch(error, host);
 
     expect(captured).toEqual(busy);
+  });
+
+  describe("error reports", () => {
+    beforeEach(() => {
+      captureException.mockClear();
+    });
+
+    /** The message and name of each error sent to the error tracker. */
+    const reported = () =>
+      captureException.mock.calls.map(([error]) => ({
+        name: (error as Error).name,
+        message: (error as Error).message,
+      }));
+
+    it("reports a rejected query by its class alone, without the query's arguments", () => {
+      const { host } = captureResponse();
+      const error = new PrismaClientValidationError(
+        'Invalid `prisma.user.create()` invocation:\n{ data: { email: "ada@example.test", password: "hunter2" } }\nUnknown argument `password`.',
+        { clientVersion: "7.10.0" },
+      );
+
+      new PrismaExceptionFilter().catch(error, host);
+
+      expect(reported()).toEqual([
+        {
+          name: "PrismaClientValidationError",
+          message: "PrismaClientValidationError",
+        },
+      ]);
+    });
+
+    it("reports an unhandled database error by class, code, and model, without its message or values", () => {
+      const { host } = captureResponse();
+      const error = new PrismaClientKnownRequestError(
+        "Raw query failed: value 'sk_live_123' for key api_key",
+        {
+          code: "P2010",
+          clientVersion: "7.10.0",
+          meta: { modelName: "ApiKey", target: ["sk_live_123"] },
+        },
+      );
+
+      new PrismaExceptionFilter().catch(error, host);
+
+      expect(reported()).toEqual([
+        {
+          name: "PrismaClientKnownRequestError",
+          message: "PrismaClientKnownRequestError P2010 on ApiKey",
+        },
+      ]);
+    });
   });
 });

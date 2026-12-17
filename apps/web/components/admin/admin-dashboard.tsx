@@ -300,8 +300,8 @@ function Providers({
         ))}
       </ul>
       <p className="mt-5 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
-        Bars show the share of all accounts. An account linked to two providers
-        counts under both.
+        Bars show each provider&apos;s share of all accounts. Each account signs
+        in with one provider.
       </p>
     </div>
   );

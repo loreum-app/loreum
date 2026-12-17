@@ -2,13 +2,15 @@ import { describe, it, expect } from "vitest";
 import type { FieldDefinition } from "@loreum/types";
 import {
   changedFieldValues,
+  fieldPlacement,
+  fieldsPlacedIn,
   formatFieldValue,
   groupFieldsBySection,
   httpUrl,
   missingRequiredFields,
   readFieldValue,
   retiredFieldKeys,
-  statFraction,
+  sheetSections,
 } from "./field-values";
 
 const ammo: FieldDefinition = {
@@ -120,16 +122,27 @@ describe("formatFieldValue", () => {
   it("shows a value whose field is unknown as stored", () => {
     expect(formatFieldValue(undefined, "12")).toBe("12");
   });
-});
 
-describe("statFraction", () => {
-  it("places a value between the field's min and max, clamped to the range", () => {
-    expect(statFraction(ammo, 250)).toBe(0.5);
-    expect(statFraction(ammo, 900)).toBe(1);
+  it("shows an ability score with its modifier, rounded down", () => {
+    const strength = { type: "number" as const, abilityModifier: true };
+    expect([16, 9, 10, 1].map((s) => formatFieldValue(strength, s))).toEqual([
+      "16 (+3)",
+      "9 (-1)",
+      "10 (+0)",
+      "1 (-5)",
+    ]);
   });
 
-  it("has no fraction without both bounds", () => {
-    expect(statFraction({ type: "number", min: 0 }, 5)).toBeNull();
+  it("shows a signed number with its sign, including zero and negatives", () => {
+    const initiative = { type: "number" as const, signed: true };
+    expect(
+      [4, 0, -1, 1200, 2.5].map((n) => formatFieldValue(initiative, n)),
+    ).toEqual(["+4", "+0", "-1", "+1,200", "+2.5"]);
+  });
+
+  it("puts the unit after a signed number", () => {
+    const speedBonus = { type: "number" as const, signed: true, unit: "ft" };
+    expect(formatFieldValue(speedBonus, -10)).toBe("-10 ft");
   });
 });
 
@@ -178,11 +191,14 @@ describe("missingRequiredFields", () => {
 });
 
 describe("httpUrl", () => {
-  it("returns an http or https address unchanged", () => {
+  it("returns an http or https address as the browser will read it", () => {
     expect(httpUrl("https://mira.example/about")).toBe(
       "https://mira.example/about",
     );
     expect(httpUrl("http://localhost:3000/x")).toBe("http://localhost:3000/x");
+    expect(httpUrl("  HTTPS://Mira.Example/a b\t")).toBe(
+      "https://mira.example/a%20b",
+    );
   });
 
   it("returns null for script, data, and relative values stored before URLs were checked", () => {
@@ -191,5 +207,95 @@ describe("httpUrl", () => {
     expect(httpUrl("data:text/html,<b>x</b>")).toBeNull();
     expect(httpUrl("mira.example")).toBeNull();
     expect(httpUrl(42)).toBeNull();
+  });
+});
+
+describe("fieldPlacement", () => {
+  it("puts a field without a placement in the summary", () => {
+    expect(fieldPlacement({})).toBe("summary");
+  });
+
+  it("puts a field on the sheet only when it says so", () => {
+    expect(fieldPlacement({ placement: "sheet" })).toBe("sheet");
+    expect(fieldPlacement({ placement: "summary" })).toBe("summary");
+  });
+
+  it("splits a schema into summary and sheet fields in schema order", () => {
+    const schema: FieldDefinition[] = [
+      { key: "class", label: "Class", type: "text" },
+      {
+        key: "strength",
+        label: "Strength",
+        type: "number",
+        placement: "sheet",
+      },
+      { key: "player", label: "Player", type: "text", placement: "summary" },
+      { key: "speed", label: "Speed", type: "number", placement: "sheet" },
+    ];
+    expect(fieldsPlacedIn(schema, "summary").map((f) => f.key)).toEqual([
+      "class",
+      "player",
+    ]);
+    expect(fieldsPlacedIn(schema, "sheet").map((f) => f.key)).toEqual([
+      "strength",
+      "speed",
+    ]);
+  });
+});
+
+describe("sheetSections", () => {
+  it("lays out each section as score boxes, then cells, then long text, from field types alone", () => {
+    const schema: FieldDefinition[] = [
+      { key: "notes", label: "Notes", type: "textarea" },
+      { key: "luck", label: "Luck", type: "number" },
+      {
+        key: "might",
+        label: "Might",
+        type: "number",
+        abilityModifier: true,
+        section: "Scores",
+      },
+      {
+        key: "wit",
+        label: "Wit",
+        type: "number",
+        abilityModifier: true,
+        section: "Scores",
+      },
+      { key: "armor", label: "Armor", type: "number", section: "Combat" },
+      { key: "tactics", label: "Tactics", type: "textarea", section: "Combat" },
+      {
+        key: "skills",
+        label: "Skills",
+        type: "multi_select",
+        options: ["Climb", "Swim"],
+        section: "Combat",
+      },
+      {
+        key: "inspired",
+        label: "Inspired",
+        type: "boolean",
+        section: "Combat",
+      },
+    ];
+
+    const keys = (fields: FieldDefinition[]) => fields.map((f) => f.key);
+    expect(
+      sheetSections(schema).map((section) => ({
+        name: section.name,
+        scores: keys(section.scores),
+        cells: keys(section.cells),
+        blocks: keys(section.blocks),
+      })),
+    ).toEqual([
+      { name: null, scores: [], cells: ["luck"], blocks: ["notes"] },
+      { name: "Scores", scores: ["might", "wit"], cells: [], blocks: [] },
+      {
+        name: "Combat",
+        scores: [],
+        cells: ["armor", "skills", "inspired"],
+        blocks: ["tactics"],
+      },
+    ]);
   });
 });

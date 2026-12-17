@@ -70,6 +70,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "The custom fields defined for characters, locations, or organizations in this world.",
       },
       {
+        name: "get_world_templates",
+        access: "read",
+        summary:
+          "The templates offered when a world is created, with their types, fields, and the relationship labels they use, so an AI client fills a templated world's fields as intended.",
+      },
+      {
         name: "entities",
         access: "write",
         summary:

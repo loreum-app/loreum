@@ -5,8 +5,10 @@ import {
 } from "@nestjs/common";
 import { Plan } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { Clock } from "../common/clock";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
+import { AccountPlan, grantedPlan, readAccountPlan } from "./account-plan";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
 
@@ -94,6 +96,9 @@ export function formatBytes(bytes: number): string {
   return `${Math.ceil(bytes / 1024)} KB`;
 }
 
+export const WORLD_READ_ONLY_MESSAGE =
+  "This world is read-only because your plan includes fewer worlds than you have. Upgrade to Pro, or choose this world as the one you keep editing on your account page.";
+
 /** The plan everyone is treated as while billing is disabled. */
 const UNGATED_PLAN: Plan = "TEAM";
 
@@ -101,35 +106,30 @@ const UNGATED_PLAN: Plan = "TEAM";
  * Plan gating. Dormant unless BILLING_ENABLED=true: with billing off every
  * user is treated as being on the top plan so no feature or limit applies,
  * except image storage, which is always enforced (see imageStorageLimit).
- * There is no payment provider yet; the Subscription row is the source of
- * truth for a user's plan and is meant to be written by a future Stripe (or
- * other) webhook handler.
+ * A user's plan is an active complimentary plan or the Subscription row,
+ * which the Stripe webhook writes (see readAccountPlan and BillingService).
  */
 @Injectable()
 export class EntitlementsService {
   constructor(
     private prisma: PrismaService,
     private config: AppConfig,
+    private clock: Clock,
   ) {}
 
   get enabled(): boolean {
     return this.config.billing.enabled;
   }
 
-  /** The plan a user is billed on (FREE when no subscription row exists). */
-  async getSubscribedPlan(userId: string): Promise<Plan> {
-    const sub = await this.prisma.subscription.findUnique({
-      where: { userId },
-      select: { plan: true, status: true },
-    });
-    if (!sub || sub.status === "CANCELED") return "FREE";
-    return sub.plan;
+  /** The plan the account holds, paid or complimentary, and where it comes from. */
+  accountPlan(userId: string, db: Tx = this.prisma): Promise<AccountPlan> {
+    return readAccountPlan(db, userId, this.clock.now());
   }
 
   /** The plan whose features/limits actually apply right now. */
   async getEffectivePlan(userId: string): Promise<Plan> {
     if (!this.enabled) return UNGATED_PLAN;
-    return this.getSubscribedPlan(userId);
+    return (await this.accountPlan(userId)).plan;
   }
 
   async can(userId: string, feature: Feature): Promise<boolean> {
@@ -150,11 +150,32 @@ export class EntitlementsService {
   }
 
   /**
+   * Refuses a write to a world its owner's plan made read-only (see
+   * PlanLimitsService). Every write path calls it inside its transaction:
+   * the audit ledger for each record it captures or records, undo, plain
+   * project settings, and image uploads. Nothing is read-only while billing
+   * is off.
+   */
+  async assertProjectWritable(db: Tx, projectId: string): Promise<void> {
+    if (!this.enabled) return;
+    const project = await db.project.findUnique({
+      where: { id: projectId },
+      select: { readOnlySince: true },
+    });
+    if (project?.readOnlySince) {
+      throw new ForbiddenException(WORLD_READ_ONLY_MESSAGE);
+    }
+  }
+
+  /**
    * The account's image storage limit. Unlike other limits this one applies
    * while billing is off: storage costs money whatever the plan, so with
-   * billing off every account gets the FREE allowance. An admin override
-   * replaces the plan's allowance on any plan. With billing on, TEAM storage
-   * is per seat, and add-on storage counts on paid plans only.
+   * billing off an account gets the FREE allowance unless an admin gave it
+   * a complimentary plan, which gives that plan's allowance either way. An
+   * admin override replaces the allowance on any plan, complimentary ones
+   * included: it is the narrower, deliberate setting for one account. TEAM
+   * storage is per seat. Add-on storage counts while billing is on and the
+   * account pays for a plan, including while a comp applies.
    */
   async imageStorageLimit(
     userId: string,
@@ -162,17 +183,7 @@ export class EntitlementsService {
   ): Promise<Pick<ImageStorageUsage, "limitBytes" | "source">> {
     const user = await db.user.findUniqueOrThrow({
       where: { id: userId },
-      select: {
-        imageStorageOverrideBytes: true,
-        subscription: {
-          select: {
-            plan: true,
-            status: true,
-            seats: true,
-            addonStorageBytes: true,
-          },
-        },
-      },
+      select: { imageStorageOverrideBytes: true },
     });
     if (user.imageStorageOverrideBytes !== null) {
       return {
@@ -180,12 +191,15 @@ export class EntitlementsService {
         source: "override",
       };
     }
-    const sub = user.subscription;
-    const active = this.enabled && sub !== null && sub.status !== "CANCELED";
-    const plan: Plan = active ? sub.plan : "FREE";
-    const seats = plan === "TEAM" ? Math.max(1, sub?.seats ?? 1) : 1;
+    const account = await this.accountPlan(userId, db);
+    const counts = this.enabled || account.source === "complimentary";
+    const plan: Plan = counts ? account.plan : "FREE";
+    const seats = counts ? account.seats : 1;
+    const sub = account.subscription;
     const addons =
-      active && plan !== "FREE" ? Number(sub.addonStorageBytes) : 0;
+      this.enabled && sub && grantedPlan(sub) !== "FREE"
+        ? Number(sub.addonStorageBytes)
+        : 0;
     return {
       limitBytes: PLAN_LIMITS[plan].maxImageStorageBytes * seats + addons,
       source: "plan",
@@ -250,11 +264,14 @@ export class EntitlementsService {
     if (source === "override") {
       return "Contact support to change your storage limit.";
     }
+    const account = await this.accountPlan(userId);
+    if (account.source === "complimentary") {
+      return "Contact support for more storage on your complimentary plan.";
+    }
     if (!this.enabled) {
       return "Plans with more storage are not available yet.";
     }
-    const plan = await this.getSubscribedPlan(userId);
-    const block = PLAN_LIMITS[plan].addonBlockBytes;
+    const block = PLAN_LIMITS[account.plan].addonBlockBytes;
     return block === null
       ? `Upgrade to Pro for ${formatBytes(PLAN_LIMITS.PRO.maxImageStorageBytes)} of storage.`
       : `Add storage in ${formatBytes(block)} blocks.`;
@@ -262,14 +279,25 @@ export class EntitlementsService {
 
   /** Summary for the account UI. */
   async summary(userId: string) {
-    const [plan, effective, imageStorage] = await Promise.all([
-      this.getSubscribedPlan(userId),
-      this.getEffectivePlan(userId),
+    const [account, imageStorage] = await Promise.all([
+      this.accountPlan(userId),
       this.imageStorage(userId),
     ]);
+    const plan = account.plan;
+    const effective = this.enabled ? plan : UNGATED_PLAN;
+    const complimentary =
+      account.source === "complimentary" && account.complimentary
+        ? {
+            plan: account.complimentary.plan,
+            seats: account.complimentary.seats,
+            endsAt: account.complimentary.endsAt,
+          }
+        : null;
     return {
       billingEnabled: this.enabled,
       plan,
+      planSource: account.source,
+      complimentary,
       effectivePlan: effective,
       features: PLAN_FEATURES[effective],
       limits: PLAN_LIMITS[effective],

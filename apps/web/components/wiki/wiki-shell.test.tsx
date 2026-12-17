@@ -34,6 +34,7 @@ const world: WikiShellWorld = {
     relationships: 0,
     plotlines: 0,
     works: 0,
+    maps: 0,
   },
   credit: null,
 };

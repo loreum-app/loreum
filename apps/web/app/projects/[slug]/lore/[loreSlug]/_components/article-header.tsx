@@ -8,6 +8,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
+import { WhenWritable } from "@/lib/project-context";
 import {
   SectionEditButton,
   SectionForm,
@@ -22,7 +23,7 @@ export interface Crumb {
 /**
  * Top of a lore article: the category and parent breadcrumb and the title,
  * which is its own section with an Edit button. It mirrors the entity
- * header. Delete asks for confirmation first.
+ * header. Delete asks for confirmation first; a read-only world hides it.
  */
 export function ArticleHeader({
   trail,
@@ -73,14 +74,16 @@ export function ArticleHeader({
             ))}
           </ol>
         </nav>
-        <Button
-          variant="ghost"
-          onClick={() => setConfirmingDelete(true)}
-          className="text-muted-foreground hover:text-destructive"
-        >
-          <Trash2 />
-          Delete
-        </Button>
+        <WhenWritable>
+          <Button
+            variant="ghost"
+            onClick={() => setConfirmingDelete(true)}
+            className="text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 />
+            Delete
+          </Button>
+        </WhenWritable>
       </div>
       <ConfirmDeleteDialog
         open={confirmingDelete}

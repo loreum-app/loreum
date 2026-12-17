@@ -28,6 +28,7 @@ import {
   CalendarDateField,
   dateDraftOf,
   dateDraftValue,
+  unreadableDateMessage,
   type DateDraft,
 } from "@/components/calendar-date-field";
 import { EventPicker } from "./event-picker";
@@ -256,7 +257,16 @@ function BoundDate({
   const change = (next: DateDraft) => {
     setDraft(next);
     if (calendar.mode === "standard") {
-      onChange({ ...bound, date: next.text });
+      // An unreadable date keeps the last date the field read, with the
+      // problem that keeps the form from saving.
+      onChange({
+        kind: "date",
+        date: next.text,
+        dateValue: bound.dateValue,
+        ...(next.unreadable && {
+          problem: unreadableDateMessage(`${label.toLowerCase()} date`),
+        }),
+      });
       return;
     }
     const value = dateDraftValue(next, calendar);
@@ -304,7 +314,13 @@ function boundDateDraft(
   bound: Extract<BoundDraft, { kind: "date" }>,
   calendar: ChartCalendar,
 ): DateDraft {
-  if (calendar.mode === "standard") return { text: bound.date, side: "after" };
+  if (calendar.mode === "standard") {
+    return {
+      text: bound.date,
+      side: "after",
+      ...(bound.problem && { unreadable: true }),
+    };
+  }
   const value = Number(bound.dateValue);
   if (
     bound.problem ||

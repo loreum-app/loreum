@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 type Status = "done" | "in-progress" | "planned";
 
@@ -79,7 +80,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Style guide",
         description:
-          "Project-level voice, tone, POV, pacing, and dialogue rules, with scene overrides and character voice notes.",
+          "World-level voice, tone, POV, pacing, and dialogue rules, with scene overrides and character voice notes.",
         status: "done",
       },
       {
@@ -91,7 +92,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "API key authentication",
         description:
-          "Project-scoped API keys for MCP, with read-only or read-write permissions, expiry, and revocation.",
+          "API keys for one world, for MCP, with read-only or read-write permissions, expiry, and revocation.",
         status: "done",
       },
       {
@@ -375,66 +376,125 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.12",
-    name: "Pro and billing",
+    name: "Maps, Pro, sign-in, and templates",
     description:
-      "Paid plans for more worlds, storage, and history, and more sign-in options.",
+      "Maps that follow your story over time, paid plans for more worlds and storage, more ways to sign in, and worlds that start from a template.",
     items: [
       {
+        title: "Maps",
+        description:
+          "Upload a map, pin your locations, and scrub a time slider to see where events happen and where characters are, showing only the people you choose.",
+        status: "done",
+      },
+      {
+        title: "Routes and journeys",
+        description:
+          "Draw roads between places, and record a party's journey with an event for its arrival: travelers move along the way as the time changes.",
+        status: "done",
+      },
+      {
+        title: "Map scale and waypoints",
+        description:
+          "Give a map a scale to measure distances and suggest how long a journey takes, and keep minor stops as waypoints.",
+        status: "done",
+      },
+      {
         title: "Stripe integration",
-        description: "Checkout, webhooks, and subscription management",
-        status: "planned",
+        description:
+          "Checkout with tax, billing management, and storage add-ons, monthly or yearly",
+        status: "done",
       },
       {
         title: "Free and Pro plans",
         description:
-          "Pro at $8 a month or $80 a year: unlimited projects, 10 GB of image storage, and 30 days of history. More storage at $2 a month per 10 GB.",
-        status: "planned",
-      },
-      {
-        title: "Optional in-app AI",
-        description:
-          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
-        status: "planned",
+          "Pro at $8 a month or $80 a year: unlimited worlds, 10 GB of image storage, and 30 days of history. More storage at $2 a month or $20 a year per 10 GB. Worlds made before billing opens stay editable on every plan.",
+        status: "done",
       },
       {
         title: "More sign-in options",
-        description: "Discord and GitHub login",
-        status: "planned",
+        description:
+          "Discord and LinkedIn sign-in, with email addresses confirmed by a code",
+        status: "done",
       },
       {
-        title: "Email notifications",
-        description: "Collaboration triggers and updates",
-        status: "planned",
+        title: "World templates",
+        description:
+          "Start a world from a 5e campaign or fantasy novel template, with a guided setup",
+        status: "done",
+      },
+      {
+        title: "Character sheets",
+        description:
+          "Show a character's stats as a sheet in the main column, with the 5e template's stats laid out there",
+        status: "done",
+      },
+      {
+        title: "Monitoring, backups, and deploys",
+        description:
+          "Health and error monitoring, nightly off-site backups, and releases without downtime",
+        status: "done",
       },
     ],
   },
   {
     version: "v0.13",
-    name: "Collaboration",
-    description: "The Team plan: shared worlds with collaborators.",
+    name: "Players, co-authors, and sheets",
+    description:
+      "Share a world with your players or co-authors, each with the access they need, and design stat sheets for any game.",
     items: [
+      {
+        title: "World members",
+        description:
+          "Invite people to a world with an invite link and give each a role",
+        status: "planned",
+      },
+      {
+        title: "Players and their characters",
+        description: "Players edit their own characters and nothing else",
+        status: "planned",
+      },
+      {
+        title: "Sheet designer",
+        description:
+          "Lay out stat sheets for characters, units, ships, or items in any game, with pools, tables, and calculated values",
+        status: "planned",
+      },
+      {
+        title: "Quick play controls",
+        description:
+          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+        status: "planned",
+      },
+      {
+        title: "Comments and session notes",
+        description:
+          "Discuss any page, and keep notes for each game session linked to the timeline",
+        status: "planned",
+      },
+      {
+        title: "GM secrets",
+        description:
+          "Hide secrets from players, and view the world as a player sees it",
+        status: "planned",
+      },
       {
         title: "Team plan",
         description:
-          "$12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
+          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
         status: "planned",
       },
       {
-        title: "Team invitations",
-        description: "Invite editors, viewers, and commenters",
-        status: "planned",
-      },
-      {
-        title: "Real-time co-editing",
-        description: "Live shared editing for teams",
+        title: "Email notifications",
+        description: "Invitations, comments, and changes to shared worlds",
         status: "planned",
       },
     ],
   },
   {
     version: "v0.14",
-    name: "Game design",
-    description: "Tools for RPG designers and game masters.",
+    name: "Maps and game design",
+    description:
+      "Maps, knowledge, and tools for RPG designers and game masters.",
     items: [
       {
         title: "Quest flowchart",
@@ -448,9 +508,13 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Interactive maps",
-        description:
-          "Pan and zoom, pinned entity locations, multiple layers, and drawing tools",
+        title: "Map layers and regions",
+        description: "Layers on a map, and drawn regions such as borders",
+        status: "planned",
+      },
+      {
+        title: "Who knows what",
+        description: "Track which characters know each secret, and since when",
         status: "planned",
       },
       {
@@ -466,6 +530,12 @@ const phases: RoadmapPhase[] = [
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
+      {
+        title: "Optional in-app AI",
+        description:
+          "AI built into the app, paid for with token packages. Bringing your own AI through MCP stays free.",
+        status: "planned",
+      },
       {
         title: "In-app AI chat",
         description:
@@ -497,7 +567,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "PDF and image import",
         description:
-          "Upload existing notes, campaign PDFs, and handwritten scans to start a project",
+          "Upload existing notes, campaign PDFs, and handwritten scans to start a world",
         status: "planned",
       },
       {
@@ -520,6 +590,11 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Real-time co-editing",
+        description: "Live shared editing for co-authors",
+        status: "planned",
+      },
+      {
         title: "Offline desktop app",
         description: "Work without internet and sync when you reconnect",
         status: "planned",
@@ -540,12 +615,6 @@ const phases: RoadmapPhase[] = [
         title: "Discovery and magic systems",
         description:
           "Track technologies, magic schools, spells, and their interactions",
-        status: "planned",
-      },
-      {
-        title: "Session notes (TTRPG)",
-        description:
-          "Per-session notes linked to timeline events, with audio summary import",
         status: "planned",
       },
     ],
@@ -669,7 +738,7 @@ export default function RoadmapPage() {
             Open an issue
           </a>
           <a
-            href="https://discord.gg/A2s5gZ8rcz"
+            href={DISCORD_INVITE_URL}
             target="_blank"
             rel="noopener noreferrer"
             className={secondaryCta}

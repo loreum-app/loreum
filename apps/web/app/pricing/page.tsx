@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
+import { ProCheckoutButtons } from "@/components/billing/pro-checkout-buttons";
 
 interface Tier {
   name: string;
@@ -12,8 +13,11 @@ interface Tier {
   /** The yearly price, shown under the monthly one. */
   yearly: string | null;
   description: string;
-  cta: string;
-  href: string | null;
+  /**
+   * "checkout" for the plan sold through Stripe; a link for Free; a
+   * disabled label for a plan that is not sold yet.
+   */
+  action: { href: string; label: string } | "checkout" | { soon: string };
   highlighted: boolean;
   features: string[];
 }
@@ -26,11 +30,10 @@ const tiers: Tier[] = [
     yearly: null,
     description:
       "Every worldbuilding feature for one world. Bring your own AI through MCP.",
-    cta: "Get started free",
-    href: "/auth/signup",
+    action: { href: "/auth/signup", label: "Get started free" },
     highlighted: false,
     features: [
-      "1 project",
+      "1 world",
       "All entity types (characters, locations, organizations, and custom)",
       "Image galleries and images in your text, with 250 MB of storage",
       "Knowledge graph with a visual editor",
@@ -42,6 +45,7 @@ const tiers: Tier[] = [
       "Connect Claude, Cursor, and other AI apps with OAuth",
       "Public wiki",
       "7 days of change history, and always your last 100 changes",
+      "3 players per world, arriving with collaboration",
     ],
   },
   {
@@ -50,15 +54,15 @@ const tiers: Tier[] = [
     period: "/month",
     yearly: "or $80 a year, two months free",
     description: "Unlimited worlds and room for all your art.",
-    cta: "Coming soon",
-    href: null,
+    action: "checkout",
     highlighted: true,
     features: [
       "Everything in Free, plus:",
-      "Unlimited projects",
+      "Unlimited worlds",
       "10 GB of image storage",
-      "More storage at $2 a month per 10 GB",
+      "More storage at $2 a month or $20 a year per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
+      "Up to 10 players per world for game masters and their tabletop groups, arriving with collaboration",
     ],
   },
   {
@@ -66,17 +70,18 @@ const tiers: Tier[] = [
     price: "$12",
     period: "/seat/month",
     yearly: "or $120 per seat a year, two months free",
-    description: "Build shared worlds with collaborators.",
-    cta: "Coming soon",
-    href: null,
+    description: "For co-authors who build worlds together.",
+    // Team is sold once collaboration exists.
+    action: { soon: "Arrives with collaboration" },
     highlighted: false,
     features: [
       "Everything in Pro, plus:",
-      "Invite editors, viewers, and commenters",
+      "Invite co-authors to edit your worlds with you",
       "Role-based permissions",
       "25 GB of image storage per seat, shared by the team",
-      "More storage at $2 a month per 10 GB",
+      "More storage at $2 a month or $20 a year per 10 GB",
       "60 days of change history, and always your last 5,000 changes",
+      "10 players per seat, arriving with collaboration",
     ],
   },
 ];
@@ -89,7 +94,7 @@ interface ComparisonRow {
 }
 
 const comparison: ComparisonRow[] = [
-  { feature: "Projects", free: "1", pro: "Unlimited", team: "Unlimited" },
+  { feature: "Worlds", free: "1", pro: "Unlimited", team: "Unlimited" },
   {
     feature: "Entities, graph, timeline, lore, and storyboard",
     free: true,
@@ -119,8 +124,8 @@ const comparison: ComparisonRow[] = [
   {
     feature: "Storage add-ons",
     free: false,
-    pro: "$2/month per 10 GB",
-    team: "$2/month per 10 GB",
+    pro: "$2/month or $20/year per 10 GB",
+    team: "$2/month or $20/year per 10 GB",
   },
   {
     feature: "Change history and undo",
@@ -134,22 +139,28 @@ const comparison: ComparisonRow[] = [
     pro: "Last 1,000",
     team: "Last 5,000",
   },
-  { feature: "Collaborators", free: false, pro: false, team: true },
+  {
+    feature: "Players per world (arriving with collaboration)",
+    free: "3",
+    pro: "Up to 10",
+    team: "10 per seat",
+  },
+  { feature: "Co-authors", free: false, pro: false, team: true },
   { feature: "Role-based permissions", free: false, pro: false, team: true },
 ];
 
 const faqs = [
   {
     q: "Does Loreum include AI?",
-    a: "Loreum works with the AI you already use. The MCP server is free on every plan with full read and write access: connect Claude, Cursor, or any MCP client with your project's URL, or use a project-scoped API key. If we add AI built into the app later, it will be paid for with token packages, separate from your plan.",
+    a: "Loreum works with the AI you already use. The MCP server is free on every plan with full read and write access: connect Claude, Cursor, or any MCP client with your world's URL, or use an API key for one world. If we add AI built into the app later, it will be paid for with token packages, separate from your plan.",
   },
   {
     q: "What happens when I run out of image storage?",
-    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage at $2 a month per 10 GB block; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
+    a: "Uploads stop until you free up space or add storage. Pro and Team accounts can add storage at $2 a month or $20 a year per 10 GB block; on Free, upgrading to Pro gives you 10 GB. Images you remove stop counting once they are no longer used anywhere, including your change history.",
   },
   {
     q: "What is change history?",
-    a: "Every change to your world, whether you or an AI made it, is logged with who made it and when, and you can undo it after previewing what will be restored. Free keeps 7 days, Pro 30 days, and Team 60 days. Quiet worlds lose nothing: each project always keeps its most recent changes (100 on Free, 1,000 on Pro, and 5,000 on Team), however old. A safety limit of 2,000, 25,000, and 100,000 changes per project applies to very busy projects.",
+    a: "Every change to your world, whether you or an AI made it, is logged with who made it and when, and you can undo it after previewing what will be restored. Free keeps 7 days, Pro 30 days, and Team 60 days. Quiet worlds lose nothing: each world always keeps its most recent changes (100 on Free, 1,000 on Pro, and 5,000 on Team), however old. A safety limit of 2,000, 25,000, and 100,000 changes per world applies to very busy worlds.",
   },
   {
     q: "Can I self-host?",
@@ -181,7 +192,7 @@ function TierCard({ tier }: { tier: Tier }) {
     <div className="flex h-full flex-col p-6 sm:p-7">
       <div className="flex items-center justify-between">
         <h2 className="text-xl tracking-[-0.02em]">{tier.name}</h2>
-        {tier.href === null && (
+        {typeof tier.action === "object" && "soon" in tier.action && (
           <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
             Coming soon
           </span>
@@ -200,22 +211,24 @@ function TierCard({ tier }: { tier: Tier }) {
         {tier.description}
       </p>
       <div className="mt-6">
-        {tier.href ? (
+        {tier.action === "checkout" ? (
+          <ProCheckoutButtons />
+        ) : "href" in tier.action ? (
           <Link
-            href={tier.href}
+            href={tier.action.href}
             className={cn(
               tier.highlighted ? primaryCta : secondaryCta,
               "w-full",
             )}
           >
-            {tier.cta}
+            {tier.action.label}
           </Link>
         ) : (
           <span
             aria-disabled
             className={cn(secondaryCta, "w-full cursor-not-allowed opacity-60")}
           >
-            {tier.cta}
+            {tier.action.soon}
           </span>
         )}
       </div>
@@ -243,7 +256,7 @@ export default function PricingPage() {
       <PageHeader
         eyebrow="Pricing"
         title="Start free. Upgrade when your world outgrows it."
-        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and Team adds collaborators. Both are on the way."
+        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and Team adds collaborators once collaboration arrives."
       />
 
       <div className="mt-14 grid gap-6 lg:grid-cols-3">
@@ -263,7 +276,15 @@ export default function PricingPage() {
           Plan by plan
         </h2>
         <div className="mt-10 overflow-x-auto rounded-xl border bg-card">
-          <table className="w-full text-sm">
+          {/* Fixed layout with equal plan columns, so a long value such as
+              the storage add-on price doesn't widen one plan's column. */}
+          <table className="w-full min-w-[40rem] table-fixed text-sm">
+            <colgroup>
+              <col className="w-[34%]" />
+              <col />
+              <col />
+              <col />
+            </colgroup>
             <thead>
               <tr className="border-b bg-muted/50">
                 <th className="eyebrow px-4 py-3 text-left font-normal text-muted-foreground">

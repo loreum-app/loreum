@@ -413,3 +413,136 @@ describe("Wiki entity article relationships", () => {
     expect(infoboxRows()).toEqual(["Gender: Female"]);
   });
 });
+
+describe("Wiki entity article infobox", () => {
+  const fighter = article(luke, {
+    kind: "Player character",
+    fieldSchema: [
+      {
+        key: "initiative_bonus",
+        label: "Initiative bonus",
+        type: "number",
+        signed: true,
+      },
+      { key: "features", label: "Features and traits", type: "textarea" },
+    ],
+    character: {
+      species: null,
+      age: null,
+      gender: null,
+      pronouns: null,
+      role: null,
+      customFields: {
+        initiative_bonus: 2,
+        features: "Second Wind.\nAction Surge.",
+      },
+    },
+  });
+
+  it("shows a signed number with its sign and long text under its label with its line breaks", async () => {
+    await renderArticle(fighter);
+
+    expect(infoboxRows()).toEqual([
+      "Initiative bonus: +2",
+      "Features and traits: Second Wind.\nAction Surge.",
+    ]);
+    const features = screen.getByText(/Second Wind/);
+    expect(features.className).toContain("whitespace-pre-line");
+  });
+
+  it("shows no infobox for an entry with nothing to show beyond its name", async () => {
+    await renderArticle(article(han, {}));
+
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(
+      screen.getByText("There's nothing more about Han Solo in this wiki yet."),
+    ).toBeTruthy();
+  });
+
+  it("shows an infobox for an entry whose only detail is its image", async () => {
+    await renderArticle(
+      article({ ...han, imageUrl: "https://images.example/han.webp" }, {}),
+    );
+
+    expect(
+      screen.getByRole("complementary", { name: "Han Solo at a glance" }),
+    ).toBeTruthy();
+  });
+
+  it("names the type and kind once, under the title", async () => {
+    await renderArticle(fighter);
+
+    const labels = screen.getAllByText("Character · Player character");
+    expect(labels).toHaveLength(1);
+    expect(screen.getByRole("complementary")).not.toContainElement(labels[0]!);
+  });
+});
+
+describe("Wiki entity article sheet", () => {
+  function hero(customFields: Record<string, unknown>) {
+    return article(luke, {
+      fieldSchema: [
+        { key: "class", label: "Class", type: "text" },
+        {
+          key: "strength",
+          label: "Strength",
+          type: "number",
+          abilityModifier: true,
+          section: "Ability scores",
+          placement: "sheet",
+        },
+        {
+          key: "armor_class",
+          label: "Armor class",
+          type: "number",
+          section: "Combat",
+          placement: "sheet",
+        },
+        {
+          key: "speed",
+          label: "Speed",
+          type: "number",
+          unit: "ft",
+          section: "Combat",
+          placement: "sheet",
+        },
+      ],
+      character: {
+        species: null,
+        age: null,
+        gender: null,
+        pronouns: null,
+        role: null,
+        customFields,
+      },
+    });
+  }
+
+  it("shows the filled sheet fields in the article column and leaves them out of the infobox", async () => {
+    await renderArticle(
+      hero({ class: "Fighter", strength: 16, armor_class: 17 }),
+    );
+
+    const sheet = screen.getByRole("region", { name: "Character sheet" });
+    expect(
+      [...sheet.querySelectorAll("dl > div")].map((item) =>
+        [...item.querySelectorAll("dt, dd")].map((part) => part.textContent),
+      ),
+    ).toEqual([
+      ["Strength", "16", "Modifier +3"],
+      ["Armor class", "17"],
+    ]);
+    expect(within(sheet).queryByText("Speed")).toBeNull();
+    expect(infoboxRows()).toEqual(["Class: Fighter"]);
+  });
+
+  it("shows no sheet when none of its fields is filled in", async () => {
+    await renderArticle(hero({ class: "Fighter" }));
+
+    expect(
+      screen.queryByRole("region", { name: "Character sheet" }),
+    ).toBeNull();
+    expect(screen.queryByText("Strength")).toBeNull();
+    expect(infoboxRows()).toEqual(["Class: Fighter"]);
+  });
+});

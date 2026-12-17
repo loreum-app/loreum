@@ -19,7 +19,7 @@ export default function ApiKeysDocsPage() {
       <PageHeader
         eyebrow="AI & integrations"
         title="API keys"
-        lede="Project-scoped keys for scripts, the REST API, and MCP clients that can't sign in with OAuth."
+        lede="Keys for one world, for scripts, the REST API, and MCP clients that can't sign in with OAuth."
       />
 
       <H2 id="create">Creating a key</H2>
@@ -29,7 +29,7 @@ export default function ApiKeysDocsPage() {
       </P>
       <List
         items={[
-          "Works for one project only",
+          "Works for one world only",
           "Is read-only or read-write",
           "Can have an expiry date",
           "Can be revoked at any time",

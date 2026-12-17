@@ -3,6 +3,29 @@ import { ConfigService } from "@nestjs/config";
 import { isProxyTrustEntry } from "../common/client-ip";
 import { R2Settings, r2SettingsFromEnv } from "../images/image-storage";
 
+export interface OAuthClientSettings {
+  clientId: string;
+  clientSecret: string;
+  callbackUrl: string;
+}
+
+/** Stripe credentials and the prices Loreum sells (see AppConfig.stripe). */
+export interface StripeSettings {
+  secretKey: string;
+  webhookSecret: string;
+  proMonthlyPrice: string;
+  proYearlyPrice: string;
+  /**
+   * Prices of one storage add-on block on a monthly and on a yearly plan;
+   * quantity is the block count. A subscription's items share one billing
+   * interval, so each plan interval has its own add-on price.
+   */
+  storageAddonMonthlyPrice: string;
+  storageAddonYearlyPrice: string;
+  /** Whether the key is a live-mode key; webhook events must match it. */
+  livemode: boolean;
+}
+
 @Injectable()
 export class AppConfig {
   constructor(private configService: ConfigService) {}
@@ -161,6 +184,67 @@ export class AppConfig {
   }
 
   /**
+   * Stripe settings (see BillingService), or null when none is set. They
+   * are all or nothing, and BILLING_ENABLED=true requires them, since no one
+   * could pay otherwise. Read at startup, so a missing or malformed value
+   * stops the API with the variable's name instead of failing a checkout.
+   */
+  get stripe(): StripeSettings | null {
+    const get = (name: string) =>
+      this.configService.get<string>(name)?.trim() || null;
+    const values = {
+      secretKey: get("STRIPE_SECRET_KEY"),
+      webhookSecret: get("STRIPE_WEBHOOK_SECRET"),
+      proMonthlyPrice: get("STRIPE_PRICE_PRO_MONTHLY"),
+      proYearlyPrice: get("STRIPE_PRICE_PRO_YEARLY"),
+      // The monthly add-on keeps the name it had before yearly add-ons.
+      storageAddonMonthlyPrice: get("STRIPE_PRICE_STORAGE_ADDON"),
+      storageAddonYearlyPrice: get("STRIPE_PRICE_STORAGE_ADDON_YEARLY"),
+    };
+    const names: Record<keyof typeof values, string> = {
+      secretKey: "STRIPE_SECRET_KEY",
+      webhookSecret: "STRIPE_WEBHOOK_SECRET",
+      proMonthlyPrice: "STRIPE_PRICE_PRO_MONTHLY",
+      proYearlyPrice: "STRIPE_PRICE_PRO_YEARLY",
+      storageAddonMonthlyPrice: "STRIPE_PRICE_STORAGE_ADDON",
+      storageAddonYearlyPrice: "STRIPE_PRICE_STORAGE_ADDON_YEARLY",
+    };
+    const keys = Object.keys(values) as (keyof typeof values)[];
+    const missing = keys.filter((key) => values[key] === null);
+    if (missing.length === keys.length) {
+      if (this.billing.enabled) {
+        throw new Error(
+          `BILLING_ENABLED=true needs the Stripe settings: ${keys.map((key) => names[key]).join(", ")}.`,
+        );
+      }
+      return null;
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `Stripe settings must be set together; missing ${missing.map((key) => names[key]).join(", ")}.`,
+      );
+    }
+    const settings = values as Record<keyof typeof values, string>;
+    const expectPrefix = (key: keyof typeof values, prefixes: string[]) => {
+      if (!prefixes.some((prefix) => settings[key].startsWith(prefix))) {
+        throw new Error(
+          `${names[key]} must start with ${prefixes.join(" or ")}.`,
+        );
+      }
+    };
+    expectPrefix("secretKey", ["sk_", "rk_"]);
+    expectPrefix("webhookSecret", ["whsec_"]);
+    expectPrefix("proMonthlyPrice", ["price_"]);
+    expectPrefix("proYearlyPrice", ["price_"]);
+    expectPrefix("storageAddonMonthlyPrice", ["price_"]);
+    expectPrefix("storageAddonYearlyPrice", ["price_"]);
+    return {
+      ...settings,
+      livemode: /^(sk|rk)_live_/.test(settings.secretKey),
+    };
+  }
+
+  /**
    * Key for signing project export cursors, so a client cannot write its own
    * cursor. Required in production; development and tests use a fixed key.
    */
@@ -203,6 +287,31 @@ export class AppConfig {
       );
     }
     return prefix;
+  }
+
+  /**
+   * The blue/green slot this process belongs to (LOREUM_SLOT) and the file
+   * that names the live slot (LOREUM_LIVE_SLOT_FILE), or null when the API
+   * is not deployed in slots. ops/deploy/ecosystem.config.cjs sets both.
+   * See QueueWorkerGate.
+   */
+  get deploymentSlot(): { slot: string; liveSlotFile: string } | null {
+    const slot = this.configService.get<string>("LOREUM_SLOT")?.trim();
+    const liveSlotFile = this.configService
+      .get<string>("LOREUM_LIVE_SLOT_FILE")
+      ?.trim();
+    if (!slot && !liveSlotFile) return null;
+    if (!slot || !liveSlotFile) {
+      throw new Error(
+        "LOREUM_SLOT and LOREUM_LIVE_SLOT_FILE must be set together.",
+      );
+    }
+    if (!/^[a-z0-9-]{1,32}$/.test(slot)) {
+      throw new Error(
+        "LOREUM_SLOT may hold only lowercase letters, digits, and hyphens.",
+      );
+    }
+    return { slot, liveSlotFile };
   }
 
   get jwt() {
@@ -252,6 +361,43 @@ export class AppConfig {
     };
   }
 
+  /** Discord sign-in, or null when DISCORD_CLIENT_ID is unset. */
+  get discord(): OAuthClientSettings | null {
+    return this.optionalOAuthClient("DISCORD");
+  }
+
+  /** LinkedIn sign-in, or null when LINKEDIN_CLIENT_ID is unset. */
+  get linkedin(): OAuthClientSettings | null {
+    return this.optionalOAuthClient("LINKEDIN");
+  }
+
+  /**
+   * An optional sign-in provider's client: off when <PREFIX>_CLIENT_ID is
+   * unset. Setting the ID without the secret or callback URL stops startup,
+   * since the provider's button would otherwise appear and then fail.
+   */
+  private optionalOAuthClient(prefix: string): OAuthClientSettings | null {
+    const get = (name: string) =>
+      this.configService.get<string>(`${prefix}_${name}`)?.trim() || null;
+    const clientId = get("CLIENT_ID");
+    const clientSecret = get("CLIENT_SECRET");
+    const callbackUrl = get("CALLBACK_URL");
+    if (!clientId) {
+      if (clientSecret || callbackUrl) {
+        throw new Error(
+          `${prefix}_CLIENT_ID must be set when ${prefix}_CLIENT_SECRET or ${prefix}_CALLBACK_URL is.`,
+        );
+      }
+      return null;
+    }
+    if (!clientSecret || !callbackUrl) {
+      throw new Error(
+        `${prefix}_CLIENT_SECRET and ${prefix}_CALLBACK_URL must be set when ${prefix}_CLIENT_ID is.`,
+      );
+    }
+    return { clientId, clientSecret, callbackUrl };
+  }
+
   get redis() {
     return {
       url: this.configService.get("REDIS_URL") ?? "redis://localhost:6379",
@@ -285,9 +431,23 @@ export class AppConfig {
       const value = parseInt(this.configService.get(name) ?? "", 10);
       return Number.isFinite(value) && value > 0 ? value : fallback;
     };
+    const metricsPort = this.configService.get<string>("METRICS_PORT")?.trim();
+    const port = metricsPort ? Number(metricsPort) : null;
+    if (
+      port !== null &&
+      !(Number.isInteger(port) && port >= 0 && port <= 65535)
+    ) {
+      throw new Error(
+        `METRICS_PORT must be a port number, got "${metricsPort}".`,
+      );
+    }
     return {
-      /** Bearer token for GET /v1/metrics; the endpoint is off without it. */
-      metricsToken: this.configService.get<string>("METRICS_TOKEN") || null,
+      /**
+       * Port of the Prometheus scrape server (see MetricsServer), which
+       * listens on 127.0.0.1 only; null turns it off. 0 picks a free port,
+       * which only tests use.
+       */
+      metricsPort: port,
       /** Where alerts are posted, alongside or instead of email. */
       alertWebhookUrl:
         this.configService.get<string>("ALERT_WEBHOOK_URL") || null,
@@ -325,10 +485,8 @@ export class AppConfig {
         "SMTP_HOST must be set when SMTP_PORT, SMTP_USER, or SMTP_PASSWORD is.",
       );
     }
-    if (host && (!from || alertTo.length === 0)) {
-      throw new Error(
-        "MAIL_FROM and ALERT_EMAIL_TO must be set when SMTP_HOST is.",
-      );
+    if (host && !from) {
+      throw new Error("MAIL_FROM must be set when SMTP_HOST is.");
     }
     if (!user !== !password) {
       throw new Error("SMTP_USER and SMTP_PASSWORD must be set together.");
@@ -336,6 +494,15 @@ export class AppConfig {
     const portNumber = port === null ? 465 : Number(port);
     if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
       throw new Error(`SMTP_PORT must be a port number, got "${port}".`);
+    }
+    const userEmail = get("USER_EMAIL_ENABLED");
+    if (userEmail !== null && userEmail !== "true" && userEmail !== "false") {
+      throw new Error(
+        `USER_EMAIL_ENABLED must be "true" or "false", got "${userEmail}".`,
+      );
+    }
+    if (userEmail === "true" && !host && this.isProduction) {
+      throw new Error("SMTP_HOST must be set when USER_EMAIL_ENABLED is true.");
     }
     return {
       smtp: host
@@ -346,8 +513,21 @@ export class AppConfig {
           }
         : null,
       from: from ?? "",
-      /** Addresses that receive operator alerts; none turns alert email off. */
+      /**
+       * ALERT_EMAIL_TO: where operator alerts go while no admin has turned
+       * them on (see OperatorRecipients). Kept for one release so a deploy
+       * never leaves alerts without a recipient; remove it once an admin has
+       * opted in.
+       */
       alertTo,
+      /**
+       * USER_EMAIL_ENABLED: the operator set up mail to any user's address,
+       * which accounts created through Discord or LinkedIn need for their
+       * verification code. Those providers are off without it. Outside
+       * production SMTP_HOST may stay unset, but OutboundMail then logs only
+       * the subject, so trying those sign-ups locally needs real SMTP.
+       */
+      userEmailEnabled: userEmail === "true",
     };
   }
 

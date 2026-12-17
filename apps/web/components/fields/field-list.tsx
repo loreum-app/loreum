@@ -1,23 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import type { FieldDefinition } from "@loreum/types";
+import type { FieldDefinition, FieldPlacement } from "@loreum/types";
 import {
+  fieldsPlacedIn,
   formatFieldValue,
   groupFieldsBySection,
   httpUrl,
+  isBlockField,
   isEmptyFieldValue,
   readFieldValue,
   retiredFieldKeys,
-  statFraction,
+  sheetCellKind,
   type FieldValues,
 } from "@/lib/field-values";
+import { cn } from "@/lib/utils";
 import { FieldInput } from "./field-input";
+import { FieldSheet } from "./field-sheet";
 import { useEntityOptions, type EntityOption } from "./use-entity-options";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { useCustomTypes } from "@/lib/custom-types-context";
 
 const rowClass = "flex items-baseline justify-between gap-4 px-4 py-2.5";
+// Long text reads as a paragraph under its label, with its line breaks kept.
+const blockRowClass = "px-4 py-2.5";
 const headingClass = "eyebrow border-t px-4 pb-1 pt-3 text-muted-foreground";
 
 /** One stored value as a person reads it. */
@@ -62,29 +68,13 @@ export function FieldValue({
   return <>{formatFieldValue(field, value)}</>;
 }
 
-/** A thin bar showing where a number sits in its field's range. */
-function StatBar({ fraction, label }: { fraction: number; label: string }) {
-  return (
-    <div
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(fraction * 100)}
-      className="mt-1.5 ml-auto h-1 w-24 overflow-hidden rounded-full bg-muted"
-    >
-      <div
-        className="h-full rounded-full bg-signal"
-        style={{ width: `${fraction * 100}%` }}
-      />
-    </div>
-  );
-}
-
 /**
- * Custom field values grouped into the schema's sections: label/value rows to
- * read (numbers with a range get a stat bar), or typed inputs while editing.
- * Values whose field has left the schema stay visible under their key.
+ * Custom field values grouped into the schema's sections, or typed inputs
+ * while editing. It shows the schema's fields of one placement. The summary
+ * reads as label/value rows (long text as a block under its label) with only
+ * filled fields, and keeps values whose field has left the schema visible
+ * under their key. The sheet reads as a FieldSheet with every field, empty
+ * ones as a dash, and its inputs fill the width of the main column.
  */
 export function FieldList({
   projectSlug,
@@ -96,8 +86,10 @@ export function FieldList({
   title,
   emptyText,
   idPrefix = "field",
+  placement = "summary",
 }: {
   projectSlug: string;
+  /** The whole schema; only the fields of `placement` are shown. */
   schema: FieldDefinition[];
   /** Values as saved, shown when not editing. */
   stored: FieldValues;
@@ -107,15 +99,18 @@ export function FieldList({
   onValuesChange: (values: FieldValues) => void;
   /** Heading above unsectioned fields; sections carry their own names. */
   title?: string;
-  /** Shown when nothing is filled in; nothing renders when omitted. */
+  /** Summary only: shown when nothing is filled in; nothing renders when omitted. */
   emptyText?: string;
   idPrefix?: string;
+  placement?: FieldPlacement;
 }) {
+  const shown = fieldsPlacedIn(schema, placement);
+  const sheet = placement === "sheet";
   const {
     entities,
     error: entitiesError,
     add: addEntity,
-  } = useEntityOptions(projectSlug, schema);
+  } = useEntityOptions(projectSlug, shown);
   const { openCreate, dialog: createDialog } = usePickerCreate(projectSlug);
 
   // The create row of a reference picker makes an entity of the field's
@@ -140,8 +135,9 @@ export function FieldList({
   };
   const { types } = useCustomTypes();
   const customTypeIds = new Set((types ?? []).map((t) => t.id));
-  const groups = groupFieldsBySection(schema);
-  const retired = retiredFieldKeys(schema, stored);
+  const groups = groupFieldsBySection(shown);
+  // Retired values are listed once, with the summary.
+  const retired = sheet ? [] : retiredFieldKeys(schema, stored);
 
   const heading = (name: string | null) =>
     name ? (
@@ -167,30 +163,58 @@ export function FieldList({
   );
 
   if (editing) {
-    if (schema.length === 0 && !retiredRows) return null;
+    if (shown.length === 0 && !retiredRows) return null;
     return (
-      <div>
+      <div className={sheet ? "@container" : undefined}>
         {entitiesError && (
-          <p role="alert" className="px-4 pt-3 text-sm text-destructive">
+          <p
+            role="alert"
+            className={cn(
+              "pt-3 text-sm text-destructive",
+              sheet ? undefined : "px-4",
+            )}
+          >
             {entitiesError}
           </p>
         )}
         {groups.map((group) => (
           <div key={group.name ?? ""}>
-            {heading(group.name)}
-            <div className="space-y-3 p-4 pt-2">
+            {sheet
+              ? group.name && (
+                  <h3 className="eyebrow pt-2 text-muted-foreground">
+                    {group.name}
+                  </h3>
+                )
+              : heading(group.name)}
+            <div
+              className={
+                sheet
+                  ? "grid gap-3 pb-4 pt-2 @lg:grid-cols-2 @3xl:grid-cols-3"
+                  : "space-y-3 p-4 pt-2"
+              }
+            >
               {group.fields.map((field) => (
-                <FieldInput
+                <div
                   key={field.key}
-                  field={field}
-                  value={values[field.key]}
-                  entities={entities}
-                  onCreateEntity={createReferenced}
-                  idPrefix={idPrefix}
-                  onChange={(v) =>
-                    onValuesChange({ ...values, [field.key]: v })
-                  }
-                />
+                  className={cn(
+                    "min-w-0",
+                    sheet &&
+                      (sheetCellKind(field) === "block" ||
+                        sheetCellKind(field) === "wide") &&
+                      "col-span-full",
+                  )}
+                >
+                  <FieldInput
+                    field={field}
+                    value={values[field.key]}
+                    entities={entities}
+                    onCreateEntity={createReferenced}
+                    idPrefix={idPrefix}
+                    onChange={(v) =>
+                      onValuesChange({ ...values, [field.key]: v })
+                    }
+                  />
+                </div>
               ))}
             </div>
           </div>
@@ -198,6 +222,32 @@ export function FieldList({
         {retiredRows}
         {createDialog}
       </div>
+    );
+  }
+
+  if (sheet) {
+    if (shown.length === 0) return null;
+    return (
+      <>
+        {entitiesError && (
+          <p role="alert" className="pb-3 text-sm text-destructive">
+            {entitiesError}
+          </p>
+        )}
+        <FieldSheet
+          schema={shown}
+          values={stored}
+          renderValue={(field) =>
+            isEmptyFieldValue(stored[field.key]) ? null : (
+              <FieldValue
+                field={field}
+                value={stored[field.key]}
+                entities={entities}
+              />
+            )
+          }
+        />
+      </>
     );
   }
 
@@ -220,9 +270,19 @@ export function FieldList({
         <div key={group.name ?? ""}>
           {heading(group.name)}
           <dl className="divide-y text-sm">
-            {group.fields.map((field) => {
-              const fraction = statFraction(field, stored[field.key]);
-              return (
+            {group.fields.map((field) =>
+              isBlockField(field) ? (
+                <div key={field.key} className={blockRowClass}>
+                  <dt className="text-muted-foreground">{field.label}</dt>
+                  <dd className="mt-1 whitespace-pre-line break-words">
+                    <FieldValue
+                      field={field}
+                      value={stored[field.key]}
+                      entities={entities}
+                    />
+                  </dd>
+                </div>
+              ) : (
                 <div key={field.key} className={rowClass}>
                   <dt className="text-muted-foreground">{field.label}</dt>
                   <dd className="min-w-0 text-right font-medium tabular-nums">
@@ -231,16 +291,10 @@ export function FieldList({
                       value={stored[field.key]}
                       entities={entities}
                     />
-                    {fraction !== null && (
-                      <StatBar
-                        fraction={fraction}
-                        label={`${field.label}: ${formatFieldValue(field, stored[field.key])}, on a scale of ${field.min} to ${field.max}`}
-                      />
-                    )}
                   </dd>
                 </div>
-              );
-            })}
+              ),
+            )}
           </dl>
         </div>
       ))}

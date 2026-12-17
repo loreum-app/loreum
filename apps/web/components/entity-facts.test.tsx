@@ -14,7 +14,7 @@ const species: FieldConfig = {
 
 const role: FieldConfig = {
   key: "role",
-  label: "Narrative Role",
+  label: "Narrative role",
   options: CHARACTER_ROLE_OPTIONS,
 };
 
@@ -42,7 +42,7 @@ describe("EntityFacts", () => {
   it("keeps a stored value that isn't a suggestion selected in the editor", () => {
     render(<EntityFacts fields={[role]} values={{ role: "mentor" }} editing />);
 
-    const picker = screen.getByLabelText("Narrative Role");
+    const picker = screen.getByLabelText("Narrative role");
     expect(picker).toHaveTextContent("mentor");
     fireEvent.click(picker);
     expect(screen.getByRole("button", { name: "mentor" })).toHaveAttribute(
@@ -62,7 +62,7 @@ describe("EntityFacts", () => {
       />,
     );
 
-    fireEvent.click(screen.getByLabelText("Narrative Role"));
+    fireEvent.click(screen.getByLabelText("Narrative role"));
     fireEvent.change(
       screen.getByLabelText("Search or type a narrative role..."),
       {
@@ -85,7 +85,7 @@ describe("EntityFacts", () => {
       />,
     );
 
-    fireEvent.click(screen.getByLabelText("Narrative Role"));
+    fireEvent.click(screen.getByLabelText("Narrative role"));
     fireEvent.change(
       screen.getByLabelText("Search or type a narrative role..."),
       {

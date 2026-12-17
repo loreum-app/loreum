@@ -76,7 +76,7 @@ export const features: Feature[] = [
       },
       {
         title: "One overview",
-        body: "The Entities page in each project shows every type with how many entities it holds.",
+        body: "The Entities page in each world shows every type with how many entities it holds.",
       },
     ],
     related: ["knowledge-graph", "lore", "public-wiki"],
@@ -134,7 +134,7 @@ export const features: Feature[] = [
       },
       {
         title: "Custom calendars",
-        body: 'Use standard dates, or switch the project to a numbered calendar with your own start, end, and labels, such as "Year 1182 AR".',
+        body: 'Use standard dates, or switch the world to a numbered calendar with your own start, end, and labels, such as "Year 1182 AR".',
       },
       {
         title: "Who and where",
@@ -216,7 +216,7 @@ export const features: Feature[] = [
     lede: "The style guide records how your world is written: point of view, tense, voice, tone, pacing, and dialogue rules. Scenes can override it and characters keep their own voice notes.",
     capabilities: [
       {
-        title: "A guide per project",
+        title: "A guide per world",
         body: "Set point of view and tense, then describe voice, tone, pacing, dialogue, prose style, vocabulary, and any custom rules.",
       },
       {
@@ -225,7 +225,7 @@ export const features: Feature[] = [
       },
       {
         title: "Scene overrides",
-        body: "Scene style notes handle flashbacks, dreams, and tonal shifts without changing the project's guide.",
+        body: "Scene style notes handle flashbacks, dreams, and tonal shifts without changing the world's guide.",
       },
       {
         title: "Readable by AI",
@@ -242,7 +242,7 @@ export const features: Feature[] = [
     icon: Globe,
     summary: "Publish your world as a read-only wiki",
     headline: "Publish your world for readers and players.",
-    lede: "Turn any project into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your project.",
+    lede: "Turn any world into a read-only wiki with one setting. Readers can browse every character, place, relationship, event, lore article, and storyboard, linked to one another the way they are in your world.",
     capabilities: [
       {
         title: "Public, unlisted, or private",
@@ -271,15 +271,15 @@ export const features: Feature[] = [
     icon: Bot,
     summary: "Connect Claude, Cursor, or any MCP client to your world",
     headline: "An assistant that has read your whole world.",
-    lede: "Loreum runs a remote MCP server. Connect Claude, Cursor, or any MCP client with one URL per project, approve read or read-and-write access, and your assistant can search, read, and write your world.",
+    lede: "Loreum runs a remote MCP server. Connect Claude, Cursor, or any MCP client with one URL per world, approve read or read-and-write access, and your assistant can search, read, and write your world.",
     capabilities: [
       {
         title: "47 tools",
-        body: "21 tools for reading and 26 for writing cover search, entities and custom types, relationships, the timeline and eras, lore, the storyboard, the style guide, and project settings.",
+        body: "21 tools for reading and 26 for writing cover search, entities and custom types, relationships, the timeline and eras, lore, the storyboard, the style guide, and world settings.",
       },
       {
         title: "One URL per world",
-        body: "Each project has its own MCP URL, and every credential is bound to that one world, so an assistant connected to one world can never touch another.",
+        body: "Each world has its own MCP URL, and every credential is bound to that one world, so an assistant connected to one world can never touch another.",
       },
       {
         title: "Read only or read and write",
@@ -328,7 +328,7 @@ export const features: Feature[] = [
       },
       {
         title: "Retention by plan",
-        body: "Free keeps 7 days of history, Pro 30 days, and Team 60 days, and every project always keeps its most recent changes, however old. While Loreum is in early access, every account gets Team history.",
+        body: "Free keeps 7 days of history, Pro 30 days, and Team 60 days, and every world always keeps its most recent changes, however old. While Loreum is in early access, every account gets Team history.",
       },
     ],
     related: ["mcp", "entities", "connections"],
@@ -341,7 +341,7 @@ export const features: Feature[] = [
     icon: Key,
     summary: "OAuth connections for apps, keys for scripts",
     headline: "Let apps in on your terms, and take access back any time.",
-    lede: "AI apps connect through OAuth and appear in your project's connected apps, where you can disconnect them. Scripts and header-only clients use project-scoped API keys.",
+    lede: "AI apps connect through OAuth and appear in your world's connected apps, where you can disconnect them. Scripts and header-only clients use API keys that each work for one world.",
     capabilities: [
       {
         title: "OAuth 2.1 connections",
@@ -349,11 +349,11 @@ export const features: Feature[] = [
       },
       {
         title: "Connected apps",
-        body: "See every app connected to a project, with its access level, and disconnect it with one click.",
+        body: "See every app connected to a world, with its access level, and disconnect it with one click.",
       },
       {
         title: "API keys",
-        body: "Generate project-scoped keys with read-only or read-and-write permissions and an optional expiry, and revoke them at any time.",
+        body: "Generate keys for one world with read-only or read-and-write permissions and an optional expiry, and revoke them at any time.",
       },
       {
         title: "Rate limited",

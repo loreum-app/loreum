@@ -1,0 +1,455 @@
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  vi,
+} from "vitest";
+import request from "supertest";
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import { PrismaService } from "../prisma/prisma.service";
+import { TagsService } from "../tags/tags.service";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+import { FIFTH_EDITION_CAMPAIGN } from "./fifth-edition-campaign";
+
+type Method = "get" | "post" | "patch" | "put";
+
+describe("World templates (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let authCookie: string;
+  let csrfToken: string;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await cleanDatabase(prisma);
+    const auth = await createAuthenticatedUser(prisma, module);
+    authCookie = auth.cookie;
+    csrfToken = auth.csrfToken;
+  });
+
+  function call(method: Method, path: string, body?: object) {
+    const req = request(app.getHttpServer())
+      [method](`/v1${path}`)
+      .set("Cookie", authCookie)
+      .set("x-csrf-token", csrfToken);
+    return body ? req.send(body) : req;
+  }
+
+  async function createWorld(template: string, name: string) {
+    const res = await call("post", `/templates/${template}/worlds`, {
+      name,
+    }).expect(201);
+    return res.body as { id: string; slug: string };
+  }
+
+  /** What a world holds that a template can set up, in a stable order. */
+  async function setupOf(projectId: string) {
+    const [types, schemas, tags, project] = await Promise.all([
+      prisma.itemType.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          icon: true,
+          color: true,
+          fieldSchema: true,
+        },
+      }),
+      prisma.entityFieldSchema.findMany({
+        where: { projectId },
+        orderBy: { entityType: "asc" },
+        select: { entityType: true, kinds: true, fieldSchema: true },
+      }),
+      prisma.tag.findMany({
+        where: { projectId },
+        orderBy: { name: "asc" },
+        select: { name: true, color: true },
+      }),
+      prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { timelineMode: true, timelineLabelPrefix: true },
+      }),
+    ]);
+    return { types, schemas, tags, timeline: project };
+  }
+
+  it("sets up a fantasy novel world with exactly the template's types, kinds, tags, and calendar", async () => {
+    const world = await createWorld("fantasy-novel", "The Shattered Crown");
+
+    const setup = await setupOf(world.id);
+    const magicSystems = setup.types.find((t) => t.slug === "magic-systems");
+    expect(setup).toEqual({
+      types: [
+        {
+          id: expect.any(String),
+          name: "Artifacts",
+          slug: "artifacts",
+          description: "Objects of power and the stories attached to them.",
+          icon: "gem",
+          color: "#d97706",
+          fieldSchema: [
+            { key: "powers", label: "Powers", type: "textarea" },
+            {
+              key: "magic_system",
+              label: "Magic system",
+              type: "entity_ref",
+              entityTypeId: magicSystems?.id,
+            },
+          ],
+        },
+        {
+          id: expect.any(String),
+          name: "Magic systems",
+          slug: "magic-systems",
+          description:
+            "How magic works in this world: where it comes from, what it costs, and what it can't do.",
+          icon: "wand-sparkles",
+          color: "#8b5cf6",
+          fieldSchema: [
+            { key: "source", label: "Source", type: "text" },
+            { key: "cost", label: "Cost", type: "textarea" },
+            { key: "limits", label: "Limits", type: "textarea" },
+          ],
+        },
+      ],
+      schemas: [
+        {
+          entityType: "LOCATION",
+          kinds: ["Kingdom", "City", "Landmark", "Wilds"],
+          fieldSchema: [],
+        },
+        {
+          entityType: "ORGANIZATION",
+          kinds: ["House", "Order", "Guild", "Cult"],
+          fieldSchema: [],
+        },
+      ],
+      tags: [
+        { name: "Foreshadowing", color: "#0891b2" },
+        { name: "Prophecy", color: "#7c3aed" },
+      ],
+      timeline: { timelineMode: "custom", timelineLabelPrefix: "Year " },
+    });
+  });
+
+  it("sets up a 5e campaign world with the character sheet, its kinds, and every custom type", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+
+    const setup = await setupOf(world.id);
+    expect(setup.types.map((t) => t.name)).toEqual([
+      "Creatures",
+      "Equipment",
+      "Quests",
+      "Sessions",
+      "Spells",
+    ]);
+    expect(setup.schemas.map((s) => [s.entityType, s.kinds])).toEqual([
+      ["CHARACTER", ["Player character", "NPC"]],
+      [
+        "LOCATION",
+        ["City", "Town", "Village", "Dungeon", "Wilderness", "Plane"],
+      ],
+      ["ORGANIZATION", ["Faction", "Guild", "Religious order", "Government"]],
+    ]);
+    const character = setup.schemas[0]!.fieldSchema as { key: string }[];
+    expect(character.map((f) => f.key)).toEqual([
+      "class",
+      "subclass",
+      "level",
+      "background",
+      "alignment",
+      "experience_points",
+      "heroic_inspiration",
+      "player",
+      "strength",
+      "dexterity",
+      "constitution",
+      "intelligence",
+      "wisdom",
+      "charisma",
+      "armor_class",
+      "initiative_bonus",
+      "speed",
+      "hit_points_max",
+      "hit_points_current",
+      "temporary_hit_points",
+      "hit_dice",
+      "proficiency_bonus",
+      "saving_throws",
+      "skill_proficiencies",
+      "skill_expertise",
+      "other_proficiencies",
+      "conditions",
+      "exhaustion_level",
+      "senses",
+      "defenses",
+      "spellcasting_ability",
+      "spell_save_dc",
+      "spell_attack_bonus",
+      "spell_slots_1",
+      "spell_slots_2",
+      "spell_slots_3",
+      "spell_slots_4",
+      "spell_slots_5",
+      "spell_slots_6",
+      "spell_slots_7",
+      "spell_slots_8",
+      "spell_slots_9",
+      "copper",
+      "silver",
+      "electrum",
+      "gold",
+      "platinum",
+      "features_and_traits",
+      "actions",
+    ]);
+    expect(character.find((f) => f.key === "strength")).toEqual({
+      key: "strength",
+      label: "Strength",
+      type: "number",
+      min: 1,
+      max: 30,
+      step: 1,
+      abilityModifier: true,
+      section: "Ability scores",
+      placement: "sheet",
+    });
+    expect(
+      character
+        .filter((f) => (f as { signed?: boolean }).signed)
+        .map((f) => f.key),
+    ).toEqual(["initiative_bonus", "proficiency_bonus", "spell_attack_bonus"]);
+    expect(character.find((f) => f.key === "player")).toEqual({
+      key: "player",
+      label: "Player",
+      type: "text",
+      description: "Who plays this character at the table.",
+      section: "Adventurer",
+      kind: "Player character",
+    });
+
+    const quests = setup.types.find((t) => t.name === "Quests")!;
+    const sessions = setup.types.find((t) => t.name === "Sessions")!;
+    expect(
+      (sessions.fieldSchema as { key: string }[]).find(
+        (f) => f.key === "quest",
+      ),
+    ).toEqual({
+      key: "quest",
+      label: "Quest",
+      type: "entity_ref",
+      entityTypeId: quests.id,
+    });
+    expect(setup.tags.map((t) => t.name)).toEqual([
+      "Main quest",
+      "Party",
+      "Side quest",
+      "Villain",
+    ]);
+    // A campaign keeps the default calendar.
+    expect(setup.timeline).toEqual({
+      timelineMode: "standard",
+      timelineLabelPrefix: null,
+    });
+  });
+
+  it("records the setup as one history entry after the world's own, and undoing it leaves an empty world", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { projectId: world.id, undoneByEntryId: null },
+      orderBy: [{ createdAt: "asc" }],
+      select: { id: true, targetModel: true, operationId: true, batch: true },
+    });
+    const setup = entries.filter((e) => e.targetModel !== "Project");
+    const opening = setup[0]!;
+    expect(entries[0]).toMatchObject({ targetModel: "Project" });
+    expect(new Set(setup.map((e) => e.operationId))).toEqual(
+      new Set([opening.id]),
+    );
+    expect(opening.batch).toBe(true);
+
+    await call(
+      "post",
+      `/projects/${world.slug}/history/${opening.id}/undo`,
+    ).expect(200);
+
+    expect(await setupOf(world.id)).toEqual({
+      types: [],
+      schemas: [],
+      tags: [],
+      timeline: { timelineMode: "standard", timelineLabelPrefix: null },
+    });
+    expect(
+      await prisma.project.findUnique({ where: { id: world.id } }),
+    ).not.toBeNull();
+  });
+
+  it("lets the GM change template fields, add homebrew ones, and fill in a character sheet", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+    const equipment = await call(
+      "get",
+      `/projects/${world.slug}/entity-types/equipment`,
+    ).expect(200);
+    const fields = equipment.body.fieldSchema as {
+      key: string;
+      options?: string[];
+    }[];
+
+    // A homebrew category and a house-rule field.
+    const edited = fields.map((f) =>
+      f.key === "category" ? { ...f, options: [...f.options!, "Firearm"] } : f,
+    );
+    const updated = await call(
+      "patch",
+      `/projects/${world.slug}/entity-types/equipment`,
+      {
+        fieldSchema: [
+          ...edited,
+          { key: "durability", label: "Durability", type: "number", min: 0 },
+        ],
+      },
+    ).expect(200);
+    expect((updated.body.fieldSchema as { key: string }[]).slice(-2)).toEqual([
+      {
+        key: "homebrew",
+        label: "Homebrew",
+        type: "boolean",
+        description:
+          "Made for this campaign rather than taken from a rulebook.",
+      },
+      { key: "durability", label: "Durability", type: "number", min: 0 },
+    ]);
+
+    const sword = await call("post", `/projects/${world.slug}/entities`, {
+      type: "ITEM",
+      name: "Clockwork Pistol",
+      item: {
+        itemTypeId: equipment.body.id,
+        fields: { category: "Firearm", durability: 3, homebrew: true },
+      },
+    }).expect(201);
+    expect(sword.body.item.fields).toEqual({
+      category: "Firearm",
+      durability: 3,
+      homebrew: true,
+    });
+
+    const hero = await call("post", `/projects/${world.slug}/entities`, {
+      type: "CHARACTER",
+      name: "Tamsin Reed",
+      kind: "Player character",
+      character: {
+        species: "Halfling",
+        customFields: {
+          class: "Rogue",
+          level: 3,
+          strength: 8,
+          dexterity: 17,
+          skill_proficiencies: ["Stealth", "Sleight of Hand"],
+          gold: 40,
+          player: "Sam",
+        },
+      },
+    }).expect(201);
+    expect(hero.body.character.customFields).toEqual({
+      class: "Rogue",
+      level: 3,
+      strength: 8,
+      dexterity: 17,
+      skill_proficiencies: ["Stealth", "Sleight of Hand"],
+      gold: 40,
+      player: "Sam",
+    });
+  });
+
+  it("refuses a value outside a template field's range", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+
+    const res = await call("post", `/projects/${world.slug}/entities`, {
+      type: "CHARACTER",
+      name: "Brute",
+      character: { customFields: { strength: 31 } },
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "Invalid custom fields: Strength (strength) must be at most 30, got 31.",
+    );
+  });
+
+  it("refuses the ability modifier option on a field that is not a number", async () => {
+    const world = await createWorld("fantasy-novel", "The Shattered Crown");
+
+    const res = await call("post", `/projects/${world.slug}/entity-types`, {
+      name: "Heroes",
+      fieldSchema: [
+        { key: "might", label: "Might", type: "text", abilityModifier: true },
+      ],
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      'Field "might" is a text field; abilityModifier only apply to number fields.',
+    );
+  });
+
+  it("deletes the new world when its setup fails, so nothing is left behind", async () => {
+    vi.spyOn(module.get(TagsService), "create").mockRejectedValueOnce(
+      new Error("database unavailable"),
+    );
+
+    await call("post", "/templates/5e-campaign/worlds", {
+      name: "Lost Mine",
+    }).expect(500);
+
+    expect(await prisma.project.count()).toBe(0);
+    expect(await prisma.itemType.count()).toBe(0);
+  });
+
+  it("refuses an unknown template without creating a world", async () => {
+    const res = await call("post", "/templates/space-opera/worlds", {
+      name: "Nowhere",
+    }).expect(404);
+
+    expect(res.body.message).toBe(
+      'There is no template "space-opera". Templates: 5e-campaign, fantasy-novel.',
+    );
+    expect(await prisma.project.count()).toBe(0);
+  });
+
+  it("lists the templates with the SRD attribution on the 5e campaign", async () => {
+    const res = await call("get", "/templates").expect(200);
+
+    expect(
+      res.body.map((t: { key: string; attribution: string | null }) => [
+        t.key,
+        t.attribution,
+      ]),
+    ).toEqual([
+      ["5e-campaign", FIFTH_EDITION_CAMPAIGN.attribution],
+      ["fantasy-novel", null],
+    ]);
+    expect(FIFTH_EDITION_CAMPAIGN.attribution).toBe(
+      'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.',
+    );
+  });
+});

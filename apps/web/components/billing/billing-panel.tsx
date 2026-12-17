@@ -1,0 +1,469 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import type {
+  BillingSummary,
+  ImageStorageUsage,
+  OverLimitNotice,
+} from "@loreum/types";
+import { Button, buttonVariants } from "@loreum/ui/button";
+import { api, ApiError } from "@/lib/api";
+import { formatBytes } from "@/lib/images";
+import { formatBillingDate, openBillingPortal, planName } from "@/lib/billing";
+import { SignalPanel } from "@/components/signal-panel";
+
+/**
+ * The account page's plan section: the plan and its renewal, image storage
+ * and add-on blocks, the button to Stripe's billing portal, and the notice
+ * for an account with more worlds than its plan allows.
+ */
+export function BillingPanel({
+  billing,
+  onChange,
+  checkoutReturned,
+}: {
+  billing: BillingSummary | null;
+  onChange: (billing: BillingSummary) => void;
+  /** The owner just came back from a Stripe Checkout. */
+  checkoutReturned: boolean;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+
+  const manage = async () => {
+    setOpening(true);
+    setError(null);
+    try {
+      await openBillingPortal();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't open billing.",
+      );
+      setOpening(false);
+    }
+  };
+
+  return (
+    <div id="plan" className="scroll-mt-20 space-y-6">
+      {billing?.overLimit && (
+        <OverLimitPanel notice={billing.overLimit} onChange={onChange} />
+      )}
+      <SignalPanel label="Plan">
+        <div className="p-6">
+          {billing ? (
+            <>
+              <p className="font-display text-2xl font-semibold tracking-[-0.03em]">
+                {planName(billing.plan)}
+                {billing.complimentary ? (
+                  <>
+                    {" "}
+                    <span className="text-sm font-normal text-muted-foreground">
+                      (complimentary)
+                    </span>
+                  </>
+                ) : (
+                  billing.subscription?.billingInterval && (
+                    <span className="ml-2 text-sm font-normal text-muted-foreground">
+                      {billing.subscription.billingInterval === "year"
+                        ? "yearly"
+                        : "monthly"}
+                    </span>
+                  )
+                )}
+              </p>
+              {checkoutReturned && billing.plan === "FREE" && (
+                <p className="mt-2 text-sm leading-relaxed">
+                  Thanks for subscribing. Your plan shows here once Stripe
+                  confirms the payment, usually within a minute; reload the page
+                  to check.
+                </p>
+              )}
+              <PlanDescription billing={billing} onChange={onChange} />
+              <ImageStorageMeter usage={billing.imageStorage} />
+              {billing.subscription && billing.limits.addonBlockBytes && (
+                <StorageAddon
+                  blocks={billing.subscription.addonBlocks}
+                  blockBytes={billing.limits.addonBlockBytes}
+                  yearly={billing.subscription.billingInterval === "year"}
+                  onChange={onChange}
+                />
+              )}
+              {billing.billingEnabled && (
+                <div className="mt-5 flex flex-wrap gap-3 border-t pt-4">
+                  {billing.canManageBilling && (
+                    <Button
+                      variant="outline"
+                      disabled={opening}
+                      onClick={manage}
+                    >
+                      {opening ? "Opening..." : "Manage billing"}
+                    </Button>
+                  )}
+                  {!billing.subscription && !billing.complimentary && (
+                    <Link href="/pricing" className={buttonVariants()}>
+                      See Pro
+                    </Link>
+                  )}
+                </div>
+              )}
+              {error && (
+                <p role="alert" className="mt-3 text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">Loading...</p>
+          )}
+        </div>
+      </SignalPanel>
+    </div>
+  );
+}
+
+function PlanDescription({
+  billing,
+  onChange,
+}: {
+  billing: BillingSummary;
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const text = "mt-2 text-sm leading-relaxed text-muted-foreground";
+  const complimentary = billing.complimentary;
+  if (complimentary) {
+    const name = planName(complimentary.plan);
+    const seats =
+      complimentary.plan === "TEAM" && complimentary.seats > 1
+        ? ` for ${complimentary.seats} seats`
+        : "";
+    return (
+      <p className={text}>
+        {complimentary.endsAt
+          ? `The Loreum team gave you ${name}${seats} until ${formatBillingDate(complimentary.endsAt)}, at no charge.`
+          : `The Loreum team gave you ${name}${seats} at no charge.`}{" "}
+        {billing.billingEnabled
+          ? "Every feature and limit of the plan applies."
+          : "Loreum is in early access, so every feature is open to you, and your image storage is the plan's allowance."}
+      </p>
+    );
+  }
+  if (!billing.billingEnabled) {
+    return (
+      <p className={text}>
+        Loreum is in early access, so every feature is open to you. Image
+        storage is the one limit that applies: every account gets the Free
+        allowance for now.
+      </p>
+    );
+  }
+  const subscription = billing.subscription;
+  if (!subscription) {
+    const max = billing.limits.maxProjects;
+    return (
+      <p className={text}>
+        {max === null
+          ? "Unlimited worlds."
+          : `Up to ${max} ${max === 1 ? "world" : "worlds"} made since billing started. Worlds you made before then don't count.`}
+      </p>
+    );
+  }
+  const periodEnd = subscription.currentPeriodEnd
+    ? formatBillingDate(subscription.currentPeriodEnd)
+    : null;
+  return (
+    <>
+      {subscription.status === "PAST_DUE" && (
+        <p
+          role="alert"
+          className="mt-2 text-sm leading-relaxed text-destructive"
+        >
+          Your last payment didn&apos;t go through. Stripe is trying again;
+          update your card under Manage billing to keep Pro.
+        </p>
+      )}
+      {periodEnd && (
+        <p className={text}>
+          {subscription.cancelAtPeriodEnd
+            ? `Pro ends on ${periodEnd}. You can renew it under Manage billing until then.`
+            : `Renews on ${periodEnd}.`}
+        </p>
+      )}
+      {subscription.billingInterval && (
+        <IntervalSwitch
+          interval={subscription.billingInterval}
+          onChange={onChange}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Switches Pro between monthly and yearly. Loreum does it rather than the
+ * billing portal so storage blocks move to the new interval's price too.
+ */
+function IntervalSwitch({
+  interval,
+  onChange,
+}: {
+  interval: "month" | "year";
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const target = interval === "year" ? "month" : "year";
+
+  const change = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      onChange(
+        await api<BillingSummary>("/billing/interval", {
+          method: "PUT",
+          body: JSON.stringify({ interval: target }),
+        }),
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Couldn't change your billing period.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 text-sm">
+      <Button variant="outline" size="sm" disabled={saving} onClick={change}>
+        {saving
+          ? "Switching..."
+          : target === "year"
+            ? "Switch to yearly billing"
+            : "Switch to monthly billing"}
+      </Button>
+      <p className="mt-1 text-xs text-muted-foreground">
+        A new {target === "year" ? "yearly" : "monthly"} period starts at once,
+        charged now with credit for the time left on this one. Extra storage
+        keeps its blocks.
+      </p>
+      {error && (
+        <p role="alert" className="mt-1 text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Uploaded image storage: every image in projects this account owns. */
+function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
+  const share =
+    usage.limitBytes > 0 ? Math.min(1, usage.usedBytes / usage.limitBytes) : 1;
+  const summary = `${formatBytes(usage.usedBytes)} of ${formatBytes(usage.limitBytes)} used`;
+  return (
+    <div className="mt-5 border-t pt-4">
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="font-medium">Image storage</span>
+        <span className="text-muted-foreground">{summary}</span>
+      </div>
+      <div
+        role="meter"
+        aria-label="Image storage"
+        aria-valuemin={0}
+        aria-valuemax={usage.limitBytes}
+        aria-valuenow={usage.usedBytes}
+        aria-valuetext={summary}
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className="h-full rounded-full bg-signal"
+          style={{ width: `${share * 100}%` }}
+        />
+      </div>
+      {usage.source === "override" && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Your storage limit was set for your account by the Loreum team.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Extra storage in blocks on a monthly Pro plan. */
+function StorageAddon({
+  blocks,
+  blockBytes,
+  yearly,
+  onChange,
+}: {
+  blocks: number;
+  blockBytes: number;
+  yearly: boolean;
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const [wanted, setWanted] = useState(blocks);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const block = formatBytes(blockBytes);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      onChange(
+        await api<BillingSummary>("/billing/storage-addon", {
+          method: "PUT",
+          body: JSON.stringify({ blocks: wanted }),
+        }),
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't change your storage.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label htmlFor="storage-blocks" className="font-medium">
+          Extra storage
+          <span className="block text-xs font-normal text-muted-foreground">
+            {block} blocks at {yearly ? "$20 a year" : "$2 a month"} each, plus
+            tax
+          </span>
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id="storage-blocks"
+            type="number"
+            min={0}
+            max={100}
+            value={wanted}
+            onChange={(event) =>
+              setWanted(
+                Math.max(0, Math.floor(Number(event.target.value) || 0)),
+              )
+            }
+            className="h-9 w-20 rounded-md border bg-background px-2 text-right"
+          />
+          <Button
+            variant="outline"
+            disabled={saving || wanted === blocks}
+            onClick={save}
+          >
+            {saving ? "Saving..." : "Save"}
+          </Button>
+        </div>
+      </div>
+      {wanted > blocks && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          The added blocks are charged now for the rest of this{" "}
+          {yearly ? "year" : "month"}, and the storage is yours once the payment
+          goes through.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The world picker for an account with more worlds than its plan allows. */
+function OverLimitPanel({
+  notice,
+  onChange,
+}: {
+  notice: OverLimitNotice;
+  onChange: (billing: BillingSummary) => void;
+}) {
+  const [saving, setSaving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const deadline = formatBillingDate(notice.readOnlyAfter);
+  const passed = notice.worlds.some((world) => world.readOnly);
+  const worlds = (count: number) =>
+    count === 1 ? "1 world" : `${count} worlds`;
+
+  const keep = async (projectId: string) => {
+    setSaving(projectId);
+    setError(null);
+    try {
+      onChange(
+        await api<BillingSummary>("/billing/kept-world", {
+          method: "PUT",
+          body: JSON.stringify({ projectId }),
+        }),
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't save your choice.",
+      );
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <SignalPanel label="Choose your world">
+      <div className="space-y-3 p-6 text-sm leading-relaxed">
+        <p>
+          Your plan includes {worlds(notice.maxProjects)} made since billing
+          started, and you have {worlds(notice.worlds.length)}. Worlds you made
+          before then stay editable.
+        </p>
+        <p className="text-muted-foreground">
+          {passed
+            ? "Your other worlds are read-only. You can switch which world you keep editing, delete worlds you no longer need, or upgrade to Pro to edit them all."
+            : `Choose the world you keep editing. On ${deadline} the others become read-only; nothing is deleted. Without a choice, the world you changed most recently stays editable.`}
+        </p>
+      </div>
+      <ul className="divide-y border-t">
+        {notice.worlds.map((world) => {
+          const kept = world.id === notice.keptProjectId;
+          return (
+            <li
+              key={world.id}
+              className="flex items-center justify-between gap-4 px-6 py-3 text-sm"
+            >
+              <span className="min-w-0 truncate">
+                <span className="font-medium">{world.name}</span>
+                {world.readOnly && (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    Read-only
+                  </span>
+                )}
+              </span>
+              {kept ? (
+                <span className="shrink-0 text-xs font-medium uppercase tracking-wider">
+                  Kept editable
+                </span>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={saving !== null}
+                  onClick={() => keep(world.id)}
+                >
+                  {saving === world.id ? "Saving..." : "Keep this one"}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {error && (
+        <p role="alert" className="border-t px-6 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </SignalPanel>
+  );
+}

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectThemeScope } from "./project-theme-scope";
@@ -150,6 +150,21 @@ describe("ProjectThemeScript", () => {
       pending: false,
       dark: true,
     });
+  });
+
+  it("marks the script as inert data, without a React warning, when the browser creates it", () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      const { container } = render(
+        <ProjectThemeScript slug="ashen" theme="console" />,
+      );
+      expect(container.querySelector("script")?.type).toBe("application/json");
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("leaves the page alone without an error when the theme runtime failed to install", () => {

@@ -1,11 +1,15 @@
 import { Controller, Get } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { PrismaService } from "./prisma/prisma.service";
+import { QueueWorkerGate } from "./queue/queue-worker-gate";
 
 @ApiTags("System")
 @Controller()
 export class AppController {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private queueWorkers: QueueWorkerGate,
+  ) {}
 
   @Get("health")
   @ApiOperation({ summary: "Health check" })
@@ -24,6 +28,9 @@ export class AppController {
     return {
       status: healthy ? "healthy" : "degraded",
       checks,
+      // Paused in the idle slot of a blue/green deploy; the deploy script
+      // reads it. See QueueWorkerGate.
+      queueWorkers: this.queueWorkers.state,
     };
   }
 }

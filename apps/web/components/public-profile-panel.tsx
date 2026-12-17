@@ -102,7 +102,8 @@ const rowClass = "space-y-2 px-6 py-4";
 
 /**
  * The account's public profile: the only identity shown on public pages.
- * Editing it never touches the Google name, email, or picture.
+ * Editing it never touches the name, email, or picture the sign-in
+ * provider gave.
  */
 export function PublicProfilePanel({
   userId,
@@ -207,8 +208,8 @@ export function PublicProfilePanel({
     >
       <form onSubmit={handleSave} className="divide-y">
         <p className="px-6 py-4 text-sm leading-relaxed text-muted-foreground">
-          Public pages show this profile, never your Google name, email, or
-          picture.
+          Public pages show this profile, never the name, email, or picture from
+          the account you sign in with.
         </p>
 
         <div className={rowClass}>

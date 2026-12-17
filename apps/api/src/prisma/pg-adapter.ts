@@ -10,6 +10,14 @@ export function createPgAdapter(config: pg.PoolConfig): PrismaPg {
 }
 
 /**
+ * A pg pool of SerializedQueryClient connections, for a caller that passes
+ * it to PrismaPg itself to read its counts. The caller ends it.
+ */
+export function createPgPool(config: pg.PoolConfig): pg.Pool {
+  return new pg.Pool({ ...config, Client: SerializedQueryClient });
+}
+
+/**
  * A pg connection that sends its queries one at a time, in the order they
  * were made, each after the previous one finishes.
  *

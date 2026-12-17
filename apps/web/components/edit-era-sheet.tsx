@@ -136,7 +136,7 @@ export function EditEraSheet({
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
         title={`Delete "${era.name}"?`}
-        description="Its events stay on the timeline without an era. You can restore the era from the project history."
+        description="Its events stay on the timeline without an era. You can restore the era from the world's history."
         onConfirm={handleDelete}
       />
     </Sheet>

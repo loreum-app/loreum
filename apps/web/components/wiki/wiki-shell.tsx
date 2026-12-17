@@ -97,6 +97,7 @@ function navGroups(
           href: `${base}/timeline`,
           count: world.counts.events,
         },
+        { label: "Maps", href: `${base}/maps`, count: world.counts.maps },
         { label: "Lore", href: `${base}/lore`, count: world.counts.lore },
         {
           label: "Storyboard",
@@ -227,7 +228,10 @@ export function WikiShell({
   const [searchUsed, setSearchUsed] = useState(false);
   const { sections, activeId } = usePageSections("[data-wiki-article]");
   const pathname = useDecodedPathname();
-  const onRelationshipMap = pathname === `/worlds/${world.slug}/relationships`;
+  // The relationship map and maps fill the window below the bar.
+  const onRelationshipMap =
+    pathname === `/worlds/${world.slug}/relationships` ||
+    pathname.startsWith(`/worlds/${world.slug}/maps/`);
 
   const openMenu = () => {
     setMenuUsed(true);
@@ -333,13 +337,15 @@ export function WikiShell({
 /**
  * The article layout inside WikiShell: the wiki nav on wide screens, the
  * article column (whose headings feed the section list), and On this page.
+ * On this page takes a column only when the article has headings for it to
+ * list; otherwise the article uses that width.
  */
 export function WikiArticleGrid({ children }: { children: React.ReactNode }) {
   const { world, openSearch, sections, activeId } = useWikiShell();
 
   return (
     <div className="mx-auto w-full max-w-[90rem] px-4 sm:px-6 lg:px-8">
-      <div className="grid gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_13rem] xl:gap-12">
+      <div className="grid gap-10 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-12 xl:wiki-has-sections:grid-cols-[15rem_minmax(0,1fr)_13rem]">
         <aside className="hidden lg:block">
           <div className="sticky top-(--app-bar-height) max-h-[calc(100svh-var(--app-bar-height))] overflow-y-auto py-10 pr-2">
             <Link
@@ -360,7 +366,7 @@ export function WikiArticleGrid({ children }: { children: React.ReactNode }) {
           {children}
         </div>
 
-        <aside className="hidden xl:block">
+        <aside className="hidden xl:after-wiki-sections:block">
           <div className="sticky top-(--app-bar-height) py-12">
             <OnThisPage sections={sections} activeId={activeId} />
           </div>

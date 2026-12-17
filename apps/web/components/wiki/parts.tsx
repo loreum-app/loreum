@@ -9,13 +9,15 @@ import type {
   WikiTypeNav,
 } from "@loreum/types";
 import {
+  fieldsPlacedIn,
   formatFieldValue,
   httpUrl,
+  isBlockField,
   isEmptyFieldValue,
   orderFieldsBySection,
   retiredFieldKeys,
-  statFraction,
 } from "@/lib/field-values";
+import { FieldSheet } from "@/components/fields/field-sheet";
 import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
@@ -278,6 +280,8 @@ export interface InfoboxRow {
   label: string;
   value: React.ReactNode;
   section?: string;
+  /** Long text, shown under its label across the infobox with line breaks. */
+  block?: boolean;
 }
 
 function formatValue(
@@ -306,7 +310,7 @@ function formatValue(
       <a
         href={href}
         target="_blank"
-        rel="noopener noreferrer"
+        rel="noopener noreferrer nofollow ugc"
         className="underline decoration-signal/70 underline-offset-2"
       >
         {href.replace(/^https?:\/\//, "")}
@@ -314,30 +318,14 @@ function formatValue(
     );
   }
   if (typeof value === "object" && !Array.isArray(value)) return null;
-  const text = formatFieldValue(definition, value);
-  const fraction = definition ? statFraction(definition, value) : null;
-  if (fraction === null) return text;
-  return (
-    <>
-      {text}
-      <span
-        aria-hidden
-        className="mt-1 block h-1 w-full max-w-24 overflow-hidden rounded-full bg-muted"
-      >
-        <span
-          className="block h-full rounded-full bg-signal"
-          style={{ width: `${fraction * 100}%` }}
-        />
-      </span>
-    </>
-  );
+  return formatFieldValue(definition, value);
 }
 
 /**
- * Custom field rows in display order (unsectioned fields, then each section),
- * then any stored values whose field has since left the schema, still shown
- * under their key. Numbers carry their unit, entity references link to the
- * entity.
+ * Summary field rows in display order (unsectioned fields, then each
+ * section), then any stored values whose field has since left the schema,
+ * still shown under their key. Numbers carry their unit, entity references
+ * link to the entity. Sheet fields are left out; CustomFieldSheet shows them.
  */
 export function customFieldRows(
   schema: FieldDefinition[],
@@ -346,7 +334,9 @@ export function customFieldRows(
 ): InfoboxRow[] {
   if (!values) return [];
   const rows: InfoboxRow[] = [];
-  for (const definition of orderFieldsBySection(schema)) {
+  for (const definition of orderFieldsBySection(
+    fieldsPlacedIn(schema, "summary"),
+  )) {
     const value = formatValue(
       definition,
       values[definition.key],
@@ -357,6 +347,7 @@ export function customFieldRows(
       label: definition.label,
       value,
       ...(definition.section && { section: definition.section }),
+      ...(isBlockField(definition) && { block: true }),
     });
   }
   // With sections in play, retired values get their own group, so they
@@ -372,4 +363,40 @@ export function customFieldRows(
     });
   }
   return rows;
+}
+
+/**
+ * The sheet fields that have a value, in schema order. Readers see no empty
+ * fields, so an article whose sheet fields are all empty shows no sheet.
+ */
+export function filledSheetFields(
+  schema: FieldDefinition[],
+  values: Record<string, unknown> | null | undefined,
+  fieldEntities: WikiEntityArticle["fieldEntities"] = [],
+): FieldDefinition[] {
+  if (!values) return [];
+  return fieldsPlacedIn(schema, "sheet").filter(
+    (field) => formatValue(field, values[field.key], fieldEntities) !== null,
+  );
+}
+
+/** The filled sheet fields from filledSheetFields, laid out as a sheet. */
+export function CustomFieldSheet({
+  fields,
+  values,
+  fieldEntities = [],
+}: {
+  fields: FieldDefinition[];
+  values: Record<string, unknown>;
+  fieldEntities?: WikiEntityArticle["fieldEntities"];
+}) {
+  return (
+    <FieldSheet
+      schema={fields}
+      values={values}
+      renderValue={(field) =>
+        formatValue(field, values[field.key], fieldEntities)
+      }
+    />
+  );
 }

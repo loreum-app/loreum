@@ -293,7 +293,7 @@ describe("Relationship periods (integration)", () => {
         kind: "value",
         field: "period",
         label: "Period",
-        summary: "Set Period to from Battle of Yavin to 0004-05-01",
+        summary: "Set period to from Battle of Yavin to 0004-05-01",
         before: null,
         after: "from Battle of Yavin to 0004-05-01",
       },

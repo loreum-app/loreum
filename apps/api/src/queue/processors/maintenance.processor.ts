@@ -5,6 +5,9 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { ImageSweepService } from "../../images/image-sweep.service";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { OutboundMail } from "../../mail/outbound-mail";
+import { OperatorRecipients } from "../../observability/operator-recipients";
+import { PlanLimitsService } from "../../billing/plan-limits.service";
+import { ComplimentaryPlansService } from "../../billing/complimentary-plans.service";
 import {
   EdgeCachePurger,
   PurgeImageCache,
@@ -13,7 +16,11 @@ import { ladderBackoff } from "../retry-ladder";
 import { OAuthClientsService } from "../../oauth/oauth-clients.service";
 
 // Purges use the retry ladder; the scheduled jobs keep the queue's default.
-@Processor("maintenance", { settings: { backoffStrategy: ladderBackoff } })
+// QueueWorkerGate starts the worker (autorun: false).
+@Processor("maintenance", {
+  settings: { backoffStrategy: ladderBackoff },
+  autorun: false,
+})
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
 
@@ -24,6 +31,9 @@ export class MaintenanceProcessor extends WorkerHost {
     private mail: OutboundMail,
     private edgeCache: EdgeCachePurger,
     private oauthClients: OAuthClientsService,
+    private alertRecipients: OperatorRecipients,
+    private planLimits: PlanLimitsService,
+    private complimentaryPlans: ComplimentaryPlansService,
   ) {
     super();
   }
@@ -46,7 +56,9 @@ export class MaintenanceProcessor extends WorkerHost {
           break;
 
         case "ops-alert-digest": {
-          const listed = await this.mail.sendDigest();
+          const listed = await this.mail.sendDigest(
+            await this.alertRecipients.list(),
+          );
           if (listed) this.logger.log(`Emailed a digest of ${listed} alerts`);
           break;
         }
@@ -66,6 +78,22 @@ export class MaintenanceProcessor extends WorkerHost {
           break;
         }
 
+        case "plan-limits": {
+          // Complimentary plans past their end date end first, so the
+          // accounts' limits below already follow their fallback plan.
+          const ended = await this.complimentaryPlans.endDue();
+          if (ended) {
+            this.logger.log(
+              `Ended ${ended} complimentary plan${ended === 1 ? "" : "s"} at their end date`,
+            );
+          }
+          const accounts = await this.planLimits.reconcileAll();
+          if (accounts) {
+            this.logger.log(`Checked plan limits of ${accounts} accounts`);
+          }
+          break;
+        }
+
         default:
           this.logger.warn(`Unknown maintenance job: ${job.name}`);
       }
@@ -79,7 +107,7 @@ export class MaintenanceProcessor extends WorkerHost {
 
   /**
    * A job past its last try stays in the failed set, the dead-letter queue,
-   * counted in /v1/metrics as loreum_queue_failed_jobs.
+   * counted in the metric loreum_queue_failed_jobs.
    */
   @OnWorkerEvent("failed")
   onFailed(job: Job | undefined, error: Error): void {

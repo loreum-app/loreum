@@ -8,6 +8,7 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
+import type { OAuthProvider } from "@loreum/types";
 import { api } from "./api";
 import { clearAllDrafts, countDrafts } from "./drafts";
 import { forgetGalaxyLayouts } from "./galaxy/layout-cache";
@@ -16,6 +17,14 @@ import { forgetProjectThemes } from "./themes/runtime";
 interface AuthUser {
   id: string;
   email: string;
+  /**
+   * False until the account enters the code emailed to it. The API refuses
+   * such an account everything but verifying and signing out, and
+   * EmailVerificationGate keeps it on the verification page.
+   */
+  emailVerified: boolean;
+  /** The provider the account signs in with. */
+  signInProvider: OAuthProvider | null;
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
@@ -25,6 +34,8 @@ interface AuthUser {
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
+  /** Reads the signed-in user again, for example after verifying. */
+  refresh: () => Promise<void>;
   /**
    * Signs out and removes this browser's drafts, remembered world themes
    * (forgetProjectThemes), and cached galaxy layouts (forgetGalaxyLayouts). When drafts hold unsaved changes, it asks first
@@ -42,6 +53,14 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      setUser(await api<AuthUser>("/auth/me"));
+    } catch {
+      setUser(null);
+    }
+  }, []);
 
   useEffect(() => {
     api<AuthUser>("/auth/me")
@@ -84,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, logout, signOutQuestion, answerSignOut }}
+      value={{ user, loading, refresh, logout, signOutQuestion, answerSignOut }}
     >
       {children}
     </AuthContext.Provider>

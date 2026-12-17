@@ -417,7 +417,7 @@ describe("Relationships (integration)", () => {
         kind: "value",
         field: "targetLabel",
         label: "Label (other side)",
-        summary: "Set Label (other side) to Mentored by",
+        summary: "Set label (other side) to Mentored by",
         before: null,
         after: "Mentored by",
       },

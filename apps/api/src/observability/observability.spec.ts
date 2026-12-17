@@ -14,9 +14,9 @@ import {
 } from "vitest";
 import { createTestApp } from "../test/helpers";
 import { AbuseMonitor } from "./abuse-monitor";
+import { METRICS_HOST, MetricsServer } from "./metrics-server";
 
 const ENV_KEYS = [
-  "METRICS_TOKEN",
   "ALERT_WEBHOOK_URL",
   "ALERT_EMAIL_TO",
   "SMTP_HOST",
@@ -33,12 +33,18 @@ describe("Observability (integration)", () => {
     ENV_KEYS.map((key) => [key, process.env[key]]),
   );
 
+  const savedMetricsPort = process.env.METRICS_PORT;
+
   beforeAll(async () => {
+    // Any free port; the tests ask the server which one it took.
+    process.env.METRICS_PORT = "0";
     ({ app } = await createTestApp());
   });
 
   afterAll(async () => {
     await app.close();
+    if (savedMetricsPort === undefined) delete process.env.METRICS_PORT;
+    else process.env.METRICS_PORT = savedMetricsPort;
   });
 
   beforeEach(() => {
@@ -53,98 +59,115 @@ describe("Observability (integration)", () => {
     }
   });
 
-  describe("GET /v1/metrics", () => {
-    it("does not exist until a metrics token is configured", async () => {
+  describe("metrics", () => {
+    /** One scrape of the loopback metrics server. */
+    async function scrape(): Promise<string> {
+      const port = app.get(MetricsServer).listeningOn()?.port;
+      const res = await fetch(`http://${METRICS_HOST}:${port}/metrics`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toMatch(/text\/plain/);
+      return res.text();
+    }
+
+    const linesOf = (text: string, metric: string) =>
+      text.split("\n").filter((line) => line.startsWith(`${metric}{`));
+
+    it("serves metrics on a loopback-only port and not on the public API port", async () => {
       await request(app.getHttpServer()).get("/v1/metrics").expect(404);
+      await request(app.getHttpServer()).get("/metrics").expect(404);
+
+      expect(app.get(MetricsServer).listeningOn()?.address).toBe("127.0.0.1");
+      expect(await scrape()).toContain("process_cpu_user_seconds_total");
     });
 
-    it("refuses a missing or wrong token", async () => {
-      process.env.METRICS_TOKEN = "scrape-secret";
-
-      await request(app.getHttpServer()).get("/v1/metrics").expect(401);
-      await request(app.getHttpServer())
-        .get("/v1/metrics")
-        .set("Authorization", "Bearer not-the-secret")
-        .expect(401);
-    });
-
-    it("refuses repeated token guesses from one client", async () => {
-      process.env.METRICS_TOKEN = "scrape-secret";
-      const throttleSetting = process.env.THROTTLE_DISABLED;
-      process.env.THROTTLE_DISABLED = "false";
-      const client = `198.51.100.${Math.floor(Math.random() * 250) + 1}`;
-      try {
-        const statuses: number[] = [];
-        for (let i = 0; i < 12; i++) {
-          const res = await request(app.getHttpServer())
-            .get("/v1/metrics")
-            .set("X-Forwarded-For", client)
-            .set("Authorization", `Bearer guess-${i}`);
-          statuses.push(res.status);
-        }
-
-        // Two a second and ten in ten seconds; a window boundary during the
-        // loop can allow a few more, but never all twelve.
-        expect(statuses.filter((s) => s !== 401 && s !== 429)).toEqual([]);
-        expect(statuses.slice(0, 2)).toEqual([401, 401]);
-        expect(statuses.at(-1)).toBe(429);
-      } finally {
-        process.env.THROTTLE_DISABLED = throttleSetting;
-      }
-    });
-
-    it("lists request counts by route pattern and status once a request has been served", async () => {
-      process.env.METRICS_TOKEN = "scrape-secret";
+    it("labels requests by route pattern and status class", async () => {
       await request(app.getHttpServer()).get("/v1/health").expect(200);
 
-      const res = await request(app.getHttpServer())
-        .get("/v1/metrics")
-        .set("Authorization", "Bearer scrape-secret")
-        .expect(200);
+      const text = await scrape();
 
-      expect(res.headers["content-type"]).toMatch(/text\/plain/);
-      expect(res.text).toMatch(
-        /loreum_http_requests_total\{method="GET",route="\/v1\/health",status="200"\} [1-9]/,
+      expect(text).toMatch(
+        /loreum_http_requests_total\{method="GET",route="\/v1\/health",status_class="2xx"\} [1-9]/,
       );
-      expect(res.text).toContain("loreum_http_request_duration_seconds_bucket");
+      expect(text).toContain("loreum_http_request_duration_seconds_bucket");
     });
 
-    it("reports how many jobs each queue gave up on", async () => {
-      process.env.METRICS_TOKEN = "scrape-secret";
+    it("labels a request for one image by the route pattern, never its id", async () => {
+      const imageId = randomUUID();
+      await request(app.getHttpServer())
+        .get(`/v1/images/${imageId}`)
+        .expect(404);
 
-      const res = await request(app.getHttpServer())
-        .get("/v1/metrics")
-        .set("Authorization", "Bearer scrape-secret")
-        .expect(200);
+      const text = await scrape();
 
-      const failed = res.text
-        .split("\n")
-        .filter((line) => line.startsWith("loreum_queue_failed_jobs{"))
-        .map((line) => line.replace(/ \d+$/, " <count>"));
-      expect(failed).toEqual([
+      expect(linesOf(text, "loreum_http_requests_total")).toContainEqual(
+        expect.stringMatching(
+          /^loreum_http_requests_total\{method="GET",route="\/v1\/images\/:imageId",status_class="4xx"\} [1-9]/,
+        ),
+      );
+      expect(text).not.toContain(imageId);
+    });
+
+    it("groups every unknown path under one label so scanners cannot create series", async () => {
+      const before = linesOf(await scrape(), "loreum_http_requests_total");
+      const unmatched = (lines: string[]) =>
+        Number(
+          lines
+            .find((line) =>
+              line.startsWith(
+                'loreum_http_requests_total{method="GET",route="unmatched",status_class="4xx"}',
+              ),
+            )
+            ?.split(" ")[1] ?? 0,
+        );
+
+      await request(app.getHttpServer()).get(`/v1/${randomUUID()}`).expect(404);
+      await request(app.getHttpServer()).get(`/v1/${randomUUID()}`).expect(404);
+
+      const text = await scrape();
+      expect(unmatched(linesOf(text, "loreum_http_requests_total"))).toBe(
+        unmatched(before) + 2,
+      );
+      expect(text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    });
+
+    it("reports each queue's backlog and the jobs it gave up on", async () => {
+      const text = await scrape();
+      const withCounts = (metric: string) =>
+        linesOf(text, metric).map((line) => line.replace(/ \d+$/, " <count>"));
+
+      expect(withCounts("loreum_queue_failed_jobs")).toEqual([
         'loreum_queue_failed_jobs{queue="notifications"} <count>',
         'loreum_queue_failed_jobs{queue="search-index"} <count>',
         'loreum_queue_failed_jobs{queue="maintenance"} <count>',
       ]);
+      expect(withCounts("loreum_queue_jobs")).toEqual(
+        ["notifications", "search-index", "maintenance"].flatMap((queue) =>
+          ["waiting", "active", "delayed"].map(
+            (state) =>
+              `loreum_queue_jobs{queue="${queue}",state="${state}"} <count>`,
+          ),
+        ),
+      );
     });
 
-    it("groups every unknown path under one label so scanners cannot create series", async () => {
-      process.env.METRICS_TOKEN = "scrape-secret";
-      await request(app.getHttpServer()).get(`/v1/${randomUUID()}`).expect(404);
-      await request(app.getHttpServer()).get(`/v1/${randomUUID()}`).expect(404);
+    it("reports the database pool and each readiness check", async () => {
+      const text = await scrape();
 
-      const res = await request(app.getHttpServer())
-        .get("/v1/metrics")
-        .set("Authorization", "Bearer scrape-secret")
-        .expect(200);
-
-      const series = res.text
-        .split("\n")
-        .filter((line) => line.startsWith("loreum_http_requests_total{"));
-      expect(series).toContain(
-        'loreum_http_requests_total{method="GET",route="unmatched",status="404"} 2',
-      );
-      expect(res.text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+      expect(linesOf(text, "loreum_readiness_check")).toEqual([
+        'loreum_readiness_check{check="postgres"} 1',
+        'loreum_readiness_check{check="redis"} 1',
+        'loreum_readiness_check{check="queue_workers"} 1',
+      ]);
+      expect(
+        linesOf(text, "loreum_db_pool_connections").map((line) =>
+          line.replace(/ \d+$/, " <count>"),
+        ),
+      ).toEqual([
+        'loreum_db_pool_connections{state="in_use"} <count>',
+        'loreum_db_pool_connections{state="idle"} <count>',
+      ]);
+      expect(text).toMatch(/^loreum_db_pool_waiting_queries \d+$/m);
+      expect(text).toMatch(/^loreum_db_connection_errors_total \d+$/m);
     });
   });
 
