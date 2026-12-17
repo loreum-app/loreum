@@ -4,15 +4,17 @@ Status: design approved in part. Sections marked **Proposed** are the lead's rec
 
 ## Why
 
-A Loreum world has one person in it: the owner. Writers want co-authors who edit with them, and game masters want their players in the world. Players should edit their own characters and keep notes, and they must not see the GM's secrets. Today a secret is a yes/no flag that hides something from the public wiki. A table of players needs more than that: the GM decides which player, or which character, knows each fact, and from which point in the story.
+A Loreum world has one person in it: the owner. Writers want co-authors who edit with them, and game masters want co-GMs and their players in the world. Players should edit their own characters and keep notes, and they must not see the GM's secrets. Today a secret is a yes/no flag that hides something from the public wiki. A table of players needs more than that: the GM decides which player, or which character, knows each fact, and from which point in the story.
 
 ## Owner decisions (fixed)
 
 Decided on 2026-12-15 and 2026-12-17.
 
-- The world owner is the GM. There are no separate Admin or GM roles. A world has one owner and two kinds of member: **co-authors**, who edit everything, and **players**, who have free accounts and are invited by the owner. A co-author is a writer's co-author or, in a game, a co-GM; both are the same role.
-- Co-authors and co-GMs need the Team plan and take one paid seat each, priced at $12 a month or $120 a year. The world owner pays for the seats.
-- Pro allows players only, up to 10 per world, and no co-authors. Free allows up to 3 players per world and no co-authors. Team allows 10 players per seat, at the same rate as Pro.
+- A world has three roles. The **owner** is the world's admin and, in a game, its GM. An **Author/GM** is one role, shown as "Author" or "GM" depending on the world; it covers a writer's co-author and a game's co-GM. A **player** is always a player.
+- Each Author/GM either has admin rights or doesn't. Admin rights are one switch per person, on by default for a new Author/GM, and the owner can turn them off. They cover inviting and managing players and revealing secrets to players and their characters; billing, seats, and deleting or transferring the world stay with the owner. **Admin rights** below lists them in full.
+- Players and Authors/GMs join through the same invite links and appear in the same member list. From that list the owner can upgrade a player to Author/GM, which needs a free paid seat.
+- Authors/GMs need the Team plan and take one paid seat each, priced at $12 a month or $120 a year. The world owner pays for the seats.
+- Pro allows players only, up to 10 per world, and no Authors/GMs. Free allows up to 3 players per world and no Authors/GMs. Team allows 10 players per seat, at the same rate as Pro.
 - Players edit only the characters assigned to them, keep private notes, and comment on wiki pages and records. They cannot change lore, the timeline, or other characters. They may also help write session notes about events that happened.
 - On their own character sheet a player edits the text fields, other names, stats and custom fields, and pictures. Status changes and relationships stay with the authors.
 - The GM hides things from players. The product models who can know what, beyond one public/secret flag.
@@ -21,7 +23,7 @@ Decided on 2026-12-15 and 2026-12-17.
 - Each work in the storyboard gets a "players have got here" marker, and players see that work up to the marker. GM-only material in a work is kept in the existing `secrets` field.
 - The GM cannot read a player's private notes.
 - When a player leaves, their characters stay in the world, unassigned. Their shared notes and comments stay, credited to them. Their private notes are kept with the world indefinitely and are never deleted, in case they come back.
-- The world has an admin dashboard where the owner invites members, manages them, and sets their abilities.
+- The world has an admin dashboard where the owner, and Authors/GMs with admin rights, invite and manage members.
 
 ## How access works today
 
@@ -63,25 +65,29 @@ Every path below returns world content and needs the viewer's filter:
 
 Roles describe the people. Credentials (API keys and MCP connections) always act **as the member who created them**, with the lesser of the credential's permission and the member's current role. The API looks up membership on every request, so removing a member or lowering their role takes effect at once for all of their keys and connections.
 
-| Action                                                                     | Owner (GM)  | Co-author or co-GM                      | Player                        | Public (published world) |
-| -------------------------------------------------------------------------- | ----------- | --------------------------------------- | ----------------------------- | ------------------------ |
-| Read everything, including secrets                                         | yes         | yes                                     | no                            | no                       |
-| Read the player layer (below)                                              | yes         | yes                                     | yes                           | no                       |
-| Read the public wiki                                                       | yes         | yes                                     | yes                           | yes                      |
-| Create and edit lore, timeline, relationships, storyboard, tags, and types | yes         | yes                                     | no                            | no                       |
-| Edit an assigned character                                                 | yes         | yes                                     | yes, see **Player edits**     | no                       |
-| Mark secrets and reveal to characters or players                           | yes         | yes (ability, on by default)            | no                            | no                       |
-| Comment on records and wiki pages                                          | yes         | yes                                     | yes (ability, on by default)  | no                       |
-| Private notes                                                              | yes         | yes                                     | yes                           | no                       |
-| Party and session notes                                                    | yes         | yes                                     | yes (ability, on by default)  | no                       |
-| Invite and manage players; assign characters                               | yes         | yes (ability, on by default)            | no                            | no                       |
-| Invite and manage co-authors                                               | yes         | no                                      | no                            | no                       |
-| World settings: visibility, story cutoff, theme, slug                      | yes         | settings other than visibility and slug | no                            | no                       |
-| Delete the world, billing, export everything                               | yes         | export only (ability, off by default)   | no                            | no                       |
-| World history                                                              | all entries | all entries                             | their own entries, redacted   | no                       |
-| Undo                                                                       | any entry   | any entry                               | their own entries             | no                       |
-| API keys and AI connections                                                | yes         | yes                                     | yes (ability, off by default) | no                       |
-| "View as" preview                                                          | yes         | yes                                     | no                            | no                       |
+| Action                                                                     | Owner       | Author/GM with admin rights | Author/GM                      | Player                        | Public (published world) |
+| -------------------------------------------------------------------------- | ----------- | --------------------------- | ------------------------------ | ----------------------------- | ------------------------ |
+| Read everything, including secrets                                         | yes         | yes                         | yes                            | no                            | no                       |
+| Read the player layer (below)                                              | yes         | yes                         | yes                            | yes                           | no                       |
+| Read the public wiki                                                       | yes         | yes                         | yes                            | yes                           | yes                      |
+| Create and edit lore, timeline, relationships, storyboard, tags, and types | yes         | yes                         | yes                            | no                            | no                       |
+| Edit an assigned character                                                 | yes         | yes                         | yes                            | yes, see **Player edits**     | no                       |
+| Mark records and parts of them secret                                      | yes         | yes                         | yes                            | no                            | no                       |
+| Reveal secrets to characters or players                                    | yes         | yes                         | no                             | no                            | no                       |
+| Comment on records and wiki pages                                          | yes         | yes                         | yes                            | yes (ability, on by default)  | no                       |
+| Private notes                                                              | yes         | yes                         | yes                            | yes                           | no                       |
+| Party and session notes                                                    | yes         | yes                         | yes                            | yes (ability, on by default)  | no                       |
+| Invite and manage players; assign characters                               | yes         | yes                         | no                             | no                            | no                       |
+| Upgrade a player to Author/GM; remove an Author/GM; switch admin rights    | yes         | no                          | no                             | no                            | no                       |
+| World settings: visibility, story cutoff, theme, address, credit           | yes         | yes                         | story cutoff and calendar only | no                            | no                       |
+| Export everything                                                          | yes         | yes                         | no                             | their notes and characters    | no                       |
+| Billing and seats; delete or transfer the world                            | yes         | no                          | no                             | no                            | no                       |
+| World history                                                              | all entries | all entries                 | all entries                    | their own entries, redacted   | no                       |
+| Undo                                                                       | any entry   | any entry                   | any entry                      | their own entries             | no                       |
+| API keys and AI connections                                                | yes         | yes                         | yes                            | yes (ability, off by default) | no                       |
+| "View as" preview                                                          | yes         | yes                         | yes                            | no                            | no                       |
+
+**Admin rights.** An Author/GM with admin rights can invite players, remove them, and assign their characters; reveal secrets to characters and players; change every world setting, including visibility and the world's address; and export everything. Only the owner manages billing and seats, upgrades a player to Author/GM, removes an Author/GM or switches their admin rights, and deletes or transfers the world.
 
 **Player edits.** On an assigned character a player can edit the name, summary, description, backstory, the character's `secrets` field, other names, custom fields and stats, and the gallery. Status changes, relationships, timeline participation, and deleting the character stay with the authors; a player asks for those in a comment.
 
@@ -161,7 +167,7 @@ Deleting the event copies its date onto the grant and keeps the detached event i
 All changes are additive. New tables, and new columns with defaults that keep today's meaning.
 
 ```prisma
-enum MemberRole { COAUTHOR PLAYER }
+enum MemberRole { AUTHOR PLAYER }
 enum MemberStatus { ACTIVE READ_ONLY REMOVED }
 
 /// A person in a world other than its owner. Project.ownerId stays the one
@@ -174,13 +180,12 @@ model WorldMember {
   status      MemberStatus @default(ACTIVE)
   /// Why status is READ_ONLY: "plan_limit" (see Billing) or null.
   statusReason String?
-  // Abilities. Explicit columns so each is typed and validated.
+  /// Authors/GMs only: the admin rights switch (see Admin rights).
+  isAdmin           Boolean @default(true)
+  // Player abilities. Explicit columns so each is typed and validated.
   canComment        Boolean @default(true)
   canPartyNotes     Boolean @default(true)
   canConnectAi      Boolean @default(false)
-  canManagePlayers  Boolean @default(true)   // co-authors only
-  canRevealSecrets  Boolean @default(true)   // co-authors only
-  canExport         Boolean @default(false)  // co-authors only
   invitedById String?
   inviteId    String?
   createdAt   DateTime  @default(now())
@@ -204,7 +209,7 @@ model WorldInvite {
   /// Player invites may assign a character on acceptance.
   characterId String?
   email       String?
-  /// 1 for co-author links (each costs a seat); players may share a table link.
+  /// 1 for Author/GM links (each costs a seat); players may share a table link.
   maxUses     Int        @default(1)
   uses        Int        @default(0)
   expiresAt   DateTime
@@ -330,7 +335,7 @@ Changes to existing models:
 | `Work`                                                          | `playersReachedSceneId String?`                          | null    | The "players have got here" marker; players see the work up to this scene |
 | `ContentReference`                                              | `sectionId String?`                                      | null    | References inside a restricted section                                    |
 | `LedgerEntry`                                                   | `actorUserId String?`                                    | null    | The person behind every entry                                             |
-| `Subscription`                                                  | `seats` (exists)                                         | 1       | Co-author seats; already "1 until collaboration exists"                   |
+| `Subscription`                                                  | `seats` (exists)                                         | 1       | Author/GM seats; already "1 until collaboration exists"                   |
 
 ### Migration plan (expand, migrate, contract)
 
@@ -344,7 +349,7 @@ Changes to existing models:
 - A world has exactly one owner, `Project.ownerId`, and the owner has no member row.
 - A person has at most one membership per world (`@@unique([projectId, userId])`).
 - A character has at most one player; assignments only join a PLAYER member and a CHARACTER entity of the same world.
-- Active co-authors across all of an owner's worlds, counted as distinct people, are at most the owner's paid seats minus one. Active players in a world are at most the plan's per-world limit. Both are checked inside the transaction that accepts an invite or changes a role, under the existing `lockAccount` lock on the owner's subscription.
+- Active Authors/GMs across all of an owner's worlds, counted as distinct people, are at most the owner's paid seats minus one. Active players in a world are at most the plan's per-world limit. Both are checked inside the transaction that accepts an invite or changes a role, under the existing `lockAccount` lock on the owner's subscription.
 - A grant's target and character belong to the grant's world.
 - Restricted content never reaches a viewer who lacks a grant for it, through any path, including the existence of a match in search.
 
@@ -365,7 +370,9 @@ type WorldViewer = {
       permissions: ApiKeyPermission;
     };
   };
-  role: "OWNER" | "COAUTHOR" | "PLAYER";
+  role: "OWNER" | "AUTHOR" | "PLAYER";
+  /** Owner, or an Author/GM with admin rights. */
+  isAdmin: boolean;
   member: WorldMember | null;
   /** Set when an author previews as a player; every write is refused. */
   viewingAs: {
@@ -380,7 +387,7 @@ type WorldViewer = {
 
 People who are not members get `404 Project not found`, so a private world's existence isn't revealed. `findBySlug` already behaves this way, and the viewer context keeps it.
 
-- A Nest guard resolves the viewer for every route with `:slug` or `:projectSlug` and attaches it to the request; controllers receive it through a `@Viewer()` decorator and never a bare user id. Each route declares its access with `@WorldAccess("read" | "write" | "author" | "owner")`. At startup the app walks the route table with Nest's `DiscoveryService` and refuses to start if a world route lacks the declaration.
+- A Nest guard resolves the viewer for every route with `:slug` or `:projectSlug` and attaches it to the request; controllers receive it through a `@Viewer()` decorator and never a bare user id. Each route declares its access with `@WorldAccess("read" | "write" | "author" | "admin" | "owner")`: `admin` is the owner plus Authors/GMs with admin rights, and `owner` is the owner alone. Routes that serve the public wiki declare `"public"`, and the MCP endpoint declares `"mcp"`. At startup the app walks the route table with Nest's `DiscoveryService` and refuses to start if a world route lacks the declaration.
 - `ApiKeyAuthGuard` acts as `ApiKey.userId` instead of `project.ownerId`. `McpAuthContext` gains `userId` and the resolved role, and tools stop passing `ctx.ownerId`.
 - Only the access module can construct a `WorldViewer`, so services cannot make one up. Read methods in domain services take a `WorldViewer` where they take a `projectId` today.
 
@@ -398,7 +405,7 @@ For authors, `Visibility` is `all`, which costs nothing. For the public it is th
 
 **Images.** For a player or the public, the API serves an image of a private world, or an image used only by secret material in a public world, only if a record the viewer can see uses it (entity image, gallery, or an inline image in visible text). This also closes the gap where images of secret records in public worlds are readable by anyone with the id.
 
-**Export.** Full export stays owner-only, plus co-authors with the export ability. Players can export their own notes and their characters, through the same projector.
+**Export.** Full export is for the owner and Authors/GMs with admin rights. Players can export their own notes and their characters, through the same projector.
 
 **Notifications and email.** Notification rows store ids and a type; the text is rendered when the notification is read, through the reader's visibility, so a notification never quotes what the reader can't see. Emails carry only the world name and a link.
 
@@ -423,11 +430,11 @@ A "canary world" test seeds a unique string in every restricted place: a secret 
 
 ## Billing
 
-- `PlanLimits` gains `maxPlayersPerWorld` and `coAuthorSeats: boolean`. Free allows 3 players per world and no co-authors. Pro allows 10 players per world and no co-authors; a writer or GM who wants a co-author or co-GM needs Team. Team allows 10 players per seat and co-authors up to its seats. While billing is off, the ungated plan (`UNGATED_PLAN = "TEAM"`) applies.
-- A seat is a person. The owner is the first seat, and each co-author or co-GM across all of the owner's worlds takes one more. The owner pays for every seat; a co-author needs no plan of their own. Players never take a seat.
-- Accepting a co-author invite with no free seat is refused, and the owner is asked to add a seat on the billing page. Removing a co-author frees the seat but doesn't change the subscription's quantity; the owner lowers it on the billing page.
+- `PlanLimits` gains `maxPlayersPerWorld` and `authorSeats: boolean`. Free allows 3 players per world and no Authors/GMs. Pro allows 10 players per world and no Authors/GMs; a writer or GM who wants a co-author or co-GM needs Team. Team allows 10 players per seat and Authors/GMs up to its seats. While billing is off, the ungated plan (`UNGATED_PLAN = "TEAM"`) applies.
+- A seat is a person. The owner is the first seat, and each Author/GM across all of the owner's worlds takes one more. The owner pays for every seat; an Author/GM needs no plan of their own. Players never take a seat.
+- Accepting an Author/GM invite, or upgrading a player to Author/GM, with no free seat is refused, and the owner is asked to add a seat on the billing page. Removing an Author/GM frees the seat but doesn't change the subscription's quantity; the owner lowers it on the billing page.
 - Image uploads by any member count against the owner's storage, as `ImagesService` already charges `project.ownerId`. Team storage is 25 GB per seat, shared.
-- **Over the limit.** This follows the existing pattern in `PlanLimitsService`. When a plan change leaves an owner with more co-authors or players than the new plan allows, the account gets the notice (`overLimitSince`, `readOnlyAfter`, `OVER_LIMIT_NOTICE_DAYS = 30`) by email and on the account page. During the notice the owner chooses which members stay active. After the deadline the members not chosen become `READ_ONLY` with `statusReason = "plan_limit"`. They can still read what their role allows, but they can't edit, comment, or write notes. Nothing is deleted, and everyone becomes active again once the account is within its limits. `reconcile()` stays the one place where these transitions happen.
+- **Over the limit.** This follows the existing pattern in `PlanLimitsService`. When a plan change leaves an owner with more Authors/GMs or players than the new plan allows, the account gets the notice (`overLimitSince`, `readOnlyAfter`, `OVER_LIMIT_NOTICE_DAYS = 30`) by email and on the account page. During the notice the owner chooses which members stay active. After the deadline the members not chosen become `READ_ONLY` with `statusReason = "plan_limit"`. They can still read what their role allows, but they can't edit, comment, or write notes. Nothing is deleted, and everyone becomes active again once the account is within its limits. `reconcile()` stays the one place where these transitions happen.
 
 ## UI
 
@@ -435,22 +442,22 @@ A "canary world" test seeds a unique string in every restricted place: a secret 
 
 ```text
 ┌ Members ───────────────────────────────────────────────── 2 of 3 seats · 4 of 10 players ┐
-│ [ Invite co-author ]  [ Invite players ]                                                  │
+│ [ Invite Author/GM ]  [ Invite players ]                                                  │
 │                                                                                           │
-│ Name            Role         Characters          Abilities                     Status     │
+│ Name            Role         Characters          Rights                        Status     │
 │ Dana (you)      Owner        —                   —                             —          │
-│ Ravi            Co-author    —                   Manage players ✓ Reveal ✓ …   Active  ⋯  │
+│ Ravi            GM           —                   Admin ✓                       Active  ⋯  │
 │ Mira            Player       Kael, Orrin         Comment ✓ Party notes ✓ AI ✗  Active  ⋯  │
 │ Tom             Player       [ Assign… ]         Comment ✓ Party notes ✓ AI ✗  Active  ⋯  │
 │                                                                                           │
 │ Invite links                                                                              │
 │ Table link · Player · 3 of 6 uses · expires 22 Dec   [ Copy ] [ Revoke ]                  │
 │                                                                                           │
-│ ⋯ menu: View as Mira · Change role · Remove from world                                    │
+│ ⋯ menu: View as Mira · Make GM (uses a seat) · Remove from world                          │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The invite dialog asks for role, uses (one for a co-author), expiry, and, for a single player, an optional character. It then shows the link once. The invite page (`/invite/<token>`) shows the world's name and the role and asks the person to sign in or create a free account, then accept.
+The invite dialog asks for role, uses (one for an Author/GM), expiry, and, for a single player, an optional character. It then shows the link once. The invite page (`/invite/<token>`) shows the world's name and the role and asks the person to sign in or create a free account, then accept.
 
 ### "Who knows this?" control
 
@@ -492,15 +499,15 @@ The world opens on a home page with "My characters", "Session notes", "My notes"
 
 Release rules make each feature release a minor version, so the slices are 0.13.0, 0.14.0, and 0.15.0. The lead's sketch put knowledge grants in 0.13.x.
 
-| Release                    | Ships                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Main risks                                                                                                                                                                                                                                   |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **0.13.0 Members**         | Members, roles, abilities; link invites; the members dashboard; the viewer context, route access declarations, and the one filtering layer, applied to every path listed above; record-level `secret`; the player layer using today's secret markers; player character editing; comments; private, party, and session notes; seat and player limits with the over-limit notice; `actorUserId`; per-member API keys and MCP; "view as player"; the canary leak test; `COLLABORATION_ENABLED`. | Moving about 30 callers off `findBySlug` in one release; the canary test is the guard. Search performance with filters in the query. "View as" is included here because the GM needs it to check what players see once record secrets exist. |
-| **0.14.0 Who knows what**  | Knowledge grants for records, fields, names, status changes, and infobox rows; the "Who knows this?" control; from-event grants; the players' present; "view as character at event"; the galaxy filtered by knowledge; MCP tools to read and set grants for authors.                                                                                                                                                                                                                         | Per-request visibility cost on large worlds; clear wording for the players' present.                                                                                                                                                         |
-| **0.15.0 Secret sections** | `TextSection`, section markers, readers first (stripping in every path including the public wiki), then the editor node, the player-save merge, section grants, and `ContentReference.sectionId`.                                                                                                                                                                                                                                                                                            | Editor round-trip and the marker merge; ordering readers before writers across blue/green deploys.                                                                                                                                           |
-| Later                      | Email invites, once email to arbitrary addresses is available; email notifications for comment replies; inline secret spans if writers ask for them.                                                                                                                                                                                                                                                                                                                                         | —                                                                                                                                                                                                                                            |
+| Release                    | Ships                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Main risks                                                                                                                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0.13.0 Members**         | Members, roles, admin rights, player abilities; link invites; the members dashboard; the viewer context, route access declarations, and the one filtering layer, applied to every path listed above; record-level `secret`; the player layer using today's secret markers; player character editing; comments; private, party, and session notes; seat and player limits with the over-limit notice; `actorUserId`; per-member API keys and MCP; "view as player"; the canary leak test; `COLLABORATION_ENABLED`. | Moving about 30 callers off `findBySlug` in one release; the canary test is the guard. Search performance with filters in the query. "View as" is included here because the GM needs it to check what players see once record secrets exist. |
+| **0.14.0 Who knows what**  | Knowledge grants for records, fields, names, status changes, and infobox rows; the "Who knows this?" control; from-event grants; the players' present; "view as character at event"; the galaxy filtered by knowledge; MCP tools to read and set grants for authors.                                                                                                                                                                                                                                              | Per-request visibility cost on large worlds; clear wording for the players' present.                                                                                                                                                         |
+| **0.15.0 Secret sections** | `TextSection`, section markers, readers first (stripping in every path including the public wiki), then the editor node, the player-save merge, section grants, and `ContentReference.sectionId`.                                                                                                                                                                                                                                                                                                                 | Editor round-trip and the marker merge; ordering readers before writers across blue/green deploys.                                                                                                                                           |
+| Later                      | Email invites, once email to arbitrary addresses is available; email notifications for comment replies; inline secret spans if writers ask for them.                                                                                                                                                                                                                                                                                                                                                              | —                                                                                                                                                                                                                                            |
 
 Each slice updates the Roadmap page, the CHANGELOG, and the pricing page (Team leaves "Arrives with collaboration" in 0.13.0).
 
 ## Open questions for the owner
 
-1. **What can a co-author manage?** Example: Ravi, your co-GM, wants to invite a new player and reveal a secret to Kael. _Recommended:_ co-authors manage players and reveals by default (you can turn that off per person); only you manage co-authors, billing, publishing, the world's address, and deletion.
+None at present.
