@@ -20,10 +20,14 @@ import {
   describeFields,
   fieldsForKind,
   FieldDefinition,
+  mapLinkValues,
   mergeCustomFields,
   readFieldSchema,
   referencedEntityIds,
+  typedLinkCells,
 } from "../entity-field-schemas/field-schema";
+import { assertLinkCellTypes } from "../entity-field-schemas/link-cell-types";
+import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import {
@@ -324,11 +328,17 @@ export class EntitiesService {
       entity.projectId,
       entity,
     );
+    const { links } = await loadLinkedRecords(
+      db,
+      entity.projectId,
+      schema,
+      referencedEntityIds(schema, values),
+    );
     return this.withGalleryView(
       withPronounsView(
         {
           ...toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
-          calculated: calculatedValues(schema, values),
+          calculated: calculatedValues(schema, values, { links }),
         },
         await this.usesPronouns(entity.projectId, db),
       ),
@@ -610,9 +620,11 @@ export class EntitiesService {
   }
 
   /**
-   * Merges custom field changes over the current values. entity_ref values may
-   * name an entity by id or current slug and are stored as ids, which stay
-   * valid when the entity is renamed.
+   * Merges custom field changes over the current values. Link values, of
+   * entity_ref fields and table link cells, may name an entity by id or
+   * current slug and are stored as ids, which stay valid when the entity is
+   * renamed. Every link must name an entity in the world, and a table link
+   * cell must name a record of its column's type while that type exists.
    */
   private async mergeFieldValues(
     db: Tx,
@@ -627,28 +639,33 @@ export class EntitiesService {
       projectId,
       referencedEntityIds(schema, changes),
     );
-    const refKeys = new Set(
-      schema.filter((f) => f.type === "entity_ref").map((f) => f.key),
-    );
-    const resolved = Object.fromEntries(
-      Object.entries(changes).map(([key, value]) => [
-        key,
-        refKeys.has(key) && typeof value === "string"
-          ? (refs.get(value) ?? value)
-          : value,
-      ]),
-    );
-    const merged = mergeCustomFields(
+    const resolved = mapLinkValues(
       schema,
-      (current as Record<string, unknown> | null) ?? {},
-      resolved,
-      kind,
+      changes,
+      (ref) => refs.get(ref) ?? ref,
     );
+    const stored = (current as Record<string, unknown> | null) ?? {};
+    // A pool maximum can read through a link, so pools written with a
+    // calculated maximum are checked against the linked records' values.
+    const checksPoolMax = schema.some(
+      (f) =>
+        f.type === "pool" &&
+        f.maxFormula !== undefined &&
+        changes[f.key] !== undefined,
+    );
+    const { links } = checksPoolMax
+      ? await loadLinkedRecords(db, projectId, schema, [
+          ...referencedEntityIds(schema, stored),
+          ...referencedEntityIds(schema, resolved),
+        ])
+      : { links: undefined };
+    const merged = mergeCustomFields(schema, stored, resolved, kind, { links });
     await assertEntitiesInProject(
       db,
       projectId,
       referencedEntityIds(schema, resolved),
     );
+    await assertLinkCellTypes(db, projectId, typedLinkCells(schema, resolved));
     return merged as Prisma.InputJsonValue;
   }
 
@@ -952,9 +969,9 @@ export class EntitiesService {
 
   /**
    * An entity's custom field values (built-in types) or type field values
-   * (items) in display order, with units, sections, entity_ref values
-   * resolved to the entities they name, and calculated values. Retired
-   * values come last.
+   * (items) in display order, with units, sections, link values and table
+   * link cells resolved to the entities they name, and calculated values,
+   * including those read through links. Retired values come last.
    */
   async describeFieldValues(
     projectId: string,
@@ -965,14 +982,13 @@ export class EntitiesService {
       projectId,
       entity,
     );
-    const refIds = referencedEntityIds(schema, values);
-    const refs = refIds.length
-      ? await this.prisma.entity.findMany({
-          where: { projectId, id: { in: refIds } },
-          select: { id: true, name: true, slug: true, type: true },
-        })
-      : [];
-    return describeFields(schema, values, new Map(refs.map((r) => [r.id, r])));
+    const { links, entities } = await loadLinkedRecords(
+      this.prisma,
+      projectId,
+      schema,
+      referencedEntityIds(schema, values),
+    );
+    return describeFields(schema, values, entities, { links });
   }
 
   async update(

@@ -14,6 +14,10 @@
 - Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
 - Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
 - The ability score and signed number options are replaced by score boxes with a calculated modifier and a signed number format.
+- Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
+- A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
+- MCP clients can add, change, or remove single table rows without resending the whole table.
+- The history names table rows that were added, removed, or changed.
 
 ### Fixes
 

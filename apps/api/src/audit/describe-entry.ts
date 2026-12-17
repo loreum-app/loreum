@@ -1,6 +1,7 @@
-import { formatFieldValue } from "@loreum/references";
+import { formatFieldValue, isTableRows } from "@loreum/references";
 import type {
   FieldDefinition,
+  TableRow,
   HistoryChange,
   HistoryOperation,
   HistoryRecord,
@@ -974,6 +975,14 @@ export function entityRefValues(
         if (field.type === "entity_ref" && typeof value === "string" && value) {
           ids.push(value);
         }
+        if (field.type !== "table" || !isTableRows(value)) continue;
+        for (const column of field.columns ?? []) {
+          if (column.type !== "entity_ref") continue;
+          for (const row of value) {
+            const cell = row.cells[column.key];
+            if (typeof cell === "string" && cell) ids.push(cell);
+          }
+        }
       }
     }
   }
@@ -1017,6 +1026,11 @@ function diffCustomFields(
           valueChange(id, label, entity(from[fieldKey]), entity(to[fieldKey])),
         );
         break;
+      case "table":
+        found.push(
+          ...diffTable(id, field, from[fieldKey], to[fieldKey], context),
+        );
+        break;
       case "textarea":
         found.push(
           textChange(id, label, display(from[fieldKey]), display(to[fieldKey])),
@@ -1039,6 +1053,148 @@ function diffCustomFields(
         );
       }
     }
+  }
+  return found;
+}
+
+/**
+ * A table's changes as the sheet reads them: rows added and removed by name
+ * ("Hardpoints: added Nose (Mass driver S3)"), each changed cell
+ * ("Weapons › Bolt rifle: Range 24″ → 30″"), and rows moved. Rows are
+ * matched by id, so an edited row is never read as removed and added.
+ */
+function diffTable(
+  id: string,
+  field: FieldDefinition,
+  before: unknown,
+  after: unknown,
+  context: DescribeContext,
+): Found[] {
+  const from: TableRow[] = isTableRows(before) ? before : [];
+  const to: TableRow[] = isTableRows(after) ? after : [];
+  const columns = field.columns ?? [];
+  const cellText = (key: string, value: unknown): string | null => {
+    if (value === null || value === undefined || value === "") return null;
+    const column = columns.find((c) => c.key === key);
+    if (column?.type === "entity_ref") {
+      return typeof value === "string"
+        ? (context.entityNames.get(value) ?? "a deleted entity")
+        : null;
+    }
+    if (column) return formatFieldValue(column, value) || null;
+    return display(value) ?? JSON.stringify(value);
+  };
+  /** A row's name: its first text cell, else its first filled cell. */
+  const title = (row: TableRow, index: number): string => {
+    const named =
+      columns.find(
+        (c) => c.type === "text" && cellText(c.key, row.cells[c.key]),
+      ) ??
+      columns.find(
+        (c) => c.type !== "calculated" && cellText(c.key, row.cells[c.key]),
+      );
+    return named
+      ? cellText(named.key, row.cells[named.key])!
+      : `row ${index + 1}`;
+  };
+  /** An added row reads with the record it links to: "Nose (Mass driver S3)". */
+  const withLink = (row: TableRow, index: number): string => {
+    const name = title(row, index);
+    const link = columns.find(
+      (c) =>
+        c.type === "entity_ref" &&
+        cellText(c.key, row.cells[c.key]) !== null &&
+        cellText(c.key, row.cells[c.key]) !== name,
+    );
+    return link ? `${name} (${cellText(link.key, row.cells[link.key])})` : name;
+  };
+
+  const fromIds = new Set(from.map((row) => row.id));
+  const toIds = new Set(to.map((row) => row.id));
+  const added = to.flatMap((row, i) =>
+    fromIds.has(row.id) ? [] : [withLink(row, i)],
+  );
+  const removed = from.flatMap((row, i) =>
+    toIds.has(row.id) ? [] : [title(row, i)],
+  );
+  const found: Found[] = [];
+  if (added.length || removed.length) {
+    const summary = [
+      added.length ? `added ${joinNames(added)}` : null,
+      removed.length ? `removed ${joinNames(removed)}` : null,
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    found.push({
+      change: {
+        kind: "list",
+        field: id,
+        label: field.label,
+        summary: `${field.label}: ${summary}`,
+        added,
+        removed,
+      },
+    });
+  }
+
+  to.forEach((row, index) => {
+    const old = from.find((r) => r.id === row.id);
+    if (!old) return;
+    const name = title(row, index);
+    const keys = [
+      ...new Set([
+        ...columns.map((c) => c.key),
+        ...Object.keys(old.cells),
+        ...Object.keys(row.cells),
+      ]),
+    ];
+    for (const key of keys) {
+      if (sameValue(old.cells[key], row.cells[key])) continue;
+      const label = columns.find((c) => c.key === key)?.label ?? humanize(key);
+      const was = cellText(key, old.cells[key]);
+      const now = cellText(key, row.cells[key]);
+      const subject = `${field.label} › ${name}`;
+      found.push({
+        change: {
+          kind: "value",
+          field: `${id}.${row.id}.${key}`,
+          label: `${subject} › ${label}`,
+          summary:
+            was === null
+              ? `${subject}: ${label} set to ${now}`
+              : now === null
+                ? `${subject}: ${label} cleared`
+                : `${subject}: ${label} ${was} → ${now}`,
+          before: was,
+          after: now,
+        },
+      });
+    }
+  });
+
+  const keptBefore = from.filter((row) => toIds.has(row.id));
+  const keptAfter = to.filter((row) => fromIds.has(row.id));
+  if (keptBefore.some((row, i) => row.id !== keptAfter[i]?.id)) {
+    found.push({
+      change: {
+        kind: "order",
+        field: id,
+        label: field.label,
+        summary: `${field.label}: reordered rows`,
+        before: keptBefore.map((row) => title(row, from.indexOf(row))),
+        after: keptAfter.map((row) => title(row, to.indexOf(row))),
+      },
+    });
+  }
+  if (!found.length) {
+    found.push({
+      change: {
+        kind: "other",
+        field: id,
+        label: field.label,
+        summary: `Changed ${inSentence(field.label)}`,
+      },
+    });
   }
   return found;
 }
