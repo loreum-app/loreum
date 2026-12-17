@@ -587,6 +587,81 @@ describe("Map journeys (integration)", () => {
       ]);
     });
 
+    describe("when the destination is deleted", () => {
+      async function deleteWoods() {
+        const woods = await prisma.entity.findFirstOrThrow({
+          where: { slug: "woods" },
+        });
+        await call("delete", "/entities/woods").expect(204);
+        const entries = await call(
+          "get",
+          `/history?targetModel=Entity&targetId=${woods.id}`,
+        ).expect(200);
+        return entries.body.entries[0].id as string;
+      }
+
+      const placesOf = async (eventId: string) => {
+        const event = await call("get", `/timeline/${eventId}`).expect(200);
+        return {
+          location: event.body.location?.slug ?? null,
+          travelledFrom: event.body.travelledFrom?.slug ?? null,
+        };
+      };
+
+      it("ends the journey, so its event can still be edited", async () => {
+        const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+          201,
+        );
+
+        await deleteWoods();
+
+        expect(await placesOf(journey.body.eventId)).toEqual({
+          location: null,
+          travelledFrom: null,
+        });
+        await call("patch", `/timeline/${journey.body.eventId}`, {
+          name: "Lost in the woods",
+        }).expect(200);
+      });
+
+      it("puts the journey, its places, and its route back when the delete is undone", async () => {
+        const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+          201,
+        );
+        const entryId = await deleteWoods();
+
+        await call("post", `/history/${entryId}/undo`).expect(200);
+
+        expect(await placesOf(journey.body.eventId)).toEqual({
+          location: "woods",
+          travelledFrom: "village",
+        });
+        expect((await view()).routes).toEqual([
+          expect.objectContaining({
+            id: journey.body.routeId,
+            eventId: journey.body.eventId,
+          }),
+        ]);
+      });
+
+      it("leaves an event the author has set somewhere else as it is when the delete is undone", async () => {
+        const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+          201,
+        );
+        const entryId = await deleteWoods();
+        await call("patch", `/timeline/${journey.body.eventId}`, {
+          locationSlug: "castle",
+        }).expect(200);
+
+        await call("post", `/history/${entryId}/undo`).expect(200);
+
+        expect(await placesOf(journey.body.eventId)).toEqual({
+          location: "castle",
+          travelledFrom: null,
+        });
+      });
+    });
+
     it("deletes a journey's route with its event and restores it on undo", async () => {
       const journey = await recordJourney({ to: { slug: "woods" } }).expect(
         201,

@@ -1297,6 +1297,14 @@ export class EntitiesService {
         where: { locationId: entity.id },
         select: { id: true },
       });
+      // A journey needs a destination, so journeys arriving here end with
+      // it: the delete leaves their events at no place, and their
+      // travelled-from places go too (captured as pointers, see
+      // journeysArrivingAt).
+      await tx.timelineEvent.updateMany({
+        where: { locationId: entity.id, travelledFromId: { not: null } },
+        data: { travelledFromId: null },
+      });
       await tx.entity.delete({ where: { id: entity.id } });
 
       const operationId = await ledger.record({

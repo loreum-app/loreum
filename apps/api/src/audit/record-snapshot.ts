@@ -110,6 +110,8 @@ export interface PointerRestore {
   value: string;
   /** What the field holds right after the delete (null for ON DELETE SET NULL). */
   expect: string | null;
+  /** Other fields a row must hold for the pointer to be put back. */
+  when?: Record<string, string>;
 }
 
 export interface RecordSnapshot {
@@ -546,6 +548,36 @@ async function pointersTo(
   ];
 }
 
+/**
+ * The journeys that arrive at a location, as the pointers their
+ * travelled-from places are: a location's delete ends them (see
+ * EntitiesService.delete), since a journey needs a destination. Each goes
+ * back only on an event whose location is put back too.
+ */
+async function journeysArrivingAt(
+  tx: Tx,
+  locationId: string,
+): Promise<PointerRestore[]> {
+  const events = await tx.timelineEvent.findMany({
+    where: { locationId, travelledFromId: { not: null } },
+    orderBy: { id: "asc" },
+    select: { id: true, travelledFromId: true },
+  });
+  const byOrigin = new Map<string, string[]>();
+  for (const event of events) {
+    const origin = event.travelledFromId!;
+    byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), event.id]);
+  }
+  return [...byOrigin].map(([origin, keys]) => ({
+    table: "timelineEvent",
+    keys,
+    field: "travelledFromId",
+    value: origin,
+    expect: null,
+    when: { locationId },
+  }));
+}
+
 // ── Capture, one function per model ───────────────────────────────────────
 
 type Captured = Omit<RecordSnapshot, "labels" | "model" | "targetId">;
@@ -836,6 +868,8 @@ async function captureDependents(
           ...(await pointersTo(tx, "plotPoint", "locationId", id)),
           ...(await pointersTo(tx, "timelineEvent", "locationId", id)),
           ...(await pointersTo(tx, "timelineEvent", "travelledFromId", id)),
+          // After the locationId pointers, so they are put back first.
+          ...(await journeysArrivingAt(tx, id)),
           ...(await pointersTo(tx, "map", "locationId", id)),
           ...(type === "ORGANIZATION"
             ? await pointersTo(tx, "organization", "parentOrgId", id)
@@ -1888,6 +1922,7 @@ export async function restoreDeleted(
     const keyField = singleKey(pointer.table);
     await db(tx, pointer.table).updateMany({
       where: {
+        ...pointer.when,
         [keyField]: { in: pointer.keys },
         [pointer.field]: pointer.expect,
       },
