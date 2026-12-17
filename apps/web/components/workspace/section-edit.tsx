@@ -303,25 +303,42 @@ export function SectionForm<T>({
   return (
     <div {...section.formProps} className={className}>
       {children}
-      <div className={footerClassName}>
-        {section.restoredDraft && <RestoredDraftNote className="mt-3" />}
-        {section.error && (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {section.error}
-          </p>
-        )}
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-          <Button
-            variant="ghost"
-            onClick={section.cancel}
-            disabled={section.saving}
-          >
-            Cancel
-          </Button>
-          <Button onClick={() => void section.save()} disabled={section.saving}>
-            {section.saving ? "Saving..." : "Save"}
-          </Button>
-        </div>
+      <SectionFormFooter section={section} className={footerClassName} />
+    </div>
+  );
+}
+
+/**
+ * The restored-draft note, any save error, and Cancel and Save, as
+ * SectionForm shows them under its inputs. A section whose inputs are split
+ * across the page shows one under each part.
+ */
+export function SectionFormFooter<T>({
+  section,
+  className,
+}: {
+  section: SectionEdit<T>;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      {section.restoredDraft && <RestoredDraftNote className="mt-3" />}
+      {section.error && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {section.error}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <Button
+          variant="ghost"
+          onClick={section.cancel}
+          disabled={section.saving}
+        >
+          Cancel
+        </Button>
+        <Button onClick={() => void section.save()} disabled={section.saving}>
+          {section.saving ? "Saving..." : "Save"}
+        </Button>
       </div>
     </div>
   );

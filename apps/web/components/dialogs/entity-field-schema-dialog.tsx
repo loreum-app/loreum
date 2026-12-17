@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   FieldDefinition,
+  FieldPlacement,
   FieldType,
   ItemType,
   ItemTypeWithCount,
 } from "@loreum/types";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { fieldPlacement } from "@/lib/field-values";
 import { api, ApiError } from "@/lib/api";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -105,6 +107,8 @@ interface FieldRowState {
   entityTypeId: string;
   /** The kind the field belongs to; "" for every entity of the type. */
   kind: string;
+  /** Where a record's page shows the field. */
+  placement: FieldPlacement;
 }
 
 /** One choice of a select field; the id keeps its input steady while typing. */
@@ -169,6 +173,7 @@ function editedValues(rows: FieldRowState[]): string {
       row.signed,
       row.entityTypeId,
       row.kind,
+      row.placement,
     ]),
   );
 }
@@ -193,6 +198,7 @@ function toRow(field: FieldDefinition, rowId: number): FieldRowState {
     signed: field.signed ?? false,
     entityTypeId: field.entityTypeId ?? "",
     kind: field.kind ?? "",
+    placement: fieldPlacement(field),
   };
 }
 
@@ -225,6 +231,8 @@ function toDefinition(row: FieldRowState): FieldDefinition {
     field.entityTypeId = row.entityTypeId;
   }
   if (row.kind) field.kind = row.kind;
+  // The summary is the default, so only the sheet is stored.
+  if (row.placement === "sheet") field.placement = "sheet";
   return field;
 }
 
@@ -390,6 +398,7 @@ function SchemaEditor({
         signed: false,
         entityTypeId: "",
         kind: "",
+        placement: "summary",
       },
     ]);
   };
@@ -706,6 +715,37 @@ function FieldRow({
       )}
 
       <div className="space-y-1">
+        <Label htmlFor={id("placement")} className="text-xs">
+          Show in
+        </Label>
+        <Select
+          value={row.placement}
+          onValueChange={(v) =>
+            v && onChange({ placement: v as FieldPlacement })
+          }
+        >
+          <SelectTrigger
+            id={id("placement")}
+            className="w-full"
+            aria-describedby={id("placement-hint")}
+          >
+            <SelectValue>{PLACEMENT_LABELS[row.placement]}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {(["summary", "sheet"] as const).map((placement) => (
+              <SelectItem key={placement} value={placement}>
+                {PLACEMENT_LABELS[placement]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p id={id("placement-hint")} className="text-xs text-muted-foreground">
+          The summary is beside the page&apos;s text. The sheet is in the main
+          column, for stats.
+        </p>
+      </div>
+
+      <div className="space-y-1">
         <Label htmlFor={id("key")} className="text-xs">
           Key
         </Label>
@@ -986,6 +1026,11 @@ function OptionsEditor({
     </fieldset>
   );
 }
+
+const PLACEMENT_LABELS: Record<FieldPlacement, string> = {
+  summary: "Summary",
+  sheet: "Sheet",
+};
 
 /** The kind select's value for a field that applies to every kind. */
 const EVERY_KIND = "__every__";

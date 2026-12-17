@@ -36,7 +36,9 @@ import {
   TYPE_SINGULAR,
   WikiPageHeader,
   WikiSection,
+  CustomFieldSheet,
   customFieldRows,
+  filledSheetFields,
   type InfoboxRow,
 } from "@/components/wiki/parts";
 import {
@@ -247,6 +249,14 @@ export default async function EntityArticlePage({ params }: Props) {
     entity.location?.customFields ??
     entity.organization?.customFields ??
     entity.item?.fields;
+  // Sheet fields show in the article column, so a full character sheet
+  // doesn't make the infobox one long column of numbers.
+  const sheetFields = filledSheetFields(
+    entity.fieldSchema,
+    customValues,
+    entity.fieldEntities,
+  );
+  const sheetTitle = entity.type === "CHARACTER" ? "Character sheet" : "Sheet";
   const infobox = [
     ...builtIn,
     ...customFieldRows(entity.fieldSchema, customValues, entity.fieldEntities),
@@ -382,6 +392,19 @@ export default async function EntityArticlePage({ params }: Props) {
             <RichText worldSlug={slug} idPrefix="overview">
               {entity.description}
             </RichText>
+          </WikiSection>
+        )}
+        {customValues && sheetFields.length > 0 && (
+          <WikiSection
+            id="sheet"
+            title={sheetTitle}
+            className={entity.description ? undefined : "pt-0"}
+          >
+            <CustomFieldSheet
+              fields={sheetFields}
+              values={customValues}
+              fieldEntities={entity.fieldEntities}
+            />
           </WikiSection>
         )}
         {entity.backstory && (
@@ -610,6 +633,7 @@ export default async function EntityArticlePage({ params }: Props) {
         )}
 
         {!entity.description &&
+          sheetFields.length === 0 &&
           !entity.backstory &&
           !entity.notes &&
           relationships.length === 0 &&

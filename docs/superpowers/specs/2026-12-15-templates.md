@@ -82,6 +82,19 @@ and spell attack bonuses. A field can't have both. Nothing extra is stored; the
 GM can turn either on for any number field. Skill and save bonuses stay with
 the player, who knows their proficiencies.
 
+## Sheet placement
+
+A field's `placement` is `summary` (the default) or `sheet`. Summary fields
+are shown beside the article, in the workspace rail and the wiki infobox;
+sheet fields are shown in the main column, grouped by section, so a full
+character sheet doesn't become one long column of numbers in the rail. The
+layout comes from field types: ability scores become a row of score boxes,
+long text becomes blocks, and everything else becomes a grid of cells. The
+workspace shows every sheet field, empty ones as a dash, so a new character's
+sheet is visible before anything is filled in; the wiki shows filled fields
+only. The 5e template puts a character's Adventurer section and a creature's
+Details section in the summary and every other section on the sheet.
+
 ## 5e campaign fields
 
 All names and rules terms come from the SRD 5.2.1 (CC-BY-4.0). The

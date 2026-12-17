@@ -23,6 +23,7 @@
 - New worlds can start from a 5e campaign or fantasy novel template.
 - Creating a world walks you through choosing a template and its setup.
 - Bonuses on character sheets show their sign, and long text shows at full width.
+- Fields can show on a sheet in a page's main column, and a new character's sheet shows before it is filled in.
 - Loreum calls your worlds worlds everywhere, including on the pricing page.
 - The change history shows values the way character sheets do.
 

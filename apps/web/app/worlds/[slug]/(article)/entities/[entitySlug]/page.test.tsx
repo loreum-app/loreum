@@ -477,3 +477,72 @@ describe("Wiki entity article infobox", () => {
     expect(screen.getByRole("complementary")).not.toContainElement(labels[0]!);
   });
 });
+
+describe("Wiki entity article sheet", () => {
+  function hero(customFields: Record<string, unknown>) {
+    return article(luke, {
+      fieldSchema: [
+        { key: "class", label: "Class", type: "text" },
+        {
+          key: "strength",
+          label: "Strength",
+          type: "number",
+          abilityModifier: true,
+          section: "Ability scores",
+          placement: "sheet",
+        },
+        {
+          key: "armor_class",
+          label: "Armor class",
+          type: "number",
+          section: "Combat",
+          placement: "sheet",
+        },
+        {
+          key: "speed",
+          label: "Speed",
+          type: "number",
+          unit: "ft",
+          section: "Combat",
+          placement: "sheet",
+        },
+      ],
+      character: {
+        species: null,
+        age: null,
+        gender: null,
+        pronouns: null,
+        role: null,
+        customFields,
+      },
+    });
+  }
+
+  it("shows the filled sheet fields in the article column and leaves them out of the infobox", async () => {
+    await renderArticle(
+      hero({ class: "Fighter", strength: 16, armor_class: 17 }),
+    );
+
+    const sheet = screen.getByRole("region", { name: "Character sheet" });
+    expect(
+      [...sheet.querySelectorAll("dl > div")].map((item) =>
+        [...item.querySelectorAll("dt, dd")].map((part) => part.textContent),
+      ),
+    ).toEqual([
+      ["Strength", "16", "Modifier +3"],
+      ["Armor class", "17"],
+    ]);
+    expect(within(sheet).queryByText("Speed")).toBeNull();
+    expect(infoboxRows()).toEqual(["Class: Fighter"]);
+  });
+
+  it("shows no sheet when none of its fields is filled in", async () => {
+    await renderArticle(hero({ class: "Fighter" }));
+
+    expect(
+      screen.queryByRole("region", { name: "Character sheet" }),
+    ).toBeNull();
+    expect(screen.queryByText("Strength")).toBeNull();
+    expect(infoboxRows()).toEqual(["Class: Fighter"]);
+  });
+});

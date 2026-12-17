@@ -16,10 +16,10 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import type { FieldDefinition, FieldType } from "@loreum/types";
+import type { FieldDefinition, FieldPlacement, FieldType } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 
-export type { FieldDefinition, FieldType };
+export type { FieldDefinition, FieldPlacement, FieldType };
 
 export const FIELD_TYPES = [
   "text",
@@ -32,6 +32,11 @@ export const FIELD_TYPES = [
   "url",
   "entity_ref",
 ] as const satisfies readonly FieldType[];
+
+export const FIELD_PLACEMENTS = [
+  "summary",
+  "sheet",
+] as const satisfies readonly FieldPlacement[];
 
 /**
  * Format for newly added keys, as the web editor derives them from labels.
@@ -172,6 +177,16 @@ export class FieldDefinitionDto implements FieldDefinition {
   @MinLength(1)
   @MaxLength(60)
   section?: string;
+
+  @ApiPropertyOptional({
+    enum: FIELD_PLACEMENTS,
+    description:
+      "Where a record's page shows the field: the summary beside the article, or the sheet in the main column. The summary when left out.",
+    example: "sheet",
+  })
+  @IsOptional()
+  @IsIn(FIELD_PLACEMENTS)
+  placement?: FieldPlacement;
 
   @ApiPropertyOptional({
     description:

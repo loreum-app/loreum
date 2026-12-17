@@ -233,6 +233,7 @@ describe("World templates (integration)", () => {
       step: 1,
       abilityModifier: true,
       section: "Ability scores",
+      placement: "sheet",
     });
     expect(
       character

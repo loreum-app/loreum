@@ -192,6 +192,47 @@ describe("Custom type fields (integration)", () => {
       ]);
     });
 
+    it("saves a field placed on the sheet and a field placed in the summary", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Duelists",
+        fieldSchema: [
+          { key: "rank", label: "Rank", type: "text", placement: "summary" },
+          {
+            key: "might",
+            label: "Might",
+            type: "number",
+            abilityModifier: true,
+            placement: "sheet",
+          },
+        ],
+      }).expect(201);
+
+      expect(res.body.fieldSchema).toEqual([
+        { key: "rank", label: "Rank", type: "text", placement: "summary" },
+        {
+          key: "might",
+          label: "Might",
+          type: "number",
+          abilityModifier: true,
+          placement: "sheet",
+        },
+      ]);
+    });
+
+    it("rejects a placement other than the summary or the sheet", async () => {
+      const res = await call("post", "/entity-types", {
+        name: "Duelists",
+        fieldSchema: [
+          { key: "rank", label: "Rank", type: "text", placement: "sidebar" },
+        ],
+      }).expect(400);
+
+      expect(res.body.message).toEqual([
+        "fieldSchema.0.placement must be one of the following values: summary, sheet",
+      ]);
+      expect(await prisma.itemType.count()).toBe(0);
+    });
+
     it("rejects a minimum greater than the maximum", async () => {
       const res = await call("post", "/entity-types", {
         name: "Starships",

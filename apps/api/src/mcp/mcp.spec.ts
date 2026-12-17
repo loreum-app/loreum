@@ -449,6 +449,44 @@ describe("MCP endpoint (integration)", () => {
       ]);
     });
 
+    it("saves a field placed on the sheet and refuses an unknown placement", async () => {
+      const type = await rw.run<{ fieldSchema: unknown[] }>(
+        "create_entity_type",
+        {
+          name: "Duelists",
+          fieldSchema: [
+            { key: "rank", label: "Rank", type: "text" },
+            {
+              key: "might",
+              label: "Might",
+              type: "number",
+              abilityModifier: true,
+              placement: "sheet",
+            },
+          ],
+        },
+      );
+      expect(type.ok, type.text).toBe(true);
+      expect(type.data.fieldSchema).toEqual([
+        { key: "rank", label: "Rank", type: "text" },
+        {
+          key: "might",
+          label: "Might",
+          type: "number",
+          abilityModifier: true,
+          placement: "sheet",
+        },
+      ]);
+
+      const refused = await rw.run("create_entity_type", {
+        name: "Brawlers",
+        fieldSchema: [
+          { key: "rank", label: "Rank", type: "text", placement: "sidebar" },
+        ],
+      });
+      expect(refused.ok).toBe(false);
+    });
+
     it("reads a signed number field's values back with their sign", async () => {
       const type = await rw.run<{ id: string }>("create_entity_type", {
         name: "Duelists",

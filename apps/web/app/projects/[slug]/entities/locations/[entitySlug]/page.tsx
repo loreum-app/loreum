@@ -195,145 +195,149 @@ export default function LocationDetailPage() {
     sectionDraftKey(project.id, entity.id, section);
 
   return (
-    <EntityRecord
-      gallery={
-        <GallerySection
-          projectSlug={params.slug}
-          entitySlug={entity.slug}
-          entityName={entity.name}
-          icon={MapPin}
-          iconColor={iconColor}
-          gallery={entity.gallery}
-          onChange={(gallery) => {
-            setEntity((current) => current && { ...current, gallery });
-            setHistoryKey((k) => k + 1);
-          }}
-        />
-      }
-      header={
-        <EntityHeader
-          projectSlug={params.slug}
-          kind="Location"
-          name={entity.name}
-          summary={entity.summary}
-          draftKey={draftKey("header")}
-          onSave={patch}
-          onDelete={handleDelete}
-          names={
-            <NamesSection
+    <CustomFieldsSection
+      projectSlug={params.slug}
+      entityType="LOCATION"
+      entityTypeLabel="Locations"
+      customFields={entity.location?.customFields ?? {}}
+      kind={entity.kind}
+      onKindChange={(kind) => patch({ kind })}
+      draftKey={draftKey("custom-fields")}
+      onSave={(customFields: FieldValues) => saveLocation({ customFields })}
+      sheetTitle="Sheet"
+    >
+      {(customFieldParts) => (
+        <EntityRecord
+          gallery={
+            <GallerySection
               projectSlug={params.slug}
-              names={entity.names}
-              formerSlugs={entity.formerSlugs}
-              draftKey={draftKey("names")}
-              onSave={(names) => patch({ names })}
+              entitySlug={entity.slug}
+              entityName={entity.name}
+              icon={MapPin}
+              iconColor={iconColor}
+              gallery={entity.gallery}
+              onChange={(gallery) => {
+                setEntity((current) => current && { ...current, gallery });
+                setHistoryKey((k) => k + 1);
+              }}
             />
           }
-          tags={
-            <TagsSection
+          header={
+            <EntityHeader
               projectSlug={params.slug}
-              tags={entity.entityTags.map((t) => t.tag)}
-              draftKey={draftKey("tags")}
-              onSave={(tags) => patch({ tags })}
-              className="mt-3"
-            />
-          }
-        />
-      }
-      rail={
-        <>
-          <StatusSection
-            projectSlug={params.slug}
-            statuses={entity.statuses}
-            draftKey={draftKey("statuses")}
-            onSave={(statuses) => patch({ statuses })}
-          />
-          <FactsPanel
-            label="Survey"
-            fields={LOCATION_FIELDS}
-            values={{
-              region: entity.location?.region,
-              condition: entity.location?.condition,
-            }}
-            draftKey={draftKey("facts")}
-            onSave={saveLocation}
-          >
-            <CustomFieldsSection
-              projectSlug={params.slug}
-              entityType="LOCATION"
-              entityTypeLabel="Locations"
-              customFields={entity.location?.customFields ?? {}}
-              kind={entity.kind}
-              onKindChange={(kind) => patch({ kind })}
-              draftKey={draftKey("custom-fields")}
-              onSave={(customFields: FieldValues) =>
-                saveLocation({ customFields })
+              kind="Location"
+              name={entity.name}
+              summary={entity.summary}
+              draftKey={draftKey("header")}
+              onSave={patch}
+              onDelete={handleDelete}
+              names={
+                <NamesSection
+                  projectSlug={params.slug}
+                  names={entity.names}
+                  formerSlugs={entity.formerSlugs}
+                  draftKey={draftKey("names")}
+                  onSave={(names) => patch({ names })}
+                />
+              }
+              tags={
+                <TagsSection
+                  projectSlug={params.slug}
+                  tags={entity.entityTags.map((t) => t.tag)}
+                  draftKey={draftKey("tags")}
+                  onSave={(tags) => patch({ tags })}
+                  className="mt-3"
+                />
               }
             />
-          </FactsPanel>
-        </>
-      }
-    >
-      <RichTextSection
-        title="Description"
-        value={entity.description}
-        draftKey={draftKey("description")}
-        onSave={(description) => patch({ description })}
-        placeholder="Detailed description..."
-      />
-      <RichTextSection
-        title="Backstory"
-        value={entity.backstory}
-        draftKey={draftKey("backstory")}
-        onSave={(backstory) => patch({ backstory })}
-        placeholder="Location history..."
-      />
-      <RelationshipsSection
-        entityName={entity.name}
-        sourceRelationships={entity.sourceRelationships}
-        targetRelationships={entity.targetRelationships}
-        projectSlug={params.slug}
-        onChanged={() => setReloadKey((k) => k + 1)}
-      />
-      <TimelineSection
-        events={entity.timelineEventEntities}
-        projectSlug={params.slug}
-      />
-      <LoreSection
-        articles={entity.loreArticleEntities}
-        projectSlug={params.slug}
-      />
-      <RichTextSection
-        title="Secrets"
-        value={entity.secrets}
-        draftKey={draftKey("secrets")}
-        onSave={(secrets) => patch({ secrets })}
-        rows={4}
-        placeholder="Hidden information..."
-        privateNote="Private. Never shown on the public wiki."
-      />
-      <RichTextSection
-        title="Notes"
-        value={entity.notes}
-        draftKey={draftKey("notes")}
-        onSave={(notes) => patch({ notes })}
-        rows={4}
-        placeholder="Personal notes..."
-      />
+          }
+          rail={
+            <>
+              <StatusSection
+                projectSlug={params.slug}
+                statuses={entity.statuses}
+                draftKey={draftKey("statuses")}
+                onSave={(statuses) => patch({ statuses })}
+              />
+              <FactsPanel
+                label="Survey"
+                fields={LOCATION_FIELDS}
+                values={{
+                  region: entity.location?.region,
+                  condition: entity.location?.condition,
+                }}
+                draftKey={draftKey("facts")}
+                onSave={saveLocation}
+              >
+                {customFieldParts.summary}
+              </FactsPanel>
+            </>
+          }
+        >
+          <RichTextSection
+            title="Description"
+            value={entity.description}
+            draftKey={draftKey("description")}
+            onSave={(description) => patch({ description })}
+            placeholder="Detailed description..."
+          />
+          {customFieldParts.sheet}
+          <RichTextSection
+            title="Backstory"
+            value={entity.backstory}
+            draftKey={draftKey("backstory")}
+            onSave={(backstory) => patch({ backstory })}
+            placeholder="Location history..."
+          />
+          <RelationshipsSection
+            entityName={entity.name}
+            sourceRelationships={entity.sourceRelationships}
+            targetRelationships={entity.targetRelationships}
+            projectSlug={params.slug}
+            onChanged={() => setReloadKey((k) => k + 1)}
+          />
+          <TimelineSection
+            events={entity.timelineEventEntities}
+            projectSlug={params.slug}
+          />
+          <LoreSection
+            articles={entity.loreArticleEntities}
+            projectSlug={params.slug}
+          />
+          <RichTextSection
+            title="Secrets"
+            value={entity.secrets}
+            draftKey={draftKey("secrets")}
+            onSave={(secrets) => patch({ secrets })}
+            rows={4}
+            placeholder="Hidden information..."
+            privateNote="Private. Never shown on the public wiki."
+          />
+          <RichTextSection
+            title="Notes"
+            value={entity.notes}
+            draftKey={draftKey("notes")}
+            onSave={(notes) => patch({ notes })}
+            rows={4}
+            placeholder="Personal notes..."
+          />
 
-      <LinkedFromSection
-        projectSlug={params.slug}
-        targetModel="Entity"
-        targetId={entity.id}
-        reloadKey={historyKey}
-      />
+          <LinkedFromSection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+          />
 
-      <HistorySection
-        projectSlug={params.slug}
-        targetModel="Entity"
-        targetId={entity.id}
-        reloadKey={historyKey}
-        onUndone={() => setReloadKey((k) => k + 1)}
-      />
-    </EntityRecord>
+          <HistorySection
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
+            reloadKey={historyKey}
+            onUndone={() => setReloadKey((k) => k + 1)}
+          />
+        </EntityRecord>
+      )}
+    </CustomFieldsSection>
   );
 }
