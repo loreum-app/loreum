@@ -306,6 +306,7 @@ describe("creating a timeline event", () => {
       if (path.endsWith("/entities?type=LOCATION")) {
         return [{ id: "loc-1", name: "Yavin 4", slug: "yavin-4" }];
       }
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) {
         return { ...CONFIG, timelineMode: "custom" };
       }
@@ -344,10 +345,60 @@ describe("creating a timeline event", () => {
     });
   });
 
+  it("sends the entities picked under Involved, in the order picked", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) {
+        return [
+          { id: "e-1", name: "Leia", slug: "leia", type: "CHARACTER" },
+          { id: "e-2", name: "Han", slug: "han", type: "CHARACTER" },
+        ];
+      }
+      if (path.endsWith("/timeline-config")) {
+        return { ...CONFIG, timelineMode: "custom" };
+      }
+      return { id: "event-1", name: "Battle of Yavin" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Battle of Yavin" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Date label"), {
+      target: { value: "0 BBY" },
+    });
+    const involved = within(form).getByRole("button", { name: /^Involved/ });
+    fireEvent.click(involved);
+    fireEvent.click(await screen.findByRole("button", { name: /^Han/ }));
+    fireEvent.click(involved);
+    fireEvent.click(await screen.findByRole("button", { name: /^Leia/ }));
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "Battle of Yavin",
+      entitySlugs: ["han", "leia"],
+    });
+  });
+
   it("creates an event dated by typing the start date, outside the world's configured range", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) return CONFIG;
       return { id: "event-1", name: "Landfall" };
     });
@@ -380,12 +431,16 @@ describe("creating a timeline event", () => {
       date: "1492-03-02",
     });
     expect(JSON.parse(String(post?.[1]?.body))).not.toHaveProperty("endDate");
+    expect(JSON.parse(String(post?.[1]?.body))).not.toHaveProperty(
+      "entitySlugs",
+    );
   });
 
   it("refuses to create an event while its end date is not a date, and points at the field", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) return CONFIG;
       return { id: "event-1", name: "Landfall" };
     });
@@ -424,6 +479,7 @@ describe("creating a timeline event", () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) {
         return {
           ...CONFIG,

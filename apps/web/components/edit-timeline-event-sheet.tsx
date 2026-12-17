@@ -10,6 +10,7 @@ import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { EventLocationField } from "@/components/maps/event-location-field";
+import { EventParticipantsField } from "@/components/event-participants-field";
 import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
@@ -48,6 +49,7 @@ interface EventSheetFields {
   eraSlug: string;
   locationSlug: string;
   travelledFromSlug: string;
+  entitySlugs: string[];
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -62,6 +64,7 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     eraSlug: event.era?.slug ?? "",
     locationSlug: event.location?.slug ?? "",
     travelledFromSlug: event.travelledFrom?.slug ?? "",
+    entitySlugs: event.entities.map((link) => link.entity.slug),
   };
 }
 
@@ -92,6 +95,7 @@ export function EditTimelineEventSheet({
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
   const [travelledFromSlug, setTravelledFromSlug] = useState("");
+  const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +118,7 @@ export function EditTimelineEventSheet({
     eraSlug,
     locationSlug,
     travelledFromSlug,
+    entitySlugs,
   };
   const standard = config?.timelineMode === "standard";
   const dirty =
@@ -132,6 +137,7 @@ export function EditTimelineEventSheet({
     setEraSlug(from.eraSlug);
     setLocationSlug(from.locationSlug);
     setTravelledFromSlug(from.travelledFromSlug);
+    setEntitySlugs(from.entitySlugs);
   };
 
   useEffect(() => {
@@ -195,6 +201,10 @@ export function EditTimelineEventSheet({
             eraSlug,
             locationSlug: locationSlug || null,
             travelledFromSlug: travelledFromSlug || null,
+            // Sent only when changed: the list replaces the event's links.
+            ...(entitySlugs.join() !== stored?.entitySlugs.join() && {
+              entitySlugs,
+            }),
           }),
         },
       );
@@ -390,6 +400,15 @@ export function EditTimelineEventSheet({
             label={stored?.travelledFromSlug ? "Arrives at" : "Location"}
             value={locationSlug}
             onChange={setLocationSlug}
+          />
+
+          <EventParticipantsField
+            id="edit-te-entities"
+            projectSlug={projectSlug}
+            value={entitySlugs}
+            onChange={setEntitySlugs}
+            linked={event.entities.map((link) => link.entity)}
+            journey={Boolean(stored?.travelledFromSlug)}
           />
 
           <div className="space-y-2">

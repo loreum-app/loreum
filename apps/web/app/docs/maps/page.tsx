@@ -169,15 +169,15 @@ export default function MapsDocsPage() {
         check <Ui>Show the dead where they died</Ui>.
       </P>
       <P>
-        In the workspace, you put characters in places through scenes and
-        journeys. In a scene&apos;s form on the storyboard, add them under{" "}
-        <Ui>POV characters</Ui> or <Ui>Characters</Ui>, set the scene&apos;s{" "}
-        <Ui>Locations</Ui>, and choose its <Ui>Timeline event</Ui>. When you
-        record a journey on a map, the app makes its travelers take part in the
-        journey&apos;s event and in its arrival event. The forms for ordinary
-        timeline events have no field for the characters who take part; an AI
-        client or script sets them with the <Code>timeline</Code> tool&apos;s{" "}
-        <Code>entitySlugs</Code>.
+        In the workspace, you put characters in places through timeline events,
+        scenes, and journeys. In a timeline event&apos;s form, add them under{" "}
+        <Ui>Involved</Ui> and set its <Ui>Location</Ui>. In a scene&apos;s form
+        on the storyboard, add them under <Ui>POV characters</Ui> or{" "}
+        <Ui>Characters</Ui>, set the scene&apos;s <Ui>Locations</Ui>, and choose
+        its <Ui>Timeline event</Ui>. When you record a journey on a map, the app
+        makes its travelers take part in the journey&apos;s event and in its
+        arrival event. An AI client or script sets who takes part with the{" "}
+        <Code>timeline</Code> tool&apos;s <Code>entitySlugs</Code>.
       </P>
 
       <H3 id="follow">Follow a character</H3>
@@ -331,9 +331,10 @@ export default function MapsDocsPage() {
       <P>
         To change a journey&apos;s dates or places later, open its event on the
         timeline. A journey&apos;s event has <Ui>Travelled from</Ui> and{" "}
-        <Ui>Arrives at</Ui> fields; clearing <Ui>Travelled from</Ui> makes it an
-        ordinary event. To change the way, click it on the map and edit its
-        points as you would a route&apos;s.
+        <Ui>Arrives at</Ui> fields, and its travelers are listed under{" "}
+        <Ui>Travelers</Ui>, which offers no locations. Clearing{" "}
+        <Ui>Travelled from</Ui> makes it an ordinary event. To change the way,
+        click it on the map and edit its points as you would a route&apos;s.
       </P>
 
       <H2 id="waypoints">Waypoints</H2>

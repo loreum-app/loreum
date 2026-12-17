@@ -13,11 +13,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { X } from "lucide-react";
 import { api } from "@/lib/api";
 import { DRAFT_STATUSES } from "@/lib/storyboard";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { ChipPicker } from "@/components/chip-picker";
 
 /** A scene as the outline shows it: everything but the prose. */
 export interface OutlineScene {
@@ -366,79 +366,5 @@ export function SceneForm({
         </Button>
       </div>
     </form>
-  );
-}
-
-/**
- * A list of chosen records as removable chips, with a picker that adds one.
- * The order is kept: a list whose first entry is the main one shows it first.
- */
-function ChipPicker({
-  label,
-  hint,
-  selected,
-  options,
-  exclude = [],
-  onChange,
-  addLabel,
-  searchLabel,
-  createLabel,
-  onCreate,
-}: {
-  label: string;
-  hint?: string;
-  selected: string[];
-  options: { slug: string; name: string }[];
-  /** Slugs the picker doesn't offer, such as the POV in the cast. */
-  exclude?: string[];
-  onChange: (slugs: string[]) => void;
-  addLabel: string;
-  searchLabel: string;
-  createLabel: string;
-  onCreate: (name: string, add: (slug: string) => void) => void;
-}) {
-  const add = (slug: string) =>
-    slug && !selected.includes(slug) && onChange([...selected, slug]);
-  return (
-    <div className="space-y-1.5">
-      <Label>{label}</Label>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {selected.map((slug) => {
-          const name = options.find((o) => o.slug === slug)?.name ?? slug;
-          return (
-            <span
-              key={slug}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
-            >
-              {name}
-              <button
-                type="button"
-                aria-label={`Remove ${name}`}
-                className="text-muted-foreground hover:text-foreground"
-                onClick={() => onChange(selected.filter((s) => s !== slug))}
-              >
-                <X aria-hidden className="size-3" />
-              </button>
-            </span>
-          );
-        })}
-        <Combobox
-          options={options
-            .filter(
-              (o) => !selected.includes(o.slug) && !exclude.includes(o.slug),
-            )
-            .map((o) => ({ value: o.slug, label: o.name }))}
-          value=""
-          onValueChange={add}
-          placeholder={addLabel}
-          searchPlaceholder={searchLabel}
-          createLabel={createLabel}
-          onCreate={(name) => onCreate(name, add)}
-        />
-      </div>
-      {hint && selected.length > 1 && (
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      )}
-    </div>
   );
 }
