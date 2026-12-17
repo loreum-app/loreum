@@ -384,19 +384,19 @@ const phases: RoadmapPhase[] = [
         title: "Maps",
         description:
           "Upload a map, pin your locations, and scrub a time slider to see where events happen and where characters are, showing only the people you choose.",
-        status: "in-progress",
+        status: "done",
       },
       {
         title: "Routes and journeys",
         description:
           "Draw roads between places, and record a party's journey with an event for its arrival: travelers move along the way as the time changes.",
-        status: "in-progress",
+        status: "done",
       },
       {
         title: "Map scale and waypoints",
         description:
           "Give a map a scale to measure distances and suggest how long a journey takes, and keep minor stops as waypoints.",
-        status: "in-progress",
+        status: "done",
       },
       {
         title: "Stripe integration",
@@ -420,6 +420,12 @@ const phases: RoadmapPhase[] = [
         title: "World templates",
         description:
           "Start a world from a 5e campaign or fantasy novel template, with a guided setup",
+        status: "done",
+      },
+      {
+        title: "Character sheets",
+        description:
+          "Show a character's stats as a sheet in the main column, with the 5e template's stats laid out there",
         status: "done",
       },
       {

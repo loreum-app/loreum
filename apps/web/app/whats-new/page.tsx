@@ -4,6 +4,19 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.12.0",
+    date: "December 2026",
+    title: "Maps, journeys, character sheets, and new ways to sign in",
+    highlights: [
+      "Pin places on a map image and watch where characters were as you move through the story",
+      "Draw routes, record a party's journey, and see the travelers move along the road",
+      "Give a map a scale to measure distances, and choose what it shows, or only the people you pick",
+      "Start a world from a 5e campaign or fantasy novel template, with stats laid out on a character sheet",
+      "Sign in with Discord or LinkedIn, and type dates instead of picking them from a calendar",
+      "Pro plans with more worlds and storage, ready for when billing opens",
+    ],
+  },
+  {
     version: "0.11.2",
     date: "December 2026",
     title: "Security fixes",
