@@ -1024,14 +1024,26 @@ describe("Maps (integration)", () => {
     });
 
     it("keeps a journey arriving after the cutoff on the way without telling when it arrives", async () => {
+      // Luke died at Yavin, so a pilot who survived it travels instead.
+      const wedge = await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Wedge",
+      }).expect(201);
+      await call("post", "/timeline", {
+        name: "Wedge survives Yavin",
+        date: "0 ABY",
+        dateValue: 0,
+        locationSlug: "yavin-4",
+        entitySlugs: ["wedge"],
+      }).expect(201);
       const journey = await call("post", "/timeline", {
-        name: "Luke sets out for Tatooine",
+        name: "Wedge sets out for Tatooine",
         date: "0.5 ABY",
         dateValue: 0.5,
         endDateValue: 2,
         locationSlug: "tatooine",
         travelledFromSlug: "yavin-4",
-        entitySlugs: ["luke"],
+        entitySlugs: ["wedge"],
       }).expect(201);
       await call("patch", "", { visibility: "PUBLIC" }).expect(200);
       await call("put", "/timeline-config", {
@@ -1055,7 +1067,7 @@ describe("Maps (integration)", () => {
         event: [[0.5, 1]],
         visits: [
           {
-            entityId: lukeId,
+            entityId: wedge.body.id,
             locationId: expect.any(String),
             at: 0.5,
             source: { kind: "event", id },

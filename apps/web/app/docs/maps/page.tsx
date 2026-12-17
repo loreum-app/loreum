@@ -333,8 +333,11 @@ export default function MapsDocsPage() {
         timeline. A journey&apos;s event has <Ui>Travelled from</Ui> and{" "}
         <Ui>Arrives at</Ui> fields, and its travelers are listed under{" "}
         <Ui>Travelers</Ui>, which offers no locations. Clearing{" "}
-        <Ui>Travelled from</Ui> makes it an ordinary event. To change the way,
-        click it on the map and edit its points as you would a route&apos;s.
+        <Ui>Travelled from</Ui> makes it an ordinary event. When you add a
+        traveler or change where or when the journey leaves, Loreum checks that
+        everyone is at the starting place then, and names anyone who isn&apos;t.
+        To change the way, click it on the map and edit its points as you would
+        a route&apos;s.
       </P>
 
       <H2 id="waypoints">Waypoints</H2>

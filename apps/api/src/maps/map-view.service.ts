@@ -26,6 +26,12 @@ import {
 } from "../timeline/era-calendar";
 import { mapRangeUpTo } from "../galaxy/galaxy.service";
 import { mapSummary, mapSummarySelect, pinsOf, routesOf } from "./maps.service";
+import {
+  eventVisits,
+  sceneVisits,
+  visitEventOrder,
+  visitSceneOrder,
+} from "./visits";
 
 /**
  * Who reads the view. The workspace and MCP see everything; the public wiki
@@ -120,11 +126,7 @@ export class MapViewService {
             routesOf(tx, map.id),
             tx.timelineEvent.findMany({
               where: { projectId, locationId: { not: null } },
-              orderBy: [
-                { sortOrder: "asc" },
-                { createdAt: "asc" },
-                { id: "asc" },
-              ],
+              orderBy: visitEventOrder,
               select: {
                 id: true,
                 name: true,
@@ -150,7 +152,7 @@ export class MapViewService {
                 locationId: { not: null },
                 timelineEventId: { not: null },
               },
-              orderBy: [{ chapterId: "asc" }, { sequenceNumber: "asc" }],
+              orderBy: visitSceneOrder,
               select: {
                 id: true,
                 title: true,
@@ -211,38 +213,18 @@ export class MapViewService {
       const entityIds = row.entities
         .map((link) => link.entityId)
         .filter(shownEntity);
-      const source = { kind: "event" as const, id: row.id };
-      for (const entityId of entityIds) {
-        if (fromLocationId === null) {
-          visits.push({
-            entityId,
+      visits.push(
+        ...eventVisits(
+          {
+            id: row.id,
             locationId: row.locationId,
-            at: extent.start,
-            source,
-            journey: null,
-          });
-          continue;
-        }
-        // A journey leaves at its start and arrives at its end (see
-        // map-positions). One that arrives after the cutoff is still on
-        // the way there.
-        visits.push({
-          entityId,
-          locationId: fromLocationId,
-          at: extent.start,
-          source,
-          journey: { toLocationId: row.locationId, arrives },
-        });
-        if (arrives !== null) {
-          visits.push({
-            entityId,
-            locationId: row.locationId,
-            at: arrives,
-            source,
-            journey: null,
-          });
-        }
-      }
+            travelledFromId: fromLocationId,
+          },
+          extent.start,
+          arrives,
+          entityIds,
+        ),
+      );
       return [
         {
           id: row.id,
@@ -268,15 +250,13 @@ export class MapViewService {
         const entityIds = row.characters
           .map((link) => link.entityId)
           .filter(shownEntity);
-        for (const entityId of entityIds) {
-          visits.push({
-            entityId,
-            locationId: row.locationId,
-            at: extent.start,
-            source: { kind: "scene", id: row.id },
-            journey: null,
-          });
-        }
+        visits.push(
+          ...sceneVisits(
+            { id: row.id, locationId: row.locationId },
+            extent.start,
+            entityIds,
+          ),
+        );
         return [
           {
             id: row.id,
