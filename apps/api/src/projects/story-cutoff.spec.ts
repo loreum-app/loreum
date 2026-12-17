@@ -936,4 +936,63 @@ describe("Public wiki story cutoff (integration)", () => {
       ["Chosen One", "resolved", "Anakin Skywalker (Chosen One)"],
     ]);
   });
+
+  it("leaves an entity born after the cutoff out of the fields that link to it, and names a linked entity as it is called at the cutoff", async () => {
+    const { own, wikiOf, earlyId, lateId } = await ownWorld("Field Links");
+    await own("put", "/entity-schemas/CHARACTER", {
+      fieldSchema: [
+        { key: "rival", label: "Rival", type: "entity_ref" },
+        { key: "patron", label: "Patron", type: "entity_ref" },
+        { key: "title", label: "Title", type: "text" },
+      ],
+    }).expect(200);
+    const kylo = await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "SPOILERBORN Kylo",
+      statuses: [{ status: "Born", eventId: lateId }],
+    }).expect(201);
+    const patron = await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "SPOILERMAIN Sidious",
+      names: [
+        {
+          name: "Senator Palpatine",
+          start: { eventId: earlyId },
+          end: { eventId: lateId },
+        },
+      ],
+    }).expect(201);
+    await own("post", "/entities", {
+      type: "CHARACTER",
+      name: "Rey",
+      character: {
+        customFields: {
+          rival: "spoilerborn-kylo",
+          patron: "spoilermain-sidious",
+          title: "Scavenger",
+        },
+      },
+    }).expect(201);
+    await own("put", "/timeline-config", {
+      publicUntil: { date: "0020-01-01" },
+    }).expect(200);
+
+    const res = await wikiOf("/entities/rey").expect(200);
+
+    expect({
+      customFields: res.body.character.customFields,
+      fieldEntities: res.body.fieldEntities,
+    }).toEqual({
+      customFields: { rival: null, patron: patron.body.id, title: "Scavenger" },
+      fieldEntities: [
+        {
+          id: patron.body.id,
+          name: "Senator Palpatine",
+          slug: "senator-palpatine",
+          type: "CHARACTER",
+        },
+      ],
+    });
+    expect(JSON.stringify(res.body)).not.toContain(kylo.body.id);
+  });
 });

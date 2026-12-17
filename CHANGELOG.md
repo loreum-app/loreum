@@ -6,6 +6,10 @@
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.
 
+### Fixes
+
+- The public wiki no longer gives away a record that the story cutoff hides when a custom field links to it.
+
 ## [0.12.0] - 2026-12-17
 
 Maps with routes and journeys, character sheets, world templates, new sign-in options, and Pro plans.
