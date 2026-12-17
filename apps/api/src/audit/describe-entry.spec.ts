@@ -586,13 +586,14 @@ describe("describeEntry", () => {
           key: "initiative",
           label: "Initiative bonus",
           type: "number",
-          signed: true,
+          format: "signed",
         },
         {
-          key: "strength",
-          label: "Strength",
+          key: "crit",
+          label: "Critical strike",
           type: "number",
-          abilityModifier: true,
+          format: "percent",
+          decimals: 1,
         },
         { key: "ac", label: "AC", type: "number" },
       ];
@@ -603,16 +604,47 @@ describe("describeEntry", () => {
             { ...ostin, customFields: {} },
             {
               ...ostin,
-              customFields: { xp: 6500, initiative: 1, strength: 8, ac: 18 },
+              customFields: { xp: 6500, initiative: -1, crit: 0.253, ac: 18 },
             },
           ),
           { ...context, fieldSchemas: new Map([["CHARACTER", sheet]]) },
         ).changes.map((change) => change.summary),
       ).toEqual([
         "Set experience points to 6,500 XP",
-        "Set initiative bonus to +1",
-        "Set strength to 8 (-1)",
+        "Set initiative bonus to \u22121",
+        "Set critical strike to 25.3%",
         "Set AC to 18",
+      ]);
+    });
+
+    it("writes pool values as current and maximum", () => {
+      const sheet: FieldDefinition[] = [
+        { key: "hit_points", label: "Hit points", type: "pool" },
+      ];
+      expect(
+        describeEntry(
+          update(
+            "Entity",
+            {
+              ...ostin,
+              customFields: { hit_points: { current: 45, max: 45 } },
+            },
+            {
+              ...ostin,
+              customFields: { hit_points: { current: 31, max: 45 } },
+            },
+          ),
+          { ...context, fieldSchemas: new Map([["CHARACTER", sheet]]) },
+        ).changes,
+      ).toEqual([
+        {
+          kind: "value",
+          field: "customFields.hit_points",
+          label: "Hit points",
+          summary: "Changed hit points from 45 / 45 to 31 / 45",
+          before: "45 / 45",
+          after: "31 / 45",
+        },
       ]);
     });
 

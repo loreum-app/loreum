@@ -11,6 +11,9 @@
 - Create-a-world buttons take signed-in writers straight to the new world, and others sign up first and come back to it.
 - After confirming your email address you return to the page you were on.
 - A new world named "New" gets a numbered address, because the new-world page uses the plain one.
+- Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
+- Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
+- The ability score and signed number options are replaced by score boxes with a calculated modifier and a signed number format.
 
 ### Fixes
 

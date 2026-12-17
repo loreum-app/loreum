@@ -88,7 +88,7 @@ describe("FieldSheet", () => {
     const { container } = renderSheet(
       [
         { key: "armor_class", label: "Armor class", type: "number" },
-        { key: "bonus", label: "Initiative", type: "number", signed: true },
+        { key: "bonus", label: "Initiative", type: "number", format: "signed" },
         { key: "features", label: "Features", type: "textarea" },
       ],
       { armor_class: 15, bonus: 2, features: "Second Wind.\nAction Surge." },

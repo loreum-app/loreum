@@ -183,11 +183,17 @@ describe("World templates (integration)", () => {
       "heroic_inspiration",
       "player",
       "strength",
+      "strength_modifier",
       "dexterity",
+      "dexterity_modifier",
       "constitution",
+      "constitution_modifier",
       "intelligence",
+      "intelligence_modifier",
       "wisdom",
+      "wisdom_modifier",
       "charisma",
+      "charisma_modifier",
       "armor_class",
       "initiative_bonus",
       "speed",
@@ -231,15 +237,35 @@ describe("World templates (integration)", () => {
       min: 1,
       max: 30,
       step: 1,
-      abilityModifier: true,
+      display: "box",
+      boxNote: "strength_modifier",
+      section: "Ability scores",
+      placement: "sheet",
+    });
+    expect(character.find((f) => f.key === "strength_modifier")).toEqual({
+      key: "strength_modifier",
+      label: "Strength modifier",
+      type: "calculated",
+      formula: "floor((strength - 10) / 2)",
+      format: "signed",
       section: "Ability scores",
       placement: "sheet",
     });
     expect(
       character
-        .filter((f) => (f as { signed?: boolean }).signed)
+        .filter((f) => (f as { format?: string }).format === "signed")
         .map((f) => f.key),
-    ).toEqual(["initiative_bonus", "proficiency_bonus", "spell_attack_bonus"]);
+    ).toEqual([
+      "strength_modifier",
+      "dexterity_modifier",
+      "constitution_modifier",
+      "intelligence_modifier",
+      "wisdom_modifier",
+      "charisma_modifier",
+      "initiative_bonus",
+      "proficiency_bonus",
+      "spell_attack_bonus",
+    ]);
     expect(character.find((f) => f.key === "player")).toEqual({
       key: "player",
       label: "Player",
@@ -397,18 +423,18 @@ describe("World templates (integration)", () => {
     );
   });
 
-  it("refuses the ability modifier option on a field that is not a number", async () => {
+  it("refuses the 0.12 ability modifier option and names its replacement", async () => {
     const world = await createWorld("fantasy-novel", "The Shattered Crown");
 
     const res = await call("post", `/projects/${world.slug}/entity-types`, {
       name: "Heroes",
       fieldSchema: [
-        { key: "might", label: "Might", type: "text", abilityModifier: true },
+        { key: "might", label: "Might", type: "number", abilityModifier: true },
       ],
     }).expect(400);
 
     expect(res.body.message).toBe(
-      'Field "might" is a text field; abilityModifier only apply to number fields.',
+      'Field "might" uses abilityModifier, which is no longer supported. Use display "box" with a boxNote naming a calculated field, such as might_modifier with the formula floor((might - 10) / 2).',
     );
   });
 

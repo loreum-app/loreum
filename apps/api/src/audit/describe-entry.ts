@@ -1023,14 +1023,15 @@ function diffCustomFields(
         );
         break;
       default: {
-        // Single values read as the sheet shows them (thousands separators,
-        // signs, ability modifiers, units); lists and unreadable values are
-        // left to diffUnknown.
+        // Single values and pools read as the sheet shows them (thousands
+        // separators, formats, units, "31 / 45"); lists and unreadable
+        // values are left to diffUnknown.
         const shown = (value: unknown) =>
           field &&
           (typeof value === "number" ||
             typeof value === "string" ||
-            typeof value === "boolean")
+            typeof value === "boolean" ||
+            (field.type === "pool" && value !== null && value !== undefined))
             ? formatFieldValue(field, value) || null
             : value;
         found.push(

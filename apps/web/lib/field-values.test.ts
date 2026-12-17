@@ -123,26 +123,25 @@ describe("formatFieldValue", () => {
     expect(formatFieldValue(undefined, "12")).toBe("12");
   });
 
-  it("shows an ability score with its modifier, rounded down", () => {
+  it("shows a number saved with the 0.12 ability score option as a plain number", () => {
     const strength = { type: "number" as const, abilityModifier: true };
-    expect([16, 9, 10, 1].map((s) => formatFieldValue(strength, s))).toEqual([
-      "16 (+3)",
-      "9 (-1)",
-      "10 (+0)",
-      "1 (-5)",
-    ]);
+    expect(formatFieldValue(strength, 16)).toBe("16");
   });
 
   it("shows a signed number with its sign, including zero and negatives", () => {
-    const initiative = { type: "number" as const, signed: true };
+    const initiative = { type: "number" as const, format: "signed" as const };
     expect(
       [4, 0, -1, 1200, 2.5].map((n) => formatFieldValue(initiative, n)),
-    ).toEqual(["+4", "+0", "-1", "+1,200", "+2.5"]);
+    ).toEqual(["+4", "+0", "\u22121", "+1,200", "+2.5"]);
   });
 
   it("puts the unit after a signed number", () => {
-    const speedBonus = { type: "number" as const, signed: true, unit: "ft" };
-    expect(formatFieldValue(speedBonus, -10)).toBe("-10 ft");
+    const speedBonus = {
+      type: "number" as const,
+      format: "signed" as const,
+      unit: "ft",
+    };
+    expect(formatFieldValue(speedBonus, -10)).toBe("\u221210 ft");
   });
 });
 

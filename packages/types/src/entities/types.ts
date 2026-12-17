@@ -141,6 +141,8 @@ export interface EntityHub extends Entity {
    * order. Only the world's owner receives this.
    */
   formerSlugs: FormerSlug[];
+  /** The values of the entity's calculated fields, computed on this read. */
+  calculated: import("../entity-types").CalculatedValues;
 }
 
 /** A relationship on an entity's record page: the core fields and the record fields. */
