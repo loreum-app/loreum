@@ -13,6 +13,7 @@ import {
   TimelineHud,
   WikiHud,
 } from "@/components/landing/hud";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 const index = [
   { n: "01", label: "Knowledge graph", href: "#graph" },
@@ -437,7 +438,7 @@ export default function Home() {
                 View on GitHub
               </a>
               <a
-                href="https://discord.gg/A2s5gZ8rcz"
+                href={DISCORD_INVITE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={secondaryCta}

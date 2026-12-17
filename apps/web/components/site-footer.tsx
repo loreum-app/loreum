@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "./logo";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 export function SiteFooter() {
   return (
@@ -118,7 +119,7 @@ export function SiteFooter() {
               </li>
               <li>
                 <a
-                  href="https://discord.gg/A2s5gZ8rcz"
+                  href={DISCORD_INVITE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-foreground"

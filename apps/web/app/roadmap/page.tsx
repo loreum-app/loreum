@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 type Status = "done" | "in-progress" | "planned";
 
@@ -708,7 +709,7 @@ export default function RoadmapPage() {
             Open an issue
           </a>
           <a
-            href="https://discord.gg/A2s5gZ8rcz"
+            href={DISCORD_INVITE_URL}
             target="_blank"
             rel="noopener noreferrer"
             className={secondaryCta}

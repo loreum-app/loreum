@@ -6,6 +6,7 @@ import { ArrowRight, FileText, Bot, Globe, FolderOpen } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 const guides = [
   {
@@ -87,7 +88,7 @@ export default function MigratePage() {
             MCP docs <ArrowRight aria-hidden className="size-4" />
           </Link>
           <a
-            href="https://discord.gg/A2s5gZ8rcz"
+            href={DISCORD_INVITE_URL}
             target="_blank"
             rel="noopener noreferrer"
             className={secondaryCta}

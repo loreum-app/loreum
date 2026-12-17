@@ -24,16 +24,20 @@ import {
   X,
   Sun,
   Moon,
+  MessagesSquare,
 } from "lucide-react";
 import { useTheme } from "./use-theme";
 import { Logo } from "./logo";
 import { audiences } from "./audiences";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 interface NavItem {
   icon: typeof BookOpen;
   title: string;
   description: string;
   href: string;
+  /** Opens another site in a new tab. */
+  external?: boolean;
 }
 
 const productItems: NavItem[] = [
@@ -121,6 +125,13 @@ const resourceItems: NavItem[] = [
     description: "Move from other tools to Loreum",
     href: "/migrate",
   },
+  {
+    icon: MessagesSquare,
+    title: "Discord",
+    description: "Ask questions and share your world",
+    href: DISCORD_INVITE_URL,
+    external: true,
+  },
 ];
 
 const updateItems: NavItem[] = [
@@ -177,10 +188,42 @@ function NavDropdown({
   );
 }
 
+/** A menu item's link: in-app routes through Link, other sites in a new tab. */
+function NavHref({
+  item,
+  className,
+  onClick,
+  children,
+}: {
+  item: NavItem;
+  className: string;
+  onClick?: () => void;
+  children: React.ReactNode;
+}) {
+  if (item.external) {
+    return (
+      <a
+        href={item.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+        onClick={onClick}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link href={item.href} className={className} onClick={onClick}>
+      {children}
+    </Link>
+  );
+}
+
 function NavItemLink({ item }: { item: NavItem }) {
   return (
-    <Link
-      href={item.href}
+    <NavHref
+      item={item}
       className="flex items-start gap-3 rounded-lg p-2.5 transition-colors hover:bg-muted"
     >
       <item.icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -188,7 +231,7 @@ function NavItemLink({ item }: { item: NavItem }) {
         <p className="text-sm font-medium">{item.title}</p>
         <p className="text-xs text-muted-foreground">{item.description}</p>
       </div>
-    </Link>
+    </NavHref>
   );
 }
 
@@ -399,15 +442,15 @@ export function AppBar() {
               Resources
             </p>
             {resourceItems.map((item) => (
-              <Link
+              <NavHref
                 key={item.title}
-                href={item.href}
+                item={item}
                 className="flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted"
                 onClick={() => setMobileOpen(false)}
               >
                 <item.icon className="h-4 w-4 text-muted-foreground" />
                 {item.title}
-              </Link>
+              </NavHref>
             ))}
 
             <div className="my-2 border-t" />

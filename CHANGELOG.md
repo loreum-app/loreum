@@ -31,6 +31,10 @@
 
 - Entry pages use the full width of the page, and an entry with nothing to show has no empty infobox.
 
+### Community
+
+- The Discord invite is in the Resources menu and the account menu.
+
 ### Security
 
 - A copied session cookie stops working soon after your browser replaces it, and using it ends that session.
