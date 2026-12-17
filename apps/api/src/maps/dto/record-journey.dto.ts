@@ -74,6 +74,20 @@ export class JourneyDestinationDto {
   newPlace?: JourneyNewPlaceDto;
 }
 
+/** An event for the journey's arrival, created with the journey. */
+export class JourneyArrivalEventDto {
+  @ApiPropertyOptional({
+    example: "Arrival at Hollowdeep",
+    description: 'Defaults to "Arrival at <place>"',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  @IsReferenceSafeName()
+  name?: string;
+}
+
 export class RecordJourneyDto implements Omit<RecordJourneyRequest, "to"> {
   @ApiProperty({ example: ["john", "chris", "tammy"] })
   @IsArray()
@@ -109,6 +123,16 @@ export class RecordJourneyDto implements Omit<RecordJourneyRequest, "to"> {
   @MaxLength(200)
   @IsReferenceSafeName()
   name?: string;
+
+  @ApiPropertyOptional({
+    type: JourneyArrivalEventDto,
+    description:
+      "Also creates an event at the destination at the arrival date, with the travelers as participants, in the same history entry",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => JourneyArrivalEventDto)
+  arrivalEvent?: JourneyArrivalEventDto;
 
   @ApiProperty({
     description:

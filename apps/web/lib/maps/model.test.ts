@@ -2,16 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   endOnAStep,
   buildMapModel,
+  eventInFocus,
   eventsNear,
+  groupMovers,
   groupsAt,
+  inFocus,
+  onTheWayAt,
+  onTheWayGroups,
   pathLegs,
   placeOf,
   scenesNear,
   routeLine,
+  shownRoutes,
   storyAt,
   waypointInsertIndex,
 } from "./model";
-import { mapFixture } from "./test-fixtures";
+import { journeyFixture, mapFixture } from "./test-fixtures";
 
 const model = buildMapModel(mapFixture());
 
@@ -161,5 +167,114 @@ describe("endOnAStep", () => {
       start: -19,
       end: 4,
     });
+  });
+});
+
+describe("travelers on the way", () => {
+  const journeys = buildMapModel(journeyFixture());
+  const names = (group: { travelers: { traveler: { name: string } }[] }) =>
+    group.travelers.map(({ traveler }) => traveler.name);
+
+  it("groups travelers on the way by where they are going", () => {
+    expect(
+      onTheWayGroups(journeys, 2, false).map((group) => [
+        group.to.name,
+        names(group),
+      ]),
+    ).toEqual([["Tatooine", ["Chewbacca", "Han"]]]);
+  });
+
+  it("finds nobody on the way before the journey leaves or once it arrives", () => {
+    expect(onTheWayGroups(journeys, 0.5, false)).toEqual([]);
+    expect(onTheWayGroups(journeys, 3, false)).toEqual([]);
+  });
+
+  it("draws travelers on one journey at one point as one marker", () => {
+    const markers = groupMovers(onTheWayAt(journeys, 2, false));
+
+    expect(
+      markers.map((marker) => ({
+        key: marker.key,
+        point: {
+          x: Number(marker.point.x.toFixed(4)),
+          y: Number(marker.point.y.toFixed(4)),
+        },
+        names: names(marker),
+      })),
+    ).toEqual([
+      {
+        key: "e-run@0.3500,0.2000",
+        point: { x: 0.35, y: 0.2 },
+        names: ["Chewbacca", "Han"],
+      },
+    ]);
+  });
+
+  it("keeps travelers at different points of one journey apart", () => {
+    const [han, chewie] = onTheWayAt(journeys, 2, false).sort((a, b) =>
+      a.traveler.name.localeCompare(b.traveler.name),
+    );
+    const behind = { ...chewie!, point: { x: 0.5, y: 0.2 } };
+
+    expect(groupMovers([han!, behind]).map(names)).toEqual([
+      ["Chewbacca"],
+      ["Han"],
+    ]);
+  });
+});
+
+describe("focus", () => {
+  const journeys = buildMapModel(journeyFixture());
+
+  it("keeps only the people in focus and drops groups left empty", () => {
+    expect(
+      inFocus(groupsAt(journeys, 0.5, false), new Set(["han"])).map((group) => [
+        group.pin.name,
+        group.travelers.map(({ traveler }) => traveler.name),
+      ]),
+    ).toEqual([["Yavin 4", ["Han"]]]);
+  });
+
+  it("keeps every group when nobody is in focus", () => {
+    const groups = groupsAt(journeys, 0.5, false);
+    expect(inFocus(groups, null)).toEqual(groups);
+  });
+
+  it("counts a journey in focus when someone in focus travels on it", () => {
+    const run = journeys.eventsById.get("e-run")!;
+    expect(eventInFocus(run, new Set(["chewie", "luke"]))).toBe(true);
+    expect(eventInFocus(run, new Set(["luke"]))).toBe(false);
+    expect(eventInFocus(run, null)).toBe(true);
+  });
+
+  it("shows only journeys with someone in focus and dims roads they never travel", () => {
+    const shown = shownRoutes(
+      journeys,
+      { roads: true, journeys: true },
+      new Set(["luke"]),
+    );
+    expect({
+      routes: shown.routes.map((route) => route.id),
+      dimmed: [...shown.dimmedIds],
+    }).toEqual({ routes: ["route-dune-run"], dimmed: ["route-dune-run"] });
+  });
+
+  it("leaves a road someone in focus travels undimmed", () => {
+    const shown = shownRoutes(
+      journeys,
+      { roads: true, journeys: true },
+      new Set(["obi-wan", "han"]),
+    );
+    expect({
+      routes: shown.routes.map((route) => route.id),
+      dimmed: [...shown.dimmedIds],
+    }).toEqual({ routes: ["route-dune-run", "route-run"], dimmed: [] });
+  });
+
+  it("leaves out roads or journeys' routes the reader hid", () => {
+    const ids = (show: { roads: boolean; journeys: boolean }) =>
+      shownRoutes(journeys, show, null).routes.map((route) => route.id);
+    expect(ids({ roads: false, journeys: true })).toEqual(["route-run"]);
+    expect(ids({ roads: true, journeys: false })).toEqual(["route-dune-run"]);
   });
 });

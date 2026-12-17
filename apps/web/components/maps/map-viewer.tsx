@@ -27,19 +27,26 @@ import type {
 import {
   buildMapModel,
   distanceLabel,
+  eventInFocus,
   eventsNear,
+  groupMovers,
   groupsAt,
+  inFocus,
   journeyLine,
   journeysUnderWay,
   mapLength,
   onTheWayAt,
+  onTheWayGroups,
   pathLegs,
   placeOf,
   routeLine,
   scenesNear,
+  shownRoutes,
   storyAt,
+  type Focus,
   type MapModel,
 } from "@/lib/maps/model";
+import { useMapDisplay, type MapDisplay } from "@/lib/maps/display";
 import { formatEraBound } from "@/lib/timeline-dates";
 import { MapCanvas, type RouteDraft, type Tracing } from "./map-canvas";
 import {
@@ -119,6 +126,8 @@ export function MapViewer({
   const [at, setAt] = useState(model.openingAt);
   const [chosenPinId, setSelectedPinId] = useState<string | null>(null);
   const [chosenFollowed, setFollowed] = useState<string[]>([]);
+  const [chosenFocus, setFocus] = useState<string[]>([]);
+  const [display, setDisplay] = useMapDisplay(view.map.id);
   const [showDead, setShowDead] = useState(false);
   const [chosenPlacing, setPlacing] = useState<MapPlace | null>(null);
   const [chosenRouteId, setSelectedRouteId] = useState<string | null>(null);
@@ -128,6 +137,14 @@ export function MapViewer({
   // A reload after an edit can remove a followed traveler or the selected
   // pin, and placing ends with editing.
   const followed = chosenFollowed.filter((id) => model.travelersById.has(id));
+  const focusIds = chosenFocus.filter((id) => model.travelersById.has(id));
+  // With nobody chosen, the map shows everyone.
+  const focus: Focus = focusIds.length > 0 ? new Set(focusIds) : null;
+  const shown = shownRoutes(
+    model,
+    { roads: display.routes, journeys: display.journeys },
+    focus,
+  );
   const selectedPinId =
     chosenPinId && model.pinsById.has(chosenPinId) ? chosenPinId : null;
   const placing = editing && movingPins ? chosenPlacing : null;
@@ -142,10 +159,9 @@ export function MapViewer({
       : editing
         ? chosenTool
         : null;
+  // A route the reader hid is no longer selected.
   const selectedRoute =
-    chosenRouteId !== null
-      ? (model.routesById.get(chosenRouteId) ?? null)
-      : null;
+    shown.routes.find((route) => route.id === chosenRouteId) ?? null;
 
   const selectPin = (id: string | null) => {
     setSelectedPinId(id);
@@ -209,9 +225,18 @@ export function MapViewer({
   }, [drawing]);
 
   const tolerance = model.steps.small;
-  const groups = groupsAt(model, at, showDead);
-  const movers = onTheWayAt(model, at, showDead);
-  const underWay = journeysUnderWay(model, at);
+  const groups = inFocus(groupsAt(model, at, showDead), focus);
+  const onTheWay = inFocus(onTheWayGroups(model, at, showDead), focus);
+  const movers = display.journeys
+    ? groupMovers(
+        onTheWayAt(model, at, showDead).filter(
+          (mover) => !focus || focus.has(mover.traveler.id),
+        ),
+      )
+    : [];
+  const underWay = journeysUnderWay(model, at).filter((journey) =>
+    eventInFocus(journey, focus),
+  );
   const tracing: Tracing | null =
     tool?.kind === "journey"
       ? tool.tracing
@@ -242,10 +267,23 @@ export function MapViewer({
     from: model.pinsById.get(route.fromEntityId) ?? null,
     to: model.pinsById.get(route.toEntityId) ?? null,
   });
-  const paths = followed.map((id, index) => ({
-    color: PATH_COLORS[index % PATH_COLORS.length]!,
-    legs: pathLegs(model, id, at),
-  }));
+  // A followed traveler outside the focus keeps their color and is drawn
+  // again when the focus is cleared.
+  const paths = followed.flatMap((id, index) =>
+    focus && !focus.has(id)
+      ? []
+      : [
+          {
+            color: PATH_COLORS[index % PATH_COLORS.length]!,
+            legs: pathLegs(model, id, at),
+          },
+        ],
+  );
+  const pathColor = (id: string) =>
+    followed.includes(id)
+      ? PATH_COLORS[followed.indexOf(id) % PATH_COLORS.length]!
+      : null;
+  const travelerName = (id: string) => model.travelersById.get(id)?.name ?? id;
   const selectedPin = selectedPinId ? model.pinsById.get(selectedPinId) : null;
   const pinnedIds = new Set(view.pins.map((p) => p.entityId));
   const unplaced = editing
@@ -484,6 +522,20 @@ export function MapViewer({
         </section>
       )}
 
+      <ShowPanel
+        display={display}
+        onDisplay={setDisplay}
+        travelers={view.travelers}
+        focusIds={focusIds}
+        onFocus={setFocus}
+        onFollow={(ids) =>
+          setFollowed((current) => [
+            ...current,
+            ...ids.filter((id) => !current.includes(id)),
+          ])
+        }
+      />
+
       <section aria-label="Near this time" className="space-y-2">
         <h2 className="text-sm font-semibold">
           {model.range ? `Around ${time(at)}` : "Events"}
@@ -516,11 +568,17 @@ export function MapViewer({
             items={underWay.map((journey) => {
               const length = lengthOf(model, journeyLine(model, journey));
               const from = model.placesById.get(journey.fromLocationId!)?.name;
+              const travelers = journey.entityIds
+                .filter((id) => model.travelersById.has(id))
+                .filter((id) => !focus || focus.has(id))
+                .map(travelerName)
+                .sort((a, b) => a.localeCompare(b));
               return {
                 key: journey.id,
                 when: `${time(journey.start)} to ${time(journey.end)}`,
                 name: journey.name,
                 place: `from ${from ?? "?"}${length ? `, ${length}` : ""}`,
+                people: travelers.join(", "),
                 onSelect: () => selectPin(journey.locationId),
               };
             })}
@@ -531,31 +589,35 @@ export function MapViewer({
 
       <section aria-label="Who is where" className="space-y-2">
         <h2 className="text-sm font-semibold">Who is where</h2>
-        {groups.length === 0 ? (
+        {groups.length === 0 && onTheWay.length === 0 ? (
           <p className="text-muted-foreground">
-            Nobody is on this map at this time.
+            {focus
+              ? "Nobody you chose is on this map at this time."
+              : "Nobody is on this map at this time."}
           </p>
         ) : (
           <ul className="space-y-2">
-            {groups.map((group) => (
-              <li key={group.pin.entityId}>
-                <p className="text-xs text-muted-foreground">
-                  {group.pin.name}
-                </p>
+            {[
+              ...groups.map((group) => ({
+                key: group.pin.entityId,
+                heading: group.pin.name,
+                travelers: group.travelers,
+              })),
+              ...onTheWay.map((group) => ({
+                key: `to:${group.to.entityId}`,
+                heading: `On the way to ${group.to.name}`,
+                travelers: group.travelers,
+              })),
+            ].map((group) => (
+              <li key={group.key}>
+                <p className="text-xs text-muted-foreground">{group.heading}</p>
                 <ul>
                   {group.travelers.map(({ traveler, dead }) => (
                     <li key={traveler.id}>
                       <FollowRow
                         id={traveler.id}
                         name={dead ? `${traveler.name} (dead)` : traveler.name}
-                        color={
-                          followed.includes(traveler.id)
-                            ? PATH_COLORS[
-                                followed.indexOf(traveler.id) %
-                                  PATH_COLORS.length
-                              ]!
-                            : null
-                        }
+                        color={pathColor(traveler.id)}
                         onToggle={() => toggleFollow(traveler.id)}
                       />
                     </li>
@@ -578,7 +640,9 @@ export function MapViewer({
         {view.travelers.length > 0 && (
           <Combobox
             options={view.travelers
-              .filter((t) => !followed.includes(t.id))
+              .filter(
+                (t) => !followed.includes(t.id) && (!focus || focus.has(t.id)),
+              )
               .map((t) => ({ value: t.id, label: t.name }))}
             value=""
             onValueChange={(id) => id && toggleFollow(id)}
@@ -589,6 +653,7 @@ export function MapViewer({
         {followed.length > 0 && (
           <ul aria-label="Followed" className="space-y-1">
             {followed.map((id, index) => {
+              if (focus && !focus.has(id)) return null;
               const traveler = model.travelersById.get(id)!;
               const where = placeOf(model, id, at);
               return (
@@ -638,15 +703,21 @@ export function MapViewer({
             name={view.map.name}
             pins={view.pins}
             groups={groups}
-            routes={view.routes}
+            routes={shown.routes}
+            dimmedRouteIds={shown.dimmedIds}
             paths={paths}
             activePlaceIds={activePlaceIds}
-            movers={movers.map((mover) => ({
-              id: mover.traveler.id,
-              name: mover.traveler.name,
-              point: mover.point,
-              dead: mover.dead,
+            movers={movers.map((group) => ({
+              key: group.key,
+              point: group.point,
+              travelers: group.travelers.map(({ traveler, dead }) => ({
+                id: traveler.id,
+                name: traveler.name,
+                dead,
+              })),
             }))}
+            showPlaceNames={display.placeNames}
+            showPeopleNames={display.peopleNames}
             tracing={tracing}
             selectedPinId={selectedPinId}
             onSelectPin={selectPin}
@@ -777,6 +848,115 @@ function RoutePanel({
   );
 }
 
+const DISPLAY_CHOICES: { key: keyof MapDisplay; label: string }[] = [
+  { key: "routes", label: "Routes" },
+  { key: "journeys", label: "Journeys" },
+  { key: "placeNames", label: "Place names" },
+  { key: "peopleNames", label: "People's names" },
+];
+
+/**
+ * What the map draws, and the people it shows. With people chosen, the map
+ * shows only them and their journeys, and dims roads they never travel.
+ */
+function ShowPanel({
+  display,
+  onDisplay,
+  travelers,
+  focusIds,
+  onFocus,
+  onFollow,
+}: {
+  display: MapDisplay;
+  onDisplay: (display: MapDisplay) => void;
+  travelers: MapView["travelers"];
+  focusIds: string[];
+  onFocus: (ids: string[]) => void;
+  /** Follows the travels of these people. */
+  onFollow: (ids: string[]) => void;
+}) {
+  const name = (id: string) =>
+    travelers.find((traveler) => traveler.id === id)?.name ?? id;
+  return (
+    <section aria-label="Show" className="space-y-2">
+      <h2 className="text-sm font-semibold">Show</h2>
+      <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+        {DISPLAY_CHOICES.map(({ key, label }) => (
+          <div key={key} className="flex items-center gap-2">
+            <Checkbox
+              id={`map-show-${key}`}
+              checked={display[key]}
+              onCheckedChange={(checked) =>
+                onDisplay({ ...display, [key]: checked === true })
+              }
+            />
+            <Label htmlFor={`map-show-${key}`} className="text-xs font-normal">
+              {label}
+            </Label>
+          </div>
+        ))}
+      </div>
+      {travelers.length > 0 && (
+        <div className="space-y-1">
+          {focusIds.length > 0 && (
+            <ul aria-label="Only these people" className="flex flex-wrap gap-1">
+              {focusIds.map((id) => (
+                <li
+                  key={id}
+                  className="flex items-center gap-1 rounded-md border px-1.5 text-xs"
+                >
+                  {name(id)}
+                  <button
+                    type="button"
+                    aria-label={`Show everyone, not only ${name(id)}`}
+                    onClick={() =>
+                      onFocus(focusIds.filter((other) => other !== id))
+                    }
+                  >
+                    <X className="size-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Combobox
+            options={travelers
+              .filter((traveler) => !focusIds.includes(traveler.id))
+              .map((traveler) => ({
+                value: traveler.id,
+                label: traveler.name,
+              }))}
+            value=""
+            onValueChange={(id) => {
+              if (id) onFocus([...focusIds, id]);
+            }}
+            placeholder={
+              focusIds.length > 0
+                ? "Add someone..."
+                : "Show only these people..."
+            }
+            searchPlaceholder="Search characters..."
+          />
+          {focusIds.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onFollow(focusIds)}
+              >
+                Follow their travels
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onFocus([])}>
+                Show everyone
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function FollowRow({
   id,
   name,
@@ -820,6 +1000,8 @@ function StoryList({
     when: string;
     name: string;
     place?: string;
+    /** Who takes part, such as a journey's travelers. */
+    people?: string;
     onSelect?: () => void;
   }[];
   empty: string;
@@ -837,6 +1019,9 @@ function StoryList({
               {item.when}
               {item.place ? ` · ${item.place}` : ""}
             </span>
+            {item.people && (
+              <span className="block text-xs">{item.people}</span>
+            )}
           </>
         );
         return (

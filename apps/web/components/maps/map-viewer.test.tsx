@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MapView } from "@loreum/types";
-import { mapFixture } from "@/lib/maps/test-fixtures";
+import { journeyFixture, mapFixture } from "@/lib/maps/test-fixtures";
 import { MapViewer, type MapEditing } from "./map-viewer";
 
 // jsdom has no layout; the map frame and image are given a size so the
@@ -24,6 +24,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 function renderViewer(
@@ -357,6 +358,41 @@ describe("MapViewer", () => {
       });
     });
 
+    it("creates an arrival event with the journey", () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
+      fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
+        button: 0,
+        pointerId: 1,
+      });
+      choose("Arrives at an event", "New event");
+      expect(screen.getByLabelText("New event")).toHaveProperty(
+        "value",
+        "Arrival at Yavin 4",
+      );
+      fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+        target: { value: "4" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save journey" }));
+
+      expect(editing.onRecordJourney).toHaveBeenCalledWith({
+        travelerSlugs: ["luke"],
+        fromSlug: "tatooine",
+        to: { slug: "yavin" },
+        waypoints: [],
+        name: "Journey to Yavin 4",
+        arrivalEvent: { name: "Arrival at Yavin 4" },
+        date: "19 BBY",
+        dateValue: -19,
+        endDateValue: -15,
+      });
+    });
+
     it("offers only travelers at the place when they leave, and those with no place yet", () => {
       renderViewer(editingHandlers());
 
@@ -451,9 +487,8 @@ describe("MapViewer", () => {
       // 42 steps of 0.5 reach 2 ABY, half way through the journey.
       stepForward(42);
 
-      const marker = container.querySelector(
-        '[data-moving="Han"]',
-      )!.parentElement!;
+      const marker =
+        container.querySelector<HTMLElement>('[data-mover="Han"]')!;
       expect(parseFloat(marker.style.left)).toBeCloseTo(35);
       expect(parseFloat(marker.style.top)).toBeCloseTo(20);
       expect(
@@ -461,6 +496,172 @@ describe("MapViewer", () => {
           "Journey to Yavin 4",
         ),
       ).toBeTruthy();
+    });
+  });
+
+  describe("travelers on the way", () => {
+    // 42 steps of 0.5 from 19 BBY reach 2 ABY, half way from Yavin 4 to
+    // Tatooine.
+    it("names who travels on each journey under way", () => {
+      renderViewer(undefined, journeyFixture());
+      stepForward(42);
+
+      const underWay = within(
+        screen.getByRole("region", { name: "Under way" }),
+      );
+      expect(underWay.getByText("The Kessel detour")).toBeTruthy();
+      expect(underWay.getByText("Chewbacca, Han")).toBeTruthy();
+    });
+
+    it("lists travelers on the way in Who is where, ready to follow", () => {
+      renderViewer(undefined, journeyFixture());
+      stepForward(42);
+
+      const group = whoIsWhere()
+        .getByText("On the way to Tatooine")
+        .closest("li")!;
+      expect(
+        within(group)
+          .getAllByRole("checkbox")
+          .map((box) => box.getAttribute("aria-label")),
+      ).toEqual(["Show Chewbacca's path", "Show Han's path"]);
+    });
+
+    it("draws travelers on one journey as one marker that lists them", () => {
+      const { container } = renderViewer(undefined, journeyFixture());
+      stepForward(42);
+
+      const markers = container.querySelectorAll("[data-mover]");
+      expect(
+        [...markers].map((marker) => marker.getAttribute("data-mover")),
+      ).toEqual(["Chewbacca, Han"]);
+      expect(
+        within(screen.getByRole("list", { name: "On the way: Chewbacca, Han" }))
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Chewbacca", "Han"]);
+    });
+  });
+
+  describe("what the map shows", () => {
+    const toggle = (name: string) =>
+      fireEvent.click(
+        within(screen.getByRole("region", { name: "Show" })).getByRole(
+          "checkbox",
+          { name },
+        ),
+      );
+
+    it("hides roads but keeps journeys' routes when Routes is off", () => {
+      const { container } = renderViewer(undefined, journeyFixture());
+      toggle("Routes");
+
+      expect(
+        [...container.querySelectorAll("[data-route]")].map((route) =>
+          route.getAttribute("data-route"),
+        ),
+      ).toEqual(["route-run"]);
+    });
+
+    it("hides journeys' routes and travelers on the road when Journeys is off", () => {
+      const { container } = renderViewer(undefined, journeyFixture());
+      stepForward(42);
+      toggle("Journeys");
+
+      expect(
+        [...container.querySelectorAll("[data-route]")].map((route) =>
+          route.getAttribute("data-route"),
+        ),
+      ).toEqual(["route-dune-run"]);
+      expect(container.querySelector("[data-mover]")).toBeNull();
+    });
+
+    it("keeps pins but hides their names when Place names is off", () => {
+      renderViewer();
+      toggle("Place names");
+
+      const pin = screen.getByRole("button", { name: "Tatooine, 2 here" });
+      expect(pin.textContent).toBe("");
+    });
+
+    it("hides who is at each pin and on the road when People's names is off", () => {
+      const { container } = renderViewer(undefined, journeyFixture());
+      stepForward(42);
+      toggle("People's names");
+
+      expect(screen.queryByRole("list", { name: "At Yavin 4" })).toBeNull();
+      expect(container.querySelector("[data-moving]")).toBeNull();
+      expect(container.querySelectorAll("[data-mover]")).toHaveLength(1);
+    });
+
+    it("remembers the choices for the map in this browser", () => {
+      const { unmount } = renderViewer();
+      toggle("Routes");
+      toggle("People's names");
+      unmount();
+
+      renderViewer();
+
+      const show = within(screen.getByRole("region", { name: "Show" }));
+      expect(
+        ["Routes", "Journeys", "Place names", "People's names"].map((name) =>
+          show.getByRole("checkbox", { name }).getAttribute("aria-checked"),
+        ),
+      ).toEqual(["false", "true", "true", "false"]);
+    });
+  });
+
+  describe("showing only chosen people", () => {
+    it("shows only the chosen people at their places", () => {
+      renderViewer();
+      choose("Show only these people...", "Luke");
+
+      expect(
+        whoIsWhere()
+          .getAllByLabelText(/'s path$/)
+          .map((box) => box.getAttribute("aria-label")),
+      ).toEqual(["Show Luke's path"]);
+      expect(
+        within(screen.getByRole("list", { name: "At Tatooine" }))
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Luke"]);
+    });
+
+    it("leaves out journeys without the chosen people and dims roads they don't travel", () => {
+      const { container } = renderViewer(undefined, journeyFixture());
+      stepForward(42);
+      choose("Show only these people...", "Luke");
+
+      expect(
+        [...container.querySelectorAll("[data-route]")].map((route) => [
+          route.getAttribute("data-route"),
+          route.hasAttribute("data-dimmed"),
+        ]),
+      ).toEqual([["route-dune-run", true]]);
+      expect(container.querySelector("[data-mover]")).toBeNull();
+      expect(screen.queryByRole("region", { name: "Under way" })).toBeNull();
+    });
+
+    it("follows the chosen people's travels and shows everyone again when cleared", () => {
+      renderViewer();
+      choose("Show only these people...", "Luke");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Follow their travels" }),
+      );
+
+      expect(
+        within(screen.getByRole("list", { name: "Followed" })).getByText(
+          "Luke",
+        ),
+      ).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show everyone" }));
+      expect(
+        whoIsWhere()
+          .getAllByLabelText(/'s path$/)
+          .map((box) => box.getAttribute("aria-label")),
+      ).toEqual(["Show Luke's path", "Show Obi-Wan's path"]);
     });
   });
 

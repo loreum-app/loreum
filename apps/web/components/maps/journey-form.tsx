@@ -106,6 +106,9 @@ export function JourneyForm({
     return stored === null ? "" : String(stored);
   });
   const [eventId, setEventId] = useState("");
+  // The name of an arrival event to create with the journey; null for none.
+  // Tying the arrival to an existing event and creating one are exclusive.
+  const [newEventName, setNewEventName] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -250,6 +253,11 @@ export function JourneyForm({
               },
       waypoints: between,
       name: name.trim() || `Journey to ${destinationName}`,
+      ...(newEventName !== null && {
+        arrivalEvent: {
+          name: newEventName.trim() || `Arrival at ${destinationName}`,
+        },
+      }),
       ...journeyDates(leaves, arrives, view.calendar),
     };
     if (Number(pace) > 0) savePace(view.map.id, Number(pace));
@@ -534,21 +542,58 @@ export function JourneyForm({
             {distance !== null && `, ${distanceLabel(distance, unit)}`}
           </p>
           <div className="space-y-1">
-            <Label htmlFor="journey-event" className="text-xs">
-              Arrives at an event
+            <Label
+              htmlFor={
+                newEventName === null ? "journey-event" : "journey-new-event"
+              }
+              className="text-xs"
+            >
+              {newEventName === null ? "Arrives at an event" : "New event"}
             </Label>
-            <Combobox
-              id="journey-event"
-              options={events.map((event) => ({
-                value: event.id,
-                label: event.name,
-              }))}
-              value={eventId}
-              onValueChange={setEventId}
-              placeholder="None: give a length or a date"
-              searchPlaceholder="Search events..."
-              clearLabel="No event"
-            />
+            {newEventName === null ? (
+              <Combobox
+                id="journey-event"
+                options={events.map((event) => ({
+                  value: event.id,
+                  label: event.name,
+                }))}
+                value={eventId}
+                onValueChange={setEventId}
+                placeholder="None: give a length or a date"
+                searchPlaceholder="Search events..."
+                clearLabel="No event"
+                onCreate={(query) => {
+                  setEventId("");
+                  setNewEventName(query || `Arrival at ${destinationName}`);
+                }}
+                createLabel="New event"
+              />
+            ) : (
+              <>
+                <div className="flex items-center gap-1">
+                  <Input
+                    id="journey-new-event"
+                    value={newEventName}
+                    maxLength={200}
+                    placeholder={`Arrival at ${destinationName}`}
+                    onChange={(event) => setNewEventName(event.target.value)}
+                    className="h-8"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="No arrival event"
+                    onClick={() => setNewEventName(null)}
+                  >
+                    <X />
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Saved with the journey at {destinationName} when they arrive,
+                  with the travelers.
+                </p>
+              </>
+            )}
             {tiedEvent && (
               <p className="text-xs text-muted-foreground">
                 The journey arrives when {tiedEvent.name} starts.

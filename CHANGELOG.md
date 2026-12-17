@@ -9,6 +9,8 @@
 - Record a party's journey on a map, and watch the travelers move along the way as the time changes.
 - Mark minor places as waypoints, which maps draw as dots and lists of places leave out.
 - Give a map a scale to measure distances and see how long routes and journeys are.
+- Choose what a map shows: routes, journeys, place names, and people's names, or only the people you pick.
+- See who travels on each journey, and create an event for a journey's arrival as you record it.
 
 ### Sign-in
 

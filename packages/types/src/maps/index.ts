@@ -227,6 +227,12 @@ export interface RecordJourneyRequest {
   /** The journey's event name; "Journey to <place>" when left out. */
   name?: string;
   /**
+   * Also creates an event for the arrival, in the same history entry: set at
+   * the destination, at the arrival date, with the travelers as participants.
+   * Its name defaults to "Arrival at <place>".
+   */
+  arrivalEvent?: { name?: string };
+  /**
    * When it leaves: an ISO date in a standard calendar, the date's label in
    * a custom one (as for a timeline event).
    */
@@ -243,4 +249,6 @@ export interface RecordJourneyResponse {
   /** The destination, new or existing. */
   toSlug: string;
   routeId: string;
+  /** The arrival event, when the request asked for one. */
+  arrivalEventId: string | null;
 }
