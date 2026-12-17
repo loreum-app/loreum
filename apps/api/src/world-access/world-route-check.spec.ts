@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import { Controller, Get, Post, UseGuards } from "@nestjs/common";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { WorldAccess } from "./world-access.decorator";

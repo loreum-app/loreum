@@ -2,8 +2,9 @@ import type { ApiKeyPermission, Project } from "../../generated/prisma/client";
 import type { AuthUser } from "../auth/types/jwt.types";
 
 /**
- * A person's role in a world. The owner (Project.ownerId) is the GM; members
- * (co-authors and players) arrive with world members, see
+ * A person's role in a world. The owner (Project.ownerId) is the world's
+ * admin. Members arrive later as AUTHOR (an Author/GM, with or without admin
+ * rights) and PLAYER; see
  * docs/superpowers/specs/2026-12-15-collaboration-and-knowledge.md.
  */
 export type WorldRole = "OWNER";
@@ -13,10 +14,18 @@ export type WorldRole = "OWNER";
  * - read: read the world as the viewer may see it.
  * - write: actions a player may take, such as editing an assigned character,
  *   uploading its pictures, or undoing their own history entries.
- * - author: create and edit the world's records and settings.
- * - owner: the world's address, visibility, deletion, and full export.
+ * - author: create and edit the world's records, calendar, and story cutoff.
+ * - admin: the owner and Authors/GMs with admin rights: world settings such as
+ *   visibility and address, full export, and managing players.
+ * - owner: the owner alone: billing, seats, and deleting the world.
  */
-const WORLD_ACCESS_LEVELS = ["read", "write", "author", "owner"] as const;
+const WORLD_ACCESS_LEVELS = [
+  "read",
+  "write",
+  "author",
+  "admin",
+  "owner",
+] as const;
 export type WorldAccessLevel = (typeof WORLD_ACCESS_LEVELS)[number];
 
 const LEVELS_BY_ROLE: Record<WorldRole, ReadonlySet<WorldAccessLevel>> = {

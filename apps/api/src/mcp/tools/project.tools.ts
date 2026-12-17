@@ -386,7 +386,7 @@ export function registerProjectWriteTools(
     },
     async (input) =>
       deps.projects.update(
-        await mcpViewer(deps.worldAccess, ctx, "owner"),
+        await mcpViewer(deps.worldAccess, ctx, "admin"),
         input,
         auditContextFromMcp(ctx),
       ),
@@ -400,7 +400,7 @@ export function registerProjectWriteTools(
     },
     async ({ kind, name, url }) =>
       deps.projects.saveCredit(
-        await mcpViewer(deps.worldAccess, ctx, "author"),
+        await mcpViewer(deps.worldAccess, ctx, "admin"),
         { kind, name: trimToNull(name), url: trimToNull(url) },
         auditContextFromMcp(ctx),
       ),

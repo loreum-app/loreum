@@ -71,7 +71,7 @@ export class ProjectsController {
     return this.projectsService.findAllByUser(user.id);
   }
 
-  @WorldAccess("owner")
+  @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
   @Get(":slug/export")
   @Throttle(THROTTLE_TIERS.export)
@@ -97,7 +97,7 @@ export class ProjectsController {
     );
   }
 
-  @WorldAccess("owner")
+  @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
   @Post(":slug/export/image-links")
   // A POST only because the id list is too long for a query string.
@@ -204,7 +204,7 @@ export class ProjectsController {
     };
   }
 
-  @WorldAccess("author")
+  @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
   @Put(":slug/credit")
   @ApiOperation({ summary: "Set who this world credits on its public pages" })
@@ -236,7 +236,7 @@ export class ProjectsController {
     return viewer.project;
   }
 
-  @WorldAccess("owner")
+  @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
   @Patch(":slug")
   @ApiOperation({ summary: "Update a project" })
