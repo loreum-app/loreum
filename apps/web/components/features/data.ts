@@ -198,6 +198,7 @@ export const features: Feature[] = [
       },
     ],
     related: ["timeline", "entities", "public-wiki"],
+    docs: { label: "Maps and journeys", href: "/docs/maps" },
   },
   {
     slug: "lore",

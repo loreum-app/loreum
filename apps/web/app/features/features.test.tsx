@@ -61,9 +61,14 @@ describe("the maps feature page", () => {
     ]);
   });
 
-  it("leaves out the documentation link, since maps have no guide yet", async () => {
+  it("links to the maps guide in the docs", async () => {
     render(await FeaturePage(mapsParams));
-    expect(screen.queryByText("Documentation")).toBeNull();
+    const docs = screen.getByText("Documentation").parentElement!;
+    expect(within(docs).getByRole("link")).toHaveAttribute(
+      "href",
+      "/docs/maps",
+    );
+    expect(within(docs).getByText("Maps and journeys")).toBeInTheDocument();
   });
 
   it("describes itself in its title and description", async () => {
