@@ -125,7 +125,7 @@ describe("Pricing page", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Up to 10 players per world, arriving with collaboration",
+        "Up to 10 players per world for game masters and their tabletop groups, arriving with collaboration",
       ),
     ).toBeInTheDocument();
     expect(

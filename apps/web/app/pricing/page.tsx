@@ -62,7 +62,7 @@ const tiers: Tier[] = [
       "10 GB of image storage",
       "More storage at $2 a month or $20 a year per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
-      "Up to 10 players per world, arriving with collaboration",
+      "Up to 10 players per world for game masters and their tabletop groups, arriving with collaboration",
     ],
   },
   {
