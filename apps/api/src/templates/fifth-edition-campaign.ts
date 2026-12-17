@@ -131,18 +131,35 @@ function onSheet(fields: TemplateField[]): TemplateField[] {
   return fields.map((field) => ({ ...field, placement: "sheet" }));
 }
 
-/** The six ability scores, shown with their modifiers. */
+/**
+ * The six ability scores as score boxes, each with its calculated modifier,
+ * (score - 10) / 2 rounded down, shown inside the box.
+ */
 function abilityScores(section: string): TemplateField[] {
-  return ABILITIES.map((ability): TemplateField => ({
-    key: ability.toLowerCase(),
-    label: ability,
-    type: "number",
-    min: 1,
-    max: 30,
-    step: 1,
-    abilityModifier: true,
-    section,
-  }));
+  return ABILITIES.flatMap((ability): TemplateField[] => {
+    const key = ability.toLowerCase();
+    return [
+      {
+        key,
+        label: ability,
+        type: "number",
+        min: 1,
+        max: 30,
+        step: 1,
+        display: "box",
+        boxNote: `${key}_modifier`,
+        section,
+      },
+      {
+        key: `${key}_modifier`,
+        label: `${ability} modifier`,
+        type: "calculated",
+        formula: `floor((${key} - 10) / 2)`,
+        format: "signed",
+        section,
+      },
+    ];
+  });
 }
 
 function spellSlots(): TemplateField[] {
@@ -246,7 +263,7 @@ const CHARACTER_FIELDS: TemplateField[] = [
       label: "Initiative bonus",
       type: "number",
       step: 1,
-      signed: true,
+      format: "signed",
       section: "Combat",
     },
     {
@@ -294,7 +311,7 @@ const CHARACTER_FIELDS: TemplateField[] = [
       type: "number",
       min: 0,
       step: 1,
-      signed: true,
+      format: "signed",
       section: "Combat",
     },
     {
@@ -377,7 +394,7 @@ const CHARACTER_FIELDS: TemplateField[] = [
       label: "Spell attack bonus",
       type: "number",
       step: 1,
-      signed: true,
+      format: "signed",
       section: "Spellcasting",
     },
     ...spellSlots(),

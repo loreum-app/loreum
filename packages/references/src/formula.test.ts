@@ -651,6 +651,7 @@ describe("checkFormulas", () => {
           key: "dps",
           label: "DPS",
           message: "DPS uses Attack speed, which uses DPS.",
+          cycle: true,
         },
       ],
     );

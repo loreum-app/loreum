@@ -149,25 +149,16 @@ describe("resolveFields", () => {
 });
 
 describe("ability scores", () => {
-  const strength = {
-    key: "strength",
-    label: "Strength",
-    type: "number" as const,
-    abilityModifier: true,
-  };
+  const abilities =
+    FIFTH_EDITION_CAMPAIGN.builtInTypes.CHARACTER!.fields.filter(
+      (f) => f.section === "Ability scores",
+    );
 
-  it("are shown with their modifier, rounded down", () => {
-    expect(
-      describeFields([strength], { strength: 16 }).map((f) => [
-        f.display,
-        f.modifier,
-      ]),
-    ).toEqual([["16 (+3)", 3]]);
-    expect(
-      [9, 10].map(
-        (strengthScore) =>
-          describeFields([strength], { strength: strengthScore })[0]?.display,
-      ),
-    ).toEqual(["9 (-1)", "10 (+0)"]);
+  it("show their modifier, rounded down, with its sign", () => {
+    const modifier = (strength: number) =>
+      describeFields(abilities, { strength }).find(
+        (f) => f.key === "strength_modifier",
+      )?.display;
+    expect([16, 9, 10].map(modifier)).toEqual(["+3", "\u22121", "+0"]);
   });
 });

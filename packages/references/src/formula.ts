@@ -391,6 +391,8 @@ export interface FormulaProblem {
   label: string;
   /** The problem in a sentence: "Unknown field: cooldwn. Did you mean Cooldown?" */
   message: string;
+  /** True when the problem is a loop between formulas, named in `message`. */
+  cycle?: true;
 }
 
 /** A formula's place in a schema, which decides how its names resolve. */
@@ -769,6 +771,7 @@ export function checkFormulas(
       key: cycle[0]!,
       label: labels[0]!,
       message: describeCycle(labels),
+      cycle: true,
     });
   }
   return problems;

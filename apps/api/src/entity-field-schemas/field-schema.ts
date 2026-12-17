@@ -7,19 +7,37 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsPositive,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
   ValidateNested,
 } from "class-validator";
-import type { FieldDefinition, FieldPlacement, FieldType } from "@loreum/types";
+import {
+  DICE_PATTERN,
+  checkFormulas,
+  evaluateSheet,
+  formatFieldValue,
+  formulaInputs,
+  isFormulaError,
+  listInWords,
+  type EvaluateOptions,
+} from "@loreum/references";
+import type {
+  FieldDefinition,
+  FieldPlacement,
+  FieldType,
+  NumberFormat,
+} from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 
-export type { FieldDefinition, FieldPlacement, FieldType };
+export type { FieldDefinition, FieldPlacement, FieldType, NumberFormat };
 
 export const FIELD_TYPES = [
   "text",
@@ -31,7 +49,27 @@ export const FIELD_TYPES = [
   "date",
   "url",
   "entity_ref",
+  "dice",
+  "pool",
+  "calculated",
 ] as const satisfies readonly FieldType[];
+
+export const NUMBER_FORMATS = [
+  "plain",
+  "signed",
+  "percent",
+  "target",
+] as const satisfies readonly NumberFormat[];
+
+export const FIELD_DISPLAYS = ["cell", "box"] as const;
+
+export const POOL_STYLES = ["bar", "pips", "count"] as const;
+
+/** Most tick boxes a pool shown as pips can have. */
+export const MAX_PIPS = 30;
+
+/** Most digits a number can show after the point. */
+export const MAX_DECIMALS = 6;
 
 export const FIELD_PLACEMENTS = [
   "summary",
@@ -49,15 +87,20 @@ export const FIELD_KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 export const MAX_KINDS = 50;
 export const KIND_MAX_LENGTH = 60;
 
-/** Options that only make sense on a number field. */
-const NUMBER_OPTIONS = [
-  "unit",
-  "min",
-  "max",
-  "step",
-  "abilityModifier",
-  "signed",
-] as const;
+/** The field types each type-specific option applies to. */
+const OPTION_TYPES = {
+  unit: ["number", "calculated"],
+  min: ["number"],
+  max: ["number"],
+  step: ["number"],
+  format: ["number", "calculated"],
+  decimals: ["number", "calculated", "pool"],
+  display: ["number", "calculated"],
+  boxNote: ["number", "calculated"],
+  poolStyle: ["pool"],
+  maxFormula: ["pool"],
+  formula: ["calculated"],
+} as const satisfies Partial<Record<keyof FieldDefinition, FieldType[]>>;
 
 const FINITE = { allowNaN: false, allowInfinity: false } as const;
 
@@ -151,18 +194,88 @@ export class FieldDefinitionDto implements FieldDefinition {
   step?: number;
 
   @ApiPropertyOptional({
+    enum: NUMBER_FORMATS,
     description:
-      "Number fields only: show the value as a fifth edition ability score, with its modifier, (value - 10) / 2 rounded down, after it",
-    example: true,
+      'Number and calculated fields: how the number reads. "signed" shows its sign (+3, −1); "percent" is stored as a fraction (0.253) and shown as 25.3%; "target" is a roll to beat, stored as 3 and shown as 3+. Plain when left out.',
+    example: "signed",
+  })
+  @IsOptional()
+  @IsIn(NUMBER_FORMATS)
+  format?: NumberFormat;
+
+  @ApiPropertyOptional({
+    description:
+      "Number, calculated, and pool fields: digits shown after the point, 0 to 6. Display only; values are not rounded.",
+    example: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_DECIMALS)
+  decimals?: number;
+
+  @ApiPropertyOptional({
+    enum: FIELD_DISPLAYS,
+    description:
+      'Number and calculated fields: "box" shows a large score box on the sheet, "cell" (the default) a grid cell.',
+    example: "box",
+  })
+  @IsOptional()
+  @IsIn(FIELD_DISPLAYS)
+  display?: "cell" | "box";
+
+  @ApiPropertyOptional({
+    description:
+      'A box\'s second line: the key of a calculated field of the same type and kind, such as strength_modifier. Needs display "box".',
+    example: "strength_modifier",
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  boxNote?: string;
+
+  @ApiPropertyOptional({
+    enum: POOL_STYLES,
+    description: `Pool fields: a bar (the default), tick boxes ("pips", a maximum of ${MAX_PIPS} at most), or a count such as 31 / 45.`,
+    example: "bar",
+  })
+  @IsOptional()
+  @IsIn(POOL_STYLES)
+  poolStyle?: "bar" | "pips" | "count";
+
+  @ApiPropertyOptional({
+    description:
+      "Pool fields: a formula for the maximum, such as stamina * 20. Values then store only current.",
+    example: "stamina * 20",
+  })
+  @IsOptional()
+  @IsString()
+  maxFormula?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Calculated fields (required): the formula, over field keys, such as damage * hits / cooldown.",
+    example: "damage * hits / cooldown",
+  })
+  @IsOptional()
+  @IsString()
+  formula?: string;
+
+  /** Refused with a message naming display "box" and boxNote, its replacement. */
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'Refused since 0.13: use display "box" with a calculated boxNote.',
   })
   @IsOptional()
   @IsBoolean()
   abilityModifier?: boolean;
 
+  /** Refused with a message naming format "signed", its replacement. */
   @ApiPropertyOptional({
-    description:
-      'Number fields only: show the value with its sign, as for a bonus: "+3", "+0", "-1". Not combined with abilityModifier',
-    example: true,
+    deprecated: true,
+    description: 'Refused since 0.13: use format "signed".',
   })
   @IsOptional()
   @IsBoolean()
@@ -241,11 +354,14 @@ const LEGACY_BUILT_IN_SLUGS: Record<string, string> = {
 type IncomingField = FieldDefinition & { entityTypeSlug?: string };
 
 /**
- * Rules shared by REST and MCP: unique keys, options for select types, number
- * options only on number fields with min no greater than max, signed and
- * abilityModifier not both set, non-blank
- * sections, a reference target only on entity_ref fields, and the key format
- * for keys not already in the stored schema.
+ * Rules shared by REST and MCP: unique keys, options for select types,
+ * type-specific options only on their types (see OPTION_TYPES) with min no
+ * greater than max, a formula on every calculated field, box notes that name
+ * a calculated field of the same kind, non-blank sections, a reference target
+ * only on entity_ref fields, and the key format for keys not already in the
+ * stored schema. The 0.12 options abilityModifier and signed are refused with
+ * their replacements. Formulas are checked once the schema is prepared (see
+ * assertValidFormulas).
  */
 function assertValidFieldSchema(
   fields: IncomingField[],
@@ -269,21 +385,42 @@ function assertValidFieldSchema(
         `Field "${field.key}" is a ${field.type} field and needs at least one option.`,
       );
     }
-    if (field.type !== "number") {
-      const misplaced = NUMBER_OPTIONS.filter((o) => field[o] !== undefined);
-      if (misplaced.length) {
+    if (field.abilityModifier !== undefined) {
+      throw new BadRequestException(
+        `Field "${field.key}" uses abilityModifier, which is no longer supported. Use display "box" with a boxNote naming a calculated field, such as ${field.key}_modifier with the formula floor((${field.key} - 10) / 2).`,
+      );
+    }
+    if (field.signed !== undefined) {
+      throw new BadRequestException(
+        `Field "${field.key}" uses signed, which is no longer supported. Use format "signed" instead.`,
+      );
+    }
+    for (const [option, types] of Object.entries(OPTION_TYPES)) {
+      if (
+        field[option as keyof typeof OPTION_TYPES] !== undefined &&
+        !(types as readonly string[]).includes(field.type)
+      ) {
         throw new BadRequestException(
-          `Field "${field.key}" is a ${field.type} field; ${misplaced.join(", ")} only apply to number fields.`,
+          `Field "${field.key}" is a ${field.type} field; ${option} only applies to ${listInWords(types).replace(/ and /, " or ")} fields.`,
         );
       }
     }
-    // An ability score is shown unsigned with its signed modifier; a signed
-    // score as well would read as "+16 (+3)".
-    if (field.abilityModifier && field.signed) {
+    if (
+      field.decimals !== undefined &&
+      (!Number.isInteger(field.decimals) ||
+        field.decimals < 0 ||
+        field.decimals > MAX_DECIMALS)
+    ) {
       throw new BadRequestException(
-        `Field "${field.key}" can't be both signed and an ability score; an ability score already shows its modifier with a sign.`,
+        `Field "${field.key}" shows ${field.decimals} decimals; choose a whole number from 0 to ${MAX_DECIMALS}.`,
       );
     }
+    if (field.type === "calculated" && !field.formula?.trim()) {
+      throw new BadRequestException(
+        `Field "${field.key}" is a calculated field and needs a formula, such as damage * hits / cooldown.`,
+      );
+    }
+    if (field.boxNote !== undefined) assertValidBoxNote(field, fields);
     if (
       field.type !== "entity_ref" &&
       (field.entityTypeId !== undefined || field.entityTypeSlug !== undefined)
@@ -307,6 +444,49 @@ function assertValidFieldSchema(
       );
     }
   }
+}
+
+/** A box note names a calculated field of the same kind, on a field shown as a box. */
+function assertValidBoxNote(
+  field: FieldDefinition,
+  fields: FieldDefinition[],
+): void {
+  if (field.display !== "box") {
+    throw new BadRequestException(
+      `Field "${field.key}" has a boxNote but isn't shown as a box; set display to "box".`,
+    );
+  }
+  const note = fields.find((f) => f.key === field.boxNote);
+  if (!note) {
+    throw new BadRequestException(
+      `Field "${field.key}" has the box note "${field.boxNote}", which is not a field of this type.`,
+    );
+  }
+  if (note.type !== "calculated") {
+    throw new BadRequestException(
+      `Field "${field.key}" has the box note "${note.key}", which is a ${note.type} field; a box note must be a calculated field.`,
+    );
+  }
+  if ((note.kind?.trim() || undefined) !== (field.kind?.trim() || undefined)) {
+    throw new BadRequestException(
+      `Field "${field.key}" has the box note "${note.key}", which belongs to ${note.kind ? `the kind "${note.kind}"` : "every kind"}; a box note must belong to the same kind as its box.`,
+    );
+  }
+}
+
+/**
+ * Every formula in a prepared schema parses, reads fields that exist (of the
+ * formula's own kind, or of none), and takes part in no loop. Reading a field
+ * of a linked record (weapon.dps) is refused until links are loaded on read.
+ */
+function assertValidFormulas(fields: FieldDefinition[]): void {
+  const [problem] = checkFormulas(fields);
+  if (!problem) return;
+  throw new BadRequestException(
+    problem.cycle
+      ? `These formulas use each other in a loop: ${problem.message}`
+      : `The formula for ${problem.label} can't be saved: ${problem.message}`,
+  );
 }
 
 /**
@@ -352,11 +532,13 @@ export async function prepareFieldSchema(
       })
     : [];
 
-  return fields.map(({ entityTypeSlug, ...field }) => {
+  const prepared = fields.map(({ entityTypeSlug, ...field }) => {
     const copy: FieldDefinition = { ...field };
     if (copy.section !== undefined) copy.section = copy.section.trim();
     if (copy.unit !== undefined) copy.unit = copy.unit.trim();
     if (copy.kind !== undefined) copy.kind = copy.kind.trim();
+    if (copy.formula !== undefined) copy.formula = copy.formula.trim();
+    if (copy.maxFormula !== undefined) copy.maxFormula = copy.maxFormula.trim();
 
     if (copy.entityTypeId === undefined && entityTypeSlug !== undefined) {
       const target =
@@ -389,6 +571,8 @@ export async function prepareFieldSchema(
     }
     return copy;
   });
+  assertValidFormulas(prepared);
+  return prepared;
 }
 
 /**
@@ -460,6 +644,10 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
       return typeof value === "string" && value.length > 0
         ? null
         : `must be an entity id, got ${describeValue(value)}`;
+    case "dice":
+      return typeof value === "string" && DICE_PATTERN.test(value.trim())
+        ? null
+        : `must be a dice expression such as 2d6+1, D6, or 3, got ${typeof value === "string" ? `"${value}"` : describeValue(value)}`;
     case "url":
       // The public wiki renders the value as a link, so javascript: and
       // data: URLs must never be stored.
@@ -473,14 +661,93 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
   }
 }
 
+/** "DPS is calculated from Damage, Hits, and Cooldown; change those instead." */
+function calculatedWriteRefusal(
+  field: FieldDefinition,
+  schema: FieldDefinition[],
+): string {
+  const byKey = new Map(schema.map((f) => [f.key, f]));
+  const inputs = formulaInputs(field.formula ?? "").map(
+    (key) => byKey.get(key)?.label ?? key,
+  );
+  return inputs.length
+    ? `${field.label} is calculated from ${listInWords(inputs)}; change those instead`
+    : `${field.label} is calculated; it can't be set`;
+}
+
+/** A pool value as written: `{ current, max }`, either part optional. */
+function poolChange(
+  value: unknown,
+): { current?: number; max?: number } | string {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return `must be a pool such as { "current": 31, "max": 45 }, got ${describeValue(value)}`;
+  }
+  const change: { current?: number; max?: number } = {};
+  for (const [part, n] of Object.entries(value)) {
+    if (part !== "current" && part !== "max") {
+      return `takes only current and max, got "${part}"`;
+    }
+    if (typeof n !== "number" || !Number.isFinite(n)) {
+      return `${part} must be a number, got ${describeValue(n)}`;
+    }
+    change[part] = n;
+  }
+  return change;
+}
+
+/**
+ * A pool merged over the stored pool, so { "current": 20 } changes only the
+ * current value. A pool with a calculated maximum stores only current; its
+ * maximum is checked once every change is merged (see mergeCustomFields).
+ */
+function mergePool(
+  field: FieldDefinition,
+  stored: unknown,
+  value: unknown,
+): { current: number; max?: number } | string {
+  const change = poolChange(value);
+  if (typeof change === "string") return change;
+  if (field.maxFormula !== undefined && change.max !== undefined) {
+    return `has a calculated maximum (${field.maxFormula}); send only current`;
+  }
+  const before = poolChange(stored);
+  const merged = {
+    ...(typeof before === "string" ? {} : before),
+    ...change,
+  };
+  if (field.maxFormula !== undefined) delete merged.max;
+  if (merged.current === undefined) {
+    return 'needs a current value, such as { "current": 31, "max": 45 }';
+  }
+  if (merged.current < 0) {
+    return `current must be 0 or more, got ${merged.current}`;
+  }
+  if (field.maxFormula !== undefined) return { current: merged.current };
+  if (merged.max === undefined) {
+    return 'needs a max, such as { "current": 31, "max": 45 }';
+  }
+  if (merged.max < 0) return `max must be 0 or more, got ${merged.max}`;
+  if (field.poolStyle === "pips" && merged.max > MAX_PIPS) {
+    return `shows tick boxes, so its max can be at most ${MAX_PIPS}, got ${merged.max}`;
+  }
+  if (merged.current > merged.max) {
+    return `current (${merged.current}) is above its maximum (${merged.max})`;
+  }
+  return { current: merged.current, max: merged.max };
+}
+
 /**
  * Validates custom field values against a schema and merges them over the
  * current values by key. A null value removes the key, whether or not the
  * schema still has it, so a caller can change one field without resending the
  * others and can clear values of retired fields. Non-null values must match
  * the field type exactly ("172" is not a number) and a number field's min and
- * max. Values already stored are not re-checked, so a value written before a
- * field gained a range or changed type stays readable until it is replaced.
+ * max. A pool merges over the stored pool, and its current value must be
+ * between 0 and its maximum; a pool with a calculated maximum is checked
+ * against the maximum the merged values give. Dice are stored trimmed.
+ * Calculated fields store nothing, so a value for one is refused. Values
+ * already stored are not re-checked, so a value written before a field gained
+ * a range or changed type stays readable until it is replaced.
  */
 export function mergeCustomFields(
   schema: FieldDefinition[],
@@ -492,6 +759,7 @@ export function mergeCustomFields(
   const byKey = new Map(schema.map((f) => [f.key, f]));
   const problems: string[] = [];
   const merged = { ...current };
+  const calculatedPools: FieldDefinition[] = [];
 
   for (const [key, value] of Object.entries(changes)) {
     if (value === null) {
@@ -509,12 +777,41 @@ export function mergeCustomFields(
       );
       continue;
     }
+    if (field.type === "calculated") {
+      problems.push(calculatedWriteRefusal(field, schema));
+      continue;
+    }
+    if (field.type === "pool") {
+      const pool = mergePool(field, current[key], value);
+      if (typeof pool === "string") {
+        problems.push(`${field.label} (${key}) ${pool}`);
+        continue;
+      }
+      merged[key] = pool;
+      if (field.maxFormula !== undefined) calculatedPools.push(field);
+      continue;
+    }
     const problem = checkValue(field, value);
     if (problem) {
       problems.push(`${field.label} (${key}) ${problem}`);
       continue;
     }
-    merged[key] = value;
+    merged[key] = field.type === "dice" ? (value as string).trim() : value;
+  }
+
+  // A calculated maximum depends on the other values, so pools written with
+  // one are checked against the values as they will be stored.
+  if (calculatedPools.length && !problems.length) {
+    const { poolMax } = evaluateSheet(fieldsForKind(schema, kind), merged);
+    for (const field of calculatedPools) {
+      const max = poolMax.get(field.key);
+      const pool = merged[field.key] as { current: number };
+      if (typeof max === "number" && pool.current > max) {
+        problems.push(
+          `${field.label} (${field.key}) current (${pool.current}) is above its maximum (${max})`,
+        );
+      }
+    }
   }
 
   if (problems.length) {
@@ -547,63 +844,28 @@ export interface FieldEntityRef {
   type: string;
 }
 
-/** A stored value with its field, ready for a reader such as an MCP client. */
+/** A stored or calculated value with its field, ready for a reader such as an MCP client. */
 export interface DescribedField {
   key: string;
   label: string;
   type: FieldType | "unknown";
+  /**
+   * The stored value; a pool as { current, max } with a calculated maximum
+   * filled in; a calculated field's computed value, null for an error.
+   */
   value: unknown;
-  /** The value as a person reads it, with its unit or referenced entity name. */
+  /** The value as a person reads it: "205 m/s", "+3", "31 / 45", an entity's name. */
   display: string;
+  /** Why a calculated value couldn't be computed, in a sentence. */
+  error?: string;
   section?: string;
   unit?: string;
   min?: number;
   max?: number;
-  /** The ability modifier of a number shown as an ability score. */
-  modifier?: number;
   /** For an entity_ref value that resolves to an entity in the project. */
   entity?: FieldEntityRef;
   /** True for a stored value whose field was removed from the schema. */
   retired?: true;
-}
-
-function displayValue(
-  field: FieldDefinition | undefined,
-  value: unknown,
-  entity: FieldEntityRef | undefined,
-): string {
-  if (entity) return entity.name;
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (value !== null && typeof value === "object") return JSON.stringify(value);
-  const modifier = modifierOf(field, value);
-  const text =
-    modifier !== undefined
-      ? `${String(value)} (${signed(modifier)})`
-      : field?.type === "number" && field.signed && typeof value === "number"
-        ? signed(value)
-        : String(value);
-  return field?.type === "number" && field.unit
-    ? `${text} ${field.unit}`
-    : text;
-}
-
-/**
- * The fifth edition ability modifier of a number field shown as an ability
- * score. formatFieldValue in @loreum/references uses the same rule.
- */
-function modifierOf(
-  field: FieldDefinition | undefined,
-  value: unknown,
-): number | undefined {
-  if (field?.type !== "number" || !field.abilityModifier) return undefined;
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-  return Math.floor((value - 10) / 2);
-}
-
-/** A number with its sign: "+3", "+0", "-1", as formatFieldValue in @loreum/references writes it. */
-function signed(n: number): string {
-  return n < 0 ? String(n) : `+${n}`;
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -632,35 +894,71 @@ export function orderBySection(schema: FieldDefinition[]): FieldDefinition[] {
 }
 
 /**
- * Stored values in display order (see orderBySection), then values whose field
- * has left the schema. Empty values are skipped. Values are returned as
- * stored, never coerced, so a legacy string in a number field stays visible.
+ * Stored and calculated values in display order (see orderBySection), then
+ * values whose field has left the schema. Empty values are skipped, but a
+ * calculated value that failed is kept with its error. Stored values are
+ * returned as stored, never coerced, so a legacy string in a number field
+ * stays visible.
  */
 export function describeFields(
   schema: FieldDefinition[],
   values: Record<string, unknown>,
   entities: ReadonlyMap<string, FieldEntityRef> = new Map(),
+  options: EvaluateOptions = {},
 ): DescribedField[] {
+  const results = evaluateSheet(schema, values, options);
   const described: DescribedField[] = [];
   for (const field of orderBySection(schema)) {
-    const value = values[field.key];
-    if (isEmptyValue(value)) continue;
-    const entity =
-      field.type === "entity_ref" && typeof value === "string"
-        ? entities.get(value)
-        : undefined;
-    const modifier = modifierOf(field, value);
-    described.push({
+    const base = {
       key: field.key,
       label: field.label,
       type: field.type,
-      value,
-      display: displayValue(field, value, entity),
       ...(field.section && { section: field.section }),
       ...(field.unit && { unit: field.unit }),
       ...(field.min !== undefined && { min: field.min }),
       ...(field.max !== undefined && { max: field.max }),
-      ...(modifier !== undefined && { modifier }),
+    };
+    if (field.type === "calculated") {
+      const result = results.fields.get(field.key) ?? null;
+      if (isFormulaError(result)) {
+        described.push({
+          ...base,
+          value: null,
+          display: "",
+          error: result.error,
+        });
+      } else if (!isEmptyValue(result)) {
+        described.push({
+          ...base,
+          value: result,
+          display: formatFieldValue(field, result),
+        });
+      }
+      continue;
+    }
+    const value = values[field.key];
+    if (isEmptyValue(value)) continue;
+    if (field.type === "pool") {
+      const max = results.poolMax.get(field.key);
+      const calculatedMax = typeof max === "number" ? max : undefined;
+      described.push({
+        ...base,
+        value:
+          field.maxFormula !== undefined && value && typeof value === "object"
+            ? { ...value, max: calculatedMax ?? null }
+            : value,
+        display: formatFieldValue(field, value, calculatedMax),
+      });
+      continue;
+    }
+    const entity =
+      field.type === "entity_ref" && typeof value === "string"
+        ? entities.get(value)
+        : undefined;
+    described.push({
+      ...base,
+      value,
+      display: entity ? entity.name : formatFieldValue(field, value),
       ...(entity && { entity }),
     });
   }
@@ -672,7 +970,7 @@ export function describeFields(
       label: key,
       type: "unknown",
       value,
-      display: displayValue(undefined, value, undefined),
+      display: formatFieldValue(undefined, value),
       retired: true,
     });
   }

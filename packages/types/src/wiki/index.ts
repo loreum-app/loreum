@@ -152,6 +152,8 @@ export interface WikiEntityArticle extends Omit<
   fieldSchema: FieldDefinition[];
   /** The entities that entity_ref field values point at, by id. */
   fieldEntities: { id: string; name: string; slug: string; type: EntityType }[];
+  /** The values of the entity's calculated fields, computed on this read. */
+  calculated: import("../entity-types").CalculatedValues;
   /**
    * The entity as of the wiki's cutoff: the other name that applies then
    * (null when the main name does) and its age then. Null when the wiki
