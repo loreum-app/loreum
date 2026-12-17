@@ -16,6 +16,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapViewer, type MapEditing } from "@/components/maps/map-viewer";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { entityPath } from "@/lib/references";
 import { eventStart } from "@/lib/timeline-dates";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
@@ -48,6 +49,7 @@ export default function MapPage() {
   const router = useRouter();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [editingPins, setEditingPins] = useState(false);
+  const readOnly = useWorldReadOnly();
   const [editingMap, setEditingMap] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -132,6 +134,7 @@ export default function MapPage() {
   }, [undoStack, slug, reload]);
 
   useEffect(() => {
+    if (readOnly) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, [contenteditable]")) return;
@@ -142,7 +145,7 @@ export default function MapPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [readOnly, undo]);
 
   if (load.status === "loading") {
     return (
@@ -190,72 +193,77 @@ export default function MapPage() {
       );
   const routePath = (routeId: string) =>
     `${base}/routes/${encodeURIComponent(routeId)}`;
-  const editing: MapEditing = {
-    locations,
-    onPlace: placeAt("Couldn't place the location."),
-    onMove: placeAt("Couldn't move the pin."),
-    onRemove: (locationSlug) =>
-      void changeMap(
-        pinPath(locationSlug),
-        { method: "DELETE" },
-        "Couldn't remove the pin.",
-      ),
-    onDrawRoute: (fromSlug, toSlug, waypoints) =>
-      void changeMap(
-        `${base}/routes`,
-        {
-          method: "POST",
-          body: JSON.stringify({ fromSlug, toSlug, waypoints }),
-        },
-        "Couldn't draw the route.",
-      ),
-    onReshapeRoute: (routeId, waypoints) =>
-      void changeMap(
-        routePath(routeId),
-        { method: "PATCH", body: JSON.stringify({ waypoints }) },
-        "Couldn't change the route.",
-      ),
-    onRenameRoute: (routeId, name) =>
-      void changeMap(
-        routePath(routeId),
-        { method: "PATCH", body: JSON.stringify({ name }) },
-        "Couldn't rename the route.",
-      ),
-    onDeleteRoute: (routeId) =>
-      void changeMap(
-        routePath(routeId),
-        { method: "DELETE" },
-        "Couldn't delete the route.",
-      ),
-    travelerChoices: entities
-      .filter((entity) => entity.type !== "LOCATION")
-      .map(({ id, slug: entitySlug, name }) => ({
-        id,
-        slug: entitySlug,
-        name,
-      })),
-    events: events.flatMap((event) => {
-      const start = eventStart(event, mode);
-      return start === null ? [] : [{ id: event.id, name: event.name, start }];
-    }),
-    onRecordJourney: (request: RecordJourneyRequest) =>
-      changeMap(
-        `${base}/journeys`,
-        { method: "POST", body: JSON.stringify(request) },
-        "Couldn't save the journey.",
-      ),
-    onSetScale: (distanceAcross, distanceUnit) =>
-      void changeMap(
-        base,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ distanceAcross, distanceUnit }),
-        },
-        distanceAcross === null
-          ? "Couldn't clear the scale."
-          : "Couldn't set the scale.",
-      ),
-  };
+  // A read-only world shows the map with nothing to edit.
+  const editing: MapEditing | undefined = readOnly
+    ? undefined
+    : {
+        locations,
+        onPlace: placeAt("Couldn't place the location."),
+        onMove: placeAt("Couldn't move the pin."),
+        onRemove: (locationSlug) =>
+          void changeMap(
+            pinPath(locationSlug),
+            { method: "DELETE" },
+            "Couldn't remove the pin.",
+          ),
+        onDrawRoute: (fromSlug, toSlug, waypoints) =>
+          void changeMap(
+            `${base}/routes`,
+            {
+              method: "POST",
+              body: JSON.stringify({ fromSlug, toSlug, waypoints }),
+            },
+            "Couldn't draw the route.",
+          ),
+        onReshapeRoute: (routeId, waypoints) =>
+          void changeMap(
+            routePath(routeId),
+            { method: "PATCH", body: JSON.stringify({ waypoints }) },
+            "Couldn't change the route.",
+          ),
+        onRenameRoute: (routeId, name) =>
+          void changeMap(
+            routePath(routeId),
+            { method: "PATCH", body: JSON.stringify({ name }) },
+            "Couldn't rename the route.",
+          ),
+        onDeleteRoute: (routeId) =>
+          void changeMap(
+            routePath(routeId),
+            { method: "DELETE" },
+            "Couldn't delete the route.",
+          ),
+        travelerChoices: entities
+          .filter((entity) => entity.type !== "LOCATION")
+          .map(({ id, slug: entitySlug, name }) => ({
+            id,
+            slug: entitySlug,
+            name,
+          })),
+        events: events.flatMap((event) => {
+          const start = eventStart(event, mode);
+          return start === null
+            ? []
+            : [{ id: event.id, name: event.name, start }];
+        }),
+        onRecordJourney: (request: RecordJourneyRequest) =>
+          changeMap(
+            `${base}/journeys`,
+            { method: "POST", body: JSON.stringify(request) },
+            "Couldn't save the journey.",
+          ),
+        onSetScale: (distanceAcross, distanceUnit) =>
+          void changeMap(
+            base,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ distanceAcross, distanceUnit }),
+            },
+            distanceAcross === null
+              ? "Couldn't clear the scale."
+              : "Couldn't set the scale.",
+          ),
+      };
 
   return (
     <div className="flex h-full flex-col">
@@ -273,30 +281,34 @@ export default function MapPage() {
               Undo
             </Button>
           )}
-          <Button
-            variant={editingPins ? "default" : "outline"}
-            size="sm"
-            aria-pressed={editingPins}
-            onClick={() => setEditingPins((on) => !on)}
-          >
-            {editingPins ? "Done" : "Edit pins"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Edit map"
-            onClick={() => setEditingMap((n) => n + 1)}
-          >
-            <Pencil />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Delete map"
-            onClick={() => setDeleting(true)}
-          >
-            <Trash2 />
-          </Button>
+          {!readOnly && (
+            <>
+              <Button
+                variant={editingPins ? "default" : "outline"}
+                size="sm"
+                aria-pressed={editingPins}
+                onClick={() => setEditingPins((on) => !on)}
+              >
+                {editingPins ? "Done" : "Edit pins"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Edit map"
+                onClick={() => setEditingMap((n) => n + 1)}
+              >
+                <Pencil />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Delete map"
+                onClick={() => setDeleting(true)}
+              >
+                <Trash2 />
+              </Button>
+            </>
+          )}
         </div>
       </header>
       {notice && (
@@ -311,7 +323,7 @@ export default function MapPage() {
         <MapViewer
           view={view}
           editing={editing}
-          movingPins={editingPins}
+          movingPins={editingPins && !readOnly}
           entityHref={(entitySlug, type) =>
             entityPath(slug, type, null, entitySlug)
           }

@@ -9,6 +9,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapTileGrid } from "@/components/maps/map-tile-grid";
 import { api } from "@/lib/api";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { useRouteParams } from "@/lib/use-route-params";
 
 type Load =
@@ -22,6 +23,7 @@ export default function MapsPage() {
   const router = useRouter();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [creating, setCreating] = useState(0);
+  const readOnly = useWorldReadOnly();
 
   const reload = useCallback(() => {
     Promise.all([
@@ -60,7 +62,7 @@ export default function MapsPage() {
     );
   }
 
-  const newMap = (
+  const newMap = readOnly ? null : (
     <Button onClick={() => setCreating((n) => n + 1)}>
       <Plus />
       New map
