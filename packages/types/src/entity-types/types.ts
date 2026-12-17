@@ -12,6 +12,8 @@ export type FieldType =
   | "dice"
   /** A current value and a maximum, such as hit points: `{ current, max }`. */
   | "pool"
+  /** Rows with the columns the field defines, such as a weapon profile table. */
+  | "table"
   /** A value computed from a formula on every read; never stored. */
   | "calculated";
 
@@ -21,6 +23,70 @@ export type FieldType =
  * beat, stored as 3 and shown as "3+".
  */
 export type NumberFormat = "plain" | "signed" | "percent" | "target";
+
+/** The value types a table column can hold. */
+export type TableColumnType =
+  | "text"
+  | "number"
+  | "dice"
+  | "select"
+  | "multi_select"
+  | "boolean"
+  | "entity_ref"
+  | "calculated";
+
+/**
+ * One column of a table field. Cells are stored by `key`, as field values
+ * are: numbers as numbers, multi_select as a list, entity_ref as the linked
+ * entity's id, dice and text as strings; calculated columns store nothing.
+ */
+export interface TableColumn {
+  key: string;
+  label: string;
+  type: TableColumnType;
+  /** select and multi_select columns: the choices. */
+  options?: string[];
+  /**
+   * entity_ref columns: the type of record a cell links to, a built-in type
+   * ("CHARACTER", "LOCATION", "ORGANIZATION") or a custom type's id. Formulas
+   * read the linked record's fields only when it is set.
+   */
+  entityTypeId?: string;
+  /** number and calculated columns: the unit shown after the value. */
+  unit?: string;
+  /** number and calculated columns: how the number reads. */
+  format?: NumberFormat;
+  /** number and calculated columns: digits shown after the point, 0 to 6. */
+  decimals?: number;
+  /** number columns: the smallest accepted value. */
+  min?: number;
+  /** number columns: the largest accepted value. */
+  max?: number;
+  /** calculated columns: the formula, over the row's columns and the record's fields. */
+  formula?: string;
+}
+
+/**
+ * A stored table row. `id` is a short random string, unique within the
+ * table and kept across edits and moves, so history and concurrent edits
+ * can address the row.
+ */
+export interface TableRow {
+  id: string;
+  cells: Record<string, unknown>;
+}
+
+/**
+ * A table write that changes rows without resending the rest: rows to add
+ * (an id is generated when absent), cells to merge into rows by id (null
+ * clears a cell), and ids of rows to remove. A full list of rows instead
+ * replaces the table.
+ */
+export interface TableRowChanges {
+  add?: { id?: string; cells: Record<string, unknown> }[];
+  update?: { id: string; cells: Record<string, unknown> }[];
+  remove?: string[];
+}
 
 /**
  * Where a record's page shows a field: in the summary beside the article (the
@@ -32,7 +98,7 @@ export type FieldPlacement = "summary" | "sheet";
  * One field in a custom field schema. Values are stored as JSON keyed by
  * `key`: numbers as numbers, booleans as booleans, multi_select as a list of
  * option strings, entity_ref as the referenced entity's id, pools as
- * `{ current, max }`, everything else (dice included) as a string; calculated
+ * `{ current, max }`, tables as a list of TableRow, everything else (dice included) as a string; calculated
  * fields store nothing. Values written before typed storage may still be strings.
  */
 export interface FieldDefinition {
@@ -75,6 +141,8 @@ export interface FieldDefinition {
   maxFormula?: string;
   /** Calculated fields: the formula, over field keys, e.g. "damage * hits / cooldown". */
   formula?: string;
+  /** Table fields: the columns, in order, 1 to 20. A table is always on the sheet. */
+  columns?: TableColumn[];
   /**
    * @deprecated 0.12 option, refused on save since 0.13; replaced by
    * `display: "box"` with a calculated `boxNote`. Readers ignore it on fields

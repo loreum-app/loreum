@@ -669,7 +669,7 @@ class SchemaChecker {
     }
     const linked = this.options.linkedType?.(link.entityTypeId);
     if (!linked) {
-      return `${link.label} links to a type whose fields can't be read here.`;
+      return `${link.label} links to a type that isn't in this world.`;
     }
     const target = linked.fields.find((f) => f.key === member);
     if (!target) {
@@ -724,7 +724,11 @@ function noParts(
   return `${field.label} has no parts to read; remove “.${member}” from ${field.key}.${member}.`;
 }
 
-/** Whether a calculated field's formula reads through a link (directly or through another calculated field). */
+/**
+ * Whether a calculated field's formula reads through a link: directly, through
+ * another calculated field, or through a table column whose calculated cells
+ * read a link column of their row.
+ */
 function readsLink(
   field: FormulaField,
   fields: readonly FormulaField[],
@@ -737,14 +741,76 @@ function readsLink(
     const target = byKey.get(name);
     if (!target) return false;
     if (target.type === "entity_ref") return true;
+    if (target.type === "table") return tableReadsLink(target, fields);
     return target.type === "calculated" && readsLink(target, fields, seen);
   });
+}
+
+/** Whether any calculated column of a table reads through a link. */
+function tableReadsLink(
+  table: FormulaField,
+  fields: readonly FormulaField[],
+): boolean {
+  const columns = table.columns ?? [];
+  return columns.some(
+    (column) =>
+      column.type === "calculated" &&
+      formulaInputs(column.formula ?? "").some((name) => {
+        const inRow = columns.find((c) => c.key === name);
+        if (inRow) return inRow.type === "entity_ref";
+        const field = fields.find((f) => f.key === name);
+        return (
+          field !== undefined &&
+          (field.type === "entity_ref" ||
+            (field.type === "calculated" && readsLink(field, fields)))
+        );
+      }),
+  );
 }
 
 /** "DPS uses Attack speed, which uses DPS." */
 export function describeCycle(labels: readonly string[]): string {
   if (labels.length === 2) return `${labels[0]} uses itself.`;
   return `${labels[0]} uses ${labels.slice(1).join(", which uses ")}.`;
+}
+
+/** A formula that reads a field of a linked record, such as `weapon.dps`. */
+export interface LinkRead {
+  /** What the formula belongs to: "Hardpoints › DPS", "Hit points maximum". */
+  label: string;
+  /** The type the link points at, by its entityTypeId. */
+  entityTypeId: string;
+  /** The key of the linked type's field the formula reads. */
+  member: string;
+}
+
+/**
+ * Every read through a link in a schema's formulas, by a link field or a
+ * table's link column with a chosen type. Formulas that don't parse read
+ * nothing.
+ */
+export function formulaLinkReads(fields: readonly FormulaField[]): LinkRead[] {
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  const reads: LinkRead[] = [];
+  for (const owner of ownersOf(fields)) {
+    const parsed = parseFormula(owner.formula);
+    if (!parsed.ok) continue;
+    for (const ref of referencesOf(parsed.node)) {
+      if (ref.member === undefined) continue;
+      const link =
+        owner.table?.columns?.find((c) => c.key === ref.name) ??
+        byKey.get(ref.name);
+      if (link?.type !== "entity_ref" || link.entityTypeId === undefined) {
+        continue;
+      }
+      reads.push({
+        label: owner.label,
+        entityTypeId: link.entityTypeId,
+        member: ref.member,
+      });
+    }
+  }
+  return reads;
 }
 
 /**

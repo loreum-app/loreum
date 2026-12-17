@@ -73,6 +73,8 @@ export function readFieldValue(
     }
     case "pool":
       return isPool(raw) ? typed(raw) : legacy(raw);
+    case "table":
+      return isTableRows(raw) ? typed(raw) : legacy(raw);
     case "calculated":
       return typed(raw);
     case "multi_select": {
@@ -127,9 +129,31 @@ function isPool(raw: unknown): raw is PoolValue {
   );
 }
 
+/** A table value as stored: rows with an id and cells keyed by column. */
+export interface TableRowValue {
+  id: string;
+  cells: Record<string, unknown>;
+}
+
+export function isTableRows(raw: unknown): raw is TableRowValue[] {
+  return (
+    Array.isArray(raw) &&
+    raw.every(
+      (row) =>
+        row !== null &&
+        typeof row === "object" &&
+        typeof (row as TableRowValue).id === "string" &&
+        (row as TableRowValue).cells !== null &&
+        typeof (row as TableRowValue).cells === "object" &&
+        !Array.isArray((row as TableRowValue).cells),
+    )
+  );
+}
+
 /**
  * A value as plain text: numbers in their field's format with their unit,
- * pools as "31 / 45", booleans as Yes or No, lists joined with commas.
+ * pools as "31 / 45", tables as their row count ("3 rows"), booleans as Yes
+ * or No, lists joined with commas.
  * Entity references are shown by the caller, which knows the entity names.
  * A pool whose maximum is calculated shows `poolMax` when the caller has it.
  */
@@ -140,6 +164,9 @@ export function formatFieldValue(
 ): string {
   const { value } = field ? readFieldValue(field, raw) : typed(raw);
   if (isEmptyFieldValue(value)) return "";
+  if (field?.type === "table" && isTableRows(value)) {
+    return value.length === 1 ? "1 row" : `${value.length} rows`;
+  }
   if (Array.isArray(value)) return value.map(String).join(", ");
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") return formatNumber(value, field);
