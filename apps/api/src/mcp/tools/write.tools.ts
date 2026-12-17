@@ -30,7 +30,8 @@ type RenamedKind =
   | "lore_article"
   | "lore_category"
   | "tag"
-  | "entity_type";
+  | "entity_type"
+  | "map";
 
 const RENAMED_LABEL: Record<RenamedKind, string> = {
   entity: "Entity",
@@ -41,6 +42,7 @@ const RENAMED_LABEL: Record<RenamedKind, string> = {
   lore_category: "Lore category",
   tag: "Tag",
   entity_type: "Entity type",
+  map: "Map",
 };
 
 /** Lore categories match ignoring case; slugs and tag names match exactly. */
@@ -314,6 +316,31 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     ],
   },
   {
+    name: "maps",
+    title: "Create and edit maps",
+    description:
+      "Create maps from uploaded images (upload_image first), rename them, replace their image, set the place a map shows and its scale, pin location entities on them, and draw routes between pins: roads that travel paths follow, and journeys' own routes. Timeline events and scenes set at pinned locations show on the map over time, and journeys (timeline events with travelledFromSlug) move their travelers along the way. To remove a map, a pin, or a route, use the delete tool.",
+    steps: [
+      { key: "create", operation: "create_map" },
+      {
+        key: "update",
+        operation: "update_map",
+        renames: { kind: "map", from: "mapSlug", to: { result: "slug" } },
+        refers: [{ kind: "map", fields: ["mapSlug"] }],
+      },
+      {
+        key: "place_pins",
+        operation: "place_map_pins",
+        refers: [{ kind: "map", fields: ["mapSlug"] }],
+      },
+      {
+        key: "set_routes",
+        operation: "set_map_routes",
+        refers: [{ kind: "map", fields: ["mapSlug"] }],
+      },
+    ],
+  },
+  {
     name: "world",
     title: "Edit world settings",
     description:
@@ -332,7 +359,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
 ];
 
 /** The fields a delete item can carry, besides kind. */
-type Address = "slug" | "id" | "name" | "characterSlug";
+type Address = "slug" | "id" | "name" | "characterSlug" | "locationSlug";
 type DeleteItem = { kind: string } & Partial<Record<Address, string>> & {
     entities?: "move" | "delete";
     moveTo?: string;
@@ -434,6 +461,21 @@ export const DELETE_KINDS: Record<string, DeleteKind> = {
     needs: ["id"],
     args: (i) => ({ sceneId: i.id }),
   },
+  map: {
+    operation: "delete_map",
+    needs: ["slug"],
+    args: (i) => ({ mapSlug: i.slug }),
+  },
+  map_pin: {
+    operation: "remove_map_pin",
+    needs: ["slug", "locationSlug"],
+    args: (i) => ({ mapSlug: i.slug, locationSlug: i.locationSlug }),
+  },
+  map_route: {
+    operation: "remove_map_route",
+    needs: ["slug", "id"],
+    args: (i) => ({ mapSlug: i.slug, routeId: i.id }),
+  },
 };
 
 const ITEM_FIELDS: (keyof DeleteItem)[] = [
@@ -441,6 +483,7 @@ const ITEM_FIELDS: (keyof DeleteItem)[] = [
   "id",
   "name",
   "characterSlug",
+  "locationSlug",
   "entities",
   "moveTo",
 ];
@@ -466,6 +509,9 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - work (slug): with its chapters, scenes, and their prose.
 - chapter (id): with its scenes and their prose.
 - scene (id): with its prose.
+- map (slug): with its pins and routes; the locations stay.
+- map_pin (slug of the map, locationSlug): takes the location's pin off the map, with the routes that end there.
+- map_route (slug of the map, id of the route from get_map): takes the route off the map; its pins stay.
 ${SLUG_SOURCES} Either every item is deleted or, when one fails, nothing is. The call is one entry in the world's history, so undo_change with the returned historyEntryId restores everything it deleted, with its links. Returns {historyEntryId, results}. ${ERROR_NOTE}`;
 
 /** Why a call was refused; nothing has been saved when it's thrown. */
@@ -875,7 +921,7 @@ export function registerWriteTools(
         .max(200)
         .optional()
         .describe(
-          "Slug, for entity, entity_type, era, lore_article, plotline, and work; the entity's slug for gallery_image and the organization's for org_member",
+          "Slug, for entity, entity_type, era, lore_article, plotline, work, and map; the entity's slug for gallery_image, the organization's for org_member, and the map's for map_pin and map_route",
         ),
       id: z
         .string()
@@ -883,7 +929,7 @@ export function registerWriteTools(
         .max(64)
         .optional()
         .describe(
-          "Id, for relationship, timeline_event, plot_point, chapter, and scene; the image's id for gallery_image",
+          "Id, for relationship, timeline_event, plot_point, chapter, and scene; the image's id for gallery_image, the route's for map_route",
         ),
       name: z
         .string()
@@ -897,6 +943,12 @@ export function registerWriteTools(
         .max(200)
         .optional()
         .describe("org_member only: the character's slug"),
+      locationSlug: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("map_pin only: the pinned location's slug"),
       entities: z
         .enum(["move", "delete"])
         .optional()

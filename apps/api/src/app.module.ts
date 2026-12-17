@@ -33,6 +33,7 @@ import { AuditModule } from "./audit/audit.module";
 import { ReferencesModule } from "./references/references.module";
 import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
+import { MapsModule } from "./maps/maps.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AppController } from "./app.controller";
 import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
@@ -79,6 +80,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     McpModule,
     AuditModule,
     GalaxyModule,
+    MapsModule,
   ],
   controllers: [AppController],
   providers: [

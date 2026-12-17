@@ -18,6 +18,8 @@ export interface LocationFields {
   region?: string;
   condition?: string;
   mapId?: string;
+  /** A minor place on a map (see Location.waypoint). */
+  waypoint?: boolean;
   customFields?: Record<string, unknown>;
 }
 

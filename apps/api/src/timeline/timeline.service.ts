@@ -11,7 +11,10 @@ import {
   LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { RecordSnapshot, Tx } from "../audit/record-snapshot";
-import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
+import {
+  resolveEntitySlug,
+  resolveEntitySlugs,
+} from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
@@ -60,6 +63,8 @@ export const timelineEventInclude = {
       endDate: true,
     },
   },
+  location: { select: { id: true, name: true, slug: true } },
+  travelledFrom: { select: { id: true, name: true, slug: true } },
   statusChanges: {
     orderBy: [{ entity: { name: "asc" } }, { position: "asc" }],
     select: {
@@ -78,6 +83,43 @@ export const timelineEventInclude = {
  */
 function roundOptionalValue<T extends number | null | undefined>(value: T): T {
   return (typeof value === "number" ? roundCustomValue(value) : value) as T;
+}
+
+/** The id of the location entity an event is set at. */
+function resolveLocationSlug(
+  db: Tx,
+  projectId: string,
+  slug: string,
+): Promise<string> {
+  return resolveEntitySlug(db, projectId, slug, "locationSlug", "LOCATION");
+}
+
+/**
+ * Refuses a journey (an event with a travelled-from place) that lacks a
+ * destination or an end date, or that leaves from where it arrives.
+ */
+function assertJourney(event: {
+  travelledFromId: string | null;
+  locationId: string | null;
+  endDate: string | null;
+  endDateValue: number | null;
+}): void {
+  if (event.travelledFromId === null) return;
+  if (event.locationId === null) {
+    throw new BadRequestException(
+      "A journey needs a location: where it arrives. Set locationSlug, or clear travelledFromSlug.",
+    );
+  }
+  if (event.locationId === event.travelledFromId) {
+    throw new BadRequestException(
+      "A journey arrives somewhere other than where it leaves from.",
+    );
+  }
+  if (event.endDate === null && event.endDateValue === null) {
+    throw new BadRequestException(
+      "A journey needs an end date: when it arrives.",
+    );
+  }
 }
 
 /**
@@ -110,6 +152,18 @@ export class TimelineService {
       const eraId = dto.eraSlug
         ? await this.resolveEraSlug(tx, projectId, dto.eraSlug)
         : undefined;
+      const locationId = dto.locationSlug
+        ? await resolveLocationSlug(tx, projectId, dto.locationSlug)
+        : undefined;
+      const travelledFromId = dto.travelledFromSlug
+        ? await resolveEntitySlug(
+            tx,
+            projectId,
+            dto.travelledFromSlug,
+            "travelledFromSlug",
+            "LOCATION",
+          )
+        : undefined;
       const era = await this.lockEra(tx, ledger, projectId, eraId ?? null);
       // Without a sortOrder the event follows every existing one among the
       // events that share its date.
@@ -136,12 +190,15 @@ export class TimelineService {
           periodEnd: dto.periodEnd,
           significance: dto.significance ?? "moderate",
           eraId,
+          locationId,
+          travelledFromId,
           entities: {
             create: entityIds.map((entityId) => ({ entityId })),
           },
         },
         include: timelineEventInclude,
       });
+      assertJourney(created);
 
       const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
         operation: "CREATE",
@@ -260,6 +317,24 @@ export class TimelineService {
       if (dto.endDate !== undefined) data.endDate = dto.endDate;
       if (dto.endDateValue !== undefined)
         data.endDateValue = roundOptionalValue(dto.endDateValue);
+      if (dto.locationSlug !== undefined) {
+        data.locationId =
+          dto.locationSlug === null
+            ? null
+            : await resolveLocationSlug(tx, projectId, dto.locationSlug);
+      }
+      if (dto.travelledFromSlug !== undefined) {
+        data.travelledFromId =
+          dto.travelledFromSlug === null
+            ? null
+            : await resolveEntitySlug(
+                tx,
+                projectId,
+                dto.travelledFromSlug,
+                "travelledFromSlug",
+                "LOCATION",
+              );
+      }
 
       // Only a change to where the event sits, or to which era it is in, can
       // move it out of its era; other edits leave the era alone even when
@@ -312,6 +387,7 @@ export class TimelineService {
         data,
         include: timelineEventInclude,
       });
+      assertJourney(updated);
 
       const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
         operation: "UPDATE",

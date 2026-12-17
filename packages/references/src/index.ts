@@ -254,3 +254,4 @@ export { countWords } from "./word-count";
 export * from "./relationship-labels";
 export * from "./entity-life";
 export * from "./field-values";
+export * from "./map-positions";

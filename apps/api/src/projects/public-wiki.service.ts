@@ -322,9 +322,14 @@ export class PublicWikiService {
         where: { id: projectId },
         select: worldCreditSelect,
       }),
+      // Waypoints are minor places on maps, left out of the lists of places.
       this.prisma.entity.groupBy({
         by: ["type"],
-        where: { projectId, id: { notIn: hiddenEntities } },
+        where: {
+          projectId,
+          id: { notIn: hiddenEntities },
+          NOT: { location: { is: { waypoint: true } } },
+        },
         _count: { _all: true },
       }),
       this.prisma.builtInTypeAppearance.findMany({
@@ -359,6 +364,16 @@ export class PublicWikiService {
         this.prisma.relationship.count({ where: { projectId } }),
         this.prisma.plotline.count({ where: { projectId } }),
         this.prisma.work.count({ where: { projectId } }),
+        // A map of a place the cutoff hides isn't published yet.
+        this.prisma.map.count({
+          where: {
+            projectId,
+            OR: [
+              { locationId: null },
+              { locationId: { notIn: hiddenEntities } },
+            ],
+          },
+        }),
       ]),
     ]);
 
@@ -394,7 +409,7 @@ export class PublicWikiService {
         : []),
     ];
 
-    const [lore, events, eras, relationships, plotlines, works] = counts;
+    const [lore, events, eras, relationships, plotlines, works, maps] = counts;
     return {
       id: project.id,
       name: project.name,
@@ -421,6 +436,7 @@ export class PublicWikiService {
           : relationships,
         plotlines,
         works,
+        maps,
       },
       // The date up to which the wiki shows the story, as the world writes
       // dates, or null when it shows everything.
@@ -446,6 +462,8 @@ export class PublicWikiService {
     const entities = await this.prisma.entity.findMany({
       where: {
         projectId: project.id,
+        // Waypoints are drawn on maps but left out of the lists of places.
+        NOT: { location: { is: { waypoint: true } } },
         ...(filter.type ? { type: filter.type as EntityType } : {}),
         ...(filter.itemType
           ? filter.itemType === "none"

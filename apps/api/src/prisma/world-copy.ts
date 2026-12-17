@@ -21,4 +21,5 @@ export const WORLD_COPY_MODELS = [
   "sceneArc",
   "plotPointEntity",
   "entityImage",
+  "mapPlacement",
 ] as const;

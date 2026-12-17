@@ -155,6 +155,12 @@ const locationFields = z
       .string()
       .optional()
       .describe("e.g. ruins, functional, fortified, contested"),
+    waypoint: z
+      .boolean()
+      .optional()
+      .describe(
+        "A minor place on a map, such as a camp on a journey: maps draw it as a small dot, and lists of places (the workspace Locations list and the public wiki) leave it out. Still found by search.",
+      ),
     customFields: customFieldsSchema,
   })
   .optional()

@@ -9,6 +9,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { EventLocationField } from "@/components/maps/event-location-field";
 import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
@@ -44,6 +45,8 @@ interface EventSheetFields {
   description: string;
   significance: string;
   eraSlug: string;
+  locationSlug: string;
+  travelledFromSlug: string;
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -56,6 +59,8 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     description: event.description ?? "",
     significance: event.significance,
     eraSlug: event.era?.slug ?? "",
+    locationSlug: event.location?.slug ?? "",
+    travelledFromSlug: event.travelledFrom?.slug ?? "",
   };
 }
 
@@ -84,6 +89,8 @@ export function EditTimelineEventSheet({
   const [description, setDescription] = useState("");
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
+  const [locationSlug, setLocationSlug] = useState("");
+  const [travelledFromSlug, setTravelledFromSlug] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +108,8 @@ export function EditTimelineEventSheet({
     description,
     significance,
     eraSlug,
+    locationSlug,
+    travelledFromSlug,
   };
   const dirty =
     stored !== null && JSON.stringify(fields) !== JSON.stringify(stored);
@@ -114,6 +123,8 @@ export function EditTimelineEventSheet({
     setDescription(from.description);
     setSignificance(from.significance);
     setEraSlug(from.eraSlug);
+    setLocationSlug(from.locationSlug);
+    setTravelledFromSlug(from.travelledFromSlug);
   };
 
   useEffect(() => {
@@ -165,6 +176,8 @@ export function EditTimelineEventSheet({
             significance,
             // An empty slug clears the era.
             eraSlug,
+            locationSlug: locationSlug || null,
+            travelledFromSlug: travelledFromSlug || null,
           }),
         },
       );
@@ -332,6 +345,27 @@ export function EditTimelineEventSheet({
               </Select>
             </div>
           )}
+
+          {/* Only a journey, recorded on a map, has a travelled-from place;
+              clearing it makes the event an ordinary one. */}
+          {stored?.travelledFromSlug && (
+            <EventLocationField
+              id="edit-te-travelled-from"
+              projectSlug={projectSlug}
+              label="Travelled from"
+              placeholder="Where the journey leaves from..."
+              value={travelledFromSlug}
+              onChange={setTravelledFromSlug}
+            />
+          )}
+
+          <EventLocationField
+            id="edit-te-location"
+            projectSlug={projectSlug}
+            label={stored?.travelledFromSlug ? "Arrives at" : "Location"}
+            value={locationSlug}
+            onChange={setLocationSlug}
+          />
 
           <div className="space-y-2">
             <Label htmlFor="edit-te-desc">Description</Label>

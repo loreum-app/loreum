@@ -376,10 +376,28 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.12",
-    name: "Pro, sign-in, and templates",
+    name: "Maps, Pro, sign-in, and templates",
     description:
-      "Paid plans for more worlds and storage, more ways to sign in, and worlds that start from a template.",
+      "Maps that follow your story over time, paid plans for more worlds and storage, more ways to sign in, and worlds that start from a template.",
     items: [
+      {
+        title: "Maps",
+        description:
+          "Upload a map, pin your locations, and scrub a time slider to see where events happen and where characters are.",
+        status: "in-progress",
+      },
+      {
+        title: "Routes and journeys",
+        description:
+          "Draw roads between places, and record a party's journey: travelers move along the way as the time changes.",
+        status: "in-progress",
+      },
+      {
+        title: "Map scale and waypoints",
+        description:
+          "Give a map a scale to measure distances and suggest how long a journey takes, and keep minor stops as waypoints.",
+        status: "in-progress",
+      },
       {
         title: "Stripe integration",
         description:
@@ -414,9 +432,9 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.13",
-    name: "Players and co-authors",
+    name: "Players, co-authors, and sheets",
     description:
-      "Share a world with your players or co-authors, each with the access they need.",
+      "Share a world with your players or co-authors, each with the access they need, and design stat sheets for any game.",
     items: [
       {
         title: "World members",
@@ -427,6 +445,12 @@ const phases: RoadmapPhase[] = [
       {
         title: "Players and their characters",
         description: "Players edit their own characters and nothing else",
+        status: "planned",
+      },
+      {
+        title: "Sheet designer",
+        description:
+          "Lay out stat sheets for characters, units, ships, or items in any game, with pools, tables, and calculated values",
         status: "planned",
       },
       {
@@ -478,9 +502,8 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Interactive maps",
-        description:
-          "Pan and zoom, pinned entity locations, multiple layers, drawing tools, and events that appear on the map at their time",
+        title: "Map layers and regions",
+        description: "Layers on a map, and drawn regions such as borders",
         status: "planned",
       },
       {

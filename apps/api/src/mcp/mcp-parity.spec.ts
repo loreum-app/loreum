@@ -83,6 +83,21 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "POST projects/:projectSlug/storyboard/scenes": "story.create_scenes",
   "PATCH projects/:projectSlug/storyboard/scenes/:id": "story.update_scenes",
   "DELETE projects/:projectSlug/storyboard/scenes/:id": "delete.scene",
+  "POST projects/:projectSlug/maps": "maps.create",
+  "PATCH projects/:projectSlug/maps/:mapSlug": "maps.update",
+  "DELETE projects/:projectSlug/maps/:mapSlug": "delete.map",
+  "PUT projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
+    "maps.place_pins",
+  "DELETE projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
+    "delete.map_pin",
+  "POST projects/:projectSlug/maps/:mapSlug/routes": "maps.set_routes",
+  // A journey over MCP is a timeline event with travelledFromSlug (and an
+  // entities create for a new place), then its route through set_routes.
+  "POST projects/:projectSlug/maps/:mapSlug/journeys": "maps.set_routes",
+  "PATCH projects/:projectSlug/maps/:mapSlug/routes/:routeId":
+    "maps.set_routes",
+  "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":
+    "delete.map_route",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",

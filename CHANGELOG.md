@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Maps
+
+- Pin places on a map image, and see where events, scenes, and characters were at any point in the story.
+- Draw routes between places, and characters' travel paths follow them.
+- Record a party's journey on a map, and watch the travelers move along the way as the time changes.
+- Mark minor places as waypoints, which maps draw as dots and lists of places leave out.
+- Give a map a scale to measure distances and see how long routes and journeys are.
+
 ### Sign-in
 
 - You can sign in with Discord or LinkedIn, and confirm your email address with a code we send you.

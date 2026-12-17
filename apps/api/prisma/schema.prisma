@@ -393,6 +393,12 @@ model Entity {
   plotPointEntities  PlotPointEntity[] @relation("PlotPointEntities")
   sceneCharacters    SceneCharacter[]
 
+  // Maps
+  mapPlacements MapPlacement[]
+  mapsShowing   Map[]           @relation("MapLocation")
+  eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
+  journeysFrom  TimelineEvent[] @relation("TimelineEventTravelledFrom")
+
   searchVector Unsupported("tsvector")?
 
   @@unique([projectId, slug])
@@ -539,11 +545,16 @@ model Character {
 
 model Location {
   entityId     String  @id
+  /// Deprecated: never written; pins are MapPlacement rows. mapId, x, and y
+  /// are dropped in a later release.
   mapId        String?
   x            Float?
   y            Float?
   region       String?
   condition    String? // ruins, partially_restored, functional, fortified, overgrown, contested
+  /// A minor place on a map, such as a camp on a journey: maps draw it as a
+  /// dot, and lists of places leave it out unless asked for.
+  waypoint     Boolean @default(false)
   customFields Json    @default("{}")
 
   entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
@@ -712,29 +723,39 @@ model Era {
 }
 
 model TimelineEvent {
-  id             String             @id @default(cuid())
-  referencesFrom ContentReference[] @relation("ReferenceFromTimelineEvent")
-  projectId      String
-  name           String
-  description    String?            @db.Text
-  date           String
-  dateValue      Float?
-  endDate        String?
-  endDateValue   Float?
-  sortOrder      Int
-  periodStart    String?
-  periodEnd      String?
-  significance   String             @default("moderate")
-  eraId          String?
+  id              String             @id @default(cuid())
+  referencesFrom  ContentReference[] @relation("ReferenceFromTimelineEvent")
+  projectId       String
+  name            String
+  description     String?            @db.Text
+  date            String
+  dateValue       Float?
+  endDate         String?
+  endDateValue    Float?
+  sortOrder       Int
+  periodStart     String?
+  periodEnd       String?
+  significance    String             @default("moderate")
+  eraId           String?
+  /// Where the event is set: a location entity of the same world. For a
+  /// journey, where it arrives.
+  locationId      String?
+  /// Makes the event a journey: the location it leaves from at its start.
+  /// A journey also has a locationId and an end date.
+  travelledFromId String?
 
   createdAt DateTime @default(now())
 
-  project      Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  era          Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
-  entities     TimelineEventEntity[]
-  scenes       Scene[]
-  plotPoints   PlotPoint[]
-  loreArticles LoreArticle[]
+  project       Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  era           Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
+  location      Entity?               @relation("TimelineEventLocation", fields: [locationId], references: [id], onDelete: SetNull)
+  travelledFrom Entity?               @relation("TimelineEventTravelledFrom", fields: [travelledFromId], references: [id], onDelete: SetNull)
+  entities      TimelineEventEntity[]
+  /// A journey's routes, at most one per map.
+  journeyRoutes MapRoute[]
+  scenes        Scene[]
+  plotPoints    PlotPoint[]
+  loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
   nameStarts         EntityName[]   @relation("EntityNameStart")
@@ -749,6 +770,8 @@ model TimelineEvent {
   @@unique([projectId, id])
   @@index([projectId, sortOrder])
   @@index([projectId, dateValue])
+  @@index([locationId])
+  @@index([travelledFromId])
   @@map("timeline_events")
 }
 
@@ -930,6 +953,7 @@ model Image {
   galleries      EntityImage[]
   avatarProfiles UserProfile[]  @relation("ProfileAvatar")
   variants       ImageVariant[]
+  maps           Map[]
 
   @@unique([id, accountOwnerId])
   /// Target of the gallery's composite foreign key, which keeps a gallery's
@@ -1245,24 +1269,111 @@ model StyleGuide {
 // MAPS
 // ============================================================================
 
+/// A world's map: an uploaded image with location entities pinned on it.
+/// `location` is the place the map shows (a city map shows the city), so the
+/// map opens from every pin of that place on other maps.
 model Map {
-  id        String @id @default(cuid())
-  projectId String
-  name      String
-  slug      String
-  imageUrl  String
-  width     Int
-  height    Int
-  gridSize  Int    @default(50)
+  id             String  @id @default(cuid())
+  projectId      String
+  name           String
+  slug           String
+  /// The map's picture, one of the world's uploaded images.
+  imageId        String?
+  /// Deprecated: never written. Maps use imageId; dropped in a later release.
+  imageUrl       String?
+  /// The image's size in pixels, copied from it when it is set.
+  width          Int
+  height         Int
+  /// Deprecated: never used; dropped in a later release.
+  gridSize       Int     @default(50)
+  locationId     String?
+  /// The scale: the distance across the image's full width, in
+  /// distanceUnit. Both are set or neither (maps_scale_check).
+  distanceAcross Float?
+  /// Free text such as "miles", "km", or "leagues".
+  distanceUnit   String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  locations Location[]
+  project    Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Deprecated pins of the Location extension; see MapPlacement.
+  locations  Location[]
+  placements MapPlacement[]
+  routes     MapRoute[]
+  // NoAction like galleries: an image row is deleted only once nothing uses it.
+  image      Image?         @relation(fields: [projectId, imageId], references: [projectId, id], onDelete: NoAction)
+  location   Entity?        @relation("MapLocation", fields: [locationId], references: [id], onDelete: SetNull)
 
   @@unique([projectId, slug])
+  /// Target of the composite foreign keys that keep pins inside one world.
+  @@unique([projectId, id])
+  @@index([imageId])
+  @@index([locationId])
   @@map("maps")
+}
+
+/// A location entity pinned on a map. Part of the map's state: pin changes
+/// are recorded as UPDATEs of the map in the audit ledger. x and y are
+/// fractions of the image's width and height (0 is the left or top edge, 1
+/// the right or bottom), so a replaced image keeps its pins. projectId is part
+/// of both foreign keys, so the map and the location are in the same world.
+model MapPlacement {
+  projectId String
+  mapId     String
+  entityId  String
+  x         Float
+  y         Float
+
+  map    Map    @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+
+  routesFrom MapRoute[] @relation("MapRouteFrom")
+  routesTo   MapRoute[] @relation("MapRouteTo")
+
+  @@id([mapId, entityId])
+  @@index([entityId])
+  @@map("map_placements")
+}
+
+/// A route the author drew on a map between two pinned locations, which
+/// travel paths between them follow. Part of the map's state, like pins:
+/// route changes are recorded as UPDATEs of the map in the audit ledger.
+/// Each end refers to its pin, so removing a pin (or deleting its location
+/// or the map) removes the routes that end there. The ends are stored in id
+/// order (fromEntityId < toEntityId), and waypoints run from the from end to
+/// the to end.
+///
+/// A road has no eventId, and a pair of places has at most one road, enforced
+/// by the partial unique index map_routes_road_key (created in SQL; Prisma
+/// cannot express partial indexes). A journey's route has its timeline event
+/// in eventId and doesn't count against that, so two journeys between the same
+/// places can take different ways; a journey has one route per map.
+model MapRoute {
+  id           String  @id @default(cuid())
+  mapId        String
+  fromEntityId String
+  toEntityId   String
+  name         String?
+  /// The points between the two pins, in order from the from end:
+  /// [{ "x": 0.4, "y": 0.6 }, ...], fractions of the image like pins.
+  waypoints    Json
+  /// The journey this route belongs to; null for a road.
+  eventId      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  map   Map            @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  from  MapPlacement   @relation("MapRouteFrom", fields: [mapId, fromEntityId], references: [mapId, entityId], onDelete: Cascade)
+  to    MapPlacement   @relation("MapRouteTo", fields: [mapId, toEntityId], references: [mapId, entityId], onDelete: Cascade)
+  // Deleting a journey's event deletes its routes.
+  event TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, mapId])
+  @@index([mapId, fromEntityId])
+  @@index([mapId, toEntityId])
+  @@map("map_routes")
 }
 
 // ============================================================================

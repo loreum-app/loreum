@@ -121,6 +121,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         "tags",
         "entity_types",
         "gallery",
+        "maps",
         "world",
         "delete",
       ]);
@@ -926,7 +927,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
 
       expect(error).toEqual({
         error:
-          'items[0] failed, so nothing was saved: unknown field "force"; known: kind, slug, id, name, characterSlug, entities, moveTo',
+          'items[0] failed, so nothing was saved: unknown field "force"; known: kind, slug, id, name, characterSlug, locationSlug, entities, moveTo',
         failed: { list: "items", index: 0 },
       });
     });

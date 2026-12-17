@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { BuiltInTypeColorsProvider } from "@/lib/built-in-type-colors-context";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { BuiltInEntityList } from "./built-in-entity-list";
+import LocationsPage from "../locations/page";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "reach" }),
@@ -164,5 +165,52 @@ describe("BuiltInEntityList", () => {
 
     expect(screen.getByRole("link", { name: /Mara Vell/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /R2-D2/ })).toBeNull();
+  });
+
+  it("leaves waypoints out of the locations until Show waypoints is on", async () => {
+    const place = (name: string, slug: string, waypoint: boolean) =>
+      ({
+        id: slug,
+        name,
+        slug,
+        type: "LOCATION",
+        summary: null,
+        imageUrl: null,
+        location: { region: null, condition: null, mapId: null, waypoint },
+      }) as Entity;
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === "/projects/reach/entities?type=LOCATION"
+        ? Promise.resolve([
+            place("Ford camp", "ford-camp", true),
+            place("The Harbor", "the-harbor", false),
+          ])
+        : serve(url, init)) as unknown as typeof api);
+    render(
+      <CustomTypesValueProvider
+        value={{
+          types: [],
+          error: null,
+          reload: () => {},
+          upsert: () => {},
+          remove: () => {},
+        }}
+      >
+        <BuiltInTypeColorsProvider projectSlug="reach">
+          <LocationsPage />
+        </BuiltInTypeColorsProvider>
+      </CustomTypesValueProvider>,
+    );
+
+    expect(
+      await screen.findByRole("link", { name: /The Harbor/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Ford camp/ })).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Show waypoints (1)" }),
+    );
+
+    expect(screen.getByRole("link", { name: /Ford camp/ })).toBeInTheDocument();
+    expect(screen.getByText("Waypoint")).toBeInTheDocument();
   });
 });
