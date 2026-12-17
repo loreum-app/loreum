@@ -52,7 +52,6 @@ export class WorldAccessService {
    * The user's role in the world, or null when they have none. Async
    * because member roles will be read from the database.
    */
-   
   async roleOf(
     project: Pick<Project, "id" | "ownerId">,
     userId: string,
