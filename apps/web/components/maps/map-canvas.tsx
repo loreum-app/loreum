@@ -47,6 +47,11 @@ export interface Tracing {
   points: MapPoint[];
   onAdd: (point: MapPoint) => void;
   onPin?: (pin: MapPin) => void;
+  /**
+   * True once the line has every point it needs, such as a scale's two ends:
+   * the line stops following the pointer and the map takes no more points.
+   */
+  complete?: boolean;
 }
 
 /** A traveler drawn part way along a journey. */
@@ -267,7 +272,8 @@ export function MapCanvas({
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (
-      (drawing?.from || tracing?.start || tracing?.points.length) &&
+      (drawing?.from ||
+        (!tracing?.complete && (tracing?.start || tracing?.points.length))) &&
       pointers.current.size === 0
     ) {
       setHover(toImage(event.clientX, event.clientY));
@@ -322,7 +328,7 @@ export function MapCanvas({
     if (g && !g.moved) {
       const at = toImage(event.clientX, event.clientY);
       if (tracing) {
-        if (at) tracing.onAdd(at);
+        if (at && !tracing.complete) tracing.onAdd(at);
       } else if (drawing) {
         if (drawing.from && at) {
           editing?.onDraw({
@@ -416,7 +422,7 @@ export function MapCanvas({
     : null;
   const draftLine = tracedPoints
     ? tracedPoints.length > 0
-      ? [...tracedPoints, ...(hover ? [hover] : [])]
+      ? [...tracedPoints, ...(hover && !tracing?.complete ? [hover] : [])]
       : null
     : drawing?.from
       ? [
@@ -447,7 +453,7 @@ export function MapCanvas({
         data-testid="map-frame"
         className={cn(
           "absolute inset-0 touch-none select-none",
-          editing?.placing || drawing || tracing
+          editing?.placing || drawing || (tracing && !tracing.complete)
             ? "cursor-crosshair"
             : "cursor-grab",
         )}
@@ -596,7 +602,7 @@ export function MapCanvas({
               const onPinDown = (event: ReactPointerEvent<HTMLElement>) => {
                 event.stopPropagation();
                 if (tracing) {
-                  if (event.button !== 0) return;
+                  if (event.button !== 0 || tracing.complete) return;
                   if (tracing.onPin) tracing.onPin(pin);
                   else tracing.onAdd({ x: pin.x, y: pin.y });
                   return;

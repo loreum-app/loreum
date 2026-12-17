@@ -434,6 +434,28 @@ describe("MapViewer", () => {
       expect(editing.onSetScale).toHaveBeenCalledWith(100, "leagues");
     });
 
+    it("stops the scale line at its second point and asks for its length", () => {
+      renderViewer(editingHandlers());
+
+      fireEvent.click(screen.getByRole("button", { name: "Set scale" }));
+      clickMap(0, 0);
+      clickMap(400, 0);
+      const line = screen.getByTestId("route-draft");
+      const drawn = line.getAttribute("points");
+      fireEvent.pointerMove(screen.getByTestId("map-frame"), {
+        pointerId: 1,
+        clientX: 200,
+        clientY: 300,
+      });
+      clickMap(200, 300);
+
+      expect(screen.getByTestId("route-draft").getAttribute("points")).toBe(
+        drawn,
+      );
+      expect(drawn?.trim().split(/\s+/)).toHaveLength(2);
+      expect(document.activeElement).toBe(screen.getByLabelText("The line is"));
+    });
+
     it("measures along clicked points on a map with a scale", () => {
       const view = mapFixture();
       view.map.distanceAcross = 100;

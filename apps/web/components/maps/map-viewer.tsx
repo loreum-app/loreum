@@ -216,11 +216,10 @@ export function MapViewer({
         ? {
             start: null,
             points: tool.points,
-            onAdd: (point) => {
-              // A scale is set from a line of two points.
-              if (tool.kind === "scale" && tool.points.length >= 2) return;
-              setTool({ ...tool, points: [...tool.points, point] });
-            },
+            // A scale is set from a line of two points.
+            complete: tool.kind === "scale" && tool.points.length >= 2,
+            onAdd: (point) =>
+              setTool({ ...tool, points: [...tool.points, point] }),
           }
         : null;
   const startTool = (next: Tool) => {
@@ -936,6 +935,7 @@ function DistancePanel({
                 </Label>
                 <Input
                   id="map-scale-length"
+                  autoFocus
                   type="number"
                   min={0}
                   step="any"
