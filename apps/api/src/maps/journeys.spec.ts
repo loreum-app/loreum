@@ -125,6 +125,7 @@ describe("Map journeys (integration)", () => {
         eventId: expect.any(String),
         toSlug: "ford-camp",
         routeId: expect.any(String),
+        arrivalEventId: null,
       });
       const camp = await call("get", "/entities/ford-camp").expect(200);
       expect(camp.body.location.waypoint).toBe(true);
@@ -335,6 +336,124 @@ describe("Map journeys (integration)", () => {
 
     it("refuses a journey to the place it leaves from", async () => {
       await recordJourney({ to: { slug: "village" } }).expect(400);
+    });
+  });
+
+  describe("arrival events", () => {
+    const summary = async (eventId: string) => {
+      const event = (await call("get", `/timeline/${eventId}`).expect(200))
+        .body;
+      return {
+        name: event.name,
+        date: event.date,
+        dateValue: event.dateValue,
+        endDateValue: event.endDateValue,
+        location: event.location.slug,
+        travelledFrom: event.travelledFrom,
+        travelers: event.entities
+          .map((link: { entity: { slug: string } }) => link.entity.slug)
+          .sort(),
+      };
+    };
+
+    it("creates an event at the destination when the travelers arrive, in the journey's history entry", async () => {
+      const res = await recordJourney({
+        to: { slug: "woods" },
+        arrivalEvent: { name: "Reaching the woods" },
+      }).expect(201);
+
+      expect(await summary(res.body.arrivalEventId)).toEqual({
+        name: "Reaching the woods",
+        date: "6",
+        dateValue: 6,
+        endDateValue: null,
+        location: "woods",
+        travelledFrom: null,
+        travelers: ["chris", "john", "tammy"],
+      });
+      const operationOf = async (eventId: string) =>
+        (
+          await call(
+            "get",
+            `/history?targetModel=TimelineEvent&targetId=${eventId}`,
+          ).expect(200)
+        ).body.entries[0].operationId;
+      const journeyOperation = await operationOf(res.body.eventId);
+      expect(journeyOperation).toEqual(expect.any(String));
+      expect(await operationOf(res.body.arrivalEventId)).toBe(journeyOperation);
+    });
+
+    it("names the arrival event after the destination when no name is given", async () => {
+      const res = await recordJourney({
+        to: { slug: "woods" },
+        arrivalEvent: {},
+      }).expect(201);
+
+      expect((await summary(res.body.arrivalEventId)).name).toBe(
+        "Arrival at Woods",
+      );
+    });
+
+    it("labels the arrival with the world's calendar instead of the label the request sends", async () => {
+      await call("put", "/timeline-config", {
+        timelineLabelPrefix: "Year ",
+        timelineLabelSuffix: " AR",
+      }).expect(200);
+
+      const res = await recordJourney({
+        to: { slug: "woods" },
+        date: "Year 2 AR",
+        endDate: "Day of lies",
+        endDateValue: 6.5,
+        arrivalEvent: {},
+      }).expect(201);
+
+      const arrival = await summary(res.body.arrivalEventId);
+      expect([arrival.date, arrival.dateValue]).toEqual(["Year 6.5 AR", 6.5]);
+    });
+
+    it("dates the arrival event with the ISO arrival date in a standard calendar", async () => {
+      await call("put", "/timeline-config", {
+        timelineMode: "standard",
+      }).expect(200);
+
+      const res = await recordJourney({
+        to: { slug: "woods" },
+        date: "1492-03-21",
+        dateValue: undefined,
+        endDate: "1492-04-04",
+        endDateValue: undefined,
+        arrivalEvent: {},
+      }).expect(201);
+
+      const arrival = (
+        await call("get", `/timeline/${res.body.arrivalEventId}`).expect(200)
+      ).body;
+      expect([arrival.date, arrival.endDate]).toEqual(["1492-04-04", null]);
+    });
+
+    it("removes the journey and its arrival event with one undo", async () => {
+      const res = await recordJourney({
+        to: { slug: "woods" },
+        arrivalEvent: {},
+      }).expect(201);
+
+      await call("post", `/history/${res.headers[HISTORY_HEADER]}/undo`).expect(
+        200,
+      );
+
+      await call("get", `/timeline/${res.body.eventId}`).expect(404);
+      await call("get", `/timeline/${res.body.arrivalEventId}`).expect(404);
+      expect((await view()).routes).toEqual([]);
+    });
+
+    it("refuses an arrival event name that would break links and saves nothing", async () => {
+      await recordJourney({
+        to: { slug: "woods" },
+        arrivalEvent: { name: "Arrival [[at]] the woods" },
+      }).expect(400);
+
+      expect((await view()).routes).toEqual([]);
     });
   });
 

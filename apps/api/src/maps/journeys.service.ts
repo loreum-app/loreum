@@ -5,7 +5,12 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
 import { TimelineService } from "../timeline/timeline.service";
-import { parseIsoDate, timelineMode } from "../timeline/era-calendar";
+import {
+  calendarLabels,
+  customDateLabel,
+  parseIsoDate,
+  timelineMode,
+} from "../timeline/era-calendar";
 import { resolveEntitySlug } from "../common/utils/resolve-slugs";
 import { MapsService } from "./maps.service";
 import { RecordJourneyDto } from "./dto/record-journey.dto";
@@ -13,9 +18,9 @@ import { RecordJourneyDto } from "./dto/record-journey.dto";
 /**
  * Records a party's journey on a map: the destination when it is new, its
  * pin when it has none on the map, the journey's timeline event, and the
- * journey's route. The services that own each record write it, inside one
- * ledger batch, so the journey is one history entry and one undo reverses
- * all of it.
+ * journey's route, and an arrival event when asked. The services that own
+ * each record write it, inside one ledger batch, so the journey is one
+ * history entry and one undo reverses all of it.
  */
 @Injectable()
 export class JourneysService {
@@ -44,7 +49,7 @@ export class JourneysService {
         "to.pin places an existing location; a new place has its own x and y.",
       );
     }
-    await this.assertDates(projectId, dto);
+    const arrivalDate = await this.arrivalDate(projectId, dto);
 
     const { result, historyEntryId } = await this.auditLedger.batch(
       projectId,
@@ -103,25 +108,54 @@ export class JourneysService {
           },
           audit,
         );
-        return { eventId: event.id, toSlug: destination.slug, routeId };
+        const arrival = dto.arrivalEvent
+          ? await this.timeline.create(
+              projectId,
+              {
+                name: dto.arrivalEvent.name ?? `Arrival at ${destination.name}`,
+                ...arrivalDate,
+                entitySlugs: dto.travelerSlugs,
+                locationSlug: destination.slug,
+              },
+              audit,
+            )
+          : null;
+        return {
+          eventId: event.id,
+          toSlug: destination.slug,
+          routeId,
+          arrivalEventId: arrival?.event.id ?? null,
+        };
       },
       { lockRenames: false },
     );
     return { ...result, historyEntryId };
   }
 
-  /** Both ends in the world's calendar, arriving no earlier than leaving. */
-  private async assertDates(
+  /**
+   * Checks both ends are in the world's calendar, arriving no earlier than
+   * leaving, and returns the arrival as an arrival event's date. In a custom
+   * calendar the label comes from the world's calendar, not the request.
+   */
+  private async arrivalDate(
     projectId: string,
     dto: RecordJourneyDto,
-  ): Promise<void> {
+  ): Promise<{ date: string; dateValue?: number }> {
     const project = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
-      select: { timelineMode: true },
+      select: {
+        timelineMode: true,
+        timelineLabelPrefix: true,
+        timelineLabelSuffix: true,
+        timelineBeforeZeroPrefix: true,
+        timelineBeforeZeroSuffix: true,
+        timelineZeroSide: true,
+      },
     });
+    const custom = timelineMode(project.timelineMode) === "custom";
     let leaves: number | null;
     let arrives: number | null;
-    if (timelineMode(project.timelineMode) === "custom") {
+    if (custom) {
       leaves = dto.dateValue ?? null;
       arrives = dto.endDateValue ?? null;
     } else {
@@ -138,6 +172,12 @@ export class JourneysService {
         "A journey arrives no earlier than it leaves.",
       );
     }
+    return custom
+      ? {
+          date: customDateLabel(arrives, calendarLabels(project)),
+          dateValue: arrives,
+        }
+      : { date: dto.endDate! };
   }
 
   /** Travelers are entities of this world other than locations. */
