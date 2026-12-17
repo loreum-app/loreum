@@ -123,7 +123,7 @@ Version 2 of the 5e template's character fields, which new worlds made from the 
 
 The layout is the ordered field list: each field has a section, a placement, and a display option. The designer edits that list. A separate "sheet layout" record per type would duplicate the field order and sections the schema already holds, and every reader (wiki, MCP, history, export) would need to read both. Keeping one list means every existing reader keeps working, and new field types are the only additions those readers must learn.
 
-No database migration is needed. Schemas and values are already JSON columns.
+Sheets need no database migration, because schemas and values are already JSON columns. The only new columns are the wiki switch (see Migration).
 
 ### Field definitions
 
