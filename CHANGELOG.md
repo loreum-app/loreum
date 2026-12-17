@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Features section has a page for maps and journeys.
+
 ## [0.12.0] - 2026-12-17
 
 Maps with routes and journeys, character sheets, world templates, new sign-in options, and Pro plans.
