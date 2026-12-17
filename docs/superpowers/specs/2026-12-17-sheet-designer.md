@@ -22,6 +22,7 @@ Status: design for the owner's approval. No code has been written.
 - Tables with author-defined columns: weapon profiles, attacks, inventory, loadouts, hardpoints. A column can link to a record, such as the weapon fitted to a hardpoint.
 - Calculated values from a small formula language: DPS from damage and cooldown, a 5e modifier from its score, a total cost from a table.
 - A designer page for a type's fields and sheet layout, with a live preview.
+- Every plan, Free included, gets the designer, formulas, and tables. The owner decided this; limits for Free worlds wait until Loreum has thousands of users.
 - The 5e template's character and creature fields, rebuilt with pools, tick boxes, and calculated values.
 
 Out of scope for 0.13.0 is listed at the end.
@@ -572,5 +573,3 @@ Each phase is a commit series on one branch, `feat/sheet-designer`, shipped as o
 1. **Existing 5e worlds.** Worlds made from the 5e template in 0.12, such as your tester's, have "Hit points max" and "Hit points current" as two boxes and spell slots as plain numbers. The 0.13 5e sheet has a hit point bar, tick boxes for slots, and a proficiency bonus worked out from level. For those worlds, should Loreum (a) show an "Update the 5e sheet" button in the designer that lists every change first and can be undone, (b) update them automatically, or (c) leave them as they are? **Recommended: (a).** The GM may have changed the sheet since, and a button lets them see what moves before it does.
 
 2. **Sheets on the public wiki.** A GM who publishes the world's wiki may not want players to read that the dragon has 256 hit points. Should each type have a "Show sheets on the public wiki" switch, so the GM can turn it off for Creatures but keep it on for Ships? **Recommended: yes, on by default,** so 0.12 wikis keep showing what they show today.
-
-3. **Plans.** Should the sheet designer, formulas, and tables be available on Free worlds, or only on Pro? **Recommended: on every plan.** Custom fields are on every plan today, and sheets are how GMs and designers judge whether Loreum fits their game.
