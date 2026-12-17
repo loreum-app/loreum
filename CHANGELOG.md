@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The Features section has a page for maps and journeys.
+- The documentation has a guide to maps and journeys.
 
 ## [0.12.0] - 2026-12-17
 

@@ -42,6 +42,12 @@ export const docSections: DocSection[] = [
         summary: "Events, eras, significance, and custom calendars.",
       },
       {
+        title: "Maps and journeys",
+        href: "/docs/maps",
+        summary:
+          "Your own maps with pinned places, routes, journeys, and who was where over time.",
+      },
+      {
         title: "Lore",
         href: "/docs/lore",
         summary: "Articles, categories, tags, nesting, and linked entities.",
