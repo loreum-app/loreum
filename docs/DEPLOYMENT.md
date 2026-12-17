@@ -267,6 +267,7 @@ pnpm --filter api db:backfill-word-counts
 pnpm --filter api images:backfill-variants
 pnpm --filter api db:backfill-slugs --apply
 pnpm --filter api db:backfill-name-slugs --apply
+pnpm --filter api db:backfill-event-locations
 
 # Start production
 pnpm --filter api start
@@ -293,6 +294,7 @@ fresh database, is harmless.
 | Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                            |
 | Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
 | Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                   |
+| Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`    | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                   |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -365,6 +367,13 @@ note and needs a maintenance window.
        when billing first started. Worlds the old slot creates during the
        deploy are not marked as grandfathered, and the API marks them when
        billing starts.
+     - `20261230000200_event_locations_backfill` sets the location of
+       each event that has none and exactly one location participant.
+       Events 0.11.2 saves during the deploy get no location, so once the
+       old slot has stopped serving, run
+       `pnpm --filter api db:backfill-event-locations` in the new slot's
+       checkout. Run it promptly: it also sets a location an author has
+       cleared since. Like the migration, it writes no history entries.
 
      The API's queue workers now run only in the live slot, and
      `GET /v1/health` adds `queueWorkers`.
