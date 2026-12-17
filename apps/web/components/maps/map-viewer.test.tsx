@@ -26,13 +26,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderViewer(editing?: MapEditing, view: MapView = mapFixture()) {
+function renderViewer(
+  editing?: MapEditing,
+  view: MapView = mapFixture(),
+  movingPins = false,
+) {
   return render(
     <MapViewer
       view={view}
       entityHref={(slug) => `/e/${slug}`}
       mapHref={(slug) => `/m/${slug}`}
       editing={editing}
+      movingPins={movingPins}
     />,
   );
 }
@@ -136,9 +141,9 @@ describe("MapViewer", () => {
     expect(followed.getByText("at Tatooine")).toBeTruthy();
   });
 
-  it("offers unplaced locations and removes the selected pin while editing", () => {
+  it("offers unplaced locations and removes the selected pin while editing pins", () => {
     const editing = editingHandlers();
-    renderViewer(editing);
+    renderViewer(editing, mapFixture(), true);
 
     fireEvent.click(screen.getByRole("button", { name: "Tatooine, 2 here" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove pin" }));
@@ -146,6 +151,20 @@ describe("MapViewer", () => {
     expect(editing.onRemove).toHaveBeenCalledWith("tatooine");
     expect(
       screen.getByRole("region", { name: "Place a location" }),
+    ).toBeTruthy();
+  });
+
+  it("offers journeys but not pin placing or removal outside Edit pins", () => {
+    renderViewer(editingHandlers());
+
+    fireEvent.click(screen.getByRole("button", { name: "Tatooine, 2 here" }));
+
+    expect(screen.queryByRole("button", { name: "Remove pin" })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "Place a location" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Record a journey" }),
     ).toBeTruthy();
   });
 
@@ -282,11 +301,8 @@ describe("MapViewer", () => {
       renderViewer(editing);
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
-      choose("Add a traveler...", "Luke");
-      // Luke is on Tatooine at 19 BBY, so the journey leaves from there.
-      expect(screen.getByRole("button", { name: "From" }).textContent).toBe(
-        "Tatooine",
-      );
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       clickMap(400, 100);
       clickMap(600, 200);
@@ -318,7 +334,8 @@ describe("MapViewer", () => {
       renderViewer(editing);
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
-      choose("Add a traveler...", "Luke");
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       clickMap(400, 100);
       fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
@@ -340,14 +357,47 @@ describe("MapViewer", () => {
       });
     });
 
-    it("says who is where and won't draw the way when the party is apart", () => {
+    it("offers only travelers at the place when they leave, and those with no place yet", () => {
       renderViewer(editingHandlers());
-      // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY.
-      stepForward(38);
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
-      choose("Add a traveler...", "Luke");
-      choose("Add a traveler...", "Obi-Wan");
+      choose("From", "Tatooine");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add someone at Tatooine..." }),
+      );
+
+      // At 19 BBY Luke and Obi-Wan are on Tatooine; Han first appears at 0 ABY.
+      expect(
+        within(screen.getByRole("dialog"))
+          .getAllByRole("button")
+          .map((option) => option.textContent),
+      ).toEqual(["Luke", "Obi-Wan", "HanNo place yet"]);
+    });
+
+    it("leaves at the slider's time until the author sets a date", () => {
+      renderViewer(editingHandlers());
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "19");
+      stepForward(2);
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "18");
+
+      fireEvent.change(screen.getByLabelText("Leaves"), {
+        target: { value: "15" },
+      });
+      stepForward(2);
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "15");
+    });
+
+    it("won't draw the way once a chosen traveler can't leave then", () => {
+      renderViewer(editingHandlers());
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
+      choose("Add someone at Tatooine...", "Obi-Wan");
+      // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY, after Obi-Wan's death.
+      stepForward(38);
 
       const alert = within(screen.getByRole("alert"));
       expect(alert.getByText("Obi-Wan is dead by then.")).toBeTruthy();
@@ -432,6 +482,28 @@ describe("MapViewer", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save scale" }));
 
       expect(editing.onSetScale).toHaveBeenCalledWith(100, "leagues");
+    });
+
+    it("stops the scale line at its second point and asks for its length", () => {
+      renderViewer(editingHandlers());
+
+      fireEvent.click(screen.getByRole("button", { name: "Set scale" }));
+      clickMap(0, 0);
+      clickMap(400, 0);
+      const line = screen.getByTestId("route-draft");
+      const drawn = line.getAttribute("points");
+      fireEvent.pointerMove(screen.getByTestId("map-frame"), {
+        pointerId: 1,
+        clientX: 200,
+        clientY: 300,
+      });
+      clickMap(200, 300);
+
+      expect(screen.getByTestId("route-draft").getAttribute("points")).toBe(
+        drawn,
+      );
+      expect(drawn?.trim().split(/\s+/)).toHaveLength(2);
+      expect(document.activeElement).toBe(screen.getByLabelText("The line is"));
     });
 
     it("measures along clicked points on a map with a scale", () => {

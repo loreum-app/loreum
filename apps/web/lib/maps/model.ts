@@ -59,12 +59,14 @@ export function buildMapModel(view: MapView): MapModel {
   );
   // The owner's opening range, as the relationship map uses it, when it
   // overlaps the timeline; otherwise all of it.
-  const range =
+  const opening =
     withinTimeline(view.calendar.mapRange, view.range) ?? view.range;
+  const steps = opening ? sliderSteps(opening) : { small: 1, large: 5 };
+  const range = opening && endOnAStep(opening, steps.small);
   return {
     view,
     range,
-    steps: range ? sliderSteps(range) : { small: 1, large: 5 },
+    steps,
     openingAt: range?.start ?? 0,
     pinsById: new Map(view.pins.map((pin) => [pin.entityId, pin])),
     routesById: new Map(view.routes.map((route) => [route.id, route])),
@@ -369,6 +371,25 @@ export function journeyLine(
     model.routesByEnds,
     model.journeyRoutes.get(event.id) ?? null,
   ).points;
+}
+
+/**
+ * The range with its end moved forward to the first whole step at or after
+ * it. The slider only stops on steps from the start, so without this the
+ * last moment, such as a journey arriving as the story ends, can't be
+ * reached.
+ */
+export function endOnAStep(
+  range: { start: number; end: number },
+  step: number,
+): { start: number; end: number } {
+  const steps = Math.ceil(
+    Number(((range.end - range.start) / step).toFixed(9)),
+  );
+  let end = range.start + steps * step;
+  // Adding steps in floating point can land a hair short of the end.
+  if (end < range.end) end += step;
+  return { start: range.start, end };
 }
 
 /** A length for people: "12.5 leagues", to at most one decimal place. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  endOnAStep,
   buildMapModel,
   eventsNear,
   groupsAt,
@@ -139,5 +140,26 @@ describe("route lines", () => {
     expect(waypointInsertIndex(line, { x: 0.45, y: 0.55 }, size)).toBe(0);
     expect(waypointInsertIndex(line, { x: 0.35, y: 0.68 }, size)).toBe(1);
     expect(waypointInsertIndex(line, { x: 0.25, y: 0.78 }, size)).toBe(2);
+  });
+});
+
+describe("endOnAStep", () => {
+  it("moves the end forward to the first whole step after it", () => {
+    // 2 March to 4 April 1492 in years, with the slider's 0.002-year step.
+    const range = endOnAStep(
+      { start: 1492.1666666666667, end: 1492.2568306010928 },
+      0.002,
+    );
+    expect(range.start).toBe(1492.1666666666667);
+    expect(range.end).toBeGreaterThanOrEqual(1492.2568306010928);
+    expect(range.end).toBeLessThan(1492.2568306010928 + 0.002);
+    expect(Math.round((range.end - range.start) / 0.002)).toBe(46);
+  });
+
+  it("keeps an end that is already a whole number of steps away", () => {
+    expect(endOnAStep({ start: -19, end: 4 }, 0.5)).toEqual({
+      start: -19,
+      end: 4,
+    });
   });
 });

@@ -97,8 +97,10 @@ export interface MapViewerProps {
   entityHref: (slug: string, type: EntityType) => string | null;
   /** Address of another map. */
   mapHref: (mapSlug: string) => string;
-  /** Present in the workspace while pins are being edited. */
+  /** Present in the workspace when the world can be edited. */
   editing?: MapEditing;
+  /** True while Edit pins is on: pins can be placed, dragged, and removed. */
+  movingPins?: boolean;
 }
 
 /**
@@ -111,6 +113,7 @@ export function MapViewer({
   entityHref,
   mapHref,
   editing,
+  movingPins = false,
 }: MapViewerProps) {
   const model = useMemo(() => buildMapModel(view), [view]);
   const [at, setAt] = useState(model.openingAt);
@@ -127,7 +130,7 @@ export function MapViewer({
   const followed = chosenFollowed.filter((id) => model.travelersById.has(id));
   const selectedPinId =
     chosenPinId && model.pinsById.has(chosenPinId) ? chosenPinId : null;
-  const placing = editing ? chosenPlacing : null;
+  const placing = editing && movingPins ? chosenPlacing : null;
   const drawing = editing ? chosenDrawing : null;
   // Measuring works without editing; the other tools end with editing, and
   // measuring needs a scale.
@@ -216,11 +219,10 @@ export function MapViewer({
         ? {
             start: null,
             points: tool.points,
-            onAdd: (point) => {
-              // A scale is set from a line of two points.
-              if (tool.kind === "scale" && tool.points.length >= 2) return;
-              setTool({ ...tool, points: [...tool.points, point] });
-            },
+            // A scale is set from a line of two points.
+            complete: tool.kind === "scale" && tool.points.length >= 2,
+            onAdd: (point) =>
+              setTool({ ...tool, points: [...tool.points, point] }),
           }
         : null;
   const startTool = (next: Tool) => {
@@ -273,7 +275,7 @@ export function MapViewer({
       aria-label="Map details"
       className="flex h-72 shrink-0 flex-col gap-5 overflow-y-auto border-t bg-card p-4 text-sm md:h-auto md:w-80 md:border-t-0 md:border-l"
     >
-      {editing && (
+      {editing && movingPins && (
         <section aria-label="Place a location" className="space-y-2">
           <h2 className="text-sm font-semibold">Place a location</h2>
           {placing ? (
@@ -466,7 +468,7 @@ export function MapViewer({
             )}
             empty="Nothing set here yet."
           />
-          {editing && (
+          {editing && movingPins && (
             <Button
               variant="outline"
               size="sm"
@@ -652,6 +654,7 @@ export function MapViewer({
             onSelectRoute={selectRoute}
             editing={
               editing && {
+                movesPins: movingPins,
                 placing,
                 onPlace: (slug, x, y) => {
                   setPlacing(null);
@@ -936,6 +939,7 @@ function DistancePanel({
                 </Label>
                 <Input
                   id="map-scale-length"
+                  autoFocus
                   type="number"
                   min={0}
                   step="any"
