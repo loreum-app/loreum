@@ -170,10 +170,6 @@ interface FieldDefinition {
 
   /** table: the columns, in order. */
   columns?: TableColumn[];
-
-  /** Legacy, accepted on input and converted (see Migration). */
-  abilityModifier?: boolean;
-  signed?: boolean;
 }
 
 interface TableColumn {
@@ -311,6 +307,7 @@ Responses gain a `calculated` map:
 ## Visibility, wiki, and players
 
 - The wiki shows filled sheet fields as it does now, including pools, tables, and calculated values.
+- Each type has a "Show sheets on the public wiki" switch, on by default, so 0.12 wikis keep showing what they show today. The owner decided this. A GM can turn it off for Creatures so players can't read a dragon's hit points, and keep it on for Ships. With it off, the wiki leaves out the type's sheet fields and calculated values; summary fields still show in the infobox. The switch is set in the designer's header and through the MCP schema tools, and its change is recorded in history like any schema change.
 - A link in a table cell to a record the reader can't see (hidden by the story cutoff today, or by the restrictions in the collaboration design) shows as a dash, and every formula that reads through that link treats it as empty. The wiki therefore never shows a number derived from a record the reader can't see.
 - A calculated value is shown to a reader only when every field it reads is visible to that reader. This applies the collaboration design's `restrictedFields` to calculated values, so a restricted "True strength" can't be worked out from a visible "Attack bonus".
 - Under the collaboration design, a player edits values on their assigned characters' sheets. Only authors open the designer.
@@ -462,7 +459,7 @@ Quick play controls (− and + on hit points, ticking a spell slot during a sess
 The only ready-made fields that ship are the 5e template's, which 0.12 already has. 0.13 rewrites the template's character and creature fields in the new model (version 2, shown under Worked examples), so new worlds made from the template get pools, tick boxes, and calculated values. No game-specific types or fields are added for other games.
 
 - The template keeps its existing format and application path (`apps/api/src/templates/`, applied once to a newly created world in one ledger batch). No separate preset format, menu, or applier is added.
-- Applying the 5e fields to a world made from the 0.12 template waits for the owner's answer to question 1. If the answer is a button, it reuses the template's field list and the same rule a template follows: fields whose key the type already uses are skipped and listed, nothing changes until the GM confirms, and the change is one history entry that can be undone.
+- No production world uses the 0.12 5e sheet fields (checked on 2026-12-17: no `entity_field_schemas` row mentions `abilityModifier`), so there is no upgrade path for existing worlds. The owner agreed.
 - Suggested fields beyond the template are out of scope. If they are added later, they get generic names, and the author picks, changes, or ignores them; Loreum never adds them by itself.
 
 ## History and undo
@@ -489,26 +486,15 @@ Undo restores a snapshot without validation, so an undo can bring back a formula
 
 ## Migration
 
-No column or table changes, so blue/green has two concerns: what 0.12 does with new shapes during the overlap, and the legacy `abilityModifier` and `signed` options.
+No column changes for sheets themselves, so blue/green has two concerns: what 0.12 does with the new shapes during the overlap, and the 0.12 options `abilityModifier` and `signed`.
 
-**Expand (0.13.0 deploy).** 0.13 reads both shapes. During the overlap, a 0.12 instance refuses to save a schema that contains a new type (its type check rejects it) and refuses a pool or table value (it expects text for an unknown type), so nothing is corrupted. It displays a pool or table it reads as raw JSON text for the minutes the overlap lasts.
+**New shapes during the overlap.** A 0.12 instance refuses to save a schema that contains a new type (its type check rejects it) and refuses a pool or table value (it expects text for an unknown type), so nothing is corrupted. It displays a pool or table it reads as raw JSON text for the minutes the overlap lasts, and ignores `format` and `display`.
 
-**Migrate.** One pure function, `upgradeFieldSchema`, converts legacy options:
+**The 0.12 options.** No production data uses `abilityModifier` or `signed` (checked on 2026-12-17), so 0.13 replaces them without a conversion or a backfill. `display: "box"` with a calculated `boxNote` replaces `abilityModifier`, and `format: "signed"` replaces `signed`. The schema validator refuses the old options with a message naming the replacement, so an MCP client written against 0.12 learns what to send. A field restored by undoing a 0.12 history entry keeps its stored options; readers ignore them, so the field shows as a plain number.
 
-- `signed: true` becomes `format: "signed"`.
-- `abilityModifier: true` becomes `display: "box"` with `boxNote: "<key>_modifier"`, and a calculated field `<key>_modifier` labelled "<Label> modifier" is inserted after it with `floor((<key> - 10) / 2)`, signed, in the same section, kind, and placement. If that key is taken, `_2` and so on is appended. The result is deterministic, so the conversion is idempotent.
+**The wiki switch.** `entity_field_schemas.showSheetOnWiki` and `item_types.showSheetOnWiki` are new boolean columns with a default of true, which the running release tolerates. No backfill is needed; a built-in type with no schema row counts as on.
 
-It runs in three places:
-
-1. `readFieldSchema`, so every reader (web, wiki, MCP, history, undo) sees one shape whatever is stored.
-2. Input, so older MCP clients that send `abilityModifier` keep working, as `entityTypeSlug` is converted today.
-3. A backfill, `pnpm --filter api db:upgrade-field-schemas` (a dry run unless given `--apply`), in batches and safe to rerun. It runs after the 0.13 deploy completes, so stored schemas match what readers see and the first save after the release doesn't show "Strength modifier added" in history. It writes no history entries because nothing a reader sees changes, as with the other-name slug backfill. The upgrade note goes in docs/DEPLOYMENT.md.
-
-**Contract.** Nothing to drop. The input conversion stays, because MCP clients written against 0.12 may keep sending the old options.
-
-**Rollback.** After the backfill, a rollback to 0.12 would show ability scores as plain cells and calculated fields as dashes. No values are lost.
-
-**Existing 5e worlds.** The backfill changes how 0.12 fields are stored, not what the sheet shows. Moving a 0.12 5e world to the version 2 sheet (a hit point pool, slot pips, a calculated proficiency bonus) changes what the GM sees and moves values, so it waits for the owner's answer to question 1.
+**Rollback.** A rollback to 0.12 would show score boxes as plain cells and calculated fields as dashes. No values are lost.
 
 ## Invariants
 
@@ -519,7 +505,6 @@ It runs in three places:
 - Row ids are unique within a table and don't change when a row is edited or moved.
 - A reader never sees a link, or a number derived from one, to a record hidden from them, or a calculated value that reads a field hidden from them.
 - Values of removed fields and columns stay stored, as retired values do today.
-- A 0.12 schema reads and displays exactly as it did in 0.12.
 
 ## Failure cases
 
@@ -553,23 +538,20 @@ It runs in three places:
 
 Each phase is a commit series on one branch, `feat/sheet-designer`, shipped as one release with the collaboration work as 0.13.0. Phases 1 and 3 can start in parallel; 2 needs 1; 4 needs 1 to 3.
 
-1. **Formula engine and new value types.** `formula.ts` (tokenizer, parser, evaluator, dependency graph) in `packages/references`; `dice`, `pool`, `calculated`, number formats, and `upgradeFieldSchema` in `@loreum/types` and `field-schema.ts`; calculated values in the API read paths and `describeFields`; MCP schemas and descriptions; history descriptions.
+1. **Formula engine and new value types.** `formula.ts` (tokenizer, parser, evaluator, dependency graph) in `packages/references`; `dice`, `pool`, `calculated`, and number formats in `@loreum/types` and `field-schema.ts`; calculated values in the API read paths and `describeFields`; MCP schemas and descriptions; history descriptions.
 2. **Tables.** Column validation, row ids, row changes, aggregates, one-hop links with batched loading, cross-type refusal, and the wiki visibility rule for links.
 3. **Web.** The designer page with preview and formula editor; pool, pip, table, and calculated rendering in `FieldSheet` for the workspace and wiki; per-section editing; mobile layouts. Retire `entity-field-schema-dialog.tsx`.
-4. **5e template and migration.** The 5e version 2 fields in the template, the backfill script with its DEPLOYMENT.md note, and the owner's choice for existing 5e worlds.
+4. **5e template and wiki switch.** The 5e version 2 fields in the template, and the per-type wiki switch with its migration, MCP option, and designer control.
 5. **Release.** Docs pages for fields and formulas, API reference, CHANGELOG, What's New, and Roadmap.
 
 ### Tests
 
 - **Formula engine (unit).** The worked examples are the fixtures: Psi blades DPS 18.6, mass driver DPS 866.7, `expected("D6+1")` 4.5, a 16 Strength modifier of +3 and an 8 of −1, proficiency bonus at levels 1, 4, 5, 17, and 20, and spell save DC per spellcasting ability. Also empty propagation, division by zero, a cycle named by labels, a 501-character formula, deep nesting, and text that looks like code (`constructor`, `__proto__`) read as unknown field names.
 - **Schema validation (unit).** Each refusal in the failure table, with the complete message.
-- **`upgradeFieldSchema` (unit).** A 0.12 5e character schema converts to the expected schema, and converting it again changes nothing.
-- **API integration.** Pool and table writes merge as described, including row changes and a refused over-maximum pool; a ship's DPS follows an edit to its weapon; the wiki shows a dash and an unchanged total for a link to a record hidden by the story cutoff; a calculated write is refused; creating a world from the 5e template and undoing the template's batch leaves the schema as before; the backfill is idempotent on a seeded database.
+- **API integration.** Pool and table writes merge as described, including row changes and a refused over-maximum pool; a ship's DPS follows an edit to its weapon; the wiki shows a dash and an unchanged total for a link to a record hidden by the story cutoff; a calculated write is refused; creating a world from the 5e template and undoing the template's batch leaves the schema as before; with a type's wiki switch off, the wiki returns its summary fields and no sheet fields or calculated values.
 - **MCP.** A client builds the spaceship worked example (two custom types and a ship) as a test fixture, and `get_entity` returns the complete described sheet.
 - **Web (component).** `FieldSheet` renders pools, pips, tables, and box notes in the workspace and wiki modes; the formula editor shows the live result and the error text; editing one section sends only its changed values.
 
-## Questions for the owner
+## Owner decisions
 
-1. **Existing 5e worlds.** Worlds made from the 5e template in 0.12, such as your tester's, have "Hit points max" and "Hit points current" as two boxes and spell slots as plain numbers. The 0.13 5e sheet has a hit point bar, tick boxes for slots, and a proficiency bonus worked out from level. For those worlds, should Loreum (a) show an "Update the 5e sheet" button in the designer that lists every change first and can be undone, (b) update them automatically, or (c) leave them as they are? **Recommended: (a).** The GM may have changed the sheet since, and a button lets them see what moves before it does.
-
-2. **Sheets on the public wiki.** A GM who publishes the world's wiki may not want players to read that the dragon has 256 hit points. Should each type have a "Show sheets on the public wiki" switch, so the GM can turn it off for Creatures but keep it on for Ships? **Recommended: yes, on by default,** so 0.12 wikis keep showing what they show today.
+The owner answered every open question on 2026-12-17: generic names for any suggested field sets, which are only suggestions; linked stats update as soon as the linked record changes; sheets, formulas, and tables on every plan; no upgrade path for 0.12 5e worlds, since none exist; and a per-type wiki switch, on by default. No questions remain open.
