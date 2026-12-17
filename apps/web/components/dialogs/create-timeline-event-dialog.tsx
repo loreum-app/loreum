@@ -202,8 +202,9 @@ export function CreateTimelineEventDialog({
               {isStandard ? (
                 <>
                   <div className="min-w-0 space-y-2">
-                    <Label>Start date</Label>
+                    <Label htmlFor="te-date">Start date</Label>
                     <DatePicker
+                      id="te-date"
                       value={isoDateToPickerValue(date)}
                       onChange={(d) =>
                         setDate(d ? formatIsoDate(d.getTime()) : "")
@@ -214,13 +215,14 @@ export function CreateTimelineEventDialog({
                     />
                   </div>
                   <div className="min-w-0 space-y-2">
-                    <Label>
+                    <Label htmlFor="te-end-date">
                       End date{" "}
                       <span className="font-normal text-muted-foreground">
                         (optional)
                       </span>
                     </Label>
                     <DatePicker
+                      id="te-end-date"
                       value={isoDateToPickerValue(endDate)}
                       onChange={(d) =>
                         setEndDate(d ? formatIsoDate(d.getTime()) : "")

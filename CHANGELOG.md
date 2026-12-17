@@ -27,6 +27,10 @@
 - Loreum calls your worlds worlds everywhere, including on the pricing page.
 - The change history shows values the way character sheets do.
 
+### Timeline
+
+- You can type dates such as 2 March 1492 into date fields, with the calendar still a button away.
+
 ### Wiki
 
 - Entry pages use the full width of the page, and an entry with nothing to show has no empty infobox.
