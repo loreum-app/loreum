@@ -75,7 +75,11 @@ export interface SectionEdit<T> {
   error: string | null;
   /** True when the form opened with a draft kept from an earlier visit. */
   restoredDraft: boolean;
-  open: () => void;
+  /**
+   * Opens the form with the stored values. Focus moves to the first field
+   * of the named part (see formPartProps), or of the form given formProps.
+   */
+  open: (part?: string) => void;
   /** Closes the form and discards its values and draft. */
   cancel: () => void;
   /** Saves and closes; closes without a request when nothing changed. */
@@ -83,6 +87,16 @@ export interface SectionEdit<T> {
   /** Spread on the element wrapping the form for the keyboard shortcuts. */
   formProps: {
     ref: React.RefObject<HTMLDivElement | null>;
+    onKeyDownCapture: (event: React.KeyboardEvent) => void;
+    onKeyDown: (event: React.KeyboardEvent) => void;
+  };
+  /**
+   * The same shortcuts for another part of the form shown elsewhere on the
+   * page, such as a record's sheet beside the rail: spread on the element
+   * wrapping that part, and pass its name to open to focus it.
+   */
+  formPartProps: (part: string) => {
+    ref: (element: HTMLDivElement | null) => void;
     onKeyDownCapture: (event: React.KeyboardEvent) => void;
     onKeyDown: (event: React.KeyboardEvent) => void;
   };
@@ -132,13 +146,18 @@ export function useSectionEdit<T>({
   const [error, setError] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(restorable !== null);
   const formRef = useRef<HTMLDivElement | null>(null);
+  // The other parts of the form, by name (see formPartProps).
+  const formParts = useRef(new Map<string, HTMLElement>());
   const editButton = useRef<HTMLButtonElement | null>(null);
   const attachEditButton = useCallback((button: HTMLButtonElement | null) => {
     editButton.current = button;
   }, []);
-  // Focus moves into the form when the user opens it, and back to the Edit
-  // button when it closes; a draft restored on load leaves focus alone.
-  const focusOnRender = useRef<"form" | "button" | null>(null);
+  // Focus moves into the form, or the part it was opened from, when the user
+  // opens it, and back to the Edit button when it closes; a draft restored
+  // on load leaves focus alone.
+  const focusOnRender = useRef<{ part: string | undefined } | "button" | null>(
+    null,
+  );
 
   const dirty = editing && !sameValues(values, baseline);
 
@@ -157,8 +176,10 @@ export function useSectionEdit<T>({
     const target = focusOnRender.current;
     focusOnRender.current = null;
     if (target === "button") editButton.current?.focus();
-    if (target === "form") {
-      formRef.current
+    if (target && target !== "button") {
+      const container =
+        (target.part && formParts.current.get(target.part)) || formRef.current;
+      container
         ?.querySelector<HTMLElement>(
           'input:not([type="hidden"]), textarea, [contenteditable="true"], [role="combobox"], button',
         )
@@ -166,15 +187,18 @@ export function useSectionEdit<T>({
     }
   }, [editing]);
 
-  const open = useCallback(() => {
-    if (readOnly) return;
-    setBaseline(initial);
-    setValues(initial);
-    setRestoredDraft(false);
-    setError(null);
-    focusOnRender.current = "form";
-    setEditing(true);
-  }, [initial, readOnly]);
+  const open = useCallback(
+    (part?: string) => {
+      if (readOnly) return;
+      setBaseline(initial);
+      setValues(initial);
+      setRestoredDraft(false);
+      setError(null);
+      focusOnRender.current = { part };
+      setEditing(true);
+    },
+    [initial, readOnly],
+  );
 
   const close = useCallback(() => {
     clearDraft(draftKey);
@@ -229,10 +253,23 @@ export function useSectionEdit<T>({
     }
     // Menus render in portals outside the form; their Escape closes the menu.
     if (!(event.target instanceof Node)) return;
-    if (!formRef.current?.contains(event.target)) return;
+    const target = event.target;
+    const inForm =
+      formRef.current?.contains(target) ||
+      [...formParts.current.values()].some((part) => part.contains(target));
+    if (!inForm) return;
     event.preventDefault();
     close();
   };
+
+  const formPartProps = (part: string) => ({
+    ref: (element: HTMLDivElement | null) => {
+      if (element) formParts.current.set(part, element);
+      else formParts.current.delete(part);
+    },
+    onKeyDownCapture,
+    onKeyDown,
+  });
 
   return {
     editing,
@@ -246,6 +283,7 @@ export function useSectionEdit<T>({
     cancel: close,
     save,
     formProps: { ref: formRef, onKeyDownCapture, onKeyDown },
+    formPartProps,
     attachEditButton,
   };
 }
@@ -275,7 +313,7 @@ export function SectionEditButton({
       variant="ghost"
       size="sm"
       aria-label={`Edit ${label}`}
-      onClick={open}
+      onClick={() => open()}
       className={cn("text-muted-foreground", className)}
     >
       <Pencil />

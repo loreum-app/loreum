@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FieldDefinition, Project } from "@loreum/types";
 import { api } from "@/lib/api";
@@ -66,6 +66,18 @@ function RecordFields({ stored }: { stored: FieldValues }) {
     <>
       <aside aria-label="Summary">
         <SectionEditButton section={section} label="summary" />
+        {section.editing && (
+          <div {...section.formProps}>
+            <label htmlFor="rank">Rank</label>
+            <input
+              id="rank"
+              value={String(section.values.rank ?? "")}
+              onChange={(e) =>
+                section.setValues({ ...section.values, rank: e.target.value })
+              }
+            />
+          </div>
+        )}
       </aside>
       <main>
         <SheetSection
@@ -172,5 +184,50 @@ describe("SheetSection", () => {
     expect(
       screen.getByRole("spinbutton", { name: /Speed/ }),
     ).toBeInTheDocument();
+  });
+  it("puts focus in the sheet when the blank sheet's button opens the form", () => {
+    renderFields({});
+
+    fireEvent.click(screen.getByRole("button", { name: "Fill in the sheet" }));
+
+    expect(screen.getByRole("spinbutton", { name: /Strength/ })).toHaveFocus();
+  });
+
+  it("puts focus in the sheet when the sheet's Edit button opens the form", () => {
+    renderFields({ strength: 16 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit character sheet" }),
+    );
+
+    expect(screen.getByRole("spinbutton", { name: /Strength/ })).toHaveFocus();
+  });
+
+  it("puts focus in the rail when the summary's Edit button opens the form", () => {
+    renderFields({ strength: 16 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit summary" }));
+
+    expect(screen.getByRole("textbox", { name: "Rank" })).toHaveFocus();
+  });
+
+  it("closes the shared form on Escape in an unchanged sheet field", () => {
+    renderFields({ strength: 16 });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit character sheet" }),
+    );
+
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("spinbutton", { name: /Strength/ }), {
+        key: "Escape",
+      });
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: "Rank" }),
+    ).not.toBeInTheDocument();
   });
 });

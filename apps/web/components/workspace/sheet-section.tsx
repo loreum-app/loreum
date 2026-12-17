@@ -17,6 +17,8 @@ import {
   type SectionEdit,
 } from "./section-edit";
 
+const SHEET_PART = "sheet";
+
 /**
  * The sheet fields of a record, in the main column of its page. It shares
  * its edit state with the record's summary fields in the rail, so opening
@@ -50,12 +52,15 @@ export function SheetSection<T>({
   onValuesChange: (values: FieldValues) => void;
   idPrefix: string;
   /**
-   * True when the rail shows no form for this section, so the sheet takes
-   * the focus on opening and closes on Escape.
+   * True when the rail shows no form for this section, so the sheet is the
+   * form; otherwise the sheet is a second part of the rail's form.
    */
   ownsForm: boolean;
 }) {
   const readOnly = useWorldReadOnly();
+  // Opening from the sheet puts focus in the sheet, even when the rail
+  // shows the rest of the form.
+  const openSheet = () => section.open(ownsForm ? undefined : SHEET_PART);
   const sheetFields = fieldsPlacedIn(schema, "sheet");
   if (sheetFields.length === 0) return null;
 
@@ -66,7 +71,7 @@ export function SheetSection<T>({
       <section aria-label={title} className="border-t pt-6">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-2 text-sm">
           <span className="text-muted-foreground">No sheet yet</span>
-          <Button size="sm" variant="outline" onClick={section.open}>
+          <Button size="sm" variant="outline" onClick={openSheet}>
             <Pencil />
             Fill in the sheet
           </Button>
@@ -92,14 +97,17 @@ export function SheetSection<T>({
     <WorkspaceSection
       title={title}
       action={
-        <SectionEditButton section={section} label={title.toLowerCase()} />
+        <SectionEditButton
+          section={{ ...section, open: openSheet }}
+          label={title.toLowerCase()}
+        />
       }
     >
       {section.editing ? (
         <div
           {...(ownsForm
             ? section.formProps
-            : { onKeyDownCapture: section.formProps.onKeyDownCapture })}
+            : section.formPartProps(SHEET_PART))}
         >
           {list}
           <SectionFormFooter section={section} />
