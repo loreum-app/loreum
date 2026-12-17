@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { AuthGuard, IAuthGuard } from "@nestjs/passport";
 import { Request, Response } from "express";
-import { isSafeReturnTo } from "../../common/utils/return-to";
+import { normalizeReturnTo } from "../../common/utils/return-to";
 import { AppConfig } from "../../config/app.config";
 import { isOAuthProviderEnabled, OAuthProvider } from "../oauth/providers";
 import { OAuthUserData } from "../types/jwt.types";
@@ -44,8 +44,11 @@ export function OAuthSignInGuard(provider: OAuthProvider): Type<IAuthGuard> {
       assertEnabled(this.config, provider);
       const req = context.switchToHttp().getRequest<Request>();
       const res = context.switchToHttp().getResponse<Response>();
-      const returnTo = req.query["return_to"];
-      if (isSafeReturnTo(returnTo)) {
+      const returnTo = normalizeReturnTo(
+        req.query["return_to"],
+        this.config.webUrl,
+      );
+      if (returnTo) {
         res.cookie(RETURN_TO_COOKIE, returnTo, {
           ...this.config.cookies,
           maxAge: 10 * 60 * 1000,

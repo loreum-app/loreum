@@ -11,6 +11,7 @@ import { Button } from "@loreum/ui/button";
 import { AuthShell } from "@/components/auth-shell";
 import { PROVIDER_NAMES } from "@/components/sign-in-providers";
 import { api } from "@/lib/api";
+import { safeReturnTo } from "@/lib/return-to";
 
 /**
  * Asks before a first sign-in creates an account whose address other
@@ -41,7 +42,9 @@ export default function ConfirmSignupPage() {
         { method: "POST" },
       );
       // A full load, so the app reads the new session from its first render.
-      window.location.assign(redirectTo);
+      // The API checks the path too; this check keeps the page from leaving
+      // the site whatever the response says.
+      window.location.assign(safeReturnTo(redirectTo) ?? "/projects");
     } catch {
       setBusy(false);
       setError("Couldn't create the account. Sign in again to start over.");
