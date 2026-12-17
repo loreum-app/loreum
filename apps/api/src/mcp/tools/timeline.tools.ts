@@ -91,7 +91,7 @@ const eventFields = {
     .nullable()
     .optional()
     .describe(
-      "Makes the event a journey: slug of the location the entities involved leave from at its start. They arrive at locationSlug at its end, and maps move them along the way in between. A journey needs locationSlug and an end date; null makes it an ordinary event again. To draw its way on a map, use set_routes in the maps tool with the event's id. An event for the arrival is an ordinary event: create it in the same create_events list with locationSlug set to the destination, the journey's end date as its date, and the travelers in entitySlugs.",
+      "Makes the event a journey: slug of the location the entities involved leave from at its start. They arrive at locationSlug at its end, and maps move them along the way in between. A journey needs locationSlug and an end date; null makes it an ordinary event again. Its travelers (entitySlugs) can't be locations, and each must be at travelledFromSlug, or at no place yet, at its start: a write that adds a traveler or changes where or when it leaves is refused otherwise, naming who is where. To draw its way on a map, use set_routes in the maps tool with the event's id. An event for the arrival is an ordinary event: create it in the same create_events list with locationSlug set to the destination, the journey's end date as its date, and the travelers in entitySlugs.",
     ),
 };
 

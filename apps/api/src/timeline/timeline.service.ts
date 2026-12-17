@@ -21,12 +21,15 @@ import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
 import {
   EraRange,
   EventDates,
+  eventExtent,
   expandEraToContain,
   roundCustomValue,
   sortChronologically,
   timelineMode,
+  type TimelineMode,
 } from "./era-calendar";
 import { withNamesAndAges } from "../entities/entity-moments";
+import { assertJourneyTravelers } from "./journey-travelers";
 
 /** An era locked for an event write, with its range and its state before the write. */
 interface LockedEra {
@@ -128,6 +131,44 @@ function assertJourney(event: {
   }
 }
 
+/** The calendar mode a world's dates are placed in. */
+async function worldTimelineMode(db: Tx, projectId: string) {
+  const { timelineMode: mode } = await db.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: { timelineMode: true },
+  });
+  return timelineMode(mode);
+}
+
+/** An event row as travelersToCheck reads it. */
+type JourneyRow = EventDates & {
+  travelledFromId: string | null;
+  entities: { entityId: string }[];
+};
+
+/**
+ * The travelers an edit to a journey must check (see assertJourneyTravelers):
+ * all of them when the event becomes a journey or the journey leaves from
+ * another place or at another time, and otherwise only those the edit adds.
+ * An edit that adds nobody and leaves the departure as it was checks none,
+ * so a journey whose travelers were already elsewhere when it leaves can
+ * still be renamed, described, or rid of a traveler.
+ */
+function travelersToCheck(
+  before: JourneyRow,
+  after: JourneyRow,
+  mode: TimelineMode,
+): string[] {
+  if (after.travelledFromId === null) return [];
+  const travelers = after.entities.map((link) => link.entityId);
+  const departureMoved =
+    before.travelledFromId !== after.travelledFromId ||
+    eventExtent(before, mode)?.start !== eventExtent(after, mode)?.start;
+  if (departureMoved) return travelers;
+  const already = new Set(before.entities.map((link) => link.entityId));
+  return travelers.filter((id) => !already.has(id));
+}
+
 /**
  * The history entry a write recorded for the event. Undoing it reverts the
  * write and any era growth the write caused. Null without an audit context.
@@ -205,6 +246,19 @@ export class TimelineService {
         include: timelineEventInclude,
       });
       assertJourney(created);
+      if (created.travelledFromId !== null) {
+        await assertJourneyTravelers(
+          tx,
+          await worldTimelineMode(tx, projectId),
+          {
+            id: created.id,
+            projectId,
+            travelledFromId: created.travelledFromId,
+            dates: created,
+            travelerIds: created.entities.map((link) => link.entityId),
+          },
+        );
+      }
 
       const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
         operation: "CREATE",
@@ -394,6 +448,16 @@ export class TimelineService {
         include: timelineEventInclude,
       });
       assertJourney(updated);
+      if (updated.travelledFromId !== null) {
+        const mode = await worldTimelineMode(tx, projectId);
+        await assertJourneyTravelers(tx, mode, {
+          id: updated.id,
+          projectId,
+          travelledFromId: updated.travelledFromId,
+          dates: updated,
+          travelerIds: travelersToCheck(event, updated, mode),
+        });
+      }
       const mapsChanged =
         dto.locationSlug !== undefined || dto.travelledFromSlug !== undefined
           ? await this.removeStaleJourneyRoutes(tx, ledger, projectId, updated)

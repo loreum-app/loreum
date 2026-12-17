@@ -475,6 +475,48 @@ describe("MCP maps tools (integration)", () => {
     expect(dagobah.waypoint).toBe(true);
   });
 
+  it("refuses adding a traveler who is at another place when the journey leaves", async () => {
+    await call("entities", { create: [{ type: "CHARACTER", name: "Yoda" }] });
+    const [, journey] = (
+      await call<{ results: { create_events: { id: string }[] } }>("timeline", {
+        create_events: [
+          {
+            name: "Exile on Dagobah",
+            date: "19 BBY",
+            dateValue: -19,
+            locationSlug: "dagobah",
+            entitySlugs: ["yoda"],
+          },
+          {
+            name: "To the Death Star",
+            date: "0",
+            dateValue: 0,
+            endDateValue: 4,
+            travelledFromSlug: "tatooine",
+            locationSlug: "death-star",
+            entitySlugs: ["obi-wan"],
+          },
+        ],
+      })
+    ).results.create_events;
+
+    const res = await rw.call("timeline", {
+      update_events: [
+        { eventId: journey!.id, entitySlugs: ["obi-wan", "yoda"] },
+      ],
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.text).toContain(
+      "Everyone on a journey leaves from Tatooine. Yoda is at Dagobah.",
+    );
+    const stored = await prisma.timelineEventEntity.findMany({
+      where: { timelineEventId: journey!.id },
+      select: { entity: { select: { slug: true } } },
+    });
+    expect(stored).toEqual([{ entity: { slug: "obi-wan" } }]);
+  });
+
   it("refuses a journey's route that doesn't join the journey's places", async () => {
     await createGalaxyMap();
     const [event] = (
