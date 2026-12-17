@@ -7,6 +7,11 @@
  * location and a timeline event. An entity is where its latest visit at or
  * before a position put it. Visits after a death, until a return, are not
  * counted, so a character who died at a place stays there.
+ *
+ * A journey is an event with a travelled-from place. Its participants make a
+ * departure visit at that place at the event's start, carrying the
+ * destination and arrival, and an arrival visit at the destination at its
+ * end. Between the two the entity is on the way (see positionsAt).
  */
 
 import { lifeLabelKind } from "./entity-life";
@@ -17,6 +22,20 @@ export interface MapVisit {
   at: number;
   /** The event or scene that put the entity there. */
   source: { kind: "event" | "scene"; id: string };
+  /**
+   * Set on a journey's departure visit: where the journey goes and when it
+   * arrives there. `source` is the journey's event.
+   */
+  journey?: { toLocationId: string; arrives: number } | null;
+}
+
+/** An entity part way through a journey (see positionsAt). */
+export interface MapJourneyProgress {
+  /** The journey's event. */
+  eventId: string;
+  toLocationId: string;
+  /** The share of the journey's time that has passed, from 0 to 1. */
+  progress: number;
 }
 
 /** The deaths of an entity, each until a return undid it (null for none). */
@@ -32,6 +51,11 @@ export interface MapPosition {
   source: MapVisit["source"];
   /** The entity is dead at the position asked about. */
   dead: boolean;
+  /**
+   * Set while the entity is on the way from `locationId` on a journey. A
+   * traveler who died on the way stays at the progress it had then.
+   */
+  journey: MapJourneyProgress | null;
 }
 
 /** Visits that count for each entity, in timeline order. */
@@ -71,11 +95,13 @@ export function lifeForMap(
   return { deaths };
 }
 
-function deadAt(life: MapLife | undefined, at: number): boolean {
-  return (
-    life?.deaths.some(
-      (death) => death.at <= at && (death.until === null || at < death.until),
-    ) ?? false
+/** The death in force at `at`, if any. */
+function deathAt(
+  life: MapLife | undefined,
+  at: number,
+): MapLife["deaths"][number] | undefined {
+  return life?.deaths.find(
+    (death) => death.at <= at && (death.until === null || at < death.until),
   );
 }
 
@@ -125,8 +151,31 @@ function lastVisitIndex(list: readonly MapVisit[], at: number): number {
 }
 
 /**
+ * Where a journey's departure visit has the entity at `at`: part way along,
+ * or null once it has arrived. `until` stops the clock, for a death.
+ */
+function journeyProgress(
+  visit: MapVisit,
+  at: number,
+  until: number | null,
+): MapJourneyProgress | null {
+  const journey = visit.journey;
+  const clock = until === null ? at : Math.min(at, until);
+  if (!journey || clock >= journey.arrives || journey.arrives <= visit.at) {
+    return null;
+  }
+  return {
+    eventId: visit.source.id,
+    toLocationId: journey.toLocationId,
+    progress: Math.max(0, (clock - visit.at) / (journey.arrives - visit.at)),
+  };
+}
+
+/**
  * Where each entity with a visit at or before `at` is then, in the order of
- * `counted`. Entities with no visit yet are left out.
+ * `counted`. Entities with no visit yet are left out. When the latest visit
+ * is a journey's departure and the journey hasn't arrived, the entity is on
+ * the way; any visit recorded after the departure ends the journey early.
  */
 export function positionsAt(
   counted: CountedVisits,
@@ -138,12 +187,14 @@ export function positionsAt(
     const index = lastVisitIndex(list, at);
     if (index < 0) continue;
     const visit = list[index]!;
+    const death = deathAt(lives.get(entityId), at);
     positions.push({
       entityId,
       locationId: visit.locationId,
       since: visit.at,
       source: visit.source,
-      dead: deadAt(lives.get(entityId), at),
+      dead: death !== undefined,
+      journey: journeyProgress(visit, at, death?.at ?? null),
     });
   }
   return positions;
@@ -178,16 +229,18 @@ export interface MapPointLike {
 
 /**
  * A route drawn between two pinned places. Its waypoints run from the
- * `fromEntityId` pin to the `toEntityId` pin, ends not included.
+ * `fromEntityId` pin to the `toEntityId` pin, ends not included. A road has
+ * no `eventId`; a journey's route has its event's id.
  */
 export interface MapRouteShape {
   id: string;
   fromEntityId: string;
   toEntityId: string;
   waypoints: readonly MapPointLike[];
+  eventId?: string | null;
 }
 
-/** Routes by their pair of ends, whichever way they were drawn. */
+/** Roads by their pair of ends, whichever way they were drawn. */
 export type RoutesByEnds<R extends MapRouteShape = MapRouteShape> = ReadonlyMap<
   string,
   R
@@ -197,15 +250,26 @@ function endsKey(a: string, b: string): string {
   return a < b ? `${a}\n${b}` : `${b}\n${a}`;
 }
 
+/** The roads among `routes` by their ends; journeys' routes are left out. */
 export function routesByEnds<R extends MapRouteShape>(
   routes: readonly R[],
 ): RoutesByEnds<R> {
   return new Map(
-    routes.map((route) => [
-      endsKey(route.fromEntityId, route.toEntityId),
-      route,
-    ]),
+    routes
+      .filter((route) => !route.eventId)
+      .map((route) => [endsKey(route.fromEntityId, route.toEntityId), route]),
   );
+}
+
+/** Journeys' routes by their event's id. */
+export function journeyRoutesByEvent<R extends MapRouteShape>(
+  routes: readonly R[],
+): ReadonlyMap<string, R> {
+  const byEvent = new Map<string, R>();
+  for (const route of routes) {
+    if (route.eventId) byEvent.set(route.eventId, route);
+  }
+  return byEvent;
 }
 
 /** A leg of a travel path between two pinned places, as drawn on the map. */
@@ -218,19 +282,107 @@ export interface TravelLeg<R extends MapRouteShape = MapRouteShape> {
 
 /**
  * The line a traveler takes from one pinned place to another: along the
- * route between them when the author drew one, reversed when traveling
+ * journey's own route when the leg is a journey with a route joining these
+ * two places, else along the road between them, reversed when traveling
  * from the route's `to` end, and otherwise straight.
  */
 export function travelLeg<R extends MapRouteShape>(
   from: MapPointLike & { entityId: string },
   to: MapPointLike & { entityId: string },
   routes: RoutesByEnds<R>,
+  journeyRoute: R | null = null,
 ): TravelLeg<R> {
   const start = { x: from.x, y: from.y };
   const end = { x: to.x, y: to.y };
-  const route = routes.get(endsKey(from.entityId, to.entityId)) ?? null;
+  const joins = (route: R) =>
+    endsKey(route.fromEntityId, route.toEntityId) ===
+    endsKey(from.entityId, to.entityId);
+  const route =
+    (journeyRoute && joins(journeyRoute) ? journeyRoute : null) ??
+    routes.get(endsKey(from.entityId, to.entityId)) ??
+    null;
   if (!route) return { points: [start, end], route: null };
   const between = route.waypoints.map((point) => ({ x: point.x, y: point.y }));
   if (route.fromEntityId !== from.entityId) between.reverse();
   return { points: [start, ...between, end], route };
+}
+
+/** A map image's size in pixels, which sets the shape of its fractions. */
+export interface MapImageSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * The length of a line on a map image in the map's distance unit, given
+ * `distanceAcross`, the distance across the image's full width. Points are
+ * fractions of the image, so the height counts in proportion to the width.
+ */
+export function lineLength(
+  points: readonly MapPointLike[],
+  size: MapImageSize,
+  distanceAcross: number,
+): number {
+  return imageLength(points, size) * (distanceAcross / size.width);
+}
+
+/** The length of a line in image pixels. */
+function imageLength(
+  points: readonly MapPointLike[],
+  size: MapImageSize,
+): number {
+  let total = 0;
+  for (let index = 1; index < points.length; index++) {
+    total += segmentLength(points[index - 1]!, points[index]!, size);
+  }
+  return total;
+}
+
+function segmentLength(
+  a: MapPointLike,
+  b: MapPointLike,
+  size: MapImageSize,
+): number {
+  return Math.hypot((b.x - a.x) * size.width, (b.y - a.y) * size.height);
+}
+
+/**
+ * The distance across a map image's full width that makes the line from
+ * `a` to `b` measure `length`; null when the two points are the same.
+ */
+export function distanceAcrossFor(
+  a: MapPointLike,
+  b: MapPointLike,
+  length: number,
+  size: MapImageSize,
+): number | null {
+  const pixels = segmentLength(a, b, size);
+  return pixels === 0 ? null : (length * size.width) / pixels;
+}
+
+/**
+ * The point `fraction` of the way along a line, measured by length on the
+ * image (0 is the first point, 1 the last).
+ */
+export function pointAlong(
+  points: readonly MapPointLike[],
+  fraction: number,
+  size: MapImageSize,
+): MapPointLike {
+  const first = points[0];
+  if (!first) throw new Error("pointAlong needs at least one point");
+  const total = imageLength(points, size);
+  let left = Math.min(1, Math.max(0, fraction)) * total;
+  for (let index = 1; index < points.length; index++) {
+    const a = points[index - 1]!;
+    const b = points[index]!;
+    const length = segmentLength(a, b, size);
+    if (left <= length && length > 0) {
+      const t = left / length;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    left -= length;
+  }
+  const last = points[points.length - 1]!;
+  return { x: last.x, y: last.y };
 }
