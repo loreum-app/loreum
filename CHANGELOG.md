@@ -33,7 +33,8 @@
 
 ### Community
 
-- The Discord invite is in the Resources menu and the account menu.
+- The Discord invite is in the Resources menu, the account menu, and beside the home page's opening section.
+- The footer's community links show the GitHub and Discord logos.
 
 ### Security
 
