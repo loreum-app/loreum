@@ -3,6 +3,7 @@ import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
+import { MapsService } from "./maps.service";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -546,6 +547,181 @@ describe("Map journeys (integration)", () => {
       expect(res.body.message).toBe(
         "A journey needs a location: where it arrives. Set locationSlug, or clear travelledFromSlug.",
       );
+    });
+
+    it("removes a journey's route when the journey goes elsewhere, and lets a route to the new place be drawn", async () => {
+      const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+        201,
+      );
+      await call("put", `/maps/${mapSlug}/pins/castle`, {
+        x: 0.5,
+        y: 0.9,
+      }).expect(200);
+
+      await call("patch", `/timeline/${journey.body.eventId}`, {
+        locationSlug: "castle",
+      }).expect(200);
+
+      expect((await view()).routes).toEqual([]);
+      // Journey routes are drawn through MCP, which calls the service.
+      const { id: projectId } = await prisma.project.findUniqueOrThrow({
+        where: { slug },
+        select: { id: true },
+      });
+      await module.get(MapsService).createRoute(projectId, mapSlug, {
+        fromSlug: "village",
+        toSlug: "castle",
+        waypoints: [{ x: 0.3, y: 0.8 }],
+        eventId: journey.body.eventId,
+      });
+      expect(
+        (await view()).routes.map(
+          (route: { eventId: string; waypoints: object[] }) => [
+            route.eventId,
+            route.waypoints,
+          ],
+        ),
+      ).toEqual([[journey.body.eventId, [{ x: 0.3, y: 0.8 }]]]);
+    });
+
+    it("removes a journey's route when the event stops being a journey", async () => {
+      const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+        201,
+      );
+
+      await call("patch", `/timeline/${journey.body.eventId}`, {
+        travelledFromSlug: null,
+      }).expect(200);
+
+      // The map view already leaves out routes of events that aren't
+      // journeys, so the stored rows are checked.
+      expect(
+        await prisma.mapRoute.findMany({
+          where: { eventId: journey.body.eventId },
+        }),
+      ).toEqual([]);
+    });
+
+    it("keeps a journey's route when an edit leaves its places as they are", async () => {
+      const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+        201,
+      );
+
+      await call("patch", `/timeline/${journey.body.eventId}`, {
+        locationSlug: "woods",
+        travelledFromSlug: "village",
+        name: "Into the woods",
+      }).expect(200);
+
+      expect(
+        (await view()).routes.map((route: { id: string }) => route.id),
+      ).toEqual([journey.body.routeId]);
+    });
+
+    it("puts the journey's places and its route back with one undo", async () => {
+      const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+        201,
+      );
+      await call("put", `/maps/${mapSlug}/pins/castle`, {
+        x: 0.5,
+        y: 0.9,
+      }).expect(200);
+      const moved = await call("patch", `/timeline/${journey.body.eventId}`, {
+        locationSlug: "castle",
+      }).expect(200);
+
+      await call(
+        "post",
+        `/history/${moved.headers[HISTORY_HEADER]}/undo`,
+      ).expect(200);
+
+      const event = await call(
+        "get",
+        `/timeline/${journey.body.eventId}`,
+      ).expect(200);
+      expect(event.body.location.slug).toBe("woods");
+      expect((await view()).routes).toEqual([
+        expect.objectContaining({
+          id: journey.body.routeId,
+          eventId: journey.body.eventId,
+          waypoints: [{ x: 0.5, y: 0.2 }],
+        }),
+      ]);
+    });
+
+    describe("when the destination is deleted", () => {
+      async function deleteWoods() {
+        const woods = await prisma.entity.findFirstOrThrow({
+          where: { slug: "woods" },
+        });
+        await call("delete", "/entities/woods").expect(204);
+        const entries = await call(
+          "get",
+          `/history?targetModel=Entity&targetId=${woods.id}`,
+        ).expect(200);
+        return entries.body.entries[0].id as string;
+      }
+
+      const placesOf = async (eventId: string) => {
+        const event = await call("get", `/timeline/${eventId}`).expect(200);
+        return {
+          location: event.body.location?.slug ?? null,
+          travelledFrom: event.body.travelledFrom?.slug ?? null,
+        };
+      };
+
+      it("ends the journey, so its event can still be edited", async () => {
+        const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+          201,
+        );
+
+        await deleteWoods();
+
+        expect(await placesOf(journey.body.eventId)).toEqual({
+          location: null,
+          travelledFrom: null,
+        });
+        await call("patch", `/timeline/${journey.body.eventId}`, {
+          name: "Lost in the woods",
+        }).expect(200);
+      });
+
+      it("puts the journey, its places, and its route back when the delete is undone", async () => {
+        const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+          201,
+        );
+        const entryId = await deleteWoods();
+
+        await call("post", `/history/${entryId}/undo`).expect(200);
+
+        expect(await placesOf(journey.body.eventId)).toEqual({
+          location: "woods",
+          travelledFrom: "village",
+        });
+        expect((await view()).routes).toEqual([
+          expect.objectContaining({
+            id: journey.body.routeId,
+            eventId: journey.body.eventId,
+          }),
+        ]);
+      });
+
+      it("leaves an event the author has set somewhere else as it is when the delete is undone", async () => {
+        const journey = await recordJourney({ to: { slug: "woods" } }).expect(
+          201,
+        );
+        const entryId = await deleteWoods();
+        await call("patch", `/timeline/${journey.body.eventId}`, {
+          locationSlug: "castle",
+        }).expect(200);
+
+        await call("post", `/history/${entryId}/undo`).expect(200);
+
+        expect(await placesOf(journey.body.eventId)).toEqual({
+          location: "castle",
+          travelledFrom: null,
+        });
+      });
     });
 
     it("deletes a journey's route with its event and restores it on undo", async () => {

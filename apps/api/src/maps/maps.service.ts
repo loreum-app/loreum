@@ -628,7 +628,10 @@ export class MapsService {
    * Writes one route between two pinned locations, its ends stored in id
    * order with the waypoints turned around to match. Refuses a pair that
    * already has a road, or a journey that already has a route on the map,
-   * unless `replace` is set. Resolves to the route's id.
+   * unless `replace` is set. Resolves to the route's id. Callers capture
+   * the map first, which locks it until the transaction ends, so the check
+   * below sees a route another draw on the map has committed, and two draws
+   * at once get the same refusal instead of a unique-index error.
    */
   private async drawRoute(
     tx: Tx,

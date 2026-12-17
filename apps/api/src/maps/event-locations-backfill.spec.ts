@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { execFileSync } from "child_process";
 import { readFileSync } from "fs";
 import path from "path";
 import { INestApplication } from "@nestjs/common";
@@ -10,12 +11,15 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { assertTestDatabase } from "../test/db-guard";
 
 /*
  * The backfill that sets an event's location from its location participant.
  * It only fills empty locations, so it runs here against the migrated test
  * database, twice, to check that a second run changes nothing.
  */
+
+const apiRoot = path.resolve(__dirname, "../..");
 
 const BACKFILL = readFileSync(
   path.resolve(
@@ -85,4 +89,46 @@ describe("event locations backfill", () => {
       { id: alreadySet.id, locationId: endor.id },
     ]);
   });
+
+  it("sets the location of an event the old release saved after the migration, when the backfill script runs", async () => {
+    await cleanDatabase(prisma);
+    assertTestDatabase();
+    const { user } = await createAuthenticatedUser(prisma, module);
+    const project = await module
+      .get(ProjectsService)
+      .create(user.id, { name: "Rerun World" });
+    const hoth = await prisma.entity.create({
+      data: {
+        projectId: project.id,
+        name: "Hoth",
+        slug: "hoth",
+        type: "LOCATION",
+      },
+    });
+    // As 0.11 saves it: the place is a participant and the event has no location.
+    const battle = await prisma.timelineEvent.create({
+      data: {
+        projectId: project.id,
+        name: "Battle of Hoth",
+        date: "3",
+        sortOrder: 1,
+        entities: { create: [{ entityId: hoth.id }] },
+      },
+    });
+
+    execFileSync(
+      process.execPath,
+      [
+        path.join(apiRoot, "node_modules/tsx/dist/cli.mjs"),
+        "prisma/backfill-event-locations.ts",
+      ],
+      { cwd: apiRoot, env: process.env, stdio: "pipe" },
+    );
+
+    const saved = await prisma.timelineEvent.findUniqueOrThrow({
+      where: { id: battle.id },
+      select: { locationId: true },
+    });
+    expect(saved.locationId).toBe(hoth.id);
+  }, 60_000);
 });

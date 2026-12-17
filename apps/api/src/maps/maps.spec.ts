@@ -460,6 +460,27 @@ describe("Maps (integration)", () => {
       ]);
     });
 
+    it("refuses the second of two roads drawn at once between the same places with the same message", async () => {
+      const [first, second] = await Promise.all([
+        drawEmberRoad(),
+        call("post", `/maps/${galaxy.slug}/routes`, {
+          fromSlug: "yavin-4",
+          toSlug: "tatooine",
+          waypoints: [{ x: 0.5, y: 0.5 }],
+        }),
+      ]);
+
+      const statuses = [first.status, second.status].sort();
+      const refused = first.status === 409 ? first : second;
+      expect({ statuses, message: refused.body.message }).toEqual({
+        statuses: [201, 409],
+        message:
+          refused === first
+            ? '"tatooine" and "yavin-4" already have a road on this map; change that one instead.'
+            : '"yavin-4" and "tatooine" already have a road on this map; change that one instead.',
+      });
+    });
+
     it("refuses a waypoint off the image and too many waypoints", async () => {
       await drawEmberRoad({ waypoints: [{ x: 0.5, y: 1.5 }] }).expect(400);
       await drawEmberRoad({
@@ -955,6 +976,93 @@ describe("Maps (integration)", () => {
         "yavin-4",
       ]);
       expect(res.body.range).toEqual({ start: -19, end: 0 });
+    });
+
+    it("names a pin by the name its place goes by at the cutoff", async () => {
+      const settled = await call("post", "/timeline", {
+        name: "Tatooine is settled",
+        date: "20 BBY",
+        dateValue: -20,
+      }).expect(201);
+      const renamed = await call("post", "/timeline", {
+        name: "Tatooine is renamed",
+        date: "2 ABY",
+        dateValue: 2,
+      }).expect(201);
+      // Called Tatoo Prime until 2 ABY, after the cutoff.
+      await call("patch", "/entities/tatooine", {
+        names: [
+          {
+            name: "Tatoo Prime",
+            start: { eventId: settled.body.id },
+            end: { eventId: renamed.body.id },
+          },
+        ],
+      }).expect(200);
+      await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+      await call("put", "/timeline-config", {
+        publicUntil: { dateValue: 1 },
+      }).expect(200);
+
+      const res = await wiki(`/maps/${galaxy.slug}`).expect(200);
+
+      const shown = (rows: { name: string; slug: string }[]) =>
+        rows.map((row) => [row.name, row.slug]);
+      expect({
+        pins: shown(res.body.pins),
+        locations: shown(res.body.locations),
+      }).toEqual({
+        pins: [
+          ["Tatoo Prime", "tatoo-prime"],
+          ["Yavin 4", "yavin-4"],
+        ],
+        locations: [
+          ["Tatoo Prime", "tatoo-prime"],
+          ["Yavin 4", "yavin-4"],
+        ],
+      });
+    });
+
+    it("keeps a journey arriving after the cutoff on the way without telling when it arrives", async () => {
+      const journey = await call("post", "/timeline", {
+        name: "Luke sets out for Tatooine",
+        date: "0.5 ABY",
+        dateValue: 0.5,
+        endDateValue: 2,
+        locationSlug: "tatooine",
+        travelledFromSlug: "yavin-4",
+        entitySlugs: ["luke"],
+      }).expect(201);
+      await call("patch", "", { visibility: "PUBLIC" }).expect(200);
+      await call("put", "/timeline-config", {
+        publicUntil: { dateValue: 1 },
+      }).expect(200);
+
+      const res = await wiki(`/maps/${galaxy.slug}`).expect(200);
+
+      const id = journey.body.id as string;
+      expect({
+        event: res.body.events
+          .filter((event: { id: string }) => event.id === id)
+          .map((event: { start: number; end: number }) => [
+            event.start,
+            event.end,
+          ]),
+        visits: res.body.visits.filter(
+          (visit: { source: { id: string } }) => visit.source.id === id,
+        ),
+      }).toEqual({
+        event: [[0.5, 1]],
+        visits: [
+          {
+            entityId: lukeId,
+            locationId: expect.any(String),
+            at: 0.5,
+            source: { kind: "event", id },
+            journey: { toLocationId: expect.any(String), arrives: null },
+          },
+        ],
+      });
     });
 
     it("leaves out a map of a place the cutoff hides", async () => {

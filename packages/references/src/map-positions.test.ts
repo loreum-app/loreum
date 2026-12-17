@@ -299,6 +299,22 @@ describe("journeys", () => {
     );
   });
 
+  it("keeps a traveler halfway along a journey whose arrival isn't told", () => {
+    const untold: MapVisit = {
+      ...departure,
+      journey: { toLocationId: "woods", arrives: null },
+    };
+    const counted = countVisits([untold], noLives);
+    assert.deepEqual(
+      [10, 11, 40].map((at) => positionsAt(counted, noLives, at)[0]?.journey),
+      [10, 11, 40].map(() => ({
+        eventId: "journey-to-the-woods",
+        toLocationId: "woods",
+        progress: 0.5,
+      })),
+    );
+  });
+
   it("keeps a traveler who died on the way where they died", () => {
     const lives = new Map([["john", { deaths: [{ at: 12, until: null }] }]]);
     const counted = countVisits([departure, arrival], lives);
