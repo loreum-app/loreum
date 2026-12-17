@@ -90,7 +90,7 @@ Two custom types. "Ship weapons" has Size (select S1 to S10), Alpha damage, Fire
 | Nose      | S3   | Gimbal | Mass driver S3 | 866.7 |
 | Left wing | S3   | Gimbal | Mass driver S3 | 866.7 |
 
-- Total DPS: calculated, `sum(hardpoints.dps)`, shows 1 733.3. When the author edits the mass driver's fire rate, every ship fitted with it shows the new figures.
+- Total DPS: calculated, `sum(hardpoints.dps)`, shows 1 733.3. The weapon's stats stay on the weapon record; the ship shows them only through these two formulas.
 
 ### World of Warcraft character
 
@@ -270,6 +270,16 @@ call       := name "(" expression ( "," expression )* ")"
 - **Kinds.** A formula applies to the records its field applies to. A field with no kind may not read a field that belongs to one kind, because every other record would always get an empty result.
 - **Cycles are refused at save.** The schema validator builds the dependency graph of every calculated field, calculated column, pool maximum, and box note in the type, and refuses a cycle with the loop by label: "DPS uses Attack speed, which uses DPS."
 - **Cross-type references.** Saving a type refuses to remove a field that another type's formula reads through a link, and names that formula: "Ships › Hardpoints › DPS reads Ship weapons › DPS." Other changes to the linked type, such as changing that field to text, give an error value at read time, and the designer of the reading type lists it under Problems.
+
+### Values from linked records
+
+A linked record's stats stay on that record. Loreum never copies them onto the record that links to it, so a ship fitted with a mass driver does not gain the mass driver's fields. A sheet uses a linked record's values only where its author writes a formula that reads them, for example:
+
+- a column that shows the fitted weapon's DPS (`weapon.dps`);
+- a total that adds up the fitted weapons (`sum(hardpoints.dps)`);
+- a buff or nerf, such as a shield generator that adds 10% to the ship's shields: a Components table with a calculated column `bonus = component.shield_bonus`, and the ship's shield maximum `base_shields * (1 + sum(components.bonus))`.
+
+Those values update as soon as the linked record changes, because they are computed on every read. A sheet whose formulas read nothing from its links is unaffected by changes to the linked records. The owner confirmed this behavior.
 
 ### Where values are computed
 
@@ -563,6 +573,4 @@ Each phase is a commit series on one branch, `feat/sheet-designer`, shipped as o
 
 2. **Sheets on the public wiki.** A GM who publishes the world's wiki may not want players to read that the dragon has 256 hit points. Should each type have a "Show sheets on the public wiki" switch, so the GM can turn it off for Creatures but keep it on for Ships? **Recommended: yes, on by default,** so 0.12 wikis keep showing what they show today.
 
-3. **Linked stats follow the linked record.** When the GM edits the "Mass driver S3" record to raise its fire rate, should every ship fitted with it show the new DPS straight away, or should each ship keep the numbers it had when the weapon was fitted? **Recommended: straight away.** That is the point of linking a weapon, and an author who wants a one-off variant can make a second weapon record.
-
-4. **Plans.** Should the sheet designer, formulas, and tables be available on Free worlds, or only on Pro? **Recommended: on every plan.** Custom fields are on every plan today, and sheets are how GMs and designers judge whether Loreum fits their game.
+3. **Plans.** Should the sheet designer, formulas, and tables be available on Free worlds, or only on Pro? **Recommended: on every plan.** Custom fields are on every plan today, and sheets are how GMs and designers judge whether Loreum fits their game.
