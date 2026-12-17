@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The Features section has a page for maps and journeys.
+- The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 
 ## [0.12.0] - 2026-12-17
 

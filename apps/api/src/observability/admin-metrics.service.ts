@@ -4,11 +4,13 @@ import type {
   AdminFunnel,
   AdminMetrics,
   PeriodComparison,
+  SignInProviderCount,
   TopWorld,
   WeeklyCount,
 } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
+import { enabledOAuthProviders } from "../auth/oauth/providers";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -302,7 +304,13 @@ export class AdminMetricsService {
     };
   }
 
-  private async signInProviders() {
+  /**
+   * Every provider the sign-in page offers, in its order, with 0 when no
+   * account uses it yet, then providers that still have accounts but are no
+   * longer offered, most accounts first. Offered means what
+   * GET /v1/auth/providers returns.
+   */
+  private async signInProviders(): Promise<SignInProviderCount[]> {
     const rows = await this.prisma.$queryRaw<
       { provider: string; users: bigint }[]
     >`
@@ -311,10 +319,24 @@ export class AdminMetricsService {
       GROUP BY "provider"
       ORDER BY "users" DESC, "provider"
     `;
-    return rows.map((row) => ({
-      provider: row.provider,
-      users: Number(row.users),
+    const counts = new Map(
+      rows.map((row) => [row.provider, Number(row.users)]),
+    );
+    const offered = enabledOAuthProviders(this.config);
+    const offeredCounts = offered.map((provider) => ({
+      provider,
+      users: counts.get(provider) ?? 0,
+      offered: true,
     }));
+    const offeredNames = new Set<string>(offered);
+    const withdrawnCounts = rows
+      .filter((row) => !offeredNames.has(row.provider))
+      .map((row) => ({
+        provider: row.provider,
+        users: Number(row.users),
+        offered: false,
+      }));
+    return [...offeredCounts, ...withdrawnCounts];
   }
 
   private async topWorlds(since: Date): Promise<TopWorld[]> {
