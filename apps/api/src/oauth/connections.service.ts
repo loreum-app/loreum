@@ -9,7 +9,7 @@ import {
   generateSecret,
   hashSecret,
 } from "./tokens";
-import { McpAuthContext, McpScope, scopesForPermission } from "./oauth.types";
+import { McpCredential, McpScope, scopesForPermission } from "./oauth.types";
 
 export interface IssuedTokens {
   accessToken: string;
@@ -97,7 +97,7 @@ export class ConnectionsService {
    * Resolve a raw access token to its MCP auth context, or null if unknown,
    * expired, or revoked. Never throws for bad tokens.
    */
-  async resolveAccessToken(raw: string): Promise<McpAuthContext | null> {
+  async resolveAccessToken(raw: string): Promise<McpCredential | null> {
     if (!raw.startsWith(ACCESS_TOKEN_PREFIX)) return null;
 
     const token = await this.prisma.oAuthAccessToken.findUnique({
@@ -137,7 +137,8 @@ export class ConnectionsService {
       clientName: conn.client.name,
       projectId: conn.project.id,
       projectSlug: conn.project.slug,
-      ownerId: conn.project.ownerId,
+      userId: conn.userId,
+      projectOwnerId: conn.project.ownerId,
       ownerEmailVerified: conn.project.owner.emailVerified,
       projectVisibility: conn.project.visibility,
       permissions: conn.permissions,

@@ -4,6 +4,7 @@ import type { MapSummary, MapView } from "@loreum/types";
 import { StoryCutoffInterceptor } from "../projects/story-cutoff.interceptor";
 import { ProjectsService } from "../projects/projects.service";
 import { MapViewService } from "./map-view.service";
+import { WorldAccess } from "../world-access/world-access.decorator";
 
 /**
  * The wiki's maps. Registered here rather than with PublicWikiController
@@ -11,6 +12,7 @@ import { MapViewService } from "./map-view.service";
  */
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug/maps")
+@WorldAccess("public")
 @UseInterceptors(StoryCutoffInterceptor)
 export class PublicMapsController {
   constructor(

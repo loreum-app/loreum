@@ -6,6 +6,11 @@ import type {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
+import type { WorldAccessService } from "../world-access/world-access.service";
+import type {
+  WorldAccessLevel,
+  WorldViewer,
+} from "../world-access/world-viewer";
 import {
   isRetryableConflict,
   WORLD_BUSY_MESSAGE,
@@ -24,6 +29,30 @@ export const REFERENCE_SYNTAX =
 
 const LINKED_FROM_NOTE =
   " `linkedFrom` lists records whose text links here with [[...]].";
+
+/**
+ * The WorldViewer for one MCP operation, as the credential's user. Read by
+ * the world's id at the time of the call, since an earlier operation in the
+ * same batch can rename the world.
+ */
+export function mcpViewer(
+  worldAccess: WorldAccessService,
+  ctx: McpAuthContext,
+  level: WorldAccessLevel,
+): Promise<WorldViewer> {
+  return worldAccess.resolveById(
+    ctx.projectId,
+    {
+      userId: ctx.userId,
+      credential: {
+        kind: ctx.kind,
+        id: ctx.credentialId,
+        permissions: ctx.permissions,
+      },
+    },
+    level,
+  );
+}
 
 export interface ToolResult {
   content: { type: "text"; text: string }[];

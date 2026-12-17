@@ -3,6 +3,7 @@ import { ApiKeyPermission, OAuthClient } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { ProjectsService } from "../projects/projects.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { OAuthClientsService } from "./oauth-clients.service";
 import { ConnectionsService } from "./connections.service";
@@ -61,6 +62,7 @@ export class OAuthService {
     private clients: OAuthClientsService,
     private connections: ConnectionsService,
     private projectsService: ProjectsService,
+    private worldAccess: WorldAccessService,
     private entitlements: EntitlementsService,
   ) {}
 
@@ -246,9 +248,13 @@ export class OAuthService {
         "The selected project does not match the requested resource",
       );
     }
-    // Throws 404 if the user does not own it — the consent page must not
-    // be able to grant a project the signed-in user cannot access.
-    const project = await this.projectsService.findBySlug(projectSlug, userId);
+    // Throws 404 when the user has no role in the world: the consent page
+    // must not be able to grant a world the signed-in user cannot use.
+    const { project } = await this.worldAccess.resolve(
+      projectSlug,
+      { userId },
+      "author",
+    );
     await this.entitlements.assertFeature(userId, "mcp");
 
     // Never grant more than the client requested; the user may grant less.

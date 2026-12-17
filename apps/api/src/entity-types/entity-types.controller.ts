@@ -15,31 +15,31 @@ import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { EntityTypesService } from "./entity-types.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
 import { DeleteEntityTypeQueryDto } from "./dto/delete-entity-type.dto";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Entity Types")
 @Controller("projects/:projectSlug/entity-types")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class EntityTypesController {
-  constructor(
-    private entityTypesService: EntityTypesService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private entityTypesService: EntityTypesService) {}
 
+  @WorldAccess("author")
   @Post()
   @ApiOperation({ summary: "Create a new entity type" })
   async create(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body() dto: CreateEntityTypeDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entityTypesService.create(
       project.id,
       dto,
@@ -47,49 +47,45 @@ export class EntityTypesController {
     );
   }
 
+  @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List entity types for a project" })
-  async findAll(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-  ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+  async findAll(@Viewer() viewer: WorldViewer) {
+    const { project } = viewer;
     return this.entityTypesService.findAllByProject(project.id);
   }
 
+  @WorldAccess("read")
   @Get(":slug")
   @ApiOperation({ summary: "Get an entity type by slug" })
-  async findOne(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-    @Param("slug") slug: string,
-  ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+  async findOne(@Viewer() viewer: WorldViewer, @Param("slug") slug: string) {
+    const { project } = viewer;
     return this.entityTypesService.findBySlug(project.id, slug);
   }
 
+  @WorldAccess("read")
   @Get(":slug/deletion-impact")
   @ApiOperation({
     summary: "What a cascade delete of this type's entities would remove",
   })
   async deletionImpact(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entityTypesService.deletionImpact(project.id, slug);
   }
 
+  @WorldAccess("author")
   @Patch(":slug")
   @ApiOperation({ summary: "Update an entity type" })
   async update(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Body() dto: UpdateEntityTypeDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entityTypesService.update(
       project.id,
       slug,
@@ -98,6 +94,7 @@ export class EntityTypesController {
     );
   }
 
+  @WorldAccess("author")
   @Delete(":slug")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -105,12 +102,12 @@ export class EntityTypesController {
       "Delete an entity type. If it still has entities, say what happens to them.",
   })
   async remove(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Query() query: DeleteEntityTypeQueryDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entityTypesService.delete(
       project.id,
       slug,

@@ -11,6 +11,7 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 const WRITE_TOOLS = [
   "entities",
@@ -620,15 +621,16 @@ describe("MCP endpoint (integration)", () => {
     });
 
     it("explains custom-calendar date fields in get_project", async () => {
-      await module
-        .get(ProjectsService)
-        .saveTimelineConfig(otherProjectSlug, userId, {
-          timelineMode: "custom",
-          timelineStart: 35000,
-          timelineEnd: 36000,
-          timelineLabelPrefix: "Year ",
-          timelineLabelSuffix: " AE",
-        });
+      const viewer = await module
+        .get(WorldAccessService)
+        .resolve(otherProjectSlug, { userId }, "author");
+      await module.get(ProjectsService).saveTimelineConfig(viewer, {
+        timelineMode: "custom",
+        timelineStart: 35000,
+        timelineEnd: 36000,
+        timelineLabelPrefix: "Year ",
+        timelineLabelSuffix: " AE",
+      });
       const other = new TestMcpClient(
         app,
         `/v1/mcp/${otherProjectSlug}`,

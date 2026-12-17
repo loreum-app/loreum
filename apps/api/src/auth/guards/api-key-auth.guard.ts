@@ -22,7 +22,8 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * API keys are scoped to a single project: the route's project slug must
  * match the key's project, READ_ONLY keys may only use read methods and
  * routes marked @ReadRoute(), and no key may use a route marked
- * @SessionOnly().
+ * @SessionOnly(). A key acts as the user who created it (ApiKey.userId);
+ * WorldAccessGuard then decides what that user may do in the world.
  * (The MCP endpoint uses its own McpAuthGuard, which also accepts OAuth tokens.)
  */
 @Injectable()
@@ -84,7 +85,7 @@ export class ApiKeyAuthGuard extends AuthGuard("jwt") implements CanActivate {
     }
 
     const user: AuthUser = {
-      id: apiKey.project.ownerId,
+      id: apiKey.userId,
       email: "",
       emailVerified: true,
       roles: ["USER"],

@@ -4,6 +4,7 @@ import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import type { GalaxyPayload } from "@loreum/types";
 import { ProjectsService } from "../projects/projects.service";
 import { GalaxyService } from "./galaxy.service";
+import { WorldAccess } from "../world-access/world-access.decorator";
 
 /**
  * The wiki's relationship map. It is registered in GalaxyModule because
@@ -12,6 +13,7 @@ import { GalaxyService } from "./galaxy.service";
  */
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug/galaxy")
+@WorldAccess("public")
 @UseInterceptors(StoryCutoffInterceptor)
 export class PublicGalaxyController {
   constructor(

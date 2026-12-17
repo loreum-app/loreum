@@ -19,7 +19,14 @@ import {
   HTTP_URL,
   URL_MAX,
 } from "../../profiles/profile-rules";
-import { ToolRegistrar, limitArg, textResult, typeName } from "../tool-utils";
+import {
+  ToolRegistrar,
+  limitArg,
+  mcpViewer,
+  textResult,
+  typeName,
+} from "../tool-utils";
+import { WorldAccessService } from "../../world-access/world-access.service";
 
 export function registerProjectTools(
   reg: ToolRegistrar,
@@ -189,6 +196,7 @@ export function registerProjectWriteTools(
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
     tags: TagsService;
+    worldAccess: WorldAccessService;
   },
 ) {
   reg.operation(
@@ -378,8 +386,7 @@ export function registerProjectWriteTools(
     },
     async (input) =>
       deps.projects.update(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+        await mcpViewer(deps.worldAccess, ctx, "admin"),
         input,
         auditContextFromMcp(ctx),
       ),
@@ -393,8 +400,7 @@ export function registerProjectWriteTools(
     },
     async ({ kind, name, url }) =>
       deps.projects.saveCredit(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+        await mcpViewer(deps.worldAccess, ctx, "admin"),
         { kind, name: trimToNull(name), url: trimToNull(url) },
         auditContextFromMcp(ctx),
       ),

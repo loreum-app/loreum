@@ -9,6 +9,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { PlanLimitsService } from "../billing/plan-limits.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import type { WorldViewer } from "../world-access/world-viewer";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
@@ -235,22 +236,6 @@ export class ProjectsService {
     return project.slug;
   }
 
-  /**
-   * The project with this slug if userId owns it. Another account's project
-   * gets the same 404 as a slug that does not exist, so a private world's
-   * slug reveals nothing.
-   */
-  async findBySlug(slug: string, userId: string) {
-    const project = await this.prisma.project.findUnique({
-      where: { slug },
-    });
-
-    if (!project || project.ownerId !== userId) {
-      throw new NotFoundException("Project not found");
-    }
-    return project;
-  }
-
   async findPublicBySlug(slug: string) {
     const project = await this.prisma.project.findUnique({
       where: { slug },
@@ -264,13 +249,10 @@ export class ProjectsService {
   }
 
   async update(
-    slug: string,
-    userId: string,
+    { project }: WorldViewer,
     dto: UpdateProjectDto,
     audit?: AuditContext,
   ) {
-    const project = await this.findBySlug(slug, userId);
-
     const data: Record<string, unknown> = {};
     if (dto.description !== undefined)
       data.description = dto.description.trim() || null;
@@ -349,9 +331,7 @@ export class ProjectsService {
    * and leave the set of live credentials. A read-only world can be deleted
    * too: that is one way back within a plan's world limit.
    */
-  async delete(slug: string, userId: string) {
-    const project = await this.findBySlug(slug, userId);
-
+  async delete({ project }: WorldViewer) {
     const { objectKeys, credentialHashes, imageIds } =
       await this.prisma.$transaction(async (tx) => {
         const keys = await lockProjectImageObjectKeys(tx, project.id);
@@ -391,12 +371,11 @@ export class ProjectsService {
     } satisfies PurgeImageCache);
     // Deleting a world can bring an account within its plan's world limit,
     // which makes its read-only worlds editable again.
-    await this.planLimits.reconcile(userId);
+    await this.planLimits.reconcile(project.ownerId);
   }
 
   async saveTimelineConfig(
-    slug: string,
-    userId: string,
+    { project }: WorldViewer,
     /** Omitted fields keep their value; null clears one. */
     config: {
       timelineMode?: string;
@@ -430,7 +409,6 @@ export class ProjectsService {
       );
     }
     const mapRange = checkedMapRange(config.mapRange);
-    const project = await this.findBySlug(slug, userId);
     // Checked against the calendar the world has after this change.
     const cutoff =
       config.publicUntil === undefined
@@ -490,12 +468,10 @@ export class ProjectsService {
    * CUSTOM credits, so switching away clears them.
    */
   async saveCredit(
-    slug: string,
-    userId: string,
+    { project }: WorldViewer,
     dto: UpdateWorldCreditDto,
     audit?: AuditContext,
   ) {
-    const project = await this.findBySlug(slug, userId);
     const custom = dto.kind === "CUSTOM";
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {

@@ -49,6 +49,7 @@ import { registerMapTools } from "./tools/map.tools";
 import { MapsService } from "../maps/maps.service";
 import { MapViewService } from "../maps/map-view.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 export const MCP_SERVER_NAME = "loreum";
 export const MCP_SERVER_VERSION = "0.2.0";
@@ -92,6 +93,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private remoteImageFetcher: RemoteImageFetcher,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
+    private worldAccess: WorldAccessService,
   ) {}
 
   onModuleInit() {
@@ -175,6 +177,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
+      worldAccess: this.worldAccess,
     });
     registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(
@@ -194,12 +197,13 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       timeline: this.timelineService,
       eras: this.erasService,
       projects: this.projectsService,
+      worldAccess: this.worldAccess,
     });
     registerStoryboardTools(reg, ctx, this.storyboardService);
     registerMapTools(reg, ctx, {
       maps: this.mapsService,
       mapViews: this.mapViewService,
-      projects: this.projectsService,
+      worldAccess: this.worldAccess,
     });
     registerHistoryTools(reg, ctx, this.auditLedger);
     // After every operation: the write tools run the operations registered

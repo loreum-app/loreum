@@ -23,6 +23,7 @@ import {
 } from "../test/helpers";
 import { ClientIdentity } from "./client-identity";
 import { LiveCredentials } from "./live-credentials";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 const sha256 = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -153,7 +154,10 @@ describe("ClientIdentity (integration)", () => {
     const { key } = await apiKey();
     const { accessToken } = await oauthConnection();
 
-    await app.get(ProjectsService).delete("identity-world", userId);
+    const viewer = await app
+      .get(WorldAccessService)
+      .resolve("identity-world", { userId }, "owner");
+    await app.get(ProjectsService).delete(viewer);
 
     expect(await trackerFor("203.0.113.1", key)).toBe("203.0.113.1");
     expect(await trackerFor("203.0.113.1", accessToken)).toBe("203.0.113.1");

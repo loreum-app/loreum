@@ -10,6 +10,7 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 // A 3 x 2 pixel PNG.
 const PNG = Buffer.from(
@@ -40,7 +41,10 @@ describe("MCP maps tools (integration)", () => {
     });
     const projects = module.get(ProjectsService);
     const project = await projects.create(user.id, { name: "Mapped World" });
-    await projects.saveTimelineConfig(project.slug, user.id, {
+    const viewer = await module
+      .get(WorldAccessService)
+      .resolve(project.slug, { userId: user.id }, "author");
+    await projects.saveTimelineConfig(viewer, {
       timelineMode: "custom",
     });
     const key = await module.get(ApiKeysService).create(project.id, user.id, {

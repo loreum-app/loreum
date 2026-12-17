@@ -15,30 +15,30 @@ import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { EntitiesService } from "./entities.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Entities")
 @Controller("projects/:projectSlug/entities")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class EntitiesController {
-  constructor(
-    private entitiesService: EntitiesService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private entitiesService: EntitiesService) {}
 
+  @WorldAccess("author")
   @Post()
   @ApiOperation({ summary: "Create a new entity" })
   async create(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body() dto: CreateEntityDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entitiesService.create(
       project.id,
       dto,
@@ -46,17 +46,17 @@ export class EntitiesController {
     );
   }
 
+  @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List entities for a project" })
   async findAll(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Query("type") type?: string,
     @Query("q") q?: string,
     @Query("itemType") itemType?: string,
     @Query("kind") kind?: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entitiesService.findAllByProject(project.id, {
       type,
       q,
@@ -65,26 +65,24 @@ export class EntitiesController {
     });
   }
 
+  @WorldAccess("read")
   @Get(":slug")
   @ApiOperation({ summary: "Get an entity with all connected data" })
-  async findOne(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-    @Param("slug") slug: string,
-  ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+  async findOne(@Viewer() viewer: WorldViewer, @Param("slug") slug: string) {
+    const { project } = viewer;
     return this.entitiesService.findBySlugWithHub(project.id, slug);
   }
 
+  @WorldAccess("write")
   @Patch(":slug")
   @ApiOperation({ summary: "Update an entity" })
   async update(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Body() dto: UpdateEntityDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     const { relabels, relabelsFromGender, ...changes } = dto;
     const audit = auditContextFromUser(user);
     // Null, like an omitted list, means no relabels: a plain update.
@@ -98,15 +96,16 @@ export class EntitiesController {
         );
   }
 
+  @WorldAccess("author")
   @Delete(":slug")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete an entity" })
   async remove(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entitiesService.delete(
       project.id,
       slug,
