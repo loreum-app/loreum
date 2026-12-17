@@ -232,7 +232,9 @@ Dice must match `^(\d+|\d*[dD]\d+([+-]\d+)?)$`. A pool's current must be between
 Writes keep the existing merge-by-key rule and extend it inside the new types:
 
 - A pool value merges over the stored pool, so `{ "current": 20 }` changes only the current value.
-- A table value is either a full list of rows, which replaces the table, or an object of row changes: `{ "add": [...], "update": [{ "id": "r8k2", "cells": { "range": 30 } }], "remove": ["r9x1"] }`. Updated cells merge by column key, and `null` clears a cell. Rows added without an id get one.
+- A table value is either a full list of rows, which replaces the table, or an object of row changes: `{ "add": [...], "update": [{ "id": "r8k2", "cells": { "range": 30 } }], "remove": ["r9x1"] }`. Updated cells merge by column key, and `null` clears a cell. Rows added without an id get one ("r" and seven base-36 characters). Updating or removing a row id the table doesn't have is refused, so a client working from a stale copy learns the row is gone.
+- A full list keeps the cells of retired columns from the stored row with the same id, so resending a table doesn't drop them; `null` clears one.
+- A link cell takes an entity's id or slug and is stored as the id. When its column names a type, the cell must link to a record of that type, so `weapon.dps` always reads the fields it was checked against. A column whose custom type was deleted since links to any record.
 
 The web form sends only the fields that changed, as it does today, and saves one section at a time (see the record page). The row-change form lets MCP clients edit one row of a long table without resending the rest.
 
@@ -474,7 +476,7 @@ Undo restores a snapshot without validation, so an undo can bring back a formula
 
 - `fieldDefinitionSchema` in `mcp/tools/entity.tools.ts` gains the new types and options, and the `entity_types` and field schema tools describe them, including percent fractions and the formula language with two examples.
 - `customFields` and item `fields` accept pools, tables, and table row changes, and the value rules text gains one sentence for each.
-- `get_entity` returns pools as "31 / 45", tables as rows with each cell's display text, and calculated values with `value`, `display`, and `error`.
+- `get_entity` returns pools as "31 / 45", tables as rows with each cell's display text, and calculated values with `value`, `display`, and `error`. A table's entry has `display` "2 rows" and `rows: [{ id, cells: { [column]: { label, value, display, entity?, error? } } }]`, leaving out empty cells.
 - A write to a calculated field is refused with "DPS is calculated from Damage, Hits, and Cooldown; change those instead."
 
 ## Export, search, and references
