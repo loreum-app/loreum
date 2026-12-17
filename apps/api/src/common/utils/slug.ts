@@ -91,8 +91,16 @@ export async function generateUniqueSlug(
 }
 
 /**
+ * Project slugs the web app uses for its own pages under /projects/, which a
+ * world's workspace at /projects/<slug> would otherwise share: /projects/new
+ * creates a world.
+ */
+export const RESERVED_PROJECT_SLUGS: ReadonlySet<string> = new Set(["new"]);
+
+/**
  * Generates a slug no other project has: project slugs are unique across the
- * site, since they name the world in every URL.
+ * site, since they name the world in every URL. A reserved slug is never
+ * given, so a world named "New" gets "new-1".
  */
 export async function generateUniqueProjectSlug(
   prisma: Prisma.TransactionClient,
@@ -104,12 +112,14 @@ export async function generateUniqueProjectSlug(
   let counter = 0;
 
   while (true) {
-    const existing = await prisma.project.findUnique({
-      where: { slug },
-      select: { id: true },
-    });
+    if (!RESERVED_PROJECT_SLUGS.has(slug)) {
+      const existing = await prisma.project.findUnique({
+        where: { slug },
+        select: { id: true },
+      });
 
-    if (!existing || existing.id === existingId) return slug;
+      if (!existing || existing.id === existingId) return slug;
+    }
 
     counter++;
     slug = `${baseSlug}-${counter}`;

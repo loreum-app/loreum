@@ -43,6 +43,7 @@ function summary(overrides: Partial<BillingSummary>): BillingSummary {
     },
     canManageBilling: true,
     overLimit: null,
+    worldAllowance: null,
     ...overrides,
   };
 }

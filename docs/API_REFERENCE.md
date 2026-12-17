@@ -146,7 +146,7 @@ Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP 
 - `DELETE /admin/accounts/:userId/complimentary-plan` ends the plan now; 404 when the account has none.
 - `GET /admin/complimentary-plans` lists active complimentary plans, soonest to end first, with `alsoPaying` set when the account also pays in Stripe.
 
-`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. `POST /billing/checkout` answers 409 while the account has an active complimentary plan.
+`GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan. It takes an optional `returnTo`, a path on this site that Stripe returns to with `checkout=success` added (400 for any other value); without it, checkout returns to the account page.
 
 ---
 

@@ -34,6 +34,13 @@ export interface OverLimitNotice {
   worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
 }
 
+/** The new worlds a plan allows and those that count against it. */
+export interface WorldAllowance {
+  limit: number;
+  /** Worlds the account owns that were made after billing started. */
+  used: number;
+}
+
 /**
  * Applies a plan's world limit to an account that has more worlds than the
  * plan allows, which happens when a paid plan ends. Grandfathered worlds,
@@ -124,6 +131,27 @@ export class PlanLimitsService implements OnApplicationBootstrap {
         `Your plan allows ${limit} project${limit === 1 ? "" : "s"}. Upgrade to create more.`,
       );
     }
+  }
+
+  /**
+   * How many new worlds the account's plan allows and how many count against
+   * it, by the rule assertRoomForWorld applies, so the new-world page can
+   * offer a plan before the API would refuse. Null while billing is off and
+   * on a plan without a world limit.
+   */
+  async worldAllowance(userId: string): Promise<WorldAllowance | null> {
+    if (!this.config.billing.enabled) return null;
+    const { plan } = await readAccountPlan(
+      this.prisma,
+      userId,
+      this.clock.now(),
+    );
+    const limit = PLAN_LIMITS[plan].maxProjects;
+    if (limit === null) return null;
+    const used = await this.prisma.project.count({
+      where: { ownerId: userId, grandfathered: false },
+    });
+    return { limit, used };
   }
 
   /** Brings one account's notice and read-only worlds up to date. */

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -17,18 +18,38 @@ import {
 } from "@nestjs/swagger";
 import { SkipThrottle } from "@nestjs/throttler";
 import type { Request } from "express";
-import { IsIn, IsInt, IsString, Max, Min } from "class-validator";
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { BillingService, MAX_STORAGE_ADDON_BLOCKS } from "./billing.service";
 import { PlanLimitsService } from "./plan-limits.service";
 import type { BillingInterval } from "./stripe-subscription";
+import { isSafeReturnTo } from "../common/utils/return-to";
 
 /** A billing interval, for checkout and for switching. */
 class IntervalDto {
   @IsIn(["month", "year"])
   interval!: BillingInterval;
+}
+
+class CheckoutDto extends IntervalDto {
+  /**
+   * The page on this site to come back to after checkout, such as the
+   * new-world page the account was on. Without it the account page.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  returnTo?: string;
 }
 
 class StorageAddonDto {
@@ -72,8 +93,11 @@ export class BillingController {
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Start a Stripe Checkout for Pro" })
-  checkout(@User() user: AuthUser, @Body() dto: IntervalDto) {
-    return this.billing.startCheckout(user.id, dto.interval);
+  checkout(@User() user: AuthUser, @Body() dto: CheckoutDto) {
+    if (dto.returnTo !== undefined && !isSafeReturnTo(dto.returnTo)) {
+      throw new BadRequestException("returnTo must be a path on this site.");
+    }
+    return this.billing.startCheckout(user.id, dto.interval, dto.returnTo);
   }
 
   @Post("portal")

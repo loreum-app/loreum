@@ -333,6 +333,31 @@ describe("Plan world limits (integration)", () => {
     );
   });
 
+  it("reports Free's allowance of new worlds without counting worlds made before billing", async () => {
+    async function allowance() {
+      const res = await api("get", "/billing/me").expect(200);
+      return res.body.worldAllowance;
+    }
+    await grandfatheredWorld("One");
+    expect(await allowance()).toEqual({ limit: 1, used: 0 });
+
+    await createWorld("Two");
+
+    expect(await allowance()).toEqual({ limit: 1, used: 1 });
+  });
+
+  it("reports no allowance on Pro or while billing is off", async () => {
+    await stripeSays("active");
+    const pro = await api("get", "/billing/me").expect(200);
+    delete process.env.BILLING_ENABLED;
+    const off = await api("get", "/billing/me").expect(200);
+
+    expect([pro.body.worldAllowance, off.body.worldAllowance]).toEqual([
+      null,
+      null,
+    ]);
+  });
+
   it("lets a Free account without a subscription row create exactly one world from parallel requests", async () => {
     const statuses = await Promise.all([
       ...["A", "B", "C"].map(async (name) => {

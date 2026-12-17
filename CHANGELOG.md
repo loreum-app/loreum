@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Creating a world opens its own page, with room to compare templates and choose a plan.
+- Each available template has a button that starts a world from it.
+- Create-a-world buttons take signed-in writers straight to the new world, and others sign up first and come back to it.
+- After confirming your email address you return to the page you were on.
+- A new world named "New" gets a numbered address, because the new-world page uses the plain one.
+
 ## [0.12.0] - 2026-12-17
 
 Maps with routes and journeys, character sheets, world templates, new sign-in options, and Pro plans.
