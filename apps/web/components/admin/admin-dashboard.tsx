@@ -272,17 +272,19 @@ function Providers({
   providers: AdminMetrics["signInProviders"];
   totalUsers: number;
 }) {
-  if (providers.length === 0) {
-    return <p className="text-sm text-muted-foreground">No sign-ins yet.</p>;
-  }
   return (
     <div className="admin-viz">
-      <ul className="space-y-4">
+      <ul aria-label="Sign-in providers" className="space-y-4">
         {providers.map((provider) => (
           <li key={provider.provider}>
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span>
                 {PROVIDER_NAMES[provider.provider] ?? provider.provider}
+                {!provider.offered && (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    Not offered
+                  </span>
+                )}
               </span>
               <span className="font-semibold tabular-nums">
                 {count(provider.users)}
@@ -301,7 +303,8 @@ function Providers({
       </ul>
       <p className="mt-5 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
         Bars show each provider&apos;s share of all accounts. Each account signs
-        in with one provider.
+        in with one provider. The sign-in page no longer offers a provider
+        marked not offered, and its accounts are still counted.
       </p>
     </div>
   );

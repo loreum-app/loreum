@@ -13,6 +13,7 @@ import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import type { AdminMetrics } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
+import { AppConfig } from "../config/app.config";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -45,6 +46,7 @@ describe("Admin metrics (integration)", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   const getMetrics = (cookie?: string) => {
@@ -156,6 +158,7 @@ describe("Admin metrics (integration)", () => {
 
       // Ada signed up 3 days ago; Ben 12 days ago; Cy 47 days ago; Dee in
       // February and has not been back since the app started recording it.
+      // Dee signs in with Microsoft, which the server no longer offers.
       const ada = await createUser(
         "ada",
         "2026-06-14T09:00:00Z",
@@ -166,7 +169,7 @@ describe("Admin metrics (integration)", () => {
         "ben",
         "2026-06-05T09:00:00Z",
         "2026-06-06T09:00:00Z",
-        ["google", "discord"],
+        ["discord"],
       );
       const cy = await createUser(
         "cy",
@@ -175,7 +178,7 @@ describe("Admin metrics (integration)", () => {
         ["google"],
       );
       const dee = await createUser("dee", "2026-02-01T09:00:00Z", null, [
-        "google",
+        "microsoft",
       ]);
 
       const publicWorld = await createWorld(
@@ -440,8 +443,10 @@ describe("Admin metrics (integration)", () => {
           connectedAiClient: 2,
         },
         signInProviders: [
-          { provider: "google", users: 5 },
-          { provider: "discord", users: 1 },
+          { provider: "google", users: 3, offered: true }, // admin, ada, cy
+          { provider: "discord", users: 1, offered: true }, // ben
+          { provider: "linkedin", users: 0, offered: true },
+          { provider: "microsoft", users: 1, offered: false }, // dee
         ],
         topWorlds: [
           {
@@ -465,6 +470,20 @@ describe("Admin metrics (integration)", () => {
         ],
       };
       expect(res.body).toEqual(expected);
+    });
+
+    it("keeps listing a provider the server stops offering, with its accounts, marked as not offered", async () => {
+      const config = module.get(AppConfig);
+      vi.spyOn(config, "discord", "get").mockReturnValue(null);
+
+      const res = await getMetrics(adminCookie).expect(200);
+
+      expect(res.body.signInProviders).toEqual([
+        { provider: "google", users: 3, offered: true },
+        { provider: "linkedin", users: 0, offered: true },
+        { provider: "discord", users: 1, offered: false },
+        { provider: "microsoft", users: 1, offered: false },
+      ]);
     });
 
     it("never names a private or unlisted world, its address, or any owner's account", async () => {
