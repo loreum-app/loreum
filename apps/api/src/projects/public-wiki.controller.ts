@@ -13,6 +13,7 @@ import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { withNamesAndAges } from "../entities/entity-moments";
 import { sortChronologically, timelineMode } from "../timeline/era-calendar";
+import { WorldAccess } from "../world-access/world-access.decorator";
 
 const entityRef = {
   id: true,
@@ -25,6 +26,7 @@ const entityRef = {
 
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug")
+@WorldAccess("public")
 @UseInterceptors(StoryCutoffInterceptor)
 export class PublicWikiController {
   constructor(

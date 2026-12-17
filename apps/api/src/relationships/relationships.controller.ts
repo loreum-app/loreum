@@ -15,30 +15,30 @@ import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { RelationshipsService } from "./relationships.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Relationships")
 @Controller("projects/:projectSlug/relationships")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class RelationshipsController {
-  constructor(
-    private relationshipsService: RelationshipsService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private relationshipsService: RelationshipsService) {}
 
+  @WorldAccess("author")
   @Post()
   @ApiOperation({ summary: "Create a relationship between entities" })
   async create(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body() dto: CreateRelationshipDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.relationshipsService.create(
       project.id,
       dto,
@@ -46,39 +46,37 @@ export class RelationshipsController {
     );
   }
 
+  @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List relationships for a project" })
   async findAll(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Query("entity") entity?: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.relationshipsService.findAllByProject(project.id, {
       entity,
     });
   }
 
+  @WorldAccess("read")
   @Get(":id")
   @ApiOperation({ summary: "Get a relationship by ID" })
-  async findOne(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-    @Param("id") id: string,
-  ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+  async findOne(@Viewer() viewer: WorldViewer, @Param("id") id: string) {
+    const { project } = viewer;
     return this.relationshipsService.findById(project.id, id);
   }
 
+  @WorldAccess("author")
   @Patch(":id")
   @ApiOperation({ summary: "Update a relationship" })
   async update(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
     @Body() dto: UpdateRelationshipDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.relationshipsService.update(
       project.id,
       id,
@@ -87,15 +85,16 @@ export class RelationshipsController {
     );
   }
 
+  @WorldAccess("author")
   @Delete(":id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete a relationship" })
   async remove(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.relationshipsService.delete(
       project.id,
       id,

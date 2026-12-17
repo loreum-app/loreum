@@ -18,10 +18,12 @@ import { auditContextFromMcp } from "../../audit/audit.types";
 import {
   ToolRegistrar,
   idArg,
+  mcpViewer,
   slugArg,
   textResult,
   referenceSafeName,
 } from "../tool-utils";
+import { WorldAccessService } from "../../world-access/world-access.service";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
@@ -104,6 +106,7 @@ export function registerTimelineTools(
     timeline: TimelineService;
     eras: ErasService;
     projects: ProjectsService;
+    worldAccess: WorldAccessService;
   },
 ) {
   reg.tool(
@@ -402,10 +405,8 @@ export function registerTimelineTools(
       publicUntil,
       mapRange,
     }) => {
-      const current = await deps.projects.findBySlug(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.userId,
-      );
+      const viewer = await mcpViewer(deps.worldAccess, ctx, "author");
+      const current = viewer.project;
       const nextStart = start === undefined ? current.timelineStart : start;
       const nextEnd = end === undefined ? current.timelineEnd : end;
       if (nextStart != null && nextEnd != null && nextStart >= nextEnd) {
@@ -414,8 +415,7 @@ export function registerTimelineTools(
         );
       }
       const saved = await deps.projects.saveTimelineConfig(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.userId,
+        viewer,
         {
           timelineMode: mode,
           timelineStart: start,

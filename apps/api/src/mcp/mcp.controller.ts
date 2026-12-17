@@ -5,6 +5,7 @@ import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { Request, Response } from "express";
 import { McpAuthGuard } from "./mcp-auth.guard";
 import { McpService } from "./mcp.service";
+import { WorldAccess } from "../world-access/world-access.decorator";
 
 /**
  * Streamable HTTP MCP endpoint.
@@ -33,6 +34,7 @@ import { McpService } from "./mcp.service";
 export class McpController {
   constructor(private mcpService: McpService) {}
 
+  @WorldAccess("mcp")
   @All(":projectSlug")
   handleProject(
     @Req() req: Request,
