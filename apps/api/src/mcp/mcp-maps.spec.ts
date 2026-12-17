@@ -111,6 +111,7 @@ describe("MCP maps tools (integration)", () => {
         slug: "tatooine",
         x: 0.2,
         y: 0.8,
+        waypoint: false,
         maps: [],
       },
     ]);
@@ -374,6 +375,141 @@ describe("MCP maps tools (integration)", () => {
         },
       ],
     });
+  });
+
+  it("records a journey with its own route and reads travelers on the way", async () => {
+    await createGalaxyMap();
+    await call("entities", {
+      update: [{ entitySlug: "dagobah", location: { waypoint: true } }],
+    });
+    // 10 per pixel: the image is 3 pixels wide.
+    await call("maps", {
+      update: [
+        { mapSlug: "the-galaxy", distanceAcross: 30, distanceUnit: "parsecs" },
+      ],
+    });
+    const [journey] = (
+      await call<{ results: { create_events: { id: string }[] } }>("timeline", {
+        create_events: [
+          {
+            name: "To the Death Star",
+            date: "0",
+            dateValue: 0,
+            endDateValue: 4,
+            travelledFromSlug: "tatooine",
+            locationSlug: "death-star",
+            entitySlugs: ["obi-wan"],
+          },
+        ],
+      })
+    ).results.create_events;
+    await call("maps", {
+      set_routes: [
+        {
+          mapSlug: "the-galaxy",
+          routes: [
+            {
+              fromSlug: "tatooine",
+              toSlug: "death-star",
+              // 0.9 pixels across, then 0.6 pixels up: 15 parsecs.
+              waypoints: [{ x: 0.5, y: 0.8 }],
+              eventId: journey!.id,
+            },
+          ],
+        },
+      ],
+    });
+
+    const read = await call<{
+      routes: unknown[];
+      journeys: unknown[];
+      at: { positions: unknown[] };
+    }>("get_map", { mapSlug: "the-galaxy", at: 1 });
+
+    expect(read.journeys).toEqual([
+      {
+        eventId: journey!.id,
+        name: "To the Death Star",
+        leaves: 0,
+        arrives: 4,
+        from: {
+          location: "Tatooine",
+          locationSlug: "tatooine",
+          onThisMap: true,
+        },
+        to: {
+          location: "Death Star",
+          locationSlug: "death-star",
+          onThisMap: true,
+        },
+        travelers: ["obi-wan"],
+        routeId: expect.any(String),
+        length: 15,
+        unit: "parsecs",
+      },
+    ]);
+    expect(read.routes).toEqual([
+      expect.objectContaining({
+        journey: { eventId: journey!.id, name: "To the Death Star" },
+        length: 15,
+        unit: "parsecs",
+      }),
+    ]);
+    expect(read.at.positions).toEqual([
+      expect.objectContaining({
+        entitySlug: "obi-wan",
+        locationSlug: "tatooine",
+        onTheWay: {
+          to: {
+            location: "Death Star",
+            locationSlug: "death-star",
+            onThisMap: true,
+          },
+          progress: 0.25,
+        },
+      }),
+    ]);
+    const dagobah = await prisma.location.findFirstOrThrow({
+      where: { entity: { slug: "dagobah" } },
+    });
+    expect(dagobah.waypoint).toBe(true);
+  });
+
+  it("refuses a journey's route that doesn't join the journey's places", async () => {
+    await createGalaxyMap();
+    const [event] = (
+      await call<{ results: { create_events: { id: string }[] } }>("timeline", {
+        create_events: [
+          {
+            name: "A gathering",
+            date: "0",
+            dateValue: 0,
+            locationSlug: "tatooine",
+          },
+        ],
+      })
+    ).results.create_events;
+
+    const res = await rw.call("maps", {
+      set_routes: [
+        {
+          mapSlug: "the-galaxy",
+          routes: [
+            {
+              fromSlug: "tatooine",
+              toSlug: "death-star",
+              waypoints: [],
+              eventId: event!.id,
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.text).toContain(
+      "A journey's route joins the place the journey leaves from and the place it arrives at.",
+    );
   });
 
   it("removes a route with the delete tool and keeps its pins", async () => {

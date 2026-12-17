@@ -149,12 +149,13 @@ const INSERT_ORDER: Table[] = [
   "item",
   "map",
   "mapPlacement",
-  "mapRoute",
   "relationship",
   "entityTag",
   "entityImage",
   "timelineEvent",
   "timelineEventEntity",
+  // After timelineEvent: a journey's route refers to its event.
+  "mapRoute",
   "entityName",
   "entityStatus",
   "entityFormerSlug",
@@ -265,10 +266,12 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["mapId", "map", "id"],
     ["fromEntityId", "entity", "id"],
     ["toEntityId", "entity", "id"],
+    ["eventId", "timelineEvent", "id"],
   ],
   timelineEvent: [
     ["eraId", "era", "id"],
     ["locationId", "entity", "id"],
+    ["travelledFromId", "entity", "id"],
   ],
   timelineEventEntity: [
     ["timelineEventId", "timelineEvent", "id"],
@@ -832,6 +835,7 @@ async function captureDependents(
           ...(await pointersTo(tx, "scene", "locationId", id)),
           ...(await pointersTo(tx, "plotPoint", "locationId", id)),
           ...(await pointersTo(tx, "timelineEvent", "locationId", id)),
+          ...(await pointersTo(tx, "timelineEvent", "travelledFromId", id)),
           ...(await pointersTo(tx, "map", "locationId", id)),
           ...(type === "ORGANIZATION"
             ? await pointersTo(tx, "organization", "parentOrgId", id)
@@ -851,7 +855,8 @@ async function captureDependents(
       };
     case "TimelineEvent":
       return {
-        cascade: {},
+        // A journey's routes go with its event.
+        cascade: { mapRoute: await rowsWhere(tx, "mapRoute", { eventId: id }) },
         pointers: [
           ...(await pointersTo(tx, "scene", "timelineEventId", id)),
           ...(await pointersTo(tx, "plotPoint", "timelineEventId", id)),
@@ -1171,7 +1176,10 @@ function pinEntryView(snapshot: RecordSnapshot, row: Row): string {
 function routeEntryView(snapshot: RecordSnapshot, row: Row): string {
   if (row.fromEntityId === undefined) return "";
   const ends = `${labelOf(snapshot, row.fromEntityId)} to ${labelOf(snapshot, row.toEntityId)}`;
-  return row.name ? `${String(row.name)} (${ends})` : ends;
+  const label = row.name ? `${String(row.name)} (${ends})` : ends;
+  return row.eventId
+    ? `${label}, journey ${labelOf(snapshot, row.eventId)}`
+    : label;
 }
 
 /**

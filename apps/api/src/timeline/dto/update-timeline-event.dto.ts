@@ -83,4 +83,14 @@ export class UpdateTimelineEventDto implements UpdateTimelineEventRequest {
   @ValidateIf((_, value) => value !== null)
   @IsString()
   locationSlug?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "Slug of the location a journey leaves from; null makes it an ordinary event",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  travelledFromSlug?: string | null;
 }

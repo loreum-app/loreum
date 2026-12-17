@@ -15,6 +15,11 @@ export interface Location {
   region: string | null;
   condition: string | null;
   mapId: string | null;
+  /**
+   * A minor place on a map, such as a camp on a journey: drawn as a dot on
+   * maps and left out of lists of places unless asked for.
+   */
+  waypoint: boolean;
   customFields?: Record<string, unknown>;
 }
 

@@ -123,6 +123,8 @@ describe("Maps (integration)", () => {
         height: 2,
         location: null,
         pinCount: 0,
+        distanceAcross: null,
+        distanceUnit: null,
       });
       expect(res.headers[HISTORY_HEADER]).toEqual(expect.any(String));
     });
@@ -176,6 +178,7 @@ describe("Maps (integration)", () => {
           slug: "coruscant",
           x: 0.5,
           y: 0.5,
+          waypoint: false,
           maps: [{ slug: "coruscant-city", name: "Coruscant City" }],
         },
       ]);
@@ -407,6 +410,7 @@ describe("Maps (integration)", () => {
           toEntityId: forwards ? ids["yavin-4"] : ids.tatooine,
           name: "The Ember Road",
           waypoints: forwards ? waypoints : [...waypoints].reverse(),
+          eventId: null,
         },
       ]);
       const view = await call("get", `/maps/${galaxy.slug}`).expect(200);
@@ -441,7 +445,7 @@ describe("Maps (integration)", () => {
       }).expect(409);
 
       expect(res.body.message).toBe(
-        '"yavin-4" and "tatooine" already have a route on this map; change that one instead.',
+        '"yavin-4" and "tatooine" already have a road on this map; change that one instead.',
       );
       expect(await routesOf(galaxy.slug, "tatooine", "yavin-4")).toEqual([
         [
@@ -796,6 +800,7 @@ describe("Maps (integration)", () => {
           significance: "moderate",
           eraId: null,
           locationId: expect.any(String),
+          fromLocationId: null,
           entityIds: [luke.body.id],
         },
         {
@@ -806,6 +811,7 @@ describe("Maps (integration)", () => {
           significance: "critical",
           eraId: null,
           locationId: expect.any(String),
+          fromLocationId: null,
           entityIds: [luke.body.id],
         },
       ]);
@@ -992,6 +998,7 @@ describe("Maps (integration)", () => {
           toEntityId: expect.any(String),
           name: "tatooine road",
           waypoints: [{ x: 0.5, y: 0.5 }],
+          eventId: null,
         },
       ]);
     });
@@ -1013,6 +1020,7 @@ describe("Maps (integration)", () => {
           slug: "hoth",
           x: 0.9,
           y: 0.5,
+          waypoint: false,
           maps: [{ slug: "echo-base", name: "Echo Base" }],
         },
         expect.objectContaining({ slug: "tatooine" }),

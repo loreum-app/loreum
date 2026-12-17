@@ -2,15 +2,22 @@ import { NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import {
   countVisits,
+  journeyRoutesByEvent,
+  lineLength,
   MAX_ROUTE_WAYPOINTS,
   positionsAt,
   routesByEnds,
   travelLeg,
   travelPath,
   type MapLife,
+  type MapPointLike,
 } from "@loreum/references";
 import type { MapView } from "@loreum/types";
-import { MAX_ROUTE_NAME_LENGTH, MapsService } from "../../maps/maps.service";
+import {
+  MAX_DISTANCE_UNIT_LENGTH,
+  MAX_ROUTE_NAME_LENGTH,
+  MapsService,
+} from "../../maps/maps.service";
 import { MapViewService } from "../../maps/map-view.service";
 import { ProjectsService } from "../../projects/projects.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -75,18 +82,62 @@ function readMap(
 
   const pinsById = new Map(view.pins.map((pin) => [pin.entityId, pin]));
   const routes = routesByEnds(view.routes);
+  const journeyRoutes = journeyRoutesByEvent(view.routes);
+  const eventNames = new Map(view.events.map((event) => [event.id, event]));
+  const { distanceAcross, distanceUnit } = view.map;
+  // Lengths only when the map has a scale.
+  const length = (points: readonly MapPointLike[] | null) =>
+    points && distanceAcross !== null
+      ? {
+          length: Number(
+            lineLength(points, view.map, distanceAcross).toFixed(2),
+          ),
+          unit: distanceUnit,
+        }
+      : {};
+  const journeys = view.events.filter((event) => event.fromLocationId);
   const result: Record<string, unknown> = {
     map: view.map,
     pins: view.pins,
-    routes: view.routes.map((route) => ({
-      id: route.id,
-      name: route.name,
-      from: pinsById.get(route.fromEntityId)?.name ?? null,
-      fromSlug: pinsById.get(route.fromEntityId)?.slug ?? null,
-      to: pinsById.get(route.toEntityId)?.name ?? null,
-      toSlug: pinsById.get(route.toEntityId)?.slug ?? null,
-      waypoints: route.waypoints,
-    })),
+    routes: view.routes.map((route) => {
+      const from = pinsById.get(route.fromEntityId);
+      const to = pinsById.get(route.toEntityId);
+      return {
+        id: route.id,
+        name: route.name,
+        from: from?.name ?? null,
+        fromSlug: from?.slug ?? null,
+        to: to?.name ?? null,
+        toSlug: to?.slug ?? null,
+        journey: route.eventId
+          ? {
+              eventId: route.eventId,
+              name: eventNames.get(route.eventId)?.name ?? null,
+            }
+          : null,
+        waypoints: route.waypoints,
+        ...length(from && to ? [from, ...route.waypoints, to] : null),
+      };
+    }),
+    journeys: journeys.map((event) => {
+      const from = pinsById.get(event.fromLocationId!);
+      const to = pinsById.get(event.locationId);
+      const leg =
+        from && to
+          ? travelLeg(from, to, routes, journeyRoutes.get(event.id) ?? null)
+          : null;
+      return {
+        eventId: event.id,
+        name: event.name,
+        leaves: event.start,
+        arrives: event.end,
+        from: place(event.fromLocationId!),
+        to: place(event.locationId),
+        travelers: event.entityIds.map((id) => travelers.get(id)?.slug ?? id),
+        routeId: leg?.route?.id ?? null,
+        ...length(leg?.points ?? null),
+      };
+    }),
     eventCount: view.events.length,
     sceneCount: view.scenes.length,
   };
@@ -104,6 +155,15 @@ function readMap(
         since: position.since,
         because: source(position.source),
         dead: position.dead,
+        // On the way from location on a journey: how far along, by time.
+        ...(position.journey
+          ? {
+              onTheWay: {
+                to: place(position.journey.toLocationId),
+                progress: Number(position.journey.progress.toFixed(3)),
+              },
+            }
+          : {}),
       })),
       events: view.events
         .filter((event) => event.start <= to && event.end >= from)
@@ -144,7 +204,12 @@ function readMap(
         // are pinned here and the author drew one between them.
         const from = pinsById.get(path[index - 1]?.locationId ?? "");
         const to = pinsById.get(visit.locationId);
-        const leg = from && to ? travelLeg(from, to, routes) : null;
+        const journeyRoute =
+          visit.source.kind === "event"
+            ? (journeyRoutes.get(visit.source.id) ?? null)
+            : null;
+        const leg =
+          from && to ? travelLeg(from, to, routes, journeyRoute) : null;
         return {
           at: visit.at,
           ...place(visit.locationId),
@@ -184,7 +249,7 @@ export function registerMapTools(
     "get_map",
     {
       title: "Get map",
-      description: `One map with its pins (locations placed on the image; x and y are fractions of the image from its top-left corner, and maps lists other maps that show the pinned place) and routes (lines drawn between two pins, through waypoints listed from the from pin; travel between those places follows them). Pass at for where entities are at that point in the story and the events and scenes then: an entity is at the location of the latest event it took part in, or scene it appeared in, that has a location and starts at or before at; events and scenes after its death don't move it (dead: true). Pass entitySlug for the places that entity went, in order, with byRoute on a stop reached along a route. ${POSITION_NOTE}`,
+      description: `One map with its pins (locations placed on the image; x and y are fractions of the image from its top-left corner, maps lists other maps that show the pinned place, and waypoint marks a minor place), routes (lines drawn between two pins, through waypoints listed from the from pin: a road, followed by travel between those places, or a journey's own route), and journeys (events with a travelled-from place: travelers leave from at leaves and arrive at to at arrives). With a scale (map.distanceAcross, the distance across the image's width in map.distanceUnit), routes and journeys have a length. Pass at for where entities are at that point in the story and the events and scenes then: an entity is at the location of the latest event it took part in, or scene it appeared in, that has a location and starts at or before at; events and scenes after its death don't move it (dead: true); between a journey's leaving and arriving it is onTheWay from its location, with progress the share of the journey's time passed. Pass entitySlug for the places that entity went, in order, with byRoute on a stop reached along a route. ${POSITION_NOTE}`,
       access: "read",
       input: z.object({
         mapSlug: slugArg("map"),
@@ -239,12 +304,25 @@ export function registerMapTools(
     "update_map",
     {
       description:
-        "Rename a map (its slug changes; the response has the new one), replace its image (pins keep their place on the image), or set the place it shows (null clears it).",
+        "Rename a map (its slug changes; the response has the new one), replace its image (pins keep their place on the image), set the place it shows (null clears it), or set its scale: distanceAcross, the distance across the image's full width, in distanceUnit (send both; both null clear the scale). With a scale, get_map gives routes and journeys a length.",
       input: z.object({
         mapSlug: slugArg("map"),
         name: z.string().min(1).max(100).optional(),
         imageId: z.string().min(1).max(64).optional(),
         locationSlug: slugArg("location").nullable().optional(),
+        distanceAcross: z
+          .number()
+          .positive()
+          .nullable()
+          .optional()
+          .describe("The distance across the image's full width"),
+        distanceUnit: z
+          .string()
+          .min(1)
+          .max(MAX_DISTANCE_UNIT_LENGTH)
+          .nullable()
+          .optional()
+          .describe("Such as miles, km, or leagues"),
       }),
     },
     async ({ mapSlug, ...updates }) => {
@@ -291,7 +369,7 @@ export function registerMapTools(
   reg.operation(
     "set_map_routes",
     {
-      description: `Draw routes on a map between two pinned locations, such as a road or a sea lane; travel paths between those places follow the route either way. A pair of places has at most one route per map, so drawing one for a pair that has a route replaces its waypoints and name. Returns the map's routes.`,
+      description: `Draw routes on a map between two pinned locations. A road, such as a sea lane, has no eventId: travel paths between those places follow it either way, and a pair of places has at most one road per map, so drawing one for a pair that has a road replaces its waypoints and name. A journey's route has eventId, the id of a timeline event with a travelled-from place, and joins that place and the event's location; only that journey follows it, and drawing it again replaces it. Returns the map's routes.`,
       input: z.object({
         mapSlug: slugArg("map"),
         routes: z
@@ -315,6 +393,14 @@ export function registerMapTools(
                 .nullable()
                 .optional()
                 .describe("A name such as The Ember Road"),
+              eventId: z
+                .string()
+                .min(1)
+                .max(64)
+                .optional()
+                .describe(
+                  "The journey this route belongs to: a timeline event id; leave out for a road",
+                ),
             }),
           )
           .min(1)

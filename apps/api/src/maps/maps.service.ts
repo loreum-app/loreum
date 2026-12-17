@@ -26,6 +26,8 @@ export const mapSummarySelect = {
   imageId: true,
   width: true,
   height: true,
+  distanceAcross: true,
+  distanceUnit: true,
   location: { select: { id: true, name: true, slug: true } },
   _count: { select: { placements: true } },
 } satisfies Prisma.MapSelect;
@@ -57,6 +59,7 @@ export async function pinsOf(db: Tx, mapId: string): Promise<MapPin[]> {
           id: true,
           name: true,
           slug: true,
+          location: { select: { waypoint: true } },
           mapsShowing: {
             where: { id: { not: mapId } },
             orderBy: [{ name: "asc" }, { id: "asc" }],
@@ -72,6 +75,7 @@ export async function pinsOf(db: Tx, mapId: string): Promise<MapPin[]> {
     slug: entity.slug,
     x,
     y,
+    waypoint: entity.location?.waypoint ?? false,
     maps: entity.mapsShowing,
   }));
 }
@@ -96,6 +100,42 @@ export interface RouteDrawing {
   /** The points between the pins, in order from the fromSlug pin. */
   waypoints: MapPoint[];
   name?: string | null;
+  /**
+   * The journey (a timeline event with a travelled-from place) the route
+   * belongs to; it must join the journey's two places. Left out for a road.
+   */
+  eventId?: string | null;
+}
+
+/** The longest distance unit, such as "days' ride". */
+export const MAX_DISTANCE_UNIT_LENGTH = 40;
+
+/**
+ * A map's scale as stored, from an update that may set or clear it: both
+ * fields together, the distance positive and the unit not blank.
+ */
+export function mapScale(change: {
+  distanceAcross?: number | null;
+  distanceUnit?: string | null;
+}): { distanceAcross: number | null; distanceUnit: string | null } | null {
+  const { distanceAcross, distanceUnit } = change;
+  if (distanceAcross === undefined && distanceUnit === undefined) return null;
+  if (distanceAcross === null && (distanceUnit ?? null) === null) {
+    return { distanceAcross: null, distanceUnit: null };
+  }
+  const unit = distanceUnit?.trim() ?? "";
+  if (
+    typeof distanceAcross !== "number" ||
+    !Number.isFinite(distanceAcross) ||
+    distanceAcross <= 0 ||
+    unit === "" ||
+    unit.length > MAX_DISTANCE_UNIT_LENGTH
+  ) {
+    throw new BadRequestException(
+      `A scale is a positive distanceAcross with a distanceUnit of 1 to ${MAX_DISTANCE_UNIT_LENGTH} characters; send both, or both null to clear it.`,
+    );
+  }
+  return { distanceAcross, distanceUnit: unit };
 }
 
 /** Changes to a route; waypoints run from its fromEntityId pin. */
@@ -168,6 +208,7 @@ export async function routesOf(db: Tx, mapId: string): Promise<MapRoute[]> {
       toEntityId: true,
       name: true,
       waypoints: true,
+      eventId: true,
       from: { select: { entity: { select: { name: true } } } },
       to: { select: { entity: { select: { name: true } } } },
     },
@@ -185,6 +226,7 @@ export async function routesOf(db: Tx, mapId: string): Promise<MapRoute[]> {
       toEntityId: row.toEntityId,
       name: row.name,
       waypoints: storedWaypoints(row.id, row.waypoints),
+      eventId: row.eventId,
     }));
 }
 
@@ -283,6 +325,8 @@ export class MapsService {
             ? null
             : await resolveLocationSlug(tx, projectId, dto.locationSlug);
       }
+      const scale = mapScale(dto);
+      if (scale) Object.assign(data, scale);
       await tx.map.update({ where: { id: map.id }, data });
       await ledger.record({
         projectId,
@@ -440,10 +484,14 @@ export class MapsService {
       const before = await ledger.capture(projectId, "Map", map.id, "update");
       const seen = new Set<string>();
       for (const { drawing, waypoints, name } of checked) {
-        const key = [drawing.fromSlug, drawing.toSlug].sort().join("\n");
+        const key = drawing.eventId
+          ? `journey\n${drawing.eventId}`
+          : [drawing.fromSlug, drawing.toSlug].sort().join("\n");
         if (seen.has(key)) {
           throw new BadRequestException(
-            `The route between "${drawing.fromSlug}" and "${drawing.toSlug}" is listed twice; a pair of places has one route per map.`,
+            drawing.eventId
+              ? `The route of journey "${drawing.eventId}" is listed twice; a journey has one route per map.`
+              : `The route between "${drawing.fromSlug}" and "${drawing.toSlug}" is listed twice; a pair of places has one road per map.`,
           );
         }
         seen.add(key);
@@ -456,6 +504,66 @@ export class MapsService {
         routes: await routesOf(tx, map.id),
         historyEntryId: ledger.entryIdFor("Map", map.id) ?? null,
       };
+    });
+  }
+
+  /**
+   * Puts a journey on a map as one update of the map: pins the destination
+   * when `newPin` is given, and draws the journey's route from its from pin.
+   * The journey's event must already exist; JourneysService runs this in the
+   * same history entry as the event. Resolves to the route's id.
+   */
+  async drawJourney(
+    projectId: string,
+    mapSlug: string,
+    journey: {
+      eventId: string;
+      fromSlug: string;
+      toSlug: string;
+      waypoints: MapPoint[];
+      newPin?: { x: number; y: number };
+    },
+    audit?: AuditContext,
+  ): Promise<string> {
+    const waypoints = routeWaypoints(journey.waypoints);
+    if (journey.newPin) assertOnImage(journey.newPin);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const map = await this.findBySlug(projectId, mapSlug, tx);
+      const before = await ledger.capture(projectId, "Map", map.id, "update");
+      if (journey.newPin) {
+        const entityId = await resolveLocationSlug(
+          tx,
+          projectId,
+          journey.toSlug,
+        );
+        const pinned = await tx.mapPlacement.findUnique({
+          where: { mapId_entityId: { mapId: map.id, entityId } },
+          select: { entityId: true },
+        });
+        if (pinned) {
+          throw new BadRequestException(
+            `"${journey.toSlug}" already has a pin on this map; finish the journey at that pin.`,
+          );
+        }
+        await tx.mapPlacement.create({
+          data: { projectId, mapId: map.id, entityId, ...journey.newPin },
+        });
+      }
+      const routeId = await this.drawRoute(
+        tx,
+        projectId,
+        map.id,
+        {
+          fromSlug: journey.fromSlug,
+          toSlug: journey.toSlug,
+          waypoints: journey.waypoints,
+          eventId: journey.eventId,
+        },
+        waypoints,
+        null,
+      );
+      await this.recordMapChange(ledger, projectId, map.id, before);
+      return routeId;
     });
   }
 
@@ -519,7 +627,8 @@ export class MapsService {
   /**
    * Writes one route between two pinned locations, its ends stored in id
    * order with the waypoints turned around to match. Refuses a pair that
-   * already has a route unless `replace` is set.
+   * already has a road, or a journey that already has a route on the map,
+   * unless `replace` is set. Resolves to the route's id.
    */
   private async drawRoute(
     tx: Tx,
@@ -529,7 +638,7 @@ export class MapsService {
     waypoints: StoredPoint[],
     name: string | null,
     options: { replace?: boolean } = {},
-  ): Promise<void> {
+  ): Promise<string> {
     const fromId = await this.pinnedLocation(
       tx,
       projectId,
@@ -553,29 +662,70 @@ export class MapsService {
             toEntityId: fromId,
             waypoints: [...waypoints].reverse(),
           };
-    const existing = await tx.mapRoute.findUnique({
-      where: {
-        mapId_fromEntityId_toEntityId: {
-          mapId,
-          fromEntityId: ends.fromEntityId,
-          toEntityId: ends.toEntityId,
-        },
-      },
+    const eventId = drawing.eventId
+      ? await this.journeyJoining(tx, projectId, drawing.eventId, fromId, toId)
+      : null;
+    const existing = await tx.mapRoute.findFirst({
+      where: eventId
+        ? { mapId, eventId }
+        : {
+            mapId,
+            fromEntityId: ends.fromEntityId,
+            toEntityId: ends.toEntityId,
+            eventId: null,
+          },
       select: { id: true },
     });
     if (existing && !options.replace) {
       throw new ConflictException(
-        `"${drawing.fromSlug}" and "${drawing.toSlug}" already have a route on this map; change that one instead.`,
+        eventId
+          ? "This journey already has a route on this map; change that one instead."
+          : `"${drawing.fromSlug}" and "${drawing.toSlug}" already have a road on this map; change that one instead.`,
       );
     }
     if (existing) {
+      // A journey's route keeps its id when its ends change, so the ends
+      // are written too.
       await tx.mapRoute.update({
         where: { id: existing.id },
-        data: { waypoints: ends.waypoints, name },
+        data: { ...ends, name },
       });
-    } else {
-      await tx.mapRoute.create({ data: { mapId, ...ends, name } });
+      return existing.id;
     }
+    const created = await tx.mapRoute.create({
+      data: { mapId, ...ends, name, eventId },
+      select: { id: true },
+    });
+    return created.id;
+  }
+
+  /**
+   * The id of a journey of this world whose two places are `a` and `b`, in
+   * either order. A route belongs to a journey only when it joins them.
+   */
+  private async journeyJoining(
+    tx: Tx,
+    projectId: string,
+    eventId: string,
+    a: string,
+    b: string,
+  ): Promise<string> {
+    const event = await tx.timelineEvent.findFirst({
+      where: { id: eventId, projectId },
+      select: { id: true, travelledFromId: true, locationId: true },
+    });
+    if (!event) {
+      throw new BadRequestException(
+        `eventId "${eventId}" is not a timeline event of this world.`,
+      );
+    }
+    const ends = [event.travelledFromId, event.locationId];
+    if (!event.travelledFromId || !ends.includes(a) || !ends.includes(b)) {
+      throw new BadRequestException(
+        "A journey's route joins the place the journey leaves from and the place it arrives at.",
+      );
+    }
+    return event.id;
   }
 
   /** The id of a location pinned on the map, by its slug. */

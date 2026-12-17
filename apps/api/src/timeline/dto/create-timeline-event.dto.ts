@@ -91,4 +91,13 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @IsOptional()
   @IsString()
   locationSlug?: string;
+
+  @ApiPropertyOptional({
+    example: "rivendell",
+    description:
+      "Makes the event a journey: slug of the location it leaves from at its start. locationSlug is where it arrives at its end; a journey needs both and an end date.",
+  })
+  @IsOptional()
+  @IsString()
+  travelledFromSlug?: string;
 }

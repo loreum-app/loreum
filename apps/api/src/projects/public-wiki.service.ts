@@ -322,9 +322,14 @@ export class PublicWikiService {
         where: { id: projectId },
         select: worldCreditSelect,
       }),
+      // Waypoints are minor places on maps, left out of the lists of places.
       this.prisma.entity.groupBy({
         by: ["type"],
-        where: { projectId, id: { notIn: hiddenEntities } },
+        where: {
+          projectId,
+          id: { notIn: hiddenEntities },
+          NOT: { location: { is: { waypoint: true } } },
+        },
         _count: { _all: true },
       }),
       this.prisma.builtInTypeAppearance.findMany({
@@ -457,6 +462,8 @@ export class PublicWikiService {
     const entities = await this.prisma.entity.findMany({
       where: {
         projectId: project.id,
+        // Waypoints are drawn on maps but left out of the lists of places.
+        NOT: { location: { is: { waypoint: true } } },
         ...(filter.type ? { type: filter.type as EntityType } : {}),
         ...(filter.itemType
           ? filter.itemType === "none"

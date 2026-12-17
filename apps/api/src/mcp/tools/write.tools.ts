@@ -319,7 +319,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "maps",
     title: "Create and edit maps",
     description:
-      "Create maps from uploaded images (upload_image first), rename them, replace their image, set the place a map shows, pin location entities on them, and draw routes between pins that travel paths follow. Timeline events and scenes set at pinned locations show on the map over time. To remove a map, a pin, or a route, use the delete tool.",
+      "Create maps from uploaded images (upload_image first), rename them, replace their image, set the place a map shows and its scale, pin location entities on them, and draw routes between pins: roads that travel paths follow, and journeys' own routes. Timeline events and scenes set at pinned locations show on the map over time, and journeys (timeline events with travelledFromSlug) move their travelers along the way. To remove a map, a pin, or a route, use the delete tool.",
     steps: [
       { key: "create", operation: "create_map" },
       {

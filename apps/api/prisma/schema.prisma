@@ -323,6 +323,7 @@ model Entity {
   mapPlacements MapPlacement[]
   mapsShowing   Map[]           @relation("MapLocation")
   eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
+  journeysFrom  TimelineEvent[] @relation("TimelineEventTravelledFrom")
 
   searchVector Unsupported("tsvector")?
 
@@ -347,23 +348,23 @@ model Entity {
 /// date into them, so the period keeps its place, and undoing the delete links
 /// the event again.
 model EntityName {
-  id             String  @id @default(cuid())
-  entityId       String
-  name           String
+  id                   String  @id @default(cuid())
+  entityId             String
+  name                 String
   /// The name's address: the slug form of `name`, with a counter when another
   /// entity has it as its slug or a former slug (see otherNameSlug). Written
   /// with every name; null only for names stored before it existed, until
   /// `pnpm db:backfill-name-slugs --apply` or a story cutoff save fills it.
-  slug           String?
+  slug                 String?
   /// 0-based order among the entity's other names.
-  position       Int
-  secret         Boolean @default(false)
-  startEventId   String?
-  startDate      String?
-  startDateValue Float?
-  endEventId     String?
-  endDate        String?
-  endDateValue   Float?
+  position             Int
+  secret               Boolean @default(false)
+  startEventId         String?
+  startDate            String?
+  startDateValue       Float?
+  endEventId           String?
+  endDate              String?
+  endDateValue         Float?
   /// The event a bound was linked to until that event was deleted. Undoing
   /// the delete links the bound again while it still has this marker; the
   /// marker is cleared when the author moves the bound or links it to an
@@ -395,17 +396,17 @@ model EntityName {
 ///
 /// Secret changes never appear on the public wiki.
 model EntityStatus {
-  id        String  @id @default(cuid())
-  entityId  String
+  id              String  @id @default(cuid())
+  entityId        String
   /// Author-defined label. Labels that differ only in case or spacing are
   /// stored with the spelling the world already uses.
-  status    String
+  status          String
   /// 0-based order the author gave; breaks ties between changes at one date.
-  position  Int
-  secret    Boolean @default(false)
-  eventId   String?
-  date      String?
-  dateValue Float?
+  position        Int
+  secret          Boolean @default(false)
+  eventId         String?
+  date            String?
+  dateValue       Float?
   /// The event this change was at until that event was deleted; undoing the
   /// delete links it again while it is set. Cleared when the change gets an
   /// event. Not a foreign key: the event is gone while it is set.
@@ -477,6 +478,9 @@ model Location {
   y            Float?
   region       String?
   condition    String? // ruins, partially_restored, functional, fortified, overgrown, contested
+  /// A minor place on a map, such as a camp on a journey: maps draw it as a
+  /// dot, and lists of places leave it out unless asked for.
+  waypoint     Boolean @default(false)
   customFields Json    @default("{}")
 
   entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
@@ -580,24 +584,24 @@ enum RelationshipKind {
 }
 
 model Relationship {
-  id             String  @id @default(cuid())
-  projectId      String
-  sourceEntityId String
-  targetEntityId String
-  label          String
-  description    String? @db.Text
-  metadata       Json?
-  kind           RelationshipKind @default(general)
+  id                   String           @id @default(cuid())
+  projectId            String
+  sourceEntityId       String
+  targetEntityId       String
+  label                String
+  description          String?          @db.Text
+  metadata             Json?
+  kind                 RelationshipKind @default(general)
   /// The target side's label; null for a one-way relationship.
-  targetLabel    String?
+  targetLabel          String?
   /// A period, with the same rules as EntityName: each end is a timeline
   /// event or a date in the world's calendar format, and a null end is open.
-  startEventId   String?
-  startDate      String?
-  startDateValue Float?
-  endEventId     String?
-  endDate        String?
-  endDateValue   Float?
+  startEventId         String?
+  startDate            String?
+  startDateValue       Float?
+  endEventId           String?
+  endDate              String?
+  endDateValue         Float?
   /// See EntityName.startDetachedEventId.
   startDetachedEventId String?
   endDetachedEventId   String?
@@ -645,47 +649,55 @@ model Era {
 }
 
 model TimelineEvent {
-  id             String             @id @default(cuid())
-  referencesFrom ContentReference[] @relation("ReferenceFromTimelineEvent")
-  projectId      String
-  name           String
-  description    String?            @db.Text
-  date           String
-  dateValue      Float?
-  endDate        String?
-  endDateValue   Float?
-  sortOrder      Int
-  periodStart    String?
-  periodEnd      String?
-  significance   String             @default("moderate")
-  eraId          String?
-  /// Where the event is set: a location entity of the same world.
-  locationId     String?
+  id              String             @id @default(cuid())
+  referencesFrom  ContentReference[] @relation("ReferenceFromTimelineEvent")
+  projectId       String
+  name            String
+  description     String?            @db.Text
+  date            String
+  dateValue       Float?
+  endDate         String?
+  endDateValue    Float?
+  sortOrder       Int
+  periodStart     String?
+  periodEnd       String?
+  significance    String             @default("moderate")
+  eraId           String?
+  /// Where the event is set: a location entity of the same world. For a
+  /// journey, where it arrives.
+  locationId      String?
+  /// Makes the event a journey: the location it leaves from at its start.
+  /// A journey also has a locationId and an end date.
+  travelledFromId String?
 
   createdAt DateTime @default(now())
 
-  project    Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  era        Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
-  location   Entity?               @relation("TimelineEventLocation", fields: [locationId], references: [id], onDelete: SetNull)
-  entities   TimelineEventEntity[]
-  scenes       Scene[]
-  plotPoints   PlotPoint[]
-  loreArticles LoreArticle[]
+  project       Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  era           Era?                  @relation(fields: [eraId], references: [id], onDelete: SetNull)
+  location      Entity?               @relation("TimelineEventLocation", fields: [locationId], references: [id], onDelete: SetNull)
+  travelledFrom Entity?               @relation("TimelineEventTravelledFrom", fields: [travelledFromId], references: [id], onDelete: SetNull)
+  entities      TimelineEventEntity[]
+  /// A journey's routes, at most one per map.
+  journeyRoutes MapRoute[]
+  scenes        Scene[]
+  plotPoints    PlotPoint[]
+  loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts    EntityName[]   @relation("EntityNameStart")
-  nameEnds      EntityName[]   @relation("EntityNameEnd")
+  nameStarts         EntityName[]   @relation("EntityNameStart")
+  nameEnds           EntityName[]   @relation("EntityNameEnd")
   // Relationships whose period starts or ends at this event
   relationshipStarts Relationship[] @relation("RelationshipStart")
   relationshipEnds   Relationship[] @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
-  statusChanges EntityStatus[]
+  statusChanges      EntityStatus[]
 
   /// Target of the composite foreign keys that keep links inside one world.
   @@unique([projectId, id])
   @@index([projectId, sortOrder])
   @@index([projectId, dateValue])
   @@index([locationId])
+  @@index([travelledFromId])
   @@map("timeline_events")
 }
 
@@ -1101,9 +1113,9 @@ model Scene {
 /// the same world.
 model SceneSetting {
   projectId String
-  sceneId  String
-  entityId String
-  position Int
+  sceneId   String
+  entityId  String
+  position  Int
 
   scene  Scene  @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
   entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
@@ -1142,10 +1154,10 @@ enum SceneDraftStatus {
 /// scene and the cast member are always in the same world.
 model SceneCharacter {
   projectId String
-  sceneId  String
-  entityId String
-  role     String?
-  isPov    Boolean @default(false)
+  sceneId   String
+  entityId  String
+  role      String?
+  isPov     Boolean @default(false)
 
   scene  Scene  @relation(fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
   entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
@@ -1187,20 +1199,25 @@ model StyleGuide {
 /// `location` is the place the map shows (a city map shows the city), so the
 /// map opens from every pin of that place on other maps.
 model Map {
-  id         String  @id @default(cuid())
-  projectId  String
-  name       String
-  slug       String
+  id             String  @id @default(cuid())
+  projectId      String
+  name           String
+  slug           String
   /// The map's picture, one of the world's uploaded images.
-  imageId    String?
+  imageId        String?
   /// Deprecated: never written. Maps use imageId; dropped in a later release.
-  imageUrl   String?
+  imageUrl       String?
   /// The image's size in pixels, copied from it when it is set.
-  width      Int
-  height     Int
+  width          Int
+  height         Int
   /// Deprecated: never used; dropped in a later release.
-  gridSize   Int     @default(50)
-  locationId String?
+  gridSize       Int     @default(50)
+  locationId     String?
+  /// The scale: the distance across the image's full width, in
+  /// distanceUnit. Both are set or neither (maps_scale_check).
+  distanceAcross Float?
+  /// Free text such as "miles", "km", or "leagues".
+  distanceUnit   String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1249,9 +1266,15 @@ model MapPlacement {
 /// travel paths between them follow. Part of the map's state, like pins:
 /// route changes are recorded as UPDATEs of the map in the audit ledger.
 /// Each end refers to its pin, so removing a pin (or deleting its location
-/// or the map) removes the routes that end there. One route per pair of
-/// places: the ends are stored in id order (fromEntityId < toEntityId), and
-/// waypoints run from the from end to the to end.
+/// or the map) removes the routes that end there. The ends are stored in id
+/// order (fromEntityId < toEntityId), and waypoints run from the from end to
+/// the to end.
+///
+/// A road has no eventId, and a pair of places has at most one road, enforced
+/// by the partial unique index map_routes_road_key (created in SQL; Prisma
+/// cannot express partial indexes). A journey's route has its timeline event
+/// in eventId and doesn't count against that, so two journeys between the same
+/// places can take different ways; a journey has one route per map.
 model MapRoute {
   id           String  @id @default(cuid())
   mapId        String
@@ -1261,15 +1284,20 @@ model MapRoute {
   /// The points between the two pins, in order from the from end:
   /// [{ "x": 0.4, "y": 0.6 }, ...], fractions of the image like pins.
   waypoints    Json
+  /// The journey this route belongs to; null for a road.
+  eventId      String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  map  Map          @relation(fields: [mapId], references: [id], onDelete: Cascade)
-  from MapPlacement @relation("MapRouteFrom", fields: [mapId, fromEntityId], references: [mapId, entityId], onDelete: Cascade)
-  to   MapPlacement @relation("MapRouteTo", fields: [mapId, toEntityId], references: [mapId, entityId], onDelete: Cascade)
+  map   Map            @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  from  MapPlacement   @relation("MapRouteFrom", fields: [mapId, fromEntityId], references: [mapId, entityId], onDelete: Cascade)
+  to    MapPlacement   @relation("MapRouteTo", fields: [mapId, toEntityId], references: [mapId, entityId], onDelete: Cascade)
+  // Deleting a journey's event deletes its routes.
+  event TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  @@unique([mapId, fromEntityId, toEntityId])
+  @@unique([eventId, mapId])
+  @@index([mapId, fromEntityId])
   @@index([mapId, toEntityId])
   @@map("map_routes")
 }

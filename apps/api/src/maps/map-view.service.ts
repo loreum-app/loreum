@@ -136,6 +136,7 @@ export class MapViewService {
                 significance: true,
                 eraId: true,
                 locationId: true,
+                travelledFromId: true,
                 entities: {
                   where: { entity: { type: { not: "LOCATION" } } },
                   orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
@@ -199,18 +200,46 @@ export class MapViewService {
     ).flatMap((row) => {
       const extent = eventExtent(row, mode);
       if (!extent || !shownEntity(row.locationId)) return [];
+      // A journey is left out when the cutoff hides the place it leaves from.
+      const fromLocationId = row.travelledFromId;
+      if (fromLocationId !== null && !shownEntity(fromLocationId)) return [];
+      const journeyArrives = extent.end;
       // An event running past the cutoff shows as running up to it.
       if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
       const entityIds = row.entities
         .map((link) => link.entityId)
         .filter(shownEntity);
+      const source = { kind: "event" as const, id: row.id };
       for (const entityId of entityIds) {
+        if (fromLocationId === null) {
+          visits.push({
+            entityId,
+            locationId: row.locationId,
+            at: extent.start,
+            source,
+            journey: null,
+          });
+          continue;
+        }
+        // A journey leaves at its start and arrives at its end (see
+        // map-positions). One that arrives after the cutoff is still on
+        // the way there.
         visits.push({
           entityId,
-          locationId: row.locationId,
+          locationId: fromLocationId,
           at: extent.start,
-          source: { kind: "event", id: row.id },
+          source,
+          journey: { toLocationId: row.locationId, arrives: journeyArrives },
         });
+        if (!cutoff || journeyArrives <= cutoff.at) {
+          visits.push({
+            entityId,
+            locationId: row.locationId,
+            at: journeyArrives,
+            source,
+            journey: null,
+          });
+        }
       }
       return [
         {
@@ -221,6 +250,7 @@ export class MapViewService {
           significance: significanceOf(row.id, row.significance),
           eraId: row.eraId,
           locationId: row.locationId,
+          fromLocationId,
           entityIds,
         },
       ];
@@ -242,6 +272,7 @@ export class MapViewService {
             locationId: row.locationId,
             at: extent.start,
             source: { kind: "scene", id: row.id },
+            journey: null,
           });
         }
         return [
@@ -257,10 +288,16 @@ export class MapViewService {
       })
       .sort((a, b) => a.at - b.at);
 
+    const shownJourneys = new Set(
+      events.filter((event) => event.fromLocationId).map((event) => event.id),
+    );
     const travelerIds = [...new Set(visits.map((visit) => visit.entityId))];
     const locationIds = new Set<string>([
       ...pins.map((pin) => pin.entityId),
       ...events.map((event) => event.locationId),
+      ...events.flatMap((event) =>
+        event.fromLocationId ? [event.fromLocationId] : [],
+      ),
       ...scenes.map((scene) => scene.locationId),
     ]);
     const [travelerRows, locationRows] = await Promise.all([
@@ -347,10 +384,13 @@ export class MapViewService {
       eras,
       // A pin's other maps show the pinned place, so they are shown with it.
       pins: pins.filter((pin) => shownEntity(pin.entityId)),
-      // A route is shown only when both places it joins are.
+      // A route is shown only when both places it joins are, and a
+      // journey's route only with its journey.
       routes: routes.filter(
         (route) =>
-          shownEntity(route.fromEntityId) && shownEntity(route.toEntityId),
+          shownEntity(route.fromEntityId) &&
+          shownEntity(route.toEntityId) &&
+          (route.eventId === null || shownJourneys.has(route.eventId)),
       ),
       events,
       scenes,

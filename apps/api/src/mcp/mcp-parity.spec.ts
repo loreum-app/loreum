@@ -91,6 +91,9 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "DELETE projects/:projectSlug/maps/:mapSlug/pins/:locationSlug":
     "delete.map_pin",
   "POST projects/:projectSlug/maps/:mapSlug/routes": "maps.set_routes",
+  // A journey over MCP is a timeline event with travelledFromSlug (and an
+  // entities create for a new place), then its route through set_routes.
+  "POST projects/:projectSlug/maps/:mapSlug/journeys": "maps.set_routes",
   "PATCH projects/:projectSlug/maps/:mapSlug/routes/:routeId":
     "maps.set_routes",
   "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":

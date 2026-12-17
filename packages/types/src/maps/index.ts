@@ -22,6 +22,13 @@ export interface MapSummary {
   /** The place the map shows, such as the city on a city map. */
   location: MapPlace | null;
   pinCount: number;
+  /**
+   * The distance across the image's full width in `distanceUnit`, which
+   * gives lengths on the map; null for a map without a scale. Set together.
+   */
+  distanceAcross: number | null;
+  /** Free text such as "miles", "km", or "leagues". */
+  distanceUnit: string | null;
 }
 
 /**
@@ -34,6 +41,8 @@ export interface MapPin {
   slug: string;
   x: number;
   y: number;
+  /** The place is a waypoint, drawn as a small dot. */
+  waypoint: boolean;
   /** Other maps that show this place, by name. */
   maps: { slug: string; name: string }[];
 }
@@ -49,6 +58,9 @@ export interface MapPoint {
  * the two places follow it, in either direction. The ends are the pins
  * themselves; `waypoints` are the points between them, in order from the
  * `fromEntityId` pin to the `toEntityId` pin.
+ *
+ * A road has no `eventId`, and a pair of places has at most one. A
+ * journey's route has its event's id and is followed only by that journey.
  */
 export interface MapRoute {
   id: string;
@@ -56,6 +68,7 @@ export interface MapRoute {
   toEntityId: string;
   name: string | null;
   waypoints: MapPoint[];
+  eventId: string | null;
 }
 
 /**
@@ -68,6 +81,8 @@ export interface MapVisitView {
   locationId: string;
   at: number;
   source: { kind: "event" | "scene"; id: string };
+  /** Set on a journey's departure visit: where and when it arrives. */
+  journey: { toLocationId: string; arrives: number } | null;
 }
 
 /** A placeable timeline event set at a location. */
@@ -78,7 +93,10 @@ export interface MapEvent {
   end: number;
   significance: Significance;
   eraId: string | null;
+  /** Where the event is set; for a journey, where it arrives. */
   locationId: string;
+  /** For a journey, the place it leaves from at `start`; otherwise null. */
+  fromLocationId: string | null;
   entityIds: string[];
 }
 
@@ -145,6 +163,9 @@ export interface UpdateMapRequest {
   imageId?: string;
   /** Slug of the location entity the map shows; null clears it. */
   locationSlug?: string | null;
+  /** Sets the scale with distanceUnit; null clears both. */
+  distanceAcross?: number | null;
+  distanceUnit?: string | null;
 }
 
 /** Places a location on a map, or moves its pin. */
@@ -172,4 +193,54 @@ export interface UpdateMapRouteRequest {
   waypoints?: MapPoint[];
   /** null clears the name. */
   name?: string | null;
+}
+
+/**
+ * Records a journey on a map as one history entry: the new destination and
+ * its pin if there is one, the journey's timeline event, and its route.
+ * Dates follow the world's calendar like a timeline event's: `date` and
+ * `endDate` are ISO dates in a standard calendar, `dateValue` and
+ * `endDateValue` values in a custom one.
+ */
+export interface RecordJourneyRequest {
+  /** Slugs of the travelers; any entity but a location. */
+  travelerSlugs: string[];
+  /** A location pinned on the map. */
+  fromSlug: string;
+  /**
+   * Where the journey arrives: a location pinned on the map; an existing
+   * location without a pin here, pinned at `pin`; or a new place.
+   */
+  to:
+    | { slug: string; pin?: MapPoint }
+    | {
+        newPlace: {
+          name: string;
+          x: number;
+          y: number;
+          /** Make the new place a waypoint (see Location.waypoint). */
+          waypoint: boolean;
+        };
+      };
+  /** The way between the two pins, in order from the from pin. */
+  waypoints: MapPoint[];
+  /** The journey's event name; "Journey to <place>" when left out. */
+  name?: string;
+  /**
+   * When it leaves: an ISO date in a standard calendar, the date's label in
+   * a custom one (as for a timeline event).
+   */
+  date: string;
+  /** When it arrives, in a standard calendar. */
+  endDate?: string;
+  dateValue?: number;
+  endDateValue?: number;
+}
+
+export interface RecordJourneyResponse {
+  /** The journey's timeline event. */
+  eventId: string;
+  /** The destination, new or existing. */
+  toSlug: string;
+  routeId: string;
 }

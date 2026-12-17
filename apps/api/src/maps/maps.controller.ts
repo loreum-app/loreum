@@ -14,7 +14,13 @@ import {
 } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
-import type { MapPin, MapRoute, MapSummary, MapView } from "@loreum/types";
+import type {
+  MapPin,
+  MapRoute,
+  MapSummary,
+  MapView,
+  RecordJourneyResponse,
+} from "@loreum/types";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
@@ -25,6 +31,8 @@ import { CreateMapDto } from "./dto/create-map.dto";
 import { PlacePinDto } from "./dto/place-pin.dto";
 import { CreateMapRouteDto, UpdateMapRouteDto } from "./dto/map-route.dto";
 import { UpdateMapDto } from "./dto/update-map.dto";
+import { RecordJourneyDto } from "./dto/record-journey.dto";
+import { JourneysService } from "./journeys.service";
 import { MapViewService } from "./map-view.service";
 import { MapsService } from "./maps.service";
 
@@ -37,6 +45,7 @@ export class MapsController {
     private mapsService: MapsService,
     private mapViews: MapViewService,
     private projectsService: ProjectsService,
+    private journeys: JourneysService,
   ) {}
 
   @Get()
@@ -183,6 +192,29 @@ export class MapsController {
     );
     setHistoryEntryHeader(res, historyEntryId);
     return routes;
+  }
+
+  @Post(":mapSlug/journeys")
+  @ApiOperation({
+    summary:
+      "Record a journey: its travelers, way, destination, and dates, as one history entry",
+  })
+  async recordJourney(
+    @Param("projectSlug") projectSlug: string,
+    @Param("mapSlug") mapSlug: string,
+    @User() user: AuthUser,
+    @Body() dto: RecordJourneyDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<RecordJourneyResponse> {
+    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { historyEntryId, ...journey } = await this.journeys.record(
+      project.id,
+      mapSlug,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return journey;
   }
 
   @Patch(":mapSlug/routes/:routeId")

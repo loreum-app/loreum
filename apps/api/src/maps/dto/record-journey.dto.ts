@@ -1,0 +1,135 @@
+import { Type } from "class-transformer";
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateNested,
+} from "class-validator";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { MAX_ROUTE_WAYPOINTS } from "@loreum/references";
+import type { RecordJourneyRequest } from "@loreum/types";
+import { IsReferenceSafeName } from "../../references/name-rules";
+import { MapPointDto } from "./map-route.dto";
+
+/** The most travelers one journey can have. */
+export const MAX_JOURNEY_TRAVELERS = 100;
+
+export class JourneyNewPlaceDto {
+  @ApiProperty({ example: "Camp by the ford" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  @IsReferenceSafeName()
+  name!: string;
+
+  @ApiProperty({ description: "Fraction of the image's width" })
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  @Max(1)
+  x!: number;
+
+  @ApiProperty({ description: "Fraction of the image's height" })
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  @Max(1)
+  y!: number;
+
+  @ApiProperty({ description: "Make the new place a waypoint" })
+  @IsBoolean()
+  waypoint!: boolean;
+}
+
+/**
+ * Where a journey arrives. Exactly one of `slug` and `newPlace`; `pin`
+ * only with `slug`, for a location that has no pin on the map yet.
+ */
+export class JourneyDestinationDto {
+  @ApiPropertyOptional({ description: "Slug of an existing location" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  slug?: string;
+
+  @ApiPropertyOptional({
+    type: MapPointDto,
+    description: "Where to pin an existing location that has no pin here",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MapPointDto)
+  pin?: MapPointDto;
+
+  @ApiPropertyOptional({ type: JourneyNewPlaceDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => JourneyNewPlaceDto)
+  newPlace?: JourneyNewPlaceDto;
+}
+
+export class RecordJourneyDto implements Omit<RecordJourneyRequest, "to"> {
+  @ApiProperty({ example: ["john", "chris", "tammy"] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_JOURNEY_TRAVELERS)
+  @IsString({ each: true })
+  travelerSlugs!: string[];
+
+  @ApiProperty({ description: "Slug of the pinned location it leaves from" })
+  @IsString()
+  @MinLength(1)
+  fromSlug!: string;
+
+  @ApiProperty({ type: JourneyDestinationDto })
+  @ValidateNested()
+  @Type(() => JourneyDestinationDto)
+  to!: JourneyDestinationDto;
+
+  @ApiProperty({
+    type: [MapPointDto],
+    description: `The way between the two pins, from the from pin; at most ${MAX_ROUTE_WAYPOINTS}`,
+  })
+  @IsArray()
+  @ArrayMaxSize(MAX_ROUTE_WAYPOINTS)
+  @ValidateNested({ each: true })
+  @Type(() => MapPointDto)
+  waypoints!: MapPointDto[];
+
+  @ApiPropertyOptional({ example: "Journey to the woods" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  @IsReferenceSafeName()
+  name?: string;
+
+  @ApiProperty({
+    description:
+      "When it leaves: an ISO date in a standard calendar, the date's label in a custom one",
+  })
+  @IsString()
+  @MinLength(1)
+  date!: string;
+
+  @ApiPropertyOptional({ description: "When it arrives (standard calendar)" })
+  @IsOptional()
+  @IsString()
+  endDate?: string;
+
+  @ApiPropertyOptional({ description: "When it leaves (custom calendar)" })
+  @IsOptional()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  dateValue?: number;
+
+  @ApiPropertyOptional({ description: "When it arrives (custom calendar)" })
+  @IsOptional()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  endDateValue?: number;
+}

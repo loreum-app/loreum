@@ -85,7 +85,13 @@ const eventFields = {
     .nullable()
     .optional()
     .describe(
-      "Slug of the location entity where the event is set; null clears it. Maps place the event there, and the entities involved are at that location from the event's start.",
+      "Slug of the location entity where the event is set; null clears it. Maps place the event there, and the entities involved are at that location from the event's start. For a journey, where it arrives.",
+    ),
+  travelledFromSlug: slugArg("location")
+    .nullable()
+    .optional()
+    .describe(
+      "Makes the event a journey: slug of the location the entities involved leave from at its start. They arrive at locationSlug at its end, and maps move them along the way in between. A journey needs locationSlug and an end date; null makes it an ordinary event again. To draw its way on a map, use set_routes in the maps tool with the event's id.",
     ),
 };
 
