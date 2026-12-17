@@ -13,6 +13,8 @@ import {
   TimelineHud,
   WikiHud,
 } from "@/components/landing/hud";
+import { DISCORD_INVITE_URL } from "@/lib/community";
+import { DiscordIcon } from "@/components/brand-icons";
 
 const index = [
   { n: "01", label: "Knowledge graph", href: "#graph" },
@@ -241,6 +243,19 @@ export default function Home() {
             ))}
           </nav>
         </div>
+
+        <a
+          href={DISCORD_INVITE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="group absolute right-3 top-1/2 hidden -translate-y-1/2 flex-col items-center gap-3 rounded-full border border-foreground/15 bg-background/75 px-2 py-4 shadow-sm backdrop-blur-md transition-colors hover:bg-background/90 sm:flex lg:right-6"
+        >
+          <span className="eyebrow rotate-180 text-foreground [writing-mode:vertical-rl]">
+            Join our Discord
+          </span>
+          <span aria-hidden className="h-6 w-px bg-foreground/25" />
+          <DiscordIcon className="size-5 text-foreground transition-colors group-hover:text-signal" />
+        </a>
       </section>
 
       {/* 01 to 03 */}
@@ -437,7 +452,7 @@ export default function Home() {
                 View on GitHub
               </a>
               <a
-                href="https://discord.gg/A2s5gZ8rcz"
+                href={DISCORD_INVITE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={secondaryCta}

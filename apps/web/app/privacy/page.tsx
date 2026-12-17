@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/page-header";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 const sections = [
   {
@@ -132,10 +133,7 @@ const sections = [
       <>
         <p>
           For privacy questions or data deletion requests, reach out via{" "}
-          <a
-            href="https://discord.gg/A2s5gZ8rcz"
-            className="text-foreground underline"
-          >
+          <a href={DISCORD_INVITE_URL} className="text-foreground underline">
             Discord
           </a>{" "}
           or open an issue on{" "}

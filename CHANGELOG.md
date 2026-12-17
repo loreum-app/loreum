@@ -32,6 +32,11 @@
 
 - Entry pages use the full width of the page, and an entry with nothing to show has no empty infobox.
 
+### Community
+
+- The Discord invite is in the Resources menu, the account menu, and beside the home page's opening section.
+- The footer's community links show the GitHub and Discord logos.
+
 ### Security
 
 - A copied session cookie stops working soon after your browser replaces it, and using it ends that session.

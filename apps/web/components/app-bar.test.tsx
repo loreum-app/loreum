@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { applyProjectTheme } from "@/lib/themes/runtime";
 import {
   installMatchMedia,
@@ -8,8 +8,10 @@ import {
 } from "@/lib/themes/test-support";
 import { AppBar } from "./app-bar";
 
+const navigation = vi.hoisted(() => ({ pathname: "/projects/ashen" }));
+
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/projects/ashen",
+  usePathname: () => navigation.pathname,
 }));
 
 vi.mock("./user-menu", () => ({ UserMenu: () => null }));
@@ -17,6 +19,7 @@ vi.mock("./user-menu", () => ({ UserMenu: () => null }));
 const MODE_SWITCH = { name: /Switch to (light|dark) theme/ };
 
 beforeEach(() => {
+  navigation.pathname = "/projects/ashen";
   resetThemeDom();
   installMatchMedia(false);
   installThemeRuntime("/projects/ashen");
@@ -47,5 +50,15 @@ describe("AppBar", () => {
     ).toBeInTheDocument();
     await act(async () => applyProjectTheme("fantasy", "ashen"));
     expect(screen.queryByRole("button", MODE_SWITCH)).toBeNull();
+  });
+
+  it("links to the Discord invite in a new tab from the Resources menu", () => {
+    navigation.pathname = "/docs";
+    render(<AppBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Resources" }));
+    const discord = screen.getByRole("link", { name: /^Discord/ });
+    expect(discord).toHaveAttribute("href", "https://discord.gg/A2s5gZ8rcz");
+    expect(discord).toHaveAttribute("target", "_blank");
+    expect(discord).toHaveAttribute("rel", "noopener noreferrer");
   });
 });

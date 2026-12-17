@@ -11,7 +11,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
-import { ChartColumn, FolderOpen, LogOut, User } from "lucide-react";
+import {
+  ChartColumn,
+  FolderOpen,
+  LogOut,
+  MessagesSquare,
+  User,
+} from "lucide-react";
+import { DISCORD_INVITE_URL } from "@/lib/community";
 
 export function UserMenu() {
   const { user, loading, logout } = useAuth();
@@ -80,6 +87,12 @@ export function UserMenu() {
             </DropdownMenuItem>
           </Link>
         )}
+        <a href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer">
+          <DropdownMenuItem>
+            <MessagesSquare className="mr-1 h-4 w-4" />
+            Join the Discord
+          </DropdownMenuItem>
+        </a>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={logout}>
           <LogOut className="mr-1 h-4 w-4" />

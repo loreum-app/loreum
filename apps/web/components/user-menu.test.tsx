@@ -41,4 +41,15 @@ describe("UserMenu", () => {
     await screen.findByRole("menuitem", { name: "Account" });
     expect(screen.queryByRole("menuitem", { name: "Admin" })).toBeNull();
   });
+
+  it("links to the Discord invite in a new tab", async () => {
+    openMenu();
+    const discord = await screen.findByRole("menuitem", {
+      name: "Join the Discord",
+    });
+    const link = discord.closest("a");
+    expect(link).toHaveAttribute("href", "https://discord.gg/A2s5gZ8rcz");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
 });
