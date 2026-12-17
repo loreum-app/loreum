@@ -200,6 +200,88 @@ export function positionsAt(
   return positions;
 }
 
+/** Where one entity is at a position (see positionsAt). */
+export type Whereabouts =
+  | { kind: "nowhere" }
+  | { kind: "at"; locationId: string }
+  | { kind: "on the way"; toLocationId: string }
+  | { kind: "dead"; locationId: string };
+
+export function whereaboutsAt(
+  counted: CountedVisits,
+  lives: ReadonlyMap<string, MapLife>,
+  entityId: string,
+  at: number,
+): Whereabouts {
+  const visits = counted.get(entityId);
+  const [position] = visits
+    ? positionsAt(new Map([[entityId, visits]]), lives, at)
+    : [];
+  if (!position) return { kind: "nowhere" };
+  if (position.dead) return { kind: "dead", locationId: position.locationId };
+  if (position.journey) {
+    return { kind: "on the way", toLocationId: position.journey.toLocationId };
+  }
+  return { kind: "at", locationId: position.locationId };
+}
+
+/** Why a party can't set out together (see departureAt). */
+export type DepartureProblem =
+  | { kind: "dead"; entityId: string }
+  | { kind: "on the way"; entityId: string; toLocationId: string }
+  /** Travelers at one of several places the party is spread over. */
+  | { kind: "apart"; entityIds: string[]; locationId: string };
+
+export interface Departure {
+  /** The one place every placed traveler is at; null when there is none. */
+  fromLocationId: string | null;
+  problems: DepartureProblem[];
+}
+
+/**
+ * Where a party is when it leaves on a journey at `at`. Travelers with no
+ * place yet join the others, since the journey gives them their first.
+ * Everyone else must be at one place: a traveler who is dead or on the way
+ * somewhere stops the journey, and so does a party spread over several
+ * places. The journey form and the API both apply this rule.
+ */
+export function departureAt(
+  counted: CountedVisits,
+  lives: ReadonlyMap<string, MapLife>,
+  entityIds: readonly string[],
+  at: number,
+): Departure {
+  const byLocation = new Map<string, string[]>();
+  const problems: DepartureProblem[] = [];
+  for (const entityId of entityIds) {
+    const where = whereaboutsAt(counted, lives, entityId, at);
+    if (where.kind === "dead") {
+      problems.push({ kind: "dead", entityId });
+    } else if (where.kind === "on the way") {
+      problems.push({
+        kind: "on the way",
+        entityId,
+        toLocationId: where.toLocationId,
+      });
+    } else if (where.kind === "at") {
+      const here = byLocation.get(where.locationId);
+      if (here) here.push(entityId);
+      else byLocation.set(where.locationId, [entityId]);
+    }
+  }
+  if (byLocation.size > 1) {
+    for (const [locationId, ids] of byLocation) {
+      problems.push({ kind: "apart", entityIds: ids, locationId });
+    }
+  }
+  const [only] = byLocation.keys();
+  return {
+    fromLocationId:
+      problems.length === 0 && byLocation.size === 1 ? only! : null,
+    problems,
+  };
+}
+
 /**
  * The places an entity went, in order, up to and including `until`: its
  * counted visits, with consecutive visits to one location merged into the

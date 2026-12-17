@@ -552,14 +552,24 @@ export function MapCanvas({
                     <polyline
                       role="button"
                       aria-label={`Route ${route.name ?? "between two places"}`}
+                      aria-pressed={selected}
+                      // Reachable by Tab, and Enter or Space selects it, except
+                      // while the map's clicks go to drawing or tracing.
+                      tabIndex={drawing || tracing ? -1 : 0}
                       points={points}
                       fill="none"
                       stroke="transparent"
                       strokeWidth={14}
                       vectorEffect="non-scaling-stroke"
+                      className="outline-none focus-visible:stroke-ring/50"
                       style={{
                         pointerEvents: drawing || tracing ? "none" : "stroke",
                         cursor: "pointer",
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        onSelectRoute(route.id);
                       }}
                       onPointerDown={(event) => {
                         if (event.button !== 0) return;

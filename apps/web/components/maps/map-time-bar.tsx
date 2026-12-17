@@ -6,7 +6,7 @@ import { Button } from "@loreum/ui/button";
 import { Slider } from "@loreum/ui/slider";
 import type { GalaxyCalendar, GalaxyEra, MapEvent } from "@loreum/types";
 import { eraAt } from "@/lib/galaxy/time";
-import { formatEraBound } from "@/lib/timeline-dates";
+import { formatMapTime } from "@/lib/maps/time";
 import { cn } from "@/lib/utils";
 
 /** How long playing takes to cross the whole range, in seconds. */
@@ -136,7 +136,7 @@ export function MapTimeBar({
         {range ? (
           <>
             <p className="truncate font-display text-xl leading-none font-semibold whitespace-nowrap tabular-nums">
-              {formatEraBound(at, calendar)}
+              {formatMapTime(at, calendar)}
             </p>
             <p className="mt-1 truncate text-xs text-muted-foreground">
               {era ? era.name : "Between eras"}
@@ -179,7 +179,7 @@ export function MapTimeBar({
           thumbProps={{
             "aria-label": "Story time",
             getAriaValueText: (_formatted, value) =>
-              formatEraBound(value, calendar),
+              formatMapTime(value, calendar),
           }}
           className="absolute inset-x-0 top-3 py-1.5"
         />

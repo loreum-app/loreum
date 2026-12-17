@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   countVisits,
+  departureAt,
   distanceAcrossFor,
   journeyRoutesByEvent,
   lifeForMap,
@@ -390,6 +391,64 @@ describe("journeys", () => {
     it("leaves journeys' routes out of the roads", () => {
       assert.deepEqual([...roads.values()], [road]);
     });
+  });
+});
+
+describe("setting out on a journey", () => {
+  // John and Chris arrive in the woods at 14 from a journey that left at 10;
+  // Tammy stays in the village and dies there at 20; Ann has no place yet.
+  const visits: MapVisit[] = [
+    {
+      entityId: "john",
+      locationId: "village",
+      at: 10,
+      source: { kind: "event", id: "to-the-woods" },
+      journey: { toLocationId: "woods", arrives: 14 },
+    },
+    visit("john", "woods", 14, "to-the-woods"),
+    visit("chris", "woods", 14, "to-the-woods"),
+    visit("tammy", "village", 1),
+  ];
+  const lives = new Map<string, MapLife>([
+    ["tammy", { deaths: [{ at: 20, until: null }] }],
+  ]);
+  const counted = countVisits(visits, lives);
+
+  it("leaves from where the party arrived on the day it arrived", () => {
+    assert.deepEqual(departureAt(counted, lives, ["john", "chris"], 14), {
+      fromLocationId: "woods",
+      problems: [],
+    });
+  });
+
+  it("lets a traveler with no place yet join the others", () => {
+    assert.deepEqual(departureAt(counted, lives, ["ann", "chris"], 15), {
+      fromLocationId: "woods",
+      problems: [],
+    });
+  });
+
+  it("names who is still on the way, who is dead, and who is where", () => {
+    assert.deepEqual(departureAt(counted, lives, ["john", "tammy"], 12), {
+      fromLocationId: null,
+      problems: [
+        { kind: "on the way", entityId: "john", toLocationId: "woods" },
+      ],
+    });
+    assert.deepEqual(departureAt(counted, lives, ["tammy"], 21), {
+      fromLocationId: null,
+      problems: [{ kind: "dead", entityId: "tammy" }],
+    });
+    assert.deepEqual(
+      departureAt(counted, lives, ["john", "tammy", "chris"], 15),
+      {
+        fromLocationId: null,
+        problems: [
+          { kind: "apart", entityIds: ["john", "chris"], locationId: "woods" },
+          { kind: "apart", entityIds: ["tammy"], locationId: "village" },
+        ],
+      },
+    );
   });
 });
 

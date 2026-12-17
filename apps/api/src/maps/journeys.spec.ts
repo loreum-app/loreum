@@ -282,8 +282,10 @@ describe("Map journeys (integration)", () => {
         to: { slug: "woods" },
         waypoints: [{ x: 0.5, y: 0.1 }],
       }).expect(201);
+      // Back from the woods, where the first journey left them.
       await recordJourney({
-        to: { slug: "woods" },
+        fromSlug: "woods",
+        to: { slug: "village" },
         waypoints: [{ x: 0.5, y: 0.9 }],
         date: "7",
         dateValue: 7,
@@ -336,6 +338,66 @@ describe("Map journeys (integration)", () => {
 
     it("refuses a journey to the place it leaves from", async () => {
       await recordJourney({ to: { slug: "village" } }).expect(400);
+    });
+
+    it("refuses travelers who are at another place when it leaves and saves nothing", async () => {
+      await call("put", `/maps/${mapSlug}/pins/castle`, {
+        x: 0.5,
+        y: 0.1,
+      }).expect(200);
+
+      const res = await recordJourney({
+        fromSlug: "woods",
+        to: { slug: "castle" },
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "Everyone on a journey leaves from Woods. John, Chris, Tammy are at Village.",
+      );
+      expect(
+        (await view()).events.map((e: { name: string }) => e.name),
+      ).toEqual(["Harvest festival"]);
+    });
+
+    it("refuses travelers who are still on the way to another place", async () => {
+      await recordJourney({ to: { slug: "woods" } }).expect(201);
+
+      const res = await recordJourney({
+        travelerSlugs: ["john"],
+        fromSlug: "woods",
+        to: { slug: "village" },
+        date: "4",
+        dateValue: 4,
+        endDateValue: 5,
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "Everyone on a journey leaves from Woods. John is on the way to Woods.",
+      );
+    });
+
+    it("lets travelers leave from where they arrived on the day they arrive", async () => {
+      await recordJourney({ to: { slug: "woods" } }).expect(201);
+
+      await recordJourney({
+        fromSlug: "woods",
+        to: { slug: "village" },
+        date: "6",
+        dateValue: 6,
+        endDateValue: 9,
+      }).expect(201);
+    });
+
+    it("lets a traveler with no place yet join the others", async () => {
+      await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Ann",
+      }).expect(201);
+
+      await recordJourney({
+        travelerSlugs: ["john", "ann"],
+        to: { slug: "woods" },
+      }).expect(201);
     });
   });
 

@@ -47,7 +47,7 @@ import {
   type MapModel,
 } from "@/lib/maps/model";
 import { useMapDisplay, type MapDisplay } from "@/lib/maps/display";
-import { formatEraBound } from "@/lib/timeline-dates";
+import { formatMapTime } from "@/lib/maps/time";
 import { MapCanvas, type RouteDraft, type Tracing } from "./map-canvas";
 import {
   JourneyForm,
@@ -123,7 +123,7 @@ export function MapViewer({
   movingPins = false,
 }: MapViewerProps) {
   const model = useMemo(() => buildMapModel(view), [view]);
-  const [at, setAt] = useState(model.openingAt);
+  const [chosenAt, setAt] = useState(model.openingAt);
   const [chosenPinId, setSelectedPinId] = useState<string | null>(null);
   const [chosenFollowed, setFollowed] = useState<string[]>([]);
   const [chosenFocus, setFocus] = useState<string[]>([]);
@@ -134,6 +134,11 @@ export function MapViewer({
   const [chosenDrawing, setDrawing] = useState<RouteDraft | null>(null);
   const [chosenTool, setTool] = useState<Tool | null>(null);
 
+  // A reload after an edit or an undo can change the range, so the time is
+  // kept inside it.
+  const at = model.range
+    ? Math.min(model.range.end, Math.max(model.range.start, chosenAt))
+    : chosenAt;
   // A reload after an edit can remove a followed traveler or the selected
   // pin, and placing ends with editing.
   const followed = chosenFollowed.filter((id) => model.travelersById.has(id));
@@ -250,6 +255,14 @@ export function MapViewer({
               setTool({ ...tool, points: [...tool.points, point] }),
           }
         : null;
+  // A journey or a route in progress keeps the map's clicks until it is
+  // saved or stopped, so the other tools wait rather than discard it.
+  const busy =
+    tool?.kind === "journey"
+      ? "Save or cancel the journey first."
+      : drawing
+        ? "Finish or stop the route first."
+        : null;
   const startTool = (next: Tool) => {
     setPlacing(null);
     setDrawing(null);
@@ -290,7 +303,7 @@ export function MapViewer({
     ? editing.locations.filter((place) => !pinnedIds.has(place.id))
     : [];
   const calendar = view.calendar;
-  const time = (value: number) => formatEraBound(value, calendar);
+  const time = (value: number) => formatMapTime(value, calendar);
 
   const toggleFollow = (id: string) =>
     setFollowed((ids) =>
@@ -338,17 +351,23 @@ export function MapViewer({
                 label: place.name,
               }))}
               value=""
-              onValueChange={(slug) =>
-                setPlacing(unplaced.find((p) => p.slug === slug) ?? null)
-              }
+              onValueChange={(slug) => {
+                const place = unplaced.find((p) => p.slug === slug) ?? null;
+                // Measuring or setting the scale stops so clicks place it.
+                if (place) setTool(null);
+                setPlacing(place);
+              }}
               placeholder={
                 unplaced.length
                   ? "Choose a location..."
                   : "Every location is placed"
               }
               searchPlaceholder="Search locations..."
-              disabled={unplaced.length === 0}
+              disabled={unplaced.length === 0 || busy !== null}
             />
+          )}
+          {busy && !placing && (
+            <p className="text-xs text-muted-foreground">{busy}</p>
           )}
           <p className="text-xs text-muted-foreground">
             Drag a pin to move it.
@@ -383,20 +402,24 @@ export function MapViewer({
               </Button>
             </div>
           ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={view.pins.length < 2}
-              onClick={() => {
-                setPlacing(null);
-                selectRoute(null);
-                selectPin(null);
-                setDrawing({ from: null, waypoints: [] });
-              }}
-            >
-              <Route />
-              Draw route
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={view.pins.length < 2 || busy !== null}
+                onClick={() => {
+                  setPlacing(null);
+                  setTool(null);
+                  selectRoute(null);
+                  selectPin(null);
+                  setDrawing({ from: null, waypoints: [] });
+                }}
+              >
+                <Route />
+                Draw route
+              </Button>
+              {busy && <p className="text-xs text-muted-foreground">{busy}</p>}
+            </>
           )}
           <p className="text-xs text-muted-foreground">
             Travel between two places follows the route drawn between them.
@@ -408,7 +431,7 @@ export function MapViewer({
         (tool?.kind === "journey" ? (
           <JourneyForm
             model={model}
-            at={at}
+            at={model.range ? at : null}
             travelerChoices={editing.travelerChoices}
             locations={editing.locations}
             events={editing.events}
@@ -422,12 +445,13 @@ export function MapViewer({
             <Button
               variant="outline"
               size="sm"
-              disabled={view.pins.length === 0}
+              disabled={view.pins.length === 0 || busy !== null}
               onClick={() => startTool({ kind: "journey", tracing: null })}
             >
               <Footprints />
               Record a journey
             </Button>
+            {busy && <p className="text-xs text-muted-foreground">{busy}</p>}
             <p className="text-xs text-muted-foreground">
               Travelers move along the way as the time changes.
             </p>
@@ -438,6 +462,7 @@ export function MapViewer({
         model={model}
         tool={tool}
         editing={editing}
+        busy={busy}
         onStart={startTool}
         onStop={() => setTool(null)}
       />
@@ -1064,12 +1089,15 @@ function DistancePanel({
   model,
   tool,
   editing,
+  busy,
   onStart,
   onStop,
 }: {
   model: MapModel;
   tool: Tool | null;
   editing?: MapEditing;
+  /** Why another tool can't start now, or null when one can. */
+  busy: string | null;
   onStart: (tool: Tool) => void;
   onStop: () => void;
 }) {
@@ -1178,6 +1206,7 @@ function DistancePanel({
           <Button
             variant="outline"
             size="sm"
+            disabled={busy !== null}
             onClick={() => onStart({ kind: "measure", points: [] })}
           >
             <Ruler />
@@ -1188,6 +1217,7 @@ function DistancePanel({
           <Button
             variant="outline"
             size="sm"
+            disabled={busy !== null}
             onClick={() => onStart({ kind: "scale", points: [] })}
           >
             Set scale
@@ -1203,6 +1233,7 @@ function DistancePanel({
           </Button>
         )}
       </div>
+      {busy && <p className="text-xs text-muted-foreground">{busy}</p>}
     </section>
   );
 }

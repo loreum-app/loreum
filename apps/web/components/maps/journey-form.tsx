@@ -19,19 +19,18 @@ import {
   dateDraftValue,
   type DateDraft,
 } from "@/components/calendar-date-field";
-import { chartCalendar } from "@/lib/timeline-chart/calendar";
+import { chartCalendar, formatPosition } from "@/lib/timeline-chart/calendar";
 import {
   arrivalAfter,
-  chartValueAt,
   journeyDates,
   journeyStart,
   lengthBetween,
   travelersAt,
   loadPace,
-  positionOf,
   savePace,
   suggestedLength,
 } from "@/lib/maps/journey";
+import { chartValueAt, positionOf } from "@/lib/maps/time";
 import { distanceLabel, mapLength, type MapModel } from "@/lib/maps/model";
 import type { Tracing } from "./map-canvas";
 
@@ -59,8 +58,8 @@ type Step = "setup" | "way" | "finish" | "arrival";
 
 export interface JourneyFormProps {
   model: MapModel;
-  /** The slider's time, where leaving starts. */
-  at: number;
+  /** The slider's time, where leaving starts; null when the map has no timeline. */
+  at: number | null;
   travelerChoices: JourneyTravelerChoice[];
   /** Every location of the world, for finishing at one that has no pin here. */
   locations: MapPlace[];
@@ -93,17 +92,24 @@ export function JourneyForm({
   const calendar = chartCalendar(view.calendar);
   const [step, setStep] = useState<Step>("setup");
   const [travelers, setTravelers] = useState<string[]>([]);
-  // Null until the author sets a date: until then leaving follows the slider.
+  // Null until the author sets a date or draws the way: until then leaving
+  // follows the slider.
   const [typedLeave, setLeaveDraft] = useState<DateDraft | null>(null);
   const leaveDraft =
-    typedLeave ?? dateDraftOf(chartValueAt(at, mode), calendar);
+    typedLeave ??
+    (at === null
+      ? { text: "", side: "after" as const }
+      : dateDraftOf(chartValueAt(at, mode), calendar));
   const [chosenFromId, setFromId] = useState<string | null>(null);
   const [points, setPoints] = useState<MapPoint[]>([]);
   const [destination, setDestination] = useState<Destination | null>(null);
   const [lengthText, setLengthText] = useState("");
+  // The Arrives text while the author types it; null while it follows the
+  // length. A cleared or unreadable date clears the length.
+  const [arriveDraft, setArriveDraft] = useState<DateDraft | null>(null);
   // Set while the arrival field holds text that is not a date; the journey
   // can't be saved until it is fixed or the arrival comes from an event.
-  const [arrivalUnreadable, setArrivalUnreadable] = useState(false);
+  const arrivalUnreadable = arriveDraft?.unreadable === true;
   const [pace, setPace] = useState(() => {
     const stored = loadPace(view.map.id);
     return stored === null ? "" : String(stored);
@@ -148,6 +154,28 @@ export function JourneyForm({
         ]
       : [];
   const problems = [...(start?.problems ?? []), ...elsewhere];
+  // Shown at setup, and again at saving when a change to the world since
+  // (another edit, or an undo) leaves a traveler unable to go.
+  const problemsAlert = problems.length > 0 && (
+    <div role="alert" className="space-y-1 rounded-md border p-2">
+      <p>
+        Everyone on a journey leaves from {fromPin?.name ?? "one place"}. Record
+        a separate journey for each group.
+      </p>
+      <ul className="list-disc pl-4 text-muted-foreground">
+        {problems.map((problem) => (
+          <li key={problem}>{problem}</li>
+        ))}
+      </ul>
+    </div>
+  );
+  const leavingLine = leaves !== null && (
+    <p className="text-xs text-muted-foreground">
+      {travelers.map(travelerName).join(", ")}{" "}
+      {travelers.length === 1 ? "leaves" : "leave"} on{" "}
+      {formatPosition(leaves, calendar)}.
+    </p>
+  );
 
   const trace = (way: MapPoint[], from: MapPin) =>
     onTrace({
@@ -243,7 +271,8 @@ export function JourneyForm({
       !fromPin ||
       leaves === null ||
       arrives === null ||
-      arrivalBlocked
+      arrivalBlocked ||
+      problems.length > 0
     ) {
       return;
     }
@@ -369,19 +398,7 @@ export function JourneyForm({
               </p>
             )}
           </div>
-          {problems.length > 0 && (
-            <div role="alert" className="space-y-1 rounded-md border p-2">
-              <p>
-                Everyone on a journey leaves from {fromPin?.name ?? "one place"}
-                . Record a separate journey for each group.
-              </p>
-              <ul className="list-disc pl-4 text-muted-foreground">
-                {problems.map((problem) => (
-                  <li key={problem}>{problem}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {problemsAlert}
           <Button
             size="sm"
             disabled={
@@ -391,6 +408,9 @@ export function JourneyForm({
               problems.length > 0
             }
             onClick={() => {
+              // The way, its length, and the arrival are drawn from this
+              // date, so leaving stops following the slider here.
+              setLeaveDraft(leaveDraft);
               setStep("way");
               setPoints([]);
               setDestination(null);
@@ -409,6 +429,7 @@ export function JourneyForm({
             map for each point of the way, then click the pin where it ends, or
             finish at the last point.
           </p>
+          {leavingLine}
           <div className="flex gap-2">
             <Button
               size="sm"
@@ -442,6 +463,7 @@ export function JourneyForm({
 
       {step === "finish" && destination && destination.kind !== "pin" && (
         <>
+          {leavingLine}
           <div
             className="flex gap-2"
             role="group"
@@ -554,6 +576,7 @@ export function JourneyForm({
             <span className="font-medium">{destinationName}</span>
             {distance !== null && `, ${distanceLabel(distance, unit)}`}
           </p>
+          {leavingLine}
           <div className="space-y-1">
             <Label
               htmlFor={
@@ -634,7 +657,10 @@ export function JourneyForm({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => setLengthText(String(suggestion))}
+                        onClick={() => {
+                          setArriveDraft(null);
+                          setLengthText(String(suggestion));
+                        }}
                       >
                         Use {suggestion} {lengthUnit}
                       </Button>
@@ -652,30 +678,36 @@ export function JourneyForm({
                   min={0}
                   step="any"
                   value={lengthText}
-                  onChange={(event) => setLengthText(event.target.value)}
+                  onChange={(event) => {
+                    setArriveDraft(null);
+                    setLengthText(event.target.value);
+                  }}
                   className="h-8"
                 />
               </div>
               <CalendarDateField
                 id="journey-arrives"
                 label="Arrives"
-                draft={{
-                  ...(arrives === null
+                draft={
+                  arriveDraft ??
+                  (arrives === null
                     ? { text: "", side: leaveDraft.side }
-                    : dateDraftOf(arrives, calendar)),
-                  ...(arrivalUnreadable && { unreadable: true }),
-                }}
+                    : dateDraftOf(arrives, calendar))
+                }
                 calendar={calendar}
                 onChange={(draft) => {
-                  setArrivalUnreadable(draft.unreadable === true);
+                  setArriveDraft(draft);
                   const value = dateDraftValue(draft, calendar);
-                  if (value !== null && leaves !== null) {
-                    setLengthText(String(lengthBetween(leaves, value, mode)));
-                  }
+                  setLengthText(
+                    value === null || leaves === null
+                      ? ""
+                      : String(lengthBetween(leaves, value, mode)),
+                  );
                 }}
               />
             </>
           )}
+          {problemsAlert}
           {lengthValue !== null && lengthValue < 0 && (
             <p role="alert">The journey arrives before it leaves.</p>
           )}
@@ -696,6 +728,7 @@ export function JourneyForm({
               size="sm"
               disabled={
                 saving ||
+                problems.length > 0 ||
                 arrives === null ||
                 arrivalBlocked ||
                 lengthValue === null ||

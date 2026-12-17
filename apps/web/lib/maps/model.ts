@@ -9,7 +9,6 @@ import {
   travelPath,
   type CountedVisits,
   type MapLife,
-  type MapPosition,
   type RoutesByEnds,
 } from "@loreum/references";
 import type {
@@ -526,28 +525,4 @@ export function distanceLabel(length: number, unit: string | null): string {
   const rounded =
     length >= 100 ? Math.round(length) : Math.round(length * 10) / 10;
   return `${rounded.toLocaleString()} ${unit ?? ""}`.trim();
-}
-
-/** Where an entity is at a time, for the journey form. */
-export type Whereabouts =
-  | { kind: "nowhere" }
-  | { kind: "at"; placeId: string }
-  | { kind: "on the way"; toPlaceId: string }
-  | { kind: "dead"; placeId: string };
-
-export function whereaboutsAt(
-  model: MapModel,
-  entityId: string,
-  at: number,
-): Whereabouts {
-  const visits = model.counted.get(entityId);
-  const [position]: (MapPosition | undefined)[] = visits
-    ? positionsAt(new Map([[entityId, visits]]), model.lives, at)
-    : [];
-  if (!position) return { kind: "nowhere" };
-  if (position.dead) return { kind: "dead", placeId: position.locationId };
-  if (position.journey) {
-    return { kind: "on the way", toPlaceId: position.journey.toLocationId };
-  }
-  return { kind: "at", placeId: position.locationId };
 }

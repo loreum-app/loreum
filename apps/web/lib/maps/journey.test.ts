@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { parseIsoDate, formatIsoDate } from "@/lib/timeline-dates";
 import {
   arrivalAfter,
-  chartValueAt,
   journeyDates,
   journeyStart,
   lengthBetween,
@@ -10,6 +9,7 @@ import {
   travelersAt,
 } from "./journey";
 import { buildMapModel } from "./model";
+import { chartValueAt } from "./time";
 import { mapFixture } from "./test-fixtures";
 
 const model = buildMapModel(mapFixture());
