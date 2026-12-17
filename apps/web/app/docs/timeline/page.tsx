@@ -24,8 +24,9 @@ export default function TimelineDocsPage() {
       <H2 id="events">Events</H2>
       <P>
         An event has a name, a description, a date, and an optional end date for
-        events that span time. You can link the entities involved, tag it,
-        assign it to an era, and give it a significance.
+        events that span time. You can link the entities that take part under{" "}
+        <Ui>Involved</Ui>, tag it, assign it to an era, and give it a
+        significance.
       </P>
       <DefinitionTable
         mono
@@ -44,11 +45,12 @@ export default function TimelineDocsPage() {
         its start and end. A selected point has a handle you can drag right to
         make it a span. Moves snap to whole years, or to finer steps while you
         hold <Ui>Alt</Ui>. Choose <Ui>Edit</Ui> in the card to change the name,
-        dates, era, significance, and description, then <Ui>Save</Ui> or{" "}
-        <Ui>Cancel</Ui>. While the card is open for editing, its event cannot be
-        dragged. <Ui>Ctrl</Ui> + <Ui>Z</Ui> undoes moves, saved edits, and
-        deletes, and <Ui>Ctrl</Ui> + <Ui>Shift</Ui> + <Ui>Z</Ui> redoes them.
-        Events also appear on the pages of the entities linked to them.
+        dates, era, significance, the entities under <Ui>Involved</Ui>, and the
+        description, then <Ui>Save</Ui> or <Ui>Cancel</Ui>. While the card is
+        open for editing, its event cannot be dragged. <Ui>Ctrl</Ui> +{" "}
+        <Ui>Z</Ui> undoes moves, saved edits, and deletes, and <Ui>Ctrl</Ui> +{" "}
+        <Ui>Shift</Ui> + <Ui>Z</Ui> redoes them. Events also appear on the pages
+        of the entities linked to them.
       </P>
 
       <H2 id="views">Views</H2>

@@ -17,6 +17,7 @@ import {
 } from "@loreum/ui/select";
 import { cn } from "@/lib/utils";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import { EventParticipantsField } from "@/components/event-participants-field";
 import { InlineReferences } from "@/components/references/inline-references";
 import {
   SectionEditButton,
@@ -314,6 +315,8 @@ interface EventFormValues {
   description: string;
   eraSlug: string | null;
   significance: Significance;
+  /** The slugs of the entities that take part, in order. */
+  entitySlugs: string[];
   /** Null when the event's date has no place on this calendar. */
   dates: { start: DateDraft; end: DateDraft | null } | null;
 }
@@ -330,6 +333,7 @@ function formValues(
     eraSlug:
       eras.find((e) => e.id === (event.eraId ?? event.era?.id))?.slug ?? null,
     significance: event.significance,
+    entitySlugs: event.entities.map((link) => link.entity.slug),
     dates: placement && {
       start: dateDraftOf(placement.start, calendar),
       end: placement.end === null ? null : dateDraftOf(placement.end, calendar),
@@ -393,6 +397,10 @@ function changedFields(
   }
   // An empty slug clears the era.
   if (after.eraSlug !== before.eraSlug) update.eraSlug = after.eraSlug ?? "";
+  // The list replaces the event's links, so it is sent only when changed.
+  if (after.entitySlugs.join() !== before.entitySlugs.join()) {
+    update.entitySlugs = after.entitySlugs;
+  }
   const placement = formPlacement(after.dates, calendar);
   const opened = formPlacement(before.dates, calendar);
   if (placement && !(opened && samePlacement(placement, opened))) {
@@ -506,6 +514,7 @@ function EditableEvent({
 
   return (
     <EventForm
+      event={event}
       section={section}
       calendar={calendar}
       eras={eras}
@@ -518,6 +527,7 @@ function EditableEvent({
 }
 
 function EventForm({
+  event,
   section,
   calendar,
   eras,
@@ -526,6 +536,7 @@ function EventForm({
   onClose,
   deleteButton,
 }: {
+  event: TimelineEvent;
   section: SectionEdit<EventFormValues>;
   calendar: ChartCalendar;
   eras: Era[];
@@ -644,6 +655,14 @@ function EventForm({
             </Select>
           </div>
         </div>
+        <EventParticipantsField
+          id="event-card-entities"
+          projectSlug={projectSlug}
+          value={values.entitySlugs}
+          onChange={(entitySlugs) => set({ entitySlugs })}
+          linked={event.entities.map((link) => link.entity)}
+          journey={Boolean(event.travelledFromId ?? event.travelledFrom)}
+        />
         <div className="space-y-1">
           <Label htmlFor="event-card-description" className="text-xs">
             Description

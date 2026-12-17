@@ -35,6 +35,8 @@ export type EventUpdate = Partial<
     description: string | null;
     significance: Significance;
     eraSlug: string;
+    /** Replaces the entities that take part. */
+    entitySlugs: string[];
   }
 >;
 
@@ -151,8 +153,18 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
   const applyUpdates = useCallback(
     (event: TimelineEvent, updates: EventUpdate[]): TimelineEvent => {
       let next = event;
-      for (const { eraSlug, ...fields } of updates) {
+      for (const { eraSlug, entitySlugs, ...fields } of updates) {
         next = { ...next, ...fields };
+        // Removed entities go at once; added ones show when the save
+        // returns them, since a slug alone doesn't give an entity's name.
+        if (entitySlugs !== undefined) {
+          next = {
+            ...next,
+            entities: next.entities.filter((link) =>
+              entitySlugs.includes(link.entity.slug),
+            ),
+          };
+        }
         if (eraSlug !== undefined) {
           const era = latest.current.eras.find((e) => e.slug === eraSlug);
           next = {

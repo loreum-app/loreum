@@ -5,6 +5,7 @@
 - The Features section has a page for maps and journeys.
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.
+- Timeline event forms let you choose the characters and other entities involved, which places them on maps.
 
 ### Fixes
 

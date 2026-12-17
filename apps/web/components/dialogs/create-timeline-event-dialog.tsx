@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { EventLocationField } from "@/components/maps/event-location-field";
+import { EventParticipantsField } from "@/components/event-participants-field";
 import { api } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
@@ -61,6 +62,7 @@ export function CreateTimelineEventDialog({
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
+  const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Which date pickers hold text that is not a date. Only the pickers set
@@ -94,6 +96,7 @@ export function CreateTimelineEventDialog({
     setSignificance("moderate");
     setEraSlug("");
     setLocationSlug("");
+    setEntitySlugs([]);
     setError(null);
   };
   const dirty =
@@ -107,7 +110,8 @@ export function CreateTimelineEventDialog({
     description !== "" ||
     significance !== "moderate" ||
     eraSlug !== "" ||
-    locationSlug !== "";
+    locationSlug !== "" ||
+    entitySlugs.length > 0;
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -177,6 +181,7 @@ export function CreateTimelineEventDialog({
             significance,
             eraSlug: eraSlug || undefined,
             locationSlug: locationSlug || undefined,
+            entitySlugs: entitySlugs.length > 0 ? entitySlugs : undefined,
           }),
         },
       );
@@ -381,6 +386,14 @@ export function CreateTimelineEventDialog({
               projectSlug={projectSlug}
               value={locationSlug}
               onChange={setLocationSlug}
+            />
+
+            <EventParticipantsField
+              id="te-entities"
+              projectSlug={projectSlug}
+              value={entitySlugs}
+              onChange={setEntitySlugs}
+              linked={[]}
             />
 
             <div className="space-y-2">
