@@ -123,23 +123,25 @@ export default async function FeaturePage({
       </section>
 
       <section className="mt-24 grid gap-12 border-t pt-16 lg:grid-cols-12">
-        <div className="lg:col-span-4">
-          <p className="eyebrow text-muted-foreground">Documentation</p>
-          <Link
-            href={feature.docs.href}
-            className="group mt-4 flex items-center gap-3 rounded-xl border bg-card p-5 transition-colors hover:bg-muted/50"
-          >
-            <BookOpen className="size-5 shrink-0 text-muted-foreground" />
-            <span className="flex-1">
-              <span className="block font-medium">{feature.docs.label}</span>
-              <span className="text-sm text-muted-foreground">
-                Step-by-step guide in the docs
+        {feature.docs && (
+          <div className="lg:col-span-4">
+            <p className="eyebrow text-muted-foreground">Documentation</p>
+            <Link
+              href={feature.docs.href}
+              className="group mt-4 flex items-center gap-3 rounded-xl border bg-card p-5 transition-colors hover:bg-muted/50"
+            >
+              <BookOpen className="size-5 shrink-0 text-muted-foreground" />
+              <span className="flex-1">
+                <span className="block font-medium">{feature.docs.label}</span>
+                <span className="text-sm text-muted-foreground">
+                  Step-by-step guide in the docs
+                </span>
               </span>
-            </span>
-            <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-          </Link>
-        </div>
-        <div className="lg:col-span-8">
+              <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+            </Link>
+          </div>
+        )}
+        <div className={feature.docs ? "lg:col-span-8" : "lg:col-span-12"}>
           <p className="eyebrow text-muted-foreground">Related features</p>
           <ul
             className={cn(
