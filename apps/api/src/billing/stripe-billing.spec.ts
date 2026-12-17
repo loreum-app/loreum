@@ -258,6 +258,35 @@ describe("Stripe billing (integration)", () => {
       });
     });
 
+    it("returns to the page that started checkout when it names one on this site", async () => {
+      await post("/checkout", {
+        interval: "month",
+        returnTo: "/projects/new?template=5e-campaign",
+      }).expect(201);
+
+      expect(stripe.checkout.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success_url:
+            "http://localhost:3020/projects/new?template=5e-campaign&checkout=success",
+          cancel_url: "http://localhost:3020/projects/new?template=5e-campaign",
+        }),
+      );
+    });
+
+    it("refuses a return page on another site without opening a checkout", async () => {
+      for (const returnTo of [
+        "https://evil.example/pay",
+        "//evil.example/pay",
+        "/\\evil.example/pay",
+        "/\t/evil.example/pay",
+        "/\n/evil.example/pay",
+      ]) {
+        await post("/checkout", { interval: "month", returnTo }).expect(400);
+      }
+
+      expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
     it("expires the customer's other open checkouts before opening a new one", async () => {
       await post("/checkout", { interval: "month" }).expect(201);
       const list = openCheckouts(["cs_earlier_tab"]);

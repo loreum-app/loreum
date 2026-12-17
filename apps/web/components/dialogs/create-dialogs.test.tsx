@@ -16,7 +16,6 @@ import { CreateEntityDialog } from "./create-entity-dialog";
 import { CreateEraDialog } from "./create-era-dialog";
 import { CreateLoreArticleDialog } from "./create-lore-article-dialog";
 import { CreatePlotlineDialog } from "./create-plotline-dialog";
-import { CreateProjectDialog } from "./create-project-dialog";
 import { CreateRelationshipDialog } from "./create-relationship-dialog";
 import { CreateTagDialog } from "./create-tag-dialog";
 import { CreateTimelineEventDialog } from "./create-timeline-event-dialog";
@@ -67,11 +66,6 @@ const DIALOGS: {
   field: string;
   render: (props: DialogProps) => React.ReactNode;
 }[] = [
-  {
-    title: "New world",
-    field: "Name",
-    render: (props) => <CreateProjectDialog {...props} onCreated={vi.fn()} />,
-  },
   {
     title: "New character",
     field: "Name",

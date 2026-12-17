@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { Check, X, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
-import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
+import { secondaryCta } from "@/components/landing/cta-styles";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
 
 interface ComparisonRow {
   feature: string;
@@ -306,9 +306,7 @@ export default function ComparePage() {
       </div>
 
       <div className="mt-16 flex flex-wrap gap-3">
-        <Link href="/auth/signup" className={primaryCta}>
-          Try Loreum free
-        </Link>
+        <CreateWorldLink>Try Loreum free</CreateWorldLink>
         <a
           href="https://github.com/loreum-app/loreum"
           target="_blank"

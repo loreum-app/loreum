@@ -9,6 +9,7 @@ import { Label } from "@loreum/ui/label";
 import { AuthShell } from "@/components/auth-shell";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { safeReturnTo } from "@/lib/return-to";
 
 /** The message an API refusal carries, or a fallback. */
 function messageOf(error: unknown, fallback: string): string {
@@ -20,6 +21,18 @@ function messageOf(error: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+/**
+ * The page a verified account goes on to: the one the verification gate
+ * sent it from, when that is a path on this site, or its worlds.
+ */
+function nextPage(): string {
+  return (
+    safeReturnTo(
+      new URLSearchParams(window.location.search).get("return_to"),
+    ) ?? "/projects"
+  );
 }
 
 /**
@@ -49,7 +62,7 @@ export default function VerifyEmailPage() {
       return;
     }
     if (user.emailVerified) {
-      router.replace("/projects");
+      router.replace(nextPage());
       return;
     }
     api<EmailVerificationStatus>("/auth/email-verification")
@@ -78,7 +91,7 @@ export default function VerifyEmailPage() {
         body: JSON.stringify({ code }),
       });
       await refresh();
-      router.replace("/projects");
+      router.replace(nextPage());
     }, "That code didn't work. Try again.");
   };
 

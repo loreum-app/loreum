@@ -97,6 +97,19 @@ export interface BillingSummary {
   canManageBilling: boolean;
   /** Set while the account has more worlds than its plan allows. */
   overLimit: OverLimitNotice | null;
+  /**
+   * The new worlds the plan allows and how many the account has made, by the
+   * rule the API applies when a world is created. Null while billing is off
+   * and on a plan without a world limit.
+   */
+  worldAllowance: WorldAllowance | null;
+}
+
+/** See BillingSummary.worldAllowance. */
+export interface WorldAllowance {
+  limit: number;
+  /** Worlds the account owns that were made after billing started. */
+  used: number;
 }
 
 /** Response of GET /billing/availability. */

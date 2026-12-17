@@ -6,10 +6,17 @@
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.
 - Timeline event forms let you choose the characters and other entities involved, which places them on maps.
+- Creating a world opens its own page, with room to compare templates and choose a plan.
+- Each available template has a button that starts a world from it.
+- Create-a-world buttons take signed-in writers straight to the new world, and others sign up first and come back to it.
+- After confirming your email address you return to the page you were on.
+- A new world named "New" gets a numbered address, because the new-world page uses the plain one.
 
 ### Fixes
 
 - The public wiki no longer gives away a record that the story cutoff hides when a custom field links to it.
+- The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
+- After signing in or signing up, Loreum only returns you to pages on Loreum itself.
 
 ## [0.12.0] - 2026-12-17
 

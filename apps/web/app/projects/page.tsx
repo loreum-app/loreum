@@ -6,14 +6,9 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
-import type {
-  BillingSummary,
-  Project,
-  WorldTemplateSummary,
-} from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import type { BillingSummary, Project } from "@loreum/types";
+import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
-import { CreateProjectDialog } from "@/components/dialogs/create-project-dialog";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
 import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
@@ -22,9 +17,7 @@ export default function ProjectsPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
-  const [templates, setTemplates] = useState<WorldTemplateSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
 
   useEffect(() => {
     if (authLoading) return;
@@ -37,13 +30,8 @@ export default function ProjectsPage() {
       api<Project[]>("/projects").catch(() => [] as Project[]),
       // The notice is informational; if the summary fails, show nothing.
       api<BillingSummary>("/billing/me").catch(() => null),
-      // Without templates the dialog still creates blank worlds.
-      api<WorldTemplateSummary[]>("/templates").catch(
-        () => [] as WorldTemplateSummary[],
-      ),
     ])
-      .then(([projectList, summary, templateList]) => {
-        setTemplates(templateList);
+      .then(([projectList, summary]) => {
         setProjects(projectList);
         // So opening a project from the list paints in its theme at once.
         rememberProjectThemes(
@@ -64,13 +52,6 @@ export default function ProjectsPage() {
       ? billing.planLimits.maxProjects
       : null;
 
-  // A new world opens in its workspace, ready to build.
-  const handleCreated = (project: Project) => {
-    setProjects((prev) => [project, ...prev]);
-    setDialogOpen(false);
-    router.push(`/projects/${project.slug}`);
-  };
-
   if (authLoading || loading) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -86,10 +67,10 @@ export default function ProjectsPage() {
           <h1>Worlds</h1>
           <p className="text-sm text-muted-foreground">Your worlds</p>
         </div>
-        <Button onClick={() => setDialogOpen(true)}>
+        <Link href="/projects/new" className={buttonVariants()}>
           <Plus className="mr-1 h-4 w-4" />
           New world
-        </Button>
+        </Link>
       </div>
 
       {pendingFreeLimit !== null && (
@@ -125,10 +106,10 @@ export default function ProjectsPage() {
           <p className="mb-6 text-sm text-muted-foreground">
             Create your first world to get started
           </p>
-          <Button onClick={() => setDialogOpen(true)}>
+          <Link href="/projects/new" className={buttonVariants()}>
             <Plus className="mr-1 h-4 w-4" />
             New world
-          </Button>
+          </Link>
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -157,13 +138,6 @@ export default function ProjectsPage() {
           ))}
         </div>
       )}
-
-      <CreateProjectDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onCreated={handleCreated}
-        templates={templates}
-      />
     </div>
   );
 }

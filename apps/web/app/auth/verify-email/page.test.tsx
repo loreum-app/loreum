@@ -160,6 +160,38 @@ describe("VerifyEmailPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("returns a verified account to the page the gate sent it from", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/auth/verify-email?return_to=${encodeURIComponent("/projects/new?template=5e-campaign")}`,
+    );
+    user = { emailVerified: true };
+
+    render(<VerifyEmailPage />);
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/projects/new?template=5e-campaign",
+      ),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("sends a verified account to its worlds instead of a page on another site", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/auth/verify-email?return_to=${encodeURIComponent("//evil.example/")}`,
+    );
+    user = { emailVerified: true };
+
+    render(<VerifyEmailPage />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/projects"));
+    window.history.replaceState(null, "", "/");
+  });
+
   it("sends a verified account to its worlds", async () => {
     user = { emailVerified: true };
 
