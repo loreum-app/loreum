@@ -71,6 +71,35 @@ export function journeyStart(
   };
 }
 
+/** Who can join a journey leaving a place at a time. */
+export interface TravelersAtPlace {
+  /** Ids of travelers at the place then. */
+  here: string[];
+  /** Ids of travelers with no place yet; the journey gives them their first. */
+  unplaced: string[];
+}
+
+/**
+ * Splits `candidateIds` into those at `placeId` at `at` (a map position) and
+ * those with no place yet, in the order given. Anyone elsewhere, on the way,
+ * or dead can't leave from there, so they are in neither list.
+ */
+export function travelersAt(
+  model: MapModel,
+  candidateIds: readonly string[],
+  placeId: string,
+  at: number,
+): TravelersAtPlace {
+  const here: string[] = [];
+  const unplaced: string[] = [];
+  for (const id of candidateIds) {
+    const where = whereaboutsAt(model, id, at);
+    if (where.kind === "at" && where.placeId === placeId) here.push(id);
+    else if (where.kind === "nowhere") unplaced.push(id);
+  }
+  return { here, unplaced };
+}
+
 /** The chart value for a map position, at the start of its day in a standard calendar. */
 export function chartValueAt(position: number, mode: Mode): number {
   if (mode === "custom") return roundCustomValue(position);

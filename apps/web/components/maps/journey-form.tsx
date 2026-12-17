@@ -26,6 +26,7 @@ import {
   journeyDates,
   journeyStart,
   lengthBetween,
+  travelersAt,
   loadPace,
   positionOf,
   savePace,
@@ -92,9 +93,10 @@ export function JourneyForm({
   const calendar = chartCalendar(view.calendar);
   const [step, setStep] = useState<Step>("setup");
   const [travelers, setTravelers] = useState<string[]>([]);
-  const [leaveDraft, setLeaveDraft] = useState<DateDraft>(() =>
-    dateDraftOf(chartValueAt(at, mode), calendar),
-  );
+  // Null until the author sets a date: until then leaving follows the slider.
+  const [typedLeave, setLeaveDraft] = useState<DateDraft | null>(null);
+  const leaveDraft =
+    typedLeave ?? dateDraftOf(chartValueAt(at, mode), calendar);
   const [chosenFromId, setFromId] = useState<string | null>(null);
   const [points, setPoints] = useState<MapPoint[]>([]);
   const [destination, setDestination] = useState<Destination | null>(null);
@@ -107,15 +109,39 @@ export function JourneyForm({
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const travelerName = (id: string) =>
+    travelerChoices.find((choice) => choice.id === id)?.name ?? id;
   const leaves = dateDraftValue(leaveDraft, calendar);
   const start =
     leaves === null
       ? null
       : journeyStart(model, travelers, positionOf(leaves, mode));
-  const fromId = chosenFromId ?? start?.fromPlaceId ?? null;
-  const fromPin = fromId ? (model.pinsById.get(fromId) ?? null) : null;
-  const travelerName = (id: string) =>
-    travelerChoices.find((choice) => choice.id === id)?.name ?? id;
+  const fromPin = chosenFromId
+    ? (model.pinsById.get(chosenFromId) ?? null)
+    : null;
+  const leavesAt = leaves === null ? null : positionOf(leaves, mode);
+  // Only travelers at the place when they leave, or with no place yet, can go.
+  const available =
+    fromPin && leavesAt !== null
+      ? travelersAt(
+          model,
+          travelerChoices.map((choice) => choice.id),
+          fromPin.entityId,
+          leavesAt,
+        )
+      : null;
+  const elsewhere =
+    start?.fromPlaceId && fromPin && start.fromPlaceId !== fromPin.entityId
+      ? [
+          `${travelers
+            .filter((id) => !available?.unplaced.includes(id))
+            .map(travelerName)
+            .join(", ")} ${travelers.length === 1 ? "is" : "are"} at ${
+            model.placesById.get(start.fromPlaceId)?.name ?? start.fromPlaceId
+          }.`,
+        ]
+      : [];
+  const problems = [...(start?.problems ?? []), ...elsewhere];
 
   const trace = (way: MapPoint[], from: MapPin) =>
     onTrace({
@@ -200,7 +226,7 @@ export function JourneyForm({
             "")
           : "";
   const unpinned = locations.filter(
-    (place) => !model.pinsById.has(place.id) && place.id !== fromId,
+    (place) => !model.pinsById.has(place.id) && place.id !== fromPin?.entityId,
   );
 
   const save = async () => {
@@ -247,6 +273,29 @@ export function JourneyForm({
 
       {step === "setup" && (
         <>
+          <CalendarDateField
+            id="journey-leaves"
+            label="Leaves"
+            draft={leaveDraft}
+            calendar={calendar}
+            onChange={setLeaveDraft}
+          />
+          <div className="space-y-1">
+            <Label htmlFor="journey-from" className="text-xs">
+              From
+            </Label>
+            <Combobox
+              id="journey-from"
+              options={view.pins.map((pin) => ({
+                value: pin.entityId,
+                label: pin.name,
+              }))}
+              value={fromPin?.entityId ?? ""}
+              onValueChange={(id) => setFromId(id || null)}
+              placeholder="Choose where they leave from..."
+              searchPlaceholder="Search places..."
+            />
+          </div>
           <div className="space-y-1">
             <Label className="text-xs">Who travels</Label>
             {travelers.length > 0 && (
@@ -272,65 +321,53 @@ export function JourneyForm({
                 ))}
               </ul>
             )}
-            <Combobox
-              options={travelerChoices
-                .filter((choice) => !travelers.includes(choice.id))
-                .map((choice) => ({ value: choice.id, label: choice.name }))}
-              value=""
-              onValueChange={(id) => {
-                if (id) setTravelers((ids) => [...ids, id]);
-              }}
-              placeholder="Add a traveler..."
-              searchPlaceholder="Search characters..."
-            />
+            {available ? (
+              <Combobox
+                options={[
+                  ...available.here.map((id) => ({
+                    value: id,
+                    label: travelerName(id),
+                  })),
+                  ...available.unplaced.map((id) => ({
+                    value: id,
+                    label: travelerName(id),
+                    sublabel: "No place yet",
+                  })),
+                ].filter((option) => !travelers.includes(option.value))}
+                value=""
+                onValueChange={(id) => {
+                  if (id) setTravelers((ids) => [...ids, id]);
+                }}
+                placeholder={`Add someone at ${fromPin!.name}...`}
+                searchPlaceholder="Search characters..."
+                emptyMessage={`Nobody is at ${fromPin!.name} then.`}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Choose when and where they leave to see who is there.
+              </p>
+            )}
           </div>
-          <CalendarDateField
-            id="journey-leaves"
-            label="Leaves"
-            draft={leaveDraft}
-            calendar={calendar}
-            onChange={setLeaveDraft}
-          />
-          {start && start.problems.length > 0 && (
+          {problems.length > 0 && (
             <div role="alert" className="space-y-1 rounded-md border p-2">
               <p>
-                The travelers aren&apos;t all in one place. Record a separate
-                journey for each group.
+                Everyone on a journey leaves from {fromPin?.name ?? "one place"}
+                . Record a separate journey for each group.
               </p>
               <ul className="list-disc pl-4 text-muted-foreground">
-                {start.problems.map((problem) => (
+                {problems.map((problem) => (
                   <li key={problem}>{problem}</li>
                 ))}
               </ul>
             </div>
           )}
-          <div className="space-y-1">
-            <Label htmlFor="journey-from" className="text-xs">
-              From
-            </Label>
-            <Combobox
-              id="journey-from"
-              options={view.pins.map((pin) => ({
-                value: pin.entityId,
-                label: pin.name,
-              }))}
-              value={fromPin?.entityId ?? ""}
-              onValueChange={(id) => setFromId(id || null)}
-              placeholder={
-                fromId && !fromPin
-                  ? "Their place isn't on this map"
-                  : "Choose where they leave from..."
-              }
-              searchPlaceholder="Search places..."
-            />
-          </div>
           <Button
             size="sm"
             disabled={
               travelers.length === 0 ||
               leaves === null ||
               !fromPin ||
-              (start?.problems.length ?? 0) > 0
+              problems.length > 0
             }
             onClick={() => {
               setStep("way");

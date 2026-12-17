@@ -7,6 +7,7 @@ import {
   journeyStart,
   lengthBetween,
   suggestedLength,
+  travelersAt,
 } from "./journey";
 import { buildMapModel } from "./model";
 import { mapFixture } from "./test-fixtures";
@@ -41,6 +42,25 @@ describe("journeyStart", () => {
     expect(journeyStart(model, ["luke", "obi-wan"], 1)).toEqual({
       fromPlaceId: null,
       problems: ["Obi-Wan is dead by then."],
+    });
+  });
+});
+
+describe("travelersAt", () => {
+  const everyone = ["han", "luke", "obi-wan"];
+
+  it("offers travelers at the place then, and those with no place yet", () => {
+    expect(travelersAt(model, everyone, "tatooine", -19)).toEqual({
+      here: ["luke", "obi-wan"],
+      unplaced: ["han"],
+    });
+  });
+
+  it("leaves out travelers who are elsewhere or dead by then", () => {
+    // At 3 ABY Luke is on Dagobah, Han on Yavin 4, and Obi-Wan is dead.
+    expect(travelersAt(model, everyone, "dagobah", 3)).toEqual({
+      here: ["luke"],
+      unplaced: [],
     });
   });
 });

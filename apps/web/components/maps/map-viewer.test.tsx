@@ -282,11 +282,8 @@ describe("MapViewer", () => {
       renderViewer(editing);
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
-      choose("Add a traveler...", "Luke");
-      // Luke is on Tatooine at 19 BBY, so the journey leaves from there.
-      expect(screen.getByRole("button", { name: "From" }).textContent).toBe(
-        "Tatooine",
-      );
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       clickMap(400, 100);
       clickMap(600, 200);
@@ -318,7 +315,8 @@ describe("MapViewer", () => {
       renderViewer(editing);
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
-      choose("Add a traveler...", "Luke");
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
       fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
       clickMap(400, 100);
       fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
@@ -340,14 +338,47 @@ describe("MapViewer", () => {
       });
     });
 
-    it("says who is where and won't draw the way when the party is apart", () => {
+    it("offers only travelers at the place when they leave, and those with no place yet", () => {
       renderViewer(editingHandlers());
-      // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY.
-      stepForward(38);
 
       fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
-      choose("Add a traveler...", "Luke");
-      choose("Add a traveler...", "Obi-Wan");
+      choose("From", "Tatooine");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add someone at Tatooine..." }),
+      );
+
+      // At 19 BBY Luke and Obi-Wan are on Tatooine; Han first appears at 0 ABY.
+      expect(
+        within(screen.getByRole("dialog"))
+          .getAllByRole("button")
+          .map((option) => option.textContent),
+      ).toEqual(["Luke", "Obi-Wan", "HanNo place yet"]);
+    });
+
+    it("leaves at the slider's time until the author sets a date", () => {
+      renderViewer(editingHandlers());
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "19");
+      stepForward(2);
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "18");
+
+      fireEvent.change(screen.getByLabelText("Leaves"), {
+        target: { value: "15" },
+      });
+      stepForward(2);
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "15");
+    });
+
+    it("won't draw the way once a chosen traveler can't leave then", () => {
+      renderViewer(editingHandlers());
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
+      choose("Add someone at Tatooine...", "Obi-Wan");
+      // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY, after Obi-Wan's death.
+      stepForward(38);
 
       const alert = within(screen.getByRole("alert"));
       expect(alert.getByText("Obi-Wan is dead by then.")).toBeTruthy();
