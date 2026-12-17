@@ -345,6 +345,20 @@ describe("NewWorldPage", () => {
     });
   });
 
+  it("shows the visibility by name with what it means", async () => {
+    serve();
+    await renderPage();
+
+    expect(
+      screen
+        .getByLabelText("Visibility")
+        .querySelector('[data-slot="select-value"]')?.textContent,
+    ).toBe("Private");
+    expect(
+      screen.getByText("Only you can see this world."),
+    ).toBeInTheDocument();
+  });
+
   it("restores what was entered on an earlier visit", async () => {
     serve();
     const { unmount } = render(<NewWorldPage />);
