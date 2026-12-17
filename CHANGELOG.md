@@ -5,6 +5,9 @@
 - The Features section has a page for maps and journeys.
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.
+- Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
+- Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
+- The ability score and signed number options are replaced by score boxes with a calculated modifier and a signed number format.
 
 ### Fixes
 

@@ -27,6 +27,7 @@ import {
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import {
+  calculatedValues,
   genderColumn,
   relabelCandidates,
   relabelFor,
@@ -259,6 +260,19 @@ function relabelsWithoutGenderChange() {
 
 type ExtensionKey = "character" | "location" | "organization";
 
+/** The parts of an entity its field values are read from. */
+interface EntityFieldsSource {
+  type: EntityType;
+  kind: string | null;
+  character: { customFields: unknown } | null;
+  location: { customFields: unknown } | null;
+  organization: { customFields: unknown } | null;
+  item: {
+    fields: unknown;
+    itemType: { fieldSchema: unknown } | null;
+  } | null;
+}
+
 const EXTENSION_TYPE: Record<ExtensionKey, EntityType> = {
   character: "CHARACTER",
   location: "LOCATION",
@@ -305,9 +319,17 @@ export class EntitiesService {
       ]),
       { includeSecret: true, calendar },
     );
+    const { schema, values } = await this.fieldsOf(
+      db,
+      entity.projectId,
+      entity,
+    );
     return this.withGalleryView(
       withPronounsView(
-        toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
+        {
+          ...toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
+          calculated: calculatedValues(schema, values),
+        },
         await this.usesPronouns(entity.projectId, db),
       ),
     );
@@ -881,31 +903,22 @@ export class EntitiesService {
   }
 
   /**
-   * An entity's custom field values (built-in types) or type field values
-   * (items) in display order, with units, sections, and entity_ref values
-   * resolved to the entities they name. Retired values come last.
+   * The fields an entity has (its type's schema, limited to its kind for
+   * built-in types) and their stored values. Values kept from another kind
+   * stay stored but aren't returned.
    */
-  async describeFieldValues(
+  private async fieldsOf(
+    db: Tx | PrismaService,
     projectId: string,
-    entity: {
-      type: EntityType;
-      kind: string | null;
-      character: { customFields: unknown } | null;
-      location: { customFields: unknown } | null;
-      organization: { customFields: unknown } | null;
-      item: {
-        fields: unknown;
-        itemType: { fieldSchema: unknown } | null;
-      } | null;
-    },
-  ): Promise<DescribedField[]> {
+    entity: EntityFieldsSource,
+  ): Promise<{ schema: FieldDefinition[]; values: Record<string, unknown> }> {
     let schema: FieldDefinition[];
     let values: unknown;
     if (entity.type === "ITEM") {
       schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
       values = entity.item?.fields;
     } else {
-      const row = await this.prisma.entityFieldSchema.findUnique({
+      const row = await db.entityFieldSchema.findUnique({
         where: {
           projectId_entityType: { projectId, entityType: entity.type },
         },
@@ -913,7 +926,6 @@ export class EntitiesService {
       });
       const full = readFieldSchema(row?.fieldSchema);
       schema = fieldsForKind(full, entity.kind);
-      // Values kept from another kind stay stored but aren't shown.
       const hidden = new Set(
         full.filter((f) => !schema.includes(f)).map((f) => f.key),
       );
@@ -929,18 +941,38 @@ export class EntitiesService {
             )
           : stored;
     }
-    const record =
-      values && typeof values === "object" && !Array.isArray(values)
-        ? (values as Record<string, unknown>)
-        : {};
-    const refIds = referencedEntityIds(schema, record);
+    return {
+      schema,
+      values:
+        values && typeof values === "object" && !Array.isArray(values)
+          ? (values as Record<string, unknown>)
+          : {},
+    };
+  }
+
+  /**
+   * An entity's custom field values (built-in types) or type field values
+   * (items) in display order, with units, sections, entity_ref values
+   * resolved to the entities they name, and calculated values. Retired
+   * values come last.
+   */
+  async describeFieldValues(
+    projectId: string,
+    entity: EntityFieldsSource,
+  ): Promise<DescribedField[]> {
+    const { schema, values } = await this.fieldsOf(
+      this.prisma,
+      projectId,
+      entity,
+    );
+    const refIds = referencedEntityIds(schema, values);
     const refs = refIds.length
       ? await this.prisma.entity.findMany({
           where: { projectId, id: { in: refIds } },
           select: { id: true, name: true, slug: true, type: true },
         })
       : [];
-    return describeFields(schema, record, new Map(refs.map((r) => [r.id, r])));
+    return describeFields(schema, values, new Map(refs.map((r) => [r.id, r])));
   }
 
   async update(

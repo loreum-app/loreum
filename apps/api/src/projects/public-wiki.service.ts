@@ -1,3 +1,4 @@
+import { calculatedValues } from "@loreum/references";
 import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
@@ -660,6 +661,7 @@ export class PublicWikiService {
       },
       fieldSchema,
       fieldEntities,
+      calculated: calculatedValues(fieldSchema, fieldValues),
     });
   }
 

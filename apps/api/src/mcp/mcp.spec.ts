@@ -460,7 +460,7 @@ describe("MCP endpoint (integration)", () => {
               key: "might",
               label: "Might",
               type: "number",
-              abilityModifier: true,
+              display: "box",
               placement: "sheet",
             },
           ],
@@ -473,7 +473,7 @@ describe("MCP endpoint (integration)", () => {
           key: "might",
           label: "Might",
           type: "number",
-          abilityModifier: true,
+          display: "box",
           placement: "sheet",
         },
       ]);
@@ -495,9 +495,9 @@ describe("MCP endpoint (integration)", () => {
             key: "initiative",
             label: "Initiative",
             type: "number",
-            signed: true,
+            format: "signed",
           },
-          { key: "parry", label: "Parry", type: "number", signed: true },
+          { key: "parry", label: "Parry", type: "number", format: "signed" },
         ],
       });
       expect(type.ok, type.text).toBe(true);
@@ -529,9 +529,173 @@ describe("MCP endpoint (integration)", () => {
           label: "Parry",
           type: "number",
           value: -2,
-          display: "-2",
+          display: "\u22122",
         },
       ]);
+    });
+
+    it("builds a ship sheet with dice, a pool, and calculated values, and reads it back described", async () => {
+      const type = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Ships",
+        fieldSchema: [
+          { key: "cargo", label: "Cargo", type: "number", unit: "SCU" },
+          { key: "crew", label: "Crew", type: "number" },
+          { key: "speed", label: "SCM speed", type: "number", unit: "m/s" },
+          {
+            key: "shields",
+            label: "Shields",
+            type: "pool",
+            section: "Defense",
+          },
+          { key: "alpha_damage", label: "Alpha damage", type: "number" },
+          { key: "fire_rate", label: "Fire rate", type: "number", unit: "rpm" },
+          { key: "spread", label: "Spread", type: "dice" },
+          {
+            key: "evasion",
+            label: "Evasion",
+            type: "number",
+            format: "percent",
+            decimals: 1,
+          },
+          {
+            key: "dps",
+            label: "DPS",
+            type: "calculated",
+            formula: "alpha_damage * fire_rate / 60",
+            decimals: 1,
+          },
+          {
+            key: "cargo_per_crew",
+            label: "Cargo per crew",
+            type: "calculated",
+            formula: "cargo / crew",
+          },
+        ],
+      });
+      expect(type.ok, type.text).toBe(true);
+      const ship = await rw.run("create_entity", {
+        type: "ITEM",
+        name: "Gladius",
+        item: {
+          itemTypeId: type.data.id,
+          fields: {
+            cargo: 46,
+            crew: 0,
+            speed: 205,
+            shields: { current: 3840, max: 3840 },
+            alpha_damage: 130,
+            fire_rate: 400,
+            spread: "2d6+1",
+            evasion: 0.253,
+          },
+        },
+      });
+      expect(ship.ok, ship.text).toBe(true);
+
+      const read = await ro.run<{ fieldValues: unknown[] }>("get_entity", {
+        entitySlug: "gladius",
+      });
+
+      expect(read.ok, read.text).toBe(true);
+      expect(read.data).not.toHaveProperty("calculated");
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "cargo",
+          label: "Cargo",
+          type: "number",
+          value: 46,
+          display: "46 SCU",
+          unit: "SCU",
+        },
+        { key: "crew", label: "Crew", type: "number", value: 0, display: "0" },
+        {
+          key: "speed",
+          label: "SCM speed",
+          type: "number",
+          value: 205,
+          display: "205 m/s",
+          unit: "m/s",
+        },
+        {
+          key: "alpha_damage",
+          label: "Alpha damage",
+          type: "number",
+          value: 130,
+          display: "130",
+        },
+        {
+          key: "fire_rate",
+          label: "Fire rate",
+          type: "number",
+          value: 400,
+          display: "400 rpm",
+          unit: "rpm",
+        },
+        {
+          key: "spread",
+          label: "Spread",
+          type: "dice",
+          value: "2d6+1",
+          display: "2d6+1",
+        },
+        {
+          key: "evasion",
+          label: "Evasion",
+          type: "number",
+          value: 0.253,
+          display: "25.3%",
+        },
+        {
+          key: "dps",
+          label: "DPS",
+          type: "calculated",
+          value: 866.6666666666666,
+          display: "866.7",
+        },
+        {
+          key: "cargo_per_crew",
+          label: "Cargo per crew",
+          type: "calculated",
+          display: "",
+          error: "Crew is 0, so Cargo can't be divided by it.",
+        },
+        {
+          key: "shields",
+          label: "Shields",
+          type: "pool",
+          value: { current: 3840, max: 3840 },
+          display: "3,840 / 3,840",
+          section: "Defense",
+        },
+      ]);
+
+      const refused = await rw.run<{ error: string }>("update_entity", {
+        entitySlug: "gladius",
+        item: { fields: { dps: 900 } },
+      });
+      expect(refused.ok).toBe(false);
+      expect(refused.data.error).toBe(
+        "Invalid custom fields: DPS is calculated from Alpha damage and Fire rate; change those instead.",
+      );
+    });
+
+    it("refuses the 0.12 ability modifier option, naming its replacement", async () => {
+      const type = await rw.run<{ error: string }>("create_entity_type", {
+        name: "Heroes",
+        fieldSchema: [
+          {
+            key: "might",
+            label: "Might",
+            type: "number",
+            abilityModifier: true,
+          },
+        ],
+      });
+
+      expect(type.ok).toBe(false);
+      expect(type.data.error).toBe(
+        'Field "might" uses abilityModifier, which is no longer supported. Use display "box" with a boxNote naming a calculated field, such as might_modifier with the formula floor((might - 10) / 2).',
+      );
     });
 
     it("refuses an item value outside a number field's range", async () => {
