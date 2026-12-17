@@ -82,6 +82,8 @@ describe("Billing (integration)", () => {
         subscription: null,
         canManageBilling: false,
         overLimit: null,
+        // No world allowance while billing is off.
+        worldAllowance: null,
       });
     });
 
@@ -109,6 +111,8 @@ describe("Billing (integration)", () => {
           subscription: null,
           canManageBilling: false,
           overLimit: null,
+          // Pro has no world limit.
+          worldAllowance: null,
         });
       } finally {
         delete process.env.BILLING_ENABLED;
