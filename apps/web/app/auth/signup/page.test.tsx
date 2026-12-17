@@ -44,6 +44,7 @@ describe("SignUpPage", () => {
       "https://evil.example/projects/new",
       "//evil.example/projects/new",
       "/\\evil.example/projects/new",
+      "/\t/evil.example/projects/new",
     ]) {
       search = `return_to=${encodeURIComponent(offSite)}`;
       const { unmount } = render(<SignUpPage />);

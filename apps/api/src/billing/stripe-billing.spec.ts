@@ -278,6 +278,8 @@ describe("Stripe billing (integration)", () => {
         "https://evil.example/pay",
         "//evil.example/pay",
         "/\\evil.example/pay",
+        "/\t/evil.example/pay",
+        "/\n/evil.example/pay",
       ]) {
         await post("/checkout", { interval: "month", returnTo }).expect(400);
       }

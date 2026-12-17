@@ -108,7 +108,7 @@ export class BillingService {
   async startCheckout(
     userId: string,
     interval: BillingInterval,
-    /** A same-site path to come back to; the caller has checked it. */
+    /** A path on the web app to come back to, from normalizeReturnTo. */
     returnTo?: string,
   ): Promise<{ url: string }> {
     const { stripe, settings } = this.client();

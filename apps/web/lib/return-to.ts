@@ -1,19 +1,47 @@
+/** Longest return path accepted, as the API accepts. */
+const MAX_RETURN_TO_LENGTH = 2048;
+
 /**
- * A page to return to after signing in or checking out, or null when
- * `value` is not a path on this site. Matches the API's isSafeReturnTo: one
- * leading "/", not "//host" or "/\host" (which browsers read as another
- * site), and no line breaks.
+ * A page to return to after signing in or checking out, as a path on this
+ * site, or null when `value` is anything else. Callers navigate only to the
+ * returned path. Matches the API's normalizeReturnTo.
+ *
+ * Browsers remove tabs and line breaks from a URL before reading it, so
+ * "/\t/evil.example" passes a "starts with / but not //" check and then
+ * opens //evil.example. Any ASCII control character or whitespace is
+ * refused, and the value is resolved against the site's origin the way a
+ * browser resolves it; only a value that stays on the origin is accepted.
  */
 export function safeReturnTo(value: string | null | undefined): string | null {
-  return typeof value === "string" &&
-    value.length > 1 &&
-    value.length <= 2048 &&
-    value.startsWith("/") &&
-    !value.startsWith("//") &&
-    !value.startsWith("/\\") &&
-    !/[\r\n]/.test(value)
-    ? value
-    : null;
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_RETURN_TO_LENGTH ||
+    !value.startsWith("/") ||
+    // eslint-disable-next-line no-control-regex
+    /[\x00-\x20\x7f]/.test(value)
+  ) {
+    return null;
+  }
+  const origin = siteOrigin();
+  let resolved: URL;
+  try {
+    resolved = new URL(value, origin);
+  } catch {
+    return null;
+  }
+  if (resolved.origin !== origin) return null;
+  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+}
+
+/**
+ * The site's origin. Pages render on the server too, where there is no
+ * window; a placeholder origin answers the same question there, since a
+ * value that stays on one origin when resolved stays on any.
+ */
+function siteOrigin(): string {
+  return typeof window === "undefined"
+    ? "https://loreum.invalid"
+    : window.location.origin;
 }
 
 /** The sign-up page, returning to `returnTo` afterwards. */

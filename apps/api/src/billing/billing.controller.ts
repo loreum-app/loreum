@@ -33,7 +33,8 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { BillingService, MAX_STORAGE_ADDON_BLOCKS } from "./billing.service";
 import { PlanLimitsService } from "./plan-limits.service";
 import type { BillingInterval } from "./stripe-subscription";
-import { isSafeReturnTo } from "../common/utils/return-to";
+import { normalizeReturnTo } from "../common/utils/return-to";
+import { AppConfig } from "../config/app.config";
 
 /** A billing interval, for checkout and for switching. */
 class IntervalDto {
@@ -70,6 +71,7 @@ export class BillingController {
   constructor(
     private billing: BillingService,
     private planLimits: PlanLimitsService,
+    private config: AppConfig,
   ) {}
 
   @Get("me")
@@ -94,10 +96,15 @@ export class BillingController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Start a Stripe Checkout for Pro" })
   checkout(@User() user: AuthUser, @Body() dto: CheckoutDto) {
-    if (dto.returnTo !== undefined && !isSafeReturnTo(dto.returnTo)) {
-      throw new BadRequestException("returnTo must be a path on this site.");
+    let returnTo: string | undefined;
+    if (dto.returnTo !== undefined) {
+      returnTo =
+        normalizeReturnTo(dto.returnTo, this.config.webUrl) ?? undefined;
+      if (!returnTo) {
+        throw new BadRequestException("returnTo must be a path on this site.");
+      }
     }
-    return this.billing.startCheckout(user.id, dto.interval, dto.returnTo);
+    return this.billing.startCheckout(user.id, dto.interval, returnTo);
   }
 
   @Post("portal")

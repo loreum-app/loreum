@@ -1,7 +1,51 @@
 import { describe, it, expect } from "vitest";
-import { postLoginRedirect } from "./return-to";
+import { normalizeReturnTo, postLoginRedirect } from "./return-to";
 
 const WEB = "https://loreum.app";
+
+describe("normalizeReturnTo", () => {
+  it("keeps a path on the web app with its query", () => {
+    expect(normalizeReturnTo("/projects/new?template=5e-campaign", WEB)).toBe(
+      "/projects/new?template=5e-campaign",
+    );
+  });
+
+  it("refuses paths that browsers would open on another site", () => {
+    const offSite = [
+      "/\t/evil.example",
+      "/\n/evil.example",
+      "/\r/evil.example",
+      "/\\evil.example",
+      "//evil.example",
+      "https://evil.example",
+      "/ /evil.example",
+      "/\u0000/evil.example",
+    ];
+    expect(offSite.map((value) => normalizeReturnTo(value, WEB))).toEqual(
+      offSite.map(() => null),
+    );
+  });
+
+  it("keeps an encoded tab as part of a path on the web app", () => {
+    expect(normalizeReturnTo("/%09/evil.example", WEB)).toBe(
+      "/%09/evil.example",
+    );
+  });
+
+  it("returns the path a browser would open, with dot segments resolved", () => {
+    expect(normalizeReturnTo("/projects/../account#plan", WEB)).toBe(
+      "/account#plan",
+    );
+  });
+
+  it("refuses values that are not paths", () => {
+    expect(
+      [undefined, 42, "", "projects", "/".repeat(2049)].map((value) =>
+        normalizeReturnTo(value, WEB),
+      ),
+    ).toEqual([null, null, null, null, null]);
+  });
+});
 
 describe("postLoginRedirect", () => {
   it("sends a user with no destination to their projects", () => {
@@ -17,15 +61,19 @@ describe("postLoginRedirect", () => {
   });
 
   it("ignores a destination on another site and goes to projects instead", () => {
-    expect(postLoginRedirect(WEB, "//evil.example/steal")).toBe(
+    expect(
+      [
+        "//evil.example/steal",
+        "https://evil.example",
+        "/\\evil.example",
+        "/\t/evil.example",
+      ].map((value) => postLoginRedirect(WEB, value)),
+    ).toEqual([
       "https://loreum.app/projects",
-    );
-    expect(postLoginRedirect(WEB, "https://evil.example")).toBe(
       "https://loreum.app/projects",
-    );
-    expect(postLoginRedirect(WEB, "/\\evil.example")).toBe(
       "https://loreum.app/projects",
-    );
+      "https://loreum.app/projects",
+    ]);
   });
 
   it("ignores a destination containing a line break", () => {
