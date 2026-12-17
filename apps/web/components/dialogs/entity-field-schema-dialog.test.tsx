@@ -333,3 +333,86 @@ describe("closing EntityFieldSchemaDialog", () => {
     ]);
   });
 });
+
+describe("EntityFieldSchemaDialog sections", () => {
+  /** Opens a field's Section picker and returns its popup. */
+  async function openSection(trigger: HTMLElement) {
+    fireEvent.click(trigger);
+    return screen.findByRole("textbox", {
+      name: "Search or type a section...",
+    });
+  }
+
+  it("puts a field in a new section typed into its Section box", async () => {
+    serveSchema([{ key: "might", label: "Might", type: "number" }]);
+    await renderDialog();
+
+    const search = await openSection(
+      screen.getByRole("button", { name: "Section" }),
+    );
+    fireEvent.change(search, { target: { value: " Combat " } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Section" })).toHaveTextContent(
+      "Combat",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "might", label: "Might", type: "number", section: "Combat" },
+      ]),
+    );
+  });
+
+  it("suggests the sections the type's fields already use, spelled as stored", async () => {
+    serveSchema([
+      { key: "might", label: "Might", type: "number", section: "Combat" },
+      { key: "wits", label: "Wits", type: "number", section: "Mind" },
+      { key: "rank", label: "Rank", type: "text" },
+    ]);
+    await renderDialog();
+
+    const rankSection = screen.getAllByRole("button", { name: "Section" })[2]!;
+    expect(rankSection).toHaveTextContent("No section");
+    const search = await openSection(rankSection);
+    const popup = search.closest<HTMLElement>("[data-open]")!;
+    expect(
+      within(popup)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Combat", "Mind"]);
+
+    // Typing a suggestion in another case uses the suggestion's spelling.
+    fireEvent.change(search, { target: { value: "combat" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "might", label: "Might", type: "number", section: "Combat" },
+        { key: "wits", label: "Wits", type: "number", section: "Mind" },
+        { key: "rank", label: "Rank", type: "text", section: "Combat" },
+      ]),
+    );
+  });
+
+  it("takes a field out of its section when the section is cleared", async () => {
+    serveSchema([
+      { key: "might", label: "Might", type: "number", section: "Combat" },
+    ]);
+    await renderDialog();
+
+    await openSection(screen.getByRole("button", { name: "Section" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear section" }));
+    expect(screen.getByRole("button", { name: "Section" })).toHaveTextContent(
+      "No section",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(savedSchema()).toEqual([
+        { key: "might", label: "Might", type: "number" },
+      ]),
+    );
+  });
+});

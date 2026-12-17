@@ -11,6 +11,7 @@ import type {
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { fieldPlacement } from "@/lib/field-values";
 import { api, ApiError } from "@/lib/api";
+import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -67,6 +68,9 @@ const BUILT_IN_TARGETS = [
   { value: "ORGANIZATION", label: "Organizations" },
 ];
 
+// The API's limit on a section name.
+const SECTION_MAX_LENGTH = 60;
+
 // Mirrors the API's rule for new keys: lowercase letters, digits, single
 // underscores. Saved keys are kept as stored, whatever their format.
 const KEY_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
@@ -90,10 +94,7 @@ interface FieldRowState {
   options: OptionState[];
   required: boolean;
   description: string;
-  /**
-   * Kept as stored: the dialog no longer edits sections, but a field saved
-   * with one keeps it.
-   */
+  /** The section the field is grouped under; "" for none. */
   section: string;
   unit: string;
   minText: string;
@@ -271,8 +272,8 @@ function validate(rows: FieldRowState[]): string | null {
 
 /**
  * Edits the custom field schema of a built-in entity type or the field schema
- * of a custom type: typed fields, their options, number units and ranges, and
- * their order. One editor serves every type.
+ * of a custom type: typed fields, their options, number units and ranges,
+ * sections, and their order. One editor serves every type.
  */
 export function EntityFieldSchemaDialog({
   open,
@@ -470,6 +471,11 @@ function SchemaEditor({
   };
 
   const noun = entityTypeLabel.toLowerCase();
+  // Every section the type's fields use, offered to each field so a sheet's
+  // sections are spelled one way.
+  const sectionNames = [
+    ...new Set(rows.map((r) => r.section.trim()).filter(Boolean)),
+  ];
 
   return (
     <>
@@ -532,6 +538,7 @@ function SchemaEditor({
               row={row}
               customTypes={customTypes}
               kinds={kinds}
+              sectionNames={sectionNames}
               isFirst={index === 0}
               isLast={index === rows.length - 1}
               onChange={(patch) => updateField(row.rowId, patch)}
@@ -577,6 +584,7 @@ function FieldRow({
   row,
   customTypes,
   kinds,
+  sectionNames,
   isFirst,
   isLast,
   onChange,
@@ -587,6 +595,8 @@ function FieldRow({
   customTypes: Pick<ItemType, "id" | "name">[];
   /** The type's kinds; empty for custom types, which have none. */
   kinds: string[];
+  /** The sections the type's fields use, as suggestions. */
+  sectionNames: string[];
   isFirst: boolean;
   isLast: boolean;
   onChange: (patch: Partial<FieldRowState>) => void;
@@ -742,6 +752,27 @@ function FieldRow({
         <p id={id("placement-hint")} className="text-xs text-muted-foreground">
           The summary is beside the page&apos;s text. The sheet is in the main
           column, for stats.
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor={id("section")} className="text-xs">
+          Section
+        </Label>
+        <SuggestedValuePicker
+          id={id("section")}
+          label="Section"
+          options={sectionNames.map((s) => ({ value: s, label: s }))}
+          value={row.section}
+          onValueChange={(section) => onChange({ section })}
+          placeholder="No section"
+          maxLength={SECTION_MAX_LENGTH}
+          typeAhead
+          describedBy={id("section-hint")}
+        />
+        <p id={id("section-hint")} className="text-xs text-muted-foreground">
+          Fields that share a section are shown together under its name, such as
+          Combat or Spells.
         </p>
       </div>
 

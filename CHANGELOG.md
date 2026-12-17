@@ -24,6 +24,7 @@
 - Creating a world walks you through choosing a template and its setup.
 - Bonuses on character sheets show their sign, and long text shows at full width.
 - Fields can show on a sheet in a page's main column; a blank sheet takes one line until you fill it in.
+- The field editor sets each field's section again, suggesting the sections a type already uses.
 - Loreum calls your worlds worlds everywhere, including on the pricing page.
 - The change history shows values the way character sheets do.
 

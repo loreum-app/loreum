@@ -184,11 +184,14 @@ export default function WorldsDocsPage() {
         <Ui>Show in</Ui>. Summary fields are listed beside the page&apos;s text,
         in the workspace and in the wiki&apos;s infobox. Sheet fields are laid
         out in the main column by section, with ability scores as score boxes,
-        short values as a grid, and long text at full width. In the workspace
-        the sheet lists every field, so a new character&apos;s sheet is ready to
-        fill in; the wiki shows only the filled ones. The 5e campaign template
-        keeps a character&apos;s Adventurer details in the summary and puts the
-        rest of the character sheet on the sheet.
+        short values as a grid, and long text at full width. In the workspace, a
+        record whose sheet is blank shows one line with{" "}
+        <Ui>Fill in the sheet</Ui>, so characters without a sheet take no room.
+        Once any sheet field has a value, the sheet lists every field; the wiki
+        shows only the filled ones. Give fields a <Ui>Section</Ui> to group
+        them, such as Combat or Spells; fields without one come first. The 5e
+        campaign template keeps a character&apos;s Adventurer details in the
+        summary and puts the rest of the character sheet on the sheet.
       </P>
       <Callout title="Choose keys carefully">
         A field&apos;s key is how its values are stored on each entity. Changing
