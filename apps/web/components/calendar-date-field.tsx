@@ -1,6 +1,6 @@
 "use client";
 
-import { DatePicker } from "@loreum/ui/date-picker";
+import { DatePicker, TYPED_DATE_EXAMPLE } from "@loreum/ui/date-picker";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import {
@@ -36,6 +36,20 @@ import { formatIsoDate, parseIsoDate } from "@/lib/timeline-dates";
 export interface DateDraft {
   text: string;
   side: ZeroSide;
+  /**
+   * Set while a standard calendar's field holds typed text that is not a
+   * date. The text then still holds the last date the field read, and the
+   * draft has no value, so a form can't save it.
+   */
+  unreadable?: true;
+}
+
+/**
+ * What a form says when it can't save because a date field holds text that
+ * is not a date, naming the field: "The end date isn't a date. ..."
+ */
+export function unreadableDateMessage(field: string): string {
+  return `The ${field} isn't a date. ${TYPED_DATE_EXAMPLE}.`;
 }
 
 /** A position on the chart as the date field shows it. */
@@ -55,7 +69,9 @@ export function dateDraftValue(
   draft: DateDraft,
   calendar: ChartCalendar,
 ): number | null {
-  if (calendar.mode === "standard") return parseIsoDate(draft.text);
+  if (calendar.mode === "standard") {
+    return draft.unreadable ? null : parseIsoDate(draft.text);
+  }
   const parsed = Number(draft.text);
   if (draft.text.trim() === "" || !Number.isFinite(parsed)) return null;
   if (!hasBeforeZeroLabels(calendar)) return parsed;
@@ -89,8 +105,10 @@ export function CalendarDateField({
   const value = dateDraftValue(draft, calendar);
 
   if (calendar.mode === "standard") {
+    // The last date the field read, which it keeps while its text is not one.
+    const shown = parseIsoDate(draft.text);
     const year =
-      value === null ? new Date().getFullYear() : new Date(value).getFullYear();
+      shown === null ? new Date().getFullYear() : new Date(shown).getFullYear();
     return (
       <div className="min-w-0 space-y-1">
         <Label htmlFor={id} className={hideLabel ? "sr-only" : "text-xs"}>
@@ -98,13 +116,21 @@ export function CalendarDateField({
         </Label>
         <DatePicker
           id={id}
-          value={value === null ? undefined : new Date(value)}
+          value={shown === null ? undefined : new Date(shown)}
           onChange={(date) =>
             onChange({
               text: date ? formatIsoDate(date.getTime()) : "",
               side: draft.side,
             })
           }
+          onUnreadableChange={(unreadable) => {
+            if (unreadable === Boolean(draft.unreadable)) return;
+            onChange(
+              unreadable
+                ? { ...draft, unreadable: true }
+                : { text: draft.text, side: draft.side },
+            );
+          }}
           className="h-8 w-full text-xs"
           minYear={Math.min(year - 200, 1900)}
           maxYear={Math.max(year + 200, 3000)}

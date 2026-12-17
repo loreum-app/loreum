@@ -425,6 +425,86 @@ describe("MapViewer", () => {
       expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "15");
     });
 
+    describe("in a standard calendar", () => {
+      // The same galaxy dated in years: 19 BBY becomes the year -19.
+      const standardView = (): MapView => {
+        const view = mapFixture();
+        view.calendar = { ...view.calendar, timelineMode: "standard" };
+        return view;
+      };
+
+      /** Records Luke leaving Tatooine and reaching the Yavin 4 pin. */
+      function reachYavin(editing: MapEditing) {
+        renderViewer(editing, standardView());
+        fireEvent.click(
+          screen.getByRole("button", { name: "Record a journey" }),
+        );
+        choose("From", "Tatooine");
+        choose("Add someone at Tatooine...", "Luke");
+        fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
+        fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
+          button: 0,
+          pointerId: 1,
+        });
+      }
+
+      it("won't draw the way while the leaving date is not a date", () => {
+        renderViewer(editingHandlers(), standardView());
+        fireEvent.click(
+          screen.getByRole("button", { name: "Record a journey" }),
+        );
+        choose("From", "Tatooine");
+        choose("Add someone at Tatooine...", "Luke");
+
+        fireEvent.change(screen.getByLabelText("Leaves"), {
+          target: { value: "31 June -19" },
+        });
+
+        expect(
+          screen
+            .getByRole("button", { name: "Draw the way" })
+            .hasAttribute("disabled"),
+        ).toBe(true);
+      });
+
+      it("saves an arrival date typed into the field before it loses focus", () => {
+        const editing = editingHandlers();
+        reachYavin(editing);
+
+        fireEvent.change(screen.getByLabelText("Arrives"), {
+          target: { value: "11 January -19" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Save journey" }));
+
+        expect(editing.onRecordJourney).toHaveBeenCalledWith({
+          travelerSlugs: ["luke"],
+          fromSlug: "tatooine",
+          to: { slug: "yavin" },
+          waypoints: [],
+          name: "Journey to Yavin 4",
+          date: "-0019-01-01",
+          endDate: "-0019-01-11",
+        });
+      });
+
+      it("won't save while the arrival date is not a date", () => {
+        const editing = editingHandlers();
+        reachYavin(editing);
+        fireEvent.change(screen.getByLabelText("Length (days)"), {
+          target: { value: "10" },
+        });
+
+        fireEvent.change(screen.getByLabelText("Arrives"), {
+          target: { value: "31 June -19" },
+        });
+
+        const save = screen.getByRole("button", { name: "Save journey" });
+        expect(save.hasAttribute("disabled")).toBe(true);
+        fireEvent.click(save);
+        expect(editing.onRecordJourney).not.toHaveBeenCalled();
+      });
+    });
+
     it("won't draw the way once a chosen traveler can't leave then", () => {
       renderViewer(editingHandlers());
 

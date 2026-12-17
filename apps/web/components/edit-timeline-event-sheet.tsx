@@ -29,6 +29,7 @@ import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   formatIsoDate,
   isoDateToPickerValue,
@@ -94,6 +95,9 @@ export function EditTimelineEventSheet({
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which date pickers hold text that is not a date. Only the pickers set
+  // these, so they always match what the fields show.
+  const [unreadable, setUnreadable] = useState({ start: false, end: false });
 
   const [eras, setEras] = useState<Era[]>([]);
   const [config, setConfig] = useState<TimelineConfig | null>(null);
@@ -111,8 +115,11 @@ export function EditTimelineEventSheet({
     locationSlug,
     travelledFromSlug,
   };
+  const standard = config?.timelineMode === "standard";
   const dirty =
-    stored !== null && JSON.stringify(fields) !== JSON.stringify(stored);
+    stored !== null &&
+    (JSON.stringify(fields) !== JSON.stringify(stored) ||
+      (standard && (unreadable.start || unreadable.end)));
 
   const resetFields = (from: EventSheetFields) => {
     setName(from.name);
@@ -155,6 +162,16 @@ export function EditTimelineEventSheet({
   if (!event) return null;
 
   const handleSave = async () => {
+    if (standard && (unreadable.start || unreadable.end)) {
+      // The field keeps its last date while its text is not one; saving that
+      // date would drop what the author typed.
+      const field = unreadable.start ? "start" : "end";
+      setError(unreadableDateMessage(`${field} date`));
+      document
+        .getElementById(field === "start" ? "edit-te-date" : "edit-te-end-date")
+        ?.focus();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -219,7 +236,7 @@ export function EditTimelineEventSheet({
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-          {config?.timelineMode === "standard" ? (
+          {standard ? (
             <>
               <div className="space-y-2">
                 <Label htmlFor="edit-te-date">Start date</Label>
@@ -227,6 +244,9 @@ export function EditTimelineEventSheet({
                   id="edit-te-date"
                   value={isoDateToPickerValue(date)}
                   onChange={(d) => setDate(d ? formatIsoDate(d.getTime()) : "")}
+                  onUnreadableChange={(start) =>
+                    setUnreadable((current) => ({ ...current, start }))
+                  }
                   className="w-full"
                   minYear={
                     config?.timelineStart != null
@@ -250,6 +270,9 @@ export function EditTimelineEventSheet({
                   value={isoDateToPickerValue(endDate)}
                   onChange={(d) =>
                     setEndDate(d ? formatIsoDate(d.getTime()) : "")
+                  }
+                  onUnreadableChange={(end) =>
+                    setUnreadable((current) => ({ ...current, end }))
                   }
                   className="w-full"
                   placeholder="Single point"
@@ -379,7 +402,11 @@ export function EditTimelineEventSheet({
               rows={6}
             />
           </div>
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <LinkedFromSection
             projectSlug={projectSlug}
             targetModel="TimelineEvent"

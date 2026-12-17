@@ -101,6 +101,9 @@ export function JourneyForm({
   const [points, setPoints] = useState<MapPoint[]>([]);
   const [destination, setDestination] = useState<Destination | null>(null);
   const [lengthText, setLengthText] = useState("");
+  // Set while the arrival field holds text that is not a date; the journey
+  // can't be saved until it is fixed or the arrival comes from an event.
+  const [arrivalUnreadable, setArrivalUnreadable] = useState(false);
   const [pace, setPace] = useState(() => {
     const stored = loadPace(view.map.id);
     return stored === null ? "" : String(stored);
@@ -232,8 +235,18 @@ export function JourneyForm({
     (place) => !model.pinsById.has(place.id) && place.id !== fromPin?.entityId,
   );
 
+  const arrivalBlocked = !tiedEvent && arrivalUnreadable;
+
   const save = async () => {
-    if (!destination || !fromPin || leaves === null || arrives === null) return;
+    if (
+      !destination ||
+      !fromPin ||
+      leaves === null ||
+      arrives === null ||
+      arrivalBlocked
+    ) {
+      return;
+    }
     const request: RecordJourneyRequest = {
       travelerSlugs: travelers.map(
         (id) => travelerChoices.find((choice) => choice.id === id)!.slug,
@@ -646,13 +659,15 @@ export function JourneyForm({
               <CalendarDateField
                 id="journey-arrives"
                 label="Arrives"
-                draft={
-                  arrives === null
+                draft={{
+                  ...(arrives === null
                     ? { text: "", side: leaveDraft.side }
-                    : dateDraftOf(arrives, calendar)
-                }
+                    : dateDraftOf(arrives, calendar)),
+                  ...(arrivalUnreadable && { unreadable: true }),
+                }}
                 calendar={calendar}
                 onChange={(draft) => {
+                  setArrivalUnreadable(draft.unreadable === true);
                   const value = dateDraftValue(draft, calendar);
                   if (value !== null && leaves !== null) {
                     setLengthText(String(lengthBetween(leaves, value, mode)));
@@ -682,6 +697,7 @@ export function JourneyForm({
               disabled={
                 saving ||
                 arrives === null ||
+                arrivalBlocked ||
                 lengthValue === null ||
                 lengthValue < 0
               }

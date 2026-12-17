@@ -26,6 +26,7 @@ function day(year: number, month: number, date: number): Date {
 /** Renders a picker that holds its value, as a form does. */
 function renderPicker(initial: Date | undefined) {
   const onChange = vi.fn();
+  const onUnreadableChange = vi.fn();
   function Form() {
     const [value, setValue] = useState(initial);
     return (
@@ -38,6 +39,7 @@ function renderPicker(initial: Date | undefined) {
             onChange(date);
             setValue(date);
           }}
+          onUnreadableChange={onUnreadableChange}
         />
       </>
     );
@@ -47,7 +49,7 @@ function renderPicker(initial: Date | undefined) {
   root = createRoot(host);
   act(() => root!.render(<Form />));
   const input = document.getElementById("founded") as HTMLInputElement;
-  return { input, onChange };
+  return { input, onChange, onUnreadableChange };
 }
 
 /** Types text the way a person does, replacing what the field held. */
@@ -83,11 +85,17 @@ describe("DatePicker", () => {
     expect(input.value).toBe("2 March 1492");
   });
 
-  it("commits a typed date on blur and shows it in the field's format", () => {
+  it("reports a typed date as soon as it reads as one, before the field loses focus", () => {
     const { input, onChange } = renderPicker(undefined);
     type(input, "1492-3-2");
-    expect(onChange).not.toHaveBeenCalled();
 
+    expect(onChange.mock.calls).toEqual([[day(1492, 3, 2)]]);
+    expect(input.value).toBe("1492-3-2");
+  });
+
+  it("shows a typed date in the field's format on blur without reporting it again", () => {
+    const { input, onChange } = renderPicker(undefined);
+    type(input, "1492-3-2");
     blur(input);
 
     expect(onChange.mock.calls).toEqual([[day(1492, 3, 2)]]);
@@ -95,13 +103,30 @@ describe("DatePicker", () => {
     expect(input.getAttribute("aria-invalid")).toBe("false");
   });
 
-  it("commits a typed date on Enter", () => {
+  it("shows a typed date in the field's format on Enter", () => {
     const { input, onChange } = renderPicker(day(1492, 3, 2));
     type(input, "March 9, 1492");
     pressEnter(input);
 
     expect(onChange.mock.calls).toEqual([[day(1492, 3, 9)]]);
     expect(input.value).toBe("9 March 1492");
+  });
+
+  it("tells the form while the text is not a date, and again when it reads as one", () => {
+    const { input, onChange, onUnreadableChange } = renderPicker(
+      day(1492, 6, 10),
+    );
+    expect(onUnreadableChange.mock.calls).toEqual([[false]]);
+
+    type(input, "31 June 1492");
+    expect(onUnreadableChange.mock.calls).toEqual([[false], [true]]);
+    expect(onChange).not.toHaveBeenCalled();
+    // The hint waits until the author leaves the field.
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+
+    type(input, "30 June 1492");
+    expect(onUnreadableChange.mock.calls).toEqual([[false], [true], [false]]);
+    expect(onChange.mock.calls).toEqual([[day(1492, 6, 30)]]);
   });
 
   it("accepts a year far outside the calendar's range", () => {
@@ -127,6 +152,7 @@ describe("DatePicker", () => {
     expect(hint?.textContent).toBe("Type a date like 2 March 1492");
 
     type(input, "3 March 1492");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
     blur(input);
     expect(onChange.mock.calls).toEqual([[day(1492, 3, 3)]]);
     expect(input.getAttribute("aria-invalid")).toBe("false");
@@ -136,8 +162,9 @@ describe("DatePicker", () => {
   it("clears the value when the text is cleared", () => {
     const { input, onChange } = renderPicker(day(1492, 3, 2));
     type(input, "");
-    blur(input);
 
+    expect(onChange.mock.calls).toEqual([[undefined]]);
+    blur(input);
     expect(onChange.mock.calls).toEqual([[undefined]]);
     expect(input.getAttribute("aria-invalid")).toBe("false");
   });

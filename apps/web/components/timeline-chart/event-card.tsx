@@ -40,6 +40,7 @@ import {
   CalendarDateField,
   dateDraftOf,
   dateDraftValue,
+  unreadableDateMessage,
   type DateDraft,
 } from "@/components/calendar-date-field";
 
@@ -358,11 +359,18 @@ function formProblem(
   if (!dates) return null;
   const start = dateDraftValue(dates.start, calendar);
   if (start === null) {
-    return dates.end ? "Enter a start date." : "Enter a date.";
+    const field = dates.end ? "start date" : "date";
+    return dates.start.unreadable
+      ? unreadableDateMessage(field)
+      : `Enter a ${field}.`;
   }
   if (!dates.end) return null;
   const end = dateDraftValue(dates.end, calendar);
-  if (end === null) return "Enter an end date.";
+  if (end === null) {
+    return dates.end.unreadable
+      ? unreadableDateMessage("end date")
+      : "Enter an end date.";
+  }
   if (end <= start) return "The end must come after the start.";
   return null;
 }
@@ -704,7 +712,7 @@ function DateFields({
     const start = dateDraftValue(dates.start, calendar);
     const end =
       start === null
-        ? dates.start
+        ? { text: dates.start.text, side: dates.start.side }
         : dateDraftOf(
             withKind({ start, end: null }, "span", calendar).end ?? start,
             calendar,

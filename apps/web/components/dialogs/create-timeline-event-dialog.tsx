@@ -27,6 +27,7 @@ import {
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ApiError } from "@/lib/api";
+import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   customDateLabel,
   formatEraRange,
@@ -62,6 +63,9 @@ export function CreateTimelineEventDialog({
   const [locationSlug, setLocationSlug] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which date pickers hold text that is not a date. Only the pickers set
+  // these, so they always match what the fields show.
+  const [unreadable, setUnreadable] = useState({ start: false, end: false });
 
   const [eras, setEras] = useState<Era[]>([]);
   const [config, setConfig] = useState<TimelineConfig | null>(null);
@@ -98,6 +102,8 @@ export function CreateTimelineEventDialog({
     endDate !== "" ||
     dateValue !== "" ||
     endDateValue !== "" ||
+    unreadable.start ||
+    unreadable.end ||
     description !== "" ||
     significance !== "moderate" ||
     eraSlug !== "" ||
@@ -134,8 +140,20 @@ export function CreateTimelineEventDialog({
     if (matchingEra) setEraSlug(matchingEra.slug);
   }, [dateValue, eras, eraSlug]);
 
+  const isStandard = config?.timelineMode === "standard";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isStandard && (unreadable.start || unreadable.end)) {
+      // The field keeps its last date while its text is not one; saving that
+      // date would drop what the author typed.
+      const field = unreadable.start ? "start" : "end";
+      setError(unreadableDateMessage(`${field} date`));
+      document
+        .getElementById(field === "start" ? "te-date" : "te-end-date")
+        ?.focus();
+      return;
+    }
     if (!name.trim() || !date.trim()) return;
 
     setSubmitting(true);
@@ -175,7 +193,6 @@ export function CreateTimelineEventDialog({
     }
   };
 
-  const isStandard = config?.timelineMode === "standard";
   const isCustom = config?.timelineMode === "custom";
   const hasCustomRange =
     isCustom && config?.timelineStart != null && config?.timelineEnd != null;
@@ -214,6 +231,9 @@ export function CreateTimelineEventDialog({
                       onChange={(d) =>
                         setDate(d ? formatIsoDate(d.getTime()) : "")
                       }
+                      onUnreadableChange={(start) =>
+                        setUnreadable((current) => ({ ...current, start }))
+                      }
                       className="w-full"
                       minYear={config?.timelineStart ?? undefined}
                       maxYear={config?.timelineEnd ?? undefined}
@@ -231,6 +251,9 @@ export function CreateTimelineEventDialog({
                       value={isoDateToPickerValue(endDate)}
                       onChange={(d) =>
                         setEndDate(d ? formatIsoDate(d.getTime()) : "")
+                      }
+                      onUnreadableChange={(end) =>
+                        setUnreadable((current) => ({ ...current, end }))
                       }
                       className="w-full"
                       placeholder="Single point"
@@ -371,7 +394,11 @@ export function CreateTimelineEventDialog({
                 rows={3}
               />
             </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
           </div>
 
           <DialogFooter className="mt-4">

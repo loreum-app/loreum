@@ -198,6 +198,82 @@ describe("EditTimelineEventSheet", () => {
     });
   });
 
+  describe("in a standard calendar", () => {
+    const voyage: TimelineEvent = {
+      ...FOUNDING,
+      name: "The voyage",
+      date: "1492-06-01",
+      dateValue: null,
+      endDate: "1492-06-10",
+      endDateValue: null,
+    };
+
+    beforeEach(() => {
+      vi.mocked(api).mockImplementation(async (path: string) =>
+        path.endsWith("/timeline-config")
+          ? { ...CONFIG, timelineMode: "standard" }
+          : path.endsWith("/timeline/eras") ||
+              path.endsWith("/entities?type=LOCATION") ||
+              path.includes("/backlinks?")
+            ? []
+            : voyage,
+      );
+    });
+
+    function renderVoyage() {
+      const onOpenChange = vi.fn();
+      render(
+        <EditTimelineEventSheet
+          open
+          onOpenChange={onOpenChange}
+          projectSlug="reach"
+          event={voyage}
+          onUpdated={() => {}}
+          onDeleted={() => {}}
+        />,
+      );
+      return { onOpenChange };
+    }
+
+    it("refuses to save an end date that is not a date, and points at the field", async () => {
+      const { onOpenChange } = renderVoyage();
+      const end = await screen.findByRole("textbox", { name: /End date/ });
+      fireEvent.change(end, { target: { value: "31 June 1492" } });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      });
+
+      expect(
+        vi.mocked(api).mock.calls.some(([, init]) => init?.method === "PATCH"),
+      ).toBe(false);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The end date isn't a date. Type a date like 2 March 1492.",
+      );
+      expect(end).toHaveFocus();
+      expect(unload()).toBe(true);
+    });
+
+    it("saves a typed end date the field has not yet shown in its own format", async () => {
+      renderVoyage();
+      const end = await screen.findByRole("textbox", { name: /End date/ });
+      fireEvent.change(end, { target: { value: "1492-6-20" } });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      });
+
+      const patch = vi
+        .mocked(api)
+        .mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
+        date: "1492-06-01",
+        endDate: "1492-06-20",
+      });
+    });
+  });
+
   it("offers no travelled-from place for an ordinary event", () => {
     render(
       <EditTimelineEventSheet

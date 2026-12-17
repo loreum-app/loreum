@@ -7,16 +7,27 @@ import { formatTypedDate, parseTypedDate } from "./lib/typed-date";
 import { Calendar } from "./calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
+/** What the field says when its text is not a date. */
+export const TYPED_DATE_EXAMPLE = "Type a date like 2 March 1492";
+
 interface DatePickerProps {
   /** The text input's id, so a `<label htmlFor>` can name it. */
   id?: string;
   value?: Date;
   /**
-   * Called with the new day when a typed date is committed (on blur or Enter)
-   * or one is picked from the calendar, and with undefined when the text is
-   * cleared. Text that is not a date leaves the value as it was.
+   * Called with the new day as soon as the typed text reads as one, or when
+   * one is picked from the calendar, and with undefined when the text is
+   * cleared. Text that is not a date leaves the value as it was; see
+   * onUnreadableChange.
    */
   onChange?: (date: Date | undefined) => void;
+  /**
+   * Called with true when the field starts holding text that is not a date,
+   * and with false when it stops, as well as once on mount. While the text is
+   * unreadable the value is the last date the field read, so a form uses
+   * this to refuse to save until the field is fixed.
+   */
+  onUnreadableChange?: (unreadable: boolean) => void;
   placeholder?: string;
   /** Classes for the field row; set its height and text size here. */
   className?: string;
@@ -49,6 +60,7 @@ export function DatePicker({
   id,
   value,
   onChange,
+  onUnreadableChange,
   placeholder = "Type a date",
   className,
   minYear = 1900,
@@ -57,7 +69,9 @@ export function DatePicker({
   const current = validDate(value);
   const [open, setOpen] = React.useState(false);
   const [text, setText] = React.useState(() => textFor(current));
-  const [invalid, setInvalid] = React.useState(false);
+  // Set when the author leaves the field (or presses Enter) with text that is
+  // not a date, so the hint does not appear while a date is half typed.
+  const [committed, setCommitted] = React.useState(false);
   const hintId = React.useId();
 
   // When the value changes from outside, show it, replacing any typing.
@@ -66,24 +80,51 @@ export function DatePicker({
   if (currentTime !== shownTime) {
     setShownTime(currentTime);
     setText(textFor(current));
-    setInvalid(false);
+    setCommitted(false);
   }
 
+  const unreadable = text.trim() !== "" && parseTypedDate(text) === null;
+  const invalid = committed && unreadable;
+
+  const reportUnreadable = React.useEffectEvent((next: boolean) =>
+    onUnreadableChange?.(next),
+  );
+  React.useEffect(() => reportUnreadable(unreadable), [unreadable]);
+
+  /** Reports a day the field now reads, unless the value already holds it. */
+  const report = (date: Date | undefined) => {
+    const time = date?.getTime();
+    if (time === currentTime) return;
+    // The parent's new value is the one the field shows, so it replaces nothing.
+    setShownTime(time);
+    onChange?.(date);
+  };
+
+  const type = (next: string) => {
+    setText(next);
+    setCommitted(false);
+    if (next.trim() === "") {
+      report(undefined);
+      return;
+    }
+    const typed = parseTypedDate(next);
+    if (typed) report(typed);
+  };
+
+  // Leaving the field shows the date in the field's own format, or marks
+  // text that is not a date.
   const commit = () => {
     if (text.trim() === "") {
       setText("");
-      setInvalid(false);
-      if (current) onChange?.(undefined);
       return;
     }
     const typed = parseTypedDate(text);
     if (!typed) {
-      setInvalid(true);
+      setCommitted(true);
       return;
     }
-    setInvalid(false);
     setText(formatTypedDate(typed));
-    if (typed.getTime() !== currentTime) onChange?.(typed);
+    report(typed);
   };
 
   // The popup opens on the value even when its year is outside the range.
@@ -108,7 +149,7 @@ export function DatePicker({
           placeholder={placeholder}
           aria-invalid={invalid}
           aria-describedby={invalid ? hintId : undefined}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => type(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => {
             // Enter commits the date; it does not also submit the form.
@@ -132,8 +173,8 @@ export function DatePicker({
               selected={current}
               onSelect={(date) => {
                 setText(textFor(date));
-                setInvalid(false);
-                onChange?.(date);
+                setCommitted(false);
+                report(date);
                 setOpen(false);
               }}
               captionLayout="dropdown"
@@ -146,7 +187,7 @@ export function DatePicker({
       </div>
       {invalid && (
         <p id={hintId} className="text-xs text-destructive">
-          Type a date like 2 March 1492
+          {TYPED_DATE_EXAMPLE}
         </p>
       )}
     </>
