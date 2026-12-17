@@ -26,6 +26,23 @@ describe("normalizeReturnTo", () => {
     );
   });
 
+  it("refuses paths whose dot segments or backslashes resolve to //another-site", () => {
+    const offSite = [
+      "/..//evil.example",
+      "/.//evil.example",
+      "/..\\/evil.example",
+      "/%2e%2e//evil.example",
+      "/a/..//evil.example",
+    ];
+    expect(offSite.map((value) => normalizeReturnTo(value, WEB))).toEqual(
+      offSite.map(() => null),
+    );
+  });
+
+  it("keeps a path with an empty segment after the first", () => {
+    expect(normalizeReturnTo("/projects//echo", WEB)).toBe("/projects//echo");
+  });
+
   it("keeps an encoded tab as part of a path on the web app", () => {
     expect(normalizeReturnTo("/%09/evil.example", WEB)).toBe(
       "/%09/evil.example",
@@ -67,8 +84,10 @@ describe("postLoginRedirect", () => {
         "https://evil.example",
         "/\\evil.example",
         "/\t/evil.example",
+        "/..//evil.example",
       ].map((value) => postLoginRedirect(WEB, value)),
     ).toEqual([
+      "https://loreum.app/projects",
       "https://loreum.app/projects",
       "https://loreum.app/projects",
       "https://loreum.app/projects",

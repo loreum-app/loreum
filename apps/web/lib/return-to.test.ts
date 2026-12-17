@@ -23,6 +23,23 @@ describe("safeReturnTo", () => {
     );
   });
 
+  it("refuses paths whose dot segments or backslashes resolve to //another-site", () => {
+    const offSite = [
+      "/..//evil.example",
+      "/.//evil.example",
+      "/..\\/evil.example",
+      "/%2e%2e//evil.example",
+      "/a/..//evil.example",
+    ];
+    expect(offSite.map((value) => safeReturnTo(value))).toEqual(
+      offSite.map(() => null),
+    );
+  });
+
+  it("keeps a path with an empty segment after the first", () => {
+    expect(safeReturnTo("/projects//echo")).toBe("/projects//echo");
+  });
+
   it("keeps an encoded tab as part of a path on this site", () => {
     expect(safeReturnTo("/%09/evil.example")).toBe("/%09/evil.example");
   });

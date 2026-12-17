@@ -6,6 +6,7 @@ const replace = vi.fn();
 const assign = vi.fn();
 const apiCalls: [string, string][] = [];
 let pending: object | null = null;
+let redirectTo = "/projects";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
@@ -20,7 +21,7 @@ vi.mock("@/lib/api", () => ({
       if (!pending) throw new Error("404");
       return pending;
     }
-    if (method === "POST") return { redirectTo: "/projects" };
+    if (method === "POST") return { redirectTo };
     return undefined;
   },
 }));
@@ -29,6 +30,7 @@ beforeEach(() => {
   replace.mockReset();
   assign.mockReset();
   apiCalls.length = 0;
+  redirectTo = "/projects";
   pending = {
     provider: "google",
     email: "eowyn@rohan.example",
@@ -69,6 +71,19 @@ describe("ConfirmSignupPage", () => {
       ["GET", "/auth/pending-signup"],
       ["POST", "/auth/pending-signup"],
     ]);
+  });
+
+  it("opens the user's worlds when the API names a page on another site", async () => {
+    redirectTo = "/..//evil.example";
+    render(<ConfirmSignupPage />);
+    await screen.findByText(/Do you still want/);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create a new account" }),
+    );
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/projects"));
+    expect(assign).toHaveBeenCalledTimes(1);
   });
 
   it("cancels without creating anything or suggesting a provider", async () => {
