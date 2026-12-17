@@ -369,10 +369,28 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.12",
-    name: "Pro and billing",
+    name: "Maps, Pro, and billing",
     description:
-      "Paid plans for more worlds, storage, and history, and more sign-in options.",
+      "Maps that follow your story over time, paid plans for more worlds, storage, and history, and more sign-in options.",
     items: [
+      {
+        title: "Maps",
+        description:
+          "Upload a map, pin your locations, and scrub a time slider to see where events happen and where characters are.",
+        status: "in-progress",
+      },
+      {
+        title: "Routes and journeys",
+        description:
+          "Draw roads between places, and record a party's journey: travelers move along the way as the time changes.",
+        status: "in-progress",
+      },
+      {
+        title: "Map scale and waypoints",
+        description:
+          "Give a map a scale to measure distances and suggest how long a journey takes, and keep minor stops as waypoints.",
+        status: "in-progress",
+      },
       {
         title: "Stripe integration",
         description: "Checkout, webhooks, and subscription management",
@@ -442,9 +460,8 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Interactive maps",
-        description:
-          "Pan and zoom, pinned entity locations, multiple layers, and drawing tools",
+        title: "Map layers and regions",
+        description: "Layers on a map, and drawn regions such as borders",
         status: "planned",
       },
       {

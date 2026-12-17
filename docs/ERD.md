@@ -282,6 +282,7 @@ Extension fields for LOCATION entities. 1:1 with Entity. Optionally pinned on a 
 | `y`         | Float?  | Map Y coordinate                                                       |
 | `region`    | String? |                                                                        |
 | `condition` | String? | ruins, partially_restored, functional, fortified, overgrown, contested |
+| `waypoint`  | Boolean | Default false. A minor place: a dot on maps, left out of place lists   |
 
 ---
 
@@ -519,25 +520,26 @@ A named time period within a project's timeline. Renders as a colored background
 
 A point or span on the timeline. Can be linked to entities with roles.
 
-| Field          | Type           | Notes                                                    |
-| -------------- | -------------- | -------------------------------------------------------- |
-| `id`           | String (cuid)  | PK                                                       |
-| `projectId`    | String         | FK -> Project                                            |
-| `name`         | String         |                                                          |
-| `description`  | String? (Text) |                                                          |
-| `date`         | String         | Human-readable label ("19 BBY", "March 1945")            |
-| `dateValue`    | Float?         | Numeric value for positioning on Gantt                   |
-| `endDate`      | String?        | End label (for duration events)                          |
-| `endDateValue` | Float?         | End numeric value                                        |
-| `sortOrder`    | Int            | Orders events that start at the same place               |
-| `periodStart`  | String?        |                                                          |
-| `periodEnd`    | String?        |                                                          |
-| `significance` | String         | `"moderate"` default. minor, moderate, major, critical   |
-| `eraId`        | String?        | FK -> Era (nullable, SetNull on delete)                  |
-| `locationId`   | String?        | FK -> Entity (SetNull on delete): where the event is set |
-| `createdAt`    | DateTime       |                                                          |
+| Field             | Type           | Notes                                                                                     |
+| ----------------- | -------------- | ----------------------------------------------------------------------------------------- |
+| `id`              | String (cuid)  | PK                                                                                        |
+| `projectId`       | String         | FK -> Project                                                                             |
+| `name`            | String         |                                                                                           |
+| `description`     | String? (Text) |                                                                                           |
+| `date`            | String         | Human-readable label ("19 BBY", "March 1945")                                             |
+| `dateValue`       | Float?         | Numeric value for positioning on Gantt                                                    |
+| `endDate`         | String?        | End label (for duration events)                                                           |
+| `endDateValue`    | Float?         | End numeric value                                                                         |
+| `sortOrder`       | Int            | Orders events that start at the same place                                                |
+| `periodStart`     | String?        |                                                                                           |
+| `periodEnd`       | String?        |                                                                                           |
+| `significance`    | String         | `"moderate"` default. minor, moderate, major, critical                                    |
+| `eraId`           | String?        | FK -> Era (nullable, SetNull on delete)                                                   |
+| `locationId`      | String?        | FK -> Entity (SetNull on delete): where the event is set; for a journey, where it arrives |
+| `travelledFromId` | String?        | FK -> Entity (SetNull on delete): makes the event a journey that leaves from there        |
+| `createdAt`       | DateTime       |                                                                                           |
 
-**Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`, `[locationId]`
+**Indexes:** `[projectId, sortOrder]`, `[projectId, dateValue]`, `[locationId]`, `[travelledFromId]`
 **Relations:** Era?, TimelineEventEntity[], Scene[], PlotPoint[]
 
 **Design rationale:** `date`/`endDate` are human-readable strings; `dateValue`/`endDateValue` are numeric floats for Gantt positioning. This dual representation supports both display ("19 BBY") and computation (grid column placement).
@@ -602,20 +604,22 @@ Custom calendar definition for fantasy/sci-fi worlds.
 
 A map image with location entities pinned on it (`map_placements`). A map can show a place (`locationId`): a city map shows its city, and every pin of that city on other maps opens it.
 
-| Field        | Type          | Notes                                                                 |
-| ------------ | ------------- | --------------------------------------------------------------------- |
-| `id`         | String (cuid) | PK                                                                    |
-| `projectId`  | String        | FK -> Project                                                         |
-| `name`       | String        |                                                                       |
-| `slug`       | String        |                                                                       |
-| `imageId`    | String?       | FK -> Image of the same world (composite with `projectId`, no action) |
-| `width`      | Int           | Image width in pixels, copied from the image                          |
-| `height`     | Int           | Image height in pixels, copied from the image                         |
-| `locationId` | String?       | FK -> Entity (set null): the place the map shows                      |
-| `imageUrl`   | String?       | Deprecated, never written; dropped in a later release                 |
-| `gridSize`   | Int           | Deprecated, never used; dropped in a later release                    |
-| `createdAt`  | DateTime      |                                                                       |
-| `updatedAt`  | DateTime      |                                                                       |
+| Field            | Type          | Notes                                                                 |
+| ---------------- | ------------- | --------------------------------------------------------------------- |
+| `id`             | String (cuid) | PK                                                                    |
+| `projectId`      | String        | FK -> Project                                                         |
+| `name`           | String        |                                                                       |
+| `slug`           | String        |                                                                       |
+| `imageId`        | String?       | FK -> Image of the same world (composite with `projectId`, no action) |
+| `width`          | Int           | Image width in pixels, copied from the image                          |
+| `height`         | Int           | Image height in pixels, copied from the image                         |
+| `locationId`     | String?       | FK -> Entity (set null): the place the map shows                      |
+| `distanceAcross` | Float?        | The scale: distance across the image's width, in `distanceUnit`       |
+| `distanceUnit`   | String?       | Such as "miles"; a CHECK sets both or neither, the distance positive  |
+| `imageUrl`       | String?       | Deprecated, never written; dropped in a later release                 |
+| `gridSize`       | Int           | Deprecated, never used; dropped in a later release                    |
+| `createdAt`      | DateTime      |                                                                       |
+| `updatedAt`      | DateTime      |                                                                       |
 
 **Unique:** `[projectId, slug]`, `[projectId, id]`
 **Relations:** MapPlacement[], MapRoute[]
@@ -648,12 +652,14 @@ A route drawn on a map between two pinned locations, such as a road or a sea lan
 | `toEntityId`   | String        | With `mapId`, FK -> MapPlacement (cascade); a CHECK keeps `from` < `to` |
 | `name`         | String?       | Such as "The Ember Road"                                                |
 | `waypoints`    | Json          | `[{ x, y }]` between the two pins, in order from the `from` pin; 0 to 1 |
+| `eventId`      | String?       | FK -> TimelineEvent (cascade): the journey; null for a road             |
 | `createdAt`    | DateTime      |                                                                         |
 | `updatedAt`    | DateTime      |                                                                         |
 
-**Unique:** `[mapId, fromEntityId, toEntityId]`
+**Unique:** `[eventId, mapId]`; `map_routes_road_key` on `[mapId, fromEntityId, toEntityId]` where `eventId` is null (partial, in SQL)
+**Indexes:** `[mapId, fromEntityId]`, `[mapId, toEntityId]`
 
-**Design rationale:** The ends refer to pins, so removing a pin, or deleting its location or its map, removes the routes that end there. The ends are stored in id order, so the unique key allows one route per pair of places whichever way it was drawn; a route drawn the other way has its waypoints reversed when it is stored. The pins themselves are the ends, so moving a pin moves the end of its routes.
+**Design rationale:** The ends refer to pins, so removing a pin, or deleting its location or its map, removes the routes that end there. The ends are stored in id order, so the road key allows one road per pair of places whichever way it was drawn; a route drawn the other way has its waypoints reversed when it is stored. Journeys' routes are left out of that key, so two journeys between the same places can take different ways. The pins themselves are the ends, so moving a pin moves the end of its routes.
 
 ---
 

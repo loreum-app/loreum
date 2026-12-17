@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Record a party's journey on a map, and watch the travelers move along the way as the time changes.
+- Mark minor places as waypoints, which maps draw as dots and lists of places leave out.
+- Give a map a scale to measure distances and see how long routes and journeys are.
+
 ## [0.11.1] - 2026-12-15
 
 Public wiki pages and large relationship maps load reliably again, and the pricing page shows the new prices.
