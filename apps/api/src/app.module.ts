@@ -5,6 +5,7 @@ import { AppConfigModule } from "./config/config.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
 import { ApiKeysModule } from "./api-keys/api-keys.module";
+import { WorldAccessModule } from "./world-access/world-access.module";
 import { OAuthModule } from "./oauth/oauth.module";
 import { BillingModule } from "./billing/billing.module";
 import { SearchModule } from "./search/search.module";
@@ -53,6 +54,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     // Auth + plans
     AuthModule,
     ApiKeysModule,
+    WorldAccessModule,
     BillingModule,
     OAuthModule,
 
