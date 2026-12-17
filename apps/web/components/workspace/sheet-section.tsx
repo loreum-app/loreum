@@ -20,10 +20,12 @@ import {
 /**
  * The sheet fields of a record, in the main column of its page. It shares
  * its edit state with the record's summary fields in the rail, so opening
- * either opens both and one save stores every field. Every sheet field
- * shows, empty ones as a dash, so a new record's sheet is visible before
- * anything is filled in. Nothing renders when the schema has no sheet
- * fields.
+ * either opens both and one save stores every field. Once any sheet field
+ * has a value, every sheet field shows, empty ones as a dash. A blank sheet
+ * shows as one line with a button that opens the form with every field, so
+ * records that never get a sheet, such as minor characters, take no room;
+ * read-only viewers see nothing for it. Nothing renders when the schema has
+ * no sheet fields.
  */
 export function SheetSection<T>({
   title,
@@ -57,6 +59,22 @@ export function SheetSection<T>({
   const sheetFields = fieldsPlacedIn(schema, "sheet");
   if (sheetFields.length === 0) return null;
 
+  const blank = sheetFields.every((f) => isEmptyFieldValue(stored[f.key]));
+  if (blank && !section.editing) {
+    if (readOnly) return null;
+    return (
+      <section aria-label={title} className="border-t pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-2 text-sm">
+          <span className="text-muted-foreground">No sheet yet</span>
+          <Button size="sm" variant="outline" onClick={section.open}>
+            <Pencil />
+            Fill in the sheet
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
   const list = (
     <FieldList
       projectSlug={projectSlug}
@@ -69,7 +87,6 @@ export function SheetSection<T>({
       placement="sheet"
     />
   );
-  const blank = sheetFields.every((f) => isEmptyFieldValue(stored[f.key]));
 
   return (
     <WorkspaceSection
@@ -88,20 +105,7 @@ export function SheetSection<T>({
           <SectionFormFooter section={section} />
         </div>
       ) : (
-        <>
-          {blank && !readOnly && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed px-4 py-3 text-sm">
-              <span className="text-muted-foreground">
-                Nothing on this sheet is filled in yet.
-              </span>
-              <Button size="sm" variant="outline" onClick={section.open}>
-                <Pencil />
-                Fill in the sheet
-              </Button>
-            </div>
-          )}
-          {list}
-        </>
+        list
       )}
     </WorkspaceSection>
   );

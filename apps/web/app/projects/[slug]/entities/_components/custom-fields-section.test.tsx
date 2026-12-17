@@ -274,16 +274,14 @@ describe("CustomFieldsSection", () => {
       };
     }
 
-    it("shows an empty sheet in the main column with every field as a dash and a way to fill it in", async () => {
+    it("shows a blank sheet as one line, and its button opens the sheet and summary forms", async () => {
       const { rail, main } = await renderSheet({ rank: "Bosun" });
 
       expect(
-        main.getByRole("heading", { name: "Character sheet" }),
-      ).toBeInTheDocument();
-      expect(main.getAllByRole("term").map((term) => term.textContent)).toEqual(
-        ["Strength", "Armor class", "Actions"],
-      );
-      expect(main.getAllByText("Not filled in")).toHaveLength(3);
+        main.queryByRole("heading", { name: "Character sheet" }),
+      ).not.toBeInTheDocument();
+      expect(main.queryAllByRole("term")).toEqual([]);
+      expect(main.getByText("No sheet yet")).toBeInTheDocument();
       expect(rail.getByText("Bosun")).toBeInTheDocument();
       expect(rail.queryByText("Strength")).not.toBeInTheDocument();
 
@@ -292,6 +290,18 @@ describe("CustomFieldsSection", () => {
       expect(main.getByLabelText("Strength")).toBeInTheDocument();
       expect(main.getByLabelText("Actions")).toBeInTheDocument();
       expect(rail.getByLabelText("Rank")).toBeInTheDocument();
+    });
+
+    it("shows every sheet field, empty ones as a dash, once one has a value", async () => {
+      const { main } = await renderSheet({ rank: "Bosun", strength: 12 });
+
+      expect(
+        main.getByRole("heading", { name: "Character sheet" }),
+      ).toBeInTheDocument();
+      expect(main.getAllByRole("term").map((term) => term.textContent)).toEqual(
+        ["Strength", "Armor class", "Actions"],
+      );
+      expect(main.getAllByText("Not filled in")).toHaveLength(2);
     });
 
     it("saves the summary and sheet fields the user changed as one change", async () => {
