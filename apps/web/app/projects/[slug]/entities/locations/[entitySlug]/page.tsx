@@ -34,6 +34,7 @@ import type {
   EntityHub as EntityHubRecord,
 } from "@loreum/types";
 import { MapPin } from "lucide-react";
+import { Button } from "@loreum/ui/button";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import type { FieldConfig } from "@/components/entity-facts";
 import { LOCATION_CONDITION_OPTIONS } from "@/lib/entity-options";
@@ -60,6 +61,7 @@ interface EntityHub {
     region: string | null;
     condition: string | null;
     mapId: string | null;
+    waypoint: boolean;
     customFields?: Record<string, unknown>;
   } | null;
   sourceRelationships: EntityHubRecord["sourceRelationships"];
@@ -109,6 +111,7 @@ export default function LocationDetailPage() {
   const [historyKey, setHistoryKey] = useState(0);
   // Bumped to refetch after a relationship is edited or deleted.
   const [reloadKey, setReloadKey] = useState(0);
+  const [waypointError, setWaypointError] = useState<string | null>(null);
 
   useEffect(() => {
     api<EntityHub>(`/projects/${params.slug}/entities/${params.entitySlug}`)
@@ -241,6 +244,36 @@ export default function LocationDetailPage() {
       }
       rail={
         <>
+          {entity.location?.waypoint && (
+            <section
+              aria-label="Waypoint"
+              className="space-y-2 rounded-lg border p-3 text-sm"
+            >
+              <p>
+                This place is a waypoint: maps draw it as a small dot, and the
+                list of locations leaves it out unless you show waypoints.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setWaypointError(null);
+                  saveLocation({ waypoint: false }).catch((error: unknown) =>
+                    setWaypointError(
+                      error instanceof Error ? error.message : String(error),
+                    ),
+                  );
+                }}
+              >
+                Make it a full place
+              </Button>
+              {waypointError && (
+                <p role="alert" className="text-destructive">
+                  Couldn&apos;t make it a full place. {waypointError}
+                </p>
+              )}
+            </section>
+          )}
           <StatusSection
             projectSlug={params.slug}
             statuses={entity.statuses}

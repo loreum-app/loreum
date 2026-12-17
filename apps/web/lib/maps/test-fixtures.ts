@@ -15,6 +15,7 @@ export function mapFixture(): MapView {
     slug: id,
     x,
     y,
+    waypoint: false,
     maps: [],
   });
   const event = (
@@ -31,6 +32,7 @@ export function mapFixture(): MapView {
     significance: "major" as const,
     eraId: null,
     locationId,
+    fromLocationId: null,
     entityIds,
   });
   const visit = (
@@ -39,7 +41,7 @@ export function mapFixture(): MapView {
     at: number,
     id: string,
     kind: "event" | "scene" = "event",
-  ) => ({ entityId, locationId, at, source: { kind, id } });
+  ) => ({ entityId, locationId, at, source: { kind, id }, journey: null });
 
   return {
     map: {
@@ -51,6 +53,8 @@ export function mapFixture(): MapView {
       height: 1000,
       location: null,
       pinCount: 3,
+      distanceAcross: null,
+      distanceUnit: null,
     },
     calendar: {
       timelineMode: "custom",
@@ -89,6 +93,7 @@ export function mapFixture(): MapView {
           { x: 0.4, y: 0.6 },
           { x: 0.3, y: 0.75 },
         ],
+        eventId: null,
       },
     ],
     events: [

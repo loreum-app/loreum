@@ -1,11 +1,15 @@
 import {
   countVisits,
+  journeyRoutesByEvent,
+  lineLength,
+  pointAlong,
   positionsAt,
   routesByEnds,
   travelLeg,
   travelPath,
   type CountedVisits,
   type MapLife,
+  type MapPosition,
   type RoutesByEnds,
 } from "@loreum/references";
 import type {
@@ -36,7 +40,10 @@ export interface MapModel {
   openingAt: number;
   pinsById: ReadonlyMap<string, MapPin>;
   routesById: ReadonlyMap<string, MapRoute>;
+  /** Roads by their ends; journeys' routes are in journeyRoutes. */
   routesByEnds: RoutesByEnds<MapRoute>;
+  journeyRoutes: ReadonlyMap<string, MapRoute>;
+  eventsById: ReadonlyMap<string, MapEvent>;
   placesById: ReadonlyMap<string, MapPlace>;
   travelersById: ReadonlyMap<string, MapTraveler>;
   lives: ReadonlyMap<string, MapLife>;
@@ -62,6 +69,8 @@ export function buildMapModel(view: MapView): MapModel {
     pinsById: new Map(view.pins.map((pin) => [pin.entityId, pin])),
     routesById: new Map(view.routes.map((route) => [route.id, route])),
     routesByEnds: routesByEnds(view.routes),
+    journeyRoutes: journeyRoutesByEvent(view.routes),
+    eventsById: new Map(view.events.map((event) => [event.id, event])),
     placesById: new Map(view.locations.map((place) => [place.id, place])),
     travelersById: new Map(view.travelers.map((t) => [t.id, t])),
     lives,
@@ -78,7 +87,8 @@ export interface PlaceGroup {
 /**
  * Who is at each pinned place at `at`, by place name. Travelers at places
  * not pinned on this map are left out, and so are the dead unless
- * `includeDead` is set.
+ * `includeDead` is set. Travelers on the way on a journey are drawn on the
+ * road instead (see onTheWayAt).
  */
 export function groupsAt(
   model: MapModel,
@@ -88,6 +98,9 @@ export function groupsAt(
   const byPlace = new Map<string, PlaceGroup>();
   for (const position of positionsAt(model.counted, model.lives, at)) {
     if (position.dead && !includeDead) continue;
+    if (position.journey && model.pinsById.has(position.journey.toLocationId)) {
+      continue;
+    }
     const pin = model.pinsById.get(position.locationId);
     const traveler = model.travelersById.get(position.entityId);
     if (!pin || !traveler) continue;
@@ -105,12 +118,62 @@ export function groupsAt(
     .sort((a, b) => a.pin.name.localeCompare(b.pin.name));
 }
 
+/** A traveler on the way on a journey, where the map draws it. */
+export interface TravelerOnTheWay {
+  traveler: MapTraveler;
+  point: MapPoint;
+  to: MapPin;
+  dead: boolean;
+}
+
+/**
+ * Travelers part way through a journey at `at` whose two places are pinned
+ * here, at their point along the journey's leg (see travelLeg). The dead
+ * are left out unless `includeDead` is set; a traveler who died on the way
+ * stays where it died.
+ */
+export function onTheWayAt(
+  model: MapModel,
+  at: number,
+  includeDead: boolean,
+): TravelerOnTheWay[] {
+  const size = model.view.map;
+  const moving: TravelerOnTheWay[] = [];
+  for (const position of positionsAt(model.counted, model.lives, at)) {
+    const journey = position.journey;
+    if (!journey || (position.dead && !includeDead)) continue;
+    const from = model.pinsById.get(position.locationId);
+    const to = model.pinsById.get(journey.toLocationId);
+    const traveler = model.travelersById.get(position.entityId);
+    if (!from || !to || !traveler) continue;
+    const leg = travelLeg(
+      from,
+      to,
+      model.routesByEnds,
+      model.journeyRoutes.get(journey.eventId) ?? null,
+    );
+    moving.push({
+      traveler,
+      point: pointAlong(leg.points, journey.progress, size),
+      to,
+      dead: position.dead,
+    });
+  }
+  return moving.sort((a, b) => a.traveler.name.localeCompare(b.traveler.name));
+}
+
 /** Where a traveler is at `at`, pinned on this map or not; null before any visit. */
 export function placeOf(
   model: MapModel,
   travelerId: string,
   at: number,
-): { place: MapPlace | null; onMap: boolean; dead: boolean } | null {
+): {
+  place: MapPlace | null;
+  onMap: boolean;
+  dead: boolean;
+  /** Set while the traveler is on the way there on a journey. */
+  goingTo: MapPlace | null;
+} | null {
   const visits = model.counted.get(travelerId);
   if (!visits) return null;
   const [position] = positionsAt(
@@ -123,6 +186,9 @@ export function placeOf(
     place: model.placesById.get(position.locationId) ?? null,
     onMap: model.pinsById.has(position.locationId),
     dead: position.dead,
+    goingTo: position.journey
+      ? (model.placesById.get(position.journey.toLocationId) ?? null)
+      : null,
   };
 }
 
@@ -150,9 +216,18 @@ export function pathLegs(
   const legs: PathLeg[] = [];
   for (let index = 1; index < path.length; index++) {
     const from = model.pinsById.get(path[index - 1]!.locationId);
-    const to = model.pinsById.get(path[index]!.locationId);
+    const arrival = path[index]!;
+    const to = model.pinsById.get(arrival.locationId);
     if (from && to) {
-      legs.push({ from, to, ...travelLeg(from, to, model.routesByEnds) });
+      const journeyRoute =
+        arrival.source.kind === "event"
+          ? (model.journeyRoutes.get(arrival.source.id) ?? null)
+          : null;
+      legs.push({
+        from,
+        to,
+        ...travelLeg(from, to, model.routesByEnds, journeyRoute),
+      });
     }
   }
   return legs;
@@ -255,4 +330,74 @@ export function waypointInsertIndex(
     }
   }
   return best;
+}
+
+/** Journeys under way at `at`: they have left and not yet arrived. */
+export function journeysUnderWay(model: MapModel, at: number): MapEvent[] {
+  return model.view.events.filter(
+    (event) =>
+      event.fromLocationId !== null && event.start <= at && at < event.end,
+  );
+}
+
+/**
+ * The length of a line on this map in its distance unit, or null when the
+ * map has no scale.
+ */
+export function mapLength(
+  model: MapModel,
+  points: readonly MapPoint[],
+): number | null {
+  const { distanceAcross } = model.view.map;
+  return distanceAcross === null
+    ? null
+    : lineLength(points, model.view.map, distanceAcross);
+}
+
+/** The line of a journey between its two pins here, or null. */
+export function journeyLine(
+  model: MapModel,
+  event: MapEvent,
+): MapPoint[] | null {
+  if (event.fromLocationId === null) return null;
+  const from = model.pinsById.get(event.fromLocationId);
+  const to = model.pinsById.get(event.locationId);
+  if (!from || !to) return null;
+  return travelLeg(
+    from,
+    to,
+    model.routesByEnds,
+    model.journeyRoutes.get(event.id) ?? null,
+  ).points;
+}
+
+/** A length for people: "12.5 leagues", to at most one decimal place. */
+export function distanceLabel(length: number, unit: string | null): string {
+  const rounded =
+    length >= 100 ? Math.round(length) : Math.round(length * 10) / 10;
+  return `${rounded.toLocaleString()} ${unit ?? ""}`.trim();
+}
+
+/** Where an entity is at a time, for the journey form. */
+export type Whereabouts =
+  | { kind: "nowhere" }
+  | { kind: "at"; placeId: string }
+  | { kind: "on the way"; toPlaceId: string }
+  | { kind: "dead"; placeId: string };
+
+export function whereaboutsAt(
+  model: MapModel,
+  entityId: string,
+  at: number,
+): Whereabouts {
+  const visits = model.counted.get(entityId);
+  const [position]: (MapPosition | undefined)[] = visits
+    ? positionsAt(new Map([[entityId, visits]]), model.lives, at)
+    : [];
+  if (!position) return { kind: "nowhere" };
+  if (position.dead) return { kind: "dead", placeId: position.locationId };
+  if (position.journey) {
+    return { kind: "on the way", toPlaceId: position.journey.toLocationId };
+  }
+  return { kind: "at", placeId: position.locationId };
 }

@@ -7,6 +7,8 @@ import { Plus } from "lucide-react";
 import type { BuiltInEntityType, Entity } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
+import { Checkbox } from "@loreum/ui/checkbox";
+import { Label } from "@loreum/ui/label";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
 import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
 import { EditBuiltInTypeDialog } from "@/components/dialogs/edit-built-in-type-dialog";
@@ -33,6 +35,7 @@ export function BuiltInEntityList({
   emptyHint,
   icon: Icon,
   facts,
+  hiddenByDefault,
 }: {
   type: BuiltInEntityType;
   /** Plural, e.g. "Characters". */
@@ -44,6 +47,15 @@ export function BuiltInEntityList({
   icon: LucideIcon;
   /** Short facts shown as chips on each row, e.g. role and species. */
   facts: (entity: Entity) => (string | null | undefined)[];
+  /**
+   * Entities the list leaves out until the reader turns on the toggle, such
+   * as waypoints among locations.
+   */
+  hiddenByDefault?: {
+    matches: (entity: Entity) => boolean;
+    /** The toggle's label, e.g. "Show waypoints". */
+    toggleLabel: string;
+  };
 }) {
   const params = useRouteParams<{ slug: string }>();
   const [entities, setEntities] = useState<Entity[]>([]);
@@ -55,6 +67,7 @@ export function BuiltInEntityList({
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   /** The kind the list shows; "" for every entity, NO_KIND for none. */
   const [kindFilter, setKindFilter] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
   const iconColor = useBuiltInTypeColor(type);
   const iconStyle = iconColor ? { color: iconColor } : undefined;
   const noun = title.toLowerCase();
@@ -111,12 +124,17 @@ export function BuiltInEntityList({
   const kinds = [
     ...new Set(entities.map((e) => e.kind).filter((k): k is string => !!k)),
   ].sort((a, b) => a.localeCompare(b));
-  const shown = entities.filter((e) =>
-    kindFilter === ""
-      ? true
-      : kindFilter === NO_KIND
-        ? !e.kind
-        : e.kind === kindFilter,
+  const hiddenCount = hiddenByDefault
+    ? entities.filter(hiddenByDefault.matches).length
+    : 0;
+  const shown = entities.filter(
+    (e) =>
+      (showHidden || !hiddenByDefault?.matches(e)) &&
+      (kindFilter === ""
+        ? true
+        : kindFilter === NO_KIND
+          ? !e.kind
+          : e.kind === kindFilter),
   );
 
   const newButton = (
@@ -185,6 +203,21 @@ export function BuiltInEntityList({
                     {label}
                   </Button>
                 ))}
+              </div>
+            )}
+            {hiddenByDefault && hiddenCount > 0 && (
+              <div className="mb-4 flex items-center gap-2">
+                <Checkbox
+                  id="entity-list-show-hidden"
+                  checked={showHidden}
+                  onCheckedChange={(checked) => setShowHidden(checked === true)}
+                />
+                <Label
+                  htmlFor="entity-list-show-hidden"
+                  className="font-normal"
+                >
+                  {hiddenByDefault.toggleLabel} ({hiddenCount})
+                </Label>
               </div>
             )}
             <EntityList

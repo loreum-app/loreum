@@ -45,6 +45,7 @@ describe("placeOf", () => {
       place: { id: "dagobah", name: "Dagobah", slug: "dagobah" },
       onMap: false,
       dead: false,
+      goingTo: null,
     });
   });
 

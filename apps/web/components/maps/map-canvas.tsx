@@ -36,6 +36,27 @@ export interface RouteDraft {
   waypoints: MapPoint[];
 }
 
+/**
+ * A line being traced by clicks: the way of a journey, a scale line, or a
+ * measurement. Clicks on the map add points; a click on a pin calls onPin
+ * when it is given and otherwise adds the pin's point.
+ */
+export interface Tracing {
+  /** Where the line starts, such as a journey's from pin; null for none. */
+  start: MapPoint | null;
+  points: MapPoint[];
+  onAdd: (point: MapPoint) => void;
+  onPin?: (pin: MapPin) => void;
+}
+
+/** A traveler drawn part way along a journey. */
+export interface MovingMarker {
+  id: string;
+  name: string;
+  point: MapPoint;
+  dead: boolean;
+}
+
 /** Something being dragged, with where it is now on the image. */
 type Drag =
   | { kind: "pin"; slug: string; x: number; y: number }
@@ -64,6 +85,10 @@ export interface MapCanvasProps {
   paths: { color: string; legs: { points: MapPoint[] }[] }[];
   /** Places with an event or scene near the slider's time. */
   activePlaceIds: ReadonlySet<string>;
+  /** Travelers on the way on journeys, drawn where they are on the road. */
+  movers?: MovingMarker[];
+  /** While set, clicks trace a line instead of selecting or editing. */
+  tracing?: Tracing | null;
   selectedPinId: string | null;
   onSelectPin: (entityId: string | null) => void;
   selectedRouteId: string | null;
@@ -108,6 +133,8 @@ export function MapCanvas({
   routes,
   paths,
   activePlaceIds,
+  movers = [],
+  tracing = null,
   selectedPinId,
   onSelectPin,
   selectedRouteId,
@@ -239,7 +266,10 @@ export function MapCanvas({
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (drawing?.from && pointers.current.size === 0) {
+    if (
+      (drawing?.from || tracing?.start || tracing?.points.length) &&
+      pointers.current.size === 0
+    ) {
       setHover(toImage(event.clientX, event.clientY));
     }
     const last = pointers.current.get(event.pointerId);
@@ -291,7 +321,9 @@ export function MapCanvas({
     }
     if (g && !g.moved) {
       const at = toImage(event.clientX, event.clientY);
-      if (drawing) {
+      if (tracing) {
+        if (at) tracing.onAdd(at);
+      } else if (drawing) {
         if (drawing.from && at) {
           editing?.onDraw({
             from: drawing.from,
@@ -379,9 +411,20 @@ export function MapCanvas({
   const selectedLine = routeLines.find(
     (line) => line.route.id === selectedRouteId,
   );
-  const draftLine = drawing?.from
-    ? [pinPoint(drawing.from), ...drawing.waypoints, ...(hover ? [hover] : [])]
+  const tracedPoints = tracing
+    ? [...(tracing.start ? [tracing.start] : []), ...tracing.points]
     : null;
+  const draftLine = tracedPoints
+    ? tracedPoints.length > 0
+      ? [...tracedPoints, ...(hover ? [hover] : [])]
+      : null
+    : drawing?.from
+      ? [
+          pinPoint(drawing.from),
+          ...drawing.waypoints,
+          ...(hover ? [hover] : []),
+        ]
+      : null;
 
   const groupsByPin = new Map(
     groups.map((group) => [group.pin.entityId, group]),
@@ -404,7 +447,9 @@ export function MapCanvas({
         data-testid="map-frame"
         className={cn(
           "absolute inset-0 touch-none select-none",
-          editing?.placing || drawing ? "cursor-crosshair" : "cursor-grab",
+          editing?.placing || drawing || tracing
+            ? "cursor-crosshair"
+            : "cursor-grab",
         )}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -487,7 +532,7 @@ export function MapCanvas({
                       strokeWidth={14}
                       vectorEffect="non-scaling-stroke"
                       style={{
-                        pointerEvents: drawing ? "none" : "stroke",
+                        pointerEvents: drawing || tracing ? "none" : "stroke",
                         cursor: "pointer",
                       }}
                       onPointerDown={(event) => {
@@ -548,6 +593,28 @@ export function MapCanvas({
               const group = groupsByPin.get(pin.entityId);
               const selected = pin.entityId === selectedPinId;
               const active = activePlaceIds.has(pin.entityId);
+              const onPinDown = (event: ReactPointerEvent<HTMLElement>) => {
+                event.stopPropagation();
+                if (tracing) {
+                  if (event.button !== 0) return;
+                  if (tracing.onPin) tracing.onPin(pin);
+                  else tracing.onAdd({ x: pin.x, y: pin.y });
+                  return;
+                }
+                if (drawing) {
+                  if (event.button === 0) drawFromPin(pin);
+                  return;
+                }
+                onSelectPin(pin.entityId);
+                if (!editing || event.button !== 0) return;
+                startDrag(event, {
+                  kind: "pin",
+                  slug: pin.slug,
+                  x: pin.x,
+                  y: pin.y,
+                });
+              };
+              const label = `${pin.name}${group ? `, ${group.travelers.length} here` : ""}`;
               return (
                 <div
                   key={pin.entityId}
@@ -559,61 +626,90 @@ export function MapCanvas({
                     transformOrigin: "0 0",
                   }}
                 >
-                  <button
-                    type="button"
-                    data-pin={pin.name}
-                    aria-pressed={selected}
-                    aria-label={`${pin.name}${group ? `, ${group.travelers.length} here` : ""}`}
-                    // The marker's tip is the pinned point; the name sits
-                    // beside the marker's head, so nothing covers the place.
-                    className={cn(
-                      "group absolute bottom-0 -left-2.5 flex items-start gap-1 whitespace-nowrap",
-                      editing && (drawing ? "cursor-pointer" : "cursor-move"),
-                    )}
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      if (drawing) {
-                        if (event.button === 0) drawFromPin(pin);
-                        return;
-                      }
-                      onSelectPin(pin.entityId);
-                      if (!editing || event.button !== 0) return;
-                      startDrag(event, {
-                        kind: "pin",
-                        slug: pin.slug,
-                        x: pin.x,
-                        y: pin.y,
-                      });
-                    }}
-                    onClick={() => {
-                      if (!drawing) onSelectPin(pin.entityId);
-                    }}
-                  >
-                    <svg
-                      aria-hidden
-                      viewBox="0 0 20 26"
+                  {pin.waypoint ? (
+                    // A waypoint is a small dot centred on its point, its
+                    // name shown on hover and while selected.
+                    <button
+                      type="button"
+                      data-pin={pin.name}
+                      data-waypoint=""
+                      aria-pressed={selected}
+                      aria-label={label}
+                      title={pin.name}
                       className={cn(
-                        "h-6.5 w-5 shrink-0 stroke-background stroke-[1.5] drop-shadow-sm",
-                        active ? "fill-signal" : "fill-primary",
+                        "group absolute -top-1.5 -left-1.5 flex items-center whitespace-nowrap",
+                        editing &&
+                          (drawing || tracing
+                            ? "cursor-pointer"
+                            : "cursor-move"),
                       )}
+                      onPointerDown={onPinDown}
+                      onClick={() => {
+                        if (!drawing && !tracing) onSelectPin(pin.entityId);
+                      }}
                     >
-                      <path d="M10 1C5 1 1 4.9 1 9.8 1 16 10 25 10 25s9-9 9-15.2C19 4.9 15 1 10 1z" />
-                      <circle
-                        cx="10"
-                        cy="9.8"
-                        r="3.2"
-                        className="fill-background stroke-none"
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "size-3 shrink-0 rounded-full border-2 border-background shadow-sm",
+                          active ? "bg-signal" : "bg-primary",
+                        )}
                       />
-                    </svg>
-                    <span
+                      <span
+                        className={cn(
+                          "ml-1 hidden rounded-sm border border-border/70 bg-background/95 px-1.5 text-xs font-medium text-foreground shadow-sm group-hover:block",
+                          selected && "block ring-2 ring-primary",
+                        )}
+                      >
+                        {pin.name}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-pin={pin.name}
+                      aria-pressed={selected}
+                      aria-label={label}
+                      // The marker's tip is the pinned point; the name sits
+                      // beside the marker's head, so nothing covers the place.
                       className={cn(
-                        "-mt-0.5 rounded-md border border-border/70 bg-background/95 px-2 py-0.5 text-sm font-semibold text-foreground shadow-md",
-                        selected && "ring-2 ring-primary",
+                        "group absolute bottom-0 -left-2.5 flex items-start gap-1 whitespace-nowrap",
+                        editing &&
+                          (drawing || tracing
+                            ? "cursor-pointer"
+                            : "cursor-move"),
                       )}
+                      onPointerDown={onPinDown}
+                      onClick={() => {
+                        if (!drawing && !tracing) onSelectPin(pin.entityId);
+                      }}
                     >
-                      {pin.name}
-                    </span>
-                  </button>
+                      <svg
+                        aria-hidden
+                        viewBox="0 0 20 26"
+                        className={cn(
+                          "h-6.5 w-5 shrink-0 stroke-background stroke-[1.5] drop-shadow-sm",
+                          active ? "fill-signal" : "fill-primary",
+                        )}
+                      >
+                        <path d="M10 1C5 1 1 4.9 1 9.8 1 16 10 25 10 25s9-9 9-15.2C19 4.9 15 1 10 1z" />
+                        <circle
+                          cx="10"
+                          cy="9.8"
+                          r="3.2"
+                          className="fill-background stroke-none"
+                        />
+                      </svg>
+                      <span
+                        className={cn(
+                          "-mt-0.5 rounded-md border border-border/70 bg-background/95 px-2 py-0.5 text-sm font-semibold text-foreground shadow-md",
+                          selected && "ring-2 ring-primary",
+                        )}
+                      >
+                        {pin.name}
+                      </span>
+                    </button>
+                  )}
                   {group && (
                     <ul
                       aria-label={`At ${pin.name}`}
@@ -640,8 +736,31 @@ export function MapCanvas({
                 </div>
               );
             })}
+            {movers.map((mover) => (
+              <div
+                key={mover.id}
+                className="pointer-events-none absolute"
+                style={{
+                  left: `${mover.point.x * 100}%`,
+                  top: `${mover.point.y * 100}%`,
+                  transform: `scale(${1 / scale})`,
+                  transformOrigin: "0 0",
+                }}
+              >
+                <span
+                  data-moving={mover.name}
+                  className={cn(
+                    "absolute -top-2.5 left-0 -translate-x-1/2 rounded-full border border-primary/60 bg-background/95 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-foreground shadow-sm",
+                    mover.dead && "text-muted-foreground line-through",
+                  )}
+                >
+                  {mover.name}
+                </span>
+              </div>
+            ))}
             {editing &&
               !drawing &&
+              !tracing &&
               selectedLine?.waypoints.map((point, index) => (
                 <div
                   key={index}

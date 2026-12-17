@@ -14,9 +14,15 @@ export default function LocationsPage() {
       emptyHint="Create your first location to start mapping your world."
       icon={MapPin}
       facts={(entity) => [
+        entity.location?.waypoint ? "Waypoint" : null,
         entity.location?.region,
         optionLabel(LOCATION_CONDITION_OPTIONS, entity.location?.condition),
       ]}
+      // Waypoints are minor places on maps, such as a camp on a journey.
+      hiddenByDefault={{
+        matches: (entity) => entity.location?.waypoint === true,
+        toggleLabel: "Show waypoints",
+      }}
     />
   );
 }

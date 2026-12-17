@@ -164,6 +164,55 @@ describe("EditTimelineEventSheet", () => {
     expect(onOpenChange.mock.calls).toEqual([[false]]);
   });
 
+  it("shows a journey's places and sends its travelled-from place on save", async () => {
+    const journey: TimelineEvent = {
+      ...FOUNDING,
+      name: "Journey to the woods",
+      endDateValue: 104,
+      location: { id: "woods", name: "The Woods", slug: "the-woods" },
+      travelledFrom: { id: "village", name: "Village", slug: "village" },
+    };
+    render(
+      <EditTimelineEventSheet
+        open
+        onOpenChange={() => {}}
+        projectSlug="reach"
+        event={journey}
+        onUpdated={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("Travelled from")).toBeTruthy();
+    expect(screen.getByText("Arrives at")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    const patch = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
+      locationSlug: "the-woods",
+      travelledFromSlug: "village",
+    });
+  });
+
+  it("offers no travelled-from place for an ordinary event", () => {
+    render(
+      <EditTimelineEventSheet
+        open
+        onOpenChange={() => {}}
+        projectSlug="reach"
+        event={FOUNDING}
+        onUpdated={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+
+    expect(screen.queryByText("Travelled from")).toBeNull();
+  });
+
   it("removes the event's kept card edits when it is deleted", async () => {
     window.localStorage.clear();
     window.localStorage.setItem(

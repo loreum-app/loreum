@@ -46,6 +46,7 @@ interface EventSheetFields {
   significance: string;
   eraSlug: string;
   locationSlug: string;
+  travelledFromSlug: string;
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -59,6 +60,7 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     significance: event.significance,
     eraSlug: event.era?.slug ?? "",
     locationSlug: event.location?.slug ?? "",
+    travelledFromSlug: event.travelledFrom?.slug ?? "",
   };
 }
 
@@ -88,6 +90,7 @@ export function EditTimelineEventSheet({
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
+  const [travelledFromSlug, setTravelledFromSlug] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +109,7 @@ export function EditTimelineEventSheet({
     significance,
     eraSlug,
     locationSlug,
+    travelledFromSlug,
   };
   const dirty =
     stored !== null && JSON.stringify(fields) !== JSON.stringify(stored);
@@ -120,6 +124,7 @@ export function EditTimelineEventSheet({
     setSignificance(from.significance);
     setEraSlug(from.eraSlug);
     setLocationSlug(from.locationSlug);
+    setTravelledFromSlug(from.travelledFromSlug);
   };
 
   useEffect(() => {
@@ -172,6 +177,7 @@ export function EditTimelineEventSheet({
             // An empty slug clears the era.
             eraSlug,
             locationSlug: locationSlug || null,
+            travelledFromSlug: travelledFromSlug || null,
           }),
         },
       );
@@ -340,9 +346,23 @@ export function EditTimelineEventSheet({
             </div>
           )}
 
+          {/* Only a journey, recorded on a map, has a travelled-from place;
+              clearing it makes the event an ordinary one. */}
+          {stored?.travelledFromSlug && (
+            <EventLocationField
+              id="edit-te-travelled-from"
+              projectSlug={projectSlug}
+              label="Travelled from"
+              placeholder="Where the journey leaves from..."
+              value={travelledFromSlug}
+              onChange={setTravelledFromSlug}
+            />
+          )}
+
           <EventLocationField
             id="edit-te-location"
             projectSlug={projectSlug}
+            label={stored?.travelledFromSlug ? "Arrives at" : "Location"}
             value={locationSlug}
             onChange={setLocationSlug}
           />

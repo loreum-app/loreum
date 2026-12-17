@@ -4,7 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Trash2, Undo2 } from "lucide-react";
-import type { Entity, MapView } from "@loreum/types";
+import type {
+  Entity,
+  MapView,
+  RecordJourneyRequest,
+  TimelineEvent,
+} from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { LoadFailure } from "@/components/load-failure";
@@ -12,6 +17,7 @@ import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapViewer, type MapEditing } from "@/components/maps/map-viewer";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { entityPath } from "@/lib/references";
+import { eventStart } from "@/lib/timeline-dates";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useRouteParams } from "@/lib/use-route-params";
 
@@ -19,7 +25,12 @@ type Load =
   | { status: "loading" }
   | { status: "missing" }
   | { status: "failed"; message: string }
-  | { status: "ready"; view: MapView; locations: Entity[] };
+  | {
+      status: "ready";
+      view: MapView;
+      entities: Entity[];
+      events: TimelineEvent[];
+    };
 
 function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -47,11 +58,12 @@ export default function MapPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [view, locations] = await Promise.all([
+      const [view, entities, events] = await Promise.all([
         api<MapView>(base),
-        api<Entity[]>(`/projects/${slug}/entities?type=LOCATION`),
+        api<Entity[]>(`/projects/${slug}/entities`),
+        api<TimelineEvent[]>(`/projects/${slug}/timeline`),
       ]);
-      setLoad({ status: "ready", view, locations });
+      setLoad({ status: "ready", view, entities, events });
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         setLoad({ status: "missing" });
@@ -72,8 +84,12 @@ export default function MapPage() {
 
   /** Sends one pin or route change, remembers its history entry, and reloads. */
   const changeMap = useCallback(
-    async (path: string, init: RequestInit, failure: string) => {
-      if (busy.current) return;
+    async (
+      path: string,
+      init: RequestInit,
+      failure: string,
+    ): Promise<boolean> => {
+      if (busy.current) return false;
       busy.current = true;
       try {
         const { historyEntryId } = await apiWithHistoryEntry<unknown>(
@@ -84,8 +100,10 @@ export default function MapPage() {
           setUndoStack((stack) => [...stack, historyEntryId].slice(-100));
         }
         setNotice(null);
+        return true;
       } catch (error) {
         setNotice(`${failure} ${failureMessage(error)}`);
+        return false;
       } finally {
         busy.current = false;
         await reload();
@@ -159,7 +177,9 @@ export default function MapPage() {
     );
   }
 
-  const { view, locations } = load;
+  const { view, entities, events } = load;
+  const locations = entities.filter((entity) => entity.type === "LOCATION");
+  const mode = view.calendar.timelineMode;
   const pinPath = (locationSlug: string) =>
     `${base}/pins/${encodeURIComponent(locationSlug)}`;
   const placeAt =
@@ -208,6 +228,36 @@ export default function MapPage() {
             routePath(routeId),
             { method: "DELETE" },
             "Couldn't delete the route.",
+          ),
+        travelerChoices: entities
+          .filter((entity) => entity.type !== "LOCATION")
+          .map(({ id, slug: entitySlug, name }) => ({
+            id,
+            slug: entitySlug,
+            name,
+          })),
+        events: events.flatMap((event) => {
+          const start = eventStart(event, mode);
+          return start === null
+            ? []
+            : [{ id: event.id, name: event.name, start }];
+        }),
+        onRecordJourney: (request: RecordJourneyRequest) =>
+          changeMap(
+            `${base}/journeys`,
+            { method: "POST", body: JSON.stringify(request) },
+            "Couldn't save the journey.",
+          ),
+        onSetScale: (distanceAcross, distanceUnit) =>
+          void changeMap(
+            base,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ distanceAcross, distanceUnit }),
+            },
+            distanceAcross === null
+              ? "Couldn't clear the scale."
+              : "Couldn't set the scale.",
           ),
       }
     : undefined;

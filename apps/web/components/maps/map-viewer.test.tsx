@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MapView } from "@loreum/types";
 import { mapFixture } from "@/lib/maps/test-fixtures";
 import { MapViewer, type MapEditing } from "./map-viewer";
 
@@ -25,10 +26,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderViewer(editing?: MapEditing) {
+function renderViewer(editing?: MapEditing, view: MapView = mapFixture()) {
   return render(
     <MapViewer
-      view={mapFixture()}
+      view={view}
       entityHref={(slug) => `/e/${slug}`}
       mapHref={(slug) => `/m/${slug}`}
       editing={editing}
@@ -49,7 +50,28 @@ function editingHandlers(): MapEditing {
     onReshapeRoute: vi.fn(),
     onRenameRoute: vi.fn(),
     onDeleteRoute: vi.fn(),
+    travelerChoices: [
+      { id: "han", slug: "han", name: "Han" },
+      { id: "luke", slug: "luke", name: "Luke" },
+      { id: "obi-wan", slug: "obi-wan", name: "Obi-Wan" },
+    ],
+    events: [{ id: "e-yavin", name: "Battle of Yavin", start: 0 }],
+    onRecordJourney: vi.fn(() => Promise.resolve(true)),
+    onSetScale: vi.fn(),
   };
+}
+
+/** Opens a picker by its trigger's name and chooses an option. */
+function choose(trigger: string, option: string) {
+  fireEvent.click(screen.getByRole("button", { name: trigger }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: option }),
+  );
+}
+
+function stepForward(steps: number) {
+  const forward = screen.getByRole("button", { name: "Step forward" });
+  for (let step = 0; step < steps; step++) fireEvent.click(forward);
 }
 
 /** A press and release at one point of the frame: a click on the map. */
@@ -252,5 +274,207 @@ describe("MapViewer", () => {
       "The Spice Road",
     );
     expect(editing.onDeleteRoute).toHaveBeenCalledWith("route-dune-run");
+  });
+
+  describe("journeys", () => {
+    it("records a journey that finishes at a location pinned where the way ends", async () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("Add a traveler...", "Luke");
+      // Luke is on Tatooine at 19 BBY, so the journey leaves from there.
+      expect(screen.getByRole("button", { name: "From" }).textContent).toBe(
+        "Tatooine",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
+      clickMap(400, 100);
+      clickMap(600, 200);
+      fireEvent.click(screen.getByRole("button", { name: "Finish here" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "A location not on this map" }),
+      );
+      choose("Location to pin here", "Dagobah");
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+        target: { value: "2" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save journey" }));
+
+      expect(editing.onRecordJourney).toHaveBeenCalledWith({
+        travelerSlugs: ["luke"],
+        fromSlug: "tatooine",
+        to: { slug: "dagobah", pin: { x: 0.75, y: 0.5 } },
+        waypoints: [{ x: 0.5, y: 0.25 }],
+        name: "Journey to Dagobah",
+        date: "19 BBY",
+        dateValue: -19,
+        endDateValue: -17,
+      });
+    });
+
+    it("finishes at a pin and arrives when a chosen event starts", () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("Add a traveler...", "Luke");
+      fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
+      clickMap(400, 100);
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
+        button: 0,
+        pointerId: 1,
+      });
+      choose("Arrives at an event", "Battle of Yavin");
+      fireEvent.click(screen.getByRole("button", { name: "Save journey" }));
+
+      expect(editing.onRecordJourney).toHaveBeenCalledWith({
+        travelerSlugs: ["luke"],
+        fromSlug: "tatooine",
+        to: { slug: "yavin" },
+        waypoints: [{ x: 0.5, y: 0.25 }],
+        name: "Journey to Yavin 4",
+        date: "19 BBY",
+        dateValue: -19,
+        endDateValue: 0,
+      });
+    });
+
+    it("says who is where and won't draw the way when the party is apart", () => {
+      renderViewer(editingHandlers());
+      // Steps of 0.5 from 19 BBY: 38 steps reach 0 ABY.
+      stepForward(38);
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("Add a traveler...", "Luke");
+      choose("Add a traveler...", "Obi-Wan");
+
+      const alert = within(screen.getByRole("alert"));
+      expect(alert.getByText("Obi-Wan is dead by then.")).toBeTruthy();
+      expect(
+        screen
+          .getByRole("button", { name: "Draw the way" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
+    });
+
+    it("draws a traveler on the way along the journey's own route", () => {
+      const view = mapFixture();
+      view.events.push({
+        id: "e-journey",
+        name: "Journey to Yavin 4",
+        start: 1,
+        end: 3,
+        significance: "minor",
+        eraId: null,
+        locationId: "yavin",
+        fromLocationId: "tatooine",
+        entityIds: ["han"],
+      });
+      view.visits.push(
+        {
+          entityId: "han",
+          locationId: "tatooine",
+          at: 1,
+          source: { kind: "event", id: "e-journey" },
+          journey: { toLocationId: "yavin", arrives: 3 },
+        },
+        {
+          entityId: "han",
+          locationId: "yavin",
+          at: 3,
+          source: { kind: "event", id: "e-journey" },
+          journey: null,
+        },
+      );
+      // Up the west edge, then east along the top: 600 then 1200 pixels.
+      view.routes.push({
+        id: "route-han",
+        fromEntityId: "tatooine",
+        toEntityId: "yavin",
+        name: null,
+        waypoints: [{ x: 0.2, y: 0.2 }],
+        eventId: "e-journey",
+      });
+      const { container } = renderViewer(undefined, view);
+
+      // 42 steps of 0.5 reach 2 ABY, half way through the journey.
+      stepForward(42);
+
+      const marker = container.querySelector(
+        '[data-moving="Han"]',
+      )!.parentElement!;
+      expect(parseFloat(marker.style.left)).toBeCloseTo(35);
+      expect(parseFloat(marker.style.top)).toBeCloseTo(20);
+      expect(
+        within(screen.getByRole("region", { name: "Under way" })).getByText(
+          "Journey to Yavin 4",
+        ),
+      ).toBeTruthy();
+    });
+  });
+
+  describe("distances", () => {
+    it("sets the scale from a line of known length", () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      fireEvent.click(screen.getByRole("button", { name: "Set scale" }));
+      // Half the 2000-pixel width: 1000 pixels is 50 leagues.
+      clickMap(0, 0);
+      clickMap(400, 0);
+      fireEvent.change(screen.getByLabelText("The line is"), {
+        target: { value: "50" },
+      });
+      fireEvent.change(screen.getByLabelText("Unit"), {
+        target: { value: "leagues" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save scale" }));
+
+      expect(editing.onSetScale).toHaveBeenCalledWith(100, "leagues");
+    });
+
+    it("measures along clicked points on a map with a scale", () => {
+      const view = mapFixture();
+      view.map.distanceAcross = 100;
+      view.map.distanceUnit = "leagues";
+      renderViewer(undefined, view);
+
+      fireEvent.click(screen.getByRole("button", { name: "Measure" }));
+      clickMap(0, 0);
+      clickMap(400, 0);
+      clickMap(400, 200);
+
+      // 1000 pixels across, then 500 down, of a 2000-pixel width.
+      expect(
+        within(screen.getByRole("region", { name: "Measure" })).getByText(
+          "75 leagues",
+        ),
+      ).toBeTruthy();
+    });
+
+    it("offers no measuring on a map without a scale", () => {
+      renderViewer();
+
+      expect(screen.queryByRole("button", { name: "Measure" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Distance" })).toBeNull();
+    });
+  });
+
+  it("draws a waypoint as a dot instead of a pin", () => {
+    const view = mapFixture();
+    view.pins[0]!.waypoint = true;
+    const { container } = renderViewer(undefined, view);
+
+    expect(
+      container
+        .querySelector('[data-pin="Death Star"]')
+        ?.hasAttribute("data-waypoint"),
+    ).toBe(true);
+    expect(
+      container
+        .querySelector('[data-pin="Tatooine"]')
+        ?.hasAttribute("data-waypoint"),
+    ).toBe(false);
   });
 });

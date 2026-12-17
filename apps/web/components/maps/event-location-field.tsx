@@ -15,9 +15,13 @@ export function EventLocationField({
   projectSlug,
   value,
   onChange,
+  label = "Location",
+  placeholder = "Where it happens...",
 }: {
   id: string;
   projectSlug: string;
+  label?: string;
+  placeholder?: string;
   /** The location's slug, or "" for none. */
   value: string;
   onChange: (slug: string) => void;
@@ -38,7 +42,7 @@ export function EventLocationField({
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>
-        Location{" "}
+        {label}{" "}
         <span className="font-normal text-muted-foreground">(optional)</span>
       </Label>
       <Combobox
@@ -49,7 +53,7 @@ export function EventLocationField({
         }))}
         value={value}
         onValueChange={onChange}
-        placeholder={locations === null ? "Loading..." : "Where it happens..."}
+        placeholder={locations === null ? "Loading..." : placeholder}
         searchPlaceholder="Search locations..."
         clearLabel="No location"
       />

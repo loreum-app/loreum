@@ -2,7 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { MapPin as MapPinIcon, Route, Trash2, X } from "lucide-react";
+import {
+  Footprints,
+  MapPin as MapPinIcon,
+  Route,
+  Ruler,
+  Trash2,
+  X,
+} from "lucide-react";
+import { distanceAcrossFor } from "@loreum/references";
 import { Button } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
 import { Combobox } from "@loreum/ui/combobox";
@@ -14,18 +22,31 @@ import type {
   MapPoint,
   MapRoute,
   MapView,
+  RecordJourneyRequest,
 } from "@loreum/types";
 import {
   buildMapModel,
+  distanceLabel,
   eventsNear,
   groupsAt,
+  journeyLine,
+  journeysUnderWay,
+  mapLength,
+  onTheWayAt,
   pathLegs,
   placeOf,
+  routeLine,
   scenesNear,
   storyAt,
+  type MapModel,
 } from "@/lib/maps/model";
 import { formatEraBound } from "@/lib/timeline-dates";
-import { MapCanvas, type RouteDraft } from "./map-canvas";
+import { MapCanvas, type RouteDraft, type Tracing } from "./map-canvas";
+import {
+  JourneyForm,
+  type JourneyEventChoice,
+  type JourneyTravelerChoice,
+} from "./journey-form";
 import { MapTimeBar } from "./map-time-bar";
 
 /** Colors of followed travelers' paths, in the order they are followed. */
@@ -54,7 +75,21 @@ export interface MapEditing {
   onReshapeRoute: (routeId: string, waypoints: MapPoint[]) => void;
   onRenameRoute: (routeId: string, name: string) => void;
   onDeleteRoute: (routeId: string) => void;
+  /** Entities that can travel on a journey. */
+  travelerChoices: JourneyTravelerChoice[];
+  /** Timeline events a journey can arrive at. */
+  events: JourneyEventChoice[];
+  /** Saves a journey; resolves to whether it was saved. */
+  onRecordJourney: (request: RecordJourneyRequest) => Promise<boolean>;
+  /** Sets the map's scale, or clears it with nulls. */
+  onSetScale: (distanceAcross: number | null, unit: string | null) => void;
 }
+
+/** A tool that takes the map's clicks. */
+type Tool =
+  | { kind: "journey"; tracing: Tracing | null }
+  | { kind: "measure"; points: MapPoint[] }
+  | { kind: "scale"; points: MapPoint[] };
 
 export interface MapViewerProps {
   view: MapView;
@@ -85,6 +120,7 @@ export function MapViewer({
   const [chosenPlacing, setPlacing] = useState<MapPlace | null>(null);
   const [chosenRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [chosenDrawing, setDrawing] = useState<RouteDraft | null>(null);
+  const [chosenTool, setTool] = useState<Tool | null>(null);
 
   // A reload after an edit can remove a followed traveler or the selected
   // pin, and placing ends with editing.
@@ -93,6 +129,16 @@ export function MapViewer({
     chosenPinId && model.pinsById.has(chosenPinId) ? chosenPinId : null;
   const placing = editing ? chosenPlacing : null;
   const drawing = editing ? chosenDrawing : null;
+  // Measuring works without editing; the other tools end with editing, and
+  // measuring needs a scale.
+  const tool =
+    chosenTool?.kind === "measure"
+      ? view.map.distanceAcross !== null
+        ? chosenTool
+        : null
+      : editing
+        ? chosenTool
+        : null;
   const selectedRoute =
     chosenRouteId !== null
       ? (model.routesById.get(chosenRouteId) ?? null)
@@ -106,6 +152,30 @@ export function MapViewer({
     setSelectedRouteId(id);
     if (id) setSelectedPinId(null);
   };
+
+  // While measuring or setting the scale, Escape stops and Backspace takes
+  // back the last point.
+  useEffect(() => {
+    if (!tool || tool.kind === "journey") return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("input, textarea, [contenteditable]")
+      ) {
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setTool(null);
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        setTool({ ...tool, points: tool.points.slice(0, -1) });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tool]);
 
   // While a route is being drawn, Escape stops drawing and Backspace takes
   // back the last waypoint.
@@ -137,6 +207,29 @@ export function MapViewer({
 
   const tolerance = model.steps.small;
   const groups = groupsAt(model, at, showDead);
+  const movers = onTheWayAt(model, at, showDead);
+  const underWay = journeysUnderWay(model, at);
+  const tracing: Tracing | null =
+    tool?.kind === "journey"
+      ? tool.tracing
+      : tool
+        ? {
+            start: null,
+            points: tool.points,
+            onAdd: (point) => {
+              // A scale is set from a line of two points.
+              if (tool.kind === "scale" && tool.points.length >= 2) return;
+              setTool({ ...tool, points: [...tool.points, point] });
+            },
+          }
+        : null;
+  const startTool = (next: Tool) => {
+    setPlacing(null);
+    setDrawing(null);
+    setSelectedRouteId(null);
+    setSelectedPinId(null);
+    setTool(next);
+  };
   const events = eventsNear(model, at, tolerance);
   const scenes = scenesNear(model, at, tolerance);
   const activePlaceIds = new Set([
@@ -271,12 +364,56 @@ export function MapViewer({
         </section>
       )}
 
+      {editing &&
+        (tool?.kind === "journey" ? (
+          <JourneyForm
+            model={model}
+            at={at}
+            travelerChoices={editing.travelerChoices}
+            locations={editing.locations}
+            events={editing.events}
+            onTrace={(next) => setTool({ kind: "journey", tracing: next })}
+            onSave={editing.onRecordJourney}
+            onClose={() => setTool(null)}
+          />
+        ) : (
+          <section aria-label="Journeys" className="space-y-2">
+            <h2 className="text-sm font-semibold">Journeys</h2>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={view.pins.length === 0}
+              onClick={() => startTool({ kind: "journey", tracing: null })}
+            >
+              <Footprints />
+              Record a journey
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Travelers move along the way as the time changes.
+            </p>
+          </section>
+        ))}
+
+      <DistancePanel
+        model={model}
+        tool={tool}
+        editing={editing}
+        onStart={startTool}
+        onStop={() => setTool(null)}
+      />
+
       {selectedRoute && (
         <RoutePanel
           // A rename or an undo gives the name field the route's new name.
           key={`${selectedRoute.id}:${selectedRoute.name ?? ""}`}
           route={selectedRoute}
           ends={routeEnds(selectedRoute)}
+          length={lengthOf(model, routeLine(model, selectedRoute))}
+          journeyName={
+            selectedRoute.eventId
+              ? (model.eventsById.get(selectedRoute.eventId)?.name ?? null)
+              : null
+          }
           placeLink={placeLink}
           editing={editing}
           onClose={() => setSelectedRouteId(null)}
@@ -370,6 +507,26 @@ export function MapViewer({
         />
       </section>
 
+      {underWay.length > 0 && (
+        <section aria-label="Under way" className="space-y-2">
+          <h2 className="text-sm font-semibold">Under way</h2>
+          <StoryList
+            items={underWay.map((journey) => {
+              const length = lengthOf(model, journeyLine(model, journey));
+              const from = model.placesById.get(journey.fromLocationId!)?.name;
+              return {
+                key: journey.id,
+                when: `${time(journey.start)} to ${time(journey.end)}`,
+                name: journey.name,
+                place: `from ${from ?? "?"}${length ? `, ${length}` : ""}`,
+                onSelect: () => selectPin(journey.locationId),
+              };
+            })}
+            empty=""
+          />
+        </section>
+      )}
+
       <section aria-label="Who is where" className="space-y-2">
         <h2 className="text-sm font-semibold">Who is where</h2>
         {groups.length === 0 ? (
@@ -446,7 +603,9 @@ export function MapViewer({
                     <span className="text-muted-foreground">
                       {where === null
                         ? "hasn't appeared yet"
-                        : `${where.dead ? "died at" : "at"} ${where.place?.name ?? "an unknown place"}${where.onMap ? "" : " (not on this map)"}`}
+                        : where.goingTo && !where.dead
+                          ? `on the way to ${where.goingTo.name}`
+                          : `${where.dead ? "died at" : "at"} ${where.place?.name ?? "an unknown place"}${where.onMap ? "" : " (not on this map)"}`}
                     </span>
                   </span>
                   <Button
@@ -480,6 +639,13 @@ export function MapViewer({
             routes={view.routes}
             paths={paths}
             activePlaceIds={activePlaceIds}
+            movers={movers.map((mover) => ({
+              id: mover.traveler.id,
+              name: mover.traveler.name,
+              point: mover.point,
+              dead: mover.dead,
+            }))}
+            tracing={tracing}
             selectedPinId={selectedPinId}
             onSelectPin={selectPin}
             selectedRouteId={selectedRoute?.id ?? null}
@@ -522,11 +688,17 @@ export function MapViewer({
 function RoutePanel({
   route,
   ends,
+  length,
+  journeyName,
   placeLink,
   editing,
   onClose,
 }: {
   route: MapRoute;
+  /** The route's length as text, when the map has a scale. */
+  length: string | null;
+  /** The journey the route belongs to; null for a road. */
+  journeyName: string | null;
   ends: {
     from: { slug: string; name: string } | null;
     to: { slug: string; name: string } | null;
@@ -546,7 +718,7 @@ function RoutePanel({
       <div className="flex items-start justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold">
           <Route className="size-4 text-primary" aria-hidden />
-          {route.name ?? "Route"}
+          {route.name ?? (journeyName ? "Journey route" : "Route")}
         </h2>
         <Button
           variant="ghost"
@@ -561,6 +733,8 @@ function RoutePanel({
         Between {ends.from ? placeLink(ends.from.slug, ends.from.name) : "?"}{" "}
         and {ends.to ? placeLink(ends.to.slug, ends.to.name) : "?"}
       </p>
+      {journeyName && <p>The way of {journeyName}</p>}
+      {length && <p>{length}</p>}
       {editing && (
         <>
           <div className="space-y-1">
@@ -679,5 +853,167 @@ function StoryList({
         );
       })}
     </ul>
+  );
+}
+
+/** A line's length as text, or null without a line or a scale. */
+function lengthOf(
+  model: MapModel,
+  line: readonly MapPoint[] | null,
+): string | null {
+  const length = line ? mapLength(model, line) : null;
+  return length === null
+    ? null
+    : distanceLabel(length, model.view.map.distanceUnit);
+}
+
+/**
+ * The map's scale and the measure tool. With a scale anyone can measure;
+ * while editing the author sets the scale by drawing a line of known length,
+ * or clears it.
+ */
+function DistancePanel({
+  model,
+  tool,
+  editing,
+  onStart,
+  onStop,
+}: {
+  model: MapModel;
+  tool: Tool | null;
+  editing?: MapEditing;
+  onStart: (tool: Tool) => void;
+  onStop: () => void;
+}) {
+  const map = model.view.map;
+  const [lengthText, setLengthText] = useState("");
+  const [unit, setUnit] = useState(map.distanceUnit ?? "miles");
+  const scaled = map.distanceAcross !== null;
+  if (!scaled && !editing) return null;
+
+  if (tool?.kind === "measure") {
+    const total = mapLength(model, tool.points) ?? 0;
+    return (
+      <section aria-label="Measure" className="space-y-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+          <Ruler className="size-4 text-primary" aria-hidden />
+          Measure
+        </h2>
+        <p>
+          {tool.points.length < 2
+            ? "Click the map at each point to measure along."
+            : distanceLabel(total, map.distanceUnit)}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          Backspace takes back a point; Escape stops.
+        </p>
+        <Button variant="outline" size="sm" onClick={onStop}>
+          Done
+        </Button>
+      </section>
+    );
+  }
+
+  if (tool?.kind === "scale" && editing) {
+    const [a, b] = tool.points;
+    const length = Number(lengthText);
+    const distanceAcross =
+      a && b && length > 0 ? distanceAcrossFor(a, b, length, map) : null;
+    return (
+      <section aria-label="Set the scale" className="space-y-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+          <Ruler className="size-4 text-primary" aria-hidden />
+          Set the scale
+        </h2>
+        {!b ? (
+          <p>Click two points on the map whose distance you know.</p>
+        ) : (
+          <>
+            <div className="flex gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
+                <Label htmlFor="map-scale-length" className="text-xs">
+                  The line is
+                </Label>
+                <Input
+                  id="map-scale-length"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={lengthText}
+                  onChange={(event) => setLengthText(event.target.value)}
+                  className="h-8"
+                />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <Label htmlFor="map-scale-unit" className="text-xs">
+                  Unit
+                </Label>
+                <Input
+                  id="map-scale-unit"
+                  value={unit}
+                  maxLength={40}
+                  onChange={(event) => setUnit(event.target.value)}
+                  className="h-8"
+                />
+              </div>
+            </div>
+            <Button
+              size="sm"
+              disabled={distanceAcross === null || unit.trim() === ""}
+              onClick={() => {
+                editing.onSetScale(distanceAcross, unit.trim());
+                onStop();
+              }}
+            >
+              Save scale
+            </Button>
+          </>
+        )}
+        <Button variant="ghost" size="sm" onClick={onStop}>
+          Cancel
+        </Button>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Distance" className="space-y-2">
+      <h2 className="text-sm font-semibold">Distance</h2>
+      <p className="text-muted-foreground">
+        {scaled
+          ? `${distanceLabel(map.distanceAcross!, map.distanceUnit)} across the map.`
+          : "This map has no scale, so it shows no distances."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {scaled && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onStart({ kind: "measure", points: [] })}
+          >
+            <Ruler />
+            Measure
+          </Button>
+        )}
+        {editing && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onStart({ kind: "scale", points: [] })}
+          >
+            Set scale
+          </Button>
+        )}
+        {editing && scaled && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => editing.onSetScale(null, null)}
+          >
+            Clear scale
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }
