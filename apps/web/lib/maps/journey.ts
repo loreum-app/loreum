@@ -1,20 +1,19 @@
 import type { GalaxyCalendar, RecordJourneyRequest } from "@loreum/types";
 import {
   customDateLabel,
-  eraYearToValue,
   formatIsoDate,
-  parseIsoDate,
   roundCustomValue,
   shiftLocalDate,
 } from "@/lib/timeline-dates";
-import { valueToEraYear } from "@/lib/timeline-chart/calendar";
-import { whereaboutsAt, type MapModel } from "./model";
+import { departureAt, whereaboutsAt } from "@loreum/references";
+import type { MapModel } from "./model";
 
 /*
  * The rules of the journey form. Dates are chart values (see
  * lib/timeline-chart/calendar): local midnight in epoch milliseconds in a
  * standard calendar, where lengths are whole days, and the world's own
- * values in a custom one, where lengths are in those values.
+ * values in a custom one, where lengths are in those values. ./time converts
+ * them to and from map positions.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,11 +29,9 @@ export interface JourneyStart {
 }
 
 /**
- * Where a party is when it leaves at `at` (a map position). Travelers with
- * no place yet join the others. Everyone else must be at one place: a
- * traveler who is dead, on the way somewhere, or at another place stops the
- * journey, and the problems say who is where so the author can record
- * separate journeys.
+ * Where a party is when it leaves at `at` (a map position), by the rule the
+ * API also applies (departureAt in @loreum/references). The problems say
+ * who is where, so the author can record separate journeys.
  */
 export function journeyStart(
   model: MapModel,
@@ -43,31 +40,19 @@ export function journeyStart(
 ): JourneyStart {
   const placeName = (id: string) => model.placesById.get(id)?.name ?? id;
   const name = (id: string) => model.travelersById.get(id)?.name ?? id;
-  const byPlace = new Map<string, string[]>();
-  const problems: string[] = [];
-  for (const id of travelerIds) {
-    const where = whereaboutsAt(model, id, at);
-    if (where.kind === "dead") {
-      problems.push(`${name(id)} is dead by then.`);
-    } else if (where.kind === "on the way") {
-      problems.push(
-        `${name(id)} is on the way to ${placeName(where.toPlaceId)}.`,
-      );
-    } else if (where.kind === "at") {
-      byPlace.set(where.placeId, [...(byPlace.get(where.placeId) ?? []), id]);
-    }
-  }
-  if (byPlace.size > 1) {
-    for (const [placeId, ids] of byPlace) {
-      problems.push(
-        `${ids.map(name).join(", ")} ${ids.length === 1 ? "is" : "are"} at ${placeName(placeId)}.`,
-      );
-    }
-  }
-  const [only] = byPlace.keys();
+  const departure = departureAt(model.counted, model.lives, travelerIds, at);
   return {
-    fromPlaceId: problems.length === 0 && byPlace.size === 1 ? only! : null,
-    problems,
+    fromPlaceId: departure.fromLocationId,
+    problems: departure.problems.map((problem) => {
+      switch (problem.kind) {
+        case "dead":
+          return `${name(problem.entityId)} is dead by then.`;
+        case "on the way":
+          return `${name(problem.entityId)} is on the way to ${placeName(problem.toLocationId)}.`;
+        case "apart":
+          return `${problem.entityIds.map(name).join(", ")} ${problem.entityIds.length === 1 ? "is" : "are"} at ${placeName(problem.locationId)}.`;
+      }
+    }),
   };
 }
 
@@ -93,22 +78,11 @@ export function travelersAt(
   const here: string[] = [];
   const unplaced: string[] = [];
   for (const id of candidateIds) {
-    const where = whereaboutsAt(model, id, at);
-    if (where.kind === "at" && where.placeId === placeId) here.push(id);
+    const where = whereaboutsAt(model.counted, model.lives, id, at);
+    if (where.kind === "at" && where.locationId === placeId) here.push(id);
     else if (where.kind === "nowhere") unplaced.push(id);
   }
   return { here, unplaced };
-}
-
-/** The chart value for a map position, at the start of its day in a standard calendar. */
-export function chartValueAt(position: number, mode: Mode): number {
-  if (mode === "custom") return roundCustomValue(position);
-  return parseIsoDate(formatIsoDate(eraYearToValue(position)))!;
-}
-
-/** The map position of a chart value. */
-export function positionOf(value: number, mode: Mode): number {
-  return mode === "custom" ? value : valueToEraYear(value);
 }
 
 /** When a journey of `length` that leaves at `leaves` arrives. */

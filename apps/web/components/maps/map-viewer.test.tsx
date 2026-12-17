@@ -252,6 +252,36 @@ describe("MapViewer", () => {
     expect(panel.queryByRole("button", { name: "Delete route" })).toBeNull();
   });
 
+  it("selects a route from the keyboard", () => {
+    renderViewer();
+
+    const route = screen.getByRole("button", { name: "Route The Dune Run" });
+    expect(route.getAttribute("tabindex")).toBe("0");
+    fireEvent.keyDown(route, { key: "Enter" });
+
+    expect(screen.getByRole("region", { name: "The Dune Run" })).toBeTruthy();
+  });
+
+  it("keeps the time inside the range when a reload narrows it", () => {
+    const editing = editingHandlers();
+    const { rerender } = renderViewer(editing);
+    stepForward(44);
+    expect(screen.getByText("3 ABY")).toBeTruthy();
+
+    const narrowed = mapFixture();
+    narrowed.range = { start: -19, end: 0 };
+    rerender(
+      <MapViewer
+        view={narrowed}
+        entityHref={(slug) => `/e/${slug}`}
+        mapHref={(slug) => `/m/${slug}`}
+        editing={editing}
+      />,
+    );
+
+    expect(screen.getByText("0 ABY")).toBeTruthy();
+  });
+
   it("moves a selected route's waypoint by dragging it while editing", () => {
     const editing = editingHandlers();
     renderViewer(editing);
@@ -442,6 +472,342 @@ describe("MapViewer", () => {
           .getByRole("button", { name: "Draw the way" })
           .hasAttribute("disabled"),
       ).toBe(true);
+    });
+
+    /** Opens the journey form with Luke leaving Tatooine and starts the way. */
+    function startLukesJourney() {
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+      choose("From", "Tatooine");
+      choose("Add someone at Tatooine...", "Luke");
+      fireEvent.click(screen.getByRole("button", { name: "Draw the way" }));
+    }
+
+    const endAtYavin = () =>
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Yavin 4" }), {
+        button: 0,
+        pointerId: 1,
+      });
+
+    const saveButton = () =>
+      screen.getByRole("button", { name: "Save journey" });
+
+    const arrivesField = () =>
+      document.getElementById("journey-arrives") as HTMLInputElement;
+
+    it("keeps the leaving date once the way is drawn, while the slider moves on", () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      startLukesJourney();
+      stepForward(4);
+      expect(screen.getByText("Luke leaves on 19 BBY.")).toBeTruthy();
+      endAtYavin();
+      stepForward(2);
+      expect(screen.getByText("Luke leaves on 19 BBY.")).toBeTruthy();
+      fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+        target: { value: "2" },
+      });
+      fireEvent.click(saveButton());
+
+      expect(editing.onRecordJourney).toHaveBeenCalledWith({
+        travelerSlugs: ["luke"],
+        fromSlug: "tatooine",
+        to: { slug: "yavin" },
+        waypoints: [],
+        name: "Journey to Yavin 4",
+        date: "19 BBY",
+        dateValue: -19,
+        endDateValue: -17,
+      });
+    });
+
+    it("won't save once a change to the world puts a traveler elsewhere when they leave", () => {
+      const editing = editingHandlers();
+      const { rerender } = renderViewer(editing);
+      startLukesJourney();
+      endAtYavin();
+      fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+        target: { value: "2" },
+      });
+
+      // Another tab records Luke on the Death Star at 19 BBY.
+      const changed = mapFixture();
+      changed.visits.push({
+        entityId: "luke",
+        locationId: "death-star",
+        at: -19,
+        source: { kind: "event", id: "e-elsewhere" },
+        journey: null,
+      });
+      rerender(
+        <MapViewer
+          view={changed}
+          entityHref={(slug) => `/e/${slug}`}
+          mapHref={(slug) => `/m/${slug}`}
+          editing={editing}
+        />,
+      );
+
+      expect(
+        within(screen.getByRole("alert")).getByText("Luke is at Death Star."),
+      ).toBeTruthy();
+      expect(saveButton().hasAttribute("disabled")).toBe(true);
+    });
+
+    it("finishes at a new place where the way ends", () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      startLukesJourney();
+      clickMap(400, 100);
+      clickMap(600, 200);
+      fireEvent.click(screen.getByRole("button", { name: "Finish here" }));
+      fireEvent.change(screen.getByLabelText("Name of the new place"), {
+        target: { value: "Ford camp" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+        target: { value: "1" },
+      });
+      fireEvent.click(saveButton());
+
+      expect(editing.onRecordJourney).toHaveBeenCalledWith({
+        travelerSlugs: ["luke"],
+        fromSlug: "tatooine",
+        to: {
+          newPlace: { name: "Ford camp", x: 0.75, y: 0.5, waypoint: true },
+        },
+        waypoints: [{ x: 0.5, y: 0.25 }],
+        name: "Journey to Ford camp",
+        date: "19 BBY",
+        dateValue: -19,
+        endDateValue: -18,
+      });
+    });
+
+    it("takes back one point of the way on Backspace", () => {
+      const editing = editingHandlers();
+      renderViewer(editing);
+
+      startLukesJourney();
+      clickMap(400, 100);
+      clickMap(600, 200);
+      fireEvent.keyDown(window, { key: "Backspace" });
+      endAtYavin();
+      fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+        target: { value: "1" },
+      });
+      fireEvent.click(saveButton());
+
+      expect(editing.onRecordJourney).toHaveBeenCalledWith(
+        expect.objectContaining({ waypoints: [{ x: 0.5, y: 0.25 }] }),
+      );
+    });
+
+    describe("in a custom calendar without before-zero labels", () => {
+      const plainView = () => {
+        const view = mapFixture();
+        view.calendar.timelineBeforeZeroSuffix = null;
+        view.calendar.timelineLabelSuffix = null;
+        return view;
+      };
+
+      it("arrives on a typed date and works out the length", () => {
+        const editing = editingHandlers();
+        renderViewer(editing, plainView());
+
+        startLukesJourney();
+        endAtYavin();
+        fireEvent.change(arrivesField(), { target: { value: "-15.5" } });
+
+        expect(screen.getByLabelText("Length (calendar units)")).toHaveProperty(
+          "value",
+          "3.5",
+        );
+        fireEvent.click(saveButton());
+        expect(editing.onRecordJourney).toHaveBeenCalledWith(
+          expect.objectContaining({ dateValue: -19, endDateValue: -15.5 }),
+        );
+      });
+
+      it("keeps a cleared arrival empty and won't save without one", () => {
+        renderViewer(editingHandlers(), plainView());
+
+        startLukesJourney();
+        endAtYavin();
+        fireEvent.change(screen.getByLabelText("Length (calendar units)"), {
+          target: { value: "2" },
+        });
+        expect(arrivesField().value).toBe("-17");
+        fireEvent.change(arrivesField(), { target: { value: "" } });
+
+        expect(arrivesField().value).toBe("");
+        expect(screen.getByLabelText("Length (calendar units)")).toHaveProperty(
+          "value",
+          "",
+        );
+        expect(saveButton().hasAttribute("disabled")).toBe(true);
+      });
+    });
+
+    describe("in a standard calendar", () => {
+      // Luke is on Tatooine from the start of 2024.
+      const standardView = () => {
+        const view = mapFixture();
+        view.calendar = {
+          ...view.calendar,
+          timelineMode: "standard",
+          timelineLabelSuffix: null,
+          timelineBeforeZeroSuffix: null,
+        };
+        view.range = { start: 2024, end: 2025 };
+        view.eras = [];
+        view.events = [];
+        view.scenes = [];
+        view.visits = [
+          {
+            entityId: "luke",
+            locationId: "tatooine",
+            at: 2024,
+            source: { kind: "event", id: "e-start" },
+            journey: null,
+          },
+        ];
+        return view;
+      };
+
+      const typeDate = (field: HTMLInputElement, text: string) => {
+        fireEvent.change(field, { target: { value: text } });
+        fireEvent.blur(field);
+      };
+
+      it("arrives a typed number of days after leaving", () => {
+        const editing = editingHandlers();
+        renderViewer(editing, standardView());
+
+        startLukesJourney();
+        endAtYavin();
+        fireEvent.change(screen.getByLabelText("Length (days)"), {
+          target: { value: "9" },
+        });
+        fireEvent.click(saveButton());
+
+        expect(editing.onRecordJourney).toHaveBeenCalledWith(
+          expect.objectContaining({
+            date: "2024-01-01",
+            endDate: "2024-01-10",
+          }),
+        );
+      });
+
+      it("arrives on a typed date and works out the days", () => {
+        const editing = editingHandlers();
+        renderViewer(editing, standardView());
+
+        startLukesJourney();
+        endAtYavin();
+        typeDate(arrivesField(), "2024-02-01");
+
+        expect(screen.getByLabelText("Length (days)")).toHaveProperty(
+          "value",
+          "31",
+        );
+        fireEvent.click(saveButton());
+        expect(editing.onRecordJourney).toHaveBeenCalledWith(
+          expect.objectContaining({
+            date: "2024-01-01",
+            endDate: "2024-02-01",
+          }),
+        );
+      });
+
+      it("won't save once the arrival date is cleared", () => {
+        renderViewer(editingHandlers(), standardView());
+
+        startLukesJourney();
+        endAtYavin();
+        typeDate(arrivesField(), "2024-02-01");
+        typeDate(arrivesField(), "");
+
+        expect(arrivesField().value).toBe("");
+        expect(screen.getByLabelText("Length (days)")).toHaveProperty(
+          "value",
+          "",
+        );
+        expect(saveButton().hasAttribute("disabled")).toBe(true);
+      });
+    });
+
+    it("starts with no leaving date on a map with no timeline", () => {
+      const view = mapFixture();
+      view.range = null;
+      renderViewer(editingHandlers(), view);
+
+      fireEvent.click(screen.getByRole("button", { name: "Record a journey" }));
+
+      expect(screen.getByLabelText("Leaves")).toHaveProperty("value", "");
+    });
+
+    describe("with other tools", () => {
+      const scaledView = () => {
+        const view = mapFixture();
+        view.map.distanceAcross = 100;
+        view.map.distanceUnit = "leagues";
+        return view;
+      };
+
+      it("keeps a journey in progress and holds back the other tools until it ends", () => {
+        renderViewer(editingHandlers(), scaledView(), true);
+
+        startLukesJourney();
+        clickMap(400, 100);
+
+        for (const name of ["Measure", "Set scale", "Draw route"]) {
+          expect(
+            screen.getByRole("button", { name }).hasAttribute("disabled"),
+          ).toBe(true);
+        }
+        expect(
+          within(screen.getByRole("region", { name: "Distance" })).getByText(
+            "Save or cancel the journey first.",
+          ),
+        ).toBeTruthy();
+        const journey = within(
+          screen.getByRole("region", { name: "Record a journey" }),
+        );
+        expect(journey.getByText(/From/).textContent).toContain("Tatooine");
+
+        fireEvent.click(journey.getByRole("button", { name: "Close" }));
+        expect(
+          screen
+            .getByRole("button", { name: "Measure" })
+            .hasAttribute("disabled"),
+        ).toBe(false);
+      });
+
+      it("holds back journeys and measuring while a route is drawn", () => {
+        renderViewer(editingHandlers(), scaledView());
+
+        fireEvent.click(screen.getByRole("button", { name: "Draw route" }));
+
+        for (const name of ["Record a journey", "Measure", "Set scale"]) {
+          expect(
+            screen.getByRole("button", { name }).hasAttribute("disabled"),
+          ).toBe(true);
+        }
+      });
+
+      it("stops placing a location when a journey starts", () => {
+        renderViewer(editingHandlers(), mapFixture(), true);
+
+        choose("Choose a location...", "Dagobah");
+        expect(screen.getByText(/Click the map to place/)).toBeTruthy();
+        fireEvent.click(
+          screen.getByRole("button", { name: "Record a journey" }),
+        );
+
+        expect(screen.queryByText(/Click the map to place/)).toBeNull();
+      });
     });
 
     it("draws a traveler on the way along the journey's own route", () => {
