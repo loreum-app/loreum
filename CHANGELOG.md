@@ -17,6 +17,7 @@
 - Finishing two checkouts at once charges you once: the second is refunded and canceled.
 - Read-only worlds are marked in your list of worlds, and their editing controls are hidden.
 - Renewal and plan end dates show the same day in every time zone.
+- The pricing page says who Pro's players are for: game masters and their tabletop groups.
 
 ### Templates
 
