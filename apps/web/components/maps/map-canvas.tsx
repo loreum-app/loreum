@@ -99,10 +99,13 @@ export interface MapCanvasProps {
   selectedRouteId: string | null;
   onSelectRoute: (routeId: string | null) => void;
   /**
-   * While set, pins can be dragged, a click on the map places this location,
-   * and the selected route's waypoints can be dragged, added, and removed.
+   * While set, routes can be drawn and the selected route's waypoints can be
+   * dragged, added, and removed; with movesPins, pins can also be dragged and
+   * a click on the map places the location being placed.
    */
   editing?: {
+    /** Pins can be dragged; otherwise a press on a pin only selects it. */
+    movesPins: boolean;
     placing: { slug: string; name: string } | null;
     onPlace: (slug: string, x: number, y: number) => void;
     onMove: (slug: string, x: number, y: number) => void;
@@ -612,7 +615,7 @@ export function MapCanvas({
                   return;
                 }
                 onSelectPin(pin.entityId);
-                if (!editing || event.button !== 0) return;
+                if (!editing?.movesPins || event.button !== 0) return;
                 startDrag(event, {
                   kind: "pin",
                   slug: pin.slug,
@@ -644,10 +647,9 @@ export function MapCanvas({
                       title={pin.name}
                       className={cn(
                         "group absolute -top-1.5 -left-1.5 flex items-center whitespace-nowrap",
-                        editing &&
-                          (drawing || tracing
-                            ? "cursor-pointer"
-                            : "cursor-move"),
+                        drawing || tracing
+                          ? "cursor-pointer"
+                          : editing?.movesPins && "cursor-move",
                       )}
                       onPointerDown={onPinDown}
                       onClick={() => {
@@ -680,10 +682,9 @@ export function MapCanvas({
                       // beside the marker's head, so nothing covers the place.
                       className={cn(
                         "group absolute bottom-0 -left-2.5 flex items-start gap-1 whitespace-nowrap",
-                        editing &&
-                          (drawing || tracing
-                            ? "cursor-pointer"
-                            : "cursor-move"),
+                        drawing || tracing
+                          ? "cursor-pointer"
+                          : editing?.movesPins && "cursor-move",
                       )}
                       onPointerDown={onPinDown}
                       onClick={() => {

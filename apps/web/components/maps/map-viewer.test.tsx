@@ -26,13 +26,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderViewer(editing?: MapEditing, view: MapView = mapFixture()) {
+function renderViewer(
+  editing?: MapEditing,
+  view: MapView = mapFixture(),
+  movingPins = false,
+) {
   return render(
     <MapViewer
       view={view}
       entityHref={(slug) => `/e/${slug}`}
       mapHref={(slug) => `/m/${slug}`}
       editing={editing}
+      movingPins={movingPins}
     />,
   );
 }
@@ -136,9 +141,9 @@ describe("MapViewer", () => {
     expect(followed.getByText("at Tatooine")).toBeTruthy();
   });
 
-  it("offers unplaced locations and removes the selected pin while editing", () => {
+  it("offers unplaced locations and removes the selected pin while editing pins", () => {
     const editing = editingHandlers();
-    renderViewer(editing);
+    renderViewer(editing, mapFixture(), true);
 
     fireEvent.click(screen.getByRole("button", { name: "Tatooine, 2 here" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove pin" }));
@@ -146,6 +151,20 @@ describe("MapViewer", () => {
     expect(editing.onRemove).toHaveBeenCalledWith("tatooine");
     expect(
       screen.getByRole("region", { name: "Place a location" }),
+    ).toBeTruthy();
+  });
+
+  it("offers journeys but not pin placing or removal outside Edit pins", () => {
+    renderViewer(editingHandlers());
+
+    fireEvent.click(screen.getByRole("button", { name: "Tatooine, 2 here" }));
+
+    expect(screen.queryByRole("button", { name: "Remove pin" })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "Place a location" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Record a journey" }),
     ).toBeTruthy();
   });
 
