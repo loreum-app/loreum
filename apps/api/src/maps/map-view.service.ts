@@ -203,9 +203,11 @@ export class MapViewService {
       // A journey is left out when the cutoff hides the place it leaves from.
       const fromLocationId = row.travelledFromId;
       if (fromLocationId !== null && !shownEntity(fromLocationId)) return [];
-      const journeyArrives = extent.end;
-      // An event running past the cutoff shows as running up to it.
-      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
+      // An event running past the cutoff shows as running up to it, and a
+      // journey's arrival after the cutoff isn't told (see map-positions).
+      const endsAfterCutoff = cutoff !== null && extent.end > cutoff.at;
+      if (cutoff && endsAfterCutoff) extent.end = cutoff.at;
+      const arrives = endsAfterCutoff ? null : extent.end;
       const entityIds = row.entities
         .map((link) => link.entityId)
         .filter(shownEntity);
@@ -229,13 +231,13 @@ export class MapViewService {
           locationId: fromLocationId,
           at: extent.start,
           source,
-          journey: { toLocationId: row.locationId, arrives: journeyArrives },
+          journey: { toLocationId: row.locationId, arrives },
         });
-        if (!cutoff || journeyArrives <= cutoff.at) {
+        if (arrives !== null) {
           visits.push({
             entityId,
             locationId: row.locationId,
-            at: journeyArrives,
+            at: arrives,
             source,
             journey: null,
           });
@@ -383,7 +385,11 @@ export class MapViewService {
           : range,
       eras,
       // A pin's other maps show the pinned place, so they are shown with it.
-      pins: pins.filter((pin) => shownEntity(pin.entityId)),
+      // A pin names its place by entityId, which showAsOf doesn't treat as
+      // the place's own id, so the name it goes by at the cutoff is set here.
+      pins: pins
+        .filter((pin) => shownEntity(pin.entityId))
+        .map((pin) => ({ ...pin, ...cutoff?.asOf.get(pin.entityId) })),
       // A route is shown only when both places it joins are, and a
       // journey's route only with its journey.
       routes: routes.filter(

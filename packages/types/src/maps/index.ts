@@ -81,8 +81,12 @@ export interface MapVisitView {
   locationId: string;
   at: number;
   source: { kind: "event" | "scene"; id: string };
-  /** Set on a journey's departure visit: where and when it arrives. */
-  journey: { toLocationId: string; arrives: number } | null;
+  /**
+   * Set on a journey's departure visit: where and when it arrives. The
+   * public map sends a null arrival for a journey that arrives after the
+   * story cutoff.
+   */
+  journey: { toLocationId: string; arrives: number | null } | null;
 }
 
 /** A placeable timeline event set at a location. */

@@ -48,6 +48,11 @@ export interface MapModel {
   travelersById: ReadonlyMap<string, MapTraveler>;
   lives: ReadonlyMap<string, MapLife>;
   counted: CountedVisits;
+  /**
+   * Journeys whose arrival isn't told: on the public map, those arriving
+   * after the story cutoff, whose event ends at the cutoff.
+   */
+  untoldArrivals: ReadonlySet<string>;
 }
 
 export function buildMapModel(view: MapView): MapModel {
@@ -77,6 +82,13 @@ export function buildMapModel(view: MapView): MapModel {
     travelersById: new Map(view.travelers.map((t) => [t.id, t])),
     lives,
     counted: countVisits(view.visits, lives),
+    untoldArrivals: new Set(
+      view.visits.flatMap((visit) =>
+        visit.journey && visit.journey.arrives === null
+          ? [visit.source.id]
+          : [],
+      ),
+    ),
   };
 }
 
@@ -463,11 +475,17 @@ export function waypointInsertIndex(
   return best;
 }
 
-/** Journeys under way at `at`: they have left and not yet arrived. */
+/**
+ * Journeys under way at `at`: they have left and not yet arrived. One whose
+ * arrival isn't told is still under way at its end, the story cutoff.
+ */
 export function journeysUnderWay(model: MapModel, at: number): MapEvent[] {
   return model.view.events.filter(
     (event) =>
-      event.fromLocationId !== null && event.start <= at && at < event.end,
+      event.fromLocationId !== null &&
+      event.start <= at &&
+      (at < event.end ||
+        (at === event.end && model.untoldArrivals.has(event.id))),
   );
 }
 

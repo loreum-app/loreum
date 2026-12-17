@@ -11,7 +11,9 @@
  * A journey is an event with a travelled-from place. Its participants make a
  * departure visit at that place at the event's start, carrying the
  * destination and arrival, and an arrival visit at the destination at its
- * end. Between the two the entity is on the way (see positionsAt).
+ * end. Between the two the entity is on the way (see positionsAt). The
+ * public map doesn't tell when a journey arrives after the story cutoff: its
+ * departure visit has a null arrival and no arrival visit follows it.
  */
 
 import { lifeLabelKind } from "./entity-life";
@@ -24,9 +26,10 @@ export interface MapVisit {
   source: { kind: "event" | "scene"; id: string };
   /**
    * Set on a journey's departure visit: where the journey goes and when it
-   * arrives there. `source` is the journey's event.
+   * arrives there, or null when the arrival is after the story cutoff and
+   * isn't told. `source` is the journey's event.
    */
-  journey?: { toLocationId: string; arrives: number } | null;
+  journey?: { toLocationId: string; arrives: number | null } | null;
 }
 
 /** An entity part way through a journey (see positionsAt). */
@@ -150,9 +153,14 @@ function lastVisitIndex(list: readonly MapVisit[], at: number): number {
   return found;
 }
 
+/** Where a traveler is drawn on a journey whose arrival isn't told. */
+const UNTOLD_ARRIVAL_PROGRESS = 0.5;
+
 /**
  * Where a journey's departure visit has the entity at `at`: part way along,
- * or null once it has arrived. `until` stops the clock, for a death.
+ * or null once it has arrived. `until` stops the clock, for a death. A
+ * journey whose arrival isn't told never arrives, and its traveler is drawn
+ * halfway along, since how far it has gone would hint at when it arrives.
  */
 function journeyProgress(
   visit: MapVisit,
@@ -160,14 +168,21 @@ function journeyProgress(
   until: number | null,
 ): MapJourneyProgress | null {
   const journey = visit.journey;
-  const clock = until === null ? at : Math.min(at, until);
-  if (!journey || clock >= journey.arrives || journey.arrives <= visit.at) {
-    return null;
+  if (!journey) return null;
+  const { toLocationId, arrives } = journey;
+  if (arrives === null) {
+    return {
+      eventId: visit.source.id,
+      toLocationId,
+      progress: UNTOLD_ARRIVAL_PROGRESS,
+    };
   }
+  const clock = until === null ? at : Math.min(at, until);
+  if (clock >= arrives || arrives <= visit.at) return null;
   return {
     eventId: visit.source.id,
-    toLocationId: journey.toLocationId,
-    progress: Math.max(0, (clock - visit.at) / (journey.arrives - visit.at)),
+    toLocationId,
+    progress: Math.max(0, (clock - visit.at) / (arrives - visit.at)),
   };
 }
 

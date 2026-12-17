@@ -7,6 +7,7 @@ import {
   groupMovers,
   groupsAt,
   inFocus,
+  journeysUnderWay,
   onTheWayAt,
   onTheWayGroups,
   pathLegs,
@@ -187,6 +188,36 @@ describe("travelers on the way", () => {
   it("finds nobody on the way before the journey leaves or once it arrives", () => {
     expect(onTheWayGroups(journeys, 0.5, false)).toEqual([]);
     expect(onTheWayGroups(journeys, 3, false)).toEqual([]);
+  });
+
+  it("keeps a journey whose arrival isn't told under way at the story cutoff, with its travelers on the road", () => {
+    // The public map ends the journey's event at the cutoff, 2 ABY, and
+    // doesn't say when it arrives.
+    const view = journeyFixture();
+    const run = view.events.find((event) => event.id === "e-run")!;
+    run.end = 2;
+    view.visits = view.visits.flatMap((visit) => {
+      if (visit.source.id !== "e-run") return [visit];
+      return visit.journey
+        ? [{ ...visit, journey: { ...visit.journey, arrives: null } }]
+        : [];
+    });
+    const untold = buildMapModel(view);
+
+    expect({
+      underWay: journeysUnderWay(untold, 2).map((event) => event.id),
+      onTheWay: onTheWayGroups(untold, 2, false).map((group) => [
+        group.to.name,
+        names(group),
+      ]),
+    }).toEqual({
+      underWay: ["e-run"],
+      onTheWay: [["Tatooine", ["Chewbacca", "Han"]]],
+    });
+  });
+
+  it("ends a journey whose arrival is told at its end", () => {
+    expect(journeysUnderWay(journeys, 3)).toEqual([]);
   });
 
   it("draws travelers on one journey at one point as one marker", () => {
