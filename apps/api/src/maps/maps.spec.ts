@@ -460,6 +460,27 @@ describe("Maps (integration)", () => {
       ]);
     });
 
+    it("refuses the second of two roads drawn at once between the same places with the same message", async () => {
+      const [first, second] = await Promise.all([
+        drawEmberRoad(),
+        call("post", `/maps/${galaxy.slug}/routes`, {
+          fromSlug: "yavin-4",
+          toSlug: "tatooine",
+          waypoints: [{ x: 0.5, y: 0.5 }],
+        }),
+      ]);
+
+      const statuses = [first.status, second.status].sort();
+      const refused = first.status === 409 ? first : second;
+      expect({ statuses, message: refused.body.message }).toEqual({
+        statuses: [201, 409],
+        message:
+          refused === first
+            ? '"tatooine" and "yavin-4" already have a road on this map; change that one instead.'
+            : '"yavin-4" and "tatooine" already have a road on this map; change that one instead.',
+      });
+    });
+
     it("refuses a waypoint off the image and too many waypoints", async () => {
       await drawEmberRoad({ waypoints: [{ x: 0.5, y: 1.5 }] }).expect(400);
       await drawEmberRoad({
