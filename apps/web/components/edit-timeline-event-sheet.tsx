@@ -222,8 +222,9 @@ export function EditTimelineEventSheet({
           {config?.timelineMode === "standard" ? (
             <>
               <div className="space-y-2">
-                <Label>Start date</Label>
+                <Label htmlFor="edit-te-date">Start date</Label>
                 <DatePicker
+                  id="edit-te-date"
                   value={isoDateToPickerValue(date)}
                   onChange={(d) => setDate(d ? formatIsoDate(d.getTime()) : "")}
                   className="w-full"
@@ -238,13 +239,14 @@ export function EditTimelineEventSheet({
                 />
               </div>
               <div className="space-y-2">
-                <Label>
+                <Label htmlFor="edit-te-end-date">
                   End date{" "}
                   <span className="text-muted-foreground font-normal">
                     (optional)
                   </span>
                 </Label>
                 <DatePicker
+                  id="edit-te-end-date"
                   value={isoDateToPickerValue(endDate)}
                   onChange={(d) =>
                     setEndDate(d ? formatIsoDate(d.getTime()) : "")
