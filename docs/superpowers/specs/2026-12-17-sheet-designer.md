@@ -4,11 +4,11 @@ Status: design for the owner's approval. No code has been written.
 
 ## Why
 
-0.12.0 shipped a character sheet for fifth edition: custom fields placed on a sheet in the main column, ability scores shown with their modifiers, and a 5e world template. 0.13.0 lets a world's authors lay out a sheet for any game and any type of record. The driving examples are Warhammer 40,000 units and weapon profiles, StarCraft units with damage per second, Star Citizen ships with cargo and hardpoints, and World of Warcraft characters with health and mana. Game designers balancing their own games are a second audience alongside GMs and novelists.
+0.12.0 shipped a character sheet for fifth edition: custom fields placed on a sheet in the main column, ability scores shown with their modifiers, and a 5e world template. 0.13.0 lets a world's authors lay out a sheet for any game and any type of record. Warhammer 40,000, StarCraft, Star Citizen, and World of Warcraft guide which capabilities the sheet needs: weapon profile tables, damage per second, cargo and hardpoints, and health and mana pools. Loreum ships no types, fields, or data for those games; authors build such sheets themselves with the capabilities below. Game designers balancing their own games are a second audience alongside GMs and novelists.
 
 ## Who uses it
 
-- **A GM** keeps player characters, NPCs, and monsters with their stats, and starts from a 5e preset.
+- **A GM** keeps player characters, NPCs, and monsters with their stats, and starts from the 5e template.
 - **A game designer** models units and weapons, and wants derived numbers such as damage per second or expected hits to update when a base number changes.
 - **A novelist** writing military science fiction gives ships and weapons a short spec sheet that the public wiki shows.
 - **An MCP client** fills in sheets from a rulebook or a design document, so every sheet value must be readable and writable through the MCP tools.
@@ -22,7 +22,7 @@ Status: design for the owner's approval. No code has been written.
 - Tables with author-defined columns: weapon profiles, attacks, inventory, loadouts, hardpoints. A column can link to a record, such as the weapon fitted to a hardpoint.
 - Calculated values from a small formula language: DPS from damage and cooldown, a 5e modifier from its score, a total cost from a table.
 - A designer page for a type's fields and sheet layout, with a live preview.
-- Presets: ready-made sheets for common game styles, applied to a type in an existing world.
+- The 5e template's character and creature fields, rebuilt with pools, tick boxes, and calculated values.
 
 Out of scope for 0.13.0 is listed at the end.
 
@@ -43,7 +43,7 @@ The design extends these pieces. It adds no table, service, queue, or dependency
 
 ## Worked examples
 
-The numbers below show the format. They are close to the games' published figures but are not meant to be exact.
+These are capability tests: sheets an author could build with the designer, used to check that the design covers each game's needs and reused as test fixtures. None of them ships in code, and Loreum ships no types, fields, or data for these games. The numbers are illustrative.
 
 ### Warhammer 40,000 unit
 
@@ -105,7 +105,7 @@ Character kind "Player character":
 
 ### Fifth edition, expressed in the new model
 
-The 5e preset (version 2 of the 5e template's character fields):
+Version 2 of the 5e template's character fields, which new worlds made from the template get:
 
 - Strength 16: a number shown as a score box, with the calculated `strength_modifier` (`floor((strength - 10) / 2)`, signed) shown under the score. Likewise for the other five abilities.
 - Proficiency bonus: calculated from Level, `ceil(level / 4) + 1`.
@@ -312,7 +312,7 @@ The designer is a page, `app/projects/[slug]/entities/<type>/design`, for built-
 ### Desktop
 
 ```
-┌ Units › Fields and sheet ─────────────────────────── [Start from a preset ▾] [Save] ┐
+┌ Units › Fields and sheet ──────────────────────────────────────────────────── [Save] ┐
 │ FIELDS                                  │ [Settings] [Preview]   Preview as: Zealot ▾│
 │                                         │                                            │
 │ Summary (beside the article)            │  Attacks · Table                           │
@@ -446,16 +446,13 @@ Quick play controls (− and + on hit points, ticking a spell slot during a sess
 - The pool view keeps space at its right edge where the buttons would go.
 - If many small adjustments make history noisy, the ledger can later merge consecutive adjustments of one pool by the same person into one entry. Nothing in this design prevents that.
 
-## Presets
+## The 5e template
 
-A preset is a ready-made set of fields for one type, applied from the designer's "Start from a preset" menu to a type in an existing world. Presets are data in code beside the templates (`apps/api/src/templates/presets/`), in the `TemplateField` format, and the 5e template builds its character and creature fields from the 5e presets so the two can't drift.
+The only ready-made fields that ship are the 5e template's, which 0.12 already has. 0.13 rewrites the template's character and creature fields in the new model (version 2, shown under Worked examples), so new worlds made from the template get pools, tick boxes, and calculated values. No game-specific types or fields are added for other games.
 
-0.13.0 presets: 5e character, 5e creature, wargame unit and weapon (40k style), real-time strategy unit (StarCraft style), spaceship and ship weapon (Star Citizen style), MMO character (WoW style), and a generic RPG character with health, a resource pool, six stats, and an inventory table. Names follow the owner's answer to question 2.
-
-- Applying a preset adds its fields to the type. A field whose key the type already uses is skipped and listed, so a preset never overwrites the author's fields.
-- A preset whose tables link to another type (hardpoints link to ship weapons) asks which existing type to link to, or creates it with that type's preset.
-- Applying is one history entry and can be undone.
-- Presets contain fields only. They hold no game data such as unit stats or item lists.
+- The template keeps its existing format and application path (`apps/api/src/templates/`, applied once to a newly created world in one ledger batch). No separate preset format, menu, or applier is added.
+- Applying the 5e fields to a world made from the 0.12 template waits for the owner's answer to question 1. If the answer is a button, it reuses the template's field list and the same rule a template follows: fields whose key the type already uses are skipped and listed, nothing changes until the GM confirms, and the change is one history entry that can be undone.
+- Suggested fields beyond the template are out of scope. If they are added later, they get generic names, and the author picks, changes, or ignores them; Loreum never adds them by itself.
 
 ## History and undo
 
@@ -530,6 +527,7 @@ It runs in three places:
 
 ## Out of scope
 
+- Ready-made types, fields, or data for games other than 5e.
 - Rolling dice, and dice roll logs.
 - Quick play controls (see above).
 - Values that change over the story ("stats over time" in the templates spec).
@@ -547,7 +545,7 @@ Each phase is a commit series on one branch, `feat/sheet-designer`, shipped as o
 1. **Formula engine and new value types.** `formula.ts` (tokenizer, parser, evaluator, dependency graph) in `packages/references`; `dice`, `pool`, `calculated`, number formats, and `upgradeFieldSchema` in `@loreum/types` and `field-schema.ts`; calculated values in the API read paths and `describeFields`; MCP schemas and descriptions; history descriptions.
 2. **Tables.** Column validation, row ids, row changes, aggregates, one-hop links with batched loading, cross-type refusal, and the wiki visibility rule for links.
 3. **Web.** The designer page with preview and formula editor; pool, pip, table, and calculated rendering in `FieldSheet` for the workspace and wiki; per-section editing; mobile layouts. Retire `entity-field-schema-dialog.tsx`.
-4. **Presets and migration.** Presets and the 5e version 2 fields, preset application as one ledger batch, the backfill script with its DEPLOYMENT.md note, and the owner's choice for existing 5e worlds.
+4. **5e template and migration.** The 5e version 2 fields in the template, the backfill script with its DEPLOYMENT.md note, and the owner's choice for existing 5e worlds.
 5. **Release.** Docs pages for fields and formulas, API reference, CHANGELOG, What's New, and Roadmap.
 
 ### Tests
@@ -555,18 +553,16 @@ Each phase is a commit series on one branch, `feat/sheet-designer`, shipped as o
 - **Formula engine (unit).** The worked examples are the fixtures: Psi blades DPS 18.6, mass driver DPS 866.7, `expected("D6+1")` 4.5, a 16 Strength modifier of +3 and an 8 of −1, proficiency bonus at levels 1, 4, 5, 17, and 20, and spell save DC per spellcasting ability. Also empty propagation, division by zero, a cycle named by labels, a 501-character formula, deep nesting, and text that looks like code (`constructor`, `__proto__`) read as unknown field names.
 - **Schema validation (unit).** Each refusal in the failure table, with the complete message.
 - **`upgradeFieldSchema` (unit).** A 0.12 5e character schema converts to the expected schema, and converting it again changes nothing.
-- **API integration.** Pool and table writes merge as described, including row changes and a refused over-maximum pool; a ship's DPS follows an edit to its weapon; the wiki shows a dash and an unchanged total for a link to a record hidden by the story cutoff; a calculated write is refused; applying a preset and undoing it leaves the schema as before; the backfill is idempotent on a seeded database.
-- **MCP.** A client creates the two Star Citizen types and a ship, and `get_entity` returns the complete described sheet.
+- **API integration.** Pool and table writes merge as described, including row changes and a refused over-maximum pool; a ship's DPS follows an edit to its weapon; the wiki shows a dash and an unchanged total for a link to a record hidden by the story cutoff; a calculated write is refused; creating a world from the 5e template and undoing the template's batch leaves the schema as before; the backfill is idempotent on a seeded database.
+- **MCP.** A client builds the spaceship worked example (two custom types and a ship) as a test fixture, and `get_entity` returns the complete described sheet.
 - **Web (component).** `FieldSheet` renders pools, pips, tables, and box notes in the workspace and wiki modes; the formula editor shows the live result and the error text; editing one section sends only its changed values.
 
 ## Questions for the owner
 
 1. **Existing 5e worlds.** Worlds made from the 5e template in 0.12, such as your tester's, have "Hit points max" and "Hit points current" as two boxes and spell slots as plain numbers. The 0.13 5e sheet has a hit point bar, tick boxes for slots, and a proficiency bonus worked out from level. For those worlds, should Loreum (a) show an "Update the 5e sheet" button in the designer that lists every change first and can be undone, (b) update them automatically, or (c) leave them as they are? **Recommended: (a).** The GM may have changed the sheet since, and a button lets them see what moves before it does.
 
-2. **Preset names.** Should the presets be named after the games, such as "Warhammer 40,000 unit" and "StarCraft unit", or with generic names such as "Wargame unit", "Real-time strategy unit", "Spaceship", and "MMO character", with the game mentioned only in the description ("Movement, Toughness, Save, and a weapon profile table, as in tabletop wargames like Warhammer 40,000")? **Recommended: generic names with the game in the description,** and no game data in any preset. Games Workshop in particular enforces its trademarks, and a generic name still tells a designer which preset fits.
+2. **Sheets on the public wiki.** A GM who publishes the world's wiki may not want players to read that the dragon has 256 hit points. Should each type have a "Show sheets on the public wiki" switch, so the GM can turn it off for Creatures but keep it on for Ships? **Recommended: yes, on by default,** so 0.12 wikis keep showing what they show today.
 
-3. **Sheets on the public wiki.** A GM who publishes the world's wiki may not want players to read that the dragon has 256 hit points. Should each type have a "Show sheets on the public wiki" switch, so the GM can turn it off for Creatures but keep it on for Ships? **Recommended: yes, on by default,** so 0.12 wikis keep showing what they show today.
+3. **Linked stats follow the linked record.** When the GM edits the "Mass driver S3" record to raise its fire rate, should every ship fitted with it show the new DPS straight away, or should each ship keep the numbers it had when the weapon was fitted? **Recommended: straight away.** That is the point of linking a weapon, and an author who wants a one-off variant can make a second weapon record.
 
-4. **Linked stats follow the linked record.** When the GM edits the "Mass driver S3" record to raise its fire rate, should every ship fitted with it show the new DPS straight away, or should each ship keep the numbers it had when the weapon was fitted? **Recommended: straight away.** That is the point of linking a weapon, and an author who wants a one-off variant can make a second weapon record.
-
-5. **Plans.** Should the sheet designer, formulas, tables, and presets be available on Free worlds, or only on Pro? **Recommended: on every plan.** Custom fields are on every plan today, and sheets are how GMs and designers judge whether Loreum fits their game.
+4. **Plans.** Should the sheet designer, formulas, and tables be available on Free worlds, or only on Pro? **Recommended: on every plan.** Custom fields are on every plan today, and sheets are how GMs and designers judge whether Loreum fits their game.
