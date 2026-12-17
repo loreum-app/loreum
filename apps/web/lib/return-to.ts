@@ -8,15 +8,18 @@ const MAX_RETURN_TO_LENGTH = 2048;
  *
  * Browsers remove tabs and line breaks from a URL before reading it, so
  * "/\t/evil.example" passes a "starts with / but not //" check and then
- * opens //evil.example. Any ASCII control character or whitespace is
- * refused, and the value is resolved against the site's origin the way a
- * browser resolves it; only a value that stays on the origin is accepted.
+ * opens //evil.example. Any ASCII control character, whitespace, or
+ * backslash (which URL parsers read as "/") is refused, and the value is
+ * resolved against the site's origin the way a browser resolves it. Only a
+ * value that stays on the origin and whose resolved path does not start
+ * with "//" is accepted.
  */
 export function safeReturnTo(value: string | null | undefined): string | null {
   if (
     typeof value !== "string" ||
     value.length > MAX_RETURN_TO_LENGTH ||
     !value.startsWith("/") ||
+    value.includes("\\") ||
     // eslint-disable-next-line no-control-regex
     /[\x00-\x20\x7f]/.test(value)
   ) {
@@ -29,7 +32,11 @@ export function safeReturnTo(value: string | null | undefined): string | null {
   } catch {
     return null;
   }
-  if (resolved.origin !== origin) return null;
+  // Dot segments can leave a resolved path starting with "//": "/..//x"
+  // resolves to "//x" on this origin, and "//x" as a relative URL opens x.
+  if (resolved.origin !== origin || resolved.pathname.startsWith("//")) {
+    return null;
+  }
   return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 }
 
