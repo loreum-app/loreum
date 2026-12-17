@@ -172,7 +172,31 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "timeline",
         access: "write",
         summary:
-          "Create and update timeline events and eras, and move an era with its events.",
+          "Create and update timeline events and eras, and move an era with its events. An event can name the entities that take part, its location, and, for a journey, the place the travelers leave from.",
+      },
+    ],
+  },
+  {
+    id: "maps",
+    title: "Maps",
+    tools: [
+      {
+        name: "list_maps",
+        access: "read",
+        summary:
+          "The world's maps: each map's name, image size, the location it shows, and how many locations are pinned on it.",
+      },
+      {
+        name: "get_map",
+        access: "read",
+        summary:
+          "One map with its pins, routes, journeys, and scale. Given a timeline position, it also returns where each entity is then and the events and scenes near it; given an entity, the places that entity went, in order.",
+      },
+      {
+        name: "maps",
+        access: "write",
+        summary:
+          "Create maps from images uploaded with upload_image, rename them, replace their image, set the place a map shows and its scale, pin locations or move their pins, and draw routes: roads between two pins, and journeys' own ways. A journey itself is a timeline event with travelledFromSlug, made with the timeline tool. The delete tool removes maps, pins, and routes.",
       },
     ],
   },

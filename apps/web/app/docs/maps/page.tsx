@@ -161,12 +161,23 @@ export default function MapsDocsPage() {
         gives it a date.
       </P>
       <P>
-        A character is at the location of the latest event they are linked to,
-        or the latest scene they appear in, that has a location and starts at or
+        A character is at the location of the latest event they take part in, or
+        the latest scene they appear in, that has a location and starts at or
         before the chosen time. Before their first such event or scene they
         don&apos;t appear on the map. Events and scenes after a character&apos;s
         death don&apos;t move them, and the map leaves the dead out unless you
         check <Ui>Show the dead where they died</Ui>.
+      </P>
+      <P>
+        In the workspace, you put characters in places through scenes and
+        journeys. In a scene&apos;s form on the storyboard, add them under{" "}
+        <Ui>POV characters</Ui> or <Ui>Characters</Ui>, set the scene&apos;s{" "}
+        <Ui>Locations</Ui>, and choose its <Ui>Timeline event</Ui>. When you
+        record a journey on a map, the app makes its travelers take part in the
+        journey&apos;s event and in its arrival event. The forms for ordinary
+        timeline events have no field for the characters who take part; an AI
+        client or script sets them with the <Code>timeline</Code> tool&apos;s{" "}
+        <Code>entitySlugs</Code>.
       </P>
 
       <H3 id="follow">Follow a character</H3>
@@ -416,38 +427,13 @@ export default function MapsDocsPage() {
       </Callout>
 
       <H2 id="ai">From an AI client</H2>
-      <List
-        items={[
-          <>
-            <Code>list_maps</Code> lists the world&apos;s maps with the place
-            each shows and how many pins it has.
-          </>,
-          <>
-            <Code>get_map</Code> returns a map&apos;s pins, routes, and
-            journeys. Given a time, it also returns where each character is and
-            the events and scenes then. Given a character, it returns the places
-            they went, in order.
-          </>,
-          <>
-            <Code>maps</Code> creates maps from images uploaded with{" "}
-            <Code>upload_image</Code>, renames them, replaces their image, sets
-            the place a map shows and its scale, pins locations, and draws
-            routes and journeys&apos; ways.
-          </>,
-          <>
-            <Code>timeline</Code> makes an event a journey with{" "}
-            <Code>travelledFromSlug</Code>, the place the travelers leave from.
-          </>,
-          <>
-            <Code>delete</Code> removes a map, a pin, or a route, and{" "}
-            <Code>undo_change</Code> reverses any change, including a deleted
-            map.
-          </>,
-        ]}
-      />
       <P>
-        See <DocLink href="/docs/mcp">Connect AI with MCP</DocLink> to set up a
-        client.
+        An AI client connected over MCP can read your maps and where characters
+        are at any time. With write access it can also create and edit maps, pin
+        locations, draw routes, and record journeys as timeline events. The{" "}
+        <DocLink href="/docs/mcp/tools#maps">tool reference</DocLink> lists the
+        map tools, and <DocLink href="/docs/mcp">Connect AI with MCP</DocLink>{" "}
+        explains how to set up a client.
       </P>
     </>
   );
