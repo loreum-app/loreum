@@ -4,6 +4,14 @@ import { SignalDot } from "@/components/signal-panel";
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.12.1",
+    date: "December 2026",
+    title: "Safer sign-in",
+    highlights: [
+      "After signing in or signing up, Loreum only returns you to pages on Loreum itself",
+    ],
+  },
+  {
     version: "0.12.0",
     date: "December 2026",
     title: "Maps, journeys, character sheets, and new ways to sign in",
