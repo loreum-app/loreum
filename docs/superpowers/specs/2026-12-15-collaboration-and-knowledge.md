@@ -434,7 +434,8 @@ A "canary world" test seeds a unique string in every restricted place: a secret 
 
 ## Billing
 
-- `PlanLimits` gains `maxPlayersPerWorld` and `authorSeats: boolean`. Free allows 3 players per world and no Authors/GMs. Pro allows 10 players per world and no Authors/GMs; a writer or GM who wants a co-author or co-GM needs Team. Team allows 10 players per seat and Authors/GMs up to its seats. While billing is off, the ungated plan (`UNGATED_PLAN = "TEAM"`) applies.
+- `PlanLimits` gains `playersPerWorldPerSeat` and `includesAuthors`. Free allows 3 players per world and no Authors/GMs. Pro allows 10 players per world and no Authors/GMs; a writer or GM who wants a co-author or co-GM needs Team. Team allows 10 players per seat and Authors/GMs up to its seats. While billing is off no member limit applies, as with every other limit except image storage.
+- An Author/GM invite link holds no seat, because a seat is a person and the link can't know who will open it. Accepting one needs a free seat unless the person is already an Author/GM in another of the owner's worlds. A player link holds one place per unused use.
 - A seat is a person. The owner is the first seat, and each Author/GM across all of the owner's worlds takes one more. The owner pays for every seat; an Author/GM needs no plan of their own. Players never take a seat.
 - Accepting an Author/GM invite, or upgrading a player to Author/GM, with no free seat is refused, and the owner is asked to add a seat on the billing page. Removing an Author/GM frees the seat but doesn't change the subscription's quantity; the owner lowers it on the billing page.
 - Image uploads by any member count against the owner's storage, as `ImagesService` already charges `project.ownerId`. Team storage is 25 GB per seat, shared.

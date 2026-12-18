@@ -319,6 +319,9 @@ note and needs a maintenance window.
   view ships: until then the API keeps players out of the workspace.
   History entries written before this release have no `actorUserId`; a
   backfill comes with player history.
+  Before rolling back to a release older than 0.13.0, turn
+  `COLLABORATION_ENABLED` off: the older image guard accepts any API key of
+  a world, so a key a member made would read the world's private images.
 - **0.12.1:** No migrations, environment variables, or backfills, and no
   maintenance window.
 - **0.12.0:** Expand-only migrations and no maintenance window. Production
