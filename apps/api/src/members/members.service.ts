@@ -101,11 +101,14 @@ export class MembersService {
         orderBy: { createdAt: "asc" },
       }),
       viewer.isAdmin ? this.liveInvites(project.id) : Promise.resolve([]),
-      this.entitlements.memberAllowance(
-        this.prisma,
-        project.ownerId,
-        project.id,
-      ),
+      // The owner's plan and its counts are for the people who manage members.
+      viewer.isAdmin
+        ? this.entitlements.memberAllowance(
+            this.prisma,
+            project.ownerId,
+            project.id,
+          )
+        : Promise.resolve(null),
     ]);
     const showEmail = viewer.isAdmin;
     const ownerView: WorldMemberView = {
@@ -202,7 +205,7 @@ export class MembersService {
         kind: project.kind,
         theme: project.theme,
         role,
-        isAdmin: role === "AUTHOR" && isAdmin,
+        isAdmin: role === "AUTHOR" && isAdmin && status === "ACTIVE",
         status: status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
       }));
   }
@@ -210,8 +213,9 @@ export class MembersService {
   /**
    * Makes an invite link. Admins invite players; only the owner invites
    * Authors/GMs, who take a paid seat. The link is returned once and only
-   * its hash is stored. A link can't promise more places than the plan has
-   * free, counting places other live links hold.
+   * its hash is stored. A player link can't promise more places than the
+   * plan has free, counting places other live links hold. An Author/GM link
+   * holds no seat; accepting it needs one unless the person has one already.
    */
   async createInvite(
     viewer: WorldViewer,
@@ -254,11 +258,11 @@ export class MembersService {
         project.id,
       );
       if (dto.role === "AUTHOR") {
-        assertAuthorSeat(
-          allowance,
-          kind,
-          await this.liveAuthorInvites(tx, project.ownerId),
-        );
+        // A seat is a person, and the link can't know who will open it:
+        // someone who is already an Author/GM in another of the owner's
+        // worlds needs no new seat. So an Author/GM link holds no seat, and
+        // accepting it checks for one (see accept).
+        assertPlanIncludesAuthors(allowance, kind);
       } else {
         const { used, held, limit } = allowance.players;
         if (limit !== null && used + held + maxUses > limit) {
@@ -368,10 +372,7 @@ export class MembersService {
       if (project.ownerId === userId) {
         throw new ConflictException(`You own ${project.name}.`);
       }
-      const existing = await tx.worldMember.findUnique({
-        where: { projectId_userId: { projectId: project.id, userId } },
-        select: { id: true, status: true },
-      });
+      const existing = await this.lockMembership(tx, project.id, userId);
       if (existing && existing.status !== "REMOVED") {
         throw new ConflictException(
           `You're already a member of ${project.name}.`,
@@ -385,17 +386,19 @@ export class MembersService {
       );
       if (invite.role === "AUTHOR") {
         if (!(await this.holdsSeat(tx, project.ownerId, userId))) {
-          assertAuthorSeat(allowance, project.kind, 0);
+          assertAuthorSeat(allowance, project.kind);
         }
       } else {
-        assertPlayerPlace(allowance, project.kind, project.name);
+        // The link held this place since it was made, so only the members
+        // themselves count against the limit here.
+        assertPlayerPlace(allowance, project.kind, project.name, 0);
       }
 
       const joined = {
         role: invite.role,
         status: "ACTIVE" as const,
         statusReason: null,
-        isAdmin: invite.role === "AUTHOR" ? invite.isAdmin : true,
+        isAdmin: invite.role === "AUTHOR" && invite.isAdmin,
         invitedById: invite.createdById,
         inviteId: invite.id,
         removedAt: null,
@@ -463,23 +466,28 @@ export class MembersService {
         );
         if (role === "AUTHOR") {
           if (!(await this.holdsSeat(tx, project.ownerId, member.userId))) {
-            assertAuthorSeat(
-              allowance,
-              kind,
-              await this.liveAuthorInvites(tx, project.ownerId),
-            );
+            assertAuthorSeat(allowance, kind);
           }
         } else {
-          assertPlayerPlace(allowance, kind, project.name);
+          // No link holds a place for them, so places that links hold count.
+          assertPlayerPlace(
+            allowance,
+            kind,
+            project.name,
+            allowance.players.held,
+          );
         }
       }
       const updated = await tx.worldMember.update({
         where: { id: member.id },
         data: {
           role,
-          // A new Author/GM gets admin rights unless the owner says otherwise.
+          // A new Author/GM gets admin rights unless the owner says otherwise;
+          // players never have them.
           isAdmin:
-            dto.isAdmin ?? (role !== member.role ? true : member.isAdmin),
+            role === "PLAYER"
+              ? false
+              : (dto.isAdmin ?? (role !== member.role ? true : member.isAdmin)),
         },
         include: MEMBER_INCLUDE,
       });
@@ -576,20 +584,6 @@ export class MembersService {
       .then((rows) => rows.filter((row) => row.uses < row.maxUses));
   }
 
-  /** Seats held by unused Author/GM links across the owner's worlds. */
-  private async liveAuthorInvites(tx: Tx, ownerId: string): Promise<number> {
-    const rows = await tx.worldInvite.findMany({
-      where: {
-        role: "AUTHOR",
-        revokedAt: null,
-        expiresAt: { gt: this.clock.now() },
-        project: { ownerId },
-      },
-      select: { uses: true, maxUses: true },
-    });
-    return rows.reduce((n, r) => n + Math.max(0, r.maxUses - r.uses), 0);
-  }
-
   /** Whether the user is already an active Author/GM in one of the owner's worlds. */
   private async holdsSeat(
     tx: Tx,
@@ -607,13 +601,28 @@ export class MembersService {
     return count > 0;
   }
 
+  /**
+   * The member, locked until the transaction ends, so a removal, a role
+   * change, and a change of characters on the same member run one at a time
+   * and each sees the others' result.
+   */
   private async findMember(tx: Tx, projectId: string, memberId: string) {
+    await tx.$queryRaw`SELECT 1 FROM "world_members" WHERE "id" = ${memberId} FOR UPDATE`;
     const member = await tx.worldMember.findFirst({
       where: { id: memberId, projectId, status: { not: "REMOVED" } },
       select: { id: true, userId: true, role: true, isAdmin: true },
     });
     if (!member) throw new NotFoundException("Member not found");
     return member;
+  }
+
+  /** The user's member row in the world, if any, locked like findMember. */
+  private async lockMembership(tx: Tx, projectId: string, userId: string) {
+    await tx.$queryRaw`SELECT 1 FROM "world_members" WHERE "projectId" = ${projectId} AND "userId" = ${userId} FOR UPDATE`;
+    return tx.worldMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+      select: { id: true, status: true },
+    });
   }
 
   /** Refuses ids that are not characters of this world. */
@@ -643,38 +652,53 @@ const GONE_MESSAGES: Record<Exclude<InviteState, "open">, string> = {
   used_up: "This invite link has been used. Ask for a new one.",
 };
 
-function assertAuthorSeat(
+function assertPlanIncludesAuthors(
   allowance: MemberAllowance,
   kind: WorldKind,
-  heldByInvites: number,
 ): void {
-  const label = roleLabel(kind, "AUTHOR");
   if (!allowance.includesAuthors) {
     throw new ForbiddenException(
-      `${plural(label)} need the Team plan. The world's owner can change the plan on their account page.`,
+      `${plural(roleLabel(kind, "AUTHOR"))} need the Team plan. The world's owner can change the plan on their account page.`,
     );
   }
+}
+
+/** Refuses a new Author/GM when every seat is taken by another person. */
+function assertAuthorSeat(allowance: MemberAllowance, kind: WorldKind): void {
+  assertPlanIncludesAuthors(allowance, kind);
+  const label = roleLabel(kind, "AUTHOR");
   const { used, total } = allowance.authorSeats;
-  if (total !== null && used + heldByInvites >= total) {
+  if (total !== null && used >= total) {
     const full =
       total === 0
         ? `The plan has no ${label} seats beyond the owner's.`
-        : `${total === 1 ? `The plan's one ${label} seat is` : `All ${total} ${label} seats are`} in use${heldByInvites > 0 ? ", counting seats held by unused invite links" : ""}.`;
+        : `${total === 1 ? `The plan's one ${label} seat is` : `All ${total} ${label} seats are`} in use.`;
     throw new ForbiddenException(
       `${full} The world's owner can add a seat on their account page.`,
     );
   }
 }
 
+/**
+ * Refuses a new player when the world has no free place. `heldByLinks` is
+ * how many places unused invite links hold that this player can't use: all
+ * of them for a player who joins without a link, such as a demoted
+ * Author/GM, and none for one who joins through a link, whose own place the
+ * link has held since it was made.
+ */
 function assertPlayerPlace(
   allowance: MemberAllowance,
   kind: WorldKind,
   worldName: string,
+  heldByLinks: number,
 ): void {
   const { used, limit } = allowance.players;
-  if (limit !== null && used >= limit) {
+  const players = plural(roleLabel(kind, "PLAYER")).toLowerCase();
+  if (limit !== null && used + heldByLinks >= limit) {
     throw new ForbiddenException(
-      `${worldName} has all the ${plural(roleLabel(kind, "PLAYER")).toLowerCase()} its plan allows (${limit}).`,
+      heldByLinks > 0
+        ? `${worldName} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} place: members take ${used} of its ${limit}, and unused invite links hold ${heldByLinks}. Revoke a link or remove someone to free a place.`
+        : `${worldName} has all the ${players} its plan allows (${limit}).`,
     );
   }
 }
@@ -696,7 +720,8 @@ function memberView(row: MemberRow, showEmail: boolean): WorldMemberView {
     email: showEmail ? row.user.email : null,
     avatarUrl: row.user.avatarUrl,
     role: row.role,
-    isAdmin: row.role === "AUTHOR" && row.isAdmin,
+    // A READ_ONLY member keeps the switch but can't use it.
+    isAdmin: row.role === "AUTHOR" && row.isAdmin && row.status === "ACTIVE",
     status: row.status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
     characters: row.characters.map((c): MemberCharacter => c.entity),
     joinedAt: row.createdAt.toISOString(),

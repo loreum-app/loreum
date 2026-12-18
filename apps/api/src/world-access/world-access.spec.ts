@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { randomUUID } from "crypto";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
@@ -317,5 +325,73 @@ describe("World access", () => {
       expect(status).toBe(401);
       expect(headers["www-authenticate"]).toContain('error="invalid_token"');
     });
+  });
+
+  describe("for members, while collaboration is on", () => {
+    type Role = "admin GM" | "GM" | "read-only GM" | "player" | "removed";
+    const routes: [
+      string,
+      "get" | "post" | "patch" | "delete",
+      string,
+      object?,
+    ][] = [
+      ["read entities", "get", "/entities"],
+      ["edit an entity", "patch", "/entities/kael", { summary: "Changed" }],
+      ["write lore", "post", "/lore", { title: "Feast", content: "Wine." }],
+      ["export the world", "get", "/export"],
+      ["change the visibility", "patch", "", { visibility: "UNLISTED" }],
+      ["delete the world", "delete", ""],
+    ];
+    // Status per route above, in order.
+    const expected: Record<Role, number[]> = {
+      "admin GM": [200, 200, 201, 200, 200, 403],
+      GM: [200, 200, 201, 403, 403, 403],
+      "read-only GM": [200, 403, 403, 403, 403, 403],
+      player: [403, 403, 403, 403, 403, 403],
+      removed: [404, 404, 404, 404, 404, 404],
+    };
+
+    beforeEach(() => {
+      process.env.COLLABORATION_ENABLED = "true";
+    });
+    afterEach(() => {
+      delete process.env.COLLABORATION_ENABLED;
+    });
+
+    async function member(role: Role): Promise<Session> {
+      await prisma.worldMember.create({
+        data: {
+          projectId,
+          userId: stranger.userId,
+          role: role === "player" ? "PLAYER" : "AUTHOR",
+          isAdmin: role === "admin GM",
+          status:
+            role === "removed"
+              ? "REMOVED"
+              : role === "read-only GM"
+                ? "READ_ONLY"
+                : "ACTIVE",
+        },
+      });
+      return stranger;
+    }
+
+    it.each(Object.keys(expected) as Role[])(
+      "gives a %s the access its role allows",
+      async (role) => {
+        const session = await member(role);
+        const statuses: number[] = [];
+        for (const [, method, suffix, body] of routes) {
+          const res = await as(
+            session,
+            method,
+            `/v1/projects/${slug}${suffix}`,
+          ).send(body);
+          statuses.push(res.status);
+        }
+
+        expect(statuses).toEqual(expected[role]);
+      },
+    );
   });
 });

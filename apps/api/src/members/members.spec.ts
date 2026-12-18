@@ -10,7 +10,11 @@ import {
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import { randomUUID } from "crypto";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { AppConfig } from "../config/app.config";
+import { ConnectionsService } from "../oauth/connections.service";
+import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import {
@@ -646,6 +650,321 @@ describe("World members", () => {
       await as(ravi, "get", world("/entities")).expect(404);
       await as(owner, "get", members()).expect(404);
       await as(owner, "get", world("/entities")).expect(200);
+    });
+  });
+
+  describe("undoing changes to the world's settings", () => {
+    const world = (path = "") => `/v1/projects/${slug}${path}`;
+
+    async function lastProjectEntry() {
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetModel: "Project", operation: "UPDATE" },
+        orderBy: { sequence: "desc" },
+        select: { id: true },
+      });
+      return entry.id;
+    }
+
+    async function visibility() {
+      return (
+        await prisma.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { visibility: true },
+        })
+      ).visibility;
+    }
+
+    it("refuses a GM without admin rights who undoes the owner's visibility change", async () => {
+      const priya = await join("AUTHOR", "Priya", { isAdmin: false });
+      await as(owner, "patch", world())
+        .send({ visibility: "PUBLIC" })
+        .expect(200);
+
+      const res = await as(
+        priya,
+        "post",
+        world(`/history/${await lastProjectEntry()}/undo`),
+      ).expect(403);
+
+      expect(res.body.message).toBe(
+        "Undoing this change to the world's settings needs admin rights.",
+      );
+      expect(await visibility()).toBe("PUBLIC");
+    });
+
+    it("refuses a GM without admin rights who undoes a rename", async () => {
+      const priya = await join("AUTHOR", "Priya", { isAdmin: false });
+      await as(owner, "patch", world())
+        .send({ name: "Saltmere Reach" })
+        .expect(200);
+      slug = "saltmere-reach";
+
+      await as(
+        priya,
+        "post",
+        world(`/history/${await lastProjectEntry()}/undo`),
+      ).expect(403);
+
+      expect(
+        await prisma.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { name: true, slug: true },
+        }),
+      ).toEqual({ name: "Saltmere Reach", slug: "saltmere-reach" });
+    });
+
+    it("refuses the same undo over MCP", async () => {
+      const priya = await join("AUTHOR", "Priya", { isAdmin: false });
+      await as(owner, "patch", world())
+        .send({ visibility: "PUBLIC" })
+        .expect(200);
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, priya.userId, { name: "priya" });
+      const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+
+      const res = await client.run("undo_change", {
+        entryId: await lastProjectEntry(),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.text).toContain(
+        "Undoing this change to the world's settings needs admin rights.",
+      );
+      expect(await visibility()).toBe("PUBLIC");
+    });
+
+    it("lets a GM without admin rights undo a calendar change", async () => {
+      const priya = await join("AUTHOR", "Priya", { isAdmin: false });
+      await as(owner, "put", world("/timeline-config"))
+        .send({ timelineMode: "custom", timelineLabelPrefix: "Year " })
+        .expect(200);
+
+      await as(
+        priya,
+        "post",
+        world(`/history/${await lastProjectEntry()}/undo`),
+      ).expect(200);
+
+      expect(
+        await prisma.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { timelineMode: true },
+        }),
+      ).toEqual({ timelineMode: "standard" });
+    });
+
+    it("lets a GM with admin rights undo the owner's visibility change", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+      await as(owner, "patch", world())
+        .send({ visibility: "PUBLIC" })
+        .expect(200);
+
+      await as(
+        ravi,
+        "post",
+        world(`/history/${await lastProjectEntry()}/undo`),
+      ).expect(200);
+
+      expect(await visibility()).toBe("PRIVATE");
+    });
+  });
+
+  describe("seats and places", () => {
+    it("lets a GM who already has a seat join another of the owner's worlds when every seat is taken", async () => {
+      process.env.BILLING_ENABLED = "true";
+      await giveTeamSeats(2);
+      const ravi = await join("AUTHOR", "Ravi");
+      const second = await module
+        .get(ProjectsService)
+        .create(owner.userId, { name: "Second Sea", kind: "GAME" });
+
+      const link = await as(
+        owner,
+        "post",
+        `/v1/projects/${second.slug}/members/invites`,
+      )
+        .send({ role: "AUTHOR", expiresInDays: 7 })
+        .expect(201);
+      const token = new URL(link.body.url).pathname.split("/").pop()!;
+      await as(ravi, "post", `/v1/invites/${token}/accept`).expect(201);
+
+      expect(
+        await prisma.worldMember.count({
+          where: { userId: ravi.userId, role: "AUTHOR", status: "ACTIVE" },
+        }),
+      ).toBe(2);
+    });
+
+    it("refuses a new GM through a link made while every seat was taken", async () => {
+      process.env.BILLING_ENABLED = "true";
+      await giveTeamSeats(2);
+      await join("AUTHOR", "Ravi");
+      const token = await invite(owner, { role: "AUTHOR" });
+      const priya = await signIn("Priya");
+
+      const res = await as(priya, "post", `/v1/invites/${token}/accept`).expect(
+        403,
+      );
+
+      expect(res.body.message).toBe(
+        "The plan's one GM seat is in use. The world's owner can add a seat on their account page.",
+      );
+      expect(await membership(priya.userId)).toBeNull();
+    });
+
+    it("refuses to make a GM a player when unused links hold the free places", async () => {
+      await join("PLAYER", "Mira");
+      const ravi = await join("AUTHOR", "Ravi");
+      process.env.BILLING_ENABLED = "true";
+      await invite(owner, { role: "PLAYER", maxUses: 2 });
+
+      const res = await as(owner, "patch", members(`/${ravi.memberId}`))
+        .send({ role: "PLAYER" })
+        .expect(403);
+
+      expect(res.body.message).toBe(
+        "Saltmere has no free player place: members take 1 of its 3, and unused invite links hold 2. Revoke a link or remove someone to free a place.",
+      );
+      expect((await membership(ravi.userId))?.role).toBe("AUTHOR");
+    });
+
+    it("stores no admin rights for a player who joins or is made a player", async () => {
+      const mira = await join("PLAYER", "Mira");
+      const ravi = await join("AUTHOR", "Ravi");
+
+      await as(owner, "patch", members(`/${ravi.memberId}`))
+        .send({ role: "PLAYER" })
+        .expect(200);
+
+      expect((await membership(mira.userId))?.isAdmin).toBe(false);
+      expect((await membership(ravi.userId))?.isAdmin).toBe(false);
+    });
+
+    it("admits exactly one of two people accepting the last place at once", async () => {
+      await join("PLAYER", "Mira");
+      await join("PLAYER", "Tom");
+      const first = await invite(owner);
+      const second = await invite(owner);
+      process.env.BILLING_ENABLED = "true";
+      const [jo, sam] = [await signIn("Jo"), await signIn("Sam")];
+
+      const results = await Promise.all([
+        as(jo, "post", `/v1/invites/${first}/accept`),
+        as(sam, "post", `/v1/invites/${second}/accept`),
+      ]);
+
+      expect(results.map((r) => r.status).sort()).toEqual([201, 403]);
+      expect(
+        await prisma.worldMember.count({
+          where: { projectId, role: "PLAYER", status: "ACTIVE" },
+        }),
+      ).toBe(3);
+    });
+
+    it("makes only one of two links that would each take the last places", async () => {
+      process.env.BILLING_ENABLED = "true";
+      await invite(owner);
+
+      const results = await Promise.all(
+        [0, 1].map(() =>
+          as(owner, "post", members("/invites")).send({
+            role: "PLAYER",
+            expiresInDays: 7,
+            maxUses: 2,
+          }),
+        ),
+      );
+
+      expect(results.map((r) => r.status).sort()).toEqual([201, 403]);
+      expect(await prisma.worldInvite.count({ where: { projectId } })).toBe(2);
+    });
+
+    it("leaves no characters on a player removed while their characters change", async () => {
+      for (let round = 0; round < 8; round++) {
+        const player = await join("PLAYER", `Racer${round}`);
+        await Promise.all([
+          as(owner, "delete", members(`/${player.memberId}`)),
+          as(owner, "put", members(`/${player.memberId}/characters`)).send({
+            entityIds: [kaelId],
+          }),
+        ]);
+      }
+
+      expect(
+        await prisma.characterAssignment.count({
+          where: { member: { status: "REMOVED" } },
+        }),
+      ).toBe(0);
+    });
+  });
+
+  describe("credentials of members who lose access", () => {
+    const PNG = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
+      "base64",
+    );
+
+    async function privateImage(): Promise<string> {
+      const res = await as(owner, "post", `/v1/projects/${slug}/images`)
+        .attach("file", PNG, { filename: "map.png", contentType: "image/png" })
+        .expect(201);
+      return res.body.id as string;
+    }
+
+    async function oauthToken(userId: string): Promise<string> {
+      const connections = module.get(ConnectionsService);
+      const client = await prisma.oAuthClient.create({
+        data: { clientId: `client-${randomUUID()}`, name: "Assistant" },
+      });
+      const connection = await connections.create({
+        clientId: client.id,
+        userId,
+        projectId,
+        permissions: "READ_WRITE",
+        resource: module.get(AppConfig).mcp.resourceUrl(slug),
+      });
+      return (await connections.issueTokens(connection.id)).accessToken;
+    }
+
+    it("refuses a demoted GM's API key and AI connection on REST, MCP, and images", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+      const imageId = await privateImage();
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, ravi.userId, { name: "ravi" });
+      const accessToken = await oauthToken(ravi.userId);
+      const withKey = (path: string) =>
+        request(app.getHttpServer())
+          .get(path)
+          .set("Authorization", `Bearer ${key}`);
+      // While Ravi is a GM, both work.
+      await withKey(`/v1/projects/${slug}/entities`).expect(200);
+      await withKey(`/v1/images/${imageId}`).expect(200);
+
+      await as(owner, "patch", members(`/${ravi.memberId}`))
+        .send({ role: "PLAYER" })
+        .expect(200);
+
+      await withKey(`/v1/projects/${slug}/entities`).expect(403);
+      await withKey(`/v1/images/${imageId}`).expect(404);
+      for (const token of [key, accessToken]) {
+        const { status } = await new TestMcpClient(
+          app,
+          `/v1/mcp/${slug}`,
+          token,
+        ).rpc("tools/call", { name: "get_project", arguments: {} });
+        expect(status).toBe(401);
+      }
+    });
+
+    it("refuses a player a private world's image and serves it to a GM", async () => {
+      const mira = await join("PLAYER", "Mira");
+      const ravi = await join("AUTHOR", "Ravi");
+      const imageId = await privateImage();
+
+      await as(mira, "get", `/v1/images/${imageId}`).expect(404);
+      await as(ravi, "get", `/v1/images/${imageId}`).expect(200);
     });
   });
 });

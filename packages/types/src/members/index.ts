@@ -67,7 +67,9 @@ export interface MemberAllowance {
   includesAuthors: boolean;
   /**
    * Author/GM seats across all of the owner's worlds: the owner's paid seats
-   * minus the owner's own. Null total means no limit.
+   * minus the owner's own. Null total means no limit. Author/GM invite links
+   * hold no seat: accepting one needs a free seat unless the person is
+   * already an Author/GM in another of the owner's worlds.
    */
   authorSeats: { used: number; total: number | null };
   /**
@@ -85,7 +87,8 @@ export interface WorldMembersResponse {
   members: WorldMemberView[];
   /** Live invites; empty unless the viewer has admin rights. */
   invites: WorldInviteView[];
-  allowance: MemberAllowance;
+  /** The owner's plan limits; null unless the viewer has admin rights. */
+  allowance: MemberAllowance | null;
 }
 
 /** GET /projects/:slug/members/me */

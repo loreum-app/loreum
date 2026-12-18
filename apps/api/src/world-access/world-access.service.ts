@@ -72,7 +72,11 @@ export class WorldAccessService {
     if (!member || member.status === "REMOVED") return null;
     return {
       role: member.role,
-      isAdmin: member.role === "AUTHOR" && member.isAdmin,
+      // A READ_ONLY member edits nothing, admin settings included.
+      isAdmin:
+        member.role === "AUTHOR" &&
+        member.isAdmin &&
+        member.status === "ACTIVE",
       member: { id: member.id, status: member.status },
     };
   }
