@@ -128,7 +128,7 @@ function player(
     status: "ACTIVE",
     characters,
     viewingAs,
-    abilities: { comment: true, partyNotes: true },
+    abilities: { comment: true, partyNotes: true, connectAi: false },
   };
 }
 

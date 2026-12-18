@@ -18,7 +18,7 @@ const OWNER_MEMBERSHIP: MyWorldMembership = {
   status: "ACTIVE",
   characters: [],
   viewingAs: null,
-  abilities: { comment: true, partyNotes: true },
+  abilities: { comment: true, partyNotes: true, connectAi: true },
 };
 import { api, ApiError } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";

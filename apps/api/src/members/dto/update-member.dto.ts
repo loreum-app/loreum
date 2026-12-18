@@ -52,6 +52,14 @@ export class UpdateMemberAbilitiesDto implements UpdateMemberAbilitiesRequest {
   @IsOptional()
   @IsBoolean()
   partyNotes?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Connect AI apps with an API key or an AI connection. Turning it off stops the player's existing keys and connections.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  connectAi?: boolean;
 }
 
 export class KeepMemberDto implements KeepMemberRequest {

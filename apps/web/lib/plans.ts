@@ -38,7 +38,7 @@ export const PLANS: PlanFacts[] = [
       "Connect Claude, Cursor, and other AI apps with OAuth",
       "Public wiki",
       "7 days of change history, and always your last 100 changes",
-      "3 players per world, arriving with collaboration",
+      "3 players per world",
     ],
   },
   {
@@ -54,7 +54,7 @@ export const PLANS: PlanFacts[] = [
       "10 GB of image storage",
       "More storage at $2 a month or $20 a year per 10 GB",
       "30 days of change history, and always your last 1,000 changes",
-      "Up to 10 players per world for game masters and their tabletop groups, arriving with collaboration",
+      "Up to 10 players per world for game masters and their tabletop groups",
     ],
   },
   {
@@ -66,12 +66,12 @@ export const PLANS: PlanFacts[] = [
     description: "For co-authors who build worlds together.",
     features: [
       "Everything in Pro, plus:",
-      "Invite co-authors to edit your worlds with you",
+      "Invite co-authors and co-GMs to edit your worlds with you",
       "Role-based permissions",
       "25 GB of image storage per seat, shared by the team",
       "More storage at $2 a month or $20 a year per 10 GB",
       "60 days of change history, and always your last 5,000 changes",
-      "10 players per seat, arriving with collaboration",
+      "10 players per seat",
     ],
   },
 ];
@@ -85,10 +85,10 @@ export function planFacts(key: PlanKey): PlanFacts {
 
 /**
  * Says which parts of the plans are not available yet, wherever plans are
- * offered for sale.
+ * offered for sale. Team has no Stripe price yet.
  */
 export const PLANS_NOT_READY_NOTE =
-  "Some parts of the plans aren't ready yet. Players can join worlds once collaboration arrives, and Team goes on sale at the same time.";
+  "Players can join worlds on every plan. Team, which gives co-authors and co-GMs a seat each, isn't on sale yet.";
 
 /** Sales tax note shown with prices. */
 export const PRICES_TAX_NOTE =

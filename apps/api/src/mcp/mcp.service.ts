@@ -172,7 +172,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           ctx.role === "PLAYER"
             ? `You are connected as a player in the Loreum world "${ctx.projectSlug}". You see what the GM hasn't marked secret, and the characters assigned to the player${
                 ctx.permissions === "READ_WRITE"
-                  ? "; you can change those characters' text, other names, custom fields, and gallery, and nothing else"
+                  ? "; you can change those characters' text, other names, custom fields, and gallery, and write comments and notes when the GM allows it, and nothing else"
                   : ", read-only"
               }.`
             : `You are connected to the Loreum world "${ctx.projectSlug}" with ${
@@ -184,7 +184,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           "Entities (characters, locations, organizations, items) are addressed by slug; timeline events, scenes, chapters, plot points, and relationships by id.",
           "Timeline date fields differ by calendar mode; get_project → timeline.dateGuide says exactly which fields to fill and in what format.",
           ctx.permissions === "READ_WRITE" && ctx.role === "PLAYER"
-            ? "Change a character with the entities tool's update list, and its pictures with the gallery tool. list_history shows the changes you made, and undo_change reverses one."
+            ? "Change a character with the entities tool's update list, and its pictures with the gallery tool. list_history shows the changes you made, and undo_change reverses one. Comment on records with add_comment, and write notes with write_note."
             : ctx.permissions === "READ_WRITE"
               ? "There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting."
               : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",

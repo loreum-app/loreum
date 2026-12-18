@@ -188,7 +188,8 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   /**
    * Read tools: registered for authors only, such as the storyboard, which
    * is the GM's preparation. Write tools: registered for players too; the
-   * handler limits them to the player's own characters.
+   * handler limits them to what the player may change, such as their own
+   * characters or their comments and notes.
    */
   roles?: "authors" | "players";
   input: S;

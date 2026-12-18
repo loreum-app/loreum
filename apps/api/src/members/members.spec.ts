@@ -608,7 +608,7 @@ describe("World members", () => {
         status: "ACTIVE",
         characters: [{ id: kaelId, slug: "kael", name: "Kael" }],
         viewingAs: null,
-        abilities: { comment: true, partyNotes: true },
+        abilities: { comment: true, partyNotes: true, connectAi: false },
       });
     });
 
@@ -1109,6 +1109,122 @@ describe("World members", () => {
 
       await as(mira, "get", `/v1/images/${imageId}`).expect(404);
       await as(ravi, "get", `/v1/images/${imageId}`).expect(200);
+    });
+
+    it("stops a player's API key and AI connection at once when an admin turns AI apps off", async () => {
+      const mira = await join("PLAYER", "Mira");
+      await as(owner, "patch", members(`/${mira.memberId}/abilities`))
+        .send({ connectAi: true })
+        .expect(200);
+      const key = await as(mira, "post", `/v1/projects/${slug}/api-keys`)
+        .send({ name: "mira" })
+        .expect(201);
+      const accessToken = await oauthToken(mira.userId);
+      const callWith = (token: string) =>
+        new TestMcpClient(app, `/v1/mcp/${slug}`, token).rpc("tools/call", {
+          name: "get_project",
+          arguments: {},
+        });
+      // While the switch is on, both work.
+      for (const token of [key.body.key, accessToken]) {
+        expect((await callWith(token)).status).toBe(200);
+      }
+
+      await as(owner, "patch", members(`/${mira.memberId}/abilities`))
+        .send({ connectAi: false })
+        .expect(200);
+
+      for (const token of [key.body.key, accessToken]) {
+        expect((await callWith(token)).status).toBe(401);
+      }
+      await request(app.getHttpServer())
+        .get(`/v1/projects/${slug}/entities`)
+        .set("Authorization", `Bearer ${key.body.key}`)
+        .expect(404);
+    });
+  });
+
+  describe("a player's AI apps switch", () => {
+    it("is off when a player joins, and an admin turns it on for that player", async () => {
+      const mira = await join("PLAYER", "Mira");
+      const before = await as(mira, "get", members("/me")).expect(200);
+
+      const saved = await as(
+        owner,
+        "patch",
+        members(`/${mira.memberId}/abilities`),
+      )
+        .send({ connectAi: true })
+        .expect(200);
+
+      expect(before.body.abilities).toEqual({
+        comment: true,
+        partyNotes: true,
+        connectAi: false,
+      });
+      expect(saved.body.abilities).toEqual({
+        comment: true,
+        partyNotes: true,
+        connectAi: true,
+      });
+      const listed = await as(owner, "get", members()).expect(200);
+      expect(
+        listed.body.members.find(
+          (m: { id: string | null }) => m.id === mira.memberId,
+        ).abilities,
+      ).toEqual({ comment: true, partyNotes: true, connectAi: true });
+      const after = await as(mira, "get", members("/me")).expect(200);
+      expect(after.body.abilities.connectAi).toBe(true);
+    });
+
+    it("can't be switched by a GM without admin rights or by a player", async () => {
+      const mira = await join("PLAYER", "Mira");
+      const tom = await join("PLAYER", "Tom");
+      const ravi = await join("AUTHOR", "Ravi", { isAdmin: false });
+
+      for (const session of [ravi, tom, mira]) {
+        await as(session, "patch", members(`/${mira.memberId}/abilities`))
+          .send({ connectAi: true })
+          .expect(403);
+      }
+      expect(
+        (
+          await prisma.worldMember.findUniqueOrThrow({
+            where: { id: mira.memberId },
+          })
+        ).canConnectAi,
+      ).toBe(false);
+    });
+
+    it("lets a player make an API key and use it over MCP only while it is on", async () => {
+      const mira = await join("PLAYER", "Mira");
+      const tom = await join("PLAYER", "Tom");
+      await as(owner, "patch", members(`/${mira.memberId}/abilities`))
+        .send({ connectAi: true })
+        .expect(200);
+
+      const key = await as(mira, "post", `/v1/projects/${slug}/api-keys`)
+        .send({ name: "mira" })
+        .expect(201);
+      const refused = await as(tom, "post", `/v1/projects/${slug}/api-keys`)
+        .send({ name: "tom" })
+        .expect(403);
+
+      const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key.body.key);
+      expect(await client.listTools()).toContain("get_project");
+      expect(refused.body.message).toBe(
+        "Your role in this world can't connect AI tools; ask the world's admins to turn on AI apps for you",
+      );
+      // A key made for a player with the switch off doesn't connect either.
+      const { key: tomKey } = await module
+        .get(ApiKeysService)
+        .create(projectId, tom.userId, { name: "tom" });
+      const { status } = await new TestMcpClient(
+        app,
+        `/v1/mcp/${slug}`,
+        tomKey,
+      ).rpc("tools/list");
+      expect(status).toBe(401);
     });
   });
 });

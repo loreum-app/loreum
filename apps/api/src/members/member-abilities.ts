@@ -1,6 +1,6 @@
 import type { MemberAbilities } from "@loreum/types";
 import type { PrismaService } from "../prisma/prisma.service";
-import type { WorldViewer } from "../world-access/world-viewer";
+import { canConnectMcp, type WorldViewer } from "../world-access/world-viewer";
 
 /** What the viewer may do with comments and notes right now. */
 export interface ViewerAbilities extends MemberAbilities {
@@ -22,8 +22,10 @@ export async function abilitiesOf(
   viewer: WorldViewer,
 ): Promise<ViewerAbilities> {
   const write = viewer.member?.status !== "READ_ONLY";
+  // A read-only member still connects, with read-only access.
+  const connectAi = canConnectMcp(viewer);
   if (viewer.role !== "PLAYER" || !viewer.member) {
-    return { write, comment: write, partyNotes: write };
+    return { write, comment: write, partyNotes: write, connectAi };
   }
   const switches = await prisma.worldMember.findUniqueOrThrow({
     where: { id: viewer.member.id },
@@ -33,6 +35,7 @@ export async function abilitiesOf(
     write,
     comment: write && switches.canComment,
     partyNotes: write && switches.canPartyNotes,
+    connectAi,
   };
 }
 

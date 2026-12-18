@@ -240,7 +240,11 @@ describe("Comments", () => {
         "get",
         `/v1/projects/${slug}/members/me`,
       ).expect(200);
-      expect(me.body.abilities).toEqual({ comment: false, partyNotes: true });
+      expect(me.body.abilities).toEqual({
+        comment: false,
+        partyNotes: true,
+        connectAi: false,
+      });
     });
 
     it("can be switched only by the owner and GMs with admin rights", async () => {
@@ -371,6 +375,87 @@ describe("Comments", () => {
     ]);
     expect(await threadsSeenBy(mira)).toEqual([]);
   });
+
+  describe("a player's AI connection", () => {
+    async function playerConnection(player: Member): Promise<TestMcpClient> {
+      await as(
+        owner,
+        "patch",
+        `/v1/projects/${slug}/members/${player.memberId}/abilities`,
+      )
+        .send({ connectAi: true })
+        .expect(200);
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(
+          (await prisma.project.findUniqueOrThrow({ where: { slug } })).id,
+          player.userId,
+          { name: "mira", permissions: "READ_WRITE" },
+        );
+      return new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+    }
+
+    it("offers the comment and note tools", async () => {
+      const client = await playerConnection(mira);
+
+      const tools = await client.listTools();
+
+      expect(tools).toEqual(
+        expect.arrayContaining([
+          "list_comments",
+          "add_comment",
+          "update_comment",
+          "delete_comment",
+          "list_notes",
+          "write_note",
+          "delete_note",
+        ]),
+      );
+    });
+
+    it("comments on a record the player can see, as the player", async () => {
+      const client = await playerConnection(mira);
+
+      const added = await client.run("add_comment", {
+        kind: "entity",
+        record: "kael",
+        body: "Kael owes Tom a favour.",
+      });
+
+      expect(added.ok).toBe(true);
+      expect(await threadsSeenBy(tom)).toEqual([
+        {
+          text: "Mira: Kael owes Tom a favour.",
+          audience: "TABLE",
+          replies: [],
+        },
+      ]);
+    });
+
+    it("refuses a comment once an admin turns the player's commenting off", async () => {
+      const client = await playerConnection(mira);
+      await as(
+        owner,
+        "patch",
+        `/v1/projects/${slug}/members/${mira.memberId}/abilities`,
+      )
+        .send({ comment: false })
+        .expect(200);
+
+      const added = await client.run("add_comment", {
+        kind: "entity",
+        record: "kael",
+        body: "Hello",
+      });
+
+      expect(added.ok).toBe(false);
+      expect(added.text).toContain(
+        "The world's admins have turned off commenting for you.",
+      );
+      expect(await threadsSeenBy(owner)).toEqual([]);
+    });
+  });
+
   it("stops a GM who is made a player reading the GMs' answers to a question they asked as a GM", async () => {
     const question = await comment(gm, "Should the duke die?", {
       audience: "AUTHORS",

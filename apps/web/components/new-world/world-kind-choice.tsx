@@ -19,8 +19,8 @@ const KINDS: { value: WorldKind; name: string; roles: string }[] = [
 /**
  * Asks whether a new world is a story or a game, which decides what the
  * people the owner invites are called and whether those who aren't
- * Authors/GMs play characters. The owner can change it later on the
- * world's Members page.
+ * Authors/GMs play characters. The owner and Authors/GMs with admin rights
+ * can change it later on the world's Members page.
  */
 export function WorldKindChoice({
   value,
@@ -75,8 +75,8 @@ export function WorldKindChoice({
         game. Readers in a story read and comment but don&apos;t play
         characters; in a game, each Player plays the characters you give them.
         For example, a friend reading your draft is a Reader, and someone
-        playing Kael at your table is a Player. You can change this later on the
-        Members page.
+        playing Kael at your table is a Player. You, and anyone you give admin
+        rights, can change this later on the Members page.
       </p>
     </fieldset>
   );

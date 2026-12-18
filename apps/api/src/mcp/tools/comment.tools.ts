@@ -37,6 +37,8 @@ const NOTE_AUDIENCE_HELP =
  * tools write outside the world's history and are not part of the batched
  * write tools. Every call acts as the credential's user, with that user's
  * audiences and abilities, through the same services as the REST routes.
+ * Players get the write tools too: the services apply their Comment and
+ * Party notes switches, as they do over REST.
  */
 export function registerCommentTools(
   reg: ToolRegistrar,
@@ -80,6 +82,7 @@ export function registerCommentTools(
       description:
         "Comment on a record as the user, or reply to a comment (parentId from list_comments). A reply takes its comment's audience. Comments are kept out of the world's history.",
       access: "write",
+      roles: "players",
       input: z.object({
         ...recordArgs,
         body: z.string().min(1).max(COMMENT_MAX).describe("Markdown text"),
@@ -112,6 +115,7 @@ export function registerCommentTools(
       description:
         "Change the text of the user's own comment, or mark a comment resolved (or not). Authors/GMs and the comment's writer can resolve it.",
       access: "write",
+      roles: "players",
       idempotent: true,
       input: z.object({
         commentId: idArg("comment"),
@@ -130,6 +134,7 @@ export function registerCommentTools(
       description:
         "Delete the user's own comment; the world's owner and admin GMs can delete any. Its replies stay. Confirm with the user first.",
       access: "write",
+      roles: "players",
       destructive: true,
       idempotent: true,
       input: z.object({ commentId: idArg("comment") }),
@@ -165,6 +170,7 @@ export function registerCommentTools(
       title: "Write a note",
       description: `Create a note as the user, or change one (noteId). ${NOTE_AUDIENCE_HELP} Set timelineEventId to make it a session note. Notes are kept out of the world's history.`,
       access: "write",
+      roles: "players",
       input: z.object({
         noteId: idArg("note to change").optional(),
         title: z.string().min(1).max(NOTE_TITLE_MAX).optional(),
@@ -205,6 +211,7 @@ export function registerCommentTools(
       description:
         "Delete one of the user's notes; the world's owner and admin GMs can delete shared notes. Confirm with the user first.",
       access: "write",
+      roles: "players",
       destructive: true,
       idempotent: true,
       input: z.object({ noteId: idArg("note") }),
