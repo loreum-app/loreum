@@ -2,9 +2,9 @@
 const MAX_RETURN_TO_LENGTH = 2048;
 
 /**
- * A page to return to after signing in or checking out, as a path on this
- * site, or null when `value` is anything else. Callers navigate only to the
- * returned path. Matches the API's normalizeReturnTo.
+ * A page to return to after signing in, signing up, or checking out, as a
+ * path on this site, or null when `value` is anything else. Callers navigate
+ * only to the returned path. Matches the API's normalizeReturnTo.
  *
  * Browsers remove tabs and line breaks from a URL before reading it, so
  * "/\t/evil.example" passes a "starts with / but not //" check and then

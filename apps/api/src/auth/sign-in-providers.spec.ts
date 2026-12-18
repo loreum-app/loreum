@@ -8,6 +8,7 @@ import {
   afterEach,
   vi,
 } from "vitest";
+import { randomUUID } from "crypto";
 import request from "supertest";
 import nock from "nock";
 import { INestApplication } from "@nestjs/common";
@@ -495,6 +496,62 @@ describe("Sign-in providers (integration)", () => {
     });
   });
 
+  describe("returning after sign-in", () => {
+    async function returnToCookie(returnTo: string) {
+      const start = await request(app.getHttpServer())
+        .get("/v1/auth/google")
+        .query({ return_to: returnTo })
+        .expect(302);
+      return cookiesFrom(start)["return_to"];
+    }
+
+    it("remembers a same-site page to return to", async () => {
+      expect(await returnToCookie("/projects/echo?tab=map")).toBe(
+        encodeURIComponent("/projects/echo?tab=map"),
+      );
+    });
+
+    it("remembers nothing when the page to return to would open another site", async () => {
+      const offSite = [
+        "/\t/evil.example",
+        "/\n/evil.example",
+        "/..//evil.example",
+        "/.//evil.example",
+        "/\\evil.example",
+        "/..\\/evil.example",
+      ];
+      const cookies: unknown[] = [];
+      for (const returnTo of offSite)
+        cookies.push(await returnToCookie(returnTo));
+
+      expect(cookies).toEqual(offSite.map(() => undefined));
+    });
+
+    it("sends a signed-in user to their worlds when the remembered page would open another site", async () => {
+      mockGoogle({
+        sub: "google-return",
+        email: "merry@buckland.example",
+        email_verified: true,
+      });
+      const start = await request(app.getHttpServer())
+        .get("/v1/auth/google")
+        .expect(302);
+      const state = new URL(start.headers.location!).searchParams.get("state");
+      const stateCookie = cookiesFrom(start)["oauth_state_google"];
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/auth/google/callback")
+        .query({ code: "provider-code", state: state! })
+        .set(
+          "Cookie",
+          `oauth_state_google=${stateCookie}; return_to=${encodeURIComponent("/\t/evil.example")}`,
+        )
+        .expect(302);
+
+      expect(res.headers.location).toBe(`${WEB_URL}/projects`);
+    });
+  });
+
   describe("confirming a new account whose address another account gives", () => {
     /** A Discord account, then a Google sign-in with its address. */
     async function pendingGoogleSignup(): Promise<string> {
@@ -699,6 +756,44 @@ describe("Sign-in providers (integration)", () => {
       }
 
       expect(await prisma.user.count()).toBe(0);
+    });
+
+    it("sends a confirmed sign-in to its worlds when the stored return path leads to another site", async () => {
+      // A pending sign-in from the release before this one may hold a path
+      // that release's weaker check accepted.
+      const offSite = ["/\t/evil.example", "/..//evil.example"];
+      const redirects: unknown[] = [];
+      for (const [index, returnTo] of offSite.entries()) {
+        const res = await request(app.getHttpServer())
+          .post("/v1/auth/pending-signup")
+          .set(
+            "Cookie",
+            signupCookie({
+              nonce: randomUUID(),
+              providerId: `google-off-site-${index}`,
+              returnTo,
+            }),
+          )
+          .expect(200);
+        redirects.push(res.body);
+      }
+
+      expect(redirects).toEqual([
+        { redirectTo: "/projects" },
+        { redirectTo: "/projects" },
+      ]);
+    });
+
+    it("returns a confirmed sign-in to the same-site page it started from", async () => {
+      const res = await request(app.getHttpServer())
+        .post("/v1/auth/pending-signup")
+        .set(
+          "Cookie",
+          signupCookie({ nonce: randomUUID(), returnTo: "/projects/echo" }),
+        )
+        .expect(200);
+
+      expect(res.body).toEqual({ redirectTo: "/projects/echo" });
     });
 
     it("refuses a confirmation without a pending sign-in", async () => {

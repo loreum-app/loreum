@@ -308,6 +308,8 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.12.1:** No migrations, environment variables, or backfills, and no
+  maintenance window.
 - **0.12.0:** Expand-only migrations and no maintenance window. Production
   moves from the single `/opt/loreum` checkout to blue/green slots behind
   Caddy, with a few seconds of downtime at the cutover. Do these in order.
