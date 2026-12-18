@@ -6,12 +6,14 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import { INestApplication } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -556,6 +558,94 @@ describe("What players can derive (integration)", () => {
           timelineEventId: event.body.id,
         })
         .expect(201);
+      watch.purged.length = 0;
+
+      await as(owner, "patch", world(`/timeline/${event.body.id}`))
+        .send({ date: "1600-01-01" })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are purged when an undo brings back a cutoff that hides the event showing them", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/timeline"))
+        .send({
+          name: "The Storm",
+          date: "1400-01-01",
+          description: `![The storm](image:${watch.imageId})`,
+        })
+        .expect(201);
+      const cutoff = (date: string) =>
+        as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+          .send({ publicUntil: { date } })
+          .expect(200);
+      await cutoff("1300-01-01");
+      await cutoff("1450-01-01");
+      const shown = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetModel: "Project" },
+        orderBy: { sequence: "desc" },
+      });
+      watch.purged.length = 0;
+
+      await as(owner, "post", world(`/history/${shown.id}/undo`)).expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are all purged when what a change hid can't be worked out", async () => {
+      const watch = await watchPurges();
+      const other = await as(owner, "post", world("/images"))
+        .attach("file", PNG, { filename: "q.png", contentType: "image/png" })
+        .expect(201);
+      const ledger = module.get(AuditLedgerService);
+      const failing = vi
+        .spyOn(
+          ledger as unknown as { loadPublicHidden: () => Promise<never> },
+          "loadPublicHidden",
+        )
+        .mockRejectedValue(new Error("database unavailable"));
+      watch.purged.length = 0;
+
+      await as(owner, "patch", world("/entities/kael"))
+        .send({ summary: "Any change." })
+        .expect(200);
+      failing.mockRestore();
+      watch.stop();
+
+      expect(watch.purged.map((ids) => [...ids].sort())).toEqual([
+        [watch.imageId, other.body.id].sort(),
+      ]);
+    });
+
+    it("are purged when the only scene that showed them moves past the cutoff", async () => {
+      const watch = await watchPurges();
+      const event = await as(owner, "post", world("/timeline"))
+        .send({ name: "The Storm", date: "1400-01-01" })
+        .expect(201);
+      const work = await prisma.work.create({
+        data: {
+          projectId,
+          title: "Saga",
+          slug: "saga",
+          chronologicalOrder: 0,
+          releaseOrder: 0,
+        },
+      });
+      const chapter = await prisma.chapter.create({
+        data: { projectId, workId: work.id, title: "One", sequenceNumber: 1 },
+      });
+      await prisma.scene.create({
+        data: {
+          projectId,
+          chapterId: chapter.id,
+          sequenceNumber: 1,
+          timelineEventId: event.body.id,
+          description: `![The storm](image:${watch.imageId})`,
+        },
+      });
       watch.purged.length = 0;
 
       await as(owner, "patch", world(`/timeline/${event.body.id}`))

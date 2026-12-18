@@ -334,10 +334,10 @@ note and needs a maintenance window.
   published world the API purges the edge-cached pictures of what became
   hidden, so `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` need to be
   set wherever pictures are edge-cached.
-  `20261231000800_public_hidden_record_ids` adds the nullable
-  `projects.publicHiddenRecordIds`, which that purge compares against; the
-  first change to each published world after the deploy purges all of its
-  pictures once.
+  Each write to a published world loads what the public may not see twice
+  (before and after the change) to find those pictures; if that fails it
+  purges all of the world's pictures, four URLs each, 30 to a Cloudflare
+  request.
   `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
   `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
   `20261231000600_member_notice_limits` adds the limits each member notice

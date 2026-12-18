@@ -3,6 +3,7 @@ import {
   PURGE_IMAGE_CACHE_EVENT,
   type PurgeImageCache,
 } from "../images/edge-cache-purger";
+import type { StoryCutoff } from "../projects/story-cutoff";
 import {
   loadHiddenForReader,
   PUBLIC_READER,
@@ -258,6 +259,7 @@ export class AuditLedgerService {
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
       let xactId: bigint | null = null;
+      let hiddenPictures: string[] = [];
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
@@ -265,9 +267,15 @@ export class AuditLedgerService {
         );
         madePrivate = await projectsMadePrivate(tx, changedProjects);
         xactId = await currentTransactionId(tx);
+        hiddenPictures = await this.picturesItHides(tx, xactId);
         return done;
       }, TRANSACTION_OPTIONS);
-      await this.afterCommit(touchedProjects, madePrivate, xactId);
+      await this.afterCommit(
+        touchedProjects,
+        madePrivate,
+        xactId,
+        hiddenPictures,
+      );
       return result;
     });
   }
@@ -326,6 +334,7 @@ export class AuditLedgerService {
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
       let xactId: bigint | null = null;
+      let hiddenPictures: string[] = [];
       const operation: BatchOperation = {
         id: undefined,
         renameLocked: lockRenames,
@@ -347,9 +356,15 @@ export class AuditLedgerService {
           await this.assertFitsHistory(tx, projectId, operation.entries);
           madePrivate = await projectsMadePrivate(tx, changedProjects);
           xactId = await currentTransactionId(tx);
+          hiddenPictures = await this.picturesItHides(tx, xactId);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        await this.afterCommit(touchedProjects, madePrivate, xactId);
+        await this.afterCommit(
+          touchedProjects,
+          madePrivate,
+          xactId,
+          hiddenPictures,
+        );
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -920,11 +935,8 @@ export class AuditLedgerService {
       select: { slug: true, visibility: true },
     });
     const result = await this.undoEntry(viewer, entryId, actor);
-    // An undo writes its entry directly, not through record, so afterCommit
-    // doesn't see it as touching the project; it still refreshes what the
-    // public may see and purges pictures, by the transaction's entries.
-    this.schedulePrune(projectId);
-    this.wikiRevalidation.projectChanged(projectId);
+    // An undo writes its entries directly, not through record; afterCommit
+    // finds its world by the transaction's entries and refreshes it.
     if (wikiBefore && wikiBefore.visibility !== "PRIVATE") {
       const wikiAfter = await this.prisma.project.findUnique({
         where: { id: projectId },
@@ -1099,8 +1111,14 @@ export class AuditLedgerService {
     touchedProjects: Set<string>,
     madePrivate: string[],
     xactId: bigint | null,
+    hiddenPictures: string[],
   ) {
     this.announcePrivate(madePrivate);
+    if (hiddenPictures.length) {
+      this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+        imageIds: hiddenPictures,
+      } satisfies PurgeImageCache);
+    }
     // What readers may see can change with any write, an undo included.
     const changed = new Set(touchedProjects);
     if (xactId !== null) {
@@ -1109,13 +1127,10 @@ export class AuditLedgerService {
       }
     }
     for (const projectId of changed) {
-      await this.visibilityVersions.changed(projectId);
-      const newlyHidden = await this.refreshPublicHidden(projectId);
-      await this.purgeHiddenPictures(projectId, xactId, newlyHidden);
-    }
-    for (const projectId of touchedProjects) {
       this.schedulePrune(projectId);
       this.wikiRevalidation.projectChanged(projectId);
+      await this.visibilityVersions.changed(projectId);
+      await this.refreshHiddenRecordCount(projectId);
     }
   }
 
@@ -1130,33 +1145,57 @@ export class AuditLedgerService {
   }
 
   /**
-   * Purges from the edge cache the pictures of a published world that a
-   * committed transaction may have taken from the public. A reader may open
-   * a picture that something they can see uses (imageVisibleTo), so the
-   * decision follows what became hidden, whatever the change was (see
-   * refreshPublicHidden): the gallery, map, and mentioned pictures of every
-   * record that became hidden, and the pictures a change's text stopped
-   * mentioning or a deleted record mentioned. A gallery change purges its
-   * own picture (GalleryService). The next request then asks the API, which
-   * decides again. A failure is logged; it doesn't undo the committed write.
+   * The edge-cached pictures a transaction may take from the public, found
+   * before it commits so the purge can follow the commit (see afterCommit).
+   * A reader may open a picture that something they can see uses
+   * (imageVisibleTo), so the answer follows what became hidden, whatever
+   * the change was: for each published world the transaction wrote, the
+   * records the public may not see are loaded twice, as committed (before
+   * this transaction) and as this transaction leaves them, and the gallery,
+   * map, and mentioned pictures of every entity, lore article, event, era,
+   * scene, and plot point that became hidden are purged, along with the
+   * pictures a change's text stopped mentioning or a deleted record
+   * mentioned. A gallery change purges its own picture (GalleryService).
+   * Private worlds need nothing: their pictures aren't cached at the edge.
+   * Fails closed: if either load fails, every picture of that world is
+   * purged, and the failure is logged.
    */
-  private async purgeHiddenPictures(
-    projectId: string,
-    xactId: bigint | null,
-    newlyHidden: string[] | "all" | null,
-  ): Promise<void> {
-    if (newlyHidden === null) return;
-    try {
-      const hidden = newlyHidden === "all" ? [] : newlyHidden;
-      const everything = newlyHidden === "all";
-      const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+  private async picturesItHides(tx: Tx, xactId: bigint): Promise<string[]> {
+    const written = await tx.ledgerEntry.findMany({
+      where: { xactId, project: { visibility: { not: "PRIVATE" } } },
+      distinct: ["projectId"],
+      select: { projectId: true },
+    });
+    const pictures: string[] = [];
+    for (const { projectId } of written) {
+      let hidden: string[];
+      try {
+        const [before, after] = await Promise.all([
+          // Committed state: outside this transaction, it doesn't see it.
+          this.loadPublicHidden(this.prisma, projectId),
+          this.loadPublicHidden(tx, projectId),
+        ]);
+        hidden = becameHidden(before, after);
+      } catch (err) {
+        this.logger.error(
+          `Couldn't tell which pictures a change hid in world ${projectId}; purging all of its pictures`,
+          err instanceof Error ? err.stack : String(err),
+        );
+        const all = await tx.image.findMany({
+          where: { projectId },
+          select: { id: true },
+        });
+        pictures.push(...all.map((image) => image.id));
+        continue;
+      }
+      const rows = await tx.$queryRaw<{ id: string }[]>`
         WITH changed AS (
           SELECT e.operation,
                  coalesce(e."beforeData"::text, '') AS before,
                  coalesce(e."restoreData"::text, '') AS restore,
                  coalesce(e."afterData"::text, '') AS after
           FROM ledger_entries e
-          WHERE e."xactId" = ${xactId} AND e."projectId" = ${projectId}
+          WHERE e."projectId" = ${projectId} AND e."xactId" = ${xactId}
         ),
         hidden_text AS (
           SELECT concat_ws(' ', summary, description, backstory, notes,
@@ -1169,13 +1208,18 @@ export class AuditLedgerService {
           WHERE id = ANY(${hidden}::text[])
           UNION ALL
           SELECT description FROM eras WHERE id = ANY(${hidden}::text[])
+          UNION ALL
+          SELECT concat_ws(' ', description, content) FROM scenes
+          WHERE id = ANY(${hidden}::text[])
+          UNION ALL
+          SELECT description FROM plot_points
+          WHERE id = ANY(${hidden}::text[])
         )
         SELECT i.id FROM images i
         WHERE i."projectId" = ${projectId} AND (
-          ${everything}
-          OR EXISTS (SELECT 1 FROM entity_images g
-                     WHERE g."imageId" = i.id
-                       AND g."entityId" = ANY(${hidden}::text[]))
+          EXISTS (SELECT 1 FROM entity_images g
+                  WHERE g."imageId" = i.id
+                    AND g."entityId" = ANY(${hidden}::text[]))
           OR EXISTS (SELECT 1 FROM maps m
                      WHERE m."imageId" = i.id
                        AND m."locationId" = ANY(${hidden}::text[]))
@@ -1186,74 +1230,54 @@ export class AuditLedgerService {
                             AND strpos(c.after, i.id) = 0)
                         OR (c.operation = 'DELETE'
                             AND strpos(c.before || c.restore, i.id) > 0)))`;
-      if (rows.length) {
-        this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
-          imageIds: rows.map((row) => row.id),
-        } satisfies PurgeImageCache);
-      }
-    } catch (err) {
-      this.logger.error(
-        "Couldn't find the pictures a change may have hidden",
-        err instanceof Error ? err.stack : String(err),
-      );
+      pictures.push(...rows.map((row) => row.id));
     }
+    return pictures;
+  }
+
+  /** What the public may not see in a world, read through `db`, uncached. */
+  protected loadPublicHidden(db: Tx, projectId: string): Promise<StoryCutoff> {
+    return loadHiddenForReader(db, projectId, PUBLIC_READER, {
+      uncached: true,
+    });
   }
 
   /**
-   * Stores what the public may not see after a committed change: the count
-   * of hidden entities, which the worlds directory counts and sorts by, and
-   * the ids of hidden entities, lore articles, events, and eras. Returns the
-   * ids that became hidden since the last change, "all" when no earlier ids
-   * were stored, or null for a private world (nothing of it is cached at the
-   * edge) or when the refresh fails, which is logged and doesn't undo the
-   * committed write.
+   * Stores how many entities the public may not see (secret ones and those
+   * the story cutoff hides), so the worlds directory counts and sorts by
+   * what readers can see. Awaited after the commit, so a directory read
+   * that follows a write sees the new number; a failure is logged and
+   * doesn't undo the committed write.
    *
    * Refreshes for one project queue on an advisory lock and read the records
-   * after taking it, so two overlapping commits can't store an older state
-   * last, and each sees what the one before it stored.
+   * after taking it, so two overlapping commits can't store a count computed
+   * from the older state last.
    */
-  private async refreshPublicHidden(
-    projectId: string,
-  ): Promise<string[] | "all" | null> {
+  private async refreshHiddenRecordCount(projectId: string) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hidden-count:${projectId}`}))`;
         const project = await tx.project.findUnique({
           where: { id: projectId },
-          select: {
-            visibility: true,
-            hiddenRecordCount: true,
-            publicHiddenRecordIds: true,
-          },
+          select: { hiddenRecordCount: true },
         });
-        if (!project) return null;
-        const hidden = await loadHiddenForReader(tx, projectId, PUBLIC_READER, {
-          uncached: true,
-        });
-        const ids = [
-          ...hidden.entities,
-          ...hidden.lore,
-          ...hidden.events,
-          ...hidden.eras,
-        ].sort();
-        const before = Array.isArray(project.publicHiddenRecordIds)
-          ? new Set(project.publicHiddenRecordIds as string[])
-          : null;
-        await tx.project.update({
-          where: { id: projectId },
-          data: {
-            hiddenRecordCount: hidden.entities.size,
-            publicHiddenRecordIds: ids,
-          },
-        });
-        if (project.visibility === "PRIVATE") return null;
-        return before ? ids.filter((id) => !before.has(id)) : "all";
+        if (!project) return;
+        const hidden = (
+          await loadHiddenForReader(tx, projectId, PUBLIC_READER, {
+            uncached: true,
+          })
+        ).entities.size;
+        if (hidden !== project.hiddenRecordCount) {
+          await tx.project.update({
+            where: { id: projectId },
+            data: { hiddenRecordCount: hidden },
+          });
+        }
       });
     } catch (err) {
       this.logger.warn(
-        `Public hidden records refresh failed: ${(err as Error).message}`,
+        `Hidden record count refresh failed: ${(err as Error).message}`,
       );
-      return null;
     }
   }
 
@@ -2116,4 +2140,19 @@ async function currentTransactionId(tx: Tx): Promise<bigint> {
   const [row] = await tx.$queryRaw<{ id: bigint }[]>`
     SELECT pg_current_xact_id()::text::bigint AS id`;
   return row!.id;
+}
+
+/** The ids of records hidden in `after` that `before` showed. */
+function becameHidden(before: StoryCutoff, after: StoryCutoff): string[] {
+  const kinds = [
+    "entities",
+    "lore",
+    "events",
+    "eras",
+    "scenes",
+    "plotPoints",
+  ] as const;
+  return kinds.flatMap((kind) =>
+    [...after[kind]].filter((id) => !before[kind].has(id)),
+  );
 }
