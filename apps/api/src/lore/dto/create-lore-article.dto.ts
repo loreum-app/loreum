@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   ArrayMaxSize,
   IsArray,
   IsOptional,
@@ -9,6 +10,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import { PROSE_MAX } from "../../common/prose-limits";
 import { CATEGORY_NAME_MAX } from "./lore-category.dto";
 import { INFOBOX_LIMITS, LoreInfoboxFieldDto } from "./lore-infobox-field.dto";
@@ -85,4 +87,12 @@ export class CreateLoreArticleDto implements CreateLoreArticleRequest {
   @ValidateNested({ each: true })
   @Type(() => LoreInfoboxFieldDto)
   infobox?: LoreInfoboxFieldDto[];
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

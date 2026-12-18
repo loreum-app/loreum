@@ -111,6 +111,33 @@ describe("Relationships (integration)", () => {
     expect(res.body.id).toBeDefined();
   });
 
+  it("keeps a relationship created secret secret through other edits, and clears the mark when asked", async () => {
+    const created = await call("post", "/relationships", {
+      sourceEntitySlug: "gandalf",
+      targetEntitySlug: "frodo",
+      label: "Mentor",
+      targetLabel: "Mentored by",
+      secret: true,
+    }).expect(201);
+    const edited = await call("patch", `/relationships/${created.body.id}`, {
+      description: "Guides Frodo",
+    }).expect(200);
+    const cleared = await call("patch", `/relationships/${created.body.id}`, {
+      secret: false,
+    }).expect(200);
+    const stored = await prisma.relationship.findUniqueOrThrow({
+      where: { id: created.body.id },
+      select: { secret: true },
+    });
+
+    expect([
+      created.body.secret,
+      edited.body.secret,
+      cleared.body.secret,
+      stored.secret,
+    ]).toEqual([true, true, false, false]);
+  });
+
   it("stores both labels and reads them back with a derived two-way flag", async () => {
     const res = await call("post", "/relationships", {
       sourceEntitySlug: "gandalf",
@@ -128,6 +155,7 @@ describe("Relationships (integration)", () => {
       label: "Mentor of",
       targetLabel: "Mentored by",
       bidirectional: false,
+      secret: false,
       description: null,
       metadata: null,
       createdAt: expect.any(String),

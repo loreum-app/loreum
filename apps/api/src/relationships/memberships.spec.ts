@@ -217,6 +217,7 @@ describe("Memberships (integration)", () => {
       label: "Leader",
       targetLabel: "Has member",
       bidirectional: false,
+      secret: false,
       description: null,
       metadata: null,
       createdAt: expect.any(String),

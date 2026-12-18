@@ -129,6 +129,7 @@ export class LoreService {
           title: dto.title,
           slug,
           content: dto.content,
+          secret: dto.secret,
           categoryId,
           parentArticleId,
           timelineEventId: dto.timelineEventId || null,
@@ -267,6 +268,7 @@ export class LoreService {
 
       const data: Prisma.LoreArticleUncheckedUpdateInput = {};
       if (dto.content !== undefined) data.content = dto.content;
+      if (dto.secret !== undefined) data.secret = dto.secret;
       const categoryId = await this.categories.resolveForArticle(
         tx,
         ledger,

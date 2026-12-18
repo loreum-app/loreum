@@ -190,6 +190,29 @@ describe("describeEntry", () => {
       ]);
     });
 
+    it("states clearing a record's secret mark in words", () => {
+      const pact = { name: "The Pact", secret: true };
+      expect(
+        describeEntry(
+          update("TimelineEvent", pact, { ...pact, secret: false }),
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "timeline event", name: "The Pact" },
+        summary: "Unmarked as secret",
+        changes: [
+          {
+            kind: "value",
+            field: "secret",
+            label: "Secret",
+            summary: "Unmarked as secret",
+            before: "Yes",
+            after: "No",
+          },
+        ],
+      });
+    });
+
     it("states a select field's change with its option labels", () => {
       expect(
         describeEntry(

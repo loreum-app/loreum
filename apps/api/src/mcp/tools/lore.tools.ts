@@ -15,6 +15,7 @@ import {
   slugArg,
   textResult,
   referenceSafeName,
+  secretArg,
 } from "../tool-utils";
 
 function shapeArticle<
@@ -251,6 +252,7 @@ export function registerLoreTools(
             "Slug of the era the article is about; the timeline lists the article with the era",
           ),
         infobox: infoboxArg.optional(),
+        secret: secretArg,
       }),
     },
     async (input) =>
@@ -301,6 +303,7 @@ export function registerLoreTools(
           .optional()
           .describe("Slug of the era the article is about; null to unset"),
         infobox: infoboxArg.optional(),
+        secret: secretArg,
       }),
     },
     async ({ articleSlug, ...updates }) =>

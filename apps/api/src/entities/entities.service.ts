@@ -712,6 +712,7 @@ export class EntitiesService {
           secrets: dto.secrets,
           notes: dto.notes,
           imageUrl: dto.imageUrl,
+          secret: dto.secret,
         },
       });
 
@@ -1166,6 +1167,7 @@ export class EntitiesService {
     if (dto.backstory !== undefined) data.backstory = dto.backstory;
     if (dto.secrets !== undefined) data.secrets = dto.secrets;
     if (dto.notes !== undefined) data.notes = dto.notes;
+    if (dto.secret !== undefined) data.secret = dto.secret;
     if (dto.imageUrl !== undefined) {
       // Clients may send back the imageUrl they read, which is the profile
       // image's URL when there is one; that is not a change.

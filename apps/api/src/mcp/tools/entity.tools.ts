@@ -31,6 +31,7 @@ import {
   slugArg,
   textResult,
   referenceSafeName,
+  secretArg,
 } from "../tool-utils";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
@@ -486,6 +487,7 @@ const contentFields = {
     .optional()
     .describe("Hidden truths; never shown on public wikis"),
   notes: z.string().optional().describe("Author notes"),
+  secret: secretArg,
   imageUrl: z
     .string()
     .url()

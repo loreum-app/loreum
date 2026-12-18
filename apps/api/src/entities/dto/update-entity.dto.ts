@@ -17,6 +17,7 @@ import { MAX_ENTITY_NAMES } from "../entity-names";
 import { EntityStatusDto, EntityStatusesPatchDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import type { RelabelInput, UpdateEntityRequest } from "@loreum/types";
 
 class CharacterFieldsDto {
@@ -235,4 +236,12 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @IsString()
   @MaxLength(60)
   relabelsFromGender?: string | null;
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

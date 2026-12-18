@@ -10,6 +10,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import type {
   CreateRelationshipRequest,
   RelationshipKind,
@@ -89,4 +90,12 @@ export class CreateRelationshipDto implements CreateRelationshipRequest {
   @ValidateNested()
   @Type(() => EntityNameBoundDto)
   end?: EntityNameBoundDto | null;
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

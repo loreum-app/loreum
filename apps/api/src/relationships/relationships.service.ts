@@ -83,6 +83,7 @@ export class RelationshipsService {
           label,
           targetLabel,
           description: dto.description,
+          secret: dto.secret,
           ...(dto.metadata && {
             metadata: dto.metadata as Prisma.InputJsonValue,
           }),
@@ -208,6 +209,7 @@ export class RelationshipsService {
       };
       if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.description !== undefined) data.description = dto.description;
+      if (dto.secret !== undefined) data.secret = dto.secret;
       if (dto.metadata !== undefined)
         data.metadata = dto.metadata as Prisma.InputJsonValue;
 
