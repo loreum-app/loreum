@@ -17,6 +17,7 @@ import {
   createTestApp,
   createAuthenticatedUser,
   cleanDatabase,
+  showImageInGallery,
 } from "../test/helpers";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { ImageSweepService, SWEEP_GRACE_MS } from "./image-sweep.service";
@@ -121,7 +122,18 @@ describe("Resized image variants (integration)", () => {
       });
   }
 
+  /** Publishes the world, with its images in a gallery the public sees. */
   async function makePublic() {
+    const { id: projectId } = await prisma.project.findUniqueOrThrow({
+      where: { slug: projectSlug },
+    });
+    const images = await prisma.image.findMany({
+      where: { projectId, galleries: { none: {} } },
+      select: { id: true },
+    });
+    for (const image of images) {
+      await showImageInGallery(prisma, projectId, image.id);
+    }
     await request(app.getHttpServer())
       .patch(`/v1/projects/${projectSlug}`)
       .set("Cookie", owner.cookie)

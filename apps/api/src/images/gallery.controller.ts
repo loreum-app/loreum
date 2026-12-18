@@ -21,6 +21,8 @@ import {
   ReorderGalleryDto,
 } from "./dto/gallery.dto";
 import { GalleryService } from "./gallery.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { assertPlayerGalleryEdit } from "../world-access/player-edits";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -31,7 +33,10 @@ import type { WorldViewer } from "../world-access/world-viewer";
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class GalleryController {
-  constructor(private gallery: GalleryService) {}
+  constructor(
+    private gallery: GalleryService,
+    private prisma: PrismaService,
+  ) {}
 
   @WorldAccess("read")
   @Get()
@@ -41,7 +46,7 @@ export class GalleryController {
     @Viewer() viewer: WorldViewer,
   ): Promise<GalleryImage[]> {
     const { project } = viewer;
-    return this.gallery.list(project.id, slug);
+    return this.gallery.list(project.id, slug, await viewer.visibility());
   }
 
   @WorldAccess("write")
@@ -54,6 +59,7 @@ export class GalleryController {
     @Body() dto: AddGalleryImageDto,
   ): Promise<GalleryImage[]> {
     const { project } = viewer;
+    await assertPlayerGalleryEdit(this.prisma, viewer, slug);
     return this.gallery.add(project.id, slug, dto, auditContextFromUser(user));
   }
 
@@ -67,6 +73,7 @@ export class GalleryController {
     @Body() dto: ReorderGalleryDto,
   ): Promise<GalleryImage[]> {
     const { project } = viewer;
+    await assertPlayerGalleryEdit(this.prisma, viewer, slug);
     return this.gallery.reorder(
       project.id,
       slug,
@@ -89,6 +96,7 @@ export class GalleryController {
     @Body() dto: GalleryEntryChangeDto,
   ): Promise<GalleryImage[]> {
     const { project } = viewer;
+    await assertPlayerGalleryEdit(this.prisma, viewer, slug);
     return this.gallery.update(
       project.id,
       slug,
@@ -108,6 +116,7 @@ export class GalleryController {
     @Viewer() viewer: WorldViewer,
   ): Promise<GalleryImage[]> {
     const { project } = viewer;
+    await assertPlayerGalleryEdit(this.prisma, viewer, slug);
     return this.gallery.remove(
       project.id,
       slug,

@@ -3,7 +3,6 @@ import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
-  loadStoryCutoff,
   openEventEnd,
   showAsOf,
   shownRelationships,
@@ -14,6 +13,7 @@ import { nameAt, periodOf } from "../entities/entity-names";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
+import { loadHiddenForReader, PUBLIC_READER } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
@@ -310,7 +310,11 @@ export class PublicWikiService {
     const projectId = project.id;
 
     // Every count leaves out the entities the cutoff hides.
-    const cutoff = await loadStoryCutoff(this.prisma, projectId);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      projectId,
+      PUBLIC_READER,
+    );
     const hiddenEntities = [...(cutoff?.entities ?? [])];
     const [
       creditSource,
@@ -442,7 +446,7 @@ export class PublicWikiService {
       },
       // The date up to which the wiki shows the story, as the world writes
       // dates, or null when it shows everything.
-      publicUntil: cutoff ? cutoff.label : null,
+      publicUntil: cutoff.label || null,
       // The wiki labels custom-calendar dates from their values, so they
       // follow the calendar's current labels.
       calendar: {
@@ -476,7 +480,11 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     // In the order of the names entities go by at the cutoff.
     return this.imageUrls.resolve(
       showAsOf(
@@ -498,7 +506,11 @@ export class PublicWikiService {
    */
   async entityArticle(slug: string, entitySlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     const id = await resolveEntitySlug(this.prisma, project.id, entitySlug, {
       includeSecretNames: false,
     });
@@ -598,7 +610,7 @@ export class PublicWikiService {
       ...rest,
       // The entity as of the cutoff: the name that applies then, and its age
       // then. Null when the wiki shows the whole story.
-      asOf: cutoff
+      asOf: cutoff.label
         ? {
             date: cutoff.label,
             displayName: nameAt(
@@ -688,7 +700,11 @@ export class PublicWikiService {
     // Every relationship's entities, so the world's lives in one read
     // rather than a list of ids as long as the world.
     const calendar = await loadStatusCalendar(this.prisma, project.id);
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     const lives = await loadEntityLives(this.prisma, project.id, "all", {
       includeSecret: false,
       calendar,
@@ -705,7 +721,11 @@ export class PublicWikiService {
 
   async listLore(slug: string) {
     const project = await this.projects.findPublicBySlug(slug);
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     const articles = await this.prisma.loreArticle.findMany({
       where: { projectId: project.id },
       orderBy: { title: "asc" },
@@ -790,7 +810,11 @@ export class PublicWikiService {
         entities: { select: { entity: { select: entityRef } } },
       },
     });
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     if (!article || hides(cutoff, "lore", article.id)) {
       throw new NotFoundException("Lore article not found");
     }
@@ -887,7 +911,11 @@ export class PublicWikiService {
         },
       }),
     ]);
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     return this.imageUrls.resolve({
       plotlines: plotlines.map((plotline) => ({
         ...plotline,
@@ -946,7 +974,11 @@ export class PublicWikiService {
       },
     });
     if (!plotline) throw new NotFoundException("Plotline not found");
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     return this.imageUrls.resolve({
       ...plotline,
       plotPoints: plotline.plotPoints
@@ -1024,7 +1056,11 @@ export class PublicWikiService {
       },
     });
     if (!work) throw new NotFoundException("Work not found");
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     const chapters = work.chapters.map((chapter) => ({
       ...chapter,
       scenes: chapter.scenes
@@ -1157,7 +1193,11 @@ export class PublicWikiService {
           },
         }),
       ]);
-    const cutoff = await loadStoryCutoff(this.prisma, projectId);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      projectId,
+      PUBLIC_READER,
+    );
 
     // Entities in the order of the names they go by at the cutoff.
     const entityEntries = showAsOf(

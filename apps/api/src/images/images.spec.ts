@@ -17,6 +17,7 @@ import {
   createTestApp,
   createAuthenticatedUser,
   cleanDatabase,
+  showImageInGallery,
 } from "../test/helpers";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { TestMcpClient } from "../test/mcp-client";
@@ -394,6 +395,7 @@ describe("Image uploads and entity galleries (integration)", () => {
       "serves a %s project's image without auth, cached briefly and revalidated",
       async (visibility) => {
         const id = await uploaded();
+        await showImageInGallery(prisma, projectId, id);
         await setVisibility(visibility);
 
         const res = await fetchImage(id).expect(200);
@@ -407,6 +409,7 @@ describe("Image uploads and entity galleries (integration)", () => {
 
     it("answers a matching If-None-Match with 304", async () => {
       const id = await uploaded();
+      await showImageInGallery(prisma, projectId, id);
       await setVisibility("PUBLIC");
       const first = await fetchImage(id).expect(200);
       await fetchImage(id)
@@ -416,6 +419,7 @@ describe("Image uploads and entity galleries (integration)", () => {
 
     it("stops serving an image to anonymous readers once its project is private, revalidation included", async () => {
       const id = await uploaded();
+      await showImageInGallery(prisma, projectId, id);
       await setVisibility("PUBLIC");
       const first = await fetchImage(id).expect(200);
       const etag = first.headers.etag as string;
@@ -428,6 +432,28 @@ describe("Image uploads and entity galleries (integration)", () => {
         .set("Cookie", owner.cookie)
         .set("If-None-Match", etag)
         .expect(304);
+    });
+
+    it("keeps a public world's image from anonymous readers while only a secret entity's gallery uses it", async () => {
+      const id = await uploaded();
+      await showImageInGallery(prisma, projectId, id, {
+        name: "Hidden Heir",
+        secret: true,
+      });
+      await setVisibility("PUBLIC");
+
+      await fetchImage(id).expect(404);
+      const res = await fetchImage(id).set("Cookie", owner.cookie).expect(200);
+      expect(res.headers["cache-control"]).toBe(
+        "private, max-age=300, must-revalidate",
+      );
+    });
+
+    it("keeps a public world's image that nothing uses from anonymous readers", async () => {
+      const id = await uploaded();
+      await setVisibility("PUBLIC");
+
+      await fetchImage(id).expect(404);
     });
 
     it("answers 404 for an unknown image", async () => {

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { GalleryImage, ImageCrop } from "@loreum/types";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -44,8 +45,16 @@ export class GalleryService {
     private events: EventEmitter2,
   ) {}
 
-  async list(projectId: string, entitySlug: string): Promise<GalleryImage[]> {
+  /** The gallery of an entity the reader may see; a hidden one reads as missing. */
+  async list(
+    projectId: string,
+    entitySlug: string,
+    visibility: Visibility,
+  ): Promise<GalleryImage[]> {
     const entity = await this.findEntity(this.prisma, projectId, entitySlug);
+    if (visibility.hides(entity.id)) {
+      throw new NotFoundException("Entity not found");
+    }
     return this.read(this.prisma, entity.id);
   }
 

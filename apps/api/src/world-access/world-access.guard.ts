@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { Request } from "express";
+import { VIEW_AS_HEADER } from "@loreum/types";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { WorldAccessService } from "./world-access.service";
 import {
@@ -49,10 +50,14 @@ export class WorldAccessGuard implements CanActivate {
       );
     }
 
+    // An author previewing the world as a player; WorldAccessService checks
+    // that they may, and refuses every write while it is set.
+    const viewAs = request.header(VIEW_AS_HEADER)?.trim() || undefined;
     request[VIEWER_KEY] = await this.worldAccess.resolve(
       slug,
       principalFromUser(user),
       access,
+      viewAs,
     );
     return true;
   }

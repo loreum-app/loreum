@@ -7,10 +7,12 @@ import {
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
-import { StoryCutoffInterceptor } from "../projects/story-cutoff.interceptor";
+import { PublicVisibilityInterceptor } from "../projects/public-visibility.interceptor";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { ProjectsService } from "../projects/projects.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { Visibility } from "../world-access/visibility";
 import { isTargetModel, ReferencesService } from "./references.service";
 import { TargetModel } from "./reference-index";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -58,11 +60,12 @@ export class ReferencesController {
       project.id,
       targetModelOf(targetModel),
       requiredId(targetId),
-      { includePrivate: true },
+      await viewer.visibility(),
     );
   }
 
-  @WorldAccess("read")
+  // Broken links across the whole world are an author's to fix.
+  @WorldAccess("read-all")
   @Get("unresolved")
   @ApiOperation({
     summary: "References that point at nothing, or at more than one thing",
@@ -83,8 +86,9 @@ export class ReferencesController {
     return this.references.resolve(
       project.id,
       targetsOf(target),
-      { includeSecretNames: true },
-      { suggest: true },
+      await viewer.visibility(),
+      // Suggestions name records the reader may not see.
+      { suggest: viewer.role !== "PLAYER" },
     );
   }
 }
@@ -93,12 +97,17 @@ export class ReferencesController {
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug/references")
 @WorldAccess("public")
-@UseInterceptors(StoryCutoffInterceptor)
+@UseInterceptors(PublicVisibilityInterceptor)
 export class PublicReferencesController {
   constructor(
     private projects: ProjectsService,
     private references: ReferencesService,
+    private prisma: PrismaService,
   ) {}
+
+  private publicReader(projectId: string): Promise<Visibility> {
+    return Visibility.load(this.prisma, projectId, { audience: "public" });
+  }
 
   @Get("backlinks")
   @ApiOperation({ summary: "Records whose public text links to a target" })
@@ -112,7 +121,7 @@ export class PublicReferencesController {
       project.id,
       targetModelOf(targetModel),
       requiredId(targetId),
-      { includePrivate: false },
+      await this.publicReader(project.id),
     );
   }
 
@@ -125,8 +134,10 @@ export class PublicReferencesController {
     @Query("target") target?: string | string[],
   ) {
     const project = await this.projects.findPublicBySlug(slug);
-    return this.references.resolve(project.id, targetsOf(target), {
-      includeSecretNames: false,
-    });
+    return this.references.resolve(
+      project.id,
+      targetsOf(target),
+      await this.publicReader(project.id),
+    );
   }
 }

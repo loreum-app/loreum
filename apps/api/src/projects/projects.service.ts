@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import { cutoffLabel, prepareCutoff } from "./story-cutoff";
 import { PrismaService } from "../prisma/prisma.service";
+import type { Visibility } from "../world-access/visibility";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PlanLimitsService } from "../billing/plan-limits.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -169,23 +170,34 @@ export class ProjectsService {
    * Orientation payload for MCP clients: identity, timeline settings, and how
    * much content of each kind exists.
    */
-  async getSummary(projectId: string) {
+  /** The world's overview, with counts of what the reader may see. */
+  async getSummary(projectId: string, reader: Visibility) {
     const project = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
     });
+    // A player sees none of the storyboard.
+    const storyboardShown = reader.audience !== "player";
     const [byType, lore, events, eras, relationships, plotlines, works, tags] =
       await Promise.all([
         this.prisma.entity.groupBy({
           by: ["type"],
-          where: { projectId },
+          where: { projectId, ...reader.where.entity() },
           _count: { _all: true },
         }),
-        this.prisma.loreArticle.count({ where: { projectId } }),
-        this.prisma.timelineEvent.count({ where: { projectId } }),
-        this.prisma.era.count({ where: { projectId } }),
-        this.prisma.relationship.count({ where: { projectId } }),
-        this.prisma.plotline.count({ where: { projectId } }),
-        this.prisma.work.count({ where: { projectId } }),
+        this.prisma.loreArticle.count({
+          where: { projectId, ...reader.where.lore() },
+        }),
+        this.prisma.timelineEvent.count({
+          where: { projectId, ...reader.where.event() },
+        }),
+        this.prisma.era.count({ where: { projectId, ...reader.where.era() } }),
+        this.prisma.relationship.count({
+          where: { projectId, ...reader.where.relationship() },
+        }),
+        storyboardShown
+          ? this.prisma.plotline.count({ where: { projectId } })
+          : 0,
+        storyboardShown ? this.prisma.work.count({ where: { projectId } }) : 0,
         this.prisma.tag.count({ where: { projectId } }),
       ]);
     const entities: Record<string, number> = {};

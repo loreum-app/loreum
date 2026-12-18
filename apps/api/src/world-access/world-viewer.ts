@@ -1,5 +1,7 @@
+import { ForbiddenException } from "@nestjs/common";
 import type { ApiKeyPermission, Project } from "../../generated/prisma/client";
 import type { AuthUser } from "../auth/types/jwt.types";
+import type { Visibility } from "./visibility";
 
 /**
  * A person's role in a world. The owner (Project.ownerId) is the world's
@@ -10,11 +12,13 @@ import type { AuthUser } from "../auth/types/jwt.types";
 export type WorldRole = "OWNER" | "AUTHOR" | "PLAYER";
 
 /**
- * What a world route lets its caller do, from least to most:
+ * What a world route lets its caller do:
  * - member: anyone with a role in the world, such as reading their own
- *   membership. The only level players have until the player read filter
- *   exists; see levelsFor.
- * - read: read the world as the viewer may see it.
+ *   membership.
+ * - read: read the world as the viewer may see it. Players read through
+ *   their Visibility (see visibility.ts), which every response passes.
+ * - read-all: read what only authors may read at all, such as the
+ *   storyboard and the style guide, the GM's preparation.
  * - write: actions a player may take, such as editing an assigned character,
  *   uploading its pictures, or undoing their own history entries.
  * - author: create and edit the world's records, calendar, and story cutoff.
@@ -25,6 +29,7 @@ export type WorldRole = "OWNER" | "AUTHOR" | "PLAYER";
 const WORLD_ACCESS_LEVELS = [
   "member",
   "read",
+  "read-all",
   "write",
   "author",
   "admin",
@@ -38,31 +43,53 @@ export interface WorldAccessGrant {
   /** The owner, or an Author/GM with admin rights. */
   isAdmin: boolean;
   /** Null for the owner, who has no member row. */
-  member: { id: string; status: "ACTIVE" | "READ_ONLY" } | null;
+  member: {
+    id: string;
+    status: "ACTIVE" | "READ_ONLY";
+    /** A player's "AI connections" ability; see canConnectMcp. */
+    canConnectAi: boolean;
+  } | null;
 }
 
 /**
- * The levels a grant reaches.
- *
- * Players reach only "member". The workspace read routes return the whole
- * world, secrets included, and the filter that limits a player to what the
- * spec's player layer allows is not built yet; until it is, a player can see
- * their membership and nothing else. Their "write" (editing an assigned
- * character) waits on the same filter, because the editor reads the record.
- *
- * A READ_ONLY member keeps reading what their role allows and edits nothing.
+ * The levels a grant reaches. A player reads through their visibility and
+ * writes only what assertPlayerCanWrite allows; a READ_ONLY member keeps
+ * reading what their role allows and edits nothing.
  */
 export function levelsFor(
   grant: WorldAccessGrant,
 ): ReadonlySet<WorldAccessLevel> {
   if (grant.role === "OWNER") return new Set(WORLD_ACCESS_LEVELS);
-  if (grant.role === "PLAYER") return new Set(["member"]);
-  if (grant.member?.status === "READ_ONLY") return new Set(["member", "read"]);
+  const readOnly = grant.member?.status === "READ_ONLY";
+  if (grant.role === "PLAYER") {
+    return new Set<WorldAccessLevel>(
+      readOnly ? ["member", "read"] : ["member", "read", "write"],
+    );
+  }
+  if (readOnly) return new Set(["member", "read", "read-all"]);
   return new Set<WorldAccessLevel>(
     grant.isAdmin
-      ? ["member", "read", "write", "author", "admin"]
-      : ["member", "read", "write", "author"],
+      ? ["member", "read", "read-all", "write", "author", "admin"]
+      : ["member", "read", "read-all", "write", "author"],
   );
+}
+
+/** The levels of an author viewing the world as a player: reads only. */
+export const VIEW_AS_LEVELS: ReadonlySet<WorldAccessLevel> = new Set([
+  "member",
+  "read",
+]);
+
+/**
+ * Whether the person may connect an AI tool or make an API key: the owner
+ * and Authors/GMs, and players whose "AI connections" ability is on. A
+ * read-only member keeps read-only access. Their MCP tools follow their
+ * role and status (see McpService.createServer); the OAuth consent page
+ * lists the same worlds.
+ */
+export function canConnectMcp(grant: WorldAccessGrant): boolean {
+  if (!grantAllows(grant, "read")) return false;
+  return grant.role !== "PLAYER" || grant.member?.canConnectAi === true;
 }
 
 export function isWorldAccessLevel(value: string): value is WorldAccessLevel {
@@ -105,7 +132,27 @@ export interface WorldViewer {
   readonly isAdmin: boolean;
   /** The viewer's member row; null for the owner. */
   readonly member: WorldAccessGrant["member"];
+  /**
+   * Set while an owner or Author/GM views the world as one of its players.
+   * `role` and `member` are then the player's, `principal` the author's,
+   * and every write is refused.
+   */
+  readonly viewingAs: { memberId: string } | null;
+  /** What this viewer may see; loaded on first use, once per request. */
+  visibility(): Promise<Visibility>;
   readonly [constructedByWorldAccess]: true;
+}
+
+/**
+ * Throws unless the viewer may make or manage API keys and AI connections
+ * in the world (see canConnectMcp).
+ */
+export function assertMayConnectAi(viewer: WorldViewer): void {
+  if (!canConnectMcp(viewer)) {
+    throw new ForbiddenException(
+      "Your role in this world can't connect AI tools; ask the world's owner to turn on AI connections for you",
+    );
+  }
 }
 
 export function principalFromUser(user: AuthUser): WorldPrincipal {

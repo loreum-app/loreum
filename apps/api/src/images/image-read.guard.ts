@@ -11,6 +11,9 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { extractBearerToken } from "../common/utils/bearer";
 import { WorldAccessService } from "../world-access/world-access.service";
 import { grantAllows } from "../world-access/world-viewer";
+import { PUBLIC_READER, Visibility } from "../world-access/visibility";
+import { PrismaService } from "../prisma/prisma.service";
+import { imageVisibleTo } from "./image-visibility";
 import {
   imageOwnerUserId,
   ImagesService,
@@ -25,8 +28,9 @@ export type ImageRequest = Request & {
 };
 
 /**
- * Decides who may read an image. Images of public and unlisted projects, and
- * the avatar of a published profile, are readable by anyone, like the rest of
+ * Decides who may read an image. Images of public and unlisted projects that
+ * a record the public may see uses (see imageVisibleTo), and the avatar of
+ * a published profile, are readable by anyone, like the rest of
  * the public site, and no session is looked at, so those responses never
  * carry a refreshed cookie and stay safe to cache publicly. Any other image
  * needs its owner's session, or for a project's image the session of
@@ -43,6 +47,7 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     private images: ImagesService,
     private apiKeys: ApiKeysService,
     private worldAccess: WorldAccessService,
+    private prisma: PrismaService,
   ) {
     super();
   }
@@ -53,7 +58,17 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     const image = await this.images.findServable(imageId);
     if (!image) throw new NotFoundException("Image not found");
     request.image = image;
-    request.imageIsPublic = isPubliclyReadable(image);
+    // A world image is public when the world is published and a record the
+    // public may see uses it; an image only secret records use is not.
+    request.imageIsPublic =
+      isPubliclyReadable(image) &&
+      (!image.projectId ||
+        (await imageVisibleTo(
+          this.prisma,
+          image.projectId,
+          image.id,
+          await Visibility.load(this.prisma, image.projectId, PUBLIC_READER),
+        )));
     if (request.imageIsPublic) return true;
 
     const token = extractBearerToken(request.headers.authorization);
@@ -63,7 +78,12 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
         image.projectId &&
         key?.project.id === image.projectId &&
         key.project.owner.emailVerified &&
-        (await this.mayRead(image.projectId, key.project.ownerId, key.userId))
+        (await this.mayRead(
+          image.projectId,
+          image.id,
+          key.project.ownerId,
+          key.userId,
+        ))
       ) {
         return true;
       }
@@ -81,7 +101,12 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
         user?.emailVerified &&
         image.projectId &&
         image.project &&
-        (await this.mayRead(image.projectId, image.project.ownerId, user.id))
+        (await this.mayRead(
+          image.projectId,
+          image.id,
+          image.project.ownerId,
+          user.id,
+        ))
       ) {
         return true;
       }
@@ -89,8 +114,13 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     throw new NotFoundException("Image not found");
   }
 
+  /**
+   * Whether someone with a role in the world may open the image: authors
+   * any of them, a player only one a record they may see uses.
+   */
   private async mayRead(
     projectId: string,
+    imageId: string,
     ownerId: string,
     userId: string,
   ): Promise<boolean> {
@@ -98,7 +128,13 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       { id: projectId, ownerId },
       userId,
     );
-    return grant !== null && grantAllows(grant, "read");
+    if (grant === null || !grantAllows(grant, "read")) return false;
+    return imageVisibleTo(
+      this.prisma,
+      projectId,
+      imageId,
+      await this.worldAccess.visibilityFor(projectId, grant),
+    );
   }
 
   // An invalid or expired session reads as signed out, not as an error.

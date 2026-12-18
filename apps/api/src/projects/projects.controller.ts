@@ -131,13 +131,17 @@ export class ProjectsController {
         (SEARCH_KINDS as readonly string[]).includes(t),
       );
     const q = query.q ?? "";
-    const result = await this.searchService.search(project.id, {
-      q,
-      types: kinds,
-      entityType: query.entityType,
-      itemType: query.itemType,
-      limit: query.limit,
-    });
+    const result = await this.searchService.search(
+      project.id,
+      {
+        q,
+        types: kinds,
+        entityType: query.entityType,
+        itemType: query.itemType,
+        limit: query.limit,
+      },
+      await viewer.visibility(),
+    );
     return { ...result, query: q };
   }
 
@@ -224,8 +228,11 @@ export class ProjectsController {
   @UseGuards(WorldAccessGuard)
   @Get(":slug/summary")
   @ApiOperation({ summary: "Content counts and settings for a project" })
-  summary(@Viewer() viewer: WorldViewer) {
-    return this.projectsService.getSummary(viewer.project.id);
+  async summary(@Viewer() viewer: WorldViewer) {
+    return this.projectsService.getSummary(
+      viewer.project.id,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")

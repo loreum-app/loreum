@@ -347,7 +347,9 @@ describe("World access", () => {
       "admin GM": [200, 200, 201, 200, 200, 403],
       GM: [200, 200, 201, 403, 403, 403],
       "read-only GM": [200, 403, 403, 403, 403, 403],
-      player: [403, 403, 403, 403, 403, 403],
+      // A player reads through their visibility and edits only their own
+      // characters; Kael is not theirs.
+      player: [200, 403, 403, 403, 403, 403],
       removed: [404, 404, 404, 404, 404, 404],
     };
 

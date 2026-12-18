@@ -7,17 +7,18 @@ import {
 import { from, mergeMap, type Observable } from "rxjs";
 import type { Request } from "express";
 import { PrismaService } from "../prisma/prisma.service";
-import { loadStoryCutoff, showAsOf } from "./story-cutoff";
+import { Visibility } from "../world-access/visibility";
 
 /**
- * Applies a public world's story cutoff to every response of the routes it
- * guards (see showAsOf): entities born after the cutoff are left out, and
- * every entity carries the name and address it goes by at the cutoff. The
- * route's own read leaves out the rest of what the cutoff hides. Routes
- * under /worlds/:slug only.
+ * Passes every response of the routes it guards through the public reader's
+ * Visibility (see visibility.ts), the same rules players read under: secret
+ * records, names, status changes, and `secrets` are left out, along with
+ * what the story cutoff hides, and every entity carries the name and
+ * address it goes by at the cutoff. The route's own read uses explicit
+ * allow-list selects as well. Routes under /worlds/:slug only.
  */
 @Injectable()
-export class StoryCutoffInterceptor implements NestInterceptor {
+export class PublicVisibilityInterceptor implements NestInterceptor {
   constructor(private prisma: PrismaService) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -33,10 +34,10 @@ export class StoryCutoffInterceptor implements NestInterceptor {
               select: { id: true },
             });
             if (!project) return body;
-            return showAsOf(
-              await loadStoryCutoff(this.prisma, project.id),
-              body,
-            );
+            const visibility = await Visibility.load(this.prisma, project.id, {
+              audience: "public",
+            });
+            return visibility.redact(body);
           })(),
         ),
       ),

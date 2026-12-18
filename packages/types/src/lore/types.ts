@@ -55,6 +55,8 @@ export interface LoreArticle {
 
 export interface LoreArticleSummary {
   id: string;
+  /** Present for authors only; see LoreArticle.secret. */
+  secret?: boolean;
   title: string;
   slug: string;
   category: string | null;

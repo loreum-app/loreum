@@ -1,13 +1,9 @@
 import { Controller, Get, Param, Query, UseInterceptors } from "@nestjs/common";
-import { StoryCutoffInterceptor } from "./story-cutoff.interceptor";
-import {
-  hides,
-  loadStoryCutoff,
-  openEraEnd,
-  openEventEnd,
-} from "./story-cutoff";
+import { PublicVisibilityInterceptor } from "./public-visibility.interceptor";
+import { hides, openEraEnd, openEventEnd } from "./story-cutoff";
 import { ApiTags, ApiOperation } from "@nestjs/swagger";
 import { ProjectsService } from "./projects.service";
+import { loadHiddenForReader, PUBLIC_READER } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
@@ -27,7 +23,7 @@ const entityRef = {
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug")
 @WorldAccess("public")
-@UseInterceptors(StoryCutoffInterceptor)
+@UseInterceptors(PublicVisibilityInterceptor)
 export class PublicWikiController {
   constructor(
     private projectsService: ProjectsService,
@@ -122,7 +118,11 @@ export class PublicWikiController {
         },
       },
     });
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     const events = sortChronologically(
       rows
         .filter((event) => !hides(cutoff, "events", event.id))
@@ -148,7 +148,11 @@ export class PublicWikiController {
   @ApiOperation({ summary: "List public eras" })
   async listEras(@Param("slug") slug: string) {
     const project = await this.projectsService.findPublicBySlug(slug);
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     const eras = await this.prisma.era.findMany({
       where: { projectId: project.id },
       orderBy: { sortOrder: "asc" },
