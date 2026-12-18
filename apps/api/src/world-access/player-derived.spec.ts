@@ -14,6 +14,7 @@ import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { VisibilityVersions } from "./visibility-versions";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -654,6 +655,35 @@ describe("What players can derive (integration)", () => {
       watch.stop();
 
       expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are purged only after every process drops its cached visibility", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/entities/vela/images"))
+        .send({ imageId: watch.imageId })
+        .expect(201);
+      const order: string[] = [];
+      const versions = module.get(VisibilityVersions);
+      const bump = vi
+        .spyOn(versions, "changed")
+        .mockImplementation(async () => {
+          order.push("visibility version moved");
+        });
+      const events = module.get(EventEmitter2);
+      const listener = () => order.push("pictures purged");
+      events.on(PURGE_IMAGE_CACHE_EVENT, listener);
+
+      await as(owner, "patch", world("/entities/vela"))
+        .send({ secret: true })
+        .expect(200);
+      events.off(PURGE_IMAGE_CACHE_EVENT, listener);
+      bump.mockRestore();
+      watch.stop();
+
+      expect(order).toEqual(["visibility version moved", "pictures purged"]);
     });
 
     it("are purged when an era that showed them is made secret", async () => {
