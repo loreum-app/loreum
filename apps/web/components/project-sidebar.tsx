@@ -64,6 +64,7 @@ import {
   PackageOpen,
   Pencil,
   Trash2,
+  NotebookPen,
   type LucideIcon,
 } from "lucide-react";
 
@@ -472,6 +473,19 @@ export function ProjectSidebar({
               Settings
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {membership && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("notes")}
+                render={
+                  <Link href={`${basePath}/notes`} onClick={handleNavClick} />
+                }
+              >
+                <NotebookPen className="h-4 w-4" />
+                Notes
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           {membership && (
             <SidebarMenuItem>
               <SidebarMenuButton
