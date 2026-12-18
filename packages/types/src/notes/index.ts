@@ -25,7 +25,9 @@ export interface MemberNoteView {
   isSessionNote: boolean;
   /** Session notes: the day it was played, as YYYY-MM-DD. */
   sessionDate: string | null;
-  /** Where an Author/GM copied the note into the world, when the viewer can read it. */
+  /** Whether an Author/GM copied the note into the world, and the copy isn't undone. */
+  isAddedToWorld: boolean;
+  /** Where the note was copied, when it is added and the viewer can read the record. */
   addedToWorld: RecordLabel | null;
   /** ISO dates. */
   createdAt: string;

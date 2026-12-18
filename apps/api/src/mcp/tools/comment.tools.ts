@@ -177,11 +177,20 @@ export function registerCommentTools(
           .nullable()
           .optional()
           .describe("The day the session was played, YYYY-MM-DD"),
+        baseUpdatedAt: z
+          .string()
+          .datetime()
+          .optional()
+          .describe(
+            "When changing a note: its updatedAt as you read it. If someone saved the note since, the change is refused instead of overwriting theirs; read it again with list_notes.",
+          ),
       }),
     },
-    async ({ noteId, title, body, ...rest }) => {
+    async ({ noteId, title, body, baseUpdatedAt, ...rest }) => {
       const v = await viewer();
-      if (noteId) return notes.update(v, noteId, { title, body, ...rest });
+      if (noteId) {
+        return notes.update(v, noteId, { title, body, baseUpdatedAt, ...rest });
+      }
       if (title === undefined) {
         throw new BadRequestException("A new note needs a title.");
       }

@@ -23,7 +23,9 @@ import { PROSE_MAX } from "../common/prose-limits";
 import { LoreService } from "../lore/lore.service";
 import {
   abilitiesOf,
+  canModerate,
   isAuthorRole,
+  PARTY_EDITS_PARTY_NOTES,
   type ViewerAbilities,
 } from "../members/member-abilities";
 import { personOf, worldPeople } from "../members/world-people";
@@ -85,7 +87,11 @@ export class NotesService {
     if (query.session !== undefined) {
       filters.push({ timelineEventId: query.session ? { not: null } : null });
     }
-    if (query.eventId) filters.push({ timelineEventId: query.eventId });
+    if (query.eventId) {
+      // Filtering by an event the viewer can't read would tell them it exists.
+      await this.assertReadableEvent(viewer, query.eventId);
+      filters.push({ timelineEventId: query.eventId });
+    }
 
     const [rows, abilities] = await Promise.all([
       this.prisma.memberNote.findMany({
@@ -160,20 +166,36 @@ export class NotesService {
       }
       assertCanWrite(abilities, dto.audience);
     }
-    if (dto.timelineEventId) {
-      await this.assertReadableEvent(viewer, dto.timelineEventId);
+    const eventChanged =
+      dto.timelineEventId !== undefined &&
+      dto.timelineEventId !== note.timelineEventId;
+    const dateChanged =
+      dto.sessionDate !== undefined &&
+      dateString(dateOnly(dto.sessionDate)) !== dateString(note.sessionDate);
+    if (eventChanged || dateChanged) {
+      if (!canEditSession(viewer, note)) {
+        throw new ForbiddenException(
+          "Only the note's writer and the world's authors can change its session.",
+        );
+      }
+      if (eventChanged) {
+        // Nobody clears or replaces an event they can't read, and nobody
+        // names one they can't read.
+        if (note.timelineEventId) {
+          await this.assertReadableEvent(viewer, note.timelineEventId);
+        }
+        if (dto.timelineEventId) {
+          await this.assertReadableEvent(viewer, dto.timelineEventId);
+        }
+      }
     }
 
     const data: Prisma.MemberNoteUncheckedUpdateManyInput = {
       ...(dto.title !== undefined && { title: dto.title.trim() }),
       ...(dto.body !== undefined && { body: dto.body }),
       ...(dto.audience !== undefined && { audience: dto.audience }),
-      ...(dto.timelineEventId !== undefined && {
-        timelineEventId: dto.timelineEventId,
-      }),
-      ...(dto.sessionDate !== undefined && {
-        sessionDate: dateOnly(dto.sessionDate),
-      }),
+      ...(eventChanged && { timelineEventId: dto.timelineEventId }),
+      ...(dateChanged && { sessionDate: dateOnly(dto.sessionDate) }),
       lastEditedByUserId: viewer.principal.userId,
     };
     // With baseUpdatedAt, the change applies only to the note as the editor
@@ -214,9 +236,11 @@ export class NotesService {
 
   /**
    * "Add to the world": copies a session note into its event's description,
-   * or into a new lore article about the event. The copy is an ordinary
-   * Author/GM edit, recorded in the world's history, and the note links to
-   * it. A note is added once; the copy and the link are saved together.
+   * under the note's title, or into a new lore article about the event. The
+   * copy is an ordinary Author/GM edit, recorded in the world's history, and
+   * the note links to it. The note counts as added while that history entry
+   * isn't undone (see MemberNote.promotedEntryId), so undoing the copy makes
+   * the note addable again. The copy and the link are saved together.
    */
   async addToWorld(
     viewer: WorldViewer,
@@ -224,59 +248,63 @@ export class NotesService {
     to: "event" | "lore",
     audit: AuditContext,
   ): Promise<MemberNoteView> {
-    const note = await this.readableNote(viewer, noteId);
+    await this.readableNote(viewer, noteId);
     const abilities = await abilitiesOf(this.prisma, viewer);
     if (!canAddToWorld(viewer, abilities)) {
       throw new ForbiddenException(
         "Only the world's authors can add notes to the world.",
       );
     }
-    if (!note.timelineEventId) {
-      throw new BadRequestException(
-        "Only session notes, which name an event, can be added to the world.",
-      );
-    }
-    if (note.promotedToId) {
-      throw new ConflictException("This note was already added to the world.");
-    }
-    const eventId = note.timelineEventId;
-    await this.assertReadableEvent(viewer, eventId);
     const projectId = viewer.project.id;
 
     await this.ledger.batch(
       projectId,
       audit,
       async () => {
-        // Locks the note first, so a second "Add" racing this one waits,
-        // then finds it added and rolls its batch back.
-        const [locked] = await this.ledger.transact(
-          audit,
-          (tx) =>
-            tx.$queryRaw<{ promotedToId: string | null }[]>`
-            SELECT "promotedToId" FROM member_notes
-             WHERE id = ${note.id} AND "deletedAt" IS NULL
-               FOR UPDATE`,
+        // Locks the note, then reads it again: what is copied is the note as
+        // it is now, and a second "Add" racing this one waits, then finds it
+        // added and rolls its batch back.
+        const note = await this.ledger.transact(audit, async (tx) => {
+          await tx.$queryRaw`
+            SELECT id FROM member_notes WHERE id = ${noteId} FOR UPDATE`;
+          return tx.memberNote.findFirst({
+            where: { id: noteId, projectId, ...readableWhere(viewer) },
+          });
+        });
+        if (!note) throw new NotFoundException("Note not found");
+        if (!note.timelineEventId) {
+          throw new BadRequestException(
+            "Only session notes, which name an event, can be added to the world.",
+          );
+        }
+        const added = await this.ledger.transact(audit, (tx) =>
+          addedStates(tx, [note]),
         );
-        if (!locked) throw new NotFoundException("Note not found");
-        if (locked.promotedToId) {
+        if (added.get(note.id)) {
           throw new ConflictException(
             "This note was already added to the world.",
           );
         }
+        const eventId = note.timelineEventId;
+        await this.assertReadableEvent(viewer, eventId);
         const target =
           to === "event"
             ? await this.appendToEvent(projectId, eventId, note, audit)
             : await this.newLoreArticle(projectId, eventId, note, audit);
-        await this.ledger.transact(audit, (tx) =>
+        await this.ledger.transact(audit, (tx, ledger) =>
           tx.memberNote.update({
             where: { id: note.id },
-            data: { promotedToModel: target.model, promotedToId: target.id },
+            data: {
+              promotedToModel: target.model,
+              promotedToId: target.id,
+              promotedEntryId: ledger.entryIdFor(target.model, target.id),
+            },
           }),
         );
       },
       { lockRenames: false },
     );
-    return this.get(viewer, note.id);
+    return this.get(viewer, noteId);
   }
 
   /** The viewer's own notes, every audience, for them to keep. */
@@ -334,9 +362,8 @@ export class NotesService {
     );
     if (!event) throw new NotFoundException("Timeline event not found");
     const current = event.description?.trim() ?? "";
-    const description = current
-      ? `${current}\n\n${note.body.trim()}`
-      : note.body.trim();
+    const copy = `## ${note.title.trim()}\n\n${note.body.trim()}`;
+    const description = current ? `${current}\n\n${copy}` : copy;
     if (description.length > PROSE_MAX) {
       throw new BadRequestException(
         "The event's description would be too long with this note. Add it as a lore article instead.",
@@ -378,8 +405,9 @@ export class NotesService {
       ...(eventRef(n) ? [eventRef(n)!] : []),
       ...(addedRef(n) ? [addedRef(n)!] : []),
     ]);
-    const [records, people] = await Promise.all([
+    const [records, added, people] = await Promise.all([
       readableRecords(this.prisma, viewer, refs),
+      addedStates(this.prisma, notes),
       worldPeople(
         this.prisma,
         viewer.project,
@@ -391,7 +419,8 @@ export class NotesService {
     return notes.map((note) =>
       noteView(note, viewer, abilities, people, {
         event: labelOf(eventRef(note)),
-        added: labelOf(addedRef(note)),
+        isAdded: added.get(note.id) ?? false,
+        added: added.get(note.id) ? labelOf(addedRef(note)) : null,
       }),
     );
   }
@@ -457,8 +486,21 @@ function canEdit(
   note: MemberNote,
 ): boolean {
   if (!abilities.write) return false;
-  if (note.audience === "PARTY") return abilities.partyNotes;
+  if (note.audience === "PARTY") {
+    return (
+      abilities.partyNotes &&
+      (PARTY_EDITS_PARTY_NOTES || isWriter(viewer, note))
+    );
+  }
   return isWriter(viewer, note);
+}
+
+/**
+ * Who changes a note's event and session date: its writer and the world's
+ * authors. Others who may edit a party note change its text only.
+ */
+function canEditSession(viewer: WorldViewer, note: MemberNote): boolean {
+  return isWriter(viewer, note) || isAuthorRole(viewer);
 }
 
 function canDelete(
@@ -468,7 +510,7 @@ function canDelete(
 ): boolean {
   if (!abilities.write) return false;
   if (isWriter(viewer, note)) return true;
-  return note.audience !== "PRIVATE" && viewer.isAdmin;
+  return note.audience !== "PRIVATE" && canModerate(viewer);
 }
 
 /** Whether the viewer may add notes to the world at all. */
@@ -493,6 +535,34 @@ function addedRef(note: MemberNote): RecordRef | null {
     : null;
 }
 
+/**
+ * Whether each note is added to the world: it names the history entry of
+ * its copy, and that entry isn't undone. An entry pruned from history still
+ * counts as added.
+ */
+async function addedStates(
+  db: Pick<PrismaService, "ledgerEntry">,
+  notes: MemberNote[],
+): Promise<Map<string, boolean>> {
+  const entryIds = notes.flatMap((n) => n.promotedEntryId ?? []);
+  const undone = new Set(
+    entryIds.length
+      ? (
+          await db.ledgerEntry.findMany({
+            where: { id: { in: entryIds }, undoneByEntryId: { not: null } },
+            select: { id: true },
+          })
+        ).map((e) => e.id)
+      : [],
+  );
+  return new Map(
+    notes.map((n) => [
+      n.id,
+      n.promotedEntryId !== null && !undone.has(n.promotedEntryId),
+    ]),
+  );
+}
+
 /** A YYYY-MM-DD string as the date column stores it. */
 function dateOnly(value: string | null | undefined): Date | null {
   return value ? new Date(`${value}T00:00:00.000Z`) : null;
@@ -507,7 +577,11 @@ function noteView(
   viewer: WorldViewer,
   abilities: ViewerAbilities,
   people: Map<string, WorldPerson>,
-  labels: { event: RecordLabel | null; added: RecordLabel | null },
+  labels: {
+    event: RecordLabel | null;
+    isAdded: boolean;
+    added: RecordLabel | null;
+  },
 ): MemberNoteView {
   const editedByOther =
     note.lastEditedByUserId !== null &&
@@ -524,14 +598,13 @@ function noteView(
     event: labels.event,
     isSessionNote: note.timelineEventId !== null,
     sessionDate: dateString(note.sessionDate),
+    isAddedToWorld: labels.isAdded,
     addedToWorld: labels.added,
     createdAt: note.createdAt.toISOString(),
     updatedAt: note.updatedAt.toISOString(),
     canEdit: canEdit(viewer, abilities, note),
     canDelete: canDelete(viewer, abilities, note),
     canAddToWorld:
-      canAddToWorld(viewer, abilities) &&
-      note.promotedToId === null &&
-      !!labels.event,
+      canAddToWorld(viewer, abilities) && !labels.isAdded && !!labels.event,
   };
 }

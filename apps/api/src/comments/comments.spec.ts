@@ -368,4 +368,116 @@ describe("Comments", () => {
     ]);
     expect(await threadsSeenBy(mira)).toEqual([]);
   });
+  it("stops a GM who is made a player reading the GMs' answers to a question they asked as a GM", async () => {
+    const question = await comment(gm, "Should the duke die?", {
+      audience: "AUTHORS",
+    });
+    await comment(owner, "Not this session.", { parentId: question });
+    await as(owner, "patch", `/v1/projects/${slug}/members/${gm.memberId}`)
+      .send({ role: "PLAYER" })
+      .expect(200);
+
+    expect(await threadsSeenBy(gm)).toEqual([
+      { text: "Ravi: Should the duke die?", audience: "AUTHORS", replies: [] },
+    ]);
+  });
+
+  it("answers a comment on a hidden record like a comment that doesn't exist", async () => {
+    await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+      .send({ timelineMode: "custom" })
+      .expect(200);
+    const duel = await as(owner, "post", `/v1/projects/${slug}/timeline`)
+      .send({ name: "The Duel", date: "5", dateValue: 5 })
+      .expect(201);
+    const hidden = await as(owner, "post", comments())
+      .send({
+        targetModel: "TimelineEvent",
+        targetId: duel.body.id,
+        body: "Prep",
+      })
+      .expect(201);
+    await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+      .send({ publicUntil: { dateValue: 2 } })
+      .expect(200);
+
+    const onHidden = await as(mira, "patch", comments(`/${hidden.body.id}`))
+      .send({ resolved: true })
+      .expect(404);
+    const onMissing = await as(mira, "patch", comments("/no-such-comment"))
+      .send({ resolved: true })
+      .expect(404);
+    expect(onHidden.body).toEqual(onMissing.body);
+  });
+
+  it("fills recent comments past many on records the player can't read", async () => {
+    await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+      .send({ timelineMode: "custom" })
+      .expect(200);
+    const duel = await as(owner, "post", `/v1/projects/${slug}/timeline`)
+      .send({ name: "The Duel", date: "5", dateValue: 5 })
+      .expect(201);
+    await comment(tom, "Seen");
+    const project = await prisma.project.findUniqueOrThrow({ where: { slug } });
+    const later = Date.now() + 1000;
+    await prisma.comment.createMany({
+      data: Array.from({ length: 250 }, (_, i) => ({
+        projectId: project.id,
+        authorUserId: owner.userId,
+        targetModel: "TimelineEvent",
+        targetId: duel.body.id,
+        body: `Prep ${i}`,
+        createdAt: new Date(later + i),
+      })),
+    });
+    await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+      .send({ publicUntil: { dateValue: 2 } })
+      .expect(200);
+
+    const res = await as(mira, "get", comments("/recent?limit=1")).expect(200);
+    expect(res.body.map((c: { body: string }) => c.body)).toEqual(["Seen"]);
+  });
+
+  it("refuses a reply in a thread whose first comment was deleted", async () => {
+    const head = await comment(mira, "First");
+    const reply = await comment(tom, "Second", { parentId: head });
+    await as(mira, "delete", comments(`/${head}`)).expect(204);
+
+    await as(owner, "post", comments())
+      .send({
+        targetModel: "Entity",
+        targetId: kaelId,
+        body: "Third",
+        parentId: reply,
+      })
+      .expect(400);
+  });
+
+  it("answers a comment id from another world as not found", async () => {
+    const other = await module
+      .get(ProjectsService)
+      .create(owner.userId, { name: "Elsewhere" });
+    const stray = await prisma.comment.create({
+      data: {
+        projectId: other.id,
+        authorUserId: owner.userId,
+        targetModel: "Entity",
+        targetId: kaelId,
+        body: "Elsewhere",
+      },
+    });
+
+    await as(owner, "patch", comments(`/${stray.id}`))
+      .send({ body: "Moved" })
+      .expect(404);
+    await as(owner, "delete", comments(`/${stray.id}`)).expect(404);
+  });
+
+  it("doesn't let a GM without admin rights delete someone else's comment", async () => {
+    await as(owner, "patch", `/v1/projects/${slug}/members/${gm.memberId}`)
+      .send({ isAdmin: false })
+      .expect(200);
+    const id = await comment(mira, "Mine");
+
+    await as(gm, "delete", comments(`/${id}`)).expect(403);
+  });
 });

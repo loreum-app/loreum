@@ -1978,7 +1978,9 @@ enum NoteAudience {
 model MemberNote {
   id                 String       @id @default(cuid())
   projectId          String
-  /// Null after the writer's account is deleted.
+  /// Null after the writer's account is deleted. Deleting an account
+  /// deletes its private notes (a trigger on users; see the migration
+  /// 20261231000400_comment_roles_and_note_entries).
   authorUserId       String?
   audience           NoteAudience @default(PRIVATE)
   title              String
@@ -1994,6 +1996,11 @@ model MemberNote {
   /// (the event's description) or "LoreArticle" (a new article).
   promotedToModel    String?
   promotedToId       String?
+  /// The history entry that recorded the copy. The note counts as added
+  /// while that entry isn't undone, so undoing the copy in the world's
+  /// history makes the note addable again; the ledger stays the one record
+  /// of what was undone. An entry pruned from history still counts as added.
+  promotedEntryId    String?
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
   deletedAt          DateTime?
@@ -2023,6 +2030,9 @@ model Comment {
   projectId    String
   /// Null after the writer's account is deleted.
   authorUserId String?
+  /// The writer's role in the world when they wrote it: OWNER, AUTHOR, or
+  /// PLAYER. Decides who reads the answers to a GM-only comment.
+  authorRole   String?
   targetModel  String
   targetId     String
   /// A reply's top-level comment. Replies take its audience.

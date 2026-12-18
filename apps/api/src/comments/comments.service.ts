@@ -9,6 +9,7 @@ import type {
   CommentThreadView,
   CommentView,
   RecentCommentView,
+  RecordLabel,
   WorldPerson,
 } from "@loreum/types";
 import type { Comment, Prisma } from "../../generated/prisma/client";
@@ -16,6 +17,7 @@ import { Clock } from "../common/clock";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   abilitiesOf,
+  canModerate,
   isAuthorRole,
   type ViewerAbilities,
 } from "../members/member-abilities";
@@ -30,8 +32,14 @@ import type { CreateCommentDto, UpdateCommentDto } from "./dto/comment.dto";
 
 /** How many comments the home page's "Recent comments" shows at most. */
 export const RECENT_COMMENTS_MAX = 50;
-/** Newest comments read to fill "Recent comments" before target checks. */
-const RECENT_SCAN = 200;
+/** Comments read per page while filling "Recent comments". */
+const RECENT_PAGE = 100;
+/**
+ * The most comments "Recent comments" reads before it stops filling. A
+ * player whose newest comments are mostly on records they can't read gets
+ * fewer than asked rather than a scan of the whole world's comments.
+ */
+const RECENT_SCAN_MAX = 1000;
 
 /**
  * Comments on records. Comments are not world data: they stay out of the
@@ -94,37 +102,50 @@ export class CommentsService {
     return { target, threads, canComment: abilities.comment };
   }
 
-  /** The newest comments the viewer can read across the world. */
+  /**
+   * The newest comments the viewer can read across the world. Reads pages of
+   * comments until it has `limit` on records the viewer can read, or has
+   * read RECENT_SCAN_MAX comments.
+   */
   async recent(viewer: WorldViewer, limit = 20): Promise<RecentCommentView[]> {
     const take = Math.min(Math.max(limit, 1), RECENT_COMMENTS_MAX);
-    const rows = await this.prisma.comment.findMany({
-      where: {
-        projectId: viewer.project.id,
-        deletedAt: null,
-        ...audienceWhere(viewer),
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: RECENT_SCAN,
-    });
-    const targets = await readableRecords(
-      this.prisma,
-      viewer,
-      rows.map(targetRef),
-    );
-    const shown = rows
-      .filter((row) => targets.has(recordKey(targetRef(row))))
-      .slice(0, take);
+    const shown: { row: Comment; target: RecordLabel }[] = [];
+    let cursor: string | undefined;
+    for (let scanned = 0; scanned < RECENT_SCAN_MAX;) {
+      const rows = await this.prisma.comment.findMany({
+        where: {
+          projectId: viewer.project.id,
+          deletedAt: null,
+          ...audienceWhere(viewer),
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: RECENT_PAGE,
+        ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+      });
+      scanned += rows.length;
+      const targets = await readableRecords(
+        this.prisma,
+        viewer,
+        rows.map(targetRef),
+      );
+      for (const row of rows) {
+        const target = targets.get(recordKey(targetRef(row)));
+        if (target && shown.length < take) shown.push({ row, target });
+      }
+      if (shown.length >= take || rows.length < RECENT_PAGE) break;
+      cursor = rows[rows.length - 1]!.id;
+    }
     const [people, abilities] = await Promise.all([
       worldPeople(
         this.prisma,
         viewer.project,
-        shown.map((r) => r.authorUserId),
+        shown.map(({ row }) => row.authorUserId),
       ),
       abilitiesOf(this.prisma, viewer),
     ]);
-    return shown.map((row) => ({
+    return shown.map(({ row, target }) => ({
       ...commentView(row, viewer, abilities, people),
-      target: targets.get(recordKey(targetRef(row)))!,
+      target,
       parentId: row.parentId,
     }));
   }
@@ -147,13 +168,13 @@ export class CommentsService {
           "A reply must be on the same record as the comment it answers.",
         );
       }
-      if (parent.deletedAt) {
-        throw new BadRequestException("That comment was deleted.");
-      }
       // Threads are one level deep: answering a reply answers its comment.
       const head = parent.parentId
         ? await this.visibleComment(viewer, parent.parentId)
         : parent;
+      if (parent.deletedAt || head.deletedAt) {
+        throw new BadRequestException("That comment was deleted.");
+      }
       parentId = head.id;
       // A reply never reaches more people than the comment it answers.
       audience = head.audience;
@@ -163,6 +184,7 @@ export class CommentsService {
       data: {
         projectId: viewer.project.id,
         authorUserId: viewer.principal.userId,
+        authorRole: viewer.role,
         targetModel: ref.model,
         targetId: ref.id,
         parentId,
@@ -182,8 +204,7 @@ export class CommentsService {
     dto: UpdateCommentDto,
   ): Promise<CommentView> {
     const comment = await this.visibleComment(viewer, commentId);
-    if (comment.deletedAt) throw new NotFoundException("Comment not found");
-    await this.readableTarget(viewer, targetRef(comment));
+    if (comment.deletedAt) throw new NotFoundException(COMMENT_NOT_FOUND);
     const abilities = await abilitiesOf(this.prisma, viewer);
     const data: Prisma.CommentUpdateInput = {};
 
@@ -228,7 +249,6 @@ export class CommentsService {
   async remove(viewer: WorldViewer, commentId: string): Promise<void> {
     const comment = await this.visibleComment(viewer, commentId);
     if (comment.deletedAt) return;
-    await this.readableTarget(viewer, targetRef(comment));
     const abilities = await abilitiesOf(this.prisma, viewer);
     if (!canDelete(viewer, abilities, comment)) {
       throw new ForbiddenException("You can delete only your own comments.");
@@ -274,7 +294,11 @@ export class CommentsService {
     return target;
   }
 
-  /** A comment of this world that the viewer's audience rules let them read. */
+  /**
+   * A comment of this world that the viewer's audience rules let them read,
+   * on a record they can read. Every other id, including one of another
+   * world, gets the same 404.
+   */
   private async visibleComment(
     viewer: WorldViewer,
     commentId: string,
@@ -286,12 +310,24 @@ export class CommentsService {
         ...audienceWhere(viewer),
       },
     });
-    if (!comment) throw new NotFoundException("Comment not found");
+    const ref = comment && targetRef(comment);
+    const readable =
+      ref &&
+      (await readableRecords(this.prisma, viewer, [ref])).has(recordKey(ref));
+    if (!comment || !readable) throw new NotFoundException(COMMENT_NOT_FOUND);
     return comment;
   }
 }
 
-/** The comments whose audience includes the viewer. */
+const COMMENT_NOT_FOUND = "Comment not found";
+
+/**
+ * The comments whose audience includes the viewer. A player reads a GM-only
+ * comment they wrote, and the answers to one they wrote as a player. The
+ * role a comment was written in decides the second rule, so a GM who is
+ * later made a player doesn't keep reading the GMs' answers to a question
+ * they asked as a GM.
+ */
 function audienceWhere(viewer: WorldViewer): Prisma.CommentWhereInput {
   if (isAuthorRole(viewer)) return {};
   const me = viewer.principal.userId;
@@ -299,7 +335,7 @@ function audienceWhere(viewer: WorldViewer): Prisma.CommentWhereInput {
     OR: [
       { audience: "TABLE" },
       { authorUserId: me },
-      { parent: { authorUserId: me } },
+      { parent: { authorUserId: me, authorRole: "PLAYER" } },
     ],
   };
 }
@@ -342,7 +378,7 @@ function canDelete(
   abilities: ViewerAbilities,
   comment: Comment,
 ): boolean {
-  return abilities.write && (isWriter(viewer, comment) || viewer.isAdmin);
+  return abilities.write && (isWriter(viewer, comment) || canModerate(viewer));
 }
 
 function commentView(

@@ -48,3 +48,23 @@ export function displayName(user: {
 }): string {
   return user.name?.trim() || user.username;
 }
+
+/*
+ * Rules the owner hasn't settled yet. Each is kept here, in one place, so
+ * changing it is a one-line edit.
+ */
+
+/**
+ * Who deletes other people's comments and shared notes: the owner and
+ * Authors/GMs with admin rights.
+ */
+export function canModerate(viewer: WorldViewer): boolean {
+  return viewer.isAdmin;
+}
+
+/**
+ * Whether anyone who may write party notes may edit another member's party
+ * note, which is how players help write session notes. When false, only the
+ * writer edits it.
+ */
+export const PARTY_EDITS_PARTY_NOTES = true;

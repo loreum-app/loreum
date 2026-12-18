@@ -3,7 +3,9 @@ import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { MemberNotesResponse, MemberNoteView } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
+import { ApiKeysService } from "../api-keys/api-keys.service";
 import { ProjectsService } from "../projects/projects.service";
+import { TestMcpClient } from "../test/mcp-client";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import {
   worldMembersFixture,
@@ -314,7 +316,9 @@ describe("Notes", () => {
       const event = await prisma.timelineEvent.findUniqueOrThrow({
         where: { id: feastId },
       });
-      expect(event.description).toBe("A feast.\n\nFeast night body");
+      expect(event.description).toBe(
+        "A feast.\n\n## Feast night\n\nFeast night body",
+      );
       const entry = await prisma.ledgerEntry.findFirstOrThrow({
         where: {
           targetModel: "TimelineEvent",
@@ -352,5 +356,193 @@ describe("Notes", () => {
         slug: article.slug,
       });
     });
+  });
+  describe("undoing Add to the world", () => {
+    async function undoCopy(model: string, id: string) {
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { targetModel: model, targetId: id },
+        orderBy: { sequence: "desc" },
+      });
+      await as(gm, "post", `/v1/projects/${slug}/history/${entry.id}/undo`)
+        .send({})
+        .expect(200);
+    }
+
+    it("makes a note added as a lore article addable again", async () => {
+      const note = await write(gm, "The toast", {
+        audience: "GM",
+        timelineEventId: feastId,
+      });
+      const added = await as(gm, "post", notes(`/${note.id}/add-to-world`))
+        .send({ to: "lore" })
+        .expect(201);
+      await undoCopy("LoreArticle", added.body.addedToWorld.id);
+
+      const after = await as(gm, "get", notes(`/${note.id}`)).expect(200);
+      expect(after.body).toMatchObject({
+        isAddedToWorld: false,
+        addedToWorld: null,
+        canAddToWorld: true,
+      });
+      await as(gm, "post", notes(`/${note.id}/add-to-world`))
+        .send({ to: "lore" })
+        .expect(201);
+    });
+
+    it("makes a note added to an event's description addable again", async () => {
+      const note = await write(gm, "The toast", {
+        audience: "GM",
+        timelineEventId: feastId,
+      });
+      await as(gm, "post", notes(`/${note.id}/add-to-world`))
+        .send({ to: "event" })
+        .expect(201);
+      await undoCopy("TimelineEvent", feastId);
+
+      const event = await prisma.timelineEvent.findUniqueOrThrow({
+        where: { id: feastId },
+      });
+      expect(event.description).toBe("A feast.");
+      const after = await as(gm, "get", notes(`/${note.id}`)).expect(200);
+      expect(after.body.isAddedToWorld).toBe(false);
+      await as(gm, "post", notes(`/${note.id}/add-to-world`))
+        .send({ to: "event" })
+        .expect(201);
+    });
+  });
+
+  describe("a note's session", () => {
+    it("lets another party member edit the text and keeps the event", async () => {
+      const note = await write(mira, "Feast night", {
+        audience: "PARTY",
+        timelineEventId: feastId,
+        sessionDate: "2026-12-12",
+      });
+
+      await as(tom, "patch", notes(`/${note.id}`))
+        .send({ timelineEventId: null })
+        .expect(403);
+      await as(tom, "patch", notes(`/${note.id}`))
+        .send({ sessionDate: "2026-12-13" })
+        .expect(403);
+      const res = await as(tom, "patch", notes(`/${note.id}`))
+        .send({
+          body: "Edited",
+          timelineEventId: feastId,
+          sessionDate: "2026-12-12",
+        })
+        .expect(200);
+      expect(res.body).toMatchObject({
+        body: "Edited",
+        event: { id: feastId },
+        sessionDate: "2026-12-12",
+      });
+    });
+
+    it("doesn't let the writer clear an event they can no longer read", async () => {
+      const note = await write(mira, "Feast night", {
+        audience: "PARTY",
+        timelineEventId: feastId,
+      });
+      await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+        .send({ publicUntil: { dateValue: 0 } })
+        .expect(200);
+
+      await as(mira, "patch", notes(`/${note.id}`))
+        .send({ timelineEventId: null })
+        .expect(404);
+      const stored = await prisma.memberNote.findUniqueOrThrow({
+        where: { id: note.id },
+      });
+      expect(stored.timelineEventId).toBe(feastId);
+    });
+
+    it("answers a filter by an event the player can't read as not found", async () => {
+      await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+        .send({ publicUntil: { dateValue: 2 } })
+        .expect(200);
+
+      await as(mira, "get", notes(`?eventId=${duelId}`)).expect(404);
+    });
+  });
+
+  it("shows a note to the GM only to its writer, the owner, and the GMs", async () => {
+    const note = await write(mira, "For the GM", { audience: "GM" });
+
+    await as(mira, "get", notes(`/${note.id}`)).expect(200);
+    await as(owner, "get", notes(`/${note.id}`)).expect(200);
+    await as(gm, "get", notes(`/${note.id}`)).expect(200);
+    await as(tom, "get", notes(`/${note.id}`)).expect(404);
+  });
+
+  it("answers a note id from another world as not found", async () => {
+    const other = await module
+      .get(ProjectsService)
+      .create(owner.userId, { name: "Elsewhere" });
+    const stray = await prisma.memberNote.create({
+      data: {
+        projectId: other.id,
+        authorUserId: owner.userId,
+        audience: "PARTY",
+        title: "Elsewhere",
+        body: "",
+      },
+    });
+
+    await as(owner, "get", notes(`/${stray.id}`)).expect(404);
+    await as(owner, "patch", notes(`/${stray.id}`))
+      .send({ title: "Moved" })
+      .expect(404);
+    await as(owner, "delete", notes(`/${stray.id}`)).expect(404);
+  });
+
+  it("doesn't let a GM without admin rights delete another member's party note", async () => {
+    await as(owner, "patch", `/v1/projects/${slug}/members/${gm.memberId}`)
+      .send({ isAdmin: false })
+      .expect(200);
+    const note = await write(mira, "Shared", { audience: "PARTY" });
+
+    await as(gm, "delete", notes(`/${note.id}`)).expect(403);
+  });
+
+  it("deletes a deleted account's private notes and keeps its shared ones", async () => {
+    await write(mira, "Mira private");
+    await write(mira, "Mira to the party", { audience: "PARTY" });
+    await prisma.user.delete({ where: { id: mira.userId } });
+
+    const left = await prisma.memberNote.findMany({ select: { title: true } });
+    expect(left).toEqual([{ title: "Mira to the party" }]);
+    const seen = await as(owner, "get", notes()).expect(200);
+    expect(seen.body.notes[0].author).toEqual({
+      userId: null,
+      name: "Former member",
+      avatarUrl: null,
+      role: null,
+    });
+  });
+
+  it("refuses an MCP change made to an older copy of the note", async () => {
+    const note = await write(gm, "Prep", { audience: "GM" });
+    await as(gm, "patch", notes(`/${note.id}`))
+      .send({ body: "Newer" })
+      .expect(200);
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(
+        (await prisma.project.findUniqueOrThrow({ where: { slug } })).id,
+        gm.userId,
+        { name: "ravi", permissions: "READ_WRITE" },
+      );
+
+    const res = await new TestMcpClient(app, `/v1/mcp/${slug}`, key).run(
+      "write_note",
+      { noteId: note.id, body: "Older", baseUpdatedAt: note.updatedAt },
+    );
+
+    expect(res.ok).toBe(false);
+    const stored = await prisma.memberNote.findUniqueOrThrow({
+      where: { id: note.id },
+    });
+    expect(stored.body).toBe("Newer");
   });
 });
