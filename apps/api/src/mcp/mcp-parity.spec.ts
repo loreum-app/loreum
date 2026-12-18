@@ -156,6 +156,18 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "POST oauth/register": "The OAuth protocol itself, not a world write.",
   "POST oauth/revoke": "The OAuth protocol itself, not a world write.",
   "POST oauth/consent": "The OAuth protocol itself, not a world write.",
+  "POST projects/:projectSlug/members/invites":
+    "Session-only: who may join a world is decided by a person in the web app, not by an API key or AI client.",
+  "DELETE projects/:projectSlug/members/invites/:inviteId":
+    "Session-only: who may join a world is decided by a person in the web app, not by an API key or AI client.",
+  "PATCH projects/:projectSlug/members/:memberId":
+    "Session-only: roles and admin rights are changed by the owner in the web app.",
+  "PUT projects/:projectSlug/members/:memberId/characters":
+    "Session-only: assigning characters to players is done by a person in the web app.",
+  "DELETE projects/:projectSlug/members/:memberId":
+    "Session-only: removing a member is done by a person in the web app.",
+  "POST invites/:token/accept":
+    "Account-level: a signed-in person joining a world through an invite link.",
 };
 
 const WRITE_METHODS: Partial<Record<RequestMethod, string>> = {
