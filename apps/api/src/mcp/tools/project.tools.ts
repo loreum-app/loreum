@@ -91,7 +91,8 @@ export function registerProjectTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.entityTypes.findAllByProject(ctx.projectId),
+    async () =>
+      deps.entityTypes.findAllByProject(ctx.projectId, await reg.visibility()),
   );
 
   reg.tool(
@@ -115,7 +116,8 @@ export function registerProjectTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.tags.findAllByProject(ctx.projectId),
+    async () =>
+      deps.tags.findAllByProject(ctx.projectId, await reg.visibility()),
   );
 }
 
@@ -282,6 +284,8 @@ export function registerProjectWriteTools(
       description:
         "How many entities a custom type holds, and how many relationships, timeline links, lore mentions, scene appearances, and tags would be destroyed if those entities were deleted with it. Call this before deleting the type with entities='delete'.",
       access: "read",
+      // It counts hidden records, as its REST route ("read-all") does.
+      roles: "authors",
       input: z.object({
         slug: z.string().describe("Slug of the type to inspect"),
       }),

@@ -1,6 +1,14 @@
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  onTestFinished,
+} from "vitest";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -25,8 +33,6 @@ describe("MCP write, delete, and history tools (integration)", () => {
   let ro: TestMcpClient;
 
   beforeAll(async () => {
-    // Records can be marked secret only while collaboration is on.
-    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
   });
 
@@ -403,6 +409,12 @@ describe("MCP write, delete, and history tools (integration)", () => {
     });
 
     it("marks entities, relationships, eras, events, and lore articles secret, and clears the mark", async () => {
+      // Records can be marked secret only while collaboration is on; the
+      // flag is read per request, so the tool list above stays as it is.
+      process.env.COLLABORATION_ENABLED = "true";
+      onTestFinished(() => {
+        delete process.env.COLLABORATION_ENABLED;
+      });
       const select = { secret: true } as const;
       const stored = async () => ({
         entities: await prisma.entity.findMany({

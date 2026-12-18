@@ -3,7 +3,7 @@
 import { Eye } from "lucide-react";
 import type { MyWorldMembership } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { stopViewingAs } from "@/lib/view-as";
+import { stopViewingAs } from "@/lib/view-as-actions";
 
 /**
  * Shown across the top of the workspace while an author views the world as
@@ -30,7 +30,7 @@ export function ViewAsBar({
       <Button
         size="sm"
         variant="outline"
-        onClick={() => stopViewingAs(projectSlug)}
+        onClick={() => void stopViewingAs(projectSlug)}
       >
         Stop
       </Button>

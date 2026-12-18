@@ -1,4 +1,5 @@
 import { formulaLinkReads, type LinkedRecord } from "@loreum/references";
+import type { Visibility } from "../world-access/visibility";
 import type { Prisma } from "../../generated/prisma/client";
 import {
   fieldsForKind,
@@ -23,22 +24,6 @@ export interface LoadedLinks {
   entities: Map<string, FieldEntityRef>;
 }
 
-export interface LoadLinksOptions {
-  /**
-   * Whether a linked record is hidden from the reader (on the public wiki,
-   * by the story cutoff). A hidden record is not loaded, so its link shows
-   * as empty and every formula that reads through it treats it as empty.
-   */
-  hidden?: (entityId: string) => boolean;
-  /**
-   * Loads for the public wiki: a linked record whose type hides its sheet
-   * there (showSheetOnWiki off) gives formulas only its summary fields, and
-   * its other values read as empty (see summaryOnlyLinkedRecord). A built-in
-   * type without a schema row shows its sheet.
-   */
-  publicWiki?: boolean;
-}
-
 /**
  * The records that a sheet's link fields and table link cells point at (see
  * referencedEntityIds for the ids of a record's values), in at most two
@@ -46,15 +31,24 @@ export interface LoadLinksOptions {
  * when a formula of `schema` reads through a link, one for the schemas of
  * the built-in types among them. Fields and values are loaded only when a
  * formula reads through a link. A deleted record is simply absent.
+ *
+ * Every caller states its reader, so calculated values can't read past the
+ * reader's visibility. A record hidden from the reader is not loaded: its
+ * link shows as empty and every formula reading through it treats it as
+ * empty. For a restricted reader (a player or the public wiki), a linked
+ * record whose type hides its sheet from the wiki (showSheetOnWiki off)
+ * gives formulas only its summary fields, and its other values read as
+ * empty (see summaryOnlyLinkedRecord). A built-in type without a schema row
+ * shows its sheet.
  */
 export async function loadLinkedRecords(
   db: Prisma.TransactionClient,
   projectId: string,
   schema: readonly FieldDefinition[],
   linkIds: readonly string[],
-  options: LoadLinksOptions = {},
+  reader: Visibility,
 ): Promise<LoadedLinks> {
-  const ids = [...new Set(linkIds)].filter((id) => !options.hidden?.(id));
+  const ids = [...new Set(linkIds)].filter((id) => !reader.hides(id));
   if (!ids.length) return { links: new Map(), entities: new Map() };
 
   const where = { projectId, id: { in: ids } };
@@ -127,7 +121,7 @@ export async function loadLinkedRecords(
         : builtInSheetShown.get(row.type)) ?? true;
     links.set(
       row.id,
-      options.publicWiki && !sheetShown
+      reader.restricted && !sheetShown
         ? summaryOnlyLinkedRecord(record)
         : record,
     );

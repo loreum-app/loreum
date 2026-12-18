@@ -7,7 +7,7 @@ import type {
 import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
 import type { WorldAccessService } from "../world-access/world-access.service";
-import { Visibility } from "../world-access/visibility";
+import { readerNotFound, Visibility } from "../world-access/visibility";
 import type {
   WorldAccessLevel,
   WorldViewer,
@@ -401,7 +401,10 @@ export class ToolRegistrar {
           this.logger.warn(
             `tool=${name} project=${this.ctx.projectSlug} cred=${who} error ${Date.now() - started}ms`,
           );
-          return toToolError(err, this.logger);
+          return toToolError(
+            this.isPlayer ? readerNotFound(err) : err,
+            this.logger,
+          );
         }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK generic bridging
       }) as any,

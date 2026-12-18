@@ -316,11 +316,7 @@ export class EntitiesService {
    * The record page's view of an entity (see toHub), read through `db`.
    * Relationship ages count secret status changes only for authors.
    */
-  private async hubView(
-    db: Tx,
-    entity: HubRow,
-    visibility: Visibility = Visibility.all(),
-  ) {
+  private async hubView(db: Tx, entity: HubRow, visibility: Visibility) {
     const calendar = await loadStatusCalendar(db, entity.projectId);
     const lives = await loadEntityLives(
       db,
@@ -329,23 +325,33 @@ export class EntitiesService {
         ...entity.sourceRelationships,
         ...entity.targetRelationships,
       ]),
-      { includeSecret: !visibility.restricted, calendar },
+      {
+        includeSecret: !visibility.restricted,
+        hiddenStatuses: visibility.hidden?.statuses,
+        calendar,
+      },
     );
     const { schema, values } = await this.fieldsOf(
       db,
       entity.projectId,
       entity,
     );
+    // Calculated values read linked records through the reader's
+    // visibility, and the former addresses are the owner's to manage.
     const { links } = await loadLinkedRecords(
       db,
       entity.projectId,
       schema,
       referencedEntityIds(schema, values),
+      visibility,
     );
+    const formerSlugs = visibility.restricted
+      ? []
+      : await ownerFormerSlugs(db, entity);
     return this.withGalleryView(
       withPronounsView(
         {
-          ...toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
+          ...toHub(entity, calendar, lives, formerSlugs),
           calculated: calculatedValues(schema, values, { links }),
         },
         await this.usesPronouns(entity.projectId, db),
@@ -465,13 +471,19 @@ export class EntitiesService {
     name: string,
     itemTypeId: string | null,
     excludeEntityId?: string,
+    writer: Visibility = Visibility.all(),
   ) {
+    // A name only a hidden record has is free for a restricted writer:
+    // refusing it would tell them the hidden record exists.
     const clash = await db.entity.findFirst({
       where: {
         projectId,
         type,
         name: { equals: name.trim(), mode: "insensitive" },
-        ...(excludeEntityId && { id: { not: excludeEntityId } }),
+        AND: [
+          writer.where.entity(),
+          excludeEntityId ? { id: { not: excludeEntityId } } : {},
+        ],
         ...(type === "ITEM" && { item: { is: { itemTypeId } } }),
       },
       select: { id: true },
@@ -529,6 +541,7 @@ export class EntitiesService {
     fields: { customFields?: Record<string, unknown> },
     currentCustomFields: unknown,
     kind: string | null,
+    writer: Visibility,
   ): Promise<Record<string, unknown>> {
     const { customFields, ...rest } = fields as {
       customFields?: Record<string, unknown>;
@@ -555,6 +568,7 @@ export class EntitiesService {
       schema,
       currentCustomFields,
       customFields,
+      writer,
       kind,
     );
     return { ...rest, customFields: merged };
@@ -570,6 +584,7 @@ export class EntitiesService {
     fields: NonNullable<UpdateEntityDto["character"]>,
     currentCustomFields: unknown,
     kind: string | null,
+    writer: Visibility,
   ) {
     if (fields.pronouns !== undefined) {
       assertPronounsAllowed(
@@ -585,6 +600,7 @@ export class EntitiesService {
       rest,
       currentCustomFields,
       kind,
+      writer,
     );
     return {
       ...data,
@@ -613,7 +629,15 @@ export class EntitiesService {
         })
       : null;
     const schema = readFieldSchema(itemType?.fieldSchema);
-    return this.mergeFieldValues(db, projectId, schema, currentFields, changes);
+    // Only authors write items.
+    return this.mergeFieldValues(
+      db,
+      projectId,
+      schema,
+      currentFields,
+      changes,
+      Visibility.all(),
+    );
   }
 
   /** A parent organization given by id or current slug, as its id. */
@@ -640,6 +664,7 @@ export class EntitiesService {
     schema: FieldDefinition[],
     current: unknown,
     changes: Record<string, unknown>,
+    writer: Visibility,
     kind: string | null = null,
   ): Promise<Prisma.InputJsonValue> {
     const refs = await resolveEntityRefs(
@@ -647,6 +672,10 @@ export class EntitiesService {
       projectId,
       referencedEntityIds(schema, changes),
     );
+    // A link to a record the writer may not see reads as a link to nothing:
+    // it is refused like an unknown slug, with the same message, before any
+    // check that could tell the two apart (such as a link cell's type).
+    for (const [ref, id] of refs) if (writer.hides(id)) refs.delete(ref);
     const resolved = mapLinkValues(
       schema,
       changes,
@@ -662,16 +691,23 @@ export class EntitiesService {
         changes[f.key] !== undefined,
     );
     const { links } = checksPoolMax
-      ? await loadLinkedRecords(db, projectId, schema, [
-          ...referencedEntityIds(schema, stored),
-          ...referencedEntityIds(schema, resolved),
-        ])
+      ? await loadLinkedRecords(
+          db,
+          projectId,
+          schema,
+          [
+            ...referencedEntityIds(schema, stored),
+            ...referencedEntityIds(schema, resolved),
+          ],
+          writer,
+        )
       : { links: undefined };
     const merged = mergeCustomFields(schema, stored, resolved, kind, { links });
     await assertEntitiesInProject(
       db,
       projectId,
       referencedEntityIds(schema, resolved),
+      (id) => writer.hides(id),
     );
     await assertLinkCellTypes(db, projectId, typedLinkCells(schema, resolved));
     return merged as Prisma.InputJsonValue;
@@ -730,6 +766,8 @@ export class EntitiesService {
                 dto.character ?? {},
                 {},
                 kind,
+                // Only authors create entities.
+                Visibility.all(),
               )),
             },
           });
@@ -745,6 +783,8 @@ export class EntitiesService {
                 dto.location ?? {},
                 {},
                 kind,
+                // Only authors create entities.
+                Visibility.all(),
               )),
             },
           });
@@ -760,6 +800,8 @@ export class EntitiesService {
                 dto.organization ?? {},
                 {},
                 kind,
+                // Only authors create entities.
+                Visibility.all(),
               )),
             },
           });
@@ -924,12 +966,12 @@ export class EntitiesService {
     slug: string,
     visibility: Visibility,
   ) {
-    // A restricted reader can't reach an entity by a secret name's address,
-    // which would tell them whose name it is.
-    const found = await resolveEntitySlug(this.prisma, projectId, slug, {
-      includeSecretNames: !visibility.restricted,
-    });
-    const id = found && visibility.reachesEntityAt(found, slug) ? found : null;
+    // One rule for every reader's addresses; see resolveEntityAddress.
+    const id = await visibility.resolveEntityAddress(
+      this.prisma,
+      projectId,
+      slug,
+    );
     const entity =
       id &&
       (await this.prisma.entity.findUnique({
@@ -1001,6 +1043,7 @@ export class EntitiesService {
   async describeFieldValues(
     projectId: string,
     entity: EntityFieldsSource,
+    reader: Visibility,
   ): Promise<DescribedField[]> {
     const { schema, values } = await this.fieldsOf(
       this.prisma,
@@ -1012,24 +1055,39 @@ export class EntitiesService {
       projectId,
       schema,
       referencedEntityIds(schema, values),
+      reader,
     );
     return describeFields(schema, values, entities, { links });
   }
 
+  /**
+   * Updates an entity. `writer` is what the person writing may see: links
+   * to records hidden from them read as links to nothing (see
+   * mergeFieldValues).
+   */
   async update(
     projectId: string,
     slug: string,
     dto: EntityChanges,
-    audit?: AuditContext,
+    audit: AuditContext | undefined,
+    writer: Visibility,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { id } = await this.applyUpdate(tx, ledger, projectId, slug, dto);
+      const { id } = await this.applyUpdate(
+        tx,
+        ledger,
+        projectId,
+        slug,
+        dto,
+        writer,
+      );
       return this.hubView(
         tx,
         await tx.entity.findUniqueOrThrow({
           where: { id },
           include: hubInclude,
         }),
+        writer,
       );
     });
   }
@@ -1055,7 +1113,7 @@ export class EntitiesService {
   ): ReturnType<EntitiesService["update"]> {
     const { relabels, relabelsFromGender, ...changes } = dto;
     if (relabels.length === 0) {
-      return this.update(projectId, slug, changes, audit);
+      return this.update(projectId, slug, changes, audit, Visibility.all());
     }
     const newGender = changes.character?.gender;
     if (newGender === undefined) throw relabelsWithoutGenderChange();
@@ -1077,12 +1135,14 @@ export class EntitiesService {
       audit,
       () =>
         this.auditLedger.transact(audit, async (tx, ledger) => {
+          // Relabels are an author's change.
           const previous = await this.applyUpdate(
             tx,
             ledger,
             projectId,
             slug,
             changes,
+            Visibility.all(),
           );
           const oldGender = previous.character?.gender ?? null;
           // Checked first: a list built from another gender would otherwise
@@ -1115,6 +1175,7 @@ export class EntitiesService {
               where: { id: previous.id },
               include: hubInclude,
             }),
+            Visibility.all(),
           );
         }),
       { lockRenames: changes.name !== undefined },
@@ -1132,6 +1193,7 @@ export class EntitiesService {
     projectId: string,
     slug: string,
     changes: EntityChanges,
+    writer: Visibility,
   ) {
     const dto = await this.withItemTypeId(tx, projectId, changes);
     const { id } = await this.findBySlug(projectId, slug, tx);
@@ -1201,6 +1263,7 @@ export class EntitiesService {
         dto.name ?? entity.name,
         nextItemTypeId,
         entity.id,
+        writer,
       );
     }
 
@@ -1244,7 +1307,12 @@ export class EntitiesService {
 
     if (dto.name !== undefined) {
       data.name = dto.name;
-      data.slug = await uniqueEntitySlug(tx, projectId, dto.name, entity.id);
+      // A free address depends on every record's slug, hidden ones too, so
+      // a restricted writer's rename keeps the entity's address; see
+      // assertNameAvailable.
+      if (!writer.restricted) {
+        data.slug = await uniqueEntitySlug(tx, projectId, dto.name, entity.id);
+      }
     }
 
     await tx.entity.update({ where: { id: entity.id }, data });
@@ -1284,6 +1352,7 @@ export class EntitiesService {
         dto.character,
         entity.character?.customFields,
         kind,
+        writer,
       );
       await tx.character.upsert({
         where: { entityId: entity.id },
@@ -1299,6 +1368,7 @@ export class EntitiesService {
         dto.location,
         entity.location?.customFields,
         kind,
+        writer,
       );
       await tx.location.upsert({
         where: { entityId: entity.id },
@@ -1314,6 +1384,7 @@ export class EntitiesService {
         dto.organization,
         entity.organization?.customFields,
         kind,
+        writer,
       );
       await tx.organization.upsert({
         where: { entityId: entity.id },

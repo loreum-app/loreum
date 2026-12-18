@@ -210,7 +210,7 @@ export function registerChatGptTools(
 
       if (kind === "timeline") {
         const ev = visibility.redact(
-          await deps.timeline.findById(ctx.projectId, key),
+          await deps.timeline.findById(ctx.projectId, key, visibility),
         );
         const text =
           `# ${ev.name}\n\nDate: ${ev.date}${ev.endDate ? ` – ${ev.endDate}` : ""}\nSignificance: ${ev.significance}` +

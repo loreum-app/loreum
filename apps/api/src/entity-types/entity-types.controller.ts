@@ -52,7 +52,10 @@ export class EntityTypesController {
   @ApiOperation({ summary: "List entity types for a project" })
   async findAll(@Viewer() viewer: WorldViewer) {
     const { project } = viewer;
-    return this.entityTypesService.findAllByProject(project.id);
+    return this.entityTypesService.findAllByProject(
+      project.id,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")
@@ -60,10 +63,15 @@ export class EntityTypesController {
   @ApiOperation({ summary: "Get an entity type by slug" })
   async findOne(@Viewer() viewer: WorldViewer, @Param("slug") slug: string) {
     const { project } = viewer;
-    return this.entityTypesService.findBySlug(project.id, slug);
+    return this.entityTypesService.findBySlug(
+      project.id,
+      slug,
+      await viewer.visibility(),
+    );
   }
 
-  @WorldAccess("read")
+  // What a delete would remove counts hidden records: authors only.
+  @WorldAccess("read-all")
   @Get(":slug/deletion-impact")
   @ApiOperation({
     summary: "What a cascade delete of this type's entities would remove",

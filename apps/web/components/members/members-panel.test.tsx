@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Project,
@@ -101,6 +107,7 @@ function membersResponse(
 function serve(response: WorldMembersResponse) {
   mockedApi.mockImplementation(async (path) => {
     if (path === "/projects/saltmere/members") return response;
+    if (path === "/projects/saltmere/members/m-mira/preview") return undefined;
     if (path === "/projects/saltmere/entities?type=CHARACTER") {
       return [{ id: "kael", slug: "kael", name: "Kael" }];
     }
@@ -184,6 +191,13 @@ describe("MembersPanel", () => {
       await screen.findByRole("menuitem", { name: "View as Mira Okafor" }),
     );
 
+    // The API starts the picture preview first (see lib/view-as.ts).
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(
+      mockedApi.mock.calls.filter(([, init]) => init?.method === "PUT"),
+    ).toEqual([
+      ["/projects/saltmere/members/m-mira/preview", { method: "PUT" }],
+    ]);
     expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe("m-mira");
     expect(assign.mock.calls).toEqual([["/projects/saltmere"]]);
   });

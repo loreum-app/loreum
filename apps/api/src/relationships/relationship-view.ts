@@ -1,4 +1,5 @@
 import { sameLabel, type Period } from "@loreum/references";
+import type { Visibility } from "../world-access/visibility";
 import type { EntityLife, Relationship, RelationshipCore } from "@loreum/types";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
@@ -186,34 +187,37 @@ export function relationshipEntityIds(
 
 /**
  * Stored relationships as API views, with ages from the lives of the
- * entities they connect. Secret status changes count only with
- * `includeSecret`.
+ * entities they connect, counting only status changes the reader may see.
  */
 export async function relationshipViews(
   db: Tx,
   projectId: string,
   rows: readonly RelationshipRow[],
-  options: { includeSecret: boolean },
+  reader: Visibility,
 ): Promise<Relationship[]> {
   const calendar = await loadStatusCalendar(db, projectId);
   const lives = await loadEntityLives(
     db,
     projectId,
     relationshipEntityIds(rows),
-    { ...options, calendar },
+    {
+      includeSecret: !reader.restricted,
+      hiddenStatuses: reader.hidden?.statuses,
+      calendar,
+    },
   );
   return rows.map((row) => relationshipView(row, calendar, lives));
 }
 
 /**
  * A world's relationships as API views, newest first. `entity` keeps those
- * touching one entity (by slug); `id` keeps one relationship. Secret status
- * changes count toward ages only with `includeSecret`.
+ * touching one entity (by slug); `id` keeps one relationship. Ages count
+ * only status changes the reader may see.
  */
 export async function loadRelationships(
   db: Tx,
   projectId: string,
-  options: { includeSecret: boolean; entity?: string; id?: string },
+  options: { reader: Visibility; entity?: string; id?: string },
 ): Promise<Relationship[]> {
   const where: Prisma.RelationshipWhereInput = { projectId };
   if (options.id) where.id = options.id;
@@ -228,7 +232,5 @@ export async function loadRelationships(
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: relationshipInclude,
   });
-  return relationshipViews(db, projectId, rows, {
-    includeSecret: options.includeSecret,
-  });
+  return relationshipViews(db, projectId, rows, options.reader);
 }

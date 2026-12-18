@@ -611,7 +611,11 @@ export function registerEntityTools(
         entitySlug,
         await reg.visibility(),
       );
-      const fieldValues = await entities.describeFieldValues(ctx.projectId, e);
+      const fieldValues = await entities.describeFieldValues(
+        ctx.projectId,
+        e,
+        await reg.visibility(),
+      );
       const {
         // fieldValues carries the calculated values with their fields.
         calculated: _calculated,
@@ -712,6 +716,7 @@ export function registerEntityTools(
         entitySlug,
         updates as UpdateEntityDto,
         auditContextFromMcp(ctx),
+        await reg.visibility(),
       );
       const { entityTags, ...rest } = updated;
       const result = withoutHiddenPronouns(

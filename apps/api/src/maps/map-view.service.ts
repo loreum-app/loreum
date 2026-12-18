@@ -108,9 +108,17 @@ export class MapViewService {
 
     const map = await this.prisma.map.findUnique({
       where: { projectId_slug: { projectId, slug: mapSlug } },
-      select: mapSummarySelect,
+      // Pins count only places the reader may see.
+      select: {
+        ...mapSummarySelect,
+        _count: {
+          select: {
+            placements: { where: { entity: reader.where.entity() } },
+          },
+        },
+      },
     });
-    // A map of a place the cutoff hides isn't published yet.
+    // A map of a place the reader may not see reads as missing.
     if (!map || hides(cutoff, "entities", map.location?.id)) {
       throw new NotFoundException("Map not found");
     }

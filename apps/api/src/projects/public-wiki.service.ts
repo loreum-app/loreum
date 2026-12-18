@@ -13,7 +13,11 @@ import { nameAt, periodOf } from "../entities/entity-names";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
-import { loadHiddenForReader, PUBLIC_READER } from "../world-access/visibility";
+import {
+  loadHiddenForReader,
+  PUBLIC_READER,
+  Visibility,
+} from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
@@ -36,7 +40,6 @@ import {
   publicEntityStatusesInclude,
   publicStatusChangeViews,
 } from "../entities/entity-statuses";
-import { resolveEntitySlug } from "../entities/entity-slugs";
 import { loadEntityLives } from "../entities/entity-life";
 import {
   relationshipCore,
@@ -503,32 +506,30 @@ export class PublicWikiService {
 
   /**
    * An entity's article. A former slug or the slug form of a public other
-   * name also finds it (see resolveEntitySlug); `slug` in the result is the
+   * name also finds it (see resolveEntityAddress); `slug` in the result is the
    * current one, which the wiki redirects to.
    */
   async entityArticle(slug: string, entitySlug: string) {
     const project = await this.projects.findPublicBySlug(slug);
-    const cutoff = await loadHiddenForReader(
+    const reader = await Visibility.load(
       this.prisma,
       project.id,
       PUBLIC_READER,
     );
-    const id = await resolveEntitySlug(this.prisma, project.id, entitySlug, {
-      includeSecretNames: false,
-    });
+    const cutoff = reader.hidden!;
+    // The same address rule as players and MCP (resolveEntityAddress).
+    const id = await reader.resolveEntityAddress(
+      this.prisma,
+      project.id,
+      entitySlug,
+    );
     const entity =
       id &&
       (await this.prisma.entity.findUnique({
         where: { id },
         select: entityArticleSelect,
       }));
-    // An entity whose life starts after the cutoff isn't published yet.
-    if (!entity || hides(cutoff, "entities", entity.id)) {
-      throw new NotFoundException("Entity not found");
-    }
-    if (cutoff && !shownAddress(cutoff, entity, entitySlug)) {
-      throw new NotFoundException("Entity not found");
-    }
+    if (!entity) throw new NotFoundException("Entity not found");
 
     // Built-in types keep their custom field definitions per project; items
     // carry theirs on the custom type.
@@ -590,7 +591,7 @@ export class PublicWikiService {
       project.id,
       fieldSchema,
       referencedEntityIds(fieldSchema, fieldValues),
-      { hidden: (id) => hides(cutoff, "entities", id), publicWiki: true },
+      reader,
     );
     const fieldEntities = [...linkedEntities.values()];
 
@@ -1349,28 +1350,4 @@ function shownAsOfCutoff<
       (l) => !cutoff.plotPoints.has(l.plotPoint.id),
     ),
   };
-}
-
-/**
- * Whether an address leads to an entity's page under the cutoff. An entity
- * that goes by another name at the cutoff answers only at that name's
- * address: its stored slug, former slugs, and other names' slugs would show
- * the name it has later. Otherwise any address works except one made from a
- * name the cutoff hides.
- */
-function shownAddress(
-  cutoff: StoryCutoff,
-  entity: {
-    id: string;
-    slug: string;
-    names: { id: string; slug: string | null }[];
-  },
-  address: string,
-): boolean {
-  // Never the entity's own slug, made from its main name, a later one.
-  const asOf = cutoff.asOf.get(entity.id);
-  if (asOf) return address === asOf.slug;
-  if (address === entity.slug) return true;
-  const named = entity.names.filter((n) => n.slug === address);
-  return named.length === 0 || named.some((n) => !cutoff.names.has(n.id));
 }

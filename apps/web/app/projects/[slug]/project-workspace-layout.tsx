@@ -29,7 +29,8 @@ import {
 } from "@/components/billing/plan-limit-banners";
 import { MembershipProvider } from "@/lib/members";
 import { ViewAsBar } from "@/components/members/view-as-bar";
-import { stopViewingAs, viewAsMemberId } from "@/lib/view-as";
+import { viewAsMemberId } from "@/lib/view-as";
+import { stopViewingAs } from "@/lib/view-as-actions";
 
 /**
  * The workspace shell. It loads the project on the client and applies the
@@ -80,7 +81,7 @@ export function ProjectWorkspaceLayout({
         viewAsMemberId(params.slug) !== null &&
         (loaded.status === "rejected" || mine?.viewingAs == null)
       ) {
-        stopViewingAs(params.slug);
+        void stopViewingAs(params.slug);
         return;
       }
       if (loaded.status === "rejected") {

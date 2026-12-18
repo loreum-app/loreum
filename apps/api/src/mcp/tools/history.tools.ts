@@ -1,4 +1,6 @@
+import { ConflictException, HttpException } from "@nestjs/common";
 import { z } from "zod";
+import { PLAYER_UNDO_REFUSED } from "../../world-access/player-edits";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -109,11 +111,20 @@ export function registerHistoryTools(
           ownCharacterIds: player.visibility.ownCharacters,
         });
       }
-      const undo = await ledger.undo(
-        await mcpViewer(worldAccess, ctx, "write"),
-        entryId,
-        auditContextFromMcp(ctx),
-      );
+      const undo = await ledger
+        .undo(
+          await mcpViewer(worldAccess, ctx, "write"),
+          entryId,
+          auditContextFromMcp(ctx),
+        )
+        .catch((error: unknown) => {
+          // A refusal can name a record the player can't see (a link their
+          // rename rewrote); they get the same answer as on REST.
+          if (player && error instanceof HttpException) {
+            throw new ConflictException(PLAYER_UNDO_REFUSED);
+          }
+          throw error;
+        });
       return shapeEntry(
         await ledger.findById(ctx.projectId, undo.id, await playerScope()),
       );

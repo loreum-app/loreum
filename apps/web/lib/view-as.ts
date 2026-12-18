@@ -3,7 +3,9 @@
  * and lib/api.ts sends that player's member id in the VIEW_AS_HEADER on every
  * request about the world. The API then answers as that player and refuses
  * writes. The choice is kept per world in sessionStorage, so it lasts until
- * the tab closes or the author stops it.
+ * the tab closes or the author stops it. Pictures load through <img> tags,
+ * which can't send the header, so the API also keeps the preview in a
+ * cookie for its image route while it lasts.
  */
 
 const STORAGE_PREFIX = "loreum:view-as:";
@@ -19,18 +21,16 @@ export function viewAsMemberId(projectSlug: string): string | null {
 }
 
 /** Loads the world's home page fresh, so every part of it refetches. */
-function reloadWorld(projectSlug: string): void {
+export function reloadWorld(projectSlug: string): void {
   window.location.assign(`/projects/${encodeURIComponent(projectSlug)}`);
 }
 
-/** Starts viewing the world as a player and reloads it as they see it. */
-export function startViewingAs(projectSlug: string, memberId: string): void {
+/** Records the previewed player for this tab (see view-as-actions.ts). */
+export function rememberViewAs(projectSlug: string, memberId: string): void {
   sessionStorage.setItem(storageKey(projectSlug), memberId);
-  reloadWorld(projectSlug);
 }
 
-/** Stops viewing the world as a player and reloads it as the author sees it. */
-export function stopViewingAs(projectSlug: string): void {
+/** Forgets the previewed player for this tab. */
+export function forgetViewAs(projectSlug: string): void {
   sessionStorage.removeItem(storageKey(projectSlug));
-  reloadWorld(projectSlug);
 }

@@ -1,5 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(async () => undefined),
+}));
 import type { MyWorldMembership } from "@loreum/types";
 import { ViewAsBar } from "./view-as-bar";
 
@@ -53,14 +59,18 @@ describe("ViewAsBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^Viewing as Mira$/);
   });
 
-  it("stops viewing as the player and reloads the world on Stop", () => {
+  it("stops viewing as the player and reloads the world on Stop", async () => {
     vi.stubGlobal("location", { ...window.location, assign });
     sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
     render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
 
+    await waitFor(() => expect(assign).toHaveBeenCalled());
     expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBeNull();
+    expect(vi.mocked(api).mock.calls).toEqual([
+      ["/projects/saltmere/members/preview", { method: "DELETE" }],
+    ]);
     expect(assign.mock.calls).toEqual([["/projects/saltmere"]]);
   });
 

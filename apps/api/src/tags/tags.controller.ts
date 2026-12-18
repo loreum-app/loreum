@@ -46,7 +46,10 @@ export class TagsController {
   @ApiOperation({ summary: "List tags for a project" })
   async findAll(@Viewer() viewer: WorldViewer) {
     const { project } = viewer;
-    return this.tagsService.findAllByProject(project.id);
+    return this.tagsService.findAllByProject(
+      project.id,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")
@@ -54,7 +57,11 @@ export class TagsController {
   @ApiOperation({ summary: "Get a tag by name" })
   async findOne(@Viewer() viewer: WorldViewer, @Param("name") name: string) {
     const { project } = viewer;
-    return this.tagsService.findByName(project.id, name);
+    return this.tagsService.findByName(
+      project.id,
+      name,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("author")

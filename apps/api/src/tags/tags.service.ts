@@ -4,6 +4,8 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { Visibility } from "../world-access/visibility";
+import type { Prisma } from "../../generated/prisma/client";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
@@ -33,16 +35,26 @@ export class TagsService {
     });
   }
 
-  async findAllByProject(projectId: string) {
+  /**
+   * The world's tags the reader may see: for a restricted reader, a tag
+   * that only hidden records use is left out, since its name could describe
+   * them. An unused tag says nothing about any record.
+   */
+  async findAllByProject(projectId: string, reader: Visibility) {
     return this.prisma.tag.findMany({
-      where: { projectId },
+      where: { projectId, ...shownTagWhere(reader) },
       orderBy: { name: "asc" },
     });
   }
 
-  async findByName(projectId: string, name: string, db: Tx = this.prisma) {
-    const tag = await db.tag.findUnique({
-      where: { projectId_name: { projectId, name } },
+  async findByName(
+    projectId: string,
+    name: string,
+    reader: Visibility = Visibility.all(),
+    db: Tx = this.prisma,
+  ) {
+    const tag = await db.tag.findFirst({
+      where: { projectId, name, ...shownTagWhere(reader) },
     });
 
     if (!tag) {
@@ -59,7 +71,7 @@ export class TagsService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const tag = await this.findByName(projectId, name, tx);
+      const tag = await this.findByName(projectId, name, Visibility.all(), tx);
       const before = await ledger.capture(projectId, "Tag", tag.id, "update");
       if (dto.name !== undefined && dto.name !== tag.name) {
         await this.assertNameFree(tx, projectId, dto.name);
@@ -99,7 +111,7 @@ export class TagsService {
 
   async delete(projectId: string, name: string, audit?: AuditContext) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const tag = await this.findByName(projectId, name, tx);
+      const tag = await this.findByName(projectId, name, Visibility.all(), tx);
       const before = await ledger.capture(projectId, "Tag", tag.id, "delete");
 
       await tx.tag.delete({ where: { id: tag.id } });
@@ -113,4 +125,16 @@ export class TagsService {
       });
     });
   }
+}
+
+/** Tags a reader may see; see TagsService.findAllByProject. */
+function shownTagWhere(reader: Visibility): Prisma.TagWhereInput {
+  if (!reader.restricted) return {};
+  return {
+    OR: [
+      { entityTags: { none: {} }, loreArticleTags: { none: {} } },
+      { entityTags: { some: { entity: reader.where.entity() } } },
+      { loreArticleTags: { some: { loreArticle: reader.where.lore() } } },
+    ],
+  };
 }

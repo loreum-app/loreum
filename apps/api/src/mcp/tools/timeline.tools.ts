@@ -146,7 +146,13 @@ export function registerTimelineTools(
       input: z.object({ eventId: idArg("timeline event") }),
     },
     async ({ eventId }) =>
-      shapeEvent(await deps.timeline.findById(ctx.projectId, eventId)),
+      shapeEvent(
+        await deps.timeline.findById(
+          ctx.projectId,
+          eventId,
+          await reg.visibility(),
+        ),
+      ),
   );
 
   reg.tool(

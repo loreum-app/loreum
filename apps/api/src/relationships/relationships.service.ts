@@ -106,15 +106,21 @@ export class RelationshipsService {
     });
   }
 
-  /** The workspace's view of one stored relationship: secret statuses count toward ages. */
+  /**
+   * An author's view of one stored relationship, after their write: secret
+   * statuses count toward ages.
+   */
   private async workspaceView(
     db: Tx,
     projectId: string,
     row: RelationshipRow,
   ): Promise<Relationship> {
-    const [view] = await relationshipViews(db, projectId, [row], {
-      includeSecret: true,
-    });
+    const [view] = await relationshipViews(
+      db,
+      projectId,
+      [row],
+      Visibility.all(),
+    );
     return view!;
   }
 
@@ -140,17 +146,23 @@ export class RelationshipsService {
     }
     const rows = await loadRelationships(this.prisma, projectId, {
       entity,
-      includeSecret: !visibility.restricted,
+      reader: visibility,
     });
     return rows.filter((row) => !visibility.hides(row.id));
   }
 
-  async findById(projectId: string, id: string, db: Tx = this.prisma) {
+  /** One relationship as the reader may see it. */
+  async findById(
+    projectId: string,
+    id: string,
+    reader: Visibility,
+    db: Tx = this.prisma,
+  ) {
     const [relationship] = await loadRelationships(db, projectId, {
       id,
-      includeSecret: true,
+      reader,
     });
-    if (!relationship) {
+    if (!relationship || reader.hides(relationship.id)) {
       throw new NotFoundException("Relationship not found");
     }
     return relationship;

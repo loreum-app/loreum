@@ -4,10 +4,10 @@ import {
   Injectable,
   NestInterceptor,
 } from "@nestjs/common";
-import { from, mergeMap, type Observable } from "rxjs";
+import { catchError, from, mergeMap, throwError, type Observable } from "rxjs";
 import type { Request } from "express";
 import { PrismaService } from "../prisma/prisma.service";
-import { Visibility } from "../world-access/visibility";
+import { readerNotFound, Visibility } from "../world-access/visibility";
 
 /**
  * Passes every response of the routes it guards through the public reader's
@@ -41,6 +41,8 @@ export class PublicVisibilityInterceptor implements NestInterceptor {
           })(),
         ),
       ),
+      // One "not found" for hidden and missing records alike.
+      catchError((error: unknown) => throwError(() => readerNotFound(error))),
     );
   }
 }

@@ -1,5 +1,6 @@
 import { HttpException, Logger } from "@nestjs/common";
 import { z } from "zod";
+import { readerNotFound } from "../../world-access/visibility";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { isRetryableConflict } from "../../common/database-conflicts";
@@ -649,7 +650,16 @@ async function runPlan(
               // A collision with concurrent work rolls the whole call back;
               // the ledger runs it again rather than blaming this item.
               if (isRetryableConflict(err)) throw err;
-              throw itemRefused(step, index, toolErrorMessage(err, logger));
+              throw itemRefused(
+                step,
+                index,
+                // A player's item gets one "not found" for hidden and
+                // missing records alike.
+                toolErrorMessage(
+                  ctx.role === "PLAYER" ? readerNotFound(err) : err,
+                  logger,
+                ),
+              );
             }
             results.push(output);
             const rename = item.step?.renames;

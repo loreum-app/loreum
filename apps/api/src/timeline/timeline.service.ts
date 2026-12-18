@@ -276,6 +276,8 @@ export class TimelineService {
           tx,
           projectId,
           eraExpanded ? await this.findRow(projectId, created.id, tx) : created,
+          // The author's own write.
+          Visibility.all(),
         ),
         historyEntryId: historyEntryId(ledger, created.id),
       };
@@ -284,18 +286,21 @@ export class TimelineService {
 
   /**
    * Events as the workspace and MCP read them: each linked entity carries the
-   * other name that applies at the event's date, and their ages then (see withNamesAndAges).
+   * other name that applies at the event's date, and their ages then (see
+   * withNamesAndAges), from the names and status changes the reader may see.
    */
   private async withDisplayName<
     E extends Awaited<ReturnType<TimelineService["findRow"]>>,
-  >(db: Tx, projectId: string, event: E) {
-    const [shown] = await withNamesAndAges(db, projectId, [event], {
-      includeSecret: true,
-    });
+  >(db: Tx, projectId: string, event: E, reader: Visibility) {
+    const [shown] = await withNamesAndAges(
+      db,
+      projectId,
+      [event],
+      reader.momentOptions(),
+    );
     return shown!;
   }
 
-  /** The project's events in timeline order (see sortChronologically). */
   /** The events the reader may see; filters match only what they may see. */
   async findAllByProject(
     projectId: string,
@@ -335,15 +340,17 @@ export class TimelineService {
       this.prisma,
       projectId,
       sortChronologically(events, timelineMode(project.timelineMode)),
-      { includeSecret: true },
+      visibility.momentOptions(),
     );
   }
 
-  async findById(projectId: string, id: string) {
+  /** One event as the reader may see it. */
+  async findById(projectId: string, id: string, reader: Visibility) {
     return this.withDisplayName(
       this.prisma,
       projectId,
       await this.findRow(projectId, id),
+      reader,
     );
   }
 
@@ -491,6 +498,8 @@ export class TimelineService {
           tx,
           projectId,
           eraExpanded ? await this.findRow(projectId, updated.id, tx) : updated,
+          // The author's own write.
+          Visibility.all(),
         ),
         historyEntryId: historyEntryId(ledger, updated.id),
       };

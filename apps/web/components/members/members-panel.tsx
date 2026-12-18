@@ -28,7 +28,7 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { Switch } from "@loreum/ui/switch";
-import { startViewingAs } from "@/lib/view-as";
+import { startViewingAs } from "@/lib/view-as-actions";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
 import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
@@ -182,7 +182,7 @@ export function MembersPanel() {
           )}
           {viewAsId !== null && (
             <DropdownMenuItem
-              onClick={() => startViewingAs(world.slug, viewAsId)}
+              onClick={() => void startViewingAs(world.slug, viewAsId)}
             >
               View as {m.name}
             </DropdownMenuItem>

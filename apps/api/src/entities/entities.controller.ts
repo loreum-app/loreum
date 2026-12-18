@@ -94,26 +94,28 @@ export class EntitiesController {
     const audit = auditContextFromUser(user);
     if (viewer.role === "PLAYER") {
       // A player changes only their own character, and only some fields;
-      // the result is read back through their visibility.
+      // links and the result follow their visibility.
       const changes = await playerEntityUpdate(this.prisma, viewer, slug, {
         ...dto,
       });
-      const updated = await this.entitiesService.update(
+      return this.entitiesService.update(
         project.id,
         slug,
         changes,
         audit,
-      );
-      return this.entitiesService.findBySlugWithHub(
-        project.id,
-        updated.slug,
         await viewer.visibility(),
       );
     }
     const { relabels, relabelsFromGender, ...changes } = dto;
     // Null, like an omitted list, means no relabels: a plain update.
     return relabels == null
-      ? this.entitiesService.update(project.id, slug, changes, audit)
+      ? this.entitiesService.update(
+          project.id,
+          slug,
+          changes,
+          audit,
+          await viewer.visibility(),
+        )
       : this.entitiesService.updateWithRelabels(
           project.id,
           slug,

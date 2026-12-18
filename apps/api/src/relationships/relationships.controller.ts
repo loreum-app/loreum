@@ -66,7 +66,11 @@ export class RelationshipsController {
   @ApiOperation({ summary: "Get a relationship by ID" })
   async findOne(@Viewer() viewer: WorldViewer, @Param("id") id: string) {
     const { project } = viewer;
-    return this.relationshipsService.findById(project.id, id);
+    return this.relationshipsService.findById(
+      project.id,
+      id,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("author")

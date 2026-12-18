@@ -73,7 +73,11 @@ export class TimelineController {
   @ApiOperation({ summary: "Get a timeline event by ID" })
   async findOne(@Viewer() viewer: WorldViewer, @Param("id") id: string) {
     const { project } = viewer;
-    return this.timelineService.findById(project.id, id);
+    return this.timelineService.findById(
+      project.id,
+      id,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("author")
