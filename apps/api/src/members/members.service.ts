@@ -1,0 +1,744 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  GoneException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import type {
+  AcceptedInvite,
+  CreatedInvite,
+  InvitePreview,
+  InviteState,
+  MemberCharacter,
+  MyWorldMembership,
+  SharedWorld,
+  WorldInviteView,
+  WorldMembersResponse,
+  WorldMemberView,
+} from "@loreum/types";
+import type { Prisma, WorldKind } from "../../generated/prisma/client";
+import type { Tx } from "../audit/record-snapshot";
+import {
+  EntitlementsService,
+  type MemberAllowance,
+} from "../billing/entitlements.service";
+import { lockAccount } from "../billing/plan-limits.service";
+import { Clock } from "../common/clock";
+import { AppConfig } from "../config/app.config";
+import { generateSecret, hashSecret } from "../oauth/tokens";
+import { PrismaService } from "../prisma/prisma.service";
+import type { WorldViewer } from "../world-access/world-viewer";
+import type { CreateInviteDto } from "./dto/create-invite.dto";
+import type { UpdateMemberDto } from "./dto/update-member.dto";
+import { roleLabel, withArticle } from "./member-labels";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Prefix of invite tokens, so one pasted elsewhere is recognizable. */
+const INVITE_TOKEN_PREFIX = "lrmi_";
+
+const PERSON_SELECT = {
+  id: true,
+  name: true,
+  username: true,
+  email: true,
+  avatarUrl: true,
+} as const;
+
+const CHARACTER_SELECT = { id: true, slug: true, name: true } as const;
+
+const MEMBER_INCLUDE = {
+  user: { select: PERSON_SELECT },
+  characters: {
+    select: { entity: { select: CHARACTER_SELECT } },
+    orderBy: { entity: { name: "asc" } },
+  },
+} satisfies Prisma.WorldMemberInclude;
+
+type MemberRow = Prisma.WorldMemberGetPayload<{
+  include: typeof MEMBER_INCLUDE;
+}>;
+
+const INVITE_INCLUDE = {
+  character: { select: CHARACTER_SELECT },
+  createdBy: { select: { name: true, username: true } },
+} satisfies Prisma.WorldInviteInclude;
+
+type InviteRow = Prisma.WorldInviteGetPayload<{
+  include: typeof INVITE_INCLUDE;
+}>;
+
+const ROLE_ORDER = { OWNER: 0, AUTHOR: 1, PLAYER: 2 } as const;
+
+/**
+ * World members, invite links, and character assignments. Membership is not
+ * world data, so none of this goes through the audit ledger. Every change
+ * that can add an Author/GM or a player runs under the owner's account lock
+ * (lockAccount) and checks the owner's plan inside the same transaction.
+ */
+@Injectable()
+export class MembersService {
+  constructor(
+    private prisma: PrismaService,
+    private entitlements: EntitlementsService,
+    private config: AppConfig,
+    private clock: Clock,
+  ) {}
+
+  /** The members page: everyone in the world, live invites, and the plan's limits. */
+  async list(viewer: WorldViewer): Promise<WorldMembersResponse> {
+    const { project } = viewer;
+    const [owner, rows, invites, allowance] = await Promise.all([
+      this.prisma.user.findUniqueOrThrow({
+        where: { id: project.ownerId },
+        select: PERSON_SELECT,
+      }),
+      this.prisma.worldMember.findMany({
+        where: { projectId: project.id, status: { not: "REMOVED" } },
+        include: MEMBER_INCLUDE,
+        orderBy: { createdAt: "asc" },
+      }),
+      viewer.isAdmin ? this.liveInvites(project.id) : Promise.resolve([]),
+      // The owner's plan and its counts are for the people who manage members.
+      viewer.isAdmin
+        ? this.entitlements.memberAllowance(
+            this.prisma,
+            project.ownerId,
+            project.id,
+          )
+        : Promise.resolve(null),
+    ]);
+    const showEmail = viewer.isAdmin;
+    const ownerView: WorldMemberView = {
+      id: null,
+      userId: owner.id,
+      name: displayName(owner),
+      username: owner.username,
+      email: showEmail ? owner.email : null,
+      avatarUrl: owner.avatarUrl,
+      role: "OWNER",
+      isAdmin: true,
+      status: "ACTIVE",
+      characters: [],
+      joinedAt: project.createdAt.toISOString(),
+    };
+    const members = [
+      ownerView,
+      ...rows.map((row) => memberView(row, showEmail)),
+    ].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
+
+    return {
+      world: { slug: project.slug, name: project.name, kind: project.kind },
+      viewer: {
+        userId: viewer.principal.userId,
+        role: viewer.role,
+        isAdmin: viewer.isAdmin,
+      },
+      members,
+      invites: invites.map(inviteView),
+      allowance,
+    };
+  }
+
+  /** The viewer's own membership, for a player's home page. */
+  async me(viewer: WorldViewer): Promise<MyWorldMembership> {
+    const { project } = viewer;
+    const [owner, assignments] = await Promise.all([
+      this.prisma.user.findUniqueOrThrow({
+        where: { id: project.ownerId },
+        select: PERSON_SELECT,
+      }),
+      viewer.member
+        ? this.prisma.characterAssignment.findMany({
+            where: { memberId: viewer.member.id },
+            select: { entity: { select: CHARACTER_SELECT } },
+            orderBy: { entity: { name: "asc" } },
+          })
+        : Promise.resolve([]),
+    ]);
+    return {
+      world: {
+        slug: project.slug,
+        name: project.name,
+        description: project.description,
+        kind: project.kind,
+        theme: project.theme,
+        ownerName: displayName(owner),
+      },
+      role: viewer.role,
+      isAdmin: viewer.isAdmin,
+      status: viewer.member?.status ?? "ACTIVE",
+      characters: assignments.map((a) => a.entity),
+    };
+  }
+
+  /** Worlds the user belongs to without owning them. */
+  async sharedWorlds(userId: string): Promise<SharedWorld[]> {
+    const rows = await this.prisma.worldMember.findMany({
+      where: { userId, status: { not: "REMOVED" } },
+      select: {
+        role: true,
+        isAdmin: true,
+        status: true,
+        project: {
+          select: {
+            slug: true,
+            name: true,
+            description: true,
+            kind: true,
+            theme: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+    return rows
+      .sort(
+        (a, b) => b.project.updatedAt.getTime() - a.project.updatedAt.getTime(),
+      )
+      .map(({ role, isAdmin, status, project }) => ({
+        slug: project.slug,
+        name: project.name,
+        description: project.description,
+        kind: project.kind,
+        theme: project.theme,
+        role,
+        isAdmin: role === "AUTHOR" && isAdmin && status === "ACTIVE",
+        status: status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
+      }));
+  }
+
+  /**
+   * Makes an invite link. Admins invite players; only the owner invites
+   * Authors/GMs, who take a paid seat. The link is returned once and only
+   * its hash is stored. A player link can't promise more places than the
+   * plan has free, counting places other live links hold. An Author/GM link
+   * holds no seat; accepting it needs one unless the person has one already.
+   */
+  async createInvite(
+    viewer: WorldViewer,
+    dto: CreateInviteDto,
+  ): Promise<CreatedInvite> {
+    const { project } = viewer;
+    const kind = project.kind;
+    if (dto.role === "AUTHOR" && viewer.role !== "OWNER") {
+      throw new ForbiddenException(
+        `Only the world's owner can invite ${plural(roleLabel(kind, "AUTHOR"))}, because each one takes a paid seat.`,
+      );
+    }
+    if (dto.role === "AUTHOR" && dto.characterId) {
+      throw new BadRequestException(
+        `${plural(roleLabel(kind, "AUTHOR"))} edit every character; only a ${roleLabel(kind, "PLAYER")} invite can come with one.`,
+      );
+    }
+    if (dto.role === "AUTHOR" && dto.maxUses !== undefined && dto.maxUses > 1) {
+      throw new BadRequestException(
+        `${withArticle(roleLabel(kind, "AUTHOR"))} link works for one person, because each one takes a seat.`,
+      );
+    }
+    if (dto.characterId && dto.maxUses !== undefined && dto.maxUses > 1) {
+      throw new BadRequestException(
+        "A link that comes with a character works for one person.",
+      );
+    }
+    const maxUses = dto.maxUses ?? 1;
+    const label = dto.label?.trim() || null;
+    const token = generateSecret(INVITE_TOKEN_PREFIX);
+
+    const invite = await this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, project.ownerId);
+      if (dto.characterId) {
+        await this.assertCharacters(tx, project.id, [dto.characterId]);
+      }
+      const allowance = await this.entitlements.memberAllowance(
+        tx,
+        project.ownerId,
+        project.id,
+      );
+      if (dto.role === "AUTHOR") {
+        // A seat is a person, and the link can't know who will open it:
+        // someone who is already an Author/GM in another of the owner's
+        // worlds needs no new seat. So an Author/GM link holds no seat, and
+        // accepting it checks for one (see accept).
+        assertPlanIncludesAuthors(allowance, kind);
+      } else {
+        const { used, held, limit } = allowance.players;
+        if (limit !== null && used + held + maxUses > limit) {
+          throw new ForbiddenException(
+            `${project.name} has ${Math.max(0, limit - used - held)} of ${limit} ${roleLabel(kind, "PLAYER").toLowerCase()} places free, counting places held by unused invite links. Revoke a link or remove someone to free a place.`,
+          );
+        }
+      }
+      return tx.worldInvite.create({
+        data: {
+          projectId: project.id,
+          role: dto.role,
+          isAdmin: dto.role === "AUTHOR" ? (dto.isAdmin ?? true) : false,
+          tokenHash: hashSecret(token),
+          characterId: dto.characterId ?? null,
+          label,
+          maxUses,
+          expiresAt: new Date(
+            this.clock.now().getTime() + dto.expiresInDays * DAY_MS,
+          ),
+          createdById: viewer.principal.userId,
+        },
+        include: INVITE_INCLUDE,
+      });
+    });
+    return {
+      invite: inviteView(invite),
+      url: `${this.config.webUrl}/invite/${token}`,
+    };
+  }
+
+  /** Stops a link working. Only the owner revokes an Author/GM link. */
+  async revokeInvite(viewer: WorldViewer, inviteId: string): Promise<void> {
+    const invite = await this.prisma.worldInvite.findFirst({
+      where: { id: inviteId, projectId: viewer.project.id },
+      select: { id: true, role: true, revokedAt: true },
+    });
+    if (!invite) throw new NotFoundException("Invite not found");
+    if (invite.role === "AUTHOR" && viewer.role !== "OWNER") {
+      throw new ForbiddenException(
+        `Only the world's owner can revoke ${withArticle(roleLabel(viewer.project.kind, "AUTHOR"))} invite.`,
+      );
+    }
+    if (invite.revokedAt) return;
+    await this.prisma.worldInvite.update({
+      where: { id: invite.id },
+      data: { revokedAt: this.clock.now() },
+    });
+  }
+
+  /** What the invite page shows before someone accepts. */
+  async preview(token: string): Promise<InvitePreview> {
+    const invite = await this.prisma.worldInvite.findUnique({
+      where: { tokenHash: hashSecret(token) },
+      include: {
+        ...INVITE_INCLUDE,
+        project: { select: { name: true, kind: true } },
+      },
+    });
+    if (!invite) throw new NotFoundException("This invite link doesn't exist.");
+    return {
+      world: invite.project,
+      role: invite.role,
+      isAdmin: invite.isAdmin,
+      invitedBy: displayName(invite.createdBy),
+      character: invite.character ? { name: invite.character.name } : null,
+      state: this.inviteState(invite),
+    };
+  }
+
+  /**
+   * Joins the signed-in user to the invite's world. A member who was removed
+   * comes back with the invite's role. Refused, without using up the link,
+   * when the link no longer works, the user already belongs to the world, or
+   * the owner's plan has no seat or place for them.
+   */
+  async accept(token: string, userId: string): Promise<AcceptedInvite> {
+    const tokenHash = hashSecret(token);
+    const found = await this.prisma.worldInvite.findUnique({
+      where: { tokenHash },
+      select: { project: { select: { ownerId: true } } },
+    });
+    if (!found) throw new NotFoundException("This invite link doesn't exist.");
+    const ownerId = found.project.ownerId;
+
+    return this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, ownerId);
+      // Read again under the lock, so the use count is the latest committed.
+      const invite = await tx.worldInvite.findUniqueOrThrow({
+        where: { tokenHash },
+        include: {
+          project: {
+            select: {
+              id: true,
+              slug: true,
+              name: true,
+              ownerId: true,
+              kind: true,
+            },
+          },
+          character: { select: { id: true, type: true } },
+        },
+      });
+      const { project } = invite;
+      const state = this.inviteState(invite);
+      if (state !== "open") throw new GoneException(GONE_MESSAGES[state]);
+      if (project.ownerId === userId) {
+        throw new ConflictException(`You own ${project.name}.`);
+      }
+      const existing = await this.lockMembership(tx, project.id, userId);
+      if (existing && existing.status !== "REMOVED") {
+        throw new ConflictException(
+          `You're already a member of ${project.name}.`,
+        );
+      }
+
+      const allowance = await this.entitlements.memberAllowance(
+        tx,
+        project.ownerId,
+        project.id,
+      );
+      if (invite.role === "AUTHOR") {
+        if (!(await this.holdsSeat(tx, project.ownerId, userId))) {
+          assertAuthorSeat(allowance, project.kind);
+        }
+      } else {
+        // The link held this place since it was made, so only the members
+        // themselves count against the limit here.
+        assertPlayerPlace(allowance, project.kind, project.name, 0);
+      }
+
+      const joined = {
+        role: invite.role,
+        status: "ACTIVE" as const,
+        statusReason: null,
+        isAdmin: invite.role === "AUTHOR" && invite.isAdmin,
+        invitedById: invite.createdById,
+        inviteId: invite.id,
+        removedAt: null,
+      };
+      const member = existing
+        ? await tx.worldMember.update({
+            where: { id: existing.id },
+            data: joined,
+          })
+        : await tx.worldMember.create({
+            data: { projectId: project.id, userId, ...joined },
+          });
+
+      const claimed = await tx.worldInvite.updateMany({
+        where: { id: invite.id, uses: { lt: invite.maxUses } },
+        data: { uses: { increment: 1 } },
+      });
+      if (claimed.count !== 1) {
+        // The lock makes this unreachable; refuse rather than overfill.
+        throw new GoneException(GONE_MESSAGES.used_up);
+      }
+
+      if (invite.role === "PLAYER" && invite.character?.type === "CHARACTER") {
+        await tx.characterAssignment.createMany({
+          data: [
+            {
+              projectId: project.id,
+              entityId: invite.character.id,
+              memberId: member.id,
+            },
+          ],
+          skipDuplicates: true,
+        });
+      }
+      return { projectSlug: project.slug, role: invite.role };
+    });
+  }
+
+  /**
+   * Changes a member's role or admin rights; the route is the owner's alone.
+   * Making a player an Author/GM needs a free seat; making an Author/GM a
+   * player needs a free player place. Characters stay assigned either way.
+   */
+  async update(
+    viewer: WorldViewer,
+    memberId: string,
+    dto: UpdateMemberDto,
+  ): Promise<WorldMemberView> {
+    const { project } = viewer;
+    const kind = project.kind;
+    return this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, project.ownerId);
+      const member = await this.findMember(tx, project.id, memberId);
+      const role = dto.role ?? member.role;
+      if (dto.isAdmin !== undefined && role !== "AUTHOR") {
+        throw new BadRequestException(
+          `Only ${plural(roleLabel(kind, "AUTHOR"))} have admin rights.`,
+        );
+      }
+      if (role !== member.role) {
+        const allowance = await this.entitlements.memberAllowance(
+          tx,
+          project.ownerId,
+          project.id,
+        );
+        if (role === "AUTHOR") {
+          if (!(await this.holdsSeat(tx, project.ownerId, member.userId))) {
+            assertAuthorSeat(allowance, kind);
+          }
+        } else {
+          // No link holds a place for them, so places that links hold count.
+          assertPlayerPlace(
+            allowance,
+            kind,
+            project.name,
+            allowance.players.held,
+          );
+        }
+      }
+      const updated = await tx.worldMember.update({
+        where: { id: member.id },
+        data: {
+          role,
+          // A new Author/GM gets admin rights unless the owner says otherwise;
+          // players never have them.
+          isAdmin:
+            role === "PLAYER"
+              ? false
+              : (dto.isAdmin ?? (role !== member.role ? true : member.isAdmin)),
+        },
+        include: MEMBER_INCLUDE,
+      });
+      return memberView(updated, true);
+    });
+  }
+
+  /**
+   * Removes a member. Admins remove players; only the owner removes an
+   * Author/GM, including one with admin rights. Their characters stay in
+   * the world with no player, and their history stays theirs. The row is
+   * kept as REMOVED so an invite can bring them back.
+   */
+  async remove(viewer: WorldViewer, memberId: string): Promise<void> {
+    const { project } = viewer;
+    await this.prisma.$transaction(async (tx) => {
+      const member = await this.findMember(tx, project.id, memberId);
+      if (member.role === "AUTHOR" && viewer.role !== "OWNER") {
+        throw new ForbiddenException(
+          `Only the world's owner can remove ${withArticle(roleLabel(project.kind, "AUTHOR"))}.`,
+        );
+      }
+      await tx.characterAssignment.deleteMany({
+        where: { memberId: member.id },
+      });
+      await tx.worldMember.update({
+        where: { id: member.id },
+        data: { status: "REMOVED", removedAt: this.clock.now() },
+      });
+    });
+  }
+
+  /**
+   * Sets the characters a player plays, replacing the current set. A
+   * character may have several players.
+   */
+  async setCharacters(
+    viewer: WorldViewer,
+    memberId: string,
+    entityIds: string[],
+  ): Promise<WorldMemberView> {
+    const { project } = viewer;
+    const ids = [...new Set(entityIds)];
+    return this.prisma.$transaction(async (tx) => {
+      const member = await this.findMember(tx, project.id, memberId);
+      if (member.role !== "PLAYER") {
+        throw new BadRequestException(
+          `${plural(roleLabel(project.kind, "AUTHOR"))} edit every character; assign characters to ${plural(roleLabel(project.kind, "PLAYER")).toLowerCase()}.`,
+        );
+      }
+      await this.assertCharacters(tx, project.id, ids);
+      await tx.characterAssignment.deleteMany({
+        where: { memberId: member.id, entityId: { notIn: ids } },
+      });
+      await tx.characterAssignment.createMany({
+        data: ids.map((entityId) => ({
+          projectId: project.id,
+          entityId,
+          memberId: member.id,
+        })),
+        skipDuplicates: true,
+      });
+      const updated = await tx.worldMember.findUniqueOrThrow({
+        where: { id: member.id },
+        include: MEMBER_INCLUDE,
+      });
+      return memberView(updated, viewer.isAdmin);
+    });
+  }
+
+  private inviteState(invite: {
+    revokedAt: Date | null;
+    expiresAt: Date;
+    uses: number;
+    maxUses: number;
+  }): InviteState {
+    if (invite.revokedAt) return "revoked";
+    if (invite.uses >= invite.maxUses) return "used_up";
+    if (invite.expiresAt <= this.clock.now()) return "expired";
+    return "open";
+  }
+
+  private liveInvites(projectId: string): Promise<InviteRow[]> {
+    return this.prisma.worldInvite
+      .findMany({
+        where: {
+          projectId,
+          revokedAt: null,
+          expiresAt: { gt: this.clock.now() },
+        },
+        include: INVITE_INCLUDE,
+        orderBy: { createdAt: "asc" },
+      })
+      .then((rows) => rows.filter((row) => row.uses < row.maxUses));
+  }
+
+  /** Whether the user is already an active Author/GM in one of the owner's worlds. */
+  private async holdsSeat(
+    tx: Tx,
+    ownerId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const count = await tx.worldMember.count({
+      where: {
+        userId,
+        role: "AUTHOR",
+        status: "ACTIVE",
+        project: { ownerId },
+      },
+    });
+    return count > 0;
+  }
+
+  /**
+   * The member, locked until the transaction ends, so a removal, a role
+   * change, and a change of characters on the same member run one at a time
+   * and each sees the others' result.
+   */
+  private async findMember(tx: Tx, projectId: string, memberId: string) {
+    await tx.$queryRaw`SELECT 1 FROM "world_members" WHERE "id" = ${memberId} FOR UPDATE`;
+    const member = await tx.worldMember.findFirst({
+      where: { id: memberId, projectId, status: { not: "REMOVED" } },
+      select: { id: true, userId: true, role: true, isAdmin: true },
+    });
+    if (!member) throw new NotFoundException("Member not found");
+    return member;
+  }
+
+  /** The user's member row in the world, if any, locked like findMember. */
+  private async lockMembership(tx: Tx, projectId: string, userId: string) {
+    await tx.$queryRaw`SELECT 1 FROM "world_members" WHERE "projectId" = ${projectId} AND "userId" = ${userId} FOR UPDATE`;
+    return tx.worldMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+      select: { id: true, status: true },
+    });
+  }
+
+  /** Refuses ids that are not characters of this world. */
+  private async assertCharacters(
+    tx: Tx,
+    projectId: string,
+    ids: string[],
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    const found = await tx.entity.findMany({
+      where: { projectId, id: { in: ids }, type: "CHARACTER" },
+      select: { id: true },
+    });
+    const known = new Set(found.map((e) => e.id));
+    const missing = ids.filter((id) => !known.has(id));
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `Not a character in this world: ${missing.join(", ")}`,
+      );
+    }
+  }
+}
+
+const GONE_MESSAGES: Record<Exclude<InviteState, "open">, string> = {
+  expired: "This invite link has expired. Ask for a new one.",
+  revoked: "This invite link was revoked. Ask for a new one.",
+  used_up: "This invite link has been used. Ask for a new one.",
+};
+
+function assertPlanIncludesAuthors(
+  allowance: MemberAllowance,
+  kind: WorldKind,
+): void {
+  if (!allowance.includesAuthors) {
+    throw new ForbiddenException(
+      `${plural(roleLabel(kind, "AUTHOR"))} need the Team plan. The world's owner can change the plan on their account page.`,
+    );
+  }
+}
+
+/** Refuses a new Author/GM when every seat is taken by another person. */
+function assertAuthorSeat(allowance: MemberAllowance, kind: WorldKind): void {
+  assertPlanIncludesAuthors(allowance, kind);
+  const label = roleLabel(kind, "AUTHOR");
+  const { used, total } = allowance.authorSeats;
+  if (total !== null && used >= total) {
+    const full =
+      total === 0
+        ? `The plan has no ${label} seats beyond the owner's.`
+        : `${total === 1 ? `The plan's one ${label} seat is` : `All ${total} ${label} seats are`} in use.`;
+    throw new ForbiddenException(
+      `${full} The world's owner can add a seat on their account page.`,
+    );
+  }
+}
+
+/**
+ * Refuses a new player when the world has no free place. `heldByLinks` is
+ * how many places unused invite links hold that this player can't use: all
+ * of them for a player who joins without a link, such as a demoted
+ * Author/GM, and none for one who joins through a link, whose own place the
+ * link has held since it was made.
+ */
+function assertPlayerPlace(
+  allowance: MemberAllowance,
+  kind: WorldKind,
+  worldName: string,
+  heldByLinks: number,
+): void {
+  const { used, limit } = allowance.players;
+  const players = plural(roleLabel(kind, "PLAYER")).toLowerCase();
+  if (limit !== null && used + heldByLinks >= limit) {
+    throw new ForbiddenException(
+      heldByLinks > 0
+        ? `${worldName} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} place: members take ${used} of its ${limit}, and unused invite links hold ${heldByLinks}. Revoke a link or remove someone to free a place.`
+        : `${worldName} has all the ${players} its plan allows (${limit}).`,
+    );
+  }
+}
+
+function plural(label: string): string {
+  return `${label}s`;
+}
+
+function displayName(user: { name: string | null; username: string }): string {
+  return user.name?.trim() || user.username;
+}
+
+function memberView(row: MemberRow, showEmail: boolean): WorldMemberView {
+  return {
+    id: row.id,
+    userId: row.user.id,
+    name: displayName(row.user),
+    username: row.user.username,
+    email: showEmail ? row.user.email : null,
+    avatarUrl: row.user.avatarUrl,
+    role: row.role,
+    // A READ_ONLY member keeps the switch but can't use it.
+    isAdmin: row.role === "AUTHOR" && row.isAdmin && row.status === "ACTIVE",
+    status: row.status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
+    characters: row.characters.map((c): MemberCharacter => c.entity),
+    joinedAt: row.createdAt.toISOString(),
+  };
+}
+
+function inviteView(row: InviteRow): WorldInviteView {
+  return {
+    id: row.id,
+    role: row.role,
+    isAdmin: row.role === "AUTHOR" && row.isAdmin,
+    label: row.label,
+    character: row.character,
+    maxUses: row.maxUses,
+    uses: row.uses,
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    createdBy: displayName(row.createdBy),
+  };
+}

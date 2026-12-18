@@ -12,6 +12,17 @@ import { AccountPlan, grantedPlan, readAccountPlan } from "./account-plan";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
 
+/** See EntitlementsService.memberAllowance. */
+export interface MemberAllowance {
+  billingEnabled: boolean;
+  plan: Plan;
+  includesAuthors: boolean;
+  /** Distinct active Authors/GMs across the owner's worlds; null total: no limit. */
+  authorSeats: { used: number; total: number | null };
+  /** Active players in the world, and places held by live invites; null limit: no limit. */
+  players: { used: number; held: number; limit: number | null };
+}
+
 export interface PlanLimits {
   /** null = unlimited */
   maxProjects: number | null;
@@ -33,6 +44,10 @@ export interface PlanLimits {
   maxImageStorageBytes: number;
   /** Size of one purchasable storage add-on block; null where add-ons do not apply. */
   addonBlockBytes: number | null;
+  /** Players in each world, per seat (only TEAM has more than one). */
+  playersPerWorldPerSeat: number;
+  /** Whether worlds can have Authors/GMs; each takes one of the owner's seats. */
+  includesAuthors: boolean;
 }
 
 const MB = 1024 ** 2;
@@ -57,6 +72,8 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
     maxImageStorageBytes: 250 * MB,
     // Free accounts upgrade to Pro for more storage.
     addonBlockBytes: null,
+    playersPerWorldPerSeat: 3,
+    includesAuthors: false,
   },
   PRO: {
     maxProjects: null,
@@ -65,6 +82,8 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
     maxHistoryEntries: 25_000,
     maxImageStorageBytes: 10 * GB,
     addonBlockBytes: 10 * GB,
+    playersPerWorldPerSeat: 10,
+    includesAuthors: false,
   },
   TEAM: {
     maxProjects: null,
@@ -73,6 +92,8 @@ export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
     maxHistoryEntries: 100_000,
     maxImageStorageBytes: 25 * GB,
     addonBlockBytes: 10 * GB,
+    playersPerWorldPerSeat: 10,
+    includesAuthors: true,
   },
 };
 
@@ -275,6 +296,74 @@ export class EntitlementsService {
     return block === null
       ? `Upgrade to Pro for ${formatBytes(PLAN_LIMITS.PRO.maxImageStorageBytes)} of storage.`
       : `Add storage in ${formatBytes(block)} blocks.`;
+  }
+
+  /**
+   * The Authors/GMs and players the owner's plan allows, and how many there
+   * are. A seat is a person: the owner takes the first, and each Author/GM
+   * across all of the owner's worlds, counted once however many worlds they
+   * help with, takes one more. Players count per world. While billing is off
+   * no limit applies, like every limit but image storage.
+   *
+   * To check a change against it, call inside the change's transaction after
+   * lockAccount(tx, ownerId), so two invites can't both take the last place.
+   */
+  async memberAllowance(
+    db: Tx,
+    ownerId: string,
+    projectId: string,
+  ): Promise<MemberAllowance> {
+    const now = this.clock.now();
+    const [account, authors, players, invites] = await Promise.all([
+      this.accountPlan(ownerId, db),
+      db.worldMember.findMany({
+        where: {
+          role: "AUTHOR",
+          status: "ACTIVE",
+          project: { ownerId },
+        },
+        select: { userId: true },
+        distinct: ["userId"],
+      }),
+      db.worldMember.count({
+        where: { projectId, role: "PLAYER", status: "ACTIVE" },
+      }),
+      db.worldInvite.findMany({
+        where: {
+          projectId,
+          role: "PLAYER",
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        select: { maxUses: true, uses: true },
+      }),
+    ]);
+    const held = invites.reduce(
+      (sum, invite) => sum + Math.max(0, invite.maxUses - invite.uses),
+      0,
+    );
+    const plan = account.plan;
+    const limits = PLAN_LIMITS[plan];
+    return {
+      billingEnabled: this.enabled,
+      plan,
+      includesAuthors: !this.enabled || limits.includesAuthors,
+      authorSeats: {
+        used: authors.length,
+        total: !this.enabled
+          ? null
+          : limits.includesAuthors
+            ? account.seats - 1
+            : 0,
+      },
+      players: {
+        used: players,
+        held,
+        limit: this.enabled
+          ? limits.playersPerWorldPerSeat * account.seats
+          : null,
+      },
+    };
   }
 
   /** Summary for the account UI. */

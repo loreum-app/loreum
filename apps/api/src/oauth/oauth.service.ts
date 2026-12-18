@@ -255,7 +255,8 @@ export class OAuthService {
       { userId },
       "author",
     );
-    await this.entitlements.assertFeature(userId, "mcp");
+    // The owner's plan covers everyone in the world.
+    await this.entitlements.assertFeature(project.ownerId, "mcp");
 
     // Never grant more than the client requested; the user may grant less.
     const maxPermission = permissionForScopes(v.scopes);

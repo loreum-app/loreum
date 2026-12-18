@@ -18,7 +18,10 @@ import { ApiKeysService } from "./api-keys.service";
 import { CreateApiKeyDto } from "./dto/create-api-key.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
-import type { WorldViewer } from "../world-access/world-viewer";
+import {
+  ownCredentialsOnly,
+  type WorldViewer,
+} from "../world-access/world-viewer";
 
 @ApiTags("API Keys")
 @Controller("projects/:projectSlug/api-keys")
@@ -39,7 +42,8 @@ export class ApiKeysController {
     @Body() dto: CreateApiKeyDto,
   ) {
     const { project } = viewer;
-    await this.entitlements.assertFeature(user.id, "api_keys");
+    // The owner's plan covers everyone in the world.
+    await this.entitlements.assertFeature(project.ownerId, "api_keys");
     return this.apiKeysService.create(project.id, user.id, dto);
   }
 
@@ -47,8 +51,10 @@ export class ApiKeysController {
   @Get()
   @ApiOperation({ summary: "List API keys for a project" })
   async list(@Viewer() viewer: WorldViewer) {
-    const { project } = viewer;
-    return this.apiKeysService.listByProject(project.id);
+    return this.apiKeysService.listByProject(
+      viewer.project.id,
+      ownCredentialsOnly(viewer),
+    );
   }
 
   @WorldAccess("author")
@@ -56,7 +62,10 @@ export class ApiKeysController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Revoke an API key" })
   async revoke(@Param("keyId") keyId: string, @Viewer() viewer: WorldViewer) {
-    const { project } = viewer;
-    await this.apiKeysService.revoke(keyId, project.id);
+    await this.apiKeysService.revoke(
+      keyId,
+      viewer.project.id,
+      ownCredentialsOnly(viewer),
+    );
   }
 }

@@ -3,14 +3,17 @@ import type { AuthUser } from "../auth/types/jwt.types";
 
 /**
  * A person's role in a world. The owner (Project.ownerId) is the world's
- * admin. Members arrive later as AUTHOR (an Author/GM, with or without admin
- * rights) and PLAYER; see
+ * admin. An AUTHOR is an Author/GM, with or without admin rights; a PLAYER
+ * is a player (a Reader in a story world). See
  * docs/superpowers/specs/2026-12-15-collaboration-and-knowledge.md.
  */
-export type WorldRole = "OWNER";
+export type WorldRole = "OWNER" | "AUTHOR" | "PLAYER";
 
 /**
  * What a world route lets its caller do, from least to most:
+ * - member: anyone with a role in the world, such as reading their own
+ *   membership. The only level players have until the player read filter
+ *   exists; see levelsFor.
  * - read: read the world as the viewer may see it.
  * - write: actions a player may take, such as editing an assigned character,
  *   uploading its pictures, or undoing their own history entries.
@@ -20,6 +23,7 @@ export type WorldRole = "OWNER";
  * - owner: the owner alone: billing, seats, and deleting the world.
  */
 const WORLD_ACCESS_LEVELS = [
+  "member",
   "read",
   "write",
   "author",
@@ -28,16 +32,48 @@ const WORLD_ACCESS_LEVELS = [
 ] as const;
 export type WorldAccessLevel = (typeof WORLD_ACCESS_LEVELS)[number];
 
-const LEVELS_BY_ROLE: Record<WorldRole, ReadonlySet<WorldAccessLevel>> = {
-  OWNER: new Set(WORLD_ACCESS_LEVELS),
-};
+/** Who someone is in a world, before it is checked against a level. */
+export interface WorldAccessGrant {
+  role: WorldRole;
+  /** The owner, or an Author/GM with admin rights. */
+  isAdmin: boolean;
+  /** Null for the owner, who has no member row. */
+  member: { id: string; status: "ACTIVE" | "READ_ONLY" } | null;
+}
+
+/**
+ * The levels a grant reaches.
+ *
+ * Players reach only "member". The workspace read routes return the whole
+ * world, secrets included, and the filter that limits a player to what the
+ * spec's player layer allows is not built yet; until it is, a player can see
+ * their membership and nothing else. Their "write" (editing an assigned
+ * character) waits on the same filter, because the editor reads the record.
+ *
+ * A READ_ONLY member keeps reading what their role allows and edits nothing.
+ */
+export function levelsFor(
+  grant: WorldAccessGrant,
+): ReadonlySet<WorldAccessLevel> {
+  if (grant.role === "OWNER") return new Set(WORLD_ACCESS_LEVELS);
+  if (grant.role === "PLAYER") return new Set(["member"]);
+  if (grant.member?.status === "READ_ONLY") return new Set(["member", "read"]);
+  return new Set<WorldAccessLevel>(
+    grant.isAdmin
+      ? ["member", "read", "write", "author", "admin"]
+      : ["member", "read", "write", "author"],
+  );
+}
 
 export function isWorldAccessLevel(value: string): value is WorldAccessLevel {
   return (WORLD_ACCESS_LEVELS as readonly string[]).includes(value);
 }
 
-export function roleAllows(role: WorldRole, level: WorldAccessLevel): boolean {
-  return LEVELS_BY_ROLE[role].has(level);
+export function grantAllows(
+  grant: WorldAccessGrant,
+  level: WorldAccessLevel,
+): boolean {
+  return levelsFor(grant).has(level);
 }
 
 /**
@@ -65,6 +101,10 @@ export interface WorldViewer {
   readonly project: Project;
   readonly principal: WorldPrincipal;
   readonly role: WorldRole;
+  /** The owner, or an Author/GM with admin rights. */
+  readonly isAdmin: boolean;
+  /** The viewer's member row; null for the owner. */
+  readonly member: WorldAccessGrant["member"];
   readonly [constructedByWorldAccess]: true;
 }
 
@@ -79,4 +119,13 @@ export function principalFromUser(user: AuthUser): WorldPrincipal {
         },
       }
     : { userId: user.id };
+}
+
+/**
+ * The owner manages every API key and AI connection in the world; anyone
+ * else sees and revokes only their own. The user to filter by, or undefined
+ * for no filter.
+ */
+export function ownCredentialsOnly(viewer: WorldViewer): string | undefined {
+  return viewer.role === "OWNER" ? undefined : viewer.principal.userId;
 }

@@ -73,6 +73,11 @@ model User {
   adminActionsTaken         AdminAction[]       @relation("AdminActionActor")
   adminActionsReceived      AdminAction[]       @relation("AdminActionSubject")
 
+  // Worlds this user belongs to without owning them
+  worldMemberships WorldMember[] @relation("WorldMemberUser")
+  membersInvited   WorldMember[] @relation("WorldMemberInvitedBy")
+  worldInvitesMade WorldInvite[]
+
   @@index([email])
   @@index([lastActiveAt])
   @@map("users")
@@ -227,6 +232,11 @@ enum Visibility {
   UNLISTED
 }
 
+enum WorldKind {
+  STORY
+  GAME
+}
+
 /// Who a public world credits. NONE keeps the world anonymous; PROFILE shows
 /// the owner's public profile while it is published; CUSTOM shows creditName
 /// (a pen name, studio, or group) with an optional creditUrl.
@@ -256,6 +266,10 @@ model Project {
   ownerId           String
   /// Whether the world shows pronouns on characters.
   usePronouns       Boolean            @default(false)
+  /// Whether the world is a story or a game. Decides what members are
+  /// called: Authors and Readers in a story, GMs and Players in a game.
+  /// A plain setting: not recorded in history.
+  kind              WorldKind          @default(STORY)
 
   timelineMode             String  @default("standard")
   timelineStart            Float?
@@ -339,6 +353,11 @@ model Project {
   mcpConnections McpConnection[]
   oauthCodes     OAuthAuthorizationCode[]
 
+  // Members
+  members              WorldMember[]
+  invites              WorldInvite[]
+  characterAssignments CharacterAssignment[]
+
   @@index([ownerId])
   @@map("projects")
 }
@@ -398,6 +417,10 @@ model Entity {
   mapsShowing   Map[]           @relation("MapLocation")
   eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
   journeysFrom  TimelineEvent[] @relation("TimelineEventTravelledFrom")
+
+  // Members: the players of a character, and invites that hand it over
+  playerAssignments    CharacterAssignment[]
+  invitesWithCharacter WorldInvite[]
 
   searchVector Unsupported("tsvector")?
 
@@ -1446,9 +1469,12 @@ model LedgerEntry {
   undoneByEntry LedgerEntry?  @relation("UndoLink", fields: [undoneByEntryId], references: [id])
   undoTargets   LedgerEntry[] @relation("UndoLink")
 
-  actorType  String
-  actorId    String
-  actorLabel String?
+  actorType   String
+  actorId     String
+  actorLabel  String?
+  /// The person behind the entry: the user, or the user who created the API
+  /// key or connection. Null on entries written before the column existed.
+  actorUserId String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
@@ -1821,4 +1847,111 @@ model OutboundEmail {
   @@index([kind, createdAt])
   @@index([kind, status, digestedAt])
   @@map("outbound_emails")
+}
+
+// ── World members ──
+// See docs/superpowers/specs/2026-12-15-collaboration-and-knowledge.md.
+// Membership is not world data: none of these rows go through the ledger.
+
+/// An Author/GM (shown as Author in a story, GM in a game) or a player
+/// (Reader in a story, Player in a game).
+enum MemberRole {
+  AUTHOR
+  PLAYER
+}
+
+enum MemberStatus {
+  ACTIVE
+  /// Over the owner's plan limits: reads what the role allows, edits nothing.
+  READ_ONLY
+  /// Left or was removed. The row stays so an invite can bring them back.
+  REMOVED
+}
+
+/// A person in a world other than its owner. Project.ownerId stays the one
+/// source of truth for ownership; the owner never has a row here.
+model WorldMember {
+  id            String       @id @default(cuid())
+  projectId     String
+  userId        String
+  role          MemberRole
+  status        MemberStatus @default(ACTIVE)
+  /// Why status is READ_ONLY: "plan_limit", or null.
+  statusReason  String?
+  /// Authors/GMs only: the admin rights switch.
+  isAdmin       Boolean      @default(true)
+  // Player abilities, used once comments, party notes, and per-member AI
+  // connections exist.
+  canComment    Boolean      @default(true)
+  canPartyNotes Boolean      @default(true)
+  canConnectAi  Boolean      @default(false)
+  invitedById   String?
+  /// The invite they joined through most recently.
+  inviteId      String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  removedAt     DateTime?
+
+  project    Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user       User                  @relation("WorldMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy  User?                 @relation("WorldMemberInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  invite     WorldInvite?          @relation(fields: [inviteId], references: [id], onDelete: SetNull)
+  characters CharacterAssignment[]
+
+  @@unique([projectId, userId])
+  @@unique([projectId, id])
+  @@index([userId, status])
+  @@map("world_members")
+}
+
+/// A link that lets a signed-in person join a world. Only the SHA-256 hash
+/// of the token is stored; the link is shown once, when it is made.
+model WorldInvite {
+  id          String     @id @default(cuid())
+  projectId   String
+  role        MemberRole
+  /// Author/GM invites: whether they join with admin rights.
+  isAdmin     Boolean    @default(true)
+  tokenHash   String     @unique
+  /// Player invites may assign a character on acceptance.
+  characterId String?
+  /// Who the link is for, as the inviter wrote it; shown to world admins.
+  label       String?
+  /// Set for email invites once email to arbitrary addresses can be sent.
+  email       String?
+  /// 1 for Author/GM links (each costs a seat); players may share a link.
+  maxUses     Int        @default(1)
+  uses        Int        @default(0)
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdById String
+  createdAt   DateTime   @default(now())
+
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  character Entity?       @relation(fields: [characterId], references: [id], onDelete: SetNull)
+  createdBy User          @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  members   WorldMember[]
+
+  @@index([projectId, revokedAt])
+  @@map("world_invites")
+}
+
+/// A character played by a member. A character may have several players and
+/// a player several characters. The composite keys keep both in one world.
+/// New assignments go to players only; an Author/GM who was a player keeps
+/// the characters they had.
+model CharacterAssignment {
+  projectId String
+  entityId  String
+  memberId  String
+  createdAt DateTime @default(now())
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  entity  Entity      @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  member  WorldMember @relation(fields: [projectId, memberId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([entityId, memberId])
+  @@index([memberId])
+  @@index([projectId])
+  @@map("character_assignments")
 }

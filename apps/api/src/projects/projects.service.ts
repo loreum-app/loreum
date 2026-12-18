@@ -14,6 +14,7 @@ import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
+import type { WorldKind } from "../../generated/prisma/client";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
 import { LiveCredentials } from "../throttle/live-credentials";
@@ -128,7 +129,12 @@ export class ProjectsService {
     private events: EventEmitter2,
   ) {}
 
-  async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
+  /** `kind` is set by templates; a blank world is a story. */
+  async create(
+    userId: string,
+    dto: CreateProjectDto & { kind?: WorldKind },
+    audit?: AuditContext,
+  ) {
     const slug = await generateUniqueProjectSlug(this.prisma, dto.name);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -140,6 +146,7 @@ export class ProjectsService {
           description: dto.description?.trim() || null,
           visibility: dto.visibility,
           theme: dto.theme,
+          kind: dto.kind,
           ownerId: userId,
           // Billing has not started, so this world stays outside plan
           // limits for good, like every world made before billing.
@@ -190,6 +197,7 @@ export class ProjectsService {
       description: project.description,
       visibility: project.visibility,
       theme: project.theme,
+      kind: project.kind,
       timeline: {
         mode: project.timelineMode,
         start: project.timelineStart,

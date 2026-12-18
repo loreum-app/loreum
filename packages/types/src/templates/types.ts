@@ -1,3 +1,4 @@
+import type { WorldKind } from "../members";
 import type { BuiltInEntityType } from "../entity-types";
 import type { FieldDefinition } from "../entity-types/types";
 import type { ProjectTheme, ProjectVisibility } from "../projects";
@@ -60,6 +61,8 @@ export interface WorldTemplate {
   summary: string;
   /** Licence attribution to show wherever the template's content is shown. */
   attribution: string | null;
+  /** Whether worlds made from it are stories or games. */
+  worldKind: WorldKind;
   builtInTypes: Partial<Record<BuiltInEntityType, TemplateBuiltInType>>;
   /** Created in this order; a refersTo names an earlier type. */
   customTypes: TemplateCustomType[];

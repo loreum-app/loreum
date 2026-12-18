@@ -1,4 +1,5 @@
 import type { WorldCreditKind } from "../profiles";
+import type { WorldKind } from "../members";
 
 export type ProjectVisibility = "PRIVATE" | "PUBLIC" | "UNLISTED";
 
@@ -15,6 +16,8 @@ export interface Project {
   ownerId: string;
   /** Whether the world shows pronouns on characters. */
   usePronouns: boolean;
+  /** A story or a game; decides what members are called. A plain setting. */
+  kind: WorldKind;
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;

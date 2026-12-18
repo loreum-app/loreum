@@ -74,10 +74,10 @@ export class AuditController {
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
   ) {
-    const { project } = viewer;
-    const [entry] = await this.auditLedger.withoutHiddenPronouns(project.id, [
-      await this.auditLedger.undo(project.id, id, auditContextFromUser(user)),
-    ]);
+    const [entry] = await this.auditLedger.withoutHiddenPronouns(
+      viewer.project.id,
+      [await this.auditLedger.undo(viewer, id, auditContextFromUser(user))],
+    );
     return entry;
   }
 }

@@ -446,7 +446,7 @@ const phases: RoadmapPhase[] = [
         title: "World members",
         description:
           "Invite people to a world with an invite link and give each a role",
-        status: "planned",
+        status: "in-progress",
       },
       {
         title: "Players and their characters",

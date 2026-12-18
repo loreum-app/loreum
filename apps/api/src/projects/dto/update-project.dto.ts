@@ -7,10 +7,15 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import type { ProjectTheme, UpdateProjectRequest } from "@loreum/types";
+import type {
+  ProjectTheme,
+  UpdateProjectRequest,
+  WorldKind,
+} from "@loreum/types";
 import { PROJECT_THEMES } from "./project-theme";
 
 const VISIBILITY = ["PRIVATE", "PUBLIC", "UNLISTED"] as const;
+export const WORLD_KINDS = ["STORY", "GAME"] as const;
 
 export class UpdateProjectDto implements UpdateProjectRequest {
   @ApiPropertyOptional({ example: "Echo Chronicles" })
@@ -48,4 +53,13 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @IsOptional()
   @IsBoolean()
   usePronouns?: boolean;
+
+  @ApiPropertyOptional({
+    enum: WORLD_KINDS,
+    description:
+      "A story or a game; decides what members are called (Authors and Readers, or GMs and Players). A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsEnum(WORLD_KINDS)
+  kind?: WorldKind;
 }

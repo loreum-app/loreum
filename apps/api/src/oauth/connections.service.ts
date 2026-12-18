@@ -149,9 +149,10 @@ export class ConnectionsService {
   }
 
   /** Active connections for a project (the "Connected apps" list). */
-  async listByProject(projectId: string) {
+  /** The world's live connections; with `userId`, only that user's. */
+  async listByProject(projectId: string, userId?: string) {
     const rows = await this.prisma.mcpConnection.findMany({
-      where: { projectId, revokedAt: null },
+      where: { projectId, revokedAt: null, userId },
       orderBy: { createdAt: "desc" },
       include: {
         client: {
@@ -190,9 +191,10 @@ export class ConnectionsService {
   async revokeForProject(
     connectionId: string,
     projectId: string,
+    userId?: string,
   ): Promise<void> {
     const conn = await this.prisma.mcpConnection.findFirst({
-      where: { id: connectionId, projectId },
+      where: { id: connectionId, projectId, userId },
       select: { id: true },
     });
     if (!conn) throw new NotFoundException("Connection not found");

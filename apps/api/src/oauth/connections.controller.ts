@@ -12,7 +12,10 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { ConnectionsService } from "./connections.service";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
-import type { WorldViewer } from "../world-access/world-viewer";
+import {
+  ownCredentialsOnly,
+  type WorldViewer,
+} from "../world-access/world-viewer";
 
 /** "Connected apps": OAuth grants a user has made for a project. */
 @ApiTags("MCP Connections")
@@ -26,8 +29,10 @@ export class ConnectionsController {
   @Get()
   @ApiOperation({ summary: "List active MCP OAuth connections for a project" })
   async list(@Viewer() viewer: WorldViewer) {
-    const { project } = viewer;
-    return this.connections.listByProject(project.id);
+    return this.connections.listByProject(
+      viewer.project.id,
+      ownCredentialsOnly(viewer),
+    );
   }
 
   @WorldAccess("author")
@@ -40,7 +45,10 @@ export class ConnectionsController {
     @Param("connectionId") connectionId: string,
     @Viewer() viewer: WorldViewer,
   ) {
-    const { project } = viewer;
-    await this.connections.revokeForProject(connectionId, project.id);
+    await this.connections.revokeForProject(
+      connectionId,
+      viewer.project.id,
+      ownCredentialsOnly(viewer),
+    );
   }
 }

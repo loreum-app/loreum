@@ -39,6 +39,7 @@ import { useCustomTypes } from "@/lib/custom-types-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
+import { useMembership } from "@/lib/members";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -131,6 +132,7 @@ export function ProjectSidebar({
   const pathname = useDecodedPathname();
   const router = useRouter();
   const readOnly = useWorldReadOnly();
+  const membership = useMembership();
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -470,6 +472,19 @@ export function ProjectSidebar({
               Settings
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {membership && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("members")}
+                render={
+                  <Link href={`${basePath}/members`} onClick={handleNavClick} />
+                }
+              >
+                <Users className="h-4 w-4" />
+                Members
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
         </SidebarMenu>
       </SidebarFooter>
       <EditEntityTypeDialog

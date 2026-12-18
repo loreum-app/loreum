@@ -4,12 +4,13 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { Project } from "../../generated/prisma/client";
+import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import {
-  roleAllows,
+  grantAllows,
+  type WorldAccessGrant,
   type WorldAccessLevel,
   type WorldPrincipal,
-  type WorldRole,
   type WorldViewer,
 } from "./world-viewer";
 
@@ -20,7 +21,10 @@ import {
  */
 @Injectable()
 export class WorldAccessService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private config: AppConfig,
+  ) {}
 
   /**
    * The viewer for the world with this slug. Someone with no role in the
@@ -49,14 +53,32 @@ export class WorldAccessService {
   }
 
   /**
-   * The user's role in the world, or null when they have none. Async
-   * because member roles will be read from the database.
+   * Who the user is in the world, or null when they have no role. Members
+   * count only while collaboration is on; with it off the owner is the
+   * world's only role, as before members existed. A removed member has none.
    */
-  async roleOf(
+  async accessOf(
     project: Pick<Project, "id" | "ownerId">,
     userId: string,
-  ): Promise<WorldRole | null> {
-    return project.ownerId === userId ? "OWNER" : null;
+  ): Promise<WorldAccessGrant | null> {
+    if (project.ownerId === userId) {
+      return { role: "OWNER", isAdmin: true, member: null };
+    }
+    if (!this.config.collaboration.enabled) return null;
+    const member = await this.prisma.worldMember.findUnique({
+      where: { projectId_userId: { projectId: project.id, userId } },
+      select: { id: true, role: true, status: true, isAdmin: true },
+    });
+    if (!member || member.status === "REMOVED") return null;
+    return {
+      role: member.role,
+      // A READ_ONLY member edits nothing, admin settings included.
+      isAdmin:
+        member.role === "AUTHOR" &&
+        member.isAdmin &&
+        member.status === "ACTIVE",
+      member: { id: member.id, status: member.status },
+    };
   }
 
   private async viewerFor(
@@ -64,14 +86,14 @@ export class WorldAccessService {
     principal: WorldPrincipal,
     level: WorldAccessLevel,
   ): Promise<WorldViewer> {
-    const role = project && (await this.roleOf(project, principal.userId));
-    if (!project || !role) {
+    const grant = project && (await this.accessOf(project, principal.userId));
+    if (!project || !grant) {
       throw new NotFoundException("Project not found");
     }
-    if (!roleAllows(role, level)) {
+    if (!grantAllows(grant, level)) {
       throw new ForbiddenException("Your role in this world can't do this");
     }
     // The one place a WorldViewer is made; see WorldViewer.
-    return { project, principal, role } as WorldViewer;
+    return { project, principal, ...grant } as WorldViewer;
   }
 }

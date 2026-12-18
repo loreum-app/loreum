@@ -21,6 +21,8 @@ const proLimits = {
   maxHistoryEntries: 25_000,
   maxImageStorageBytes: 10 * GB,
   addonBlockBytes: 10 * GB,
+  playersPerWorldPerSeat: 10,
+  includesAuthors: false,
 };
 
 function summary(overrides: Partial<BillingSummary>): BillingSummary {

@@ -49,9 +49,10 @@ export class ApiKeysService {
     return { ...apiKey, key: rawKey };
   }
 
-  async listByProject(projectId: string) {
+  /** The world's live keys; with `userId`, only the keys that user made. */
+  async listByProject(projectId: string, userId?: string) {
     return this.prisma.apiKey.findMany({
-      where: { projectId, revokedAt: null },
+      where: { projectId, revokedAt: null, userId },
       select: {
         id: true,
         name: true,
@@ -64,13 +65,24 @@ export class ApiKeysService {
     });
   }
 
-  async revoke(keyId: string, projectId: string) {
+  /** With `userId`, only a key that user made can be revoked. */
+  async revoke(keyId: string, projectId: string, userId?: string) {
     const apiKey = await this.prisma.apiKey.findUnique({
       where: { id: keyId },
-      select: { id: true, projectId: true, revokedAt: true, keyHash: true },
+      select: {
+        id: true,
+        projectId: true,
+        userId: true,
+        revokedAt: true,
+        keyHash: true,
+      },
     });
 
-    if (!apiKey || apiKey.projectId !== projectId) {
+    if (
+      !apiKey ||
+      apiKey.projectId !== projectId ||
+      (userId !== undefined && apiKey.userId !== userId)
+    ) {
       throw new NotFoundException("API key not found");
     }
 

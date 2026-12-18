@@ -18,6 +18,7 @@ const ASHEN: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  kind: "STORY",
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,

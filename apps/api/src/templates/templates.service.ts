@@ -50,7 +50,11 @@ export class TemplatesService {
     audit: AuditContext,
   ) {
     const template = findTemplate(templateKey);
-    const project = await this.projects.create(userId, dto, audit);
+    const project = await this.projects.create(
+      userId,
+      { ...dto, kind: template.worldKind },
+      audit,
+    );
     const viewer = await this.worldAccess.resolveById(
       project.id,
       { userId },

@@ -15,6 +15,10 @@ export interface PlanLimits {
   maxImageStorageBytes: number;
   /** Size of one purchasable storage add-on block; null where add-ons don't apply. */
   addonBlockBytes: number | null;
+  /** Players in each world, per seat (only Team has more than one). */
+  playersPerWorldPerSeat: number;
+  /** Whether worlds can have Authors/GMs; each takes one of the owner's seats. */
+  includesAuthors: boolean;
 }
 
 /** Image storage of an account: every image in projects it owns. */

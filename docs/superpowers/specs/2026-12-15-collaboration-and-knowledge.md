@@ -165,6 +165,8 @@ Deleting the event copies its date onto the grant and keeps the detached event i
 
 ## Data model
 
+`Project.kind` (`STORY` or `GAME`, a plain setting) decides the role names: Author and Reader in a story, GM and Player in a game. Templates set it; a blank world is a story. Readers read and comment, and have no characters.
+
 All changes are additive. New tables, and new columns with defaults that keep today's meaning.
 
 ```prisma
@@ -350,7 +352,7 @@ Changes to existing models:
 
 - A world has exactly one owner, `Project.ownerId`, and the owner has no member row.
 - A person has at most one membership per world (`@@unique([projectId, userId])`).
-- Assignments only join a PLAYER member and a CHARACTER entity of the same world. A character may have several players.
+- Assignments only join a member and a CHARACTER entity of the same world, and new assignments go to players only. A character may have several players. A player made Author/GM keeps their characters (the approved members prototype shows this).
 - Active Authors/GMs across all of an owner's worlds, counted as distinct people, are at most the owner's paid seats minus one. Active players in a world are at most the plan's per-world limit. Both are checked inside the transaction that accepts an invite or changes a role, under the existing `lockAccount` lock on the owner's subscription.
 - A grant's target and character belong to the grant's world.
 - Restricted content never reaches a viewer who lacks a grant for it, through any path, including the existence of a match in search.
@@ -432,7 +434,8 @@ A "canary world" test seeds a unique string in every restricted place: a secret 
 
 ## Billing
 
-- `PlanLimits` gains `maxPlayersPerWorld` and `authorSeats: boolean`. Free allows 3 players per world and no Authors/GMs. Pro allows 10 players per world and no Authors/GMs; a writer or GM who wants a co-author or co-GM needs Team. Team allows 10 players per seat and Authors/GMs up to its seats. While billing is off, the ungated plan (`UNGATED_PLAN = "TEAM"`) applies.
+- `PlanLimits` gains `playersPerWorldPerSeat` and `includesAuthors`. Free allows 3 players per world and no Authors/GMs. Pro allows 10 players per world and no Authors/GMs; a writer or GM who wants a co-author or co-GM needs Team. Team allows 10 players per seat and Authors/GMs up to its seats. While billing is off no member limit applies, as with every other limit except image storage.
+- An Author/GM invite link holds no seat, because a seat is a person and the link can't know who will open it. Accepting one needs a free seat unless the person is already an Author/GM in another of the owner's worlds. A player link holds one place per unused use.
 - A seat is a person. The owner is the first seat, and each Author/GM across all of the owner's worlds takes one more. The owner pays for every seat; an Author/GM needs no plan of their own. Players never take a seat.
 - Accepting an Author/GM invite, or upgrading a player to Author/GM, with no free seat is refused, and the owner is asked to add a seat on the billing page. Removing an Author/GM frees the seat but doesn't change the subscription's quantity; the owner lowers it on the billing page.
 - Image uploads by any member count against the owner's storage, as `ImagesService` already charges `project.ownerId`. Team storage is 25 GB per seat, shared.
