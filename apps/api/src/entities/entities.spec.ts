@@ -626,6 +626,51 @@ describe("Entities (integration)", () => {
   // -------------------------------------------------------------------------
 
   describe("PATCH", () => {
+    it("keeps a character created secret secret through other edits, and clears the mark when asked", async () => {
+      const send = (method: "post" | "patch", path: string, body: object) =>
+        request(app.getHttpServer())
+          [method](path)
+          .set("Cookie", authCookie)
+          .set("x-csrf-token", csrfToken)
+          .send(body);
+
+      const created = await send("post", base(), {
+        type: "CHARACTER",
+        name: "Hidden Heir",
+        secret: true,
+      }).expect(201);
+      const edited = await send("patch", `${base()}/hidden-heir`, {
+        summary: "Raised in exile",
+      }).expect(200);
+      const cleared = await send("patch", `${base()}/hidden-heir`, {
+        secret: false,
+      }).expect(200);
+      const stored = await prisma.entity.findUniqueOrThrow({
+        where: { id: created.body.id },
+        select: { secret: true },
+      });
+
+      expect([
+        created.body.secret,
+        edited.body.secret,
+        cleared.body.secret,
+        stored.secret,
+      ]).toEqual([true, true, false, false]);
+    });
+
+    it('refuses a secret mark sent as text, so "false" can\'t mark a character secret', async () => {
+      await request(app.getHttpServer())
+        .post(base())
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ type: "CHARACTER", name: "Hidden Heir", secret: "false" })
+        .expect(400);
+
+      expect(await prisma.entity.findMany({ select: { name: true } })).toEqual(
+        [],
+      );
+    });
+
     it("updates entity fields", async () => {
       await request(app.getHttpServer())
         .post(base())

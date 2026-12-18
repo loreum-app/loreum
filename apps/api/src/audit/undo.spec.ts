@@ -735,6 +735,114 @@ describe("Undo from the change history (integration)", () => {
 
   // ── History entries ─────────────────────────────────────────────────────
 
+  describe("secret marks", () => {
+    type SecretCase = {
+      model: string;
+      /** Creates the record and returns its id and the path it is patched at. */
+      create: () => Promise<{ id: string; path: string }>;
+      stored: (id: string) => Promise<{ secret: boolean }>;
+    };
+    const select = { secret: true } as const;
+    const cases: SecretCase[] = [
+      {
+        model: "Entity",
+        create: async () => {
+          const mira = await createCharacter("Mira");
+          return { id: mira.id, path: `/entities/${mira.slug}` };
+        },
+        stored: (id) =>
+          prisma.entity.findUniqueOrThrow({ where: { id }, select }),
+      },
+      {
+        model: "LoreArticle",
+        create: async () => {
+          const res = await call("post", "/lore", {
+            title: "The Fall",
+            content: "It began at dawn.",
+          }).expect(201);
+          return { id: res.body.id, path: `/lore/${res.body.slug}` };
+        },
+        stored: (id) =>
+          prisma.loreArticle.findUniqueOrThrow({ where: { id }, select }),
+      },
+      {
+        model: "TimelineEvent",
+        create: async () => {
+          const res = await call("post", "/timeline", {
+            name: "The Siege",
+            date: "Year 12",
+          }).expect(201);
+          return { id: res.body.id, path: `/timeline/${res.body.id}` };
+        },
+        stored: (id) =>
+          prisma.timelineEvent.findUniqueOrThrow({ where: { id }, select }),
+      },
+      {
+        model: "Era",
+        create: async () => {
+          const res = await call("post", "/timeline/eras", {
+            name: "Age of Ash",
+            startDate: 0,
+            endDate: 100,
+          }).expect(201);
+          return { id: res.body.id, path: `/timeline/eras/${res.body.slug}` };
+        },
+        stored: (id) => prisma.era.findUniqueOrThrow({ where: { id }, select }),
+      },
+      {
+        model: "Relationship",
+        create: async () => {
+          const mira = await createCharacter("Mira");
+          const kael = await createCharacter("Kael");
+          const res = await call("post", "/relationships", {
+            sourceEntitySlug: mira.slug,
+            targetEntitySlug: kael.slug,
+            label: "Mentor of",
+            targetLabel: "Mentored by",
+          }).expect(201);
+          return { id: res.body.id, path: `/relationships/${res.body.id}` };
+        },
+        stored: (id) =>
+          prisma.relationship.findUniqueOrThrow({ where: { id }, select }),
+      },
+    ];
+
+    it.each(cases)(
+      "records marking a $model secret as one readable change, and undo makes it visible again",
+      async ({ model, create, stored }) => {
+        const record = await create();
+        await call("patch", record.path, { secret: true }).expect(200);
+
+        const res = await call(
+          "get",
+          `/history?targetModel=${model}&targetId=${record.id}`,
+        ).expect(200);
+        const entry = res.body.entries[0];
+        expect({
+          operation: entry.operation,
+          summary: entry.summary,
+          changes: entry.changes,
+        }).toEqual({
+          operation: "UPDATE",
+          summary: "Marked as secret",
+          changes: [
+            {
+              kind: "value",
+              field: "secret",
+              label: "Secret",
+              summary: "Marked as secret",
+              before: "No",
+              after: "Yes",
+            },
+          ],
+        });
+
+        await undo(entry.id).expect(200);
+        expect(await stored(record.id)).toEqual({ secret: false });
+      },
+    );
+  });
+
   describe("history entries", () => {
     it("shows an update as readable before and after fields", async () => {
       const mira = await createCharacter("Mira", {

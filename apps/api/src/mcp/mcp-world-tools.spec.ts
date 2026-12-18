@@ -126,6 +126,7 @@ describe("MCP world editing tools (integration)", () => {
         startDate: 2100,
         endDate: 2110,
         sortOrder: 0,
+        secret: false,
       });
       await recordedOnce("Era", era.id, "UPDATE");
     });
