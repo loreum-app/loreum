@@ -17,6 +17,7 @@ import { MAX_ENTITY_NAMES } from "../entity-names";
 import { EntityStatusDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import type { CreateEntityRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
 
@@ -181,4 +182,12 @@ export class CreateEntityDto implements CreateEntityRequest {
   @ValidateNested()
   @Type(() => ItemFieldsDto)
   item?: ItemFieldsDto;
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

@@ -431,6 +431,12 @@ export const slugArg = (what: string) =>
 export const idArg = (what: string) =>
   z.string().min(1).max(64).describe(`Id of the ${what}`);
 
+/** The record-level secret flag of entities, relationships, events, eras, and lore. */
+export const secretArg = z
+  .boolean()
+  .optional()
+  .describe("Hide it from players and the public wiki");
+
 export const limitArg = (def: number, max = 200) =>
   z
     .number()

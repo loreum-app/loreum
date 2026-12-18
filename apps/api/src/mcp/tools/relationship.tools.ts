@@ -8,6 +8,7 @@ import {
   ToolRegistrar,
   idArg,
   periodBound,
+  secretArg,
   slugArg,
   textResult,
 } from "../tool-utils";
@@ -81,6 +82,7 @@ export function registerRelationshipTools(
           .record(z.string(), z.unknown())
           .optional()
           .describe("Free-form structured data"),
+        secret: secretArg,
       }),
     },
     async (input) =>
@@ -120,6 +122,7 @@ export function registerRelationshipTools(
           .optional()
           .describe("Deprecated; send targetLabel instead"),
         metadata: z.record(z.string(), z.unknown()).optional(),
+        secret: secretArg,
       }),
     },
     async ({ relationshipId, ...updates }) =>

@@ -49,6 +49,7 @@ export class ErasService {
           startDate: dto.startDate,
           endDate: dto.endDate,
           sortOrder: dto.sortOrder ?? 0,
+          secret: dto.secret,
         },
       });
 
@@ -119,6 +120,7 @@ export class ErasService {
           ...(dto.startDate !== undefined && { startDate: dto.startDate }),
           ...(dto.endDate !== undefined && { endDate: dto.endDate }),
           ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
+          ...(dto.secret !== undefined && { secret: dto.secret }),
         },
       });
 

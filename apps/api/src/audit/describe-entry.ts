@@ -63,7 +63,12 @@ type FieldSpec =
       hiddenWith?: string[];
     }
   | { type: "long"; label: string }
-  | { type: "boolean"; label: string }
+  | {
+      type: "boolean";
+      label: string;
+      /** Summaries for turning the flag on and off, in place of "Changed …". */
+      summaries?: { on: string; off: string };
+    }
   /** A reference stored as `<key>Id`, shown by the name stored under `<key>`. */
   | { type: "ref"; label: string; noun: string }
   | { type: "list"; label: string; noun: [string, string] }
@@ -178,6 +183,11 @@ const position: FieldSpec = {
   summary: "Changed the position",
 };
 const hidden: FieldSpec = { type: "hidden" };
+const secret: FieldSpec = {
+  type: "boolean",
+  label: "Secret",
+  summaries: { on: "Marked as secret", off: "Unmarked as secret" },
+};
 
 /**
  * Fields in the order each record shows them. Fields of a model that are not
@@ -186,6 +196,7 @@ const hidden: FieldSpec = { type: "hidden" };
 const FIELDS: Record<string, Record<string, FieldSpec>> = {
   Entity: {
     name: short("Name"),
+    secret,
     names: list("Other names", "other name", "other names"),
     statuses: list("Status changes", "status change", "status changes"),
     itemType: ref("Type", "entity type"),
@@ -227,6 +238,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     sourceEntity: ref("From", "entity"),
     label: short("Label"),
     targetEntity: ref("To", "entity"),
+    secret,
     kind: short("Kind", RELATIONSHIP_KIND),
     targetLabel: short("Label (other side)"),
     period: short("Period"),
@@ -241,6 +253,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   },
   LoreArticle: {
     title: short("Title"),
+    secret,
     category: ref("Category", "lore category"),
     parentArticle: ref("Sub-article of", "lore article"),
     content: long("Content"),
@@ -251,6 +264,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   LoreCategory: { name: short("Name"), sortOrder: position },
   TimelineEvent: {
     name: short("Name"),
+    secret,
     date: short("Date"),
     dateValue: short("Start value", undefined, ["date"]),
     endDate: short("End date"),
@@ -266,6 +280,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   },
   Era: {
     name: short("Name"),
+    secret,
     startDate: short("Start"),
     endDate: short("End"),
     color: short("Color"),
@@ -764,10 +779,20 @@ function diffField(
       return [
         textChange(key, spec.label, display(before[key]), display(after[key])),
       ];
-    case "boolean":
-      return [
-        valueChange(key, spec.label, display(before[key]), display(after[key])),
-      ];
+    case "boolean": {
+      const found = valueChange(
+        key,
+        spec.label,
+        display(before[key]),
+        display(after[key]),
+      );
+      if (spec.summaries && typeof after[key] === "boolean") {
+        found.change.summary = after[key]
+          ? spec.summaries.on
+          : spec.summaries.off;
+      }
+      return [found];
+    }
     case "ref": {
       const from = refName(before, key, spec.noun);
       const to = refName(after, key, spec.noun);

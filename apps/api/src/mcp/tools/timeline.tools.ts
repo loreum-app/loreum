@@ -22,6 +22,7 @@ import {
   slugArg,
   textResult,
   referenceSafeName,
+  secretArg,
 } from "../tool-utils";
 import { WorldAccessService } from "../../world-access/world-access.service";
 
@@ -72,6 +73,7 @@ const eventFields = {
       "Orders events that start at the same place, and events without a date position; lower comes first. Events are otherwise listed by date.",
     ),
   significance: z.enum(SIGNIFICANCE).optional(),
+  secret: secretArg,
   eraSlug: z
     .string()
     .optional()
@@ -240,6 +242,7 @@ export function registerTimelineTools(
           .number()
           .describe("Where the era ends, same scale as startDate"),
         sortOrder: z.number().int().optional(),
+        secret: secretArg,
       }),
     },
     async (input) =>
@@ -274,6 +277,7 @@ export function registerTimelineTools(
           .optional()
           .describe("Where the era ends, same scale as startDate"),
         sortOrder: z.number().int().optional(),
+        secret: secretArg,
       }),
     },
     async ({ eraSlug, ...updates }) =>

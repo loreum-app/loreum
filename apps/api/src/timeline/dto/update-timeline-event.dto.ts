@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   ValidateIf,
   IsString,
   IsOptional,
@@ -8,6 +9,7 @@ import {
   IsEnum,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import type { UpdateTimelineEventRequest } from "@loreum/types";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
@@ -93,4 +95,12 @@ export class UpdateTimelineEventDto implements UpdateTimelineEventRequest {
   @ValidateIf((_, value) => value !== null)
   @IsString()
   travelledFromSlug?: string | null;
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

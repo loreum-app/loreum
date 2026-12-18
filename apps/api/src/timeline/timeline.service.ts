@@ -236,6 +236,7 @@ export class TimelineService {
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
           significance: dto.significance ?? "moderate",
+          secret: dto.secret,
           eraId,
           locationId,
           travelledFromId,
@@ -372,6 +373,7 @@ export class TimelineService {
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
       if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
       if (dto.significance !== undefined) data.significance = dto.significance;
+      if (dto.secret !== undefined) data.secret = dto.secret;
       if (dto.dateValue !== undefined)
         data.dateValue = roundOptionalValue(dto.dateValue);
       if (dto.endDate !== undefined) data.endDate = dto.endDate;
