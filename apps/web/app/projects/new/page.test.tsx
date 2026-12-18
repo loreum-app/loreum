@@ -63,6 +63,7 @@ const CAMPAIGN: WorldTemplateSummary = {
   name: "5e campaign",
   summary: "A tabletop campaign compatible with fifth edition.",
   attribution: "This work includes material from the SRD 5.2.1.",
+  worldKind: "GAME",
   customTypes: [{ name: "Spells", icon: "sparkles", color: "#8b5cf6" }],
   firstEntities: [
     {
@@ -105,6 +106,7 @@ function freeAccount(overrides: Partial<BillingSummary>): BillingSummary {
     subscription: null,
     canManageBilling: false,
     overLimit: null,
+    membersOverLimit: null,
     worldAllowance: { limit: 1, used: 0 },
     ...overrides,
   };
@@ -199,7 +201,12 @@ describe("NewWorldPage", () => {
     expect(writes()).toEqual([
       [
         "/projects",
-        { name: "Second World", visibility: "PRIVATE", theme: "loreum" },
+        {
+          name: "Second World",
+          visibility: "PRIVATE",
+          theme: "loreum",
+          kind: "STORY",
+        },
       ],
     ]);
   });
@@ -214,6 +221,39 @@ describe("NewWorldPage", () => {
       screen.getByText("This work includes material from the SRD 5.2.1."),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Who is in the party?")).toBeInTheDocument();
+  });
+
+  it("asks whether the world is a story or a game, with the template's kind chosen", async () => {
+    serve();
+    await renderPage();
+    expect(screen.getByRole("radio", { name: /A story/ })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: "5e campaign" }));
+    expect(screen.getByRole("radio", { name: /A game/ })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Blank world" }));
+    expect(screen.getByRole("radio", { name: /A story/ })).toBeChecked();
+  });
+
+  it("creates a game from a blank world when the owner says it is one", async () => {
+    serve();
+    await renderPage();
+    nameWorld();
+    fireEvent.click(screen.getByRole("radio", { name: /A game/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create world" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    expect(writes()).toEqual([
+      [
+        "/projects",
+        {
+          name: "Second World",
+          visibility: "PRIVATE",
+          theme: "loreum",
+          kind: "GAME",
+        },
+      ],
+    ]);
   });
 
   it("starts blank when the address names a template that doesn't exist", async () => {
@@ -241,7 +281,12 @@ describe("NewWorldPage", () => {
     expect(writes()).toEqual([
       [
         "/templates/5e-campaign/worlds",
-        { name: "Second World", visibility: "PRIVATE", theme: "loreum" },
+        {
+          name: "Second World",
+          visibility: "PRIVATE",
+          theme: "loreum",
+          kind: "GAME",
+        },
       ],
       [
         "/projects/second-world/entities",
@@ -340,7 +385,12 @@ describe("NewWorldPage", () => {
     expect(writes()).toEqual([
       [
         "/projects",
-        { name: "Second World", visibility: "PRIVATE", theme: "fantasy" },
+        {
+          name: "Second World",
+          visibility: "PRIVATE",
+          theme: "fantasy",
+          kind: "STORY",
+        },
       ],
     ]);
     expect(JSON.parse(localStorage.getItem("loreum-project-themes")!)).toEqual({

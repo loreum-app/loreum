@@ -52,7 +52,8 @@ export class TemplatesService {
     const template = findTemplate(templateKey);
     const project = await this.projects.create(
       userId,
-      { ...dto, kind: template.worldKind },
+      // The owner's answer wins; the template's kind is the default.
+      { ...dto, kind: dto.kind ?? template.worldKind },
       audit,
     );
     const viewer = await this.worldAccess.resolveById(

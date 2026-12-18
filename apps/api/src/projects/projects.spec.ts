@@ -92,6 +92,30 @@ describe("Projects (integration)", () => {
       expect(res.body.visibility).toBe("PUBLIC");
     });
 
+    it("makes a game when asked and a story by default", async () => {
+      const create = (body: object) =>
+        request(app.getHttpServer())
+          .post("/v1/projects")
+          .set("Cookie", authCookie)
+          .set("x-csrf-token", csrfToken)
+          .send(body)
+          .expect(201);
+
+      const game = await create({ name: "Saltmere Campaign", kind: "GAME" });
+      const story = await create({ name: "Saltmere Novel" });
+
+      expect([game.body.kind, story.body.kind]).toEqual(["GAME", "STORY"]);
+    });
+
+    it("refuses a world kind other than a story or a game", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Odd World", kind: "COMIC" })
+        .expect(400);
+    });
+
     it("defaults a new project to PRIVATE when visibility is omitted", async () => {
       const res = await request(app.getHttpServer())
         .post("/v1/projects")
