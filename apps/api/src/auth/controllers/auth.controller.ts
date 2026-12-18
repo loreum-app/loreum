@@ -27,7 +27,7 @@ import {
   RETURN_TO_COOKIE,
 } from "../guards/oauth.guards";
 import {
-  isSafeReturnTo,
+  normalizeReturnTo,
   postLoginRedirect,
 } from "../../common/utils/return-to";
 import { User } from "../decorators/user.decorator";
@@ -136,12 +136,15 @@ export class AuthController {
     res: Response,
   ): Promise<void> {
     const outcome = req.user as OAuthCallbackOutcome;
-    const returnTo: unknown = req.cookies?.[RETURN_TO_COOKIE];
+    const returnTo = normalizeReturnTo(
+      req.cookies?.[RETURN_TO_COOKIE],
+      this.config.webUrl,
+    );
     res.clearCookie(RETURN_TO_COOKIE, { ...this.config.cookies, maxAge: 0 });
 
     const refuse = (reason: string) => {
       const query = new URLSearchParams({ error: reason, provider });
-      if (isSafeReturnTo(returnTo)) query.set("return_to", returnTo);
+      if (returnTo) query.set("return_to", returnTo);
       res.redirect(`${this.config.webUrl}/auth/signin?${query}`);
     };
     if (!outcome.ok) return refuse("oauth_failed");
@@ -162,7 +165,7 @@ export class AuthController {
         emailVerified: profile.emailVerified,
         name: profile.name ?? null,
         avatarUrl: profile.avatarUrl ?? null,
-        returnTo: isSafeReturnTo(returnTo) ? returnTo : null,
+        returnTo,
         issuedAt: Date.now(),
       };
       res.cookie(
@@ -228,7 +231,12 @@ export class AuthController {
     );
     this.cookieService.setCookie(res, result.token);
     this.cookieService.setCsrfCookie(res, result.user.sessionId);
-    return { redirectTo: signup.returnTo ?? "/projects" };
+    // Checked again: a sign-in started before a release may have stored a
+    // path that an earlier, weaker check accepted.
+    return {
+      redirectTo:
+        normalizeReturnTo(signup.returnTo, this.config.webUrl) ?? "/projects",
+    };
   }
 
   @Delete("pending-signup")

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.12.1] - 2026-12-17
+
+A fix for where Loreum sends you after signing in.
+
+### Fixes
+
+- After signing in or signing up, Loreum only returns you to pages on Loreum itself.
+
 ## [0.12.0] - 2026-12-17
 
 Maps with routes and journeys, character sheets, world templates, new sign-in options, and Pro plans.
