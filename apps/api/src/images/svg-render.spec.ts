@@ -45,6 +45,7 @@ describe("renderCommand", () => {
         String(RENDER_ADDRESS_SPACE_KB),
         process.execPath,
         "--disable-wasm-trap-handler",
+        "--wasm-max-mem-pages=4096",
         "--max-old-space-size=256",
         "/app/svg-render-child.js",
         '{"size":2048,"maxPixels":50000000}',
