@@ -12,7 +12,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
-import { AuditContext } from "./audit.types";
+import { actorUserId, AuditContext } from "./audit.types";
 import type { FieldDefinition } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
 import { recordFormerSlug } from "../entities/entity-slugs";
@@ -555,6 +555,7 @@ export class AuditLedgerService {
         actorType: actor.type,
         actorId: actor.id,
         actorLabel: actor.label,
+        actorUserId: actorUserId(actor),
       },
       select: { id: true },
     });
@@ -1358,6 +1359,7 @@ async function reverseEntry(
       actorType: actor.type,
       actorId: actor.id,
       actorLabel: actor.label,
+      actorUserId: actorUserId(actor),
     },
   });
 

@@ -17,6 +17,7 @@ import {
   scopesForPermission,
 } from "../oauth/oauth.types";
 import { WorldAccessService } from "../world-access/world-access.service";
+import { grantAllows } from "../world-access/world-viewer";
 import { isApiKey } from "../oauth/tokens";
 import { extractBearerToken } from "../common/utils/bearer";
 
@@ -149,15 +150,17 @@ export class McpCredentials {
     }
 
     // A credential acts as the user who created it, with that user's role
-    // today: one who has lost access to the world can't use it.
+    // today: one who has lost access to the world can't use it. The MCP
+    // tools are author tools and none of them filters what it reads for a
+    // player, so a player's credential is refused until they are.
     const { projectOwnerId, ...rest } = credential;
-    const role = await this.worldAccess.roleOf(
+    const grant = await this.worldAccess.accessOf(
       { id: credential.projectId, ownerId: projectOwnerId },
       credential.userId,
     );
-    if (!role) {
+    if (!grant || !grantAllows(grant, "author")) {
       this.logger.warn(
-        `No world access: ${credential.kind} ${credential.credentialId} acts as a user with no role in project ${credential.projectSlug}`,
+        `No world access: ${credential.kind} ${credential.credentialId} acts as a user without author access to project ${credential.projectSlug}`,
       );
       return {
         ok: false,
@@ -165,6 +168,7 @@ export class McpCredentials {
         description: "The credential's user has no access to this world",
       };
     }
+    const role = grant.role;
 
     return { ok: true, token, ctx: { ...rest, role } };
   }

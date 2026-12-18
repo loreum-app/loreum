@@ -9,6 +9,8 @@ import { Request } from "express";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuthUser } from "../auth/types/jwt.types";
 import { extractBearerToken } from "../common/utils/bearer";
+import { WorldAccessService } from "../world-access/world-access.service";
+import { grantAllows } from "../world-access/world-viewer";
 import {
   imageOwnerUserId,
   ImagesService,
@@ -27,8 +29,9 @@ export type ImageRequest = Request & {
  * the avatar of a published profile, are readable by anyone, like the rest of
  * the public site, and no session is looked at, so those responses never
  * carry a refreshed cookie and stay safe to cache publicly. Any other image
- * needs its owner's session; an image of a private project may also be read
- * with an API key of that project. Account images are never readable with an
+ * needs its owner's session, or for a project's image the session of
+ * someone who may read the project; an image of a private project may also
+ * be read with an API key of that project whose creator still may. Account images are never readable with an
  * API key. Every refusal is a 404, so the response does not reveal whether a
  * private image exists.
  *
@@ -39,6 +42,7 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
   constructor(
     private images: ImagesService,
     private apiKeys: ApiKeysService,
+    private worldAccess: WorldAccessService,
   ) {
     super();
   }
@@ -58,7 +62,8 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       if (
         image.projectId &&
         key?.project.id === image.projectId &&
-        key.project.owner.emailVerified
+        key.project.owner.emailVerified &&
+        (await this.mayRead(image.projectId, key.project.ownerId, key.userId))
       ) {
         return true;
       }
@@ -72,8 +77,28 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       if (user?.emailVerified && user.id === imageOwnerUserId(image)) {
         return true;
       }
+      if (
+        user?.emailVerified &&
+        image.projectId &&
+        image.project &&
+        (await this.mayRead(image.projectId, image.project.ownerId, user.id))
+      ) {
+        return true;
+      }
     }
     throw new NotFoundException("Image not found");
+  }
+
+  private async mayRead(
+    projectId: string,
+    ownerId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const grant = await this.worldAccess.accessOf(
+      { id: projectId, ownerId },
+      userId,
+    );
+    return grant !== null && grantAllows(grant, "read");
   }
 
   // An invalid or expired session reads as signed out, not as an error.

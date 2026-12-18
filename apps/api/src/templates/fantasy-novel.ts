@@ -7,6 +7,7 @@ export const FANTASY_NOVEL: WorldTemplate = {
   summary:
     "A world for a fantasy story: kinds of places and groups, a magic system type, artifacts, and a numbered calendar.",
   attribution: null,
+  worldKind: "STORY",
   builtInTypes: {
     LOCATION: {
       kinds: ["Kingdom", "City", "Landmark", "Wilds"],

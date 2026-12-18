@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PROJECT_THEMES } from "../../projects/dto/project-theme";
+import { WORLD_KINDS } from "../../projects/dto/update-project.dto";
 import { ProjectsService } from "../../projects/projects.service";
 import { SEARCH_KINDS, SearchService } from "../../search/search.service";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
@@ -361,7 +362,7 @@ export function registerProjectWriteTools(
     "update_project",
     {
       description:
-        "Change this world's name, description, visibility, theme, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public. Theme changes the world's look and is not recorded in history.",
+        "Change this world's name, description, visibility, theme, whether it is a story or a game, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public. Theme changes the world's look and is not recorded in history.",
       input: z.object({
         name: z.string().min(1).max(100).optional(),
         description: z
@@ -381,6 +382,12 @@ export function registerProjectWriteTools(
           .optional()
           .describe(
             "Whether characters have pronouns. Off by default; while off, pronouns can't be written or read. Turning it off keeps saved pronouns. It's a plain setting with no history entry.",
+          ),
+        kind: z
+          .enum(WORLD_KINDS)
+          .optional()
+          .describe(
+            "STORY (the default) or GAME. Decides what the world's members are called: Authors and Readers in a story, GMs and Players in a game. A plain setting with no history entry.",
           ),
       }),
     },
