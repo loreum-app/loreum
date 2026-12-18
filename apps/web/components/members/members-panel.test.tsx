@@ -48,6 +48,7 @@ function person(
     status: "ACTIVE",
     characters: [],
     joinedAt: "2026-12-01T00:00:00.000Z",
+    overLimit: null,
     ...overrides,
   };
 }
@@ -86,6 +87,7 @@ function membersResponse(
           players: { used: 1, held: 0, limit: 30 },
         }
       : null,
+    limitNotice: null,
     ...overrides,
   };
 }
@@ -165,6 +167,45 @@ describe("MembersPanel", () => {
       screen.queryByRole("button", { name: "Actions for Priya Shah" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("tells the owner who becomes read-only when the plan no longer covers everyone", async () => {
+    serve(
+      membersResponse(
+        { userId: "dana", role: "OWNER", isAdmin: true },
+        {
+          members: [
+            DANA,
+            { ...RAVI, overLimit: { kept: true, staysActive: true } },
+            { ...PRIYA, overLimit: { kept: false, staysActive: false } },
+            MIRA,
+          ],
+          limitNotice: {
+            readOnlyAfter: "2027-01-31T12:00:00.000Z",
+            passed: false,
+            authors: { limit: 1, count: 2 },
+            players: null,
+          },
+        },
+      ),
+    );
+    renderPanel();
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "Your plan has 1 seat for GMs, and your worlds have 2.",
+    );
+    const table = screen.getByRole("table");
+    const statuses = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[4]!.textContent);
+    expect(statuses).toEqual([
+      "Active",
+      "ActiveKept active by you",
+      `ActiveRead-only from ${new Date("2027-01-31T12:00:00.000Z").toLocaleDateString(undefined, { day: "numeric", month: "short" })}`,
+      "Active",
+    ]);
   });
 
   it("names a story world's roles Author and Reader", async () => {

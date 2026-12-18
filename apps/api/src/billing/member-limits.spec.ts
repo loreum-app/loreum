@@ -207,7 +207,19 @@ describe("Plan member limits (integration)", () => {
     expect(await membersNotice()).toEqual({
       since: LAUNCH.toISOString(),
       readOnlyAfter: new Date(LAUNCH.getTime() + 30 * DAY_MS).toISOString(),
-      authors: { limit: 0, count: 2, kinds: ["GAME"] },
+      authors: {
+        limit: 0,
+        count: 2,
+        kinds: ["GAME"],
+        worlds: [
+          {
+            id: saltmere.id,
+            slug: saltmere.slug,
+            name: "Saltmere",
+            kind: "GAME",
+          },
+        ],
+      },
       worlds: [
         {
           id: saltmere.id,
@@ -446,6 +458,15 @@ describe("Plan member limits (integration)", () => {
       limit: 1,
       count: 2,
       kinds: ["GAME"],
+      worlds: [
+        { id: harrow.id, slug: harrow.slug, name: "Harrow", kind: "GAME" },
+        {
+          id: saltmere.id,
+          slug: saltmere.slug,
+          name: "Saltmere",
+          kind: "GAME",
+        },
+      ],
     });
     await daysLater(30);
 

@@ -71,7 +71,12 @@ export interface MemberLimitNotice {
   /** When the members past the limits become read-only, or became so. ISO date. */
   readOnlyAfter: string;
   /** Set when the owner's worlds have more Authors/GMs than the plan's seats. */
-  authors: MemberLimitCount | null;
+  authors:
+    | (MemberLimitCount & {
+        /** The worlds the Authors/GMs are in, by name. */
+        worlds: { id: string; slug: string; name: string; kind: WorldKind }[];
+      })
+    | null;
   /** The worlds with more players than the plan allows. */
   worlds: ({
     id: string;

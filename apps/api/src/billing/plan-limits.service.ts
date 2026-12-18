@@ -53,7 +53,7 @@ export interface MemberLimitNotice {
   /** When the members past the limits become (or became) read-only. */
   readOnlyAfter: Date;
   /** Set when the account has more Authors/GMs than its plan's seats. */
-  authors: MemberLimitCount | null;
+  authors: (MemberLimitCount & { worlds: MemberLimitWorld[] }) | null;
   /** The worlds that have more players than the plan allows. */
   worlds: (MemberLimitWorld & MemberLimitCount)[];
 }
@@ -743,7 +743,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       lines.push(
         notice.authors.limit === 0
           ? `Your Loreum plan doesn't include ${label}, and your worlds have ${notice.authors.count}.`
-          : `Your Loreum plan has seats for ${notice.authors.limit} ${label}, and your worlds have ${notice.authors.count}.`,
+          : `Your Loreum plan has ${notice.authors.limit === 1 ? "1 seat" : `${notice.authors.limit} seats`} for ${label}, and your worlds have ${notice.authors.count}.`,
       );
     }
     for (const world of notice.worlds) {
@@ -775,11 +775,14 @@ function memberGroups(limits: MemberLimits): MemberLimitGroup[] {
   return [limits.authors, ...limits.players.map(({ group }) => group)];
 }
 
-function authorCount(limits: MemberLimits): MemberLimitCount {
+function authorCount(
+  limits: MemberLimits,
+): MemberLimitCount & { worlds: MemberLimitWorld[] } {
   return {
     limit: limits.authors.limit,
     count: limits.authors.entries.length,
-    kinds: limits.authorKinds,
+    kinds: [...new Set(limits.authorWorlds.map((world) => world.kind))].sort(),
+    worlds: limits.authorWorlds,
   };
 }
 

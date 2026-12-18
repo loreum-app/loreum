@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { BillingSummary } from "@loreum/types";
 import { BillingPanel } from "./billing-panel";
 
@@ -45,6 +51,7 @@ function summary(overrides: Partial<BillingSummary>): BillingSummary {
     },
     canManageBilling: true,
     overLimit: null,
+    membersOverLimit: null,
     worldAllowance: null,
     ...overrides,
   };
@@ -240,6 +247,59 @@ describe("BillingPanel", () => {
         "/billing/kept-world",
         { method: "PUT", body: JSON.stringify({ projectId: "w2" }) },
       ],
+    ]);
+  });
+
+  it("links each world the member notice touches to its Members page", () => {
+    render(
+      <BillingPanel
+        billing={summary({
+          membersOverLimit: {
+            since: "2027-01-01T12:00:00.000Z",
+            readOnlyAfter: "2099-01-31T12:00:00.000Z",
+            authors: {
+              limit: 1,
+              count: 2,
+              kinds: ["GAME"],
+              worlds: [
+                { id: "w2", slug: "brine", name: "Brine", kind: "GAME" },
+              ],
+            },
+            worlds: [
+              {
+                id: "w1",
+                slug: "aurora",
+                name: "Aurora",
+                kind: "STORY",
+                limit: 10,
+                count: 12,
+                kinds: ["STORY"],
+              },
+            ],
+          },
+        })}
+        onChange={() => {}}
+        checkoutReturned={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        /Your plan has 1 seat for GMs, and your worlds have 2\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .map((item) => [
+          item.textContent,
+          within(item)
+            .getByRole("link", { name: "Choose" })
+            .getAttribute("href"),
+        ]),
+    ).toEqual([
+      ["Aurora12 readers, 10 allowedChoose", "/projects/aurora/members"],
+      ["BrineGMsChoose", "/projects/brine/members"],
     ]);
   });
 });

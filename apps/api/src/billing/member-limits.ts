@@ -36,8 +36,8 @@ export interface MemberLimitWorld {
 /** Every member group of one owner, as their plan counts them now. */
 export interface MemberLimits {
   authors: MemberLimitGroup;
-  /** The worlds the owner's Authors/GMs are in, for naming the role. */
-  authorKinds: WorldKind[];
+  /** The worlds the owner's Authors/GMs are in, by name. */
+  authorWorlds: MemberLimitWorld[];
   /** Players per world, for each of the owner's worlds that has any. */
   players: { world: MemberLimitWorld; group: MemberLimitGroup }[];
 }
@@ -84,7 +84,7 @@ export async function readMemberLimits(
   });
 
   const authors = new Map<string, MemberLimitEntry>();
-  const authorKinds = new Set<WorldKind>();
+  const authorWorlds = new Map<string, MemberLimitWorld>();
   const players = new Map<
     string,
     { world: MemberLimitWorld; group: MemberLimitGroup }
@@ -92,7 +92,7 @@ export async function readMemberLimits(
   const playerLimit = limits.playersPerWorldPerSeat * account.seats;
   for (const row of rows) {
     if (row.role === "AUTHOR") {
-      authorKinds.add(row.project.kind);
+      authorWorlds.set(row.project.id, row.project);
       const entry = authors.get(row.userId);
       if (entry) {
         // Rows come oldest first, so the first one is when they joined.
@@ -129,7 +129,9 @@ export async function readMemberLimits(
       limit: limits.includesAuthors ? account.seats - 1 : 0,
       entries: [...authors.values()],
     },
-    authorKinds: [...authorKinds].sort(),
+    authorWorlds: [...authorWorlds.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    ),
     players: [...players.values()],
   };
 }
