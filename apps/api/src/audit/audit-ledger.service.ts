@@ -1168,6 +1168,15 @@ export class AuditLedgerService {
     });
     const pictures: string[] = [];
     for (const { projectId } of written) {
+      // A world without pictures has none to purge.
+      if (
+        !(await tx.image.findFirst({
+          where: { projectId },
+          select: { id: true },
+        }))
+      ) {
+        continue;
+      }
       let hidden: string[];
       try {
         const [before, after] = await Promise.all([
