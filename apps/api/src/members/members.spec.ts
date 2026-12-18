@@ -1012,14 +1012,14 @@ describe("World members", () => {
       expect(errors).not.toHaveBeenCalled();
       expect(warnings.mock.calls.map(([message]) => message)).toContainEqual(
         expect.stringMatching(
-          /^consent user=\S+ decision=allow client=\S+ -> 403 refused: Your role in this world can't connect an AI app\.$/,
+          /^consent user=\S+ decision=allow client=\S+ -> 403 refused: AI apps are off for you in this world\. Ask the world's admins to turn on AI apps for you\.$/,
         ),
       );
       errors.mockRestore();
       warnings.mockRestore();
     });
 
-    it("grants a GM's connection to a shared world and refuses a player's", async () => {
+    it("grants a GM's connection to a shared world and refuses a player whose AI apps are off", async () => {
       const ravi = await join("AUTHOR", "Ravi");
       const mira = await join("PLAYER", "Mira");
       const clientId = await registerClient();
@@ -1037,7 +1037,7 @@ describe("World members", () => {
         /\S/,
       );
       expect(refused.body.message).toBe(
-        "Your role in this world can't connect an AI app.",
+        "AI apps are off for you in this world. Ask the world's admins to turn on AI apps for you.",
       );
     });
   });

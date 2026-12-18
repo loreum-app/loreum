@@ -132,7 +132,7 @@ const comparison: ComparisonRow[] = [
   },
   {
     feature: "Collaboration",
-    loreum: "planned",
+    loreum: "yes",
     worldAnvil: "no",
     campfire: "Paid add-on",
     notion: "yes",

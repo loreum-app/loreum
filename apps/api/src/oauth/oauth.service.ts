@@ -294,7 +294,9 @@ export class OAuthService {
     );
     if (!canConnectMcp(viewer)) {
       throw new ForbiddenException(
-        "Your role in this world can't connect an AI app.",
+        viewer.role === "PLAYER"
+          ? "AI apps are off for you in this world. Ask the world's admins to turn on AI apps for you."
+          : "Your role in this world can't connect an AI app.",
       );
     }
     const { project } = viewer;
