@@ -124,6 +124,10 @@ export function MembersPanel() {
   const memberUrl = (m: WorldMemberView, suffix = "") =>
     `/projects/${world.slug}/members/${m.id}${suffix}`;
 
+  // A plan with no Author/GM seats can keep none of them active.
+  const canKeep = (m: WorldMemberView) =>
+    !(m.role === "AUTHOR" && limitNotice?.authors?.limit === 0);
+
   const keep = async (m: WorldMemberView, kept: boolean) => {
     setKeepError(null);
     try {
@@ -159,7 +163,7 @@ export function MembersPanel() {
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
-          {m.overLimit && (
+          {m.overLimit && canKeep(m) && (
             <>
               <DropdownMenuItem
                 onClick={() => void keep(m, !m.overLimit!.kept)}
