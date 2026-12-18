@@ -3,11 +3,13 @@ import { loadStoryCutoff } from "../projects/story-cutoff";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma } from "../../generated/prisma/client";
+import { Prisma, type LedgerEntry } from "../../generated/prisma/client";
+import type { WorldViewer } from "../world-access/world-viewer";
 import { PrismaService } from "../prisma/prisma.service";
 import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -764,14 +766,15 @@ export class AuditLedgerService {
    * first entry of an operation (a rename) also reverses the rest of it (the
    * reference rewrites); every part is checked before anything changes.
    */
-  async undo(projectId: string, entryId: string, actor: AuditContext) {
+  async undo(viewer: WorldViewer, entryId: string, actor: AuditContext) {
+    const projectId = viewer.project.id;
     // An undo can rename the world or change its visibility; the wiki pages
     // of the address it had then need their own refresh (see afterCommit).
     const wikiBefore = await this.prisma.project.findUnique({
       where: { id: projectId },
       select: { slug: true, visibility: true },
     });
-    const result = await this.undoEntry(projectId, entryId, actor);
+    const result = await this.undoEntry(viewer, entryId, actor);
     // An undo writes its entry directly, not through record, so afterCommit
     // doesn't see it.
     this.schedulePrune(projectId);
@@ -793,10 +796,11 @@ export class AuditLedgerService {
   }
 
   private async undoEntry(
-    projectId: string,
+    viewer: WorldViewer,
     entryId: string,
     actor: AuditContext,
   ) {
+    const projectId = viewer.project.id;
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx, ledger) => {
       // An undo writes its entries directly, not through the ledger writer.
@@ -870,6 +874,7 @@ export class AuditLedgerService {
         });
       }
 
+      if (!viewer.isAdmin) assertNoAdminSettings([entry, ...group]);
       await lockRestoredMemberships(tx, projectId, [...group, entry]);
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
@@ -1704,4 +1709,51 @@ async function assertKindsStillDefined(
   throw new ConflictException(
     `This change can't be undone: it would remove kinds that entities still have: ${named}${stranded.length > 5 ? ", and more" : ""}. Change their kind first.`,
   );
+}
+
+/**
+ * World fields any Author/GM may change, and so may undo: the calendar and
+ * the story cutoff (see the project routes' access levels). Every other
+ * Project field, such as the name and address, visibility, description, or
+ * credit, needs admin rights to change and therefore to undo.
+ */
+const AUTHOR_PROJECT_FIELD = /^(timeline|publicUntil|mapRange)/;
+const BOOKKEEPING_PROJECT_FIELDS = new Set(["updatedAt", "hiddenRecordCount"]);
+
+/**
+ * Refuses an undo, by someone without admin rights, that would put back a
+ * world setting only admins may change. Undo restores whatever an entry
+ * recorded, so it checks the fields the entry changed, not the route the
+ * change came through.
+ */
+function assertNoAdminSettings(entries: LedgerEntry[]): void {
+  for (const entry of entries) {
+    if (entry.targetModel !== "Project") continue;
+    const before = asRecord(entry.beforeData);
+    const after = asRecord(entry.afterData);
+    const changed =
+      before && after
+        ? [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+            (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
+          )
+        : null;
+    const adminOnly =
+      changed === null ||
+      changed.some(
+        (key) =>
+          !AUTHOR_PROJECT_FIELD.test(key) &&
+          !BOOKKEEPING_PROJECT_FIELDS.has(key),
+      );
+    if (adminOnly) {
+      throw new ForbiddenException(
+        "Undoing this change to the world's settings needs admin rights.",
+      );
+    }
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }

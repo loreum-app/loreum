@@ -2,7 +2,8 @@ import { z } from "zod";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { McpAuthContext } from "../../oauth/oauth.types";
-import { ToolRegistrar, idArg, limitArg } from "../tool-utils";
+import { ToolRegistrar, idArg, limitArg, mcpViewer } from "../tool-utils";
+import type { WorldAccessService } from "../../world-access/world-access.service";
 
 type DescribedEntry = Awaited<ReturnType<AuditLedgerService["findById"]>>;
 
@@ -35,6 +36,7 @@ export function registerHistoryTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   ledger: AuditLedgerService,
+  worldAccess: WorldAccessService,
 ) {
   reg.tool(
     "list_history",
@@ -88,7 +90,7 @@ export function registerHistoryTools(
     },
     async ({ entryId }) => {
       const undo = await ledger.undo(
-        ctx.projectId,
+        await mcpViewer(worldAccess, ctx, "write"),
         entryId,
         auditContextFromMcp(ctx),
       );

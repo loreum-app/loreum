@@ -205,7 +205,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       mapViews: this.mapViewService,
       worldAccess: this.worldAccess,
     });
-    registerHistoryTools(reg, ctx, this.auditLedger);
+    registerHistoryTools(reg, ctx, this.auditLedger, this.worldAccess);
     // After every operation: the write tools run the operations registered
     // above.
     registerWriteTools(reg, ctx, this.auditLedger, this.logger);
