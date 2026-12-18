@@ -1,0 +1,494 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import request from "supertest";
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { MemberRole } from "../../generated/prisma/client";
+import { Clock } from "../common/clock";
+import type { OutgoingMessage } from "../mail/outbound-mail";
+import { PrismaService } from "../prisma/prisma.service";
+import { ProjectsService } from "../projects/projects.service";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+} from "../test/helpers";
+import { PlanLimitsService } from "./plan-limits.service";
+
+type Session = { cookie: string; csrfToken: string; userId: string };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LAUNCH = new Date("2027-03-01T12:00:00.000Z");
+
+describe("Plan member limits (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let planLimits: PlanLimitsService;
+  let owner: Session;
+  let saltmere: { id: string; slug: string };
+  let now: Date;
+  let emails: OutgoingMessage[];
+  let people = 0;
+
+  beforeAll(async () => {
+    process.env.COLLABORATION_ENABLED = "true";
+    ({ app, prisma, module } = await createTestApp());
+    planLimits = module.get(PlanLimitsService);
+    module.get(EventEmitter2).on("email.send", (message: OutgoingMessage) => {
+      emails.push(message);
+    });
+  });
+
+  afterAll(async () => {
+    delete process.env.COLLABORATION_ENABLED;
+    process.env.BILLING_ENABLED = "false";
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    process.env.COLLABORATION_ENABLED = "true";
+    process.env.BILLING_ENABLED = "true";
+    await cleanDatabase(prisma);
+    now = LAUNCH;
+    vi.spyOn(module.get(Clock), "now").mockImplementation(() => now);
+    emails = [];
+    owner = await signIn("Dana", "dana@example.test");
+    saltmere = await createWorld("Saltmere");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.env.BILLING_ENABLED = "false";
+  });
+
+  async function signIn(name: string, email?: string): Promise<Session> {
+    people += 1;
+    const auth = await createAuthenticatedUser(prisma, module, {
+      email: email ?? `${name.toLowerCase()}-${people}@example.test`,
+      name,
+    });
+    return {
+      cookie: auth.cookie,
+      csrfToken: auth.csrfToken,
+      userId: auth.user.id,
+    };
+  }
+
+  async function createWorld(name: string) {
+    // Made while billing is off, so the world limit never applies to it.
+    process.env.BILLING_ENABLED = "false";
+    const project = await module
+      .get(ProjectsService)
+      .create(owner.userId, { name, kind: "GAME" });
+    process.env.BILLING_ENABLED = "true";
+    return { id: project.id, slug: project.slug };
+  }
+
+  function as(
+    session: Session,
+    method: "get" | "put" | "post" | "delete",
+    path: string,
+  ) {
+    return request(app.getHttpServer())
+      [method](`/v1${path}`)
+      .set("Cookie", session.cookie)
+      .set("x-csrf-token", session.csrfToken);
+  }
+
+  /** A member who joined `day` days before launch. */
+  async function addMember(
+    name: string,
+    role: MemberRole,
+    day: number,
+    world = saltmere,
+    person?: Session,
+  ): Promise<Session & { memberId: string; name: string }> {
+    const session = person ?? (await signIn(name));
+    const row = await prisma.worldMember.create({
+      data: {
+        projectId: world.id,
+        userId: session.userId,
+        role,
+        createdAt: new Date(LAUNCH.getTime() - (30 - day) * DAY_MS),
+      },
+    });
+    return { ...session, memberId: row.id, name };
+  }
+
+  async function setPlan(plan: "TEAM" | "PRO", seats = 1) {
+    await prisma.subscription.upsert({
+      where: { userId: owner.userId },
+      create: { userId: owner.userId, plan, status: "ACTIVE", seats },
+      update: { plan, status: "ACTIVE", seats },
+    });
+    await planLimits.reconcile(owner.userId);
+  }
+
+  async function endPlan() {
+    await prisma.subscription.update({
+      where: { userId: owner.userId },
+      data: { status: "CANCELED" },
+    });
+    await planLimits.reconcile(owner.userId);
+  }
+
+  async function daysLater(days: number) {
+    now = new Date(now.getTime() + days * DAY_MS);
+    await planLimits.reconcile(owner.userId);
+  }
+
+  /** Each member's status in Saltmere, by name. */
+  async function statuses(world = saltmere) {
+    const rows = await prisma.worldMember.findMany({
+      where: { projectId: world.id },
+      select: {
+        status: true,
+        statusReason: true,
+        user: { select: { name: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    return Object.fromEntries(
+      rows.map((row) => [
+        row.user.name,
+        row.statusReason ? `${row.status} (${row.statusReason})` : row.status,
+      ]),
+    );
+  }
+
+  async function membersNotice() {
+    const res = await as(owner, "get", "/billing/me").expect(200);
+    return res.body.membersOverLimit;
+  }
+
+  async function membersPage() {
+    const res = await as(
+      owner,
+      "get",
+      `/projects/${saltmere.slug}/members`,
+    ).expect(200);
+    return res.body as {
+      limitNotice: unknown;
+      members: { name: string; overLimit: unknown }[];
+    };
+  }
+
+  /** Four players: one more than Free allows in a world. */
+  async function fourPlayers() {
+    return {
+      mira: await addMember("Mira", "PLAYER", 1),
+      tom: await addMember("Tom", "PLAYER", 2),
+      ana: await addMember("Ana", "PLAYER", 3),
+      leo: await addMember("Leo", "PLAYER", 4),
+    };
+  }
+
+  it("gives 30 days' notice when a Team plan ends, then makes the GMs and the most recently joined player read-only", async () => {
+    await setPlan("TEAM", 3);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    await addMember("Priya", "AUTHOR", 2);
+    await fourPlayers();
+    await planLimits.reconcile(owner.userId);
+    expect(await membersNotice()).toBeNull();
+
+    await endPlan();
+
+    expect(await membersNotice()).toEqual({
+      since: LAUNCH.toISOString(),
+      readOnlyAfter: new Date(LAUNCH.getTime() + 30 * DAY_MS).toISOString(),
+      authors: { limit: 0, count: 2, kinds: ["GAME"] },
+      worlds: [
+        {
+          id: saltmere.id,
+          slug: saltmere.slug,
+          name: "Saltmere",
+          kind: "GAME",
+          limit: 3,
+          count: 4,
+          kinds: ["GAME"],
+        },
+      ],
+    });
+    expect(emails.map((e) => [e.kind, e.to, e.subject])).toEqual([
+      [
+        "MEMBER_LIMIT_NOTICE",
+        ["dana@example.test"],
+        "Choose who stays active in your Loreum worlds",
+      ],
+    ]);
+    expect(emails[0]!.text).toContain(
+      "Your Loreum plan doesn't include GMs, and your worlds have 2.",
+    );
+    expect(emails[0]!.text).toContain(
+      `Saltmere has 4 players, and your plan allows 3: http://localhost:3020/projects/${saltmere.slug}/members`,
+    );
+
+    await daysLater(29);
+    expect(await statuses()).toEqual({
+      Ravi: "ACTIVE",
+      Priya: "ACTIVE",
+      Mira: "ACTIVE",
+      Tom: "ACTIVE",
+      Ana: "ACTIVE",
+      Leo: "ACTIVE",
+    });
+
+    await daysLater(1);
+    expect(await statuses()).toEqual({
+      Ravi: "READ_ONLY (plan_limit)",
+      Priya: "READ_ONLY (plan_limit)",
+      Mira: "ACTIVE",
+      Tom: "ACTIVE",
+      Ana: "ACTIVE",
+      Leo: "READ_ONLY (plan_limit)",
+    });
+    await as(ravi, "post", `/projects/${saltmere.slug}/entities`)
+      .send({ type: "CHARACTER", name: "Orrin" })
+      .expect(403);
+    await as(ravi, "get", `/projects/${saltmere.slug}/entities`).expect(200);
+    // Reconciling again changes nothing and sends nothing more.
+    await planLimits.reconcile(owner.userId);
+    expect(emails).toHaveLength(1);
+  });
+
+  it("keeps the players the owner chose and makes the most recently joined of the others read-only", async () => {
+    const { leo } = await fourPlayers();
+    const zed = await addMember("Zed", "PLAYER", 5);
+    await planLimits.reconcile(owner.userId);
+
+    await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${leo.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(200);
+
+    const page = await membersPage();
+    expect(page.limitNotice).toEqual({
+      readOnlyAfter: new Date(LAUNCH.getTime() + 30 * DAY_MS).toISOString(),
+      passed: false,
+      authors: null,
+      players: { limit: 3, count: 5 },
+    });
+    expect(page.members.map((m) => [m.name, m.overLimit])).toEqual([
+      ["Dana", null],
+      ["Mira", { kept: false, staysActive: true }],
+      ["Tom", { kept: false, staysActive: true }],
+      ["Ana", { kept: false, staysActive: false }],
+      ["Leo", { kept: true, staysActive: true }],
+      ["Zed", { kept: false, staysActive: false }],
+    ]);
+
+    await daysLater(30);
+    expect(await statuses()).toEqual({
+      Mira: "ACTIVE",
+      Tom: "ACTIVE",
+      Ana: "READ_ONLY (plan_limit)",
+      Leo: "ACTIVE",
+      Zed: "READ_ONLY (plan_limit)",
+    });
+
+    // After the deadline a new choice applies at once.
+    await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${leo.memberId}/kept`,
+    )
+      .send({ kept: false })
+      .expect(200);
+    await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${zed.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(200);
+    expect(await statuses()).toEqual({
+      Mira: "ACTIVE",
+      Tom: "ACTIVE",
+      Ana: "READ_ONLY (plan_limit)",
+      Leo: "READ_ONLY (plan_limit)",
+      Zed: "ACTIVE",
+    });
+  });
+
+  it("refuses to keep more players active than the plan allows", async () => {
+    const { mira, tom, ana, leo } = await fourPlayers();
+    await planLimits.reconcile(owner.userId);
+    for (const player of [mira, tom, ana]) {
+      await as(
+        owner,
+        "put",
+        `/projects/${saltmere.slug}/members/${player.memberId}/kept`,
+      )
+        .send({ kept: true })
+        .expect(200);
+    }
+
+    const res = await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${leo.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(409);
+
+    expect(res.body.message).toBe(
+      "You can keep 3 Players in Saltmere active. Stop keeping someone else first.",
+    );
+  });
+
+  it("refuses the choice when the plan covers everyone", async () => {
+    const mira = await addMember("Mira", "PLAYER", 1);
+    await planLimits.reconcile(owner.userId);
+
+    const res = await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${mira.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(409);
+
+    expect(res.body.message).toBe(
+      "Your plan covers everyone in your worlds, so there is no one to choose.",
+    );
+  });
+
+  it("lets only the owner choose who stays", async () => {
+    await setPlan("TEAM", 2);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    const { leo } = await fourPlayers();
+    await setPlan("PRO");
+
+    await as(
+      ravi,
+      "put",
+      `/projects/${saltmere.slug}/members/${leo.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(403);
+  });
+
+  it("makes everyone active again and ends the notice when the owner adds seats", async () => {
+    await setPlan("TEAM", 2);
+    await addMember("Ravi", "AUTHOR", 1);
+    const { leo } = await fourPlayers();
+    await endPlan();
+    await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${leo.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(200);
+    await daysLater(30);
+    expect(await statuses()).toMatchObject({ Ravi: "READ_ONLY (plan_limit)" });
+
+    await setPlan("TEAM", 2);
+
+    expect(await statuses()).toEqual({
+      Ravi: "ACTIVE",
+      Mira: "ACTIVE",
+      Tom: "ACTIVE",
+      Ana: "ACTIVE",
+      Leo: "ACTIVE",
+    });
+    expect(await membersNotice()).toBeNull();
+    expect((await membersPage()).limitNotice).toBeNull();
+    expect(
+      await prisma.worldMember.count({ where: { keptOverLimit: true } }),
+    ).toBe(0);
+  });
+
+  it("gives a removed player's place to the player the plan made read-only", async () => {
+    const { mira } = await fourPlayers();
+    await planLimits.reconcile(owner.userId);
+    await daysLater(30);
+    expect(await statuses()).toMatchObject({ Leo: "READ_ONLY (plan_limit)" });
+
+    await as(
+      owner,
+      "delete",
+      `/projects/${saltmere.slug}/members/${mira.memberId}`,
+    ).expect(204);
+
+    expect(await statuses()).toEqual({
+      Mira: "REMOVED",
+      Tom: "ACTIVE",
+      Ana: "ACTIVE",
+      Leo: "ACTIVE",
+    });
+    expect(await membersNotice()).toBeNull();
+  });
+
+  it("keeps the GM who joined first in every world when the owner lowers the seats", async () => {
+    const harrow = await createWorld("Harrow");
+    await setPlan("TEAM", 3);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    await addMember("Ravi", "AUTHOR", 5, harrow, ravi);
+    await addMember("Priya", "AUTHOR", 2, harrow);
+
+    await setPlan("TEAM", 2);
+    expect((await membersNotice()).authors).toEqual({
+      limit: 1,
+      count: 2,
+      kinds: ["GAME"],
+    });
+    await daysLater(30);
+
+    expect(await statuses()).toEqual({ Ravi: "ACTIVE" });
+    expect(await statuses(harrow)).toEqual({
+      Ravi: "ACTIVE",
+      Priya: "READ_ONLY (plan_limit)",
+    });
+  });
+
+  it("treats members the plan made read-only as active while billing is off", async () => {
+    await setPlan("TEAM", 2);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    await endPlan();
+    await daysLater(30);
+    await as(ravi, "post", `/projects/${saltmere.slug}/entities`)
+      .send({ type: "CHARACTER", name: "Orrin" })
+      .expect(403);
+
+    process.env.BILLING_ENABLED = "false";
+
+    await as(ravi, "post", `/projects/${saltmere.slug}/entities`)
+      .send({ type: "CHARACTER", name: "Orrin" })
+      .expect(201);
+  });
+
+  it("applies no member limit while billing is off", async () => {
+    process.env.BILLING_ENABLED = "false";
+    await fourPlayers();
+    await addMember("Ravi", "AUTHOR", 1);
+
+    await planLimits.reconcile(owner.userId);
+    expect(await planLimits.reconcileAll()).toBe(0);
+
+    process.env.BILLING_ENABLED = "true";
+    expect(await membersNotice()).toBeNull();
+  });
+
+  it("finds an owner with too many members in the hourly check", async () => {
+    await fourPlayers();
+
+    expect(await planLimits.reconcileAll()).toBe(1);
+
+    expect((await membersNotice()).worlds).toHaveLength(1);
+  });
+});

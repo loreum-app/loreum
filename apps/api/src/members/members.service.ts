@@ -24,12 +24,19 @@ import {
   EntitlementsService,
   type MemberAllowance,
 } from "../billing/entitlements.service";
-import { lockAccount } from "../billing/plan-limits.service";
+import {
+  lockAccount,
+  type OpenedMemberNotice,
+  PlanLimitsService,
+} from "../billing/plan-limits.service";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import { generateSecret, hashSecret } from "../oauth/tokens";
 import { PrismaService } from "../prisma/prisma.service";
-import type { WorldViewer } from "../world-access/world-viewer";
+import {
+  memberStatusInEffect,
+  type WorldViewer,
+} from "../world-access/world-viewer";
 import type { CreateInviteDto } from "./dto/create-invite.dto";
 import type { UpdateMemberDto } from "./dto/update-member.dto";
 import { roleLabel, withArticle } from "./member-labels";
@@ -83,6 +90,7 @@ export class MembersService {
   constructor(
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
+    private planLimits: PlanLimitsService,
     private config: AppConfig,
     private clock: Clock,
   ) {}
@@ -90,7 +98,7 @@ export class MembersService {
   /** The members page: everyone in the world, live invites, and the plan's limits. */
   async list(viewer: WorldViewer): Promise<WorldMembersResponse> {
     const { project } = viewer;
-    const [owner, rows, invites, allowance] = await Promise.all([
+    const [owner, rows, invites, allowance, limits] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({
         where: { id: project.ownerId },
         select: PERSON_SELECT,
@@ -109,8 +117,13 @@ export class MembersService {
             project.id,
           )
         : Promise.resolve(null),
+      // Choosing who stays active is the owner's, as the plan is.
+      viewer.role === "OWNER"
+        ? this.planLimits.worldMemberLimits(project.ownerId, project.id)
+        : Promise.resolve(null),
     ]);
     const showEmail = viewer.isAdmin;
+    const billingEnabled = this.config.billing.enabled;
     const ownerView: WorldMemberView = {
       id: null,
       userId: owner.id,
@@ -123,10 +136,14 @@ export class MembersService {
       status: "ACTIVE",
       characters: [],
       joinedAt: project.createdAt.toISOString(),
+      overLimit: null,
     };
     const members = [
       ownerView,
-      ...rows.map((row) => memberView(row, showEmail)),
+      ...rows.map((row) => ({
+        ...memberView(row, showEmail, billingEnabled),
+        overLimit: limits?.members.get(row.id) ?? null,
+      })),
     ].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
 
     return {
@@ -139,7 +156,39 @@ export class MembersService {
       members,
       invites: invites.map(inviteView),
       allowance,
+      limitNotice: limits && {
+        readOnlyAfter: limits.readOnlyAfter.toISOString(),
+        passed: this.clock.now() >= limits.readOnlyAfter,
+        authors: limits.authors && {
+          limit: limits.authors.limit,
+          count: limits.authors.count,
+        },
+        players: limits.players && {
+          limit: limits.players.limit,
+          count: limits.players.count,
+        },
+      },
     };
+  }
+
+  /**
+   * Chooses whether a member stays active while the owner's plan doesn't
+   * cover everyone; the route is the owner's alone. Returns the page again,
+   * since the choice moves who else stays.
+   */
+  async keep(
+    viewer: WorldViewer,
+    memberId: string,
+    kept: boolean,
+  ): Promise<WorldMembersResponse> {
+    const { project } = viewer;
+    await this.planLimits.keepMember(
+      project.ownerId,
+      project.id,
+      memberId,
+      kept,
+    );
+    return this.list(viewer);
   }
 
   /** The viewer's own membership, for a player's home page. */
@@ -182,6 +231,7 @@ export class MembersService {
         role: true,
         isAdmin: true,
         status: true,
+        statusReason: true,
         project: {
           select: {
             slug: true,
@@ -198,16 +248,25 @@ export class MembersService {
       .sort(
         (a, b) => b.project.updatedAt.getTime() - a.project.updatedAt.getTime(),
       )
-      .map(({ role, isAdmin, status, project }) => ({
-        slug: project.slug,
-        name: project.name,
-        description: project.description,
-        kind: project.kind,
-        theme: project.theme,
-        role,
-        isAdmin: role === "AUTHOR" && isAdmin && status === "ACTIVE",
-        status: status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
-      }));
+      .map(({ role, isAdmin, status, statusReason, project }) => {
+        const inEffect =
+          status === "REMOVED"
+            ? "ACTIVE"
+            : memberStatusInEffect(
+                { status, statusReason },
+                this.config.billing.enabled,
+              );
+        return {
+          slug: project.slug,
+          name: project.name,
+          description: project.description,
+          kind: project.kind,
+          theme: project.theme,
+          role,
+          isAdmin: role === "AUTHOR" && isAdmin && inEffect === "ACTIVE",
+          status: inEffect,
+        };
+      });
   }
 
   /**
@@ -449,7 +508,7 @@ export class MembersService {
   ): Promise<WorldMemberView> {
     const { project } = viewer;
     const kind = project.kind;
-    return this.prisma.$transaction(async (tx) => {
+    const { view, opened } = await this.prisma.$transaction(async (tx) => {
       await lockAccount(tx, project.ownerId);
       const member = await this.findMember(tx, project.id, memberId);
       const role = dto.role ?? member.role;
@@ -478,7 +537,7 @@ export class MembersService {
           );
         }
       }
-      const updated = await tx.worldMember.update({
+      await tx.worldMember.update({
         where: { id: member.id },
         data: {
           role,
@@ -489,10 +548,24 @@ export class MembersService {
               ? false
               : (dto.isAdmin ?? (role !== member.role ? true : member.isAdmin)),
         },
+      });
+      // A new role frees a seat or a place, which a member the plan made
+      // read-only takes first.
+      const opened =
+        role !== member.role
+          ? await this.planLimits.settleMembers(tx, project.ownerId)
+          : null;
+      const updated = await tx.worldMember.findUniqueOrThrow({
+        where: { id: member.id },
         include: MEMBER_INCLUDE,
       });
-      return memberView(updated, true);
+      return {
+        view: memberView(updated, true, this.config.billing.enabled),
+        opened,
+      };
     });
+    await this.notifyIfOpened(project.ownerId, opened);
+    return view;
   }
 
   /**
@@ -503,7 +576,8 @@ export class MembersService {
    */
   async remove(viewer: WorldViewer, memberId: string): Promise<void> {
     const { project } = viewer;
-    await this.prisma.$transaction(async (tx) => {
+    const opened = await this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, project.ownerId);
       const member = await this.findMember(tx, project.id, memberId);
       if (member.role === "AUTHOR" && viewer.role !== "OWNER") {
         throw new ForbiddenException(
@@ -515,9 +589,28 @@ export class MembersService {
       });
       await tx.worldMember.update({
         where: { id: member.id },
-        data: { status: "REMOVED", removedAt: this.clock.now() },
+        data: {
+          status: "REMOVED",
+          statusReason: null,
+          keptOverLimit: false,
+          removedAt: this.clock.now(),
+        },
       });
+      // The freed seat or place goes to a member the plan made read-only.
+      return this.planLimits.settleMembers(tx, project.ownerId);
     });
+    await this.notifyIfOpened(project.ownerId, opened);
+  }
+
+  /**
+   * Emails the member notice when a change opened it, which happens only
+   * when the plan changed and nothing reconciled the account since.
+   */
+  private async notifyIfOpened(
+    ownerId: string,
+    opened: OpenedMemberNotice | null,
+  ): Promise<void> {
+    if (opened) await this.planLimits.sendMembersNotice(ownerId, opened);
   }
 
   /**
@@ -554,7 +647,7 @@ export class MembersService {
         where: { id: member.id },
         include: MEMBER_INCLUDE,
       });
-      return memberView(updated, viewer.isAdmin);
+      return memberView(updated, viewer.isAdmin, this.config.billing.enabled);
     });
   }
 
@@ -711,7 +804,18 @@ function displayName(user: { name: string | null; username: string }): string {
   return user.name?.trim() || user.username;
 }
 
-function memberView(row: MemberRow, showEmail: boolean): WorldMemberView {
+function memberView(
+  row: MemberRow,
+  showEmail: boolean,
+  billingEnabled: boolean,
+): WorldMemberView {
+  const status =
+    row.status === "REMOVED"
+      ? "ACTIVE"
+      : memberStatusInEffect(
+          { status: row.status, statusReason: row.statusReason },
+          billingEnabled,
+        );
   return {
     id: row.id,
     userId: row.user.id,
@@ -721,10 +825,11 @@ function memberView(row: MemberRow, showEmail: boolean): WorldMemberView {
     avatarUrl: row.user.avatarUrl,
     role: row.role,
     // A READ_ONLY member keeps the switch but can't use it.
-    isAdmin: row.role === "AUTHOR" && row.isAdmin && row.status === "ACTIVE",
-    status: row.status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
+    isAdmin: row.role === "AUTHOR" && row.isAdmin && status === "ACTIVE",
+    status,
     characters: row.characters.map((c): MemberCharacter => c.entity),
     joinedAt: row.createdAt.toISOString(),
+    overLimit: null,
   };
 }
 

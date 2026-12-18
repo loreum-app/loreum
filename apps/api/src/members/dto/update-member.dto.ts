@@ -9,6 +9,7 @@ import {
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type {
+  KeepMemberRequest,
   MemberRole,
   SetMemberCharactersRequest,
   UpdateMemberRequest,
@@ -36,4 +37,13 @@ export class SetMemberCharactersDto implements SetMemberCharactersRequest {
   @IsString({ each: true })
   @MaxLength(100, { each: true })
   entityIds!: string[];
+}
+
+export class KeepMemberDto implements KeepMemberRequest {
+  @ApiProperty({
+    description:
+      "Keep the member active while the plan doesn't cover everyone.",
+  })
+  @IsBoolean()
+  kept!: boolean;
 }

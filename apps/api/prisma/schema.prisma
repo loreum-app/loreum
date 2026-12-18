@@ -1653,6 +1653,12 @@ model Subscription {
   readOnlyAfter          DateTime?
   /// The world the owner chose to keep editing while over the limit.
   keptProjectId          String?
+  /// When the account was told its plan no longer covers all its
+  /// Authors/GMs or a world's players. Null while it is within those limits.
+  membersOverLimitSince  DateTime?
+  /// When the members past those limits become read-only: the notice's
+  /// start plus the notice period. Kept until the account is within them.
+  membersReadOnlyAfter   DateTime?
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 
@@ -1822,7 +1828,8 @@ model ContentReference {
 model OutboundEmail {
   id                String    @id @default(cuid())
   /// OPS_ALERT for alerts to the operator; PLAN_LIMIT_NOTICE for an owner
-  /// whose plan no longer covers all their worlds; EMAIL_VERIFICATION_CODE
+  /// whose plan no longer covers all their worlds; MEMBER_LIMIT_NOTICE for
+  /// one whose plan no longer covers all their members; EMAIL_VERIFICATION_CODE
   /// for an account's address code.
   kind              String
   /// The period a recurring email covers; at most one is sent per kind and
@@ -1878,6 +1885,9 @@ model WorldMember {
   status        MemberStatus @default(ACTIVE)
   /// Why status is READ_ONLY: "plan_limit", or null.
   statusReason  String?
+  /// The owner chose to keep this member active while the account has more
+  /// members than its plan allows (see PlanLimitsService).
+  keptOverLimit Boolean      @default(false)
   /// Authors/GMs only: the admin rights switch.
   isAdmin       Boolean      @default(true)
   // Player abilities, used once comments, party notes, and per-member AI

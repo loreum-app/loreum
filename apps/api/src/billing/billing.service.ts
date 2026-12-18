@@ -67,13 +67,19 @@ export class BillingService {
 
   /** The account page's billing section. */
   async summary(userId: string) {
-    const [entitlements, subscription, overLimit, worldAllowance] =
-      await Promise.all([
-        this.entitlements.summary(userId),
-        this.prisma.subscription.findUnique({ where: { userId } }),
-        this.planLimits.notice(userId),
-        this.planLimits.worldAllowance(userId),
-      ]);
+    const [
+      entitlements,
+      subscription,
+      overLimit,
+      membersOverLimit,
+      worldAllowance,
+    ] = await Promise.all([
+      this.entitlements.summary(userId),
+      this.prisma.subscription.findUnique({ where: { userId } }),
+      this.planLimits.notice(userId),
+      this.planLimits.membersNotice(userId),
+      this.planLimits.worldAllowance(userId),
+    ]);
     const paid = subscription !== null && paysForPlan(subscription);
     return {
       ...entitlements,
@@ -93,6 +99,7 @@ export class BillingService {
       canManageBilling:
         this.config.billing.enabled && subscription?.externalCustomerId != null,
       overLimit,
+      membersOverLimit,
       worldAllowance,
     };
   }

@@ -8,14 +8,24 @@ import {
   OnApplicationBootstrap,
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { Plan } from "../../generated/prisma/client";
+import type { Plan, WorldKind } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import type { OutgoingMessage } from "../mail/outbound-mail";
 import { PrismaService } from "../prisma/prisma.service";
+import { roleLabel } from "../members/member-labels";
+import { PLAN_LIMIT_REASON } from "../world-access/world-viewer";
 import { PLAN_LIMITS } from "./entitlements.service";
 import { readAccountPlan } from "./account-plan";
+import {
+  isOverLimit,
+  type MemberLimitGroup,
+  type MemberLimits,
+  type MemberLimitWorld,
+  readMemberLimits,
+  stayingKeys,
+} from "./member-limits";
 
 /** Days between the over-limit notice and the extra worlds becoming read-only. */
 export const OVER_LIMIT_NOTICE_DAYS = 30;
@@ -32,6 +42,38 @@ export interface OverLimitNotice {
   keptProjectId: string | null;
   /** The worlds the limit applies to, most recently changed first. */
   worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
+}
+
+/**
+ * An account whose plan no longer covers all its Authors/GMs, or all the
+ * players of one of its worlds, as the account page shows it.
+ */
+export interface MemberLimitNotice {
+  since: Date;
+  /** When the members past the limits become (or became) read-only. */
+  readOnlyAfter: Date;
+  /** Set when the account has more Authors/GMs than its plan's seats. */
+  authors: MemberLimitCount | null;
+  /** The worlds that have more players than the plan allows. */
+  worlds: (MemberLimitWorld & MemberLimitCount)[];
+}
+
+export interface MemberLimitCount {
+  limit: number;
+  /** Members the limit counts, read-only ones included. */
+  count: number;
+  /** For Authors/GMs, the kinds of world they are in, to name the role. */
+  kinds: WorldKind[];
+}
+
+/** One world's members under an open member notice, for its Members page. */
+export interface WorldMemberLimits {
+  since: Date;
+  readOnlyAfter: Date;
+  authors: MemberLimitCount | null;
+  players: MemberLimitCount | null;
+  /** Members of a group past its limit: whether the owner kept them, and whether they stay active. */
+  members: Map<string, { kept: boolean; staysActive: boolean }>;
 }
 
 /** The new worlds a plan allows and those that count against it. */
@@ -154,22 +196,120 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     return { limit, used };
   }
 
-  /** Brings one account's notice and read-only worlds up to date. */
+  /**
+   * Brings one account's notices, read-only worlds, and read-only members
+   * up to date.
+   */
   async reconcile(userId: string): Promise<void> {
     if (!this.config.billing.enabled) return;
     const now = this.clock.now();
-    const opened = await this.prisma.$transaction((tx) =>
-      this.settle(tx, userId, now),
+    const [opened, openedMembers] = await this.prisma.$transaction(
+      async (tx) => [
+        await this.settle(tx, userId, now),
+        await this.settleMembers(tx, userId),
+      ],
     );
     if (opened) await this.sendNotice(userId, opened);
+    if (openedMembers) await this.sendMembersNotice(userId, openedMembers);
   }
 
   /**
-   * Reconciles every account that may be over its limit: those on a plan
-   * with a world limit, those with an open notice, and accounts without a
+   * Applies the member limits in the caller's transaction, for a change to
+   * an owner's members that frees a seat or a place: a member who was made
+   * read-only becomes active in the same transaction, before anyone else
+   * can take it. Returns the notice when this call opened it; pass it to
+   * sendMembersNotice after commit. Does nothing while billing is off.
+   */
+  async settleMembers(
+    tx: Tx,
+    ownerId: string,
+  ): Promise<OpenedMemberNotice | null> {
+    if (!this.config.billing.enabled) return null;
+    const now = this.clock.now();
+    await lockAccount(tx, ownerId);
+    const account = await readAccountPlan(tx, ownerId, now);
+    const limits = await readMemberLimits(tx, ownerId, account);
+    const groups = memberGroups(limits);
+    const subscription = account.subscription;
+
+    if (!groups.some(isOverLimit)) {
+      if (subscription?.membersOverLimitSince != null) {
+        await tx.subscription.update({
+          where: { userId: ownerId },
+          data: { membersOverLimitSince: null, membersReadOnlyAfter: null },
+        });
+      }
+      await tx.worldMember.updateMany({
+        where: {
+          project: { ownerId },
+          status: "READ_ONLY",
+          statusReason: PLAN_LIMIT_REASON,
+        },
+        data: { status: "ACTIVE", statusReason: null },
+      });
+      // A later notice starts without the choices made for this one.
+      await tx.worldMember.updateMany({
+        where: { project: { ownerId }, keptOverLimit: true },
+        data: { keptOverLimit: false },
+      });
+      return null;
+    }
+
+    if (subscription?.membersOverLimitSince == null) {
+      const readOnlyAfter = new Date(
+        now.getTime() + OVER_LIMIT_NOTICE_DAYS * DAY_MS,
+      );
+      await tx.subscription.upsert({
+        where: { userId: ownerId },
+        create: {
+          userId: ownerId,
+          plan: "FREE",
+          status: "ACTIVE",
+          membersOverLimitSince: now,
+          membersReadOnlyAfter: readOnlyAfter,
+        },
+        update: {
+          membersOverLimitSince: now,
+          membersReadOnlyAfter: readOnlyAfter,
+        },
+      });
+      return { since: now, readOnlyAfter, ...overLimitCounts(limits) };
+    }
+
+    if (
+      subscription.membersReadOnlyAfter !== null &&
+      now >= subscription.membersReadOnlyAfter
+    ) {
+      const readOnly: string[] = [];
+      const active: string[] = [];
+      for (const group of groups) {
+        const staying = stayingKeys(group);
+        for (const entry of group.entries) {
+          (staying.has(entry.key) ? active : readOnly).push(...entry.memberIds);
+        }
+      }
+      await tx.worldMember.updateMany({
+        where: { id: { in: readOnly }, status: "ACTIVE" },
+        data: { status: "READ_ONLY", statusReason: PLAN_LIMIT_REASON },
+      });
+      await tx.worldMember.updateMany({
+        where: {
+          id: { in: active },
+          status: "READ_ONLY",
+          statusReason: PLAN_LIMIT_REASON,
+        },
+        data: { status: "ACTIVE", statusReason: null },
+      });
+    }
+    return null;
+  }
+
+  /**
+   * Reconciles every account that may be over a limit: those on a plan
+   * with a world limit, those with an open notice, accounts without a
    * subscription row (on Free) that own more counted worlds than Free
-   * allows. Run hourly by the plan-limits maintenance job. Returns how many
-   * accounts it checked.
+   * allows, and owners of worlds with members. Run hourly by the
+   * plan-limits maintenance job. Returns how many accounts it checked.
    */
   async reconcileAll(): Promise<number> {
     if (!this.config.billing.enabled) return 0;
@@ -177,6 +317,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       where: {
         OR: [
           { overLimitSince: { not: null } },
+          { membersOverLimitSince: { not: null } },
           { status: "CANCELED" },
           { plan: { in: plansWithWorldLimit() } },
         ],
@@ -195,9 +336,17 @@ export class PlanLimitsService implements OnApplicationBootstrap {
             },
             having: { ownerId: { _count: { gt: freeLimit } } },
           });
+    const withMembers = await this.prisma.project.findMany({
+      where: { members: { some: { status: { not: "REMOVED" } } } },
+      select: { ownerId: true },
+      distinct: ["ownerId"],
+    });
     const accounts = [
-      ...subscribed.map(({ userId }) => userId),
-      ...unsubscribed.map(({ ownerId }) => ownerId),
+      ...new Set([
+        ...subscribed.map(({ userId }) => userId),
+        ...unsubscribed.map(({ ownerId }) => ownerId),
+        ...withMembers.map(({ ownerId }) => ownerId),
+      ]),
     ];
     for (const userId of accounts) {
       try {
@@ -250,6 +399,171 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       });
       await this.settle(tx, userId, now);
     });
+  }
+
+  /**
+   * Chooses whether a member stays active while the account has more
+   * members than its plan allows. Keeping an Author/GM keeps the person in
+   * every one of the owner's worlds, since their seat is one. The owner
+   * can keep at most as many as the limit; after the deadline the choice
+   * applies at once.
+   */
+  async keepMember(
+    ownerId: string,
+    projectId: string,
+    memberId: string,
+    kept: boolean,
+  ): Promise<void> {
+    if (!this.config.billing.enabled) {
+      throw new NotFoundException("Billing is not enabled.");
+    }
+    const now = this.clock.now();
+    await this.prisma.$transaction(async (tx) => {
+      await lockAccount(tx, ownerId);
+      const member = await tx.worldMember.findFirst({
+        where: {
+          id: memberId,
+          projectId,
+          project: { ownerId },
+          status: { not: "REMOVED" },
+        },
+        select: {
+          id: true,
+          userId: true,
+          role: true,
+          project: { select: { name: true, kind: true } },
+        },
+      });
+      if (!member) throw new NotFoundException("Member not found");
+      const account = await readAccountPlan(tx, ownerId, now);
+      if (account.subscription?.membersOverLimitSince == null) {
+        throw new ConflictException(
+          "Your plan covers everyone in your worlds, so there is no one to choose.",
+        );
+      }
+      const limits = await readMemberLimits(tx, ownerId, account);
+      const { kind, name } = member.project;
+      const isAuthor = member.role === "AUTHOR";
+      const group = isAuthor
+        ? limits.authors
+        : limits.players.find((p) => p.world.id === projectId)?.group;
+      const label = `${roleLabel(kind, member.role)}s`;
+      if (!group || !isOverLimit(group)) {
+        throw new ConflictException(
+          isAuthor
+            ? `Your plan has a seat for each of your ${label}, so they all stay active.`
+            : `${name} has room for all its ${label.toLowerCase()}, so they all stay active.`,
+        );
+      }
+      const key = isAuthor ? member.userId : member.id;
+      if (kept) {
+        const others = group.entries.filter(
+          (entry) => entry.kept && entry.key !== key,
+        ).length;
+        if (others >= group.limit) {
+          throw new ConflictException(
+            group.limit === 0
+              ? `Your plan has no ${roleLabel(kind, "AUTHOR")} seats, so none can stay active. The Team plan adds seats.`
+              : `You can keep ${group.limit} ${group.limit === 1 ? roleLabel(kind, member.role) : label}${isAuthor ? "" : ` in ${name}`} active. Stop keeping someone else first.`,
+          );
+        }
+      }
+      await tx.worldMember.updateMany({
+        where: isAuthor
+          ? { userId: member.userId, role: "AUTHOR", project: { ownerId } }
+          : { id: member.id },
+        data: { keptOverLimit: kept },
+      });
+      await this.settleMembers(tx, ownerId);
+    });
+  }
+
+  /** The account's open member notice, or null when its plan covers its members. */
+  async membersNotice(ownerId: string): Promise<MemberLimitNotice | null> {
+    const state = await this.memberLimitState(ownerId);
+    if (!state) return null;
+    return {
+      since: state.since,
+      readOnlyAfter: state.readOnlyAfter,
+      ...overLimitCounts(state.limits),
+    };
+  }
+
+  /**
+   * One world's members under an open member notice: the counts of the
+   * groups past their limit, and for each of their members whether the
+   * owner kept them and whether they stay active. Null when no notice is
+   * open.
+   */
+  async worldMemberLimits(
+    ownerId: string,
+    projectId: string,
+  ): Promise<WorldMemberLimits | null> {
+    const state = await this.memberLimitState(ownerId);
+    if (!state) return null;
+    const { limits } = state;
+    const members = new Map<string, { kept: boolean; staysActive: boolean }>();
+    const describe = (
+      group: MemberLimitGroup,
+      inWorld: (id: string) => boolean,
+    ) => {
+      if (!isOverLimit(group)) return;
+      const staying = stayingKeys(group);
+      for (const entry of group.entries) {
+        for (const id of entry.memberIds.filter(inWorld)) {
+          members.set(id, {
+            kept: entry.kept,
+            staysActive: staying.has(entry.key),
+          });
+        }
+      }
+    };
+    const worldPlayers = limits.players.find((p) => p.world.id === projectId);
+    const worldMemberIds = new Set(
+      (
+        await this.prisma.worldMember.findMany({
+          where: { projectId, role: "AUTHOR" },
+          select: { id: true },
+        })
+      ).map(({ id }) => id),
+    );
+    describe(limits.authors, (id) => worldMemberIds.has(id));
+    if (worldPlayers) describe(worldPlayers.group, () => true);
+    return {
+      since: state.since,
+      readOnlyAfter: state.readOnlyAfter,
+      authors: isOverLimit(limits.authors) ? authorCount(limits) : null,
+      players:
+        worldPlayers && isOverLimit(worldPlayers.group)
+          ? {
+              limit: worldPlayers.group.limit,
+              count: worldPlayers.group.entries.length,
+              kinds: [worldPlayers.world.kind],
+            }
+          : null,
+      members,
+    };
+  }
+
+  private async memberLimitState(ownerId: string) {
+    if (!this.config.billing.enabled) return null;
+    const account = await readAccountPlan(
+      this.prisma,
+      ownerId,
+      this.clock.now(),
+    );
+    const subscription = account.subscription;
+    if (
+      !subscription?.membersOverLimitSince ||
+      !subscription.membersReadOnlyAfter
+    ) {
+      return null;
+    }
+    return {
+      since: subscription.membersOverLimitSince,
+      readOnlyAfter: subscription.membersReadOnlyAfter,
+      limits: await readMemberLimits(this.prisma, ownerId, account),
+    };
   }
 
   /** The account's open notice, or null when it is within its limit. */
@@ -404,6 +718,93 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       ].join("\n\n"),
     } satisfies OutgoingMessage);
   }
+
+  /** Emails the owner that the member notice opened. */
+  async sendMembersNotice(
+    ownerId: string,
+    notice: OpenedMemberNotice,
+  ): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: ownerId },
+      select: { email: true, emailVerified: true },
+    });
+    // As with the world notice, mail goes only to a verified address; the
+    // account page and the Members pages show the notice either way.
+    if (!user?.emailVerified) return;
+    const deadline = notice.readOnlyAfter.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+    const lines: string[] = [];
+    if (notice.authors) {
+      const label = authorsLabel(notice.authors.kinds);
+      lines.push(
+        notice.authors.limit === 0
+          ? `Your Loreum plan doesn't include ${label}, and your worlds have ${notice.authors.count}.`
+          : `Your Loreum plan has seats for ${notice.authors.limit} ${label}, and your worlds have ${notice.authors.count}.`,
+      );
+    }
+    for (const world of notice.worlds) {
+      const players = `${roleLabel(world.kind, "PLAYER").toLowerCase()}s`;
+      lines.push(
+        `${world.name} has ${world.count} ${players}, and your plan allows ${world.limit}: ${this.config.webUrl}/projects/${world.slug}/members`,
+      );
+    }
+    this.events.emit("email.send", {
+      kind: "MEMBER_LIMIT_NOTICE",
+      // One email per notice, however often it is reconciled.
+      periodKey: `${ownerId}:members:${notice.since.toISOString()}`,
+      to: [user.email],
+      subject: "Choose who stays active in your Loreum worlds",
+      text: [
+        ...lines,
+        `Choose who stays active by ${deadline} on each world's Members page. Without a choice, the people who joined most recently become read-only first.`,
+        "After that date the others become read-only: they can still read the world, but they can't change it. Nothing is deleted, and adding seats or upgrading your plan makes them active again.",
+        `Your plan: ${this.config.webUrl}/account#plan`,
+      ].join("\n\n"),
+    } satisfies OutgoingMessage);
+  }
+}
+
+/** The member notice as it opened, for its email. */
+export type OpenedMemberNotice = MemberLimitNotice;
+
+function memberGroups(limits: MemberLimits): MemberLimitGroup[] {
+  return [limits.authors, ...limits.players.map(({ group }) => group)];
+}
+
+function authorCount(limits: MemberLimits): MemberLimitCount {
+  return {
+    limit: limits.authors.limit,
+    count: limits.authors.entries.length,
+    kinds: limits.authorKinds,
+  };
+}
+
+function overLimitCounts(
+  limits: MemberLimits,
+): Pick<MemberLimitNotice, "authors" | "worlds"> {
+  return {
+    authors: isOverLimit(limits.authors) ? authorCount(limits) : null,
+    worlds: limits.players
+      .filter(({ group }) => isOverLimit(group))
+      .map(({ world, group }) => ({
+        ...world,
+        limit: group.limit,
+        count: group.entries.length,
+        kinds: [world.kind],
+      })),
+  };
+}
+
+/** "Authors", "GMs", or "Authors and GMs", by the kinds of world they're in. */
+function authorsLabel(kinds: WorldKind[]): string {
+  const labels = [...new Set(kinds.map((kind) => roleLabel(kind, "AUTHOR")))];
+  return labels.length === 0
+    ? "Authors"
+    : labels.map((l) => `${l}s`).join(" and ");
 }
 
 interface OpenedNotice {

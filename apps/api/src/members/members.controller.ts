@@ -19,6 +19,7 @@ import type { WorldViewer } from "../world-access/world-viewer";
 import { CollaborationEnabledGuard } from "./collaboration.guard";
 import { CreateInviteDto } from "./dto/create-invite.dto";
 import {
+  KeepMemberDto,
   SetMemberCharactersDto,
   UpdateMemberDto,
 } from "./dto/update-member.dto";
@@ -76,6 +77,20 @@ export class MembersController {
     @Body() dto: UpdateMemberDto,
   ) {
     return this.members.update(viewer, memberId, dto);
+  }
+
+  @WorldAccess("owner")
+  @Put(":memberId/kept")
+  @ApiOperation({
+    summary:
+      "Choose whether a member stays active while the plan doesn't cover everyone",
+  })
+  keep(
+    @Viewer() viewer: WorldViewer,
+    @Param("memberId") memberId: string,
+    @Body() dto: KeepMemberDto,
+  ) {
+    return this.members.keep(viewer, memberId, dto.kept);
   }
 
   @WorldAccess("admin")

@@ -3,16 +3,46 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { Project } from "../../generated/prisma/client";
+import type { Project, WorldMember } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   grantAllows,
+  memberStatusInEffect,
   type WorldAccessGrant,
   type WorldAccessLevel,
   type WorldPrincipal,
   type WorldViewer,
 } from "./world-viewer";
+
+const OWNER_GRANT: WorldAccessGrant = {
+  role: "OWNER",
+  isAdmin: true,
+  member: null,
+};
+
+const MEMBER_GRANT_SELECT = {
+  id: true,
+  role: true,
+  status: true,
+  statusReason: true,
+  isAdmin: true,
+} as const;
+
+type MemberGrantRow = Pick<
+  WorldMember,
+  "id" | "role" | "status" | "statusReason" | "isAdmin"
+>;
+
+const ACCESSIBLE_WORLD_SELECT = {
+  id: true,
+  slug: true,
+  name: true,
+  ownerId: true,
+} as const;
+
+/** A world as worldsOf lists it. */
+export type AccessibleWorld = Pick<Project, "id" | "slug" | "name" | "ownerId">;
 
 /**
  * Decides who may use a world and makes the WorldViewer that the rest of a
@@ -61,23 +91,61 @@ export class WorldAccessService {
     project: Pick<Project, "id" | "ownerId">,
     userId: string,
   ): Promise<WorldAccessGrant | null> {
-    if (project.ownerId === userId) {
-      return { role: "OWNER", isAdmin: true, member: null };
-    }
+    if (project.ownerId === userId) return OWNER_GRANT;
     if (!this.config.collaboration.enabled) return null;
     const member = await this.prisma.worldMember.findUnique({
       where: { projectId_userId: { projectId: project.id, userId } },
-      select: { id: true, role: true, status: true, isAdmin: true },
+      select: MEMBER_GRANT_SELECT,
     });
-    if (!member || member.status === "REMOVED") return null;
+    return member && this.memberGrant(member);
+  }
+
+  /**
+   * Every world the user owns or belongs to, with who they are in it, by the
+   * rules of accessOf. Owned worlds come first, then shared ones, each by
+   * name.
+   */
+  async worldsOf(
+    userId: string,
+  ): Promise<{ project: AccessibleWorld; grant: WorldAccessGrant }[]> {
+    const [owned, memberships] = await Promise.all([
+      this.prisma.project.findMany({
+        where: { ownerId: userId },
+        select: ACCESSIBLE_WORLD_SELECT,
+        orderBy: { name: "asc" },
+      }),
+      this.config.collaboration.enabled
+        ? this.prisma.worldMember.findMany({
+            where: { userId, status: { not: "REMOVED" } },
+            select: {
+              ...MEMBER_GRANT_SELECT,
+              project: { select: ACCESSIBLE_WORLD_SELECT },
+            },
+            orderBy: { project: { name: "asc" } },
+          })
+        : Promise.resolve([]),
+    ]);
+    return [
+      ...owned.map((project) => ({ project, grant: OWNER_GRANT })),
+      ...memberships.flatMap(({ project, ...member }) => {
+        const grant = this.memberGrant(member);
+        return grant ? [{ project, grant }] : [];
+      }),
+    ];
+  }
+
+  private memberGrant(member: MemberGrantRow): WorldAccessGrant | null {
+    if (member.status === "REMOVED") return null;
+    const status = memberStatusInEffect(
+      { status: member.status, statusReason: member.statusReason },
+      this.config.billing.enabled,
+    );
     return {
       role: member.role,
       // A READ_ONLY member edits nothing, admin settings included.
       isAdmin:
-        member.role === "AUTHOR" &&
-        member.isAdmin &&
-        member.status === "ACTIVE",
-      member: { id: member.id, status: member.status },
+        member.role === "AUTHOR" && member.isAdmin && status === "ACTIVE",
+      member: { id: member.id, status },
     };
   }
 
