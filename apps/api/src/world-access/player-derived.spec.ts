@@ -506,6 +506,47 @@ describe("What players can derive (integration)", () => {
       ]);
     });
 
+    it("refuse a character the player doesn't play before counting any of its names", async () => {
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      const aliases = Array.from({ length: 30 }, (_, i) => ({
+        name: `Alias ${i}`,
+      }));
+
+      await as(player, "patch", world("/entities/vela"))
+        .send({ namesPatch: { add: aliases } })
+        .expect(403);
+      const own = await as(player, "patch", world("/entities/kael")).send({
+        name: "Kael Storm",
+      });
+
+      expect(own.status).toBe(200);
+    });
+
+    it("count a name the character secretly has like any other", async () => {
+      await prisma.entityName.create({
+        data: { entityId: kaelId, name: "Shade", secret: true, position: 0 },
+      });
+
+      await as(player, "patch", world("/entities/kael")).send({
+        namesPatch: {
+          add: [
+            { name: "Shade" },
+            ...Array.from({ length: 29 }, (_, i) => ({ name: `Alias ${i}` })),
+          ],
+        },
+      });
+      const next = await as(player, "patch", world("/entities/kael")).send({
+        name: "Kael Storm",
+      });
+
+      expect([next.status, next.body.message]).toEqual([
+        400,
+        "Choose a different name.",
+      ]);
+    });
+
     it("test no more names than the limit allows when renames run in parallel", async () => {
       await prisma.entity.createMany({
         data: Array.from({ length: 40 }, (_, i) => ({

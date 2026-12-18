@@ -2,7 +2,9 @@ import { Injectable } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
+import { shownName } from "../projects/story-cutoff";
 import {
+  assertOwnCharacter,
   namesGiven,
   namesTheCharacter,
   PlayerNameRefused,
@@ -26,7 +28,8 @@ export const PLAYER_NAMES_TESTED_PER_HOUR = 30;
  * (see assertNamesFree). Before a write runs, every name it would test (a
  * name the character doesn't already have) is counted against the
  * player's limit in that world, in one atomic step in the rate limiter's
- * storage, so parallel writes can't pass the limit together. A write that
+ * storage, so parallel writes can't pass the limit together. Ownership is
+ * checked before anything is counted. A write that
  * would pass it is refused with the same answer as a taken name, without
  * looking at the names. Each refused name is written as a note for the
  * world's Authors/GMs, which the player can't read. Like the request
@@ -47,11 +50,14 @@ export class PlayerRenames {
     run: () => Promise<T>,
   ): Promise<T> {
     if (!namesTheCharacter(changes)) return run();
-    const tested = await this.namesTested(
-      viewer.project.id,
+    // Ownership first: nothing is counted or read for a record the player
+    // doesn't play.
+    const entityId = await assertOwnCharacter(
+      this.prisma,
+      viewer,
       characterSlug,
-      changes,
     );
+    const tested = await this.namesTested(viewer, entityId, changes);
     if (
       tested > 0 &&
       !(await this.limits.reserve(
@@ -76,29 +82,37 @@ export class PlayerRenames {
 
   /**
    * How many names a change would test: those, compared as links compare
-   * them, that the character doesn't already have. A saved sheet that
-   * repeats the character's names tests none.
+   * them, that differ from the names the player sees on the character. A
+   * saved sheet that resends the names it shows tests none. The comparison
+   * uses only names the player sees, never secret or hidden ones, so the
+   * count can't tell them whether the character has a name secretly.
    */
   private async namesTested(
-    projectId: string,
-    characterSlug: string,
+    viewer: WorldViewer,
+    entityId: string,
     changes: Record<string, unknown>,
   ): Promise<number> {
-    const character = await this.prisma.entity.findUnique({
-      where: { projectId_slug: { projectId, slug: characterSlug } },
-      select: { name: true, names: { select: { name: true } } },
+    const visibility = await viewer.visibility();
+    const character = await this.prisma.entity.findUniqueOrThrow({
+      where: { id: entityId },
+      select: {
+        id: true,
+        name: true,
+        names: { select: { id: true, name: true, secret: true } },
+      },
     });
-    const own = new Set(
-      character
-        ? [character.name, ...character.names.map((n) => n.name)].map(
-            referenceKey,
-          )
-        : [],
+    const seen = new Set(
+      [
+        shownName(visibility.hidden, character),
+        ...character.names
+          .filter((n) => !n.secret && !visibility.hides(n.id))
+          .map((n) => n.name),
+      ].map(referenceKey),
     );
     return new Set(
       namesGiven(changes)
         .map(referenceKey)
-        .filter((key) => !own.has(key)),
+        .filter((key) => !seen.has(key)),
     ).size;
   }
 
