@@ -648,7 +648,6 @@ export class BillingService {
   }
 }
 
-/** Why an account on a complimentary plan can't start a checkout. */
 /**
  * Where Stripe sends the browser after checkout: back to `returnTo` with
  * checkout=success added, or to it unchanged when the customer cancels.
@@ -669,6 +668,7 @@ function checkoutReturnUrls(
   return { success: success.toString(), cancel: `${webUrl}${returnTo}` };
 }
 
+/** Why an account on a complimentary plan can't start a checkout. */
 function complimentaryCheckoutMessage(complimentary: {
   plan: string;
   endsAt: Date | null;
