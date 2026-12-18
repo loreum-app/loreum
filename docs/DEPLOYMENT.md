@@ -334,10 +334,13 @@ note and needs a maintenance window.
   published world the API purges the edge-cached pictures of what became
   hidden, so `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` need to be
   set wherever pictures are edge-cached.
-  Each write to a published world loads what the public may not see twice
-  (before and after the change) to find those pictures; if that fails it
-  purges all of the world's pictures, four URLs each, 30 to a Cloudflare
-  request.
+  A write that changes something the hidden set is read from (a secret
+  flag, the story cutoff, dates, other names, status changes) loads what
+  the public may not see before and after it to find those pictures; if
+  that fails it purges all of the world's pictures, four URLs each, 30 to a
+  Cloudflare request. Each API process opens up to 3 more database
+  connections for reading committed state during those writes; allow for
+  them in Postgres's `max_connections`.
   `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
   `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
   `20261231000600_member_notice_limits` adds the limits each member notice
