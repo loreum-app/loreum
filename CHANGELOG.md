@@ -2,47 +2,69 @@
 
 ## Unreleased
 
+### Sheets
+
+- A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
+- Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
+- Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
+- Score boxes with a calculated modifier, and a signed number format, replace the ability score and signed number options.
+- Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
+- A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
+- Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
+- Each section of a sheet has its own Edit button and saves only its own values.
+- Tables on a sheet show one card per row on a phone.
+- Each type has a switch that hides its sheet from the public wiki and keeps its summary fields.
+- New 5e campaign worlds get sheets with hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception.
+- The history names table rows that were added, removed, changed, or moved, and where a moved row went.
+- AI apps can add, change, or remove single table rows without resending the whole table.
+
+### Members and players
+
 - Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters.
-- Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.
-- Players can open the world and read everything that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
-- Players can edit their own characters' text, other names, custom fields, and pictures, and undo their own changes.
-- Owners and GMs can view the world as one of their players from the Members page, without being able to change anything.
-- Players with AI connections turned on can connect an AI app or make an API key, which reads what they read and edits only their characters.
-- Read-only members can still connect an AI app, with read-only access.
-- A picture of a published world opens for readers only when something they can see uses it.
-- Players see only their own changes in a world's history, and can undo them, renames included.
-- Viewing the world as a player shows only the pictures that player could open.
-- Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
-- Members can keep private notes that nobody else reads, write notes to the GM or the whole party, and write session notes about timeline events together.
-- An author can add a session note to the world, as an event's description or a new lore article.
-- Members can download the notes they wrote, and world backups include comments and shared notes.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
 - The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
-- When your plan stops covering everyone in your worlds, you get 30 days to choose who stays active; the others become read-only until there is room again.
+- Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.
+- Players can read everything in the world that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
+- Players can edit their own characters' text, other names, custom fields, and pictures, and see and undo their own changes in the history.
+- Owners and GMs can view the world as one of their players from the Members page, seeing only what that player sees and changing nothing.
+- Players with AI connections turned on can connect an AI app or make an API key, which reads what they read and edits only their characters.
+- Read-only members can still connect an AI app, with read-only access.
 - The page for connecting an AI app lists the worlds you belong to where your role can connect one.
 - The history names the person behind each change, including changes made with their API keys and AI apps.
-- The Features section has a page for maps and journeys.
-- The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
-- The documentation has a guide to maps and journeys.
-- Timeline event forms let you choose the characters and other entities involved, which places them on maps.
+- When your plan stops covering everyone in your worlds, you get time to choose who stays active; the others become read-only until there is room again.
+- Members who join before billing opens stay active on every plan.
+
+### Comments and notes
+
+- Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
+- Members can keep private notes, write notes to the GM or the whole party, and write session notes about timeline events together.
+- An author can add a session note to the world, as an event's description or a new lore article.
+- Members can download the notes they wrote, and world backups include comments and shared notes.
+
+### New worlds
+
 - Creating a world opens its own page, with room to compare templates and choose a plan.
 - Each available template has a button that starts a world from it.
 - Create-a-world buttons take signed-in writers straight to the new world, and others sign up first and come back to it.
 - After confirming your email address you return to the page you were on.
 - A new world named "New" gets a numbered address, because the new-world page uses the plain one.
-- Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
-- Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
-- The ability score and signed number options are replaced by score boxes with a calculated modifier and a signed number format.
-- Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
-- A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
-- MCP clients can add, change, or remove single table rows without resending the whole table.
-- The history names table rows that were added, removed, changed, or moved, and where a moved row went.
-- A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
-- Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
-- Each section of a sheet has its own Edit button and saves only its own values.
-- Tables on a sheet show one card per row on a phone.
-- New 5e campaign worlds get sheets with hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception.
-- Each type has a switch that hides its sheet from the public wiki and leaves its summary fields.
+
+### Timeline and maps
+
+- Timeline event forms let you choose the characters and other entities involved, which places them on maps.
+
+### Wiki
+
+- A picture of a published world opens for readers only when something they can see uses it.
+
+### Documentation
+
+- The documentation has guides to sheets, to members and players, and to maps and journeys.
+- The Features section has a page for maps and journeys.
+
+### Admin
+
+- The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 
 ### Fixes
 

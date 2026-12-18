@@ -61,8 +61,8 @@ WEB_URL=https://loreum.app
 # Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
 # settings are all or nothing, and BILLING_ENABLED=true needs them.
 BILLING_ENABLED=false
-# World members, invite links, and the Members page. Turn on only after the
-# previous deploy color is drained; see "World members" below.
+# World members, invite links, secrets, comments, and notes. Turn on only
+# after the previous deploy color is drained; see the 0.13.0 upgrade note.
 COLLABORATION_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
@@ -151,8 +151,10 @@ USER_EMAIL_ENABLED=true
 ALERT_EMAIL_TO=ops@example.com
 ```
 
-`DATABASE_POOL_SIZE` times the number of API processes, plus room for
-migrations and scripts, must stay below Postgres `max_connections`. The API
+Each API process opens up to `DATABASE_POOL_SIZE` connections, plus 3 for
+reading committed state while a change is saved (since 0.13.0). That sum
+times the number of API processes, plus room for migrations and scripts,
+must stay below Postgres `max_connections`. The API
 refuses to start if either variable is set to something other than a positive
 integer.
 
@@ -314,57 +316,115 @@ migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
 - **0.13.0 (unreleased):** Expand-only migrations and no maintenance window.
-  `20261231000000_world_members` adds the `world_members`, `world_invites`,
-  and `character_assignments` tables, `projects.kind`, and
-  `ledger_entries.actorUserId`. `20261231000300_comments_and_notes` adds
-  the `comments` and `member_notes` tables, and
-  `20261231000400_comment_roles_and_note_entries` adds two nullable columns
-  and a trigger that deletes an account's private notes when its user row
-  is deleted. `20261231000700_record_secrets` adds a `secret` column with a
-  false default to `entities`, `relationships`, `eras`, `timeline_events`,
-  and `lore_articles`. Leave `COLLABORATION_ENABLED` off during the deploy
-  and turn it on only after the previous color is drained: the previous
-  color's public wiki doesn't read the `secret` column, and the API refuses
-  to mark records secret while the flag is off. Each API process caches a
-  world's hidden records, keyed by a `visibility:version:<projectId>`
-  counter in Redis that every committed change moves on; with Redis down
-  the API loads them on every request. A script that writes to the
-  database directly, such as a backfill, doesn't move it, so caches may
-  show the old state for up to a minute, the cache's age limit. The same
-  holds during the blue/green switch for changes made through the previous
-  color, which doesn't move the counter. When the API can't move the
-  counter it logs an error and purges the change's pictures a second time
-  65 seconds later, after every process has dropped its cached copy. A
-  counter Redis has lost starts again from a random number, so a process
-  never mistakes an old copy for the current one. After each committed change in a
-  published world the API purges the edge-cached pictures the public could
-  open before it and can't open after it, so `CLOUDFLARE_ZONE_ID` and
-  `CLOUDFLARE_API_TOKEN` need to be set wherever pictures are edge-cached.
-  Only a write that changes something the hidden set is read from (a
-  secret flag, the story cutoff, dates, other names, status changes) or
-  takes a picture away from a record (its gallery, a map's picture or
-  place, a mention in text, a published manuscript) loads what the public
-  may not see to decide this; if that fails it purges all of the world's
-  pictures, four URLs each, 30 to a Cloudflare request. Each API process
-  opens up to 3 more database connections for reading committed state
-  during those writes; allow for them in Postgres's `max_connections`.
-  `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
-  `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
-  `20261231000600_member_notice_limits` adds the limits each member notice
-  announced to `subscriptions`, and `world_members.grandfathered`.
-  Members are grandfathered the way worlds are: everyone who is a member
+  Do these in order.
+  1. Before deploying, check Postgres `max_connections`. Each API process
+     opens up to 3 connections beyond `DATABASE_POOL_SIZE`, for reading
+     committed state while a change is saved, and both slots run during the
+     deploy, so allow for 2 × (`DATABASE_POOL_SIZE` + 3) plus room for
+     migrations and scripts.
+  2. Check that `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` are set
+     wherever images are edge-cached (see "Cloudflare edge caching of
+     images"). From this release, an image of a published world is public
+     only while a record the public can see uses it, and after each change
+     to a published world the API purges the images the change made
+     private.
+  3. Leave `COLLABORATION_ENABLED` off and deploy. The migrations, in order:
+     - `20261231000000_world_members` adds the `world_members`,
+       `world_invites`, and `character_assignments` tables,
+       `projects.kind` with a constant default, and the nullable
+       `ledger_entries.actorUserId`.
+     - `20261231000100_show_sheet_on_wiki` adds `showSheetOnWiki`, true by
+       default, to `entity_field_schemas` and `item_types`.
+     - `20261231000300_comments_and_notes` adds the `comments` and
+       `member_notes` tables.
+     - `20261231000400_comment_roles_and_note_entries` adds two nullable
+       columns, and a trigger that deletes an account's private notes when
+       its user row is deleted.
+     - `20261231000500_member_plan_limits` adds
+       `subscriptions.membersOverLimitSince`,
+       `subscriptions.membersReadOnlyAfter`, and
+       `world_members.keptOverLimit`.
+     - `20261231000600_member_notice_limits` adds the limits each member
+       notice announced to `subscriptions`, and
+       `world_members.grandfathered`.
+     - `20261231000700_record_secrets` adds `secret`, false by default, to
+       `entities`, `relationships`, `eras`, `timeline_events`, and
+       `lore_articles`.
+  4. Wait until the deploy has finished and the previous slot is drained:
+     its traffic has moved and its workers have paused. Until then, the
+     previous release's public wiki ignores `secret` and the sheet switch,
+     and writes history entries without a person.
+  5. Purge the images cached at the edge under the API's `/v1/images/`
+     path, by prefix where the Cloudflare plan offers it, or with Purge
+     Everything. The previous release served every image of a published
+     world as public, and Cloudflare keeps those copies for up to a day.
+  6. Run `pnpm --filter api db:backfill-actor-users` in the live slot's
+     checkout, to record the person behind history entries written before
+     the switch. It is safe to re-run, so run it again after any rollback
+     and roll forward.
+  7. Set `COLLABORATION_ENABLED=true` in `/opt/loreum-shared/env/api.env`
+     and restart the live slot's API
+     (`pm2 restart loreum-api-<slot> --update-env`), which drops requests
+     for up to a minute (see "Blue/green deploys"). Until the flag is on,
+     the API hides the members, invites, comments, and notes routes and
+     tools, gives members no access, and refuses to mark records secret.
+
+  Each API process caches a world's hidden records, keyed by a
+  `visibility:version:<projectId>` counter in Redis that every committed
+  change moves on. With Redis down the API loads them on every request. A
+  script that writes to the database directly, such as a backfill, doesn't
+  move the counter, so caches may show the old state for up to a minute,
+  the cache's age limit. When the API can't move the counter it logs an
+  error and purges the change's images a second time 65 seconds later,
+  after every process has dropped its cached copy. A counter Redis has lost
+  starts again from a random number, so a process never mistakes an old
+  copy for the current one.
+
+  Only a change to something the hidden set is read from (a secret flag,
+  the story cutoff, dates, other names, status changes), or one that takes
+  an image away from a record (its gallery, a map's image or place, a
+  mention in text, a published manuscript), reads committed state to
+  decide which images to purge. If that read fails, the API purges all of
+  the world's images, four URLs each, 30 to a Cloudflare request.
+
+  Members are grandfathered the way worlds are. Everyone who is a member
   when the API first starts with `BILLING_ENABLED=true`, and everyone who
   joins while it is off, never counts toward a plan's Author/GM seats or
   players and never becomes read-only. A grandfathered member whose role
-  the owner changes counts from then on. Members who join after billing
-  has started count.
-  Once the previous color is drained, run
-  `pnpm --filter api db:backfill-actor-users` to record the person behind
-  history entries written before this release, including those the
-  previous color wrote during the deploy.
-  Before rolling back to a release older than 0.13.0, turn
-  `COLLABORATION_ENABLED` off: the older image guard accepts any API key of
-  a world, so a key a member made would read the world's private images.
+  the owner changes counts from then on, and members who join after
+  billing has started count.
+
+  Before rolling back to a release older than 0.13.0:
+  1. Set `COLLABORATION_ENABLED=false` and restart the 0.13.0 slot's API,
+     so that slot, which keeps running after the switch, gives members no
+     access either.
+  2. Revoke the API keys and AI connections that members made. Older
+     releases treat every key and AI connection of a world as the owner's,
+     with full access to the world and its private images:
+
+     ```sql
+     UPDATE api_keys k SET "revokedAt" = now() FROM projects p
+      WHERE k."projectId" = p.id AND k."userId" <> p."ownerId"
+        AND k."revokedAt" IS NULL;
+     UPDATE mcp_connections c SET "revokedAt" = now() FROM projects p
+      WHERE c."projectId" = p.id AND c."userId" <> p."ownerId"
+        AND c."revokedAt" IS NULL;
+     ```
+
+  3. Older releases show records marked secret on the public wiki, and
+     sheets whose type has the wiki switch off. This lists the published
+     worlds that have secret records:
+
+     ```sql
+     SELECT p.slug FROM projects p
+      WHERE p.visibility <> 'PRIVATE' AND (
+        EXISTS (SELECT 1 FROM entities t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM relationships t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM eras t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM timeline_events t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM lore_articles t WHERE t."projectId" = p.id AND t.secret));
+     ```
+
 - **0.12.1:** No migrations, environment variables, or backfills, and no
   maintenance window.
 - **0.12.0:** Expand-only migrations and no maintenance window. Production
@@ -1135,7 +1195,7 @@ pages), stops the old slot after the switch, and writes `no-rollback`:
 
 **Resources.** Both slots run at once, so the server needs memory for two
 API and two web processes, and Postgres connections for two pools
-(`DATABASE_POOL_SIZE` each). Each deploy replaces the idle slot's build, so
+(`DATABASE_POOL_SIZE` plus 3 each). Each deploy replaces the idle slot's build, so
 builds don't accumulate; the script refuses to start with less than
 `MIN_FREE_MB` free.
 
@@ -1790,8 +1850,10 @@ Authorization`, which Cloudflare never caches. When an image stops being
 public, the API queues a purge of every URL it is served at (the original and
 each `?w=` width) through Cloudflare's purge API: a world going from public or
 unlisted to private, a public world deleted, an image removed from a public
-world's gallery, an image deleted by the nightly sweep, and an avatar
-unpublished or replaced. Purges run on the maintenance queue's retry ladder;
+world's gallery, an image deleted by the nightly sweep, an avatar
+unpublished or replaced, and, since 0.13.0, an image of a published world
+that a change leaves no publicly visible record using (see the 0.13.0
+upgrade note). Purges run on the maintenance queue's retry ladder;
 one that fails every try stays in the failed set and is counted in
 `loreum_queue_failed_jobs`.
 
