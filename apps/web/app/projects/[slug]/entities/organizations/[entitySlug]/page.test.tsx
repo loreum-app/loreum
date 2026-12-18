@@ -73,6 +73,7 @@ function membership(
   fields: Partial<EntityHubRelationship> & Pick<EntityHubRelationship, "id">,
 ): EntityHub["targetRelationships"][number] {
   return {
+    secret: false,
     projectId: "project-1",
     sourceEntityId: member.id,
     targetEntityId: "alliance",

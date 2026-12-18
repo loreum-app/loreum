@@ -29,6 +29,7 @@ const config: TimelineConfig = {
 };
 
 const bellRings: TimelineEvent = {
+  secret: false,
   id: "event-1",
   projectId: "project-1",
   name: "The bell rings",

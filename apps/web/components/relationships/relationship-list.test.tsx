@@ -38,6 +38,7 @@ function relationship(
     Pick<Relationship, "id" | "label" | "sourceEntity" | "targetEntity">,
 ): Relationship {
   return {
+    secret: false,
     projectId: "project-1",
     sourceEntityId: fields.sourceEntity.id,
     targetEntityId: fields.targetEntity.id,

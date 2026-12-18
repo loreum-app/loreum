@@ -29,6 +29,7 @@ function timelineEvent(
   dateValue: number,
 ): TimelineEvent {
   return {
+    secret: false,
     id,
     projectId: "project-1",
     name,
