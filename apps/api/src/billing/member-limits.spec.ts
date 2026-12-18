@@ -500,7 +500,7 @@ describe("Plan member limits (integration)", () => {
     expect(await statuses()).toEqual({ Ravi: "ACTIVE", Priya: "ACTIVE" });
   });
 
-  it("refuses an AI connection for a GM the plan made read-only and leaves their world off the consent page", async () => {
+  it("lets a GM the plan made read-only connect an AI app to read their world", async () => {
     await setPlan("TEAM", 2);
     await addMember("Ravi", "AUTHOR", 1);
     const priya = await addMember("Priya", "AUTHOR", 2);
@@ -524,13 +524,17 @@ describe("Plan member limits (integration)", () => {
     const context = await as(priya, "get", "/oauth/consent")
       .query(authorize)
       .expect(200);
-    const refused = await as(priya, "post", "/oauth/consent")
+    const allowed = await as(priya, "post", "/oauth/consent")
       .send({ ...authorize, decision: "allow", projectSlug: saltmere.slug })
-      .expect(403);
+      .expect(200);
 
-    expect(context.body.projects).toEqual([]);
-    expect(refused.body.message).toBe(
-      "Your role in this world can't connect an AI app.",
+    // Read-only members can still read what their role allows, so their
+    // world is offered; the connection's tools are limited to reading.
+    expect(context.body.projects.map((p: { slug: string }) => p.slug)).toEqual([
+      saltmere.slug,
+    ]);
+    expect(new URL(allowed.body.redirect).searchParams.get("code")).toEqual(
+      expect.any(String),
     );
   });
 
