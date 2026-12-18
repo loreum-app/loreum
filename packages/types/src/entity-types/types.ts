@@ -12,6 +12,8 @@ export type FieldType =
   | "dice"
   /** A current value and a maximum, such as hit points: `{ current, max }`. */
   | "pool"
+  /** Rows with the columns the field defines: `[{ id, cells }]`. */
+  | "table"
   /** A value computed from a formula on every read; never stored. */
   | "calculated";
 
@@ -75,6 +77,8 @@ export interface FieldDefinition {
   maxFormula?: string;
   /** Calculated fields: the formula, over field keys, e.g. "damage * hits / cooldown". */
   formula?: string;
+  /** Table fields: the columns, in order. A table is always on the sheet. */
+  columns?: TableColumn[];
   /**
    * @deprecated 0.12 option, refused on save since 0.13; replaced by
    * `display: "box"` with a calculated `boxNote`. Readers ignore it on fields
@@ -99,6 +103,45 @@ export interface FieldDefinition {
    * of the type.
    */
   kind?: string;
+}
+
+/** The types a table column can have. */
+export type TableColumnType =
+  | "text"
+  | "number"
+  | "dice"
+  | "select"
+  | "multi_select"
+  | "boolean"
+  | "entity_ref"
+  | "calculated";
+
+/**
+ * One column of a table field. Options apply as they do to fields of the
+ * same type. A type alias, so schemas holding columns stay JSON values.
+ */
+export type TableColumn = {
+  key: string;
+  label: string;
+  type: TableColumnType;
+  options?: string[];
+  entityTypeId?: string;
+  unit?: string;
+  format?: NumberFormat;
+  decimals?: number;
+  min?: number;
+  max?: number;
+  /** Calculated columns: the formula, over the row's column keys and the record's fields. */
+  formula?: string;
+};
+
+/**
+ * One row of a table value. The id is a short random string, unique within
+ * the table, kept across edits and moves; cells are keyed by column key.
+ */
+export interface TableRow {
+  id: string;
+  cells: Record<string, unknown>;
 }
 
 /** A computed value: `display` is empty for an empty value or an error. */
