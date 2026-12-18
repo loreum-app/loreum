@@ -17,6 +17,7 @@ import { useCustomTypes } from "@/lib/custom-types-context";
 const labelMap: Record<string, string> = {
   "entity-types": "Entity Types",
   entities: "Entities",
+  fields: "Fields and sheets",
   relationships: "Relationships",
   timeline: "Timeline",
   maps: "Maps",
@@ -57,7 +58,10 @@ export function ProjectBreadcrumbs({
   const labelFor = (segment: string, index: number, href: string) => {
     if (labels[href]) return labels[href];
     if (labelMap[segment]) return labelMap[segment];
-    if (index === 1 && segments[0] === "entities") {
+    if (
+      index === 1 &&
+      (segments[0] === "entities" || segments[0] === "fields")
+    ) {
       const type = types?.find((t) => t.slug === segment);
       if (type) return type.name;
     }

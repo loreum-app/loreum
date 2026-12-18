@@ -39,8 +39,9 @@ export type TableColumnType =
  * One column of a table field. Cells are stored by `key`, as field values
  * are: numbers as numbers, multi_select as a list, entity_ref as the linked
  * entity's id, dice and text as strings; calculated columns store nothing.
+ * A type alias, so schemas holding columns stay JSON values.
  */
-export interface TableColumn {
+export type TableColumn = {
   key: string;
   label: string;
   type: TableColumnType;
@@ -64,7 +65,7 @@ export interface TableColumn {
   max?: number;
   /** calculated columns: the formula, over the row's columns and the record's fields. */
   formula?: string;
-}
+};
 
 /**
  * A stored table row. `id` is a short random string, unique within the

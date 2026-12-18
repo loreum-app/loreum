@@ -2,8 +2,8 @@ import type { FieldDefinition, FieldPlacement } from "@loreum/types";
 import { isEmptyFieldValue } from "@loreum/references";
 
 export {
-  abilityModifierLabel,
   formatFieldValue,
+  formatNumber,
   isEmptyFieldValue,
   readFieldValue,
   type ReadFieldValue,
@@ -89,43 +89,74 @@ export function fieldsPlacedIn(
 }
 
 /**
- * How a sheet lays a field out, by its type and display options: an ability
- * score as a score box with its modifier, long text as a block across the
- * sheet, a list of options as a cell two columns wide, and anything else as
- * a cell of the grid.
+ * How a sheet lays a field out, by its type and display options: a number or
+ * calculated value shown as a box as a score box, a pool as a bar, tick
+ * boxes, or a count, a table across the sheet, long text as a block, a list
+ * of options as a cell two columns wide, and anything else as a cell of the
+ * grid. A number saved with the 0.12 ability score option reads as a cell.
  */
-export type SheetCellKind = "score" | "block" | "wide" | "cell";
+export type SheetCellKind =
+  "box" | "pool" | "table" | "block" | "wide" | "cell";
 
 export function sheetCellKind(
-  field: Pick<FieldDefinition, "type" | "abilityModifier">,
+  field: Pick<FieldDefinition, "type" | "display">,
 ): SheetCellKind {
-  if (field.type === "number" && field.abilityModifier) return "score";
+  if (
+    (field.type === "number" || field.type === "calculated") &&
+    field.display === "box"
+  ) {
+    return "box";
+  }
+  if (field.type === "pool") return "pool";
+  if (field.type === "table") return "table";
   if (isBlockField(field)) return "block";
   if (field.type === "multi_select") return "wide";
   return "cell";
 }
 
-/** One section of a sheet: its score boxes, then its cells, then its blocks. */
+/**
+ * One section of a sheet: its score boxes, pools, cells, tables, and blocks,
+ * each in schema order.
+ */
 export interface SheetSection {
   /** Null for fields that belong to no section. */
   name: string | null;
-  scores: FieldDefinition[];
-  /** Cells and wide cells, in schema order. */
+  /** Every field of the section, in schema order. */
+  fields: FieldDefinition[];
+  boxes: FieldDefinition[];
+  pools: FieldDefinition[];
+  /** Cells and wide cells. */
   cells: FieldDefinition[];
+  tables: FieldDefinition[];
   blocks: FieldDefinition[];
 }
 
-/** Fields grouped as groupFieldsBySection does, each group split by layout. */
+/**
+ * Fields grouped as groupFieldsBySection does, each group split by layout.
+ * A calculated field that a score box shows as its note is left out of the
+ * cells, since the box shows it.
+ */
 export function sheetSections(schema: FieldDefinition[]): SheetSection[] {
-  return groupFieldsBySection(schema).map(({ name, fields }) => ({
-    name,
-    scores: fields.filter((f) => sheetCellKind(f) === "score"),
-    cells: fields.filter((f) => {
-      const kind = sheetCellKind(f);
-      return kind === "cell" || kind === "wide";
-    }),
-    blocks: fields.filter((f) => sheetCellKind(f) === "block"),
-  }));
+  const keys = new Set(schema.map((f) => f.key));
+  const notes = new Set(
+    schema
+      .filter((f) => sheetCellKind(f) === "box" && f.boxNote)
+      .map((f) => f.boxNote)
+      .filter((key): key is string => !!key && keys.has(key)),
+  );
+  return groupFieldsBySection(schema).map(({ name, fields }) => {
+    const of = (...kinds: SheetCellKind[]) =>
+      fields.filter((f) => kinds.includes(sheetCellKind(f)));
+    return {
+      name,
+      fields,
+      boxes: of("box"),
+      pools: of("pool"),
+      cells: of("cell", "wide").filter((f) => !notes.has(f.key)),
+      tables: of("table"),
+      blocks: of("block"),
+    };
+  });
 }
 
 export interface FieldSection {

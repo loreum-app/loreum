@@ -34,8 +34,8 @@ export function toEntityOption(projectSlug: string, e: Entity): EntityOption {
 }
 
 /**
- * The project's entities as options for entity_ref fields, loaded only when
- * the schema has such a field. `entities` is null while loading or when there
+ * The project's entities as options for entity_ref fields and table link
+ * columns, loaded only when the schema has one. `entities` is null while loading or when there
  * is nothing to load.
  */
 export function useEntityOptions(
@@ -47,7 +47,11 @@ export function useEntityOptions(
   /** Adds an entity created from a picker, so it can be selected at once. */
   add: (entity: Entity) => void;
 } {
-  const needed = schema.some((f) => f.type === "entity_ref");
+  const needed = schema.some(
+    (f) =>
+      f.type === "entity_ref" ||
+      (f.columns ?? []).some((c) => c.type === "entity_ref"),
+  );
   const [entities, setEntities] = useState<EntityOption[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 

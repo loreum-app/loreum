@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
-import { Button } from "@loreum/ui/button";
+import Link from "next/link";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import {
   Select,
   SelectContent,
@@ -30,7 +31,7 @@ import {
   EntityTypeColorPicker,
   pickerColor,
 } from "@/components/entity-type-color-picker";
-import { EntityFieldSchemaDialog } from "./entity-field-schema-dialog";
+import { designerPath } from "@/lib/sheet-designer";
 
 export type EditableEntityType = Pick<
   ItemType,
@@ -119,7 +120,6 @@ function EntityTypeForm({
   const [color, setColor] = useState(pickerColor(entityType.color));
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(startWithDelete);
-  const [fieldsOpen, setFieldsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const dirty =
@@ -231,24 +231,15 @@ function EntityTypeForm({
             Fields such as stats, units, and sections that every entry in this
             type has.
           </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setFieldsOpen(true)}
+          <Link
+            href={designerPath(projectSlug, entityType.slug)}
+            className={buttonVariants({ variant: "outline" })}
           >
             Edit fields
-          </Button>
+          </Link>
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
-
-      <EntityFieldSchemaDialog
-        open={fieldsOpen}
-        onOpenChange={setFieldsOpen}
-        projectSlug={projectSlug}
-        target={{ kind: "customType", typeSlug: entityType.slug }}
-        entityTypeLabel={entityType.name}
-      />
 
       <DialogFooter className="mt-4 sm:justify-between">
         <Button

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { FieldDefinition } from "@loreum/types";
+import type { CalculatedValues, FieldDefinition } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
 import { Label } from "@loreum/ui/label";
@@ -20,8 +20,16 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { readFieldValue } from "@/lib/field-values";
+import { numberForInput, numberFromInput } from "@/lib/sheet";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { referenceCandidates, type EntityOption } from "./use-entity-options";
+import {
+  CalculatedReadout,
+  DiceInput,
+  PoolInput,
+  TableInput,
+  type CreateLinkedRecord,
+} from "./sheet-inputs";
 
 const NO_OPTION = "__none__";
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -48,7 +56,15 @@ function LegacyNote({
 }
 
 function rangeHint(field: FieldDefinition): string | null {
-  const { min, max } = field;
+  // A percentage's range is stored as fractions and read as percentages.
+  const shown = (n: number | undefined) =>
+    n === undefined
+      ? undefined
+      : field.format === "percent"
+        ? `${numberForInput(n, "percent")}%`
+        : n;
+  const min = shown(field.min);
+  const max = shown(field.max);
   if (min !== undefined && max !== undefined) return `${min} to ${max}`;
   if (min !== undefined) return `At least ${min}`;
   if (max !== undefined) return `At most ${max}`;
@@ -68,8 +84,9 @@ function targetNoun(name: string): string {
 
 /**
  * The input for one custom field, typed by the field: number (with unit and
- * range), yes/no checkbox, select, multi-select, date, URL, entity picker, or
- * text. `value` may be a legacy stored value; one the input cannot show is
+ * range), yes/no checkbox, select, multi-select, date, URL, entity picker,
+ * dice, pool, table, or text. A calculated field shows its value, which
+ * can't be typed. `value` may be a legacy stored value; one the input cannot show is
  * explained under it and kept until the user replaces it.
  */
 export function FieldInput({
@@ -78,6 +95,8 @@ export function FieldInput({
   onChange,
   entities,
   onCreateEntity,
+  onCreateLinked,
+  calculated,
   idPrefix = "field",
 }: {
   field: FieldDefinition;
@@ -90,6 +109,10 @@ export function FieldInput({
    * the caller creates the entity and sets it as the field's value.
    */
   onCreateEntity?: (field: FieldDefinition, name: string) => void;
+  /** Creates a record from a table's link picker and selects it in the cell. */
+  onCreateLinked?: CreateLinkedRecord;
+  /** Live calculated values: calculated fields, pool maximums, table cells. */
+  calculated?: CalculatedValues;
   idPrefix?: string;
 }) {
   const { types } = useCustomTypes();
@@ -113,6 +136,40 @@ export function FieldInput({
   const text = typeof read === "string" ? read : "";
 
   switch (field.type) {
+    case "calculated":
+      return <CalculatedReadout field={field} calculated={calculated} />;
+    case "pool":
+      return (
+        <PoolInput
+          field={field}
+          id={id}
+          value={value}
+          calculated={calculated}
+          onChange={onChange}
+        />
+      );
+    case "dice":
+      return (
+        <DiceInput
+          id={id}
+          label={label}
+          value={value}
+          placeholder={field.description}
+          onChange={onChange}
+        />
+      );
+    case "table":
+      return (
+        <TableInput
+          field={field}
+          value={value}
+          onChange={onChange}
+          calculated={calculated}
+          entities={entities ?? null}
+          onCreateEntity={onCreateLinked}
+          idPrefix={idPrefix}
+        />
+      );
     case "number":
       return (
         <NumberFieldInput
@@ -405,12 +462,22 @@ function NumberFieldInput({
   onChange: (value: unknown) => void;
 }) {
   const [draft, setDraft] = useState(
-    typeof read === "number" ? String(read) : "",
+    typeof read === "number" ? String(numberForInput(read, field.format)) : "",
   );
+  // A percentage is typed as 25.3 and stored as 0.253; a roll to beat is
+  // typed as 3 and shown as 3+.
+  const suffix =
+    field.format === "percent" ? "%" : field.format === "target" ? "+" : "";
+  const bound = (n: number | undefined) =>
+    n === undefined ? undefined : numberForInput(n, field.format);
   const hint = rangeHint(field);
   const hintId = `${id}-hint`;
   const noteId = `${id}-note`;
-  const parsed = draft.trim() === "" ? null : Number(draft);
+  const typed = draft.trim() === "" ? null : Number(draft);
+  const parsed =
+    typeof typed === "number" && Number.isFinite(typed)
+      ? numberFromInput(typed, field.format)
+      : typed;
   const outOfRange =
     typeof parsed === "number" &&
     ((field.min !== undefined && parsed < field.min) ||
@@ -426,8 +493,8 @@ function NumberFieldInput({
       type="number"
       inputMode="decimal"
       value={draft}
-      min={field.min}
-      max={field.max}
+      min={bound(field.min)}
+      max={bound(field.max)}
       step={field.step ?? "any"}
       placeholder={field.description}
       aria-invalid={outOfRange || undefined}
@@ -438,7 +505,9 @@ function NumberFieldInput({
         if (next.trim() === "") onChange(null);
         else {
           const n = Number(next);
-          onChange(Number.isFinite(n) ? n : next);
+          onChange(
+            Number.isFinite(n) ? numberFromInput(n, field.format) : next,
+          );
         }
       }}
     />
@@ -449,9 +518,11 @@ function NumberFieldInput({
       {label}
       <InputGroup>
         {input}
-        {field.unit && (
+        {(suffix || field.unit) && (
           <InputGroupAddon align="inline-end">
-            <InputGroupText>{field.unit}</InputGroupText>
+            <InputGroupText>
+              {[suffix, field.unit].filter(Boolean).join(" ")}
+            </InputGroupText>
           </InputGroupAddon>
         )}
       </InputGroup>

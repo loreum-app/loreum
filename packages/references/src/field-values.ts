@@ -216,13 +216,3 @@ export function formatNumber(
     ? `${text}${field.unit}`
     : `${text} ${field.unit}`;
 }
-
-/**
- * The fifth edition modifier of an ability score, (score - 10) / 2 rounded
- * down, with its sign: "+3", "-1". The web sheet's score boxes for fields
- * saved with the 0.12 abilityModifier option use it until they are rebuilt.
- */
-export function abilityModifierLabel(score: number): string {
-  const modifier = Math.floor((score - 10) / 2);
-  return modifier < 0 ? String(modifier) : `+${modifier}`;
-}

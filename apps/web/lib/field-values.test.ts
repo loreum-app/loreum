@@ -243,7 +243,7 @@ describe("fieldPlacement", () => {
 });
 
 describe("sheetSections", () => {
-  it("lays out each section as score boxes, then cells, then long text, from field types alone", () => {
+  it("lays out each section as boxes, pools, cells, tables, and long text, from field types and display options", () => {
     const schema: FieldDefinition[] = [
       { key: "notes", label: "Notes", type: "textarea" },
       { key: "luck", label: "Luck", type: "number" },
@@ -251,7 +251,15 @@ describe("sheetSections", () => {
         key: "might",
         label: "Might",
         type: "number",
-        abilityModifier: true,
+        display: "box",
+        boxNote: "might_modifier",
+        section: "Scores",
+      },
+      {
+        key: "might_modifier",
+        label: "Might modifier",
+        type: "calculated",
+        formula: "floor((might - 10) / 2)",
         section: "Scores",
       },
       {
@@ -264,16 +272,18 @@ describe("sheetSections", () => {
       { key: "armor", label: "Armor", type: "number", section: "Combat" },
       { key: "tactics", label: "Tactics", type: "textarea", section: "Combat" },
       {
+        key: "attacks",
+        label: "Attacks",
+        type: "table",
+        columns: [{ key: "name", label: "Name", type: "text" }],
+        section: "Combat",
+      },
+      { key: "health", label: "Health", type: "pool", section: "Combat" },
+      {
         key: "skills",
         label: "Skills",
         type: "multi_select",
         options: ["Climb", "Swim"],
-        section: "Combat",
-      },
-      {
-        key: "inspired",
-        label: "Inspired",
-        type: "boolean",
         section: "Combat",
       },
     ];
@@ -282,17 +292,36 @@ describe("sheetSections", () => {
     expect(
       sheetSections(schema).map((section) => ({
         name: section.name,
-        scores: keys(section.scores),
+        boxes: keys(section.boxes),
+        pools: keys(section.pools),
         cells: keys(section.cells),
+        tables: keys(section.tables),
         blocks: keys(section.blocks),
       })),
     ).toEqual([
-      { name: null, scores: [], cells: ["luck"], blocks: ["notes"] },
-      { name: "Scores", scores: ["might", "wit"], cells: [], blocks: [] },
+      {
+        name: null,
+        boxes: [],
+        pools: [],
+        cells: ["luck"],
+        tables: [],
+        blocks: ["notes"],
+      },
+      {
+        name: "Scores",
+        boxes: ["might"],
+        pools: [],
+        // The modifier shows inside Might's box; the 0.12 option reads as a cell.
+        cells: ["wit"],
+        tables: [],
+        blocks: [],
+      },
       {
         name: "Combat",
-        scores: [],
-        cells: ["armor", "skills", "inspired"],
+        boxes: [],
+        pools: ["health"],
+        cells: ["armor", "skills"],
+        tables: ["attacks"],
         blocks: ["tactics"],
       },
     ]);

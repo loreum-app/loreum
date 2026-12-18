@@ -1,6 +1,10 @@
 "use client";
 
-import type { FieldDefinition, ItemType } from "@loreum/types";
+import type {
+  CalculatedValues,
+  FieldDefinition,
+  ItemType,
+} from "@loreum/types";
 import { Label } from "@loreum/ui/label";
 import {
   Select,
@@ -45,17 +49,19 @@ export interface ItemDetailsChange {
 }
 
 /**
- * An item's custom type and that type's fields, edited as one section
- * because the type decides which fields there are. Moving an item to another
- * type and filling in its fields is one save. The type and summary fields
- * form a panel of the rail, and sheet fields a sheet in the main column, so
- * the page receives both through `children` to place them.
+ * An item's custom type and that type's summary fields, edited as one
+ * section because the type decides which fields there are. Moving an item to
+ * another type and filling in its summary fields is one save. The type and
+ * summary fields form a panel of the rail, and the stored type's sheet
+ * fields a sheet in the main column, whose sections are edited one at a
+ * time; the page receives both through `children` to place them.
  */
 export function ItemDetailsPanel({
   projectSlug,
   itemTypes,
   itemType,
   storedFields,
+  calculated,
   draftKey,
   onSave,
   children,
@@ -65,7 +71,9 @@ export function ItemDetailsPanel({
   /** The item's current type, or null when it has none. */
   itemType: TypeOption | null;
   storedFields: FieldValues;
-  /** From sectionDraftKey. */
+  /** The item's calculated values from its last read. */
+  calculated?: CalculatedValues;
+  /** From sectionDraftKey; the sheet's sections keep their drafts under it. */
   draftKey: string;
   /** Receives the type when it changed and only the changed field values. */
   onSave: (change: ItemDetailsChange) => Promise<void>;
@@ -96,8 +104,11 @@ export function ItemDetailsPanel({
         change.itemTypeId =
           edited.itemTypeId === UNTYPED_VALUE ? null : edited.itemTypeId;
       }
+      // The sheet's sections save their own fields.
       const fields = changedFieldValues(
-        schemaOf(edited.itemTypeId).map((f) => f.key),
+        fieldsPlacedIn(schemaOf(edited.itemTypeId), "summary").map(
+          (f) => f.key,
+        ),
         storedFields,
         edited.fields,
       );
@@ -107,25 +118,19 @@ export function ItemDetailsPanel({
   });
 
   const editTypeId = section.values.itemTypeId;
-  // While editing, the fields follow the type chosen in the form.
-  const shownSchema = section.editing
-    ? schemaOf(editTypeId)
-    : (itemType?.fieldSchema ?? []);
   const setFields = (fields: FieldValues) =>
     section.setValues((current) => ({ ...current, fields }));
 
   const sheet = (
     <SheetSection
       title="Sheet"
-      section={section}
       projectSlug={projectSlug}
-      schema={shownSchema}
+      schema={itemType?.fieldSchema ?? []}
       stored={storedFields}
-      values={section.values.fields}
-      onValuesChange={setFields}
+      calculated={calculated}
+      draftKey={`${draftKey}/sheet`}
+      onSave={(fields) => onSave({ fields })}
       idPrefix="item-field"
-      // The type select keeps the rail's form, so the rail owns it.
-      ownsForm={false}
     />
   );
 
@@ -167,6 +172,7 @@ export function ItemDetailsPanel({
             projectSlug={projectSlug}
             schema={schemaOf(editTypeId)}
             stored={storedFields}
+            calculated={calculated}
             editing
             values={section.values.fields}
             onValuesChange={setFields}
@@ -178,6 +184,7 @@ export function ItemDetailsPanel({
           projectSlug={projectSlug}
           schema={itemType?.fieldSchema ?? []}
           stored={storedFields}
+          calculated={calculated}
           editing={false}
           values={storedFields}
           onValuesChange={() => {}}
@@ -190,14 +197,8 @@ export function ItemDetailsPanel({
           idPrefix="item-field"
         />
       )}
-      {/* The editor saves the type to the shared custom types, which this
-          panel reads, so new fields show without a reload. */}
       {!section.editing && itemType && (
-        <AddFieldButton
-          projectSlug={projectSlug}
-          target={{ kind: "customType", typeSlug: itemType.slug }}
-          entityTypeLabel={itemType.name}
-        />
+        <AddFieldButton projectSlug={projectSlug} typeSlug={itemType.slug} />
       )}
     </SignalPanel>
   );

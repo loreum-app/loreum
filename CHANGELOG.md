@@ -18,6 +18,10 @@
 - A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
 - MCP clients can add, change, or remove single table rows without resending the whole table.
 - The history names table rows that were added, removed, or changed.
+- A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
+- Sheets show pools as bars, tick boxes, or counts, tables of rows, and calculated values that update while you edit.
+- Each section of a sheet has its own Edit button and saves only its own values.
+- Tables on a sheet show one card per row on a phone.
 
 ### Fixes
 

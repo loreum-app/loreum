@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FieldDefinition, Project } from "@loreum/types";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CalculatedValues, FieldDefinition, Project } from "@loreum/types";
 import { api } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import type { FieldValues } from "@/lib/field-values";
 import { ProjectProvider } from "@/lib/project-context";
-import { SectionEditButton, useSectionEdit } from "./section-edit";
 import { SheetSection } from "./sheet-section";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -27,6 +26,30 @@ const schema: FieldDefinition[] = [
     label: "Speed",
     type: "number",
     unit: "ft",
+    placement: "sheet",
+    section: "Combat",
+  },
+  {
+    key: "damage",
+    label: "Damage",
+    type: "number",
+    placement: "sheet",
+    section: "Combat",
+  },
+  {
+    key: "cooldown",
+    label: "Cooldown",
+    type: "number",
+    unit: "s",
+    placement: "sheet",
+    section: "Combat",
+  },
+  {
+    key: "dps",
+    label: "DPS",
+    type: "calculated",
+    formula: "damage / cooldown",
+    decimals: 1,
     placement: "sheet",
     section: "Combat",
   },
@@ -52,53 +75,19 @@ function world(readOnlySince: string | null): Project {
   };
 }
 
-/**
- * A record's custom fields as a page builds them: the summary's Edit button
- * in the rail and the sheet in the main column, sharing one edit state.
- */
-function RecordFields({ stored }: { stored: FieldValues }) {
-  const section = useSectionEdit<FieldValues>({
-    draftKey: "project-1/entity-1/custom-fields",
-    initial: stored,
-    onSave: async () => {},
-  });
-  return (
-    <>
-      <aside aria-label="Summary">
-        <SectionEditButton section={section} label="summary" />
-        {section.editing && (
-          <div {...section.formProps}>
-            <label htmlFor="rank">Rank</label>
-            <input
-              id="rank"
-              value={String(section.values.rank ?? "")}
-              onChange={(e) =>
-                section.setValues({ ...section.values, rank: e.target.value })
-              }
-            />
-          </div>
-        )}
-      </aside>
-      <main>
-        <SheetSection
-          title="Character sheet"
-          section={section}
-          projectSlug="reach"
-          schema={schema}
-          stored={stored}
-          values={section.values}
-          onValuesChange={section.setValues}
-          idPrefix="custom-field"
-          ownsForm={false}
-        />
-      </main>
-    </>
-  );
-}
-
-function renderFields(
+function renderSheet(
   stored: FieldValues,
-  { readOnly = false }: { readOnly?: boolean } = {},
+  {
+    readOnly = false,
+    onSave = async () => {},
+    calculated,
+    fields = schema,
+  }: {
+    readOnly?: boolean;
+    onSave?: (changes: FieldValues) => Promise<void>;
+    calculated?: CalculatedValues;
+    fields?: FieldDefinition[];
+  } = {},
 ) {
   return render(
     <ProjectProvider
@@ -116,13 +105,34 @@ function renderFields(
           remove: () => {},
         }}
       >
-        <RecordFields stored={stored} />
+        <main>
+          <SheetSection
+            title="Character sheet"
+            projectSlug="reach"
+            schema={fields}
+            stored={stored}
+            calculated={calculated}
+            draftKey="project-1/entity-1/custom-fields/sheet"
+            onSave={onSave}
+            idPrefix="custom-field"
+          />
+        </main>
       </CustomTypesValueProvider>
     </ProjectProvider>,
   );
 }
 
 const main = () => screen.getByRole("main");
+
+beforeAll(() => {
+  // A wide screen, where a table is edited as rows of inputs.
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+});
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -131,7 +141,7 @@ beforeEach(() => {
 
 describe("SheetSection", () => {
   it("shows a blank sheet as one line with a button to fill it in", () => {
-    renderFields({ rank: "Captain" });
+    renderSheet({ rank: "Captain" });
 
     expect(main()).toHaveTextContent(/^No sheet yetFill in the sheet$/);
     expect(
@@ -139,82 +149,75 @@ describe("SheetSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows every sheet field, under its section, once one has a value", () => {
-    renderFields({ strength: 16 });
+  it("shows every section with its own Edit button once a field has a value", () => {
+    renderSheet({ strength: 16 });
 
     expect(
       screen.getByRole("heading", { name: "Character sheet" }),
     ).toBeInTheDocument();
-    expect(main()).not.toHaveTextContent("No sheet yet");
-    expect(main()).toHaveTextContent("Ability scores");
-    expect(main()).toHaveTextContent("Strength");
-    expect(main()).toHaveTextContent("Combat");
-    expect(main()).toHaveTextContent("Speed");
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),
+    ).toEqual(["Ability scores", "Combat"]);
+    expect(
+      screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Edit ability scores", "Edit combat"]);
   });
 
   it("shows nothing for a blank sheet in a read-only world", () => {
-    renderFields({}, { readOnly: true });
+    renderSheet({}, { readOnly: true });
 
     expect(main()).toBeEmptyDOMElement();
   });
 
-  it("opens the sheet form with every field from the blank sheet's button", () => {
-    renderFields({});
+  it("offers no Edit buttons on a filled sheet in a read-only world", () => {
+    renderSheet({ strength: 16 }, { readOnly: true });
 
-    fireEvent.click(screen.getByRole("button", { name: "Fill in the sheet" }));
-
-    expect(
-      screen.getByRole("spinbutton", { name: /Strength/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("spinbutton", { name: /Speed/ }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(main()).toHaveTextContent("Strength16");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("opens the full sheet form when the summary's edit opens", () => {
-    renderFields({});
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit summary" }));
-
-    expect(main()).not.toHaveTextContent("No sheet yet");
-    expect(
-      screen.getByRole("spinbutton", { name: /Strength/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("spinbutton", { name: /Speed/ }),
-    ).toBeInTheDocument();
-  });
-  it("puts focus in the sheet when the blank sheet's button opens the form", () => {
-    renderFields({});
+  it("opens the first section with focus in it from the blank sheet's button", () => {
+    renderSheet({});
 
     fireEvent.click(screen.getByRole("button", { name: "Fill in the sheet" }));
 
     expect(screen.getByRole("spinbutton", { name: /Strength/ })).toHaveFocus();
+    expect(
+      screen.queryByRole("spinbutton", { name: /Speed/ }),
+    ).not.toBeInTheDocument();
   });
 
-  it("puts focus in the sheet when the sheet's Edit button opens the form", () => {
-    renderFields({ strength: 16 });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Edit character sheet" }),
+  it("opens one section alone and sends only its changed values", async () => {
+    const onSave = vi.fn<(changes: FieldValues) => Promise<void>>(
+      async () => {},
+    );
+    renderSheet(
+      { strength: 16, speed: 30, damage: 8, cooldown: 2 },
+      { onSave, calculated: { dps: { value: 4, display: "4.0" } } },
     );
 
-    expect(screen.getByRole("spinbutton", { name: /Strength/ })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Edit combat" }));
+    expect(
+      screen.queryByRole("spinbutton", { name: /Strength/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Cooldown/ }), {
+      target: { value: "4" },
+    });
+    // The calculated value follows the typed cooldown before it is saved.
+    expect(screen.getByRole("status", { name: "DPS" })).toHaveTextContent(
+      "2.0",
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(onSave.mock.calls).toEqual([[{ cooldown: 4 }]]);
   });
 
-  it("puts focus in the rail when the summary's Edit button opens the form", () => {
-    renderFields({ strength: 16 });
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit summary" }));
-
-    expect(screen.getByRole("textbox", { name: "Rank" })).toHaveFocus();
-  });
-
-  it("closes the shared form on Escape in an unchanged sheet field", () => {
-    renderFields({ strength: 16 });
+  it("closes a section on Escape in an unchanged field", () => {
+    renderSheet({ strength: 16 });
     fireEvent.click(
-      screen.getByRole("button", { name: "Edit character sheet" }),
+      screen.getByRole("button", { name: "Edit ability scores" }),
     );
 
     act(() => {
@@ -227,7 +230,71 @@ describe("SheetSection", () => {
       screen.queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("textbox", { name: "Rank" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Edit ability scores" }),
+    ).toBeInTheDocument();
+  });
+
+  it("edits a table's rows, keeping their ids, and saves the whole table", async () => {
+    const onSave = vi.fn<(changes: FieldValues) => Promise<void>>(
+      async () => {},
+    );
+    const attacks: FieldDefinition = {
+      key: "attacks",
+      label: "Attacks",
+      type: "table",
+      placement: "sheet",
+      section: "Offense",
+      columns: [
+        { key: "name", label: "Name", type: "text" },
+        { key: "damage", label: "Damage", type: "number" },
+        { key: "cooldown", label: "Cooldown", type: "number" },
+        {
+          key: "dps",
+          label: "DPS",
+          type: "calculated",
+          formula: "damage / cooldown",
+          decimals: 1,
+        },
+      ],
+    };
+    renderSheet(
+      {
+        attacks: [
+          { id: "r1", cells: { name: "Psi blades", damage: 16, cooldown: 2 } },
+          { id: "r2", cells: { name: "Charge", damage: 8, cooldown: 4 } },
+        ],
+      },
+      { onSave, fields: [attacks] },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit offense" }));
+    fireEvent.change(
+      screen.getByRole("spinbutton", { name: "Cooldown, Psi blades" }),
+      { target: { value: "1" } },
+    );
+    expect(
+      screen.getByRole("status", { name: "DPS, Psi blades" }),
+    ).toHaveTextContent("16.0");
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Charge" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete row" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name, row 2" }), {
+      target: { value: "Shove" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    const saved = onSave.mock.calls[0]![0].attacks as {
+      id: string;
+      cells: Record<string, unknown>;
+    }[];
+    expect(saved).toEqual([
+      { id: "r1", cells: { name: "Psi blades", damage: 16, cooldown: 1 } },
+      { id: expect.stringMatching(/^[a-z0-9]{6}$/), cells: { name: "Shove" } },
+    ]);
+    expect(saved[1]!.id).not.toBe("r2");
   });
 });

@@ -32,6 +32,7 @@ import type {
   FormerSlug,
   GalleryImage,
   EntityHub as EntityHubRecord,
+  CalculatedValues,
 } from "@loreum/types";
 import { MapPin } from "lucide-react";
 import { useWorldReadOnly } from "@/lib/project-context";
@@ -57,6 +58,8 @@ interface EntityHub {
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
   formerSlugs: FormerSlug[];
+  /** The values of the record's calculated fields, computed on this read. */
+  calculated: CalculatedValues;
   statuses: EntityStatusChange[];
   location: {
     region: string | null;
@@ -203,8 +206,8 @@ export default function LocationDetailPage() {
     <CustomFieldsSection
       projectSlug={params.slug}
       entityType="LOCATION"
-      entityTypeLabel="Locations"
       customFields={entity.location?.customFields ?? {}}
+      calculated={entity.calculated}
       kind={entity.kind}
       onKindChange={(kind) => patch({ kind })}
       draftKey={draftKey("custom-fields")}
