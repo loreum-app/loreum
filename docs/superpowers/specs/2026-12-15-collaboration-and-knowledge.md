@@ -15,6 +15,7 @@ Decided on 2026-12-15 and 2026-12-17.
 - Players and Authors/GMs join through the same invite links and appear in the same member list. From that list the owner can upgrade a player to Author/GM, which needs a free paid seat.
 - Authors/GMs need the Team plan and take one paid seat each, priced at $12 a month or $120 a year. The world owner pays for the seats.
 - Pro allows players only, up to 10 per world, and no Authors/GMs. Free allows up to 3 players per world and no Authors/GMs. Team allows 10 players per seat, at the same rate as Pro.
+- A character can have more than one player, for example two players who alternate sessions. The owner and Authors/GMs with admin rights assign characters, take a character from a player, and give it to someone else, such as when a player leaves the table and another picks the character up.
 - Players edit only the characters assigned to them, keep private notes, and comment on wiki pages and records. They cannot change lore, the timeline, or other characters. They may also help write session notes about events that happened.
 - On their own character sheet a player edits the text fields, other names, stats and custom fields, and pictures. Status changes and relationships stay with the authors.
 - The GM hides things from players. The product models who can know what, beyond one public/secret flag.
@@ -221,15 +222,16 @@ model WorldInvite {
   @@map("world_invites")
 }
 
-/// A character played by a player. One player per character; a player may
-/// have several. Composite keys keep both in the same world.
+/// A character played by a player. A character may have several players and
+/// a player several characters. Composite keys keep both in the same world.
 model CharacterAssignment {
   projectId String
-  entityId  String   @id
+  entityId  String
   memberId  String
   createdAt DateTime @default(now())
   // entity: (projectId, entityId) -> Entity(projectId, id), CHARACTER only (checked in the service)
   // member: (projectId, memberId) -> WorldMember(projectId, id), PLAYER only
+  @@id([entityId, memberId])
   @@index([memberId])
   @@map("character_assignments")
 }
@@ -348,7 +350,7 @@ Changes to existing models:
 
 - A world has exactly one owner, `Project.ownerId`, and the owner has no member row.
 - A person has at most one membership per world (`@@unique([projectId, userId])`).
-- A character has at most one player; assignments only join a PLAYER member and a CHARACTER entity of the same world.
+- Assignments only join a PLAYER member and a CHARACTER entity of the same world. A character may have several players.
 - Active Authors/GMs across all of an owner's worlds, counted as distinct people, are at most the owner's paid seats minus one. Active players in a world are at most the plan's per-world limit. Both are checked inside the transaction that accepts an invite or changes a role, under the existing `lockAccount` lock on the owner's subscription.
 - A grant's target and character belong to the grant's world.
 - Restricted content never reaches a viewer who lacks a grant for it, through any path, including the existence of a match in search.
