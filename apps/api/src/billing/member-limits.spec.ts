@@ -610,6 +610,86 @@ describe("Plan member limits (integration)", () => {
     });
   });
 
+  it("keeps a GM active without touching a world they were removed from", async () => {
+    const harrow = await createWorld("Harrow");
+    await setPlan("TEAM", 3);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    const gone = await addMember("Ravi", "AUTHOR", 2, harrow, ravi);
+    await prisma.worldMember.update({
+      where: { id: gone.memberId },
+      data: { status: "REMOVED", removedAt: now },
+    });
+    await addMember("Priya", "AUTHOR", 3);
+    await addMember("Sol", "AUTHOR", 4);
+    await setPlan("TEAM", 2);
+
+    await as(
+      owner,
+      "put",
+      `/projects/${saltmere.slug}/members/${ravi.memberId}/kept`,
+    )
+      .send({ kept: true })
+      .expect(200);
+
+    const rows = await prisma.worldMember.findMany({
+      where: { userId: ravi.userId },
+      select: { projectId: true, keptOverLimit: true },
+    });
+    expect(
+      Object.fromEntries(rows.map((r) => [r.projectId, r.keptOverLimit])),
+    ).toEqual({ [saltmere.id]: true, [harrow.id]: false });
+  });
+
+  describe("joining through an invite", () => {
+    async function inviteLink(role: "AUTHOR" | "PLAYER", world = saltmere) {
+      const res = await as(
+        owner,
+        "post",
+        `/projects/${world.slug}/members/invites`,
+      )
+        .send({ role, expiresInDays: 7 })
+        .expect(201);
+      return new URL(res.body.url).pathname.split("/").pop()!;
+    }
+
+    it("starts a returning member without an earlier keep choice", async () => {
+      const mira = await addMember("Mira", "PLAYER", 1);
+      await prisma.worldMember.update({
+        where: { id: mira.memberId },
+        data: { status: "REMOVED", removedAt: now, keptOverLimit: true },
+      });
+      const token = await inviteLink("PLAYER");
+
+      await as(mira, "post", `/invites/${token}/accept`).expect(201);
+
+      const row = await prisma.worldMember.findUniqueOrThrow({
+        where: { id: mira.memberId },
+        select: { status: true, keptOverLimit: true },
+      });
+      expect(row).toEqual({ status: "ACTIVE", keptOverLimit: false });
+    });
+
+    it("gives the notice when a GM with a seat joins another world after a plan change nothing reconciled", async () => {
+      const harrow = await createWorld("Harrow");
+      await setPlan("TEAM", 3);
+      const ravi = await addMember("Ravi", "AUTHOR", 1);
+      const token = await inviteLink("AUTHOR", harrow);
+      // The plan changes without the webhook reaching the API.
+      await prisma.subscription.update({
+        where: { userId: owner.userId },
+        data: { plan: "PRO", seats: 1 },
+      });
+
+      await as(ravi, "post", `/invites/${token}/accept`).expect(201);
+
+      expect((await membersNotice()).authors).toMatchObject({
+        limit: 0,
+        count: 1,
+      });
+      expect(emails.map((e) => e.kind)).toEqual(["MEMBER_LIMIT_NOTICE"]);
+    });
+  });
+
   describe("members who joined before billing started", () => {
     it("are grandfathered when billing first starts and never count or become read-only", async () => {
       await fourPlayers();

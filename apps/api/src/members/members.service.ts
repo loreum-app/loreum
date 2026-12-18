@@ -408,7 +408,7 @@ export class MembersService {
     if (!found) throw new NotFoundException("This invite link doesn't exist.");
     const ownerId = found.project.ownerId;
 
-    return this.prisma.$transaction(async (tx) => {
+    const { accepted, opened } = await this.prisma.$transaction(async (tx) => {
       await lockAccount(tx, ownerId);
       // Read again under the lock, so the use count is the latest committed.
       const invite = await tx.worldInvite.findUniqueOrThrow({
@@ -465,6 +465,8 @@ export class MembersService {
         // Like a world made while billing is off, a member who joins then
         // stays outside the plan's limits.
         grandfathered: !this.config.billing.enabled,
+        // A returning member starts without an earlier notice's choice.
+        keptOverLimit: false,
       };
       const member = existing
         ? await tx.worldMember.update({
@@ -496,8 +498,16 @@ export class MembersService {
           skipDuplicates: true,
         });
       }
-      return { projectSlug: project.slug, role: invite.role };
+      // An Author/GM who already holds a seat joins without a check, so the
+      // plan may now cover fewer people than the account has.
+      const opened = await this.planLimits.settleMembers(tx, ownerId);
+      return {
+        accepted: { projectSlug: project.slug, role: invite.role },
+        opened,
+      };
     });
+    await this.notifyIfOpened(ownerId, opened);
+    return accepted;
   }
 
   /**

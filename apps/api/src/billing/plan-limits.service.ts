@@ -563,7 +563,12 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       }
       await tx.worldMember.updateMany({
         where: isAuthor
-          ? { userId: member.userId, role: "AUTHOR", project: { ownerId } }
+          ? {
+              userId: member.userId,
+              role: "AUTHOR",
+              status: { not: "REMOVED" },
+              project: { ownerId },
+            }
           : { id: member.id },
         data: { keptOverLimit: kept },
       });
