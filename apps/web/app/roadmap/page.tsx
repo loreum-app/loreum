@@ -445,19 +445,20 @@ const phases: RoadmapPhase[] = [
       {
         title: "World members",
         description:
-          "Invite people to a world with an invite link, give each a role, and choose who stays active when your plan changes",
-        status: "in-progress",
+          "Invite people to a world with an invite link, give each a role and admin rights, and choose who stays active when your plan changes",
+        status: "done",
       },
       {
         title: "Players and their characters",
-        description: "Players edit their own characters and nothing else",
-        status: "in-progress",
+        description:
+          "Players read the world without its secrets and edit their own characters and nothing else",
+        status: "done",
       },
       {
         title: "Sheet designer",
         description:
-          "Lay out stat sheets for characters, units, ships, or items in any game, with pools, tables, and calculated values",
-        status: "in-progress",
+          "Lay out stat sheets for characters, units, ships, or items in any game, with dice, pools, tables, and calculated values",
+        status: "done",
       },
       {
         title: "Quick play controls",
@@ -469,13 +470,13 @@ const phases: RoadmapPhase[] = [
         title: "Comments and session notes",
         description:
           "Discuss any page to the table or to the GM only, keep private and party notes, and write notes for each game session linked to the timeline",
-        status: "in-progress",
+        status: "done",
       },
       {
         title: "GM secrets",
         description:
-          "Hide secrets from players, and view the world as a player sees it",
-        status: "in-progress",
+          "Mark whole records secret to hide them from players and the public wiki, and view the world as a player sees it",
+        status: "done",
       },
       {
         title: "Team plan",
@@ -514,7 +515,8 @@ const phases: RoadmapPhase[] = [
       },
       {
         title: "Who knows what",
-        description: "Track which characters know each secret, and since when",
+        description:
+          "Track which characters know each secret, and since when, and show players only what their characters know",
         status: "planned",
       },
       {
@@ -530,6 +532,12 @@ const phases: RoadmapPhase[] = [
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
+      {
+        title: "Secret sections",
+        description:
+          "Mark part of a page secret, and choose which players can read it",
+        status: "planned",
+      },
       {
         title: "Optional in-app AI",
         description:

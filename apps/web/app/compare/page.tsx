@@ -178,7 +178,7 @@ const takeaways: Record<CompetitorKey, { differences: string; wins: string }> =
   {
     worldAnvil: {
       differences:
-        "World Anvil is the most established worldbuilding platform, with a large community. Core features like manuscripts, secrets, and public wiki customization require a paid plan ($50/year and up). Loreum gives you every core feature free, is open source, and includes an MCP server with 47 tools so your AI assistant can read and write your world data. World Anvil has no AI integration or API access.",
+        "World Anvil is the most established worldbuilding platform, with a large community. Core features like manuscripts, secrets, and public wiki customization require a paid plan ($50/year and up). Loreum gives you every core feature free, is open source, and includes an MCP server with 48 tools so your AI assistant can read and write your world data. World Anvil has no AI integration or API access.",
       wins: "A larger community, more mature map tools, and an established ecosystem with years of user content.",
     },
     campfire: {
@@ -188,7 +188,7 @@ const takeaways: Record<CompetitorKey, { differences: string; wins: string }> =
     },
     notion: {
       differences:
-        "Notion is flexible and powerful, but it is a general-purpose tool. It has no visual relationship graph, interactive timeline, structured storyboard, or style guide for AI writing. You can build a worldbuilding system in Notion with databases and templates, but Loreum gives you that structure out of the box, plus an MCP server with 47 tools that lets AI understand your whole world in context.",
+        "Notion is flexible and powerful, but it is a general-purpose tool. It has no visual relationship graph, interactive timeline, structured storyboard, or style guide for AI writing. You can build a worldbuilding system in Notion with databases and templates, but Loreum gives you that structure out of the box, plus an MCP server with 48 tools that lets AI understand your whole world in context.",
       wins: "General-purpose flexibility, an offline desktop app, real-time collaboration that already ships, and a large ecosystem of templates and integrations.",
     },
   };
