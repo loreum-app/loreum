@@ -11,6 +11,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type {
   MemberRole,
   SetMemberCharactersRequest,
+  UpdateMemberAbilitiesRequest,
   UpdateMemberRequest,
 } from "@loreum/types";
 
@@ -36,4 +37,18 @@ export class SetMemberCharactersDto implements SetMemberCharactersRequest {
   @IsString({ each: true })
   @MaxLength(100, { each: true })
   entityIds!: string[];
+}
+
+export class UpdateMemberAbilitiesDto implements UpdateMemberAbilitiesRequest {
+  @ApiPropertyOptional({ description: "Comment on records and wiki pages." })
+  @IsOptional()
+  @IsBoolean()
+  comment?: boolean;
+
+  @ApiPropertyOptional({
+    description: "Write party notes and help write session notes.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  partyNotes?: boolean;
 }

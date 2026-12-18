@@ -17,6 +17,7 @@ import {
   workPath,
 } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
+import { WikiComments } from "@/components/comments/wiki-comments";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
 import { StatusHistory } from "@/components/wiki/status-history";
@@ -650,6 +651,12 @@ export default async function EntityArticlePage({ params }: Props) {
               There&apos;s nothing more about {entity.name} in this wiki yet.
             </p>
           )}
+
+        <WikiComments
+          worldSlug={slug}
+          targetModel="Entity"
+          targetId={entity.id}
+        />
       </div>
 
       {hasInfobox && (

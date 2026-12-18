@@ -9,6 +9,7 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { EventLocationField } from "@/components/maps/event-location-field";
 import { EventParticipantsField } from "@/components/event-participants-field";
 import { DatePicker } from "@loreum/ui/date-picker";
@@ -427,6 +428,11 @@ export function EditTimelineEventSheet({
             </p>
           )}
           <LinkedFromSection
+            projectSlug={projectSlug}
+            targetModel="TimelineEvent"
+            targetId={event.id}
+          />
+          <WorkspaceComments
             projectSlug={projectSlug}
             targetModel="TimelineEvent"
             targetId={event.id}

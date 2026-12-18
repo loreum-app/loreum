@@ -47,6 +47,7 @@ function person(
     isAdmin: overrides.role === "OWNER",
     status: "ACTIVE",
     characters: [],
+    abilities: { comment: true, partyNotes: true },
     joinedAt: "2026-12-01T00:00:00.000Z",
     ...overrides,
   };
@@ -164,6 +165,66 @@ describe("MembersPanel", () => {
     expect(
       screen.queryByRole("button", { name: "Actions for Priya Shah" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: /^Admin rights/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets an admin turn off a player's commenting and shows the saved switch", async () => {
+    serve(membersResponse({ userId: "ravi", role: "AUTHOR", isAdmin: true }));
+    const saved: WorldMemberView = {
+      ...MIRA,
+      abilities: { comment: false, partyNotes: true },
+    };
+    const serveList = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, init) =>
+      path === "/projects/saltmere/members/m-mira/abilities"
+        ? saved
+        : serveList(path, init),
+    );
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("switch", { name: "Comment for Mira Okafor" }),
+    );
+
+    expect(mockedApi).toHaveBeenCalledWith(
+      "/projects/saltmere/members/m-mira/abilities",
+      { method: "PATCH", body: JSON.stringify({ comment: false }) },
+    );
+    expect(
+      await screen.findByRole("switch", {
+        name: "Comment for Mira Okafor",
+        checked: false,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", {
+        name: "Party notes for Mira Okafor",
+        checked: true,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a GM without admin rights a player's rights as words", async () => {
+    serve(
+      membersResponse(
+        { userId: "priya", role: "AUTHOR", isAdmin: false },
+        {
+          members: [
+            DANA,
+            RAVI,
+            PRIYA,
+            { ...MIRA, abilities: { comment: true, partyNotes: false } },
+          ],
+        },
+      ),
+    );
+    renderPanel();
+
+    expect(
+      await screen.findByText("Comment on · Party notes off"),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 

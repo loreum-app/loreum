@@ -258,7 +258,7 @@ Get a project by slug. The response includes `theme`, one of `loreum` (the defau
 
 Everything in the project as one JSON document, for backups. The project owner can call it, and so can an API key for the project, including a read-only key. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, and `images`. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `maps`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
@@ -272,7 +272,7 @@ Images are listed, not embedded: no file's bytes are in the export. Each entry i
 
 Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. Only the project's owner or a key for the project can call it, with the export's rate limit. Download links are never logged.
 
-The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see and each table's row count and latest update (including stored resized image copies). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
+The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see and each table's row count and latest update (including stored resized image copies, and only the notes this export holds, so two exporters get different ETags). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
 
 **Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
@@ -1144,6 +1144,50 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 ---
 
+### Comments and notes
+
+These routes answer 404 while `COLLABORATION_ENABLED` is off. Any member of the world can call them, with a session or an API key; each call checks the caller's own access. Comments and notes are kept out of the world's history.
+
+#### `GET /projects/:projectSlug/comments?targetModel=&targetId=` - Built
+
+The comments on an entity, lore article, or timeline event (`targetModel` is `Entity`, `LoreArticle`, or `TimelineEvent`), as `{ target, threads, canComment }`. Each thread is a top-level comment with its `replies`. A comment's `audience` is `TABLE` (everyone who can read the record) or `AUTHORS` (the owner and Authors/GMs, its writer, and the writer of the comment it answers). A record the caller can't read gets 404, the same as one that doesn't exist. A deleted comment is listed, without its text, only while it has replies.
+
+#### `GET /projects/:projectSlug/comments/recent?limit=` - Built
+
+The newest comments the caller can read across the world (`limit` 1 to 50, default 20), each with its `target`.
+
+#### `POST /projects/:projectSlug/comments` - Built
+
+`{ targetModel, targetId, body, audience?, parentId? }`. A reply takes the audience of the comment it answers; replying to a reply answers its top-level comment. Refused with 403 for a player whose commenting is off and for a read-only member.
+
+#### `PATCH /projects/:projectSlug/comments/:commentId` - Built
+
+`{ body?, resolved? }`. Only the writer edits the text. The writer and the owner and Authors/GMs resolve a top-level comment.
+
+#### `DELETE /projects/:projectSlug/comments/:commentId` - Built
+
+The writer, or the owner and Authors/GMs with admin rights, delete a comment.
+
+#### `GET /projects/:projectSlug/notes` - Built
+
+The notes the caller can read, as `{ notes, canWrite, canWriteParty }`, filtered by `audience`, `mine`, `session` (`true` or `false`), and `eventId`. A note's `audience` is `PRIVATE` (its writer only; the owner and Authors/GMs can't read it), `GM` (its writer and the owner and Authors/GMs), or `PARTY` (everyone in the world). A session note names a timeline event in `timelineEventId`; `event` is null when the caller can't read the event.
+
+#### `GET /projects/:projectSlug/notes/:noteId`, `POST /projects/:projectSlug/notes`, `PATCH /projects/:projectSlug/notes/:noteId`, `DELETE /projects/:projectSlug/notes/:noteId` - Built
+
+A note has `title`, `body`, `audience`, `timelineEventId`, and `sessionDate` (`YYYY-MM-DD`). Anyone who may write party notes edits a `PARTY` note's title and text; other notes are edited by their writer only, who alone changes the audience. Only the writer and the owner and Authors/GMs change `timelineEventId` and `sessionDate`, and nobody clears or changes an event they can't read. Deleting an account deletes its private notes; its shared notes and comments stay, from a deleted account. Send `baseUpdatedAt`, the `updatedAt` you loaded, to get 409 instead of overwriting a change saved since. The owner and Authors/GMs with admin rights delete shared notes.
+
+#### `POST /projects/:projectSlug/notes/:noteId/add-to-world` - Built
+
+Authors/GMs only. `{ to: "event" }` appends a session note, under its title as a heading, to its event's description; `{ to: "lore" }` makes a lore article about the event from the note's title and body. The change is recorded in history like any edit, and the note's `addedToWorld` names the record. `isAddedToWorld` is true while that history entry isn't undone; another attempt then gets 409. Undoing the copy in the history makes the note addable again.
+
+#### `GET /projects/:projectSlug/notes/export` - Built
+
+The caller's own notes as a JSON download (`format: "loreum-notes"`, `version: 1`).
+
+#### `PATCH /projects/:projectSlug/members/:memberId/abilities` - Built
+
+`{ comment?, partyNotes? }` switches a player's commenting and party notes. The owner and Authors/GMs with admin rights only; sessions only.
+
 ### Public Wiki
 
 **Prefix:** `/worlds`
@@ -1351,7 +1395,7 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                           |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. While collaboration is on, `list_comments`, `add_comment`, `update_comment`, `delete_comment`, `list_notes`, `write_note`, and `delete_note` act as the credential's user (`write_note` takes `baseUpdatedAt` like the REST route), by the rules in [Comments and notes](#comments-and-notes), outside the world's history. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, account settings, and the OAuth protocol.
 
 `delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; `map` by `slug`, `map_pin` by the map's `slug` and `locationSlug`, and `map_route` by the map's `slug` and the route's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 

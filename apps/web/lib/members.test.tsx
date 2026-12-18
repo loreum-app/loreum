@@ -60,6 +60,7 @@ const membership = (
   isAdmin: true,
   status: "ACTIVE",
   characters: [],
+  abilities: { comment: true, partyNotes: true },
   ...overrides,
 });
 

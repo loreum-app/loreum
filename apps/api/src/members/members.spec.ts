@@ -595,6 +595,7 @@ describe("World members", () => {
         isAdmin: false,
         status: "ACTIVE",
         characters: [{ id: kaelId, slug: "kael", name: "Kael" }],
+        abilities: { comment: true, partyNotes: true },
       });
     });
 

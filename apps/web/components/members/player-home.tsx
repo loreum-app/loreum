@@ -5,6 +5,9 @@ import type { MyWorldMembership } from "@loreum/types";
 import { buttonVariants } from "@loreum/ui/button";
 import { roleLabel, withArticle } from "@/lib/members";
 import { SignalPanel } from "@/components/signal-panel";
+import { RecentCommentsSection } from "@/components/comments/recent-comments-section";
+import { MyNotesSection } from "@/components/notes/my-notes-section";
+import { SessionNotesSection } from "@/components/notes/session-notes-section";
 
 /**
  * What a player sees in a world. The API keeps players out of the workspace
@@ -45,6 +48,12 @@ export function PlayerHome({ membership }: { membership: MyWorldMembership }) {
           )}
         </SignalPanel>
       )}
+
+      {world.kind === "GAME" && (
+        <SessionNotesSection projectSlug={world.slug} kind={world.kind} />
+      )}
+      <MyNotesSection projectSlug={world.slug} kind={world.kind} />
+      <RecentCommentsSection projectSlug={world.slug} kind={world.kind} />
 
       <div className="rounded-lg border border-l-2 border-l-signal bg-signal/5 px-4 py-3 text-sm">
         {`Loreum doesn't open worlds to ${role.toLowerCase()}s yet. When it does, you'll read everything here that isn't marked secret${world.kind === "GAME" ? ", and edit your characters" : ""}. You don't need to do anything; this page will change.`}

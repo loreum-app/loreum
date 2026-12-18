@@ -64,6 +64,7 @@ export function MembersPanel() {
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
+  const [abilityError, setAbilityError] = useState<string | null>(null);
   const kind = usePlainProjectSetting("kind");
 
   const load = useCallback(
@@ -208,22 +209,86 @@ export function MembersPanel() {
       </DropdownMenu>
     ) : null;
 
+  /** Turns one of a player's abilities on or off, then shows the saved row. */
+  const setAbility = async (
+    m: WorldMemberView,
+    ability: keyof WorldMemberView["abilities"],
+    on: boolean,
+  ) => {
+    setAbilityError(null);
+    try {
+      const saved = await api<WorldMemberView>(memberUrl(m, "/abilities"), {
+        method: "PATCH",
+        body: JSON.stringify({ [ability]: on }),
+      });
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              members: current.members.map((x) =>
+                x.userId === saved.userId ? saved : x,
+              ),
+            }
+          : current,
+      );
+    } catch (err) {
+      setAbilityError(
+        err instanceof ApiError
+          ? err.message
+          : `Couldn't change ${firstName(m.name)}'s rights.`,
+      );
+    }
+  };
+
+  const playerRights = (m: WorldMemberView) => {
+    const abilities = [
+      { key: "comment", label: "Comment" },
+      { key: "partyNotes", label: "Party notes" },
+    ] as const;
+    if (!viewer.isAdmin) {
+      return (
+        <span className="text-xs">
+          {abilities
+            .map((a) => `${a.label} ${m.abilities[a.key] ? "on" : "off"}`)
+            .join(" · ")}
+        </span>
+      );
+    }
+    return (
+      <div className="flex flex-col gap-1.5">
+        {abilities.map((a) => (
+          <div key={a.key} className="flex items-center gap-2 text-xs">
+            <Switch
+              checked={m.abilities[a.key]}
+              aria-label={`${a.label} for ${m.name}`}
+              onCheckedChange={(on) => void setAbility(m, a.key, on)}
+            />
+            <span aria-hidden>{a.label}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const adminCell = (m: WorldMemberView) => {
     if (m.role === "OWNER") {
       return <span className="text-xs text-muted-foreground">Owner</span>;
     }
-    if (m.role !== "AUTHOR") {
-      return <span className="text-xs text-muted-foreground">—</span>;
-    }
+    if (m.role !== "AUTHOR") return playerRights(m);
     if (!isOwner) {
-      return <span className="text-xs">{m.isAdmin ? "On" : "Off"}</span>;
+      return (
+        <span className="text-xs">Admin rights {m.isAdmin ? "on" : "off"}</span>
+      );
     }
     return (
-      <Switch
-        checked={m.isAdmin}
-        aria-label={`Admin rights for ${m.name}`}
-        onCheckedChange={(on) => setPending({ kind: "admin", member: m, on })}
-      />
+      <div className="flex items-center gap-2 text-xs">
+        <Switch
+          checked={m.isAdmin}
+          aria-label={`Admin rights for ${m.name}`}
+          onCheckedChange={(on) => setPending({ kind: "admin", member: m, on })}
+        />
+        <span aria-hidden>Admin rights</span>
+      </div>
     );
   };
 
@@ -320,6 +385,12 @@ export function MembersPanel() {
         </div>
       )}
 
+      {abilityError && (
+        <p role="alert" className="text-sm text-destructive">
+          {abilityError}
+        </p>
+      )}
+
       <SignalPanel
         label="People in this world"
         meta={rows === 1 ? "1 member" : `${rows} members`}
@@ -331,7 +402,7 @@ export function MembersPanel() {
                 <th className="px-4 py-2.5 font-normal">Member</th>
                 <th className="px-4 py-2.5 font-normal">Role</th>
                 <th className="px-4 py-2.5 font-normal">Characters</th>
-                <th className="px-4 py-2.5 font-normal">Admin rights</th>
+                <th className="px-4 py-2.5 font-normal">Rights</th>
                 <th className="px-4 py-2.5 font-normal">Status</th>
                 <th className="w-12 px-2 py-2.5">
                   <span className="sr-only">Actions</span>

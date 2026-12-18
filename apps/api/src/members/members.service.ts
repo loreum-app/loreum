@@ -31,7 +31,11 @@ import { generateSecret, hashSecret } from "../oauth/tokens";
 import { PrismaService } from "../prisma/prisma.service";
 import type { WorldViewer } from "../world-access/world-viewer";
 import type { CreateInviteDto } from "./dto/create-invite.dto";
-import type { UpdateMemberDto } from "./dto/update-member.dto";
+import type {
+  UpdateMemberAbilitiesDto,
+  UpdateMemberDto,
+} from "./dto/update-member.dto";
+import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -122,6 +126,7 @@ export class MembersService {
       isAdmin: true,
       status: "ACTIVE",
       characters: [],
+      abilities: { comment: true, partyNotes: true },
       joinedAt: project.createdAt.toISOString(),
     };
     const members = [
@@ -145,11 +150,12 @@ export class MembersService {
   /** The viewer's own membership, for a player's home page. */
   async me(viewer: WorldViewer): Promise<MyWorldMembership> {
     const { project } = viewer;
-    const [owner, assignments] = await Promise.all([
+    const [owner, abilities, assignments] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({
         where: { id: project.ownerId },
         select: PERSON_SELECT,
       }),
+      abilitiesOf(this.prisma, viewer),
       viewer.member
         ? this.prisma.characterAssignment.findMany({
             where: { memberId: viewer.member.id },
@@ -171,6 +177,10 @@ export class MembersService {
       isAdmin: viewer.isAdmin,
       status: viewer.member?.status ?? "ACTIVE",
       characters: assignments.map((a) => a.entity),
+      abilities: {
+        comment: abilities.comment,
+        partyNotes: abilities.partyNotes,
+      },
     };
   }
 
@@ -496,6 +506,38 @@ export class MembersService {
   }
 
   /**
+   * Turns a player's abilities on or off: commenting, and writing party and
+   * session notes. Managing players is an admin's job. What the player
+   * already wrote stays.
+   */
+  async updateAbilities(
+    viewer: WorldViewer,
+    memberId: string,
+    dto: UpdateMemberAbilitiesDto,
+  ): Promise<WorldMemberView> {
+    const { project } = viewer;
+    return this.prisma.$transaction(async (tx) => {
+      const member = await this.findMember(tx, project.id, memberId);
+      if (member.role !== "PLAYER") {
+        throw new BadRequestException(
+          `Only ${plural(roleLabel(project.kind, "PLAYER")).toLowerCase()} have abilities to switch.`,
+        );
+      }
+      const updated = await tx.worldMember.update({
+        where: { id: member.id },
+        data: {
+          ...(dto.comment !== undefined && { canComment: dto.comment }),
+          ...(dto.partyNotes !== undefined && {
+            canPartyNotes: dto.partyNotes,
+          }),
+        },
+        include: MEMBER_INCLUDE,
+      });
+      return memberView(updated, true);
+    });
+  }
+
+  /**
    * Removes a member. Admins remove players; only the owner removes an
    * Author/GM, including one with admin rights. Their characters stay in
    * the world with no player, and their history stays theirs. The row is
@@ -707,10 +749,6 @@ function plural(label: string): string {
   return `${label}s`;
 }
 
-function displayName(user: { name: string | null; username: string }): string {
-  return user.name?.trim() || user.username;
-}
-
 function memberView(row: MemberRow, showEmail: boolean): WorldMemberView {
   return {
     id: row.id,
@@ -724,6 +762,11 @@ function memberView(row: MemberRow, showEmail: boolean): WorldMemberView {
     isAdmin: row.role === "AUTHOR" && row.isAdmin && row.status === "ACTIVE",
     status: row.status === "READ_ONLY" ? "READ_ONLY" : "ACTIVE",
     characters: row.characters.map((c): MemberCharacter => c.entity),
+    // Abilities are players' switches; Authors/GMs have them all.
+    abilities:
+      row.role === "PLAYER"
+        ? { comment: row.canComment, partyNotes: row.canPartyNotes }
+        : { comment: true, partyNotes: true },
     joinedAt: row.createdAt.toISOString(),
   };
 }

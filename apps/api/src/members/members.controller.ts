@@ -20,6 +20,7 @@ import { CollaborationEnabledGuard } from "./collaboration.guard";
 import { CreateInviteDto } from "./dto/create-invite.dto";
 import {
   SetMemberCharactersDto,
+  UpdateMemberAbilitiesDto,
   UpdateMemberDto,
 } from "./dto/update-member.dto";
 import { MembersService } from "./members.service";
@@ -76,6 +77,19 @@ export class MembersController {
     @Body() dto: UpdateMemberDto,
   ) {
     return this.members.update(viewer, memberId, dto);
+  }
+
+  @WorldAccess("admin")
+  @Patch(":memberId/abilities")
+  @ApiOperation({
+    summary: "Turn a player's commenting and party notes on or off",
+  })
+  updateAbilities(
+    @Viewer() viewer: WorldViewer,
+    @Param("memberId") memberId: string,
+    @Body() dto: UpdateMemberAbilitiesDto,
+  ) {
+    return this.members.updateAbilities(viewer, memberId, dto);
   }
 
   @WorldAccess("admin")

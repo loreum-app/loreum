@@ -59,7 +59,26 @@ interface Section {
   key: string;
   /** Incremental exports send only changed rows; others always send all. */
   incremental: boolean;
-  read(tx: Tx, projectId: string, where: IdWhere): Promise<{ id: string }[]>;
+  /** `caller` is the user exporting; see memberNotes. */
+  read(
+    tx: Tx,
+    projectId: string,
+    where: IdWhere,
+    caller: string,
+  ): Promise<{ id: string }[]>;
+}
+
+/**
+ * The members' notes an export holds: every shared note, and the exporter's
+ * own private notes. Another member's private note is theirs alone, and the
+ * owner can't read it in the export either (see NotesService).
+ */
+function exportedNotes(projectId: string, caller: string) {
+  return {
+    projectId,
+    deletedAt: null,
+    OR: [{ audience: { not: "PRIVATE" as const } }, { authorUserId: caller }],
+  };
 }
 
 const byId = { id: "asc" } as const;
@@ -241,6 +260,29 @@ const SECTIONS: Section[] = [
         orderBy: byId,
         take: ROW_BATCH,
         include: { placements: AS_STORED, routes: true },
+      }),
+  },
+  // Comments and notes aren't in the world's history, so every export sends
+  // them whole. Deleted comments stay, without their text, as the head of
+  // their replies.
+  {
+    key: "comments",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.comment.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "memberNotes",
+    incremental: false,
+    read: (tx, projectId, where, caller) =>
+      tx.memberNote.findMany({
+        where: { ...exportedNotes(projectId, caller), ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
       }),
   },
 ];
@@ -530,7 +572,7 @@ export class ProjectExportService {
     tx: Tx,
     projectId: string,
     since: bigint | null,
-    options: { ifNoneMatch?: string; since?: string },
+    options: { caller: string; ifNoneMatch?: string; since?: string },
     res: Response,
     deadline: number,
   ): Promise<"not-modified" | "sent"> {
@@ -547,7 +589,7 @@ export class ProjectExportService {
     const cursor = BigInt(snapshot!.xmin);
     const exportedAt = new Date();
     if (since !== null) await this.assertHistoryReaches(tx, projectId, since);
-    const etag = await this.etag(tx, projectId);
+    const etag = await this.etag(tx, projectId, options.caller);
     if (options.ifNoneMatch === etag) {
       res.setHeader("ETag", etag);
       res.setHeader("Cache-Control", "private, no-cache");
@@ -595,6 +637,7 @@ export class ProjectExportService {
       const written = await this.writeSection(
         tx,
         projectId,
+        options.caller,
         section,
         only,
         out,
@@ -613,6 +656,7 @@ export class ProjectExportService {
   private async writeSection(
     tx: Tx,
     projectId: string,
+    caller: string,
     section: Section,
     only: string[] | null,
     out: JsonWriter,
@@ -630,14 +674,19 @@ export class ProjectExportService {
     if (only) {
       for (let i = 0; i < only.length; i += ROW_BATCH) {
         const chunk = only.slice(i, i + ROW_BATCH);
-        await emit(await section.read(tx, projectId, { id: { in: chunk } }));
+        await emit(
+          await section.read(tx, projectId, { id: { in: chunk } }, caller),
+        );
       }
     } else {
       let after = "";
       for (;;) {
-        const rows = await section.read(tx, projectId, {
-          id: { gt: after },
-        });
+        const rows = await section.read(
+          tx,
+          projectId,
+          { id: { gt: after } },
+          caller,
+        );
         await emit(rows);
         if (rows.length < ROW_BATCH) break;
         after = rows[rows.length - 1]!.id;
@@ -1070,7 +1119,11 @@ export class ProjectExportService {
    * an older entry, changes it too. Retention pruning also changes it, which
    * costs at most an unneeded 200.
    */
-  private async etag(tx: Tx, projectId: string): Promise<string> {
+  private async etag(
+    tx: Tx,
+    projectId: string,
+    caller: string,
+  ): Promise<string> {
     const inProject = { projectId };
     const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
       SELECT count(*)::int AS entries,
@@ -1157,6 +1210,18 @@ export class ProjectExportService {
         where: inProject,
         _count: true,
         _max: { createdAt: true },
+      }),
+      comments: await tx.comment.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      // Only the notes this export holds, so another member's private
+      // writing doesn't show through the ETag.
+      memberNotes: await tx.memberNote.aggregate({
+        where: exportedNotes(projectId, caller),
+        _count: true,
+        _max: { updatedAt: true },
       }),
       // The variant backfill stores copies without touching their image.
       imageVariants: await tx.imageVariant.count({
