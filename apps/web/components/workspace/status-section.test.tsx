@@ -11,6 +11,7 @@ import { StatusSection } from "./status-section";
 
 function event(id: string, name: string, date: string): TimelineEvent {
   return {
+    secret: false,
     id,
     projectId: "galaxy",
     name,

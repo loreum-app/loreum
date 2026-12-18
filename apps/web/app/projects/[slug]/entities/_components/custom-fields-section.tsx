@@ -18,7 +18,7 @@ import {
   SectionForm,
   useSectionEdit,
 } from "@/components/workspace/section-edit";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useCanAuthor } from "@/lib/project-context";
 import { entityTypeRoute } from "@/lib/sheet-designer";
 
 interface CustomFieldsSectionProps {
@@ -89,7 +89,9 @@ export function CustomFieldsSection({
     : customFields;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const readOnly = useWorldReadOnly();
+  // Only authors change a record's kind, even on a character its player may
+  // otherwise edit; the API refuses it from anyone else.
+  const canChangeKind = useCanAuthor();
   const section = useSectionEdit<FieldValues>({
     draftKey,
     initial: customFields,
@@ -160,8 +162,8 @@ export function CustomFieldsSection({
 
   if (!schema) return children({ summary: null, sheet: null });
 
-  // A read-only world refuses writes, so the kind shows as text there.
-  const kindRow = readOnly ? (
+  // Where the kind can't change, it shows as text.
+  const kindRow = !canChangeKind ? (
     kind ? (
       <div className="flex items-center justify-between gap-3 px-4 pt-2 text-sm">
         <span className="text-muted-foreground">Kind</span>

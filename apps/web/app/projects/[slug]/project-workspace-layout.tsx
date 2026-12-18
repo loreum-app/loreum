@@ -25,7 +25,8 @@ import { imageSrc, uploadImage } from "@/lib/images";
 import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
 import { ReadOnlyWorldBanner } from "@/components/billing/plan-limit-banners";
 import { MembershipProvider } from "@/lib/members";
-import { PlayerHome } from "@/components/members/player-home";
+import { ViewAsBar } from "@/components/members/view-as-bar";
+import { stopViewingAs, viewAsMemberId } from "@/lib/view-as";
 
 /**
  * The workspace shell. It loads the project on the client and applies the
@@ -69,14 +70,22 @@ export function ProjectWorkspaceLayout({
       api<MyWorldMembership>(`/projects/${params.slug}/members/me`),
     ]).then(([loaded, member]) => {
       const mine = member.status === "fulfilled" ? member.value : null;
-      setMembership(mine);
-      if (loaded.status === "fulfilled") {
-        setLoadedProject(loaded.value);
-      } else if (mine === null) {
-        router.push("/projects");
+      // A preview that the API no longer answers, such as one of a player who
+      // has since left the world, ends; the world loads again as the author
+      // sees it. Without this every request would keep the stale header.
+      if (
+        viewAsMemberId(params.slug) !== null &&
+        (loaded.status === "rejected" || mine?.viewingAs == null)
+      ) {
+        stopViewingAs(params.slug);
+        return;
       }
-      // Otherwise a player: the API keeps them out of the workspace until
-      // it can filter what they read, and PlayerHome shows their membership.
+      if (loaded.status === "rejected") {
+        router.push("/projects");
+        return;
+      }
+      setMembership(mine);
+      setLoadedProject(loaded.value);
       setLoading(false);
     });
   }, [params.slug, user, authLoading, router]);
@@ -87,15 +96,6 @@ export function ProjectWorkspaceLayout({
   const themeScope = (
     <ProjectThemeScope slug={params.slug} theme={project?.theme ?? null} />
   );
-
-  if (!authLoading && !loading && !project && membership) {
-    return (
-      <>
-        <ProjectThemeScope slug={params.slug} theme={membership.world.theme} />
-        <PlayerHome membership={membership} />
-      </>
-    );
-  }
 
   if (authLoading || loading || !project) {
     return (
@@ -142,6 +142,12 @@ export function ProjectWorkspaceLayout({
                             projectSlug={project.slug}
                           />
                         </header>
+                        {membership && (
+                          <ViewAsBar
+                            projectSlug={project.slug}
+                            membership={membership}
+                          />
+                        )}
                         {/* The API refuses every write to a read-only world. */}
                         {project.readOnlySince && <ReadOnlyWorldBanner />}
                         {/* The workspace owns its own scroll area rather than the page. */}

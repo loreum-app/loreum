@@ -94,6 +94,7 @@ function initialForm(
       description: "",
       start: OPEN,
       end: OPEN,
+      secret: false,
     },
   };
 }

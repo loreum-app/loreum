@@ -2,6 +2,11 @@
 
 import { createContext, useContext } from "react";
 import type { Project } from "@loreum/types";
+import {
+  membershipCanAuthor,
+  playerCharacterIds,
+  useMembership,
+} from "@/lib/membership-context";
 
 interface ProjectContextValue {
   project: Project;
@@ -26,18 +31,82 @@ export function useProject(): ProjectContextValue {
 }
 
 /**
- * Whether the open world is read-only: the owner's plan covers fewer worlds
- * than they have, and the API refuses every write to this one. Create, edit,
- * and delete controls check this one flag and are hidden while it is set; the
- * workspace's ReadOnlyWorldBanner explains why. False outside a world's
- * workspace, so shared components can ask without a project layout.
+ * Whether the signed-in person may create and edit the open world's records:
+ * the world accepts writes (the owner's plan covers it), and they are its
+ * owner or an active Author/GM who isn't viewing the world as a player.
+ * Without a membership (collaboration is off) only the owner can open the
+ * workspace, so they may. True outside a world's workspace, so shared
+ * components can ask without a project layout.
  */
-export function useWorldReadOnly(): boolean {
+export function useCanAuthor(): boolean {
   const ctx = useContext(ProjectContext);
-  return ctx !== null && ctx.project.readOnlySince !== null;
+  const membership = useMembership();
+  if (ctx === null) return true;
+  if (ctx.project.readOnlySince !== null) return false;
+  return membership === null || membershipCanAuthor(membership);
 }
 
-/** Renders its children only while the open world accepts writes. */
+/**
+ * Whether the signed-in person may edit a character: an author may edit any,
+ * and a player their assigned characters, in the parts the API accepts from
+ * them. Nobody may while viewing the world as a player or in a read-only
+ * world. Matches canEditCharacter in lib/members.ts.
+ */
+export function useCanEditCharacter(characterId: string): boolean {
+  const ctx = useContext(ProjectContext);
+  const membership = useMembership();
+  const canAuthor = useCanAuthor();
+  if (canAuthor) return true;
+  if (ctx === null || ctx.project.readOnlySince !== null) return false;
+  return (
+    membership !== null && playerCharacterIds(membership).includes(characterId)
+  );
+}
+
+/**
+ * Set by EditableWhen for one part of a record, such as the sections of a
+ * character that its player may edit.
+ */
+const EditableOverrideContext = createContext<boolean | null>(null);
+
+/**
+ * Decides whether the edit controls inside it show, in place of the
+ * world-wide rule in useCanAuthor. A character page uses it to let a player
+ * edit the parts of their character the API accepts from them, and nests it
+ * again with useCanAuthor's answer around the parts only authors edit.
+ */
+export function EditableWhen({
+  editable,
+  children,
+}: {
+  editable: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <EditableOverrideContext.Provider value={editable}>
+      {children}
+    </EditableOverrideContext.Provider>
+  );
+}
+
+/**
+ * Whether edit controls are hidden here: the world is read-only (the owner's
+ * plan covers fewer worlds than they have), the signed-in person is a player
+ * or a member over the plan limits, or an author is viewing the world as a
+ * player. The API refuses those writes. Create, edit, and delete controls
+ * check this one flag; inside EditableWhen its `editable` decides instead.
+ * The workspace's ReadOnlyWorldBanner explains a read-only world. False
+ * outside a world's workspace, so shared components can ask without a
+ * project layout.
+ */
+export function useWorldReadOnly(): boolean {
+  const override = useContext(EditableOverrideContext);
+  const canAuthor = useCanAuthor();
+  if (override !== null) return !override;
+  return !canAuthor;
+}
+
+/** Renders its children only while edit controls show (see useWorldReadOnly). */
 export function WhenWritable({ children }: { children: React.ReactNode }) {
   return useWorldReadOnly() ? null : children;
 }

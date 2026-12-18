@@ -5,6 +5,7 @@ import type { Era } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
+import { SecretSwitch } from "@/components/secret-controls";
 import {
   customDateLabel,
   timelineMode,
@@ -28,6 +29,7 @@ export interface EraFormValues {
   start: string;
   end: string;
   description: string;
+  secret: boolean;
 }
 
 export interface EraRequest {
@@ -36,6 +38,7 @@ export interface EraRequest {
   startDate: number;
   endDate: number;
   description: string;
+  secret: boolean;
 }
 
 export function useEraForm(era?: Era) {
@@ -45,6 +48,7 @@ export function useEraForm(era?: Era) {
     start: era ? String(era.startDate) : "",
     end: era ? String(era.endDate) : "",
     description: era?.description ?? "",
+    secret: era?.secret ?? false,
   });
   const set = (patch: Partial<EraFormValues>) =>
     setValues((prev) => ({ ...prev, ...patch }));
@@ -80,11 +84,15 @@ export function eraRequest(
       startDate,
       endDate,
       description: values.description.trim(),
+      secret: values.secret,
     },
   };
 }
 
-/** Name, color, range, and description fields for creating or editing an era. */
+/**
+ * Name, range, color, description, and secret fields for creating or editing
+ * an era.
+ */
 export function EraFormFields({
   idPrefix,
   values,
@@ -193,6 +201,12 @@ export function EraFormFields({
           rows={4}
         />
       </div>
+
+      <SecretSwitch
+        id={`${idPrefix}-secret`}
+        checked={values.secret}
+        onCheckedChange={(secret) => onChange({ secret })}
+      />
     </div>
   );
 }

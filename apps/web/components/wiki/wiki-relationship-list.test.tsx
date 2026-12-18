@@ -32,6 +32,7 @@ function relationship(
     Pick<WikiRelationship, "sourceEntity" | "targetEntity">,
 ): WikiRelationship {
   return {
+    secret: false,
     kind: "general",
     targetLabel: null,
     bidirectional: false,

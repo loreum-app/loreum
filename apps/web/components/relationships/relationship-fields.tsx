@@ -20,6 +20,7 @@ import {
   boundInput,
   type BoundDraft,
 } from "@/components/workspace/period-bound-field";
+import { SecretSwitch } from "@/components/secret-controls";
 
 /** A relationship's editable fields as the create and edit dialogs hold them. */
 export interface RelationshipDraft {
@@ -29,6 +30,7 @@ export interface RelationshipDraft {
   description: string;
   start: BoundDraft;
   end: BoundDraft;
+  secret: boolean;
 }
 
 /** One end of the relationship, as the fields need it for suggestions. */
@@ -118,7 +120,7 @@ export function relationshipBody(
   mode: TimelineMode,
 ): Pick<
   CreateRelationshipRequest,
-  "label" | "targetLabel" | "kind" | "description" | "start" | "end"
+  "label" | "targetLabel" | "kind" | "description" | "start" | "end" | "secret"
 > {
   return {
     label: draft.label.trim(),
@@ -127,12 +129,13 @@ export function relationshipBody(
     description: draft.description.trim() || null,
     start: boundInput(draft.start, mode),
     end: boundInput(draft.end, mode),
+    secret: draft.secret,
   };
 }
 
 /**
  * The fields both relationship dialogs share: each side's label, the
- * membership switch, the period, and the description.
+ * membership switch, the period, the description, and the secret switch.
  *
  * Each label is chosen in a combobox that suggests the pair table's words
  * and takes any typed text with its "Use" row. When the author commits a
@@ -395,6 +398,11 @@ export function RelationshipFields({
           rows={3}
         />
       </div>
+      <SecretSwitch
+        id={`${id}-secret`}
+        checked={draft.secret}
+        onCheckedChange={(secret) => onChange({ secret })}
+      />
     </div>
   );
 }

@@ -31,6 +31,7 @@ const CALENDAR: ChartCalendar = {
 };
 
 const FOUNDING: TimelineEvent = {
+  secret: false,
   id: "event-1",
   projectId: "project-1",
   name: "Founding of Saltmere",
@@ -556,6 +557,7 @@ describe("EventCard with the timeline editor", () => {
 });
 
 const yavin: TimelineEvent = {
+  secret: false,
   id: "yavin",
   projectId: "galaxy",
   name: "Battle of Yavin",

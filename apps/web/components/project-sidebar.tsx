@@ -117,12 +117,13 @@ const builtInTypes: {
   },
 ];
 
+/** `authorsOnly`: the API refuses the section to players. */
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
-  { icon: Map, label: "Storyboard", href: "storyboard" },
+  { icon: Map, label: "Storyboard", href: "storyboard", authorsOnly: true },
 ];
 
 export function ProjectSidebar({
@@ -133,6 +134,9 @@ export function ProjectSidebar({
   const router = useRouter();
   const readOnly = useWorldReadOnly();
   const membership = useMembership();
+  // A player, or an author viewing the world as one, sees only the sections
+  // the API lets players read.
+  const playerView = membership?.role === "PLAYER";
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -413,23 +417,25 @@ export function ProjectSidebar({
         <SidebarGroup>
           <SidebarGroupLabel className="eyebrow">World</SidebarGroupLabel>
           <SidebarMenu>
-            {otherNav.map((item) => {
-              const fullPath = `${basePath}/${item.href}`;
-              return (
-                <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton
-                    isActive={
-                      pathname === fullPath ||
-                      pathname.startsWith(`${fullPath}/`)
-                    }
-                    render={<Link href={fullPath} onClick={handleNavClick} />}
-                  >
-                    <item.icon className="h-4 w-4" />
-                    {item.label}
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
+            {otherNav
+              .filter((item) => !(playerView && item.authorsOnly))
+              .map((item) => {
+                const fullPath = `${basePath}/${item.href}`;
+                return (
+                  <SidebarMenuItem key={item.href}>
+                    <SidebarMenuButton
+                      isActive={
+                        pathname === fullPath ||
+                        pathname.startsWith(`${fullPath}/`)
+                      }
+                      render={<Link href={fullPath} onClick={handleNavClick} />}
+                    >
+                      <item.icon className="h-4 w-4" />
+                      {item.label}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
@@ -447,31 +453,38 @@ export function ProjectSidebar({
               History
             </SidebarMenuButton>
           </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={isActive("style-guide")}
-              render={
-                <Link
-                  href={`${basePath}/style-guide`}
-                  onClick={handleNavClick}
-                />
-              }
-            >
-              <BookOpen className="h-4 w-4" />
-              Style Guide
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={isActive("settings")}
-              render={
-                <Link href={`${basePath}/settings`} onClick={handleNavClick} />
-              }
-            >
-              <Settings className="h-4 w-4" />
-              Settings
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {!playerView && (
+            <>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isActive("style-guide")}
+                  render={
+                    <Link
+                      href={`${basePath}/style-guide`}
+                      onClick={handleNavClick}
+                    />
+                  }
+                >
+                  <BookOpen className="h-4 w-4" />
+                  Style Guide
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isActive("settings")}
+                  render={
+                    <Link
+                      href={`${basePath}/settings`}
+                      onClick={handleNavClick}
+                    />
+                  }
+                >
+                  <Settings className="h-4 w-4" />
+                  Settings
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </>
+          )}
           {membership && (
             <SidebarMenuItem>
               <SidebarMenuButton

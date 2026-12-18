@@ -224,6 +224,7 @@ export default function CustomTypePage() {
               imageUrl: entity.imageUrl ?? null,
               imageCrop: entity.imageCrop ?? null,
               facts: rowFacts(itemType, entity),
+              secret: entity.secret,
             }))}
           />
         )}

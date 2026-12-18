@@ -18,6 +18,7 @@ import {
   type FieldValues,
 } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
+import { SecretSwitch } from "@/components/secret-controls";
 import {
   Dialog,
   DialogContent,
@@ -88,6 +89,7 @@ export function CreateEntityDialog({
   const [description, setDescription] = useState("");
   const [secrets, setSecrets] = useState("");
   const [notes, setNotes] = useState("");
+  const [secret, setSecret] = useState(false);
 
   // Custom type fields, when creating an item of a type that has them;
   // required ones are asked for up front.
@@ -150,6 +152,7 @@ export function CreateEntityDialog({
     setSecrets("");
     setNotes("");
     setItemValues({});
+    setSecret(false);
     setShowMore(false);
     setError(null);
   };
@@ -157,6 +160,7 @@ export function CreateEntityDialog({
   const dirty =
     name !== (initialName ?? "") ||
     type !== (defaultType ?? "CHARACTER") ||
+    secret ||
     [
       summary,
       description,
@@ -200,6 +204,7 @@ export function CreateEntityDialog({
       description: description.trim() || undefined,
       secrets: secrets.trim() || undefined,
       notes: notes.trim() || undefined,
+      secret,
     };
 
     if (type === "CHARACTER") {
@@ -440,6 +445,12 @@ export function CreateEntityDialog({
                 </div>
               </div>
             )}
+
+            <SecretSwitch
+              id="entity-secret"
+              checked={secret}
+              onCheckedChange={setSecret}
+            />
 
             {error && <p className="text-sm text-destructive">{error}</p>}
           </div>

@@ -48,6 +48,7 @@ function relationship(
   fields: Partial<RelationshipCore> & Pick<RelationshipCore, "id" | "label">,
 ): RelationshipCore {
   return {
+    secret: false,
     kind: "general",
     targetLabel: null,
     bidirectional: false,

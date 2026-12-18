@@ -143,6 +143,7 @@ function relationship(
     Partial<GalaxyRelationship>,
 ): GalaxyRelationship {
   return {
+    secret: false,
     bidirectional: false,
     description: null,
     sourceAge: null,

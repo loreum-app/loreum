@@ -6,6 +6,7 @@ function entity(
   overrides: Partial<Entity> & Pick<Entity, "id" | "name" | "type">,
 ): Entity {
   return {
+    secret: false,
     projectId: "p1",
     slug: overrides.name.toLowerCase().replace(/\s+/g, "-"),
     summary: null,

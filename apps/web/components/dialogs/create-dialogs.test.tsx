@@ -340,6 +340,46 @@ describe("creating a timeline event", () => {
     });
   });
 
+  it("creates an event marked secret when the author switches Secret on", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
+      if (path.endsWith("/timeline-config")) {
+        return { ...CONFIG, timelineMode: "custom" };
+      }
+      return { id: "event-1", name: "The betrayal" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "The betrayal" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Start value"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(within(form).getByRole("switch", { name: "Secret" }));
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "The betrayal",
+      secret: true,
+    });
+  });
+
   it("sends the entities picked under Involved, in the order picked", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
@@ -599,6 +639,7 @@ describe("creating a relationship", () => {
         description: null,
         start: null,
         end: null,
+        secret: false,
       },
     ]);
     expect(onCreated.mock.calls).toEqual([[{ id: "rel-1" }]]);
@@ -645,6 +686,7 @@ describe("creating a relationship", () => {
         description: null,
         start: null,
         end: null,
+        secret: false,
       },
     ]);
   });

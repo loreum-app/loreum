@@ -8,25 +8,30 @@ import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useCanAuthor } from "@/lib/project-context";
+import { SecretBadge, SecretSwitch } from "@/components/secret-controls";
 import { RichTextField } from "./rich-text-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
 export interface HeaderValues {
   name: string;
   summary: string;
+  secret: boolean;
 }
 
 /**
- * Top of an entity record: type, name, other names, summary, and tags. The name and
- * summary are one section with its own Edit button; Delete asks for
- * confirmation first. A read-only world shows neither.
+ * Top of an entity record: type, name, other names, summary, and tags. The
+ * name, summary, and Secret switch are one section with its own Edit button;
+ * Delete asks for confirmation first. A read-only world shows neither, and
+ * only authors see Delete and the Secret switch: a player may edit the name
+ * and summary of their own character.
  */
 export function EntityHeader({
   projectSlug,
   kind,
   name,
   summary,
+  secret,
   draftKey,
   onSave,
   onDelete,
@@ -37,10 +42,19 @@ export function EntityHeader({
   kind: string;
   name: string;
   summary: string | null;
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   /** From sectionDraftKey. */
   draftKey: string;
-  /** Receives the trimmed name and the summary, null when emptied. */
-  onSave: (values: { name: string; summary: string | null }) => Promise<void>;
+  /**
+   * Receives the trimmed name, the summary (null when emptied), and the
+   * secret flag only when it changed, since the API refuses it from players.
+   */
+  onSave: (values: {
+    name: string;
+    summary: string | null;
+    secret?: boolean;
+  }) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
   /** The other names section, shown under the name. */
@@ -49,15 +63,16 @@ export function EntityHeader({
   tags?: React.ReactNode;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const readOnly = useWorldReadOnly();
+  const canAuthor = useCanAuthor();
   const section = useSectionEdit<HeaderValues>({
     draftKey,
-    initial: { name, summary: summary ?? "" },
+    initial: { name, summary: summary ?? "", secret },
     validate: (values) => (values.name.trim() ? null : "Enter a name."),
     onSave: (values) =>
       onSave({
         name: values.name.trim(),
         summary: values.summary.trim() || null,
+        ...(values.secret !== secret && { secret: values.secret }),
       }),
   });
 
@@ -68,8 +83,9 @@ export function EntityHeader({
           <p className="eyebrow flex items-center gap-2.5 pt-1 text-muted-foreground">
             <SignalDot />
             {kind}
+            {secret && <SecretBadge />}
           </p>
-          {!readOnly && (
+          {canAuthor && (
             <Button
               variant="ghost"
               onClick={() => setConfirmingDelete(true)}
@@ -117,6 +133,13 @@ export function EntityHeader({
                   placeholder="A brief summary..."
                 />
               </div>
+              <SecretSwitch
+                id="record-secret"
+                checked={section.values.secret}
+                onCheckedChange={(checked) =>
+                  section.setValues((v) => ({ ...v, secret: checked }))
+                }
+              />
             </div>
           </SectionForm>
         ) : (

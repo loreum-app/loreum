@@ -248,6 +248,7 @@ export function BuiltInEntityList({
                 facts: [entity.kind, ...facts(entity)].filter(
                   (fact): fact is string => Boolean(fact),
                 ),
+                secret: entity.secret,
               }))}
             />
           </>

@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import { VisibilitySelect } from "@/components/visibility-select";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { useMembership } from "@/lib/members";
+import { PlayerHome } from "@/components/members/player-home";
 import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
 import {
   Users,
@@ -66,6 +68,15 @@ const sections = [
 ];
 
 export default function ProjectPage() {
+  const membership = useMembership();
+  // A player, or an author viewing the world as one, gets the player home.
+  if (membership?.role === "PLAYER") {
+    return <PlayerHome membership={membership} />;
+  }
+  return <AuthorDashboard />;
+}
+
+function AuthorDashboard() {
   const params = useRouteParams<{ slug: string }>();
   const readOnly = useWorldReadOnly();
   const [visibility, setVisibility] = useState<ProjectVisibility>("PRIVATE");

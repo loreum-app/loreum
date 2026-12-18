@@ -1,9 +1,13 @@
 "use client";
 
-import { createContext, useContext } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useProject } from "@/lib/project-context";
-import type { MyWorldMembership, WorldKind, WorldRole } from "@loreum/types";
+import {
+  membershipCanAuthor,
+  playerCharacterIds,
+  useMembership,
+} from "@/lib/membership-context";
+import type { WorldKind, WorldRole } from "@loreum/types";
 
 /**
  * What a role is called in a world: an Author/GM is a GM in a game and an
@@ -25,31 +29,37 @@ export const INVITE_EXPIRY_DAYS = [1, 7, 30] as const;
 /** The most people one player link can admit; the API refuses more. */
 export const MAX_INVITE_USES = 10;
 
-/**
- * The signed-in person's membership of the open world, or null while
- * collaboration is off (the API hides the members routes then).
- */
-const MembershipContext = createContext<MyWorldMembership | null>(null);
+export { MembershipProvider, useMembership } from "@/lib/membership-context";
 
-export const MembershipProvider = MembershipContext.Provider;
-
-export function useMembership(): MyWorldMembership | null {
-  return useContext(MembershipContext);
-}
-
-/** What the signed-in person may manage in the open world. */
+/** What the signed-in person may do in the open world. */
 export interface WorldAccess {
   isOwner: boolean;
   /** The owner, or an active Author/GM with admin rights. */
   isAdmin: boolean;
   /** A member over the owner's plan limits: reads, edits nothing. */
   readOnly: boolean;
+  /** Set while an author views the world as one of its players. */
+  viewingAs: { memberId: string; name: string } | null;
+  /**
+   * May create and edit the world's records: the owner or an active
+   * Author/GM, not viewing as a player, in a world that accepts writes.
+   */
+  canAuthor: boolean;
+  /**
+   * The ids of the characters a player may edit: their assigned characters
+   * while they are active and the world accepts writes. Empty for authors,
+   * who may edit every character; see canEditCharacter.
+   */
+  playerCharacterIds: string[];
 }
 
 const NO_ACCESS: WorldAccess = {
   isOwner: false,
   isAdmin: false,
   readOnly: true,
+  viewingAs: null,
+  canAuthor: false,
+  playerCharacterIds: [],
 };
 
 /**
@@ -62,15 +72,38 @@ export function useWorldAccess(): WorldAccess {
   const membership = useMembership();
   const { project } = useProject();
   const { user } = useAuth();
+  const worldWritable = project.readOnlySince === null;
   if (membership) {
     return {
       isOwner: membership.role === "OWNER",
       isAdmin: membership.isAdmin,
       readOnly: membership.status === "READ_ONLY",
+      viewingAs: membership.viewingAs,
+      canAuthor: worldWritable && membershipCanAuthor(membership),
+      playerCharacterIds: worldWritable ? playerCharacterIds(membership) : [],
     };
   }
   if (user && user.id === project.ownerId) {
-    return { isOwner: true, isAdmin: true, readOnly: false };
+    return {
+      isOwner: true,
+      isAdmin: true,
+      readOnly: false,
+      viewingAs: null,
+      canAuthor: worldWritable,
+      playerCharacterIds: [],
+    };
   }
   return NO_ACCESS;
+}
+
+/**
+ * Whether the signed-in person may edit a character: an author may edit any,
+ * and a player their assigned characters, in the parts the API accepts from
+ * them (see the character page). Nobody may while viewing as a player.
+ */
+export function canEditCharacter(
+  access: WorldAccess,
+  characterId: string,
+): boolean {
+  return access.canAuthor || access.playerCharacterIds.includes(characterId);
 }

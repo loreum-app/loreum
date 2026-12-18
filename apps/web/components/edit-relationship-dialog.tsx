@@ -57,6 +57,7 @@ function savedDraft(relationship: Relationship): RelationshipDraft {
     description: relationship.description ?? "",
     start: boundDraft(relationship.start),
     end: boundDraft(relationship.end),
+    secret: relationship.secret,
   };
 }
 

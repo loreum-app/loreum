@@ -15,7 +15,14 @@ export interface ChartEvent {
 /** An era, or the events outside any era (`era` null), drawn as one section. */
 export interface Section {
   key: string;
-  era: { id: string; name: string; color: string; range: Range } | null;
+  era: {
+    id: string;
+    name: string;
+    color: string;
+    range: Range;
+    /** Hidden from players and the public wiki. */
+    secret: boolean;
+  } | null;
   events: ChartEvent[];
 }
 

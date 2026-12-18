@@ -24,6 +24,7 @@ const CONFIG: TimelineConfig = {
 };
 
 const AGE_OF_SALT: Era = {
+  secret: false,
   id: "era-1",
   name: "Age of Salt",
   slug: "age-of-salt",
@@ -35,6 +36,7 @@ const AGE_OF_SALT: Era = {
 };
 
 const FOUNDING: TimelineEvent = {
+  secret: false,
   id: "event-1",
   projectId: "project-1",
   name: "Founding of Saltmere",
