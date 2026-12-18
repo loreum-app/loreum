@@ -222,7 +222,10 @@ describe("Notes", () => {
   it("stops a read-only member writing notes", async () => {
     await prisma.worldMember.update({
       where: { id: mira.memberId },
-      data: { status: "READ_ONLY", statusReason: "plan_limit" },
+      // Tests run with billing off, where a plan-limit lock has no effect
+      // (see memberStatusInEffect), so this member is read-only for another
+      // reason.
+      data: { status: "READ_ONLY", statusReason: null },
     });
 
     await as(mira, "post", notes())
