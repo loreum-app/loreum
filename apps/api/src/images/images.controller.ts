@@ -131,6 +131,7 @@ export class ImagesController {
   ): Promise<UploadedImage> {
     return this.images.upload({ projectId: viewer.project.id }, user.id, file, {
       signal: untilClientLeaves(res),
+      byPlayer: viewer.role === "PLAYER",
     });
   }
 

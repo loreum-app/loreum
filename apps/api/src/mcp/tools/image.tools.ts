@@ -165,10 +165,12 @@ export function registerImageTools(
     if (!buffer.length) {
       throw new BadRequestException("The image is empty.");
     }
-    return deps.images.upload({ projectId: ctx.projectId }, ctx.userId, {
-      buffer,
-      size: buffer.length,
-    });
+    return deps.images.upload(
+      { projectId: ctx.projectId },
+      ctx.userId,
+      { buffer, size: buffer.length },
+      { byPlayer: reg.isPlayer },
+    );
   }
 
   reg.operation(

@@ -6,8 +6,9 @@ import { ImagesService } from "./images.service";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { PURGE_IMAGE_CACHE_EVENT, PurgeImageCache } from "./edge-cache-purger";
 
-/** Uploads younger than this are kept: an editor may not have saved yet. */
-export const SWEEP_GRACE_MS = 24 * 60 * 60 * 1000;
+import { SWEEP_GRACE_MS } from "./image-files";
+
+export { SWEEP_GRACE_MS };
 const BATCH = 100;
 
 /**
