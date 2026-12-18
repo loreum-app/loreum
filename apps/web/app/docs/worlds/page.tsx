@@ -1,6 +1,5 @@
 import { PageHeader } from "@/components/page-header";
 import {
-  Callout,
   Code,
   DefinitionTable,
   DocLink,
@@ -45,7 +44,7 @@ export default function WorldsDocsPage() {
         rows={[
           [
             "5e campaign",
-            "Character sheets with ability scores, hit points, proficiencies, conditions, spell slots, and coins; player character and NPC kinds; Spells, Equipment, Creatures, Quests, and Sessions types; and tags for the party and quests.",
+            "Character and creature sheets with ability scores and their modifiers, hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception; player character and NPC kinds; Spells, Equipment, Creatures, Quests, and Sessions types; and tags for the party and quests.",
           ],
           [
             "Fantasy novel",
@@ -58,9 +57,12 @@ export default function WorldsDocsPage() {
         relationships, so they show on both pages: a character <Ui>Carries</Ui>{" "}
         equipment, <Ui>Knows</Ui> or <Ui>Has prepared</Ui> a spell, and a
         creature is a <Ui>Companion of</Ui> a character. Keep GM-only
-        information in each entry&apos;s secrets field. Homebrew spells, items,
-        and house-rule fields are added the same way as any other entry or
-        field.
+        information in each entry&apos;s secrets field, or{" "}
+        <DocLink href="/docs/members#secrets">
+          mark the whole entry secret
+        </DocLink>
+        . Homebrew spells, items, and house-rule fields are added the same way
+        as any other entry or field.
       </P>
       <P>
         The 5e campaign template is compatible with fifth edition and uses terms
@@ -153,51 +155,22 @@ export default function WorldsDocsPage() {
 
       <H2 id="custom-fields">Custom fields</H2>
       <P>
-        Characters, locations, and organizations can carry extra fields you
-        define per project. Open the list page for the type and choose{" "}
-        <Ui>Custom fields</Ui>. Each field has a label, a key, a type, and an
-        optional section, and both built-in and custom types use these field
-        types:
-      </P>
-      <DefinitionTable
-        mono
-        head={["Field type", "Holds"]}
-        rows={[
-          ["text", "A single line of text"],
-          ["textarea", "Longer text"],
-          ["number", "A number"],
-          ["boolean", "Yes or no"],
-          ["select", "One option from a list you define"],
-          ["multi_select", "Several options from a list you define"],
-          ["date", "A date"],
-          ["url", "A link"],
-          ["entity_ref", "A link to another entity, chosen from a list"],
-        ]}
-      />
-      <P>
-        A number field can be shown as an ability score: the app then shows its
-        fifth edition modifier after the value, as in 16 (+3). Only the score is
-        stored.
+        Characters, locations, organizations, and your own types can carry extra
+        fields you define for each world, such as a rank, hit points, or a table
+        of weapons. Open the type&apos;s list page and choose{" "}
+        <Ui>Fields and sheet</Ui> to design them. Each field is shown either in
+        the summary, beside the page&apos;s text and in the wiki&apos;s infobox,
+        or on the sheet in the main column, grouped by section. Fields can hold
+        text, numbers, choices, dates, links, dice, pools, tables, and values
+        calculated from a formula. In the workspace, a record whose sheet is
+        blank shows one line with <Ui>Fill in the sheet</Ui>, and the wiki shows
+        only the sheet fields that have a value.
       </P>
       <P>
-        Each field is shown in the summary or on the sheet; choose with{" "}
-        <Ui>Show in</Ui>. Summary fields are listed beside the page&apos;s text,
-        in the workspace and in the wiki&apos;s infobox. Sheet fields are laid
-        out in the main column by section, with ability scores as score boxes,
-        short values as a grid, and long text at full width. In the workspace, a
-        record whose sheet is blank shows one line with{" "}
-        <Ui>Fill in the sheet</Ui>, so characters without a sheet take no room.
-        Once any sheet field has a value, the sheet lists every field; the wiki
-        shows only the filled ones. Give fields a <Ui>Section</Ui> to group
-        them, such as Combat or Spells; fields without one come first. The 5e
-        campaign template keeps a character&apos;s Adventurer details in the
-        summary and puts the rest of the character sheet on the sheet.
+        <DocLink href="/docs/sheets">Sheets and formulas</DocLink> explains each
+        field type, formulas, tables, and the switch that keeps a type&apos;s
+        sheet off the public wiki.
       </P>
-      <Callout title="Choose keys carefully">
-        A field&apos;s key is how its values are stored on each entity. Changing
-        the key of a field that already holds values leaves those values behind
-        under the old key.
-      </Callout>
 
       <H2 id="ai">From an AI client</H2>
       <P>

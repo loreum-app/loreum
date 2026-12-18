@@ -63,7 +63,7 @@ export const features: Feature[] = [
       },
       {
         title: "Your own fields",
-        body: "Add custom fields to characters, locations, and organizations: text, long text, number, yes or no, single or multiple choice, date, link, or a reference to another entity. Values are checked against their type when you save.",
+        body: "Add custom fields to characters, locations, organizations, and your own types: text, long text, number, yes or no, single or multiple choice, date, link, a reference to another entity, dice, pools such as hit points, tables, and values calculated from a formula. Values are checked against their type when you save.",
       },
       {
         title: "Your own types",
@@ -302,7 +302,7 @@ export const features: Feature[] = [
       },
       {
         title: "Secrets stay secret",
-        body: "Each entity's secrets field never leaves your workspace, so you can share a world with players without spoiling its twists.",
+        body: "Each entity's secrets field stays off the wiki, and you can mark whole records secret, so you can share a world with readers without spoiling its twists.",
       },
       {
         title: "Everything linked",
@@ -326,8 +326,8 @@ export const features: Feature[] = [
     lede: "Loreum runs a remote MCP server. Connect Claude, Cursor, or any MCP client with one URL per world, approve read or read-and-write access, and your assistant can search, read, and write your world.",
     capabilities: [
       {
-        title: "47 tools",
-        body: "21 tools for reading and 26 for writing cover search, entities and custom types, relationships, the timeline and eras, lore, the storyboard, the style guide, and world settings.",
+        title: "48 tools",
+        body: "30 tools for reading and 18 for writing cover search, entities and custom types, relationships, the timeline and eras, maps, lore, the storyboard, the style guide, comments and notes, and world settings.",
       },
       {
         title: "One URL per world",
