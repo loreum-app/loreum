@@ -13,6 +13,12 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(search),
 }));
 
+// The empty directory shows a create-a-world button, which reads who is
+// signed in; here nobody is.
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: null, loading: false }),
+}));
+
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
