@@ -106,6 +106,7 @@ const ZEALOT_VALUES = {
 function serve(
   schema: FieldDefinition[],
   records: "zealot" | "none" = "zealot",
+  { showSheetOnWiki = true } = {},
 ) {
   vi.mocked(api).mockImplementation((async (
     path: string,
@@ -113,6 +114,9 @@ function serve(
   ) => {
     if (init?.method === "PUT") return {};
     if (path.endsWith("/kinds")) return [];
+    if (path === "/projects/reach/entity-schemas/CHARACTER/wiki") {
+      return { showSheetOnWiki };
+    }
     if (path === "/projects/reach/entity-schemas/CHARACTER") return schema;
     if (path.startsWith("/projects/reach/entity-schemas/")) return [];
     if (path === "/projects/reach/entities") {
@@ -233,6 +237,33 @@ describe("SheetDesigner field list", () => {
       ["Sheet › Defense", ["ShieldsPool · bar", "ArmorNumber"]],
       ["Sheet › Offense", ["AttacksTable · 5 columns"]],
     ]);
+  });
+
+  it("saves the public wiki switch with the fields", async () => {
+    serve(UNIT);
+    await renderDesigner();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Show the sheet on the public wiki" }),
+    );
+    fireEvent.click(save);
+
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    const body = JSON.parse(String(puts()[0]![1]!.body));
+    expect(body.showSheetOnWiki).toBe(false);
+    expect(body.fieldSchema).toEqual(UNIT);
+  });
+
+  it("shows the stored switch, off for a type whose sheet the wiki hides", async () => {
+    serve(UNIT, "zealot", { showSheetOnWiki: false });
+    await renderDesigner();
+
+    expect(
+      screen.getByRole("switch", { name: "Show the sheet on the public wiki" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("moves a field within its section and saves the new order", async () => {

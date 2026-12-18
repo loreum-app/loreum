@@ -11,6 +11,7 @@ import type {
   FieldPlacement,
   ItemType,
   ItemTypeWithCount,
+  SheetOnWikiSetting,
 } from "@loreum/types";
 import {
   checkFormulas,
@@ -21,6 +22,7 @@ import { ChevronLeft, GripVertical, Plus } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import { Switch } from "@loreum/ui/switch";
 import { api, ApiError } from "@/lib/api";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { fieldValuesOf, type FieldValues } from "@/lib/field-values";
@@ -130,6 +132,9 @@ export function SheetDesigner({
   const [drafts, setDrafts] = useState<FieldDraft[]>([]);
   const [kinds, setKinds] = useState<string[]>([]);
   const [baseline, setBaseline] = useState(draftsSignature([], []));
+  // Whether the public wiki shows the type's sheet, and its saved value.
+  const [showSheetOnWiki, setShowSheetOnWiki] = useState(true);
+  const [savedShowSheetOnWiki, setSavedShowSheetOnWiki] = useState(true);
   const [builtInSchemas, setBuiltInSchemas] = useState<
     Partial<Record<BuiltInEntityType, FieldDefinition[]>>
   >({});
@@ -177,15 +182,20 @@ export function SheetDesigner({
   // organization.
   useEffect(() => {
     let stale = false;
-    const own =
+    const own: Promise<[FieldDefinition[], string[], boolean]> =
       target.kind === "builtIn"
         ? Promise.all([
             api<FieldDefinition[]>(schemaPath),
             api<string[]>(`${schemaPath}/kinds`),
+            api<SheetOnWikiSetting>(`${schemaPath}/wiki`).then(
+              (setting) => setting.showSheetOnWiki,
+            ),
           ])
-        : api<ItemType>(schemaPath).then(
-            (t) => [t.fieldSchema, []] as [FieldDefinition[], string[]],
-          );
+        : api<ItemType>(schemaPath).then((t) => [
+            t.fieldSchema,
+            [],
+            t.showSheetOnWiki,
+          ]);
     Promise.all([
       own,
       Promise.all(
@@ -197,7 +207,7 @@ export function SheetDesigner({
       ),
       api<Entity[]>(`/projects/${projectSlug}/entities`),
     ])
-      .then(([[schema, storedKinds], builtIns, rows]) => {
+      .then(([[schema, storedKinds, storedShowSheet], builtIns, rows]) => {
         if (stale) return;
         const loaded = inDisplayOrder(
           (Array.isArray(schema) ? schema : []).map((f) => fieldDraft(f, true)),
@@ -206,6 +216,10 @@ export function SheetDesigner({
         setDrafts(loaded);
         setKinds(loadedKinds);
         setBaseline(draftsSignature(loaded, loadedKinds));
+        // A type saved before the switch existed reads as on.
+        const sheetShown = storedShowSheet !== false;
+        setShowSheetOnWiki(sheetShown);
+        setSavedShowSheetOnWiki(sheetShown);
         setBuiltInSchemas(
           Object.fromEntries(
             BUILT_IN_TYPES.map((type, i) => [
@@ -275,7 +289,10 @@ export function SheetDesigner({
     previewError?.slug === previewChoice ? previewError.message : null;
 
   const signature = draftsSignature(drafts, kinds);
-  const dirty = !loading && !loadError && signature !== baseline;
+  const dirty =
+    !loading &&
+    !loadError &&
+    (signature !== baseline || showSheetOnWiki !== savedShowSheetOnWiki);
   useUnsavedChangesGuard(dirty);
 
   const fields = useMemo(() => drafts.map(toDefinition), [drafts]);
@@ -410,13 +427,13 @@ export function SheetDesigner({
         // neither.
         await api(schemaPath, {
           method: "PUT",
-          body: JSON.stringify({ fieldSchema, kinds }),
+          body: JSON.stringify({ fieldSchema, kinds, showSheetOnWiki }),
         });
       } else {
         upsert(
           await api<ItemTypeWithCount>(schemaPath, {
             method: "PATCH",
-            body: JSON.stringify({ fieldSchema }),
+            body: JSON.stringify({ fieldSchema, showSheetOnWiki }),
           }),
         );
       }
@@ -429,6 +446,7 @@ export function SheetDesigner({
       }));
       setDrafts(saved);
       setBaseline(draftsSignature(saved, kinds));
+      setSavedShowSheetOnWiki(showSheetOnWiki);
       setSavedNote(true);
     } catch (err) {
       setSaveError(
@@ -788,7 +806,17 @@ export function SheetDesigner({
         </h1>
       </div>
       {!readOnly && (
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="flex items-center gap-2">
+            <Switch
+              id="show-sheet-on-wiki"
+              checked={showSheetOnWiki}
+              onCheckedChange={setShowSheetOnWiki}
+            />
+            <Label htmlFor="show-sheet-on-wiki" className="text-sm font-normal">
+              Show the sheet on the public wiki
+            </Label>
+          </div>
           {savedNote && !dirty && (
             <span role="status" className="text-sm text-muted-foreground">
               Saved.
@@ -802,6 +830,7 @@ export function SheetDesigner({
       {readOnly && (
         <p className="w-full text-sm text-muted-foreground">
           This world is read-only, so its fields can&apos;t change.
+          {!showSheetOnWiki && " The public wiki doesn't show the sheet."}
         </p>
       )}
       {saveError && (

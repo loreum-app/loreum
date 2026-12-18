@@ -54,6 +54,22 @@ export class EntityFieldSchemasService {
     return schema?.kinds ?? [];
   }
 
+  /**
+   * Whether the public wiki shows the type's sheet fields and calculated
+   * values. A type whose fields were never saved counts as on.
+   */
+  async getShowSheetOnWiki(
+    projectId: string,
+    entityType: EntityType,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
+    const schema = await db.entityFieldSchema.findUnique({
+      where: { projectId_entityType: { projectId, entityType } },
+      select: { showSheetOnWiki: true },
+    });
+    return schema?.showSheetOnWiki ?? true;
+  }
+
   /** Replaces a type's kinds, keeping its fields. */
   async setKinds(
     projectId: string,
@@ -71,15 +87,20 @@ export class EntityFieldSchemasService {
   }
 
   /**
-   * Replaces a type's fields, its kinds, or both, as one change with one
-   * history entry. The result is checked as a whole: every field's kind is
-   * one of the final kinds, and a kind that is removed is not still used by
-   * an entity or a field. Nothing is saved when a check fails.
+   * Replaces a type's fields, its kinds, its wiki switch, or several of
+   * them, as one change with one history entry. The result is checked as a
+   * whole: every field's kind is one of the final kinds, and a kind that is
+   * removed is not still used by an entity or a field. Nothing is saved when
+   * a check fails.
    */
   async saveSchema(
     projectId: string,
     entityType: EntityType,
-    change: { fieldSchema?: FieldDefinition[]; kinds?: string[] },
+    change: {
+      fieldSchema?: FieldDefinition[];
+      kinds?: string[];
+      showSheetOnWiki?: boolean;
+    },
     audit?: AuditContext,
   ) {
     const finalKindsIn =
@@ -136,8 +157,18 @@ export class EntityFieldSchemasService {
       const value = fieldSchemaJson(prepared);
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
-        create: { projectId, entityType, fieldSchema: value, kinds },
-        update: { fieldSchema: value, kinds },
+        create: {
+          projectId,
+          entityType,
+          fieldSchema: value,
+          kinds,
+          showSheetOnWiki: change.showSheetOnWiki,
+        },
+        update: {
+          fieldSchema: value,
+          kinds,
+          showSheetOnWiki: change.showSheetOnWiki,
+        },
       });
       await ledger.record({
         projectId,

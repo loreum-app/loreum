@@ -593,14 +593,16 @@ model Item {
 }
 
 model ItemType {
-  id          String  @id @default(cuid())
-  projectId   String
-  name        String
-  slug        String
-  description String? @db.Text
-  icon        String?
-  color       String?
-  fieldSchema Json    @default("[]")
+  id              String  @id @default(cuid())
+  projectId       String
+  name            String
+  slug            String
+  description     String? @db.Text
+  icon            String?
+  color           String?
+  fieldSchema     Json    @default("[]")
+  /// Whether the public wiki shows the type's sheet fields and calculated values.
+  showSheetOnWiki Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -615,11 +617,14 @@ model ItemType {
 // ── Entity Field Schemas (custom fields per built-in type) ──
 
 model EntityFieldSchema {
-  projectId   String
-  entityType  EntityType
-  fieldSchema Json       @default("[]")
+  projectId       String
+  entityType      EntityType
+  fieldSchema     Json       @default("[]")
   /// Kinds of this type the world defines, in order, e.g. ["Droid", "Clone"].
-  kinds       String[]   @default([])
+  kinds           String[]   @default([])
+  /// Whether the public wiki shows the type's sheet fields and calculated
+  /// values. A type with no row counts as on.
+  showSheetOnWiki Boolean    @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
