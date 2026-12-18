@@ -23,12 +23,14 @@ import { PROSE_MAX } from "../common/prose-limits";
 import { LoreService } from "../lore/lore.service";
 import {
   abilitiesOf,
+  assertWritable,
   canModerate,
   isAuthorRole,
   PARTY_EDITS_PARTY_NOTES,
   type ViewerAbilities,
 } from "../members/member-abilities";
 import { personOf, worldPeople } from "../members/world-people";
+import { EntitlementsService } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   isReferenceSafeName,
@@ -70,6 +72,7 @@ export const NOTES_EXPORT_VERSION = 1;
 export class NotesService {
   constructor(
     private prisma: PrismaService,
+    private entitlements: EntitlementsService,
     private clock: Clock,
     private ledger: AuditLedgerService,
     private timeline: TimelineService,
@@ -103,7 +106,7 @@ export class NotesService {
           { id: "asc" },
         ],
       }),
-      abilitiesOf(this.prisma, viewer),
+      abilitiesOf(this.prisma, this.entitlements, viewer),
     ]);
     return {
       notes: await this.views(viewer, abilities, rows),
@@ -114,7 +117,7 @@ export class NotesService {
 
   async get(viewer: WorldViewer, noteId: string): Promise<MemberNoteView> {
     const note = await this.readableNote(viewer, noteId);
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
     const [view] = await this.views(viewer, abilities, [note]);
     return view!;
   }
@@ -123,7 +126,7 @@ export class NotesService {
     viewer: WorldViewer,
     dto: CreateMemberNoteDto,
   ): Promise<MemberNoteView> {
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
     const audience = dto.audience ?? "PRIVATE";
     assertCanWrite(abilities, audience);
     if (dto.timelineEventId) {
@@ -150,7 +153,8 @@ export class NotesService {
     dto: UpdateMemberNoteDto,
   ): Promise<MemberNoteView> {
     const note = await this.readableNote(viewer, noteId);
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
+    assertWritable(abilities);
     if (!canEdit(viewer, abilities, note)) {
       throw new ForbiddenException(
         note.audience === "PARTY"
@@ -224,7 +228,8 @@ export class NotesService {
    */
   async remove(viewer: WorldViewer, noteId: string): Promise<void> {
     const note = await this.readableNote(viewer, noteId);
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
+    assertWritable(abilities);
     if (!canDelete(viewer, abilities, note)) {
       throw new ForbiddenException("Only the note's writer can delete it.");
     }
@@ -249,7 +254,8 @@ export class NotesService {
     audit: AuditContext,
   ): Promise<MemberNoteView> {
     await this.readableNote(viewer, noteId);
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
+    assertWritable(abilities);
     if (!canAddToWorld(viewer, abilities)) {
       throw new ForbiddenException(
         "Only the world's authors can add notes to the world.",
@@ -479,11 +485,7 @@ function isWriter(viewer: WorldViewer, note: MemberNote): boolean {
 }
 
 function assertCanWrite(abilities: ViewerAbilities, audience: NoteAudience) {
-  if (!abilities.write) {
-    throw new ForbiddenException(
-      "Your membership is read-only while the world's owner is over their plan's limits.",
-    );
-  }
+  assertWritable(abilities);
   if (audience === "PARTY" && !abilities.partyNotes) {
     throw new ForbiddenException(
       "The world's admins have turned off party notes for you.",

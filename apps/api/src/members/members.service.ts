@@ -205,7 +205,7 @@ export class MembersService {
         where: { id: project.ownerId },
         select: PERSON_SELECT,
       }),
-      abilitiesOf(this.prisma, viewer),
+      abilitiesOf(this.prisma, this.entitlements, viewer),
       viewer.member
         ? this.prisma.characterAssignment.findMany({
             where: { memberId: viewer.member.id },

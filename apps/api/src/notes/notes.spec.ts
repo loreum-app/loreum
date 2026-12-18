@@ -4,6 +4,7 @@ import type { TestingModule } from "@nestjs/testing";
 import type { MemberNotesResponse, MemberNoteView } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { ProjectsService } from "../projects/projects.service";
 import { TestMcpClient } from "../test/mcp-client";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -231,6 +232,56 @@ describe("Notes", () => {
     await as(mira, "post", notes())
       .send({ title: "Anything", body: "" })
       .expect(403);
+  });
+
+  describe("in a world its owner's plan made read-only", () => {
+    async function makeReadOnly() {
+      await prisma.project.update({
+        where: { slug },
+        data: { readOnlySince: new Date("2026-12-01T00:00:00Z") },
+      });
+    }
+
+    it("refuses new, edited, and deleted notes with the world's read-only message", async () => {
+      const note = await write(mira, "Before the lock");
+      await makeReadOnly();
+      process.env.BILLING_ENABLED = "true";
+      try {
+        const create = await as(owner, "post", notes())
+          .send({ title: "Anything", body: "" })
+          .expect(403);
+        const edit = await as(mira, "patch", notes(`/${note.id}`))
+          .send({ body: "Changed" })
+          .expect(403);
+        const remove = await as(mira, "delete", notes(`/${note.id}`)).expect(
+          403,
+        );
+        const list = await as(mira, "get", notes()).expect(200);
+
+        expect([
+          create.body.message,
+          edit.body.message,
+          remove.body.message,
+        ]).toEqual([
+          WORLD_READ_ONLY_MESSAGE,
+          WORLD_READ_ONLY_MESSAGE,
+          WORLD_READ_ONLY_MESSAGE,
+        ]);
+        expect(list.body.canWrite).toBe(false);
+        expect(list.body.canWriteParty).toBe(false);
+      } finally {
+        process.env.BILLING_ENABLED = "false";
+      }
+      expect(await titlesSeenBy(mira)).toEqual(["Before the lock"]);
+    });
+
+    it("lets members write notes while billing is off, as every other write does", async () => {
+      await makeReadOnly();
+
+      await as(mira, "post", notes())
+        .send({ title: "Anything", body: "" })
+        .expect(201);
+    });
   });
 
   it("keeps a removed player's notes: shared ones credited to them, private ones for when they return", async () => {
