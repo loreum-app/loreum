@@ -276,6 +276,8 @@ describe("Project export (integration)", () => {
         "chapters",
         "scenes",
         "maps",
+        "comments",
+        "memberNotes",
         "images",
         "imageLinksExpireAt",
       ].sort(),
@@ -508,6 +510,8 @@ describe("Project export (integration)", () => {
         "entityFieldSchemas",
         "builtInTypeAppearances",
         "maps",
+        "comments",
+        "memberNotes",
         "images",
       ];
       type Body = Record<string, unknown>;

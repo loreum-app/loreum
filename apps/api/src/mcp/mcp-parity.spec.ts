@@ -110,6 +110,12 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "PATCH projects/:projectSlug/timeline/:id": "timeline.update_events",
   "DELETE projects/:projectSlug/timeline/:id": "delete.timeline_event",
   "POST projects/:projectSlug/history/:id/undo": "undo_change",
+  "POST projects/:projectSlug/comments": "add_comment",
+  "PATCH projects/:projectSlug/comments/:commentId": "update_comment",
+  "DELETE projects/:projectSlug/comments/:commentId": "delete_comment",
+  "POST projects/:projectSlug/notes": "write_note",
+  "PATCH projects/:projectSlug/notes/:noteId": "write_note",
+  "DELETE projects/:projectSlug/notes/:noteId": "delete_note",
 };
 
 /** Write routes with no MCP tool, and why. */
@@ -156,6 +162,22 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "POST oauth/register": "The OAuth protocol itself, not a world write.",
   "POST oauth/revoke": "The OAuth protocol itself, not a world write.",
   "POST oauth/consent": "The OAuth protocol itself, not a world write.",
+  "POST projects/:projectSlug/notes/:noteId/add-to-world":
+    "An author's choice in the web app; over MCP the AI writes the event or article with the timeline and lore tools.",
+  "POST projects/:projectSlug/members/invites":
+    "Membership, session-only: a connection must not invite people.",
+  "DELETE projects/:projectSlug/members/invites/:inviteId":
+    "Membership, session-only: a connection must not manage invites.",
+  "PATCH projects/:projectSlug/members/:memberId":
+    "Membership, session-only: roles and admin rights.",
+  "PATCH projects/:projectSlug/members/:memberId/abilities":
+    "Membership, session-only: a player's abilities.",
+  "PUT projects/:projectSlug/members/:memberId/characters":
+    "Membership, session-only: who plays which character.",
+  "DELETE projects/:projectSlug/members/:memberId":
+    "Membership, session-only: removing a member.",
+  "POST invites/:token/accept":
+    "Account-level: joining a world in the browser.",
 };
 
 const WRITE_METHODS: Partial<Record<RequestMethod, string>> = {
@@ -188,6 +210,8 @@ describe("MCP covers every REST world write (integration)", () => {
   let offered: Set<string>;
 
   beforeAll(async () => {
+    // Comment and note tools come with collaboration.
+    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
     await cleanDatabase(prisma);
 
@@ -244,6 +268,7 @@ describe("MCP covers every REST world write (integration)", () => {
   });
 
   afterAll(async () => {
+    delete process.env.COLLABORATION_ENABLED;
     await cleanDatabase(prisma);
     await app.close();
   });
