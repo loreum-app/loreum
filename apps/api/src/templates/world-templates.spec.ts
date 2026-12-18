@@ -102,9 +102,9 @@ describe("the 5e campaign template's sheets", () => {
       (t) => t.key === "creatures",
     )!;
     expect(sectionPlacements(creatures.fields)).toEqual([
+      "Details: summary",
       "Stat block: sheet",
       "Ability scores: sheet",
-      "Details: summary",
       "Traits and actions: sheet",
     ]);
   });
@@ -160,5 +160,47 @@ describe("ability scores", () => {
         (f) => f.key === "strength_modifier",
       )?.display;
     expect([16, 9, 10].map(modifier)).toEqual(["+3", "\u22121", "+0"]);
+  });
+});
+
+describe("the 5e character sheet's calculated values", () => {
+  const fields = FIFTH_EDITION_CAMPAIGN.builtInTypes.CHARACTER!.fields;
+  const shown = (values: Record<string, unknown>, key: string) =>
+    describeFields(fields, values).find((f) => f.key === key)?.display;
+
+  it("raise the proficiency bonus every four levels", () => {
+    expect(
+      [1, 4, 5, 17, 20].map((level) => shown({ level }, "proficiency_bonus")),
+    ).toEqual(["+2", "+2", "+3", "+6", "+6"]);
+  });
+
+  it("base the spell save DC on the spellcasting ability's modifier", () => {
+    // Level 1 (+2) with Intelligence 16 (+3), Wisdom 12 (+1), Charisma 8 (−1).
+    const scores = { level: 1, intelligence: 16, wisdom: 12, charisma: 8 };
+    expect(
+      ["Intelligence", "Wisdom", "Charisma"].map((ability) =>
+        shown({ ...scores, spellcasting_ability: ability }, "spell_save_dc"),
+      ),
+    ).toEqual(["13", "11", "9"]);
+  });
+
+  it("add proficiency to Passive Perception once for proficiency and again for expertise", () => {
+    // Level 1 (+2) with Wisdom 14 (+2).
+    const base = { level: 1, wisdom: 14 };
+    expect([
+      shown(base, "passive_perception"),
+      shown(
+        { ...base, skill_proficiencies: ["Perception"] },
+        "passive_perception",
+      ),
+      shown(
+        {
+          ...base,
+          skill_proficiencies: ["Perception"],
+          skill_expertise: ["Perception"],
+        },
+        "passive_perception",
+      ),
+    ]).toEqual(["12", "14", "16"]);
   });
 });

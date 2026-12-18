@@ -197,17 +197,20 @@ describe("World templates (integration)", () => {
       "armor_class",
       "initiative_bonus",
       "speed",
-      "hit_points_max",
-      "hit_points_current",
+      "hit_points",
       "temporary_hit_points",
       "hit_dice",
       "proficiency_bonus",
+      "death_save_successes",
+      "death_save_failures",
+      "attacks",
       "saving_throws",
       "skill_proficiencies",
       "skill_expertise",
+      "passive_perception",
       "other_proficiencies",
       "conditions",
-      "exhaustion_level",
+      "exhaustion",
       "senses",
       "defenses",
       "spellcasting_ability",
@@ -266,6 +269,63 @@ describe("World templates (integration)", () => {
       "proficiency_bonus",
       "spell_attack_bonus",
     ]);
+    expect(
+      character
+        .filter((f) => (f as { type?: string }).type === "pool")
+        .map((f) => [
+          f.key,
+          (f as { poolStyle?: string }).poolStyle ?? null,
+          (f as { maxFormula?: string }).maxFormula ?? null,
+        ]),
+    ).toEqual([
+      ["hit_points", null, null],
+      ["death_save_successes", "pips", "3"],
+      ["death_save_failures", "pips", "3"],
+      ["exhaustion", "pips", "6"],
+      ...Array.from({ length: 9 }, (_, i) => [
+        `spell_slots_${i + 1}`,
+        "pips",
+        null,
+      ]),
+    ]);
+    expect(character.find((f) => f.key === "attacks")).toEqual({
+      key: "attacks",
+      label: "Attacks",
+      type: "table",
+      columns: [
+        { key: "name", label: "Name", type: "text" },
+        {
+          key: "attack_bonus",
+          label: "Attack bonus",
+          type: "number",
+          format: "signed",
+        },
+        { key: "damage", label: "Damage", type: "dice" },
+        {
+          key: "damage_type",
+          label: "Damage type",
+          type: "select",
+          options: [
+            "Acid",
+            "Bludgeoning",
+            "Cold",
+            "Fire",
+            "Force",
+            "Lightning",
+            "Necrotic",
+            "Piercing",
+            "Poison",
+            "Psychic",
+            "Radiant",
+            "Slashing",
+            "Thunder",
+          ],
+        },
+        { key: "notes", label: "Notes", type: "text" },
+      ],
+      section: "Combat",
+      placement: "sheet",
+    });
     expect(character.find((f) => f.key === "player")).toEqual({
       key: "player",
       label: "Player",
@@ -407,6 +467,94 @@ describe("World templates (integration)", () => {
       gold: 40,
       player: "Sam",
     });
+  });
+
+  it("works out a 5e character's modifiers, proficiency bonus, spell save DC, and Passive Perception from the sheet", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+
+    await call("post", `/projects/${world.slug}/entities`, {
+      type: "CHARACTER",
+      name: "Ilse Marrow",
+      kind: "Player character",
+      character: {
+        customFields: {
+          level: 5,
+          strength: 8,
+          dexterity: 14,
+          constitution: 12,
+          intelligence: 16,
+          wisdom: 14,
+          charisma: 10,
+          spellcasting_ability: "Intelligence",
+          skill_proficiencies: ["Arcana", "Perception"],
+          hit_points: { current: 22, max: 27 },
+          death_save_failures: { current: 1 },
+          spell_slots_1: { current: 2, max: 4 },
+          attacks: [
+            {
+              id: "fire-bolt",
+              cells: {
+                name: "Fire Bolt",
+                attack_bonus: 6,
+                damage: "2d10",
+                damage_type: "Fire",
+              },
+            },
+          ],
+        },
+      },
+    }).expect(201);
+    const ilse = await call(
+      "get",
+      `/projects/${world.slug}/entities/ilse-marrow`,
+    ).expect(200);
+
+    // Level 5: ceil(5 / 4) + 1 = +3. DC: 8 + 3 + Intelligence's +3 = 14.
+    // Passive Perception: 10 + Wisdom's +2 + proficiency +3 = 15.
+    expect(ilse.body.calculated).toEqual({
+      strength_modifier: { value: -1, display: "\u22121" },
+      dexterity_modifier: { value: 2, display: "+2" },
+      constitution_modifier: { value: 1, display: "+1" },
+      intelligence_modifier: { value: 3, display: "+3" },
+      wisdom_modifier: { value: 2, display: "+2" },
+      charisma_modifier: { value: 0, display: "+0" },
+      proficiency_bonus: { value: 3, display: "+3" },
+      death_save_successes: { max: { value: 3, display: "3" } },
+      death_save_failures: { max: { value: 3, display: "3" } },
+      passive_perception: { value: 15, display: "15" },
+      exhaustion: { max: { value: 6, display: "6" } },
+      spell_save_dc: { value: 14, display: "14" },
+    });
+    expect(ilse.body.character.customFields).toMatchObject({
+      hit_points: { current: 22, max: 27 },
+      death_save_failures: { current: 1 },
+      spell_slots_1: { current: 2, max: 4 },
+      attacks: [
+        {
+          id: "fire-bolt",
+          cells: {
+            name: "Fire Bolt",
+            attack_bonus: 6,
+            damage: "2d10",
+            damage_type: "Fire",
+          },
+        },
+      ],
+    });
+  });
+
+  it("refuses a fourth failed death save", async () => {
+    const world = await createWorld("5e-campaign", "Lost Mine");
+
+    const res = await call("post", `/projects/${world.slug}/entities`, {
+      type: "CHARACTER",
+      name: "Unlucky",
+      character: { customFields: { death_save_failures: { current: 4 } } },
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      "Invalid custom fields: Death save failures (death_save_failures) current (4) is above its maximum (3).",
+    );
   });
 
   it("refuses a value outside a template field's range", async () => {
