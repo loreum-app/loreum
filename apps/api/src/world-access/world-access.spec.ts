@@ -378,6 +378,47 @@ describe("World access", () => {
       return stranger;
     }
 
+    it("stops a player's API key reading images, records, and MCP at once when their AI apps switch is turned off", async () => {
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const image = await as(owner, "post", `/v1/projects/${slug}/images`)
+        .attach("file", png, { filename: "k.png", contentType: "image/png" })
+        .expect(201);
+      await as(owner, "post", `/v1/projects/${slug}/entities/kael/images`)
+        .send({ imageId: image.body.id })
+        .expect(201);
+      const player = await prisma.worldMember.create({
+        data: {
+          projectId,
+          userId: stranger.userId,
+          role: "PLAYER",
+          canConnectAi: true,
+        },
+      });
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, stranger.userId, {
+          name: "mira",
+          permissions: "READ_ONLY",
+        });
+      const reads = async () => [
+        (await withKey(key, "get", `/v1/images/${image.body.id}`)).status,
+        (await withKey(key, "get", `/v1/projects/${slug}/entities`)).status,
+        (await new TestMcpClient(app, `/v1/mcp/${slug}`, key).initialize())
+          .status,
+      ];
+      expect(await reads()).toEqual([200, 200, 200]);
+
+      await prisma.worldMember.update({
+        where: { id: player.id },
+        data: { canConnectAi: false },
+      });
+
+      expect(await reads()).toEqual([404, 404, 401]);
+    });
+
     it.each(Object.keys(expected) as Role[])(
       "gives a %s the access its role allows",
       async (role) => {
