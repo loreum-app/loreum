@@ -235,6 +235,17 @@ describe("NewWorldPage", () => {
     expect(screen.getByRole("radio", { name: /A story/ })).toBeChecked();
   });
 
+  it("says that Readers in a story don't get characters", async () => {
+    serve();
+    await renderPage();
+
+    expect(
+      screen.getByText(
+        /Readers in a story read and comment but don't play characters; in a game, each Player plays the characters you give them\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("creates a game from a blank world when the owner says it is one", async () => {
     serve();
     await renderPage();

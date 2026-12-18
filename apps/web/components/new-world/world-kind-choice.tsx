@@ -18,7 +18,8 @@ const KINDS: { value: WorldKind; name: string; roles: string }[] = [
 
 /**
  * Asks whether a new world is a story or a game, which decides what the
- * people the owner invites are called. The owner can change it later on the
+ * people the owner invites are called and whether those who aren't
+ * Authors/GMs play characters. The owner can change it later on the
  * world's Members page.
  */
 export function WorldKindChoice({
@@ -71,8 +72,11 @@ export function WorldKindChoice({
       </div>
       <p className="text-xs text-muted-foreground">
         A novel series or a screenplay is a story; a tabletop campaign is a
-        game. It only changes what Loreum calls the people you invite, and you
-        can change it later on the Members page.
+        game. Readers in a story read and comment but don&apos;t play
+        characters; in a game, each Player plays the characters you give them.
+        For example, a friend reading your draft is a Reader, and someone
+        playing Kael at your table is a Player. You can change this later on the
+        Members page.
       </p>
     </fieldset>
   );
