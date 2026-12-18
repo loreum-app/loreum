@@ -457,7 +457,7 @@ const phases: RoadmapPhase[] = [
         title: "Sheet designer",
         description:
           "Lay out stat sheets for characters, units, ships, or items in any game, with pools, tables, and calculated values",
-        status: "planned",
+        status: "in-progress",
       },
       {
         title: "Quick play controls",
