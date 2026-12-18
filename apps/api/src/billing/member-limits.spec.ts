@@ -553,6 +553,31 @@ describe("Plan member limits (integration)", () => {
     ).toEqual(["Player 01", "Player 02", "Player 03"]);
   });
 
+  it("keeps the deadline when the owner upgrades part way and then returns to the announced limits", async () => {
+    await setPlan("TEAM", 4);
+    await addMember("Ravi", "AUTHOR", 1);
+    await addMember("Priya", "AUTHOR", 2);
+    await addMember("Sol", "AUTHOR", 3);
+    await setPlan("TEAM", 2);
+    const deadline = (await membersNotice()).readOnlyAfter;
+    expect(emails).toHaveLength(1);
+
+    now = new Date(now.getTime() + 10 * DAY_MS);
+    await setPlan("TEAM", 3);
+    now = new Date(now.getTime() + 5 * DAY_MS);
+    await setPlan("TEAM", 2);
+
+    expect((await membersNotice()).readOnlyAfter).toBe(deadline);
+    expect(emails).toHaveLength(1);
+    now = new Date(deadline);
+    await planLimits.reconcile(owner.userId);
+    expect(await statuses()).toEqual({
+      Ravi: "ACTIVE",
+      Priya: "READ_ONLY (plan_limit)",
+      Sol: "READ_ONLY (plan_limit)",
+    });
+  });
+
   describe("members who joined before billing started", () => {
     it("are grandfathered when billing first starts and never count or become read-only", async () => {
       await fourPlayers();

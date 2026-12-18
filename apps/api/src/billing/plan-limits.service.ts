@@ -322,8 +322,9 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     }
 
     // The limits are those announced, or higher after an upgrade that
-    // still leaves the account over: the notice and anything in force
-    // follow them up, never down.
+    // still leaves the account over. The notice keeps the lowest limits it
+    // announced, so going back down to them later is no new cut and can't
+    // move the deadline. Limits in force follow an upgrade up.
     if (enforced) {
       enforced = {
         authors: Math.max(enforced.authors, current.authors),
@@ -333,8 +334,8 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     await tx.subscription.update({
       where: { userId: ownerId },
       data: {
-        membersNoticeAuthorLimit: current.authors,
-        membersNoticePlayerLimit: current.players,
+        membersNoticeAuthorLimit: announced.authors,
+        membersNoticePlayerLimit: announced.players,
         membersEnforcedAuthorLimit: enforced?.authors ?? null,
         membersEnforcedPlayerLimit: enforced?.players ?? null,
       },
