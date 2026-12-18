@@ -25,6 +25,8 @@ describe("MCP write, delete, and history tools (integration)", () => {
   let ro: TestMcpClient;
 
   beforeAll(async () => {
+    // Records can be marked secret only while collaboration is on.
+    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
   });
 

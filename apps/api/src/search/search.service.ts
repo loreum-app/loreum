@@ -140,8 +140,7 @@ export class SearchService {
               ...reader.where.entity(),
               ...entityFilter,
               ...matching<Prisma.EntityWhereInput>([
-                { name: contains },
-                { names: { some: { name: contains, ...shownNames } } },
+                ...reader.where.entityNameMatches(contains),
                 { summary: contains },
                 { description: contains },
                 { backstory: contains },

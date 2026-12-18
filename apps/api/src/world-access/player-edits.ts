@@ -11,7 +11,7 @@ import type { WorldViewer } from "./world-viewer";
  */
 
 /** Entity update fields a player may send for their own character. */
-const PLAYER_ENTITY_FIELDS = new Set([
+export const PLAYER_ENTITY_FIELDS = new Set([
   "name",
   "summary",
   "description",
@@ -23,7 +23,7 @@ const PLAYER_ENTITY_FIELDS = new Set([
 ]);
 
 /** Character fields a player may send: the custom fields and sheet values. */
-const PLAYER_CHARACTER_FIELDS = new Set(["customFields"]);
+export const PLAYER_CHARACTER_FIELDS = new Set(["customFields"]);
 
 /** One other name as a player sends it (EntityNameDto's shape). */
 interface NameInput {
@@ -168,4 +168,64 @@ export async function assertPlayerGalleryEdit(
 ): Promise<void> {
   if (viewer.role !== "PLAYER") return;
   await assertOwnCharacter(db, viewer, slug);
+}
+
+/**
+ * The keys of an entity's history snapshot a player's own edits change:
+ * the update fields they may send (other names in either form, and a
+ * character's custom fields), the slug that follows the name, and the
+ * gallery. Derived from the write check's fields, so the two agree.
+ */
+const PLAYER_SNAPSHOT_KEYS = new Set([
+  ...[...PLAYER_ENTITY_FIELDS].flatMap((field) =>
+    field === "namesPatch" ? ["names"] : field === "character" ? [] : [field],
+  ),
+  ...PLAYER_CHARACTER_FIELDS,
+  "slug",
+  "images",
+  "imageUrl",
+]);
+
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function secretNames(snapshot: Record<string, unknown>): unknown[] {
+  const names = Array.isArray(snapshot.names) ? snapshot.names : [];
+  return names.filter(
+    (name) =>
+      typeof name === "object" &&
+      name !== null &&
+      (name as { secret?: unknown }).secret === true,
+  );
+}
+
+/**
+ * Whether undoing an entity update would only change what a player may
+ * change: every key that differs between the snapshots is one a player
+ * edits, and the secret other names, which they can't see, are the same on
+ * both sides. Undo applies the before snapshot, so this is exactly the
+ * change an undo makes, whoever made the entry.
+ */
+export function isPlayerEditableChange(
+  before: unknown,
+  after: unknown,
+): boolean {
+  if (
+    typeof before !== "object" ||
+    before === null ||
+    typeof after !== "object" ||
+    after === null
+  ) {
+    return false;
+  }
+  const b = before as Record<string, unknown>;
+  const a = after as Record<string, unknown>;
+  const changed = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter(
+    (key) => !same(b[key], a[key]),
+  );
+  return (
+    changed.every((key) => PLAYER_SNAPSHOT_KEYS.has(key)) &&
+    same(secretNames(b), secretNames(a))
+  );
 }

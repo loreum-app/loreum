@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { loadStoryCutoff } from "../projects/story-cutoff";
 import type { Visibility } from "../world-access/visibility";
+import { isPlayerEditableChange } from "../world-access/player-edits";
 import {
   BadRequestException,
   ConflictException,
@@ -816,8 +817,11 @@ export class AuditLedgerService {
    */
   /**
    * Throws unless a player may undo the entry: they made every entry of its
-   * operation, and each one changed a character they may still edit.
-   * Players change nothing else, so this is the whole of what they did.
+   * operation, and each one is an update of a character they may still
+   * edit that changed only what a player may change (isPlayerEditableChange).
+   * The fields decide, not the role the person had then: an entry they made
+   * as an Author/GM that changed a status is refused, and one that changed
+   * only the backstory undoes the way a player's own edit would.
    */
   async assertPlayerMayUndo(
     projectId: string,
@@ -836,13 +840,22 @@ export class AuditLedgerService {
         projectId,
         OR: [{ id: entryId }, { operationId: entry.operationId ?? entryId }],
       },
-      select: { actorUserId: true, targetModel: true, targetId: true },
+      select: {
+        actorUserId: true,
+        targetModel: true,
+        targetId: true,
+        operation: true,
+        beforeData: true,
+        afterData: true,
+      },
     });
     const allowed = group.every(
       (row) =>
         row.actorUserId === player.userId &&
+        row.operation === "UPDATE" &&
         row.targetModel === "Entity" &&
-        player.ownCharacterIds.has(row.targetId),
+        player.ownCharacterIds.has(row.targetId) &&
+        isPlayerEditableChange(row.beforeData, row.afterData),
     );
     if (!allowed) {
       throw new ForbiddenException(

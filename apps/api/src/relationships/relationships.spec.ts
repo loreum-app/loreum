@@ -20,6 +20,8 @@ describe("Relationships (integration)", () => {
   let frodo: { id: string };
 
   beforeAll(async () => {
+    // Records can be marked secret only while collaboration is on.
+    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
   });
 

@@ -60,7 +60,13 @@ export class GalleryController {
   ): Promise<GalleryImage[]> {
     const { project } = viewer;
     await assertPlayerGalleryEdit(this.prisma, viewer, slug);
-    return this.gallery.add(project.id, slug, dto, auditContextFromUser(user));
+    return this.gallery.add(
+      project.id,
+      slug,
+      dto,
+      auditContextFromUser(user),
+      viewer.role === "PLAYER" ? user.id : null,
+    );
   }
 
   @WorldAccess("write")

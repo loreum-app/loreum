@@ -27,7 +27,7 @@ import {
   recordKey,
   type RecordRef,
 } from "../world-access/readable-records";
-import type { WorldViewer } from "../world-access/world-viewer";
+import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
 import type { CreateCommentDto, UpdateCommentDto } from "./dto/comment.dto";
 
 /** How many comments the home page's "Recent comments" shows at most. */
@@ -330,7 +330,8 @@ const COMMENT_NOT_FOUND = "Comment not found";
  */
 function audienceWhere(viewer: WorldViewer): Prisma.CommentWhereInput {
   if (isAuthorRole(viewer)) return {};
-  const me = viewer.principal.userId;
+  // While an author views the world as a player, the player's own comments.
+  const me = readerUserId(viewer);
   return {
     OR: [
       { audience: "TABLE" },

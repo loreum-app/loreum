@@ -320,9 +320,12 @@ note and needs a maintenance window.
   the `comments` and `member_notes` tables, and
   `20261231000400_comment_roles_and_note_entries` adds two nullable columns
   and a trigger that deletes an account's private notes when its user row
-  is deleted. Leave `COLLABORATION_ENABLED` off. Turn it
-  on only after the previous color is drained, and only once the player
-  view ships: until then the API keeps players out of the workspace.
+  is deleted. `20261231000700_record_secrets` adds a `secret` column with a
+  false default to `entities`, `relationships`, `eras`, `timeline_events`,
+  and `lore_articles`. Leave `COLLABORATION_ENABLED` off during the deploy
+  and turn it on only after the previous color is drained: the previous
+  color's public wiki doesn't read the `secret` column, and the API refuses
+  to mark records secret while the flag is off.
   `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
   `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
   `20261231000600_member_notice_limits` adds the limits each member notice

@@ -40,7 +40,7 @@ import {
   recordKey,
   type RecordRef,
 } from "../world-access/readable-records";
-import type { WorldViewer } from "../world-access/world-viewer";
+import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
 import type {
   CreateMemberNoteDto,
   ListMemberNotesQueryDto,
@@ -80,7 +80,7 @@ export class NotesService {
     viewer: WorldViewer,
     query: ListMemberNotesQueryDto,
   ): Promise<MemberNotesResponse> {
-    const me = viewer.principal.userId;
+    const me = readerUserId(viewer);
     const filters: Prisma.MemberNoteWhereInput[] = [readableWhere(viewer)];
     if (query.audience) filters.push({ audience: query.audience });
     if (query.mine) filters.push({ authorUserId: me });
@@ -307,12 +307,17 @@ export class NotesService {
     return this.get(viewer, noteId);
   }
 
-  /** The viewer's own notes, every audience, for them to keep. */
+  /**
+   * The viewer's own notes, every audience, for them to keep. An author
+   * viewing the world as a player gets that player's notes without the
+   * private ones, which only the player reads.
+   */
   async exportOwn(viewer: WorldViewer) {
     const rows = await this.prisma.memberNote.findMany({
       where: {
         projectId: viewer.project.id,
-        authorUserId: viewer.principal.userId,
+        authorUserId: readerUserId(viewer),
+        ...(viewer.viewingAs && { audience: { not: "PRIVATE" as const } }),
         deletedAt: null,
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -450,14 +455,20 @@ export class NotesService {
   }
 }
 
-/** The notes the viewer may read. Private notes are their writer's alone. */
+/**
+ * The notes the viewer may read. Private notes are their writer's alone, so
+ * an author viewing the world as a player sees that player's notes but not
+ * their private ones.
+ */
 function readableWhere(viewer: WorldViewer): Prisma.MemberNoteWhereInput {
-  const me = viewer.principal.userId;
+  const me = readerUserId(viewer);
   return {
     deletedAt: null,
     OR: [
       { audience: "PARTY" },
-      { authorUserId: me },
+      viewer.viewingAs
+        ? { authorUserId: me, audience: { not: "PRIVATE" as const } }
+        : { authorUserId: me },
       ...(isAuthorRole(viewer) ? [{ audience: "GM" as const }] : []),
     ],
   };

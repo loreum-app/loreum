@@ -244,6 +244,18 @@ export class Visibility {
     return !!id && this.hiddenIds.has(id);
   }
 
+  /**
+   * Whether the reader may reach the entity at this address. An entity that
+   * goes by another name at the story cutoff is reached only by that name's
+   * slug: its current slug would confirm the later name.
+   */
+  reachesEntityAt(entityId: string, slug: string): boolean {
+    if (!this.hidden) return true;
+    if (this.hides(entityId)) return false;
+    const asOf = this.hidden.asOf.get(entityId);
+    return !asOf || asOf.slug === slug;
+  }
+
   /** Whether this reader may read the entity's `secrets` field. */
   readsSecretsOf(entityId: string): boolean {
     return !this.restricted || this.ownCharacters.has(entityId);
@@ -264,6 +276,50 @@ export class Visibility {
     entityName: (): Prisma.EntityNameWhereInput =>
       this.notIn(this.hidden?.names),
     scene: (): Prisma.SceneWhereInput => this.notIn(this.hidden?.scenes),
+    plotPoint: (): Prisma.PlotPointWhereInput =>
+      this.notIn(this.hidden?.plotPoints),
+    /**
+     * Conditions, any of which matches an entity with a name the reader
+     * sees that matches `text`: for a
+     * restricted reader, the main name only where no other name applies at
+     * the story cutoff, and other names that are neither secret nor hidden.
+     * Matching the main name of an entity shown by an earlier name would
+     * confirm the later one.
+     */
+    entityNameMatches: (
+      text: Prisma.StringFilter,
+    ): Prisma.EntityWhereInput[] => {
+      if (!this.hidden) {
+        return [{ name: text }, { names: { some: { name: text } } }];
+      }
+      const renamed = [...this.hidden.asOf.keys()];
+      return [
+        { name: text, ...(renamed.length && { id: { notIn: renamed } }) },
+        {
+          names: {
+            some: { name: text, secret: false, ...this.where.entityName() },
+          },
+        },
+      ];
+    },
+    /**
+     * The entity the reader reaches at this address (see reachesEntityAt):
+     * its current slug, unless it goes by another name at the cutoff, whose
+     * slug reaches it instead.
+     */
+    entityAt: (slug: string): Prisma.EntityWhereInput => {
+      if (!this.hidden) return { slug };
+      const renamedTo = [...this.hidden.asOf]
+        .filter(([, asOf]) => asOf.slug === slug)
+        .map(([id]) => id);
+      const unreachable = [...this.hidden.entities, ...this.hidden.asOf.keys()];
+      return {
+        OR: [
+          { slug, ...(unreachable.length && { id: { notIn: unreachable } }) },
+          ...(renamedTo.length ? [{ id: { in: renamedTo } }] : []),
+        ],
+      };
+    },
     /** History entries about records the reader may see. */
     ledgerEntry: (): Prisma.LedgerEntryWhereInput =>
       this.hiddenIds.size ? { targetId: { notIn: [...this.hiddenIds] } } : {},

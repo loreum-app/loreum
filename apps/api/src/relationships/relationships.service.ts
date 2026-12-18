@@ -7,6 +7,8 @@ import type { EntityNameBoundInput, Relationship } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import { Tx } from "../audit/record-snapshot";
 import {
   AuditLedgerService,
@@ -38,6 +40,7 @@ export class RelationshipsService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
     private entitiesService: EntitiesService,
   ) {}
 
@@ -83,7 +86,7 @@ export class RelationshipsService {
           label,
           targetLabel,
           description: dto.description,
-          secret: dto.secret,
+          secret: secretFlag(this.config, dto.secret),
           ...(dto.metadata && {
             metadata: dto.metadata as Prisma.InputJsonValue,
           }),
@@ -209,7 +212,9 @@ export class RelationshipsService {
       };
       if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.description !== undefined) data.description = dto.description;
-      if (dto.secret !== undefined) data.secret = dto.secret;
+      if (dto.secret !== undefined) {
+        data.secret = secretFlag(this.config, dto.secret);
+      }
       if (dto.metadata !== undefined)
         data.metadata = dto.metadata as Prisma.InputJsonValue;
 

@@ -6,6 +6,8 @@ import {
 import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import {
   AuditLedgerService,
   LedgerChange,
@@ -183,6 +185,7 @@ export class TimelineService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
 
   async create(
@@ -237,7 +240,7 @@ export class TimelineService {
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
           significance: dto.significance ?? "moderate",
-          secret: dto.secret,
+          secret: secretFlag(this.config, dto.secret),
           eraId,
           locationId,
           travelledFromId,
@@ -311,7 +314,7 @@ export class TimelineService {
     if (filters?.entity) {
       where.entities = {
         some: {
-          entity: { slug: filters.entity, ...visibility.where.entity() },
+          entity: visibility.where.entityAt(filters.entity),
         },
       };
     }
@@ -381,7 +384,9 @@ export class TimelineService {
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
       if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
       if (dto.significance !== undefined) data.significance = dto.significance;
-      if (dto.secret !== undefined) data.secret = dto.secret;
+      if (dto.secret !== undefined) {
+        data.secret = secretFlag(this.config, dto.secret);
+      }
       if (dto.dateValue !== undefined)
         data.dateValue = roundOptionalValue(dto.dateValue);
       if (dto.endDate !== undefined) data.endDate = dto.endDate;

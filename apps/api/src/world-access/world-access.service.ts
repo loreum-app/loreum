@@ -99,19 +99,6 @@ export class WorldAccessService {
     return rows.map((row) => row.entityId);
   }
 
-  /**
-   * The person whose view a viewer reads with: the previewed player while an
-   * author views the world as one, otherwise the signed-in person.
-   */
-  async readerUserId(viewer: WorldViewer): Promise<string> {
-    if (!viewer.viewingAs) return viewer.principal.userId;
-    const member = await this.prisma.worldMember.findUniqueOrThrow({
-      where: { id: viewer.viewingAs.memberId },
-      select: { userId: true },
-    });
-    return member.userId;
-  }
-
   /** What a grant lets its holder see in the world. */
   async visibilityFor(
     projectId: string,
@@ -215,8 +202,9 @@ export class WorldAccessService {
     let grant = own;
     let viewingAs: WorldViewer["viewingAs"] = null;
     if (viewAsMemberId !== undefined) {
-      grant = await this.previewGrant(project, own, viewAsMemberId);
-      viewingAs = { memberId: viewAsMemberId };
+      const preview = await this.previewGrant(project, own, viewAsMemberId);
+      grant = preview.grant;
+      viewingAs = { memberId: viewAsMemberId, userId: preview.userId };
       if (!VIEW_AS_LEVELS.has(level)) {
         throw new ForbiddenException(
           "You are viewing the world as a player, so nothing can be changed. Stop viewing as the player to edit.",
@@ -247,7 +235,7 @@ export class WorldAccessService {
     project: Project,
     own: WorldAccessGrant,
     memberId: string,
-  ): Promise<WorldAccessGrant> {
+  ): Promise<{ grant: WorldAccessGrant; userId: string }> {
     if (own.role === "PLAYER") {
       throw new ForbiddenException(
         "Only authors can view the world as a player",
@@ -260,10 +248,12 @@ export class WorldAccessService {
         role: "PLAYER",
         status: { not: "REMOVED" },
       },
-      select: MEMBER_GRANT_SELECT,
+      select: { ...MEMBER_GRANT_SELECT, userId: true },
     });
     const grant = member && this.memberGrant(member);
-    if (!grant) throw new NotFoundException("Player not found in this world");
-    return grant;
+    if (!member || !grant) {
+      throw new NotFoundException("Player not found in this world");
+    }
+    return { grant, userId: member.userId };
   }
 }

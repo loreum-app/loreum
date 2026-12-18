@@ -151,6 +151,19 @@ describe("character page for a player", () => {
       if (url.includes("/history?")) {
         return Promise.resolve({ entries: [], total: 0 });
       }
+      if (url.includes("/comments?")) {
+        return Promise.resolve({
+          target: {
+            model: "Entity",
+            id: MARA.id,
+            name: "Mara Vell",
+            slug: MARA.slug,
+            entityType: "CHARACTER",
+          },
+          threads: [],
+          canComment: true,
+        });
+      }
       return Promise.resolve([]);
     }) as typeof api);
     renderPage(player([MARA]));

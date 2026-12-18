@@ -52,7 +52,7 @@ export class GalleryService {
     visibility: Visibility,
   ): Promise<GalleryImage[]> {
     const entity = await this.findEntity(this.prisma, projectId, entitySlug);
-    if (visibility.hides(entity.id)) {
+    if (!visibility.reachesEntityAt(entity.id, entitySlug)) {
       throw new NotFoundException("Entity not found");
     }
     return this.read(this.prisma, entity.id);
@@ -61,12 +61,19 @@ export class GalleryService {
   /**
    * Adds an uploaded image to the end of the gallery. It becomes the profile
    * image when the entity has none, unless isProfile is false.
+   *
+   * `playerUserId` is set when a player adds the image, and limits it to one
+   * they uploaded: an image is readable by whoever sees a record that uses
+   * it, so linking another image, such as one only a secret record uses,
+   * would show it to them. Their own uploads reveal nothing new. Every
+   * caller states it, so no path can leave the check out.
    */
   async add(
     projectId: string,
     entitySlug: string,
     input: { imageId: string } & GalleryEntryChange,
-    audit?: AuditContext,
+    audit: AuditContext | undefined,
+    playerUserId: string | null,
   ): Promise<GalleryImage[]> {
     return this.change(
       projectId,
@@ -74,7 +81,11 @@ export class GalleryService {
       audit,
       async (tx, entityId, rows) => {
         const image = await tx.image.findFirst({
-          where: { id: input.imageId, projectId },
+          where: {
+            id: input.imageId,
+            projectId,
+            ...(playerUserId !== null && { uploadedById: playerUserId }),
+          },
           select: { id: true },
         });
         if (!image) throw new NotFoundException("Image not found");

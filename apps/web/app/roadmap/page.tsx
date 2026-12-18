@@ -451,7 +451,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Players and their characters",
         description: "Players edit their own characters and nothing else",
-        status: "planned",
+        status: "in-progress",
       },
       {
         title: "Sheet designer",
@@ -475,7 +475,7 @@ const phases: RoadmapPhase[] = [
         title: "GM secrets",
         description:
           "Hide secrets from players, and view the world as a player sees it",
-        status: "planned",
+        status: "in-progress",
       },
       {
         title: "Team plan",

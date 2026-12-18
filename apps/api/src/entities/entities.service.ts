@@ -9,6 +9,8 @@ import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import {
   AuditLedgerService,
   type LedgerWriter,
@@ -289,6 +291,7 @@ export class EntitiesService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
     private imageUrls: EntityImageUrls,
   ) {}
 
@@ -712,7 +715,7 @@ export class EntitiesService {
           secrets: dto.secrets,
           notes: dto.notes,
           imageUrl: dto.imageUrl,
-          secret: dto.secret,
+          secret: secretFlag(this.config, dto.secret),
         },
       });
 
@@ -856,18 +859,7 @@ export class EntitiesService {
     // secret ones too.
     if (filters?.q) {
       const contains = { contains: filters.q, mode: "insensitive" as const };
-      where.OR = [
-        { name: contains },
-        {
-          names: {
-            some: {
-              name: contains,
-              ...(visibility.restricted && { secret: false }),
-              ...visibility.where.entityName(),
-            },
-          },
-        },
-      ];
+      where.OR = visibility.where.entityNameMatches(contains);
     }
 
     const [rows, calendar, usePronouns] = await Promise.all([
@@ -937,7 +929,7 @@ export class EntitiesService {
     const found = await resolveEntitySlug(this.prisma, projectId, slug, {
       includeSecretNames: !visibility.restricted,
     });
-    const id = found && !visibility.hides(found) ? found : null;
+    const id = found && visibility.reachesEntityAt(found, slug) ? found : null;
     const entity =
       id &&
       (await this.prisma.entity.findUnique({
@@ -1167,7 +1159,9 @@ export class EntitiesService {
     if (dto.backstory !== undefined) data.backstory = dto.backstory;
     if (dto.secrets !== undefined) data.secrets = dto.secrets;
     if (dto.notes !== undefined) data.notes = dto.notes;
-    if (dto.secret !== undefined) data.secret = dto.secret;
+    if (dto.secret !== undefined) {
+      data.secret = secretFlag(this.config, dto.secret);
+    }
     if (dto.imageUrl !== undefined) {
       // Clients may send back the imageUrl they read, which is the profile
       // image's URL when there is one; that is not a change.

@@ -156,7 +156,7 @@ export interface WorldViewer {
    * `role` and `member` are then the player's, `principal` the author's,
    * and every write is refused.
    */
-  readonly viewingAs: { memberId: string } | null;
+  readonly viewingAs: { memberId: string; userId: string } | null;
   /** What this viewer may see; loaded on first use, once per request. */
   visibility(): Promise<Visibility>;
   readonly [constructedByWorldAccess]: true;
@@ -172,6 +172,14 @@ export function assertMayConnectAi(viewer: WorldViewer): void {
       "Your role in this world can't connect AI tools; ask the world's owner to turn on AI connections for you",
     );
   }
+}
+
+/**
+ * The person whose view a viewer reads with: the previewed player while an
+ * author views the world as one, otherwise the person making the request.
+ */
+export function readerUserId(viewer: WorldViewer): string {
+  return viewer.viewingAs?.userId ?? viewer.principal.userId;
 }
 
 export function principalFromUser(user: AuthUser): WorldPrincipal {

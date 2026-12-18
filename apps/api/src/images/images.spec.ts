@@ -449,6 +449,42 @@ describe("Image uploads and entity galleries (integration)", () => {
       );
     });
 
+    it("keeps a public world's image that only a scene after the story cutoff shows from anonymous readers", async () => {
+      const id = await uploaded();
+      const battle = await prisma.timelineEvent.create({
+        data: { projectId, name: "Battle", date: "1800-01-01", sortOrder: 0 },
+      });
+      const work = await prisma.work.create({
+        data: {
+          projectId,
+          title: "Saga",
+          slug: "saga",
+          chronologicalOrder: 0,
+          releaseOrder: 0,
+          publishManuscript: true,
+        },
+      });
+      const chapter = await prisma.chapter.create({
+        data: { projectId, workId: work.id, title: "One", sequenceNumber: 1 },
+      });
+      await prisma.scene.create({
+        data: {
+          projectId,
+          chapterId: chapter.id,
+          sequenceNumber: 1,
+          timelineEventId: battle.id,
+          description: `![The battle](image:${id})`,
+        },
+      });
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { publicUntilDate: "1500-01-01" },
+      });
+      await setVisibility("PUBLIC");
+
+      await fetchImage(id).expect(404);
+    });
+
     it("keeps a public world's image that nothing uses from anonymous readers", async () => {
       const id = await uploaded();
       await setVisibility("PUBLIC");

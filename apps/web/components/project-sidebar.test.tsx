@@ -129,6 +129,7 @@ describe("ProjectSidebar", () => {
       "History",
       "Style Guide",
       "Settings",
+      "Notes",
       "Members",
       "Add new type",
     ]);
@@ -147,6 +148,7 @@ describe("ProjectSidebar", () => {
       "Maps",
       "Lore",
       "History",
+      "Notes",
       "Members",
     ]);
   });

@@ -191,6 +191,7 @@ export function registerImageTools(
         entitySlug,
         entry,
         auditContextFromMcp(ctx),
+        reg.isPlayer ? ctx.userId : null,
       );
     },
   );

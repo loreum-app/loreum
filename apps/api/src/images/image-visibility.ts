@@ -70,6 +70,7 @@ export async function imageVisibleTo(
                   some: {
                     scenes: {
                       some: {
+                        ...reader.where.scene(),
                         OR: [
                           { description: mention },
                           {
@@ -94,7 +95,11 @@ export async function imageVisibleTo(
             OR: [
               { description: mention },
               { thematicStatement: mention },
-              { plotPoints: { some: { description: mention } } },
+              {
+                plotPoints: {
+                  some: { ...reader.where.plotPoint(), description: mention },
+                },
+              },
             ],
           },
           select: { id: true },

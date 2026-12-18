@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters; it stays off until the player view is ready.
+- Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters.
+- Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.
+- Players can open the world and read everything that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
+- Players can edit their own characters' text, other names, custom fields, and pictures, and undo their own changes.
+- Owners and GMs can view the world as one of their players from the Members page, without being able to change anything.
+- Players with AI connections turned on can connect an AI app or make an API key, which reads what they read and edits only their characters.
+- Read-only members can still connect an AI app, with read-only access.
+- A picture of a published world opens for readers only when something they can see uses it.
 - Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
 - Members can keep private notes that nobody else reads, write notes to the GM or the whole party, and write session notes about timeline events together.
 - An author can add a session note to the world, as an event's description or a new lore article.

@@ -16,24 +16,20 @@ import { AuditLedgerService } from "./audit-ledger.service";
 import { auditContextFromUser } from "./audit.types";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
-import { WorldAccessService } from "../world-access/world-access.service";
-import type { WorldViewer } from "../world-access/world-viewer";
+import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("History")
 @Controller("projects/:projectSlug/history")
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class AuditController {
-  constructor(
-    private auditLedger: AuditLedgerService,
-    private worldAccess: WorldAccessService,
-  ) {}
+  constructor(private auditLedger: AuditLedgerService) {}
 
   /** A player's view of the history: their own entries they may still see. */
   private async playerScope(viewer: WorldViewer) {
     if (viewer.role !== "PLAYER") return undefined;
     return {
-      userId: await this.worldAccess.readerUserId(viewer),
+      userId: readerUserId(viewer),
       visibility: await viewer.visibility(),
     };
   }

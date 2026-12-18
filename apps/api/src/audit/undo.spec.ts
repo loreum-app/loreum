@@ -30,6 +30,8 @@ describe("Undo from the change history (integration)", () => {
   let projectId: string;
 
   beforeAll(async () => {
+    // Records can be marked secret only while collaboration is on.
+    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
   });
 

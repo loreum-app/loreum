@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import type { Visibility } from "../world-access/visibility";
 import {
   AuditLedgerService,
@@ -33,6 +35,7 @@ export class ErasService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
 
   async create(projectId: string, dto: CreateEraDto, audit?: AuditContext) {
@@ -50,7 +53,7 @@ export class ErasService {
           startDate: dto.startDate,
           endDate: dto.endDate,
           sortOrder: dto.sortOrder ?? 0,
-          secret: dto.secret,
+          secret: secretFlag(this.config, dto.secret),
         },
       });
 
@@ -124,7 +127,9 @@ export class ErasService {
           ...(dto.startDate !== undefined && { startDate: dto.startDate }),
           ...(dto.endDate !== undefined && { endDate: dto.endDate }),
           ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
-          ...(dto.secret !== undefined && { secret: dto.secret }),
+          ...(dto.secret !== undefined && {
+            secret: secretFlag(this.config, dto.secret),
+          }),
         },
       });
 

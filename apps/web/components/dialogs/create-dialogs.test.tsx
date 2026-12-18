@@ -1,7 +1,25 @@
 import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@loreum/types";
+import type { MyWorldMembership, Project } from "@loreum/types";
+import { MembershipProvider } from "@/lib/membership-context";
+
+const OWNER_MEMBERSHIP: MyWorldMembership = {
+  world: {
+    slug: "reach",
+    name: "Reach",
+    description: null,
+    kind: "STORY",
+    theme: "loreum",
+    ownerName: "Dana",
+  },
+  role: "OWNER",
+  isAdmin: true,
+  status: "ACTIVE",
+  characters: [],
+  viewingAs: null,
+  abilities: { comment: true, partyNotes: true },
+};
 import { api, ApiError } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { ProjectProvider } from "@/lib/project-context";
@@ -350,13 +368,16 @@ describe("creating a timeline event", () => {
       }
       return { id: "event-1", name: "The betrayal" };
     });
+    // The switch shows while collaboration is on, when a membership loads.
     render(
-      <CreateTimelineEventDialog
-        open
-        onOpenChange={vi.fn()}
-        projectSlug="reach"
-        onCreated={vi.fn()}
-      />,
+      <MembershipProvider value={OWNER_MEMBERSHIP}>
+        <CreateTimelineEventDialog
+          open
+          onOpenChange={vi.fn()}
+          projectSlug="reach"
+          onCreated={vi.fn()}
+        />
+      </MembershipProvider>,
     );
     const form = screen.getByRole("dialog", { name: "New timeline event" });
     fireEvent.change(within(form).getByLabelText("Name"), {
