@@ -1,58 +1,81 @@
 "use client";
 
 import Link from "next/link";
+import { Users } from "lucide-react";
 import type { MyWorldMembership } from "@loreum/types";
-import { buttonVariants } from "@loreum/ui/button";
 import { roleLabel, withArticle } from "@/lib/members";
-import { SignalPanel } from "@/components/signal-panel";
+import { useOptionalBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 
 /**
- * What a player sees in a world. The API keeps players out of the workspace
- * until it can limit what they read to what isn't secret, so this page shows
- * their membership and characters only.
+ * A player's home page in a world, and what an author sees there while
+ * viewing the world as a player. Each part of the page is its own section
+ * component, rendered in order below the world's introduction.
  */
 export function PlayerHome({ membership }: { membership: MyWorldMembership }) {
-  const { world, characters } = membership;
+  return (
+    <div className="mx-auto max-w-3xl space-y-8 p-4 md:p-6">
+      <WorldIntro membership={membership} />
+      <MyCharacters membership={membership} />
+      {/* Session notes, My notes, and Recent comments follow here, each as
+          its own section component. */}
+    </div>
+  );
+}
+
+function WorldIntro({ membership }: { membership: MyWorldMembership }) {
+  const { world } = membership;
   const role = roleLabel(world.kind, membership.role);
   return (
-    <div className="mx-auto max-w-2xl space-y-6 px-4 py-10">
-      <div>
-        <div className="eyebrow text-muted-foreground">
-          You&apos;re {withArticle(role)} in
-        </div>
-        <h1 className="mt-1">{world.name}</h1>
-        {world.description && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            {world.description}
-          </p>
-        )}
+    <div>
+      <div className="eyebrow text-muted-foreground">
+        You&apos;re {withArticle(role)} in
       </div>
-
-      {world.kind === "GAME" && (
-        <SignalPanel label="My characters">
-          {characters.length === 0 ? (
-            <p className="px-4 py-4 text-sm text-muted-foreground">
-              {world.ownerName} hasn&apos;t assigned you a character yet.
-            </p>
-          ) : (
-            <ul className="divide-y">
-              {characters.map((c) => (
-                <li key={c.id} className="px-4 py-3 font-medium">
-                  {c.name}
-                </li>
-              ))}
-            </ul>
-          )}
-        </SignalPanel>
+      <h1 className="mt-1">{world.name}</h1>
+      {world.description && (
+        <p className="mt-2 text-sm text-muted-foreground">
+          {world.description}
+        </p>
       )}
-
-      <div className="rounded-lg border border-l-2 border-l-signal bg-signal/5 px-4 py-3 text-sm">
-        {`Loreum doesn't open worlds to ${role.toLowerCase()}s yet. When it does, you'll read everything here that isn't marked secret${world.kind === "GAME" ? ", and edit your characters" : ""}. You don't need to do anything; this page will change.`}
-      </div>
-
-      <Link href="/projects" className={buttonVariants({ variant: "outline" })}>
-        Back to your worlds
-      </Link>
     </div>
+  );
+}
+
+/**
+ * The player's assigned characters, which they can edit. A story's Readers
+ * usually have none, so the section shows for them only when they do.
+ */
+function MyCharacters({ membership }: { membership: MyWorldMembership }) {
+  const { world, characters } = membership;
+  const iconColor = useOptionalBuiltInTypeColors()?.colors?.CHARACTER ?? null;
+  if (world.kind !== "GAME" && characters.length === 0) return null;
+  return (
+    <section aria-labelledby="my-characters">
+      <h2 id="my-characters" className="eyebrow mb-3 text-muted-foreground">
+        My characters
+      </h2>
+      {characters.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {world.ownerName} hasn&apos;t assigned you a character yet.
+        </p>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {characters.map((c) => (
+            <li key={c.id}>
+              <Link
+                href={`/projects/${world.slug}/entities/characters/${c.slug}`}
+                className="flex items-center gap-3 rounded-lg border bg-card p-4 font-medium transition-colors hover:border-foreground/20"
+              >
+                <Users
+                  aria-hidden
+                  className="size-5 shrink-0 text-muted-foreground"
+                  style={iconColor ? { color: iconColor } : undefined}
+                />
+                {c.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

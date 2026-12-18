@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@loreum/ui/select";
 import { Switch } from "@loreum/ui/switch";
+import { startViewingAs } from "@/lib/view-as";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
 import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
@@ -122,10 +123,15 @@ export function MembersPanel() {
     `/projects/${world.slug}/members/${m.id}${suffix}`;
 
   const menuFor = (m: WorldMemberView) => {
-    if (!viewer.isAdmin || m.role === "OWNER" || m.userId === viewer.userId) {
-      return null;
-    }
-    if (m.role === "AUTHOR" && !isOwner) return null;
+    const manages =
+      viewer.isAdmin &&
+      m.role !== "OWNER" &&
+      m.userId !== viewer.userId &&
+      (m.role === "PLAYER" || isOwner);
+    // Any author may preview the world as one of its players.
+    const viewAsId =
+      viewer.role !== "PLAYER" && m.role === "PLAYER" ? m.id : null;
+    if (!manages && viewAsId === null) return null;
     return (
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -140,44 +146,56 @@ export function MembersPanel() {
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
-          {m.role === "PLAYER" && (
-            <DropdownMenuItem onClick={() => setAssigning(m)}>
-              Assign characters
-            </DropdownMenuItem>
-          )}
-          {m.role === "PLAYER" && isOwner && (
+          {viewAsId !== null && (
             <DropdownMenuItem
-              onClick={() => {
-                setUpgradeAdmin(true);
-                setPending({ kind: "upgrade", member: m });
-              }}
+              onClick={() => startViewingAs(world.slug, viewAsId)}
             >
-              Make {author}
+              View as {m.name}
             </DropdownMenuItem>
           )}
-          {m.role === "AUTHOR" && (
-            <DropdownMenuItem
-              onClick={() =>
-                setPending({ kind: "admin", member: m, on: !m.isAdmin })
-              }
-            >
-              {m.isAdmin ? "Turn admin rights off" : "Turn admin rights on"}
-            </DropdownMenuItem>
+          {manages && (
+            <>
+              {viewAsId !== null && <DropdownMenuSeparator />}
+              {m.role === "PLAYER" && (
+                <DropdownMenuItem onClick={() => setAssigning(m)}>
+                  Assign characters
+                </DropdownMenuItem>
+              )}
+              {m.role === "PLAYER" && isOwner && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setUpgradeAdmin(true);
+                    setPending({ kind: "upgrade", member: m });
+                  }}
+                >
+                  Make {author}
+                </DropdownMenuItem>
+              )}
+              {m.role === "AUTHOR" && (
+                <DropdownMenuItem
+                  onClick={() =>
+                    setPending({ kind: "admin", member: m, on: !m.isAdmin })
+                  }
+                >
+                  {m.isAdmin ? "Turn admin rights off" : "Turn admin rights on"}
+                </DropdownMenuItem>
+              )}
+              {m.role === "AUTHOR" && (
+                <DropdownMenuItem
+                  onClick={() => setPending({ kind: "demote", member: m })}
+                >
+                  Make {player}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => setPending({ kind: "remove", member: m })}
+              >
+                Remove from world
+              </DropdownMenuItem>
+            </>
           )}
-          {m.role === "AUTHOR" && (
-            <DropdownMenuItem
-              onClick={() => setPending({ kind: "demote", member: m })}
-            >
-              Make {player}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setPending({ kind: "remove", member: m })}
-          >
-            Remove from world
-          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     );
