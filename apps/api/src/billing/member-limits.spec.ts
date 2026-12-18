@@ -97,7 +97,7 @@ describe("Plan member limits (integration)", () => {
 
   function as(
     session: Session,
-    method: "get" | "put" | "post" | "delete",
+    method: "get" | "put" | "post" | "patch" | "delete",
     path: string,
   ) {
     return request(app.getHttpServer())
@@ -551,6 +551,84 @@ describe("Plan member limits (integration)", () => {
         .filter(([, status]) => status === "ACTIVE")
         .map(([name]) => name),
     ).toEqual(["Player 01", "Player 02", "Player 03"]);
+  });
+
+  describe("members who joined before billing started", () => {
+    it("are grandfathered when billing first starts and never count or become read-only", async () => {
+      await fourPlayers();
+      await addMember("Ravi", "AUTHOR", 1);
+
+      await planLimits.recordBillingStart();
+      await planLimits.reconcile(owner.userId);
+      await daysLater(30);
+
+      expect(await membersNotice()).toBeNull();
+      expect(await statuses()).toEqual({
+        Ravi: "ACTIVE",
+        Mira: "ACTIVE",
+        Tom: "ACTIVE",
+        Ana: "ACTIVE",
+        Leo: "ACTIVE",
+      });
+      const res = await as(owner, "get", `/projects/${saltmere.slug}/members`);
+      expect(res.body.allowance).toMatchObject({
+        authorSeats: { used: 0, total: 0 },
+        players: { used: 0, held: 0, limit: 3 },
+      });
+    });
+
+    it("are grandfathered when they join through an invite while billing is off", async () => {
+      process.env.BILLING_ENABLED = "false";
+      const link = await as(
+        owner,
+        "post",
+        `/projects/${saltmere.slug}/members/invites`,
+      )
+        .send({ role: "PLAYER", expiresInDays: 7 })
+        .expect(201);
+      const mira = await signIn("Mira");
+      await as(
+        mira,
+        "post",
+        `/invites/${new URL(link.body.url).pathname.split("/").pop()}/accept`,
+      ).expect(201);
+
+      const row = await prisma.worldMember.findUniqueOrThrow({
+        where: {
+          projectId_userId: { projectId: saltmere.id, userId: mira.userId },
+        },
+        select: { grandfathered: true },
+      });
+      expect(row.grandfathered).toBe(true);
+    });
+
+    it("count again once the owner changes their role", async () => {
+      await setPlan("TEAM", 2);
+      const tom = await addMember("Tom", "PLAYER", 1);
+      await addMember("Ravi", "AUTHOR", 2);
+      await prisma.worldMember.updateMany({ data: { grandfathered: true } });
+
+      // Tom takes the plan's one GM seat, so the grandfathered Ravi can't
+      // be the reason a seat is free.
+      await as(
+        owner,
+        "patch",
+        `/projects/${saltmere.slug}/members/${tom.memberId}`,
+      )
+        .send({ role: "AUTHOR" })
+        .expect(200);
+
+      const rows = await prisma.worldMember.findMany({
+        select: { grandfathered: true, user: { select: { name: true } } },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(rows.map((r) => [r.user.name, r.grandfathered])).toEqual([
+        ["Tom", false],
+        ["Ravi", true],
+      ]);
+      const res = await as(owner, "get", `/projects/${saltmere.slug}/members`);
+      expect(res.body.allowance.authorSeats).toEqual({ used: 1, total: 1 });
+    });
   });
 
   it("finds an owner with too many members in the hourly check", async () => {

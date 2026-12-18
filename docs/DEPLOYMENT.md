@@ -321,6 +321,14 @@ note and needs a maintenance window.
   view ships: until then the API keeps players out of the workspace.
   `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
   `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
+  `20261231000600_member_notice_limits` adds the limits each member notice
+  announced to `subscriptions`, and `world_members.grandfathered`.
+  Members are grandfathered the way worlds are: everyone who is a member
+  when the API first starts with `BILLING_ENABLED=true`, and everyone who
+  joins while it is off, never counts toward a plan's Author/GM seats or
+  players and never becomes read-only. A grandfathered member whose role
+  the owner changes counts from then on. Members who join after billing
+  has started count.
   Once the previous color is drained, run
   `pnpm --filter api db:backfill-actor-users` to record the person behind
   history entries written before this release, including those the

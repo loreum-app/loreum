@@ -146,8 +146,14 @@ export class PlanLimitsService implements OnApplicationBootstrap {
         where: { grandfathered: false },
         data: { grandfathered: true },
       });
+      // Members who joined while billing was off are grandfathered the same
+      // way, including any a release without the column added.
+      const members = await tx.worldMember.updateMany({
+        where: { grandfathered: false },
+        data: { grandfathered: true },
+      });
       this.logger.log(
-        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} made while it was off as grandfathered`,
+        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} and ${members.count} member${members.count === 1 ? "" : "s"} from while it was off as grandfathered`,
       );
     });
   }

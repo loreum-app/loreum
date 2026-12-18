@@ -121,6 +121,14 @@ describe("World members", () => {
     });
   }
 
+  /**
+   * Members who join while billing is off are grandfathered; these count
+   * against the plan as if they joined after billing started.
+   */
+  async function countAgainstPlan() {
+    await prisma.worldMember.updateMany({ data: { grandfathered: false } });
+  }
+
   async function giveTeamSeats(seats: number) {
     await prisma.subscription.create({
       data: { userId: owner.userId, plan: "TEAM", status: "ACTIVE", seats },
@@ -266,6 +274,7 @@ describe("World members", () => {
       const ravi = await join("AUTHOR", "Ravi");
       const token = await invite(owner, { role: "AUTHOR" });
       process.env.BILLING_ENABLED = "true";
+      await countAgainstPlan();
       await giveTeamSeats(2);
       const priya = await signIn("Priya");
 
@@ -817,6 +826,7 @@ describe("World members", () => {
       await join("PLAYER", "Mira");
       const ravi = await join("AUTHOR", "Ravi");
       process.env.BILLING_ENABLED = "true";
+      await countAgainstPlan();
       await invite(owner, { role: "PLAYER", maxUses: 2 });
 
       const res = await as(owner, "patch", members(`/${ravi.memberId}`))
@@ -847,6 +857,7 @@ describe("World members", () => {
       const first = await invite(owner);
       const second = await invite(owner);
       process.env.BILLING_ENABLED = "true";
+      await countAgainstPlan();
       const [jo, sam] = [await signIn("Jo"), await signIn("Sam")];
 
       const results = await Promise.all([

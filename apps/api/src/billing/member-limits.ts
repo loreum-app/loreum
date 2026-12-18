@@ -46,13 +46,15 @@ export interface MemberLimits {
 
 /**
  * Members a plan's limits apply to: active ones, and those the limits made
- * read-only, who become active again when there is room.
+ * read-only, who become active again when there is room. Members who joined
+ * while billing was off are grandfathered and never count.
  */
 export function limitedMembersWhere(
   ownerId: string,
 ): Prisma.WorldMemberWhereInput {
   return {
     project: { ownerId },
+    grandfathered: false,
     OR: [
       { status: "ACTIVE" },
       { status: "READ_ONLY", statusReason: PLAN_LIMIT_REASON },

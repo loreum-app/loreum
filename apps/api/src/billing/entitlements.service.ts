@@ -302,8 +302,9 @@ export class EntitlementsService {
    * The Authors/GMs and players the owner's plan allows, and how many there
    * are. A seat is a person: the owner takes the first, and each Author/GM
    * across all of the owner's worlds, counted once however many worlds they
-   * help with, takes one more. Players count per world. While billing is off
-   * no limit applies, like every limit but image storage.
+   * help with, takes one more. Players count per world. Members who joined
+   * while billing was off are grandfathered and don't count. While billing
+   * is off no limit applies, like every limit but image storage.
    *
    * To check a change against it, call inside the change's transaction after
    * lockAccount(tx, ownerId), so two invites can't both take the last place.
@@ -320,13 +321,19 @@ export class EntitlementsService {
         where: {
           role: "AUTHOR",
           status: "ACTIVE",
+          grandfathered: false,
           project: { ownerId },
         },
         select: { userId: true },
         distinct: ["userId"],
       }),
       db.worldMember.count({
-        where: { projectId, role: "PLAYER", status: "ACTIVE" },
+        where: {
+          projectId,
+          role: "PLAYER",
+          status: "ACTIVE",
+          grandfathered: false,
+        },
       }),
       db.worldInvite.findMany({
         where: {

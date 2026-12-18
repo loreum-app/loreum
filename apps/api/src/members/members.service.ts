@@ -461,6 +461,9 @@ export class MembersService {
         invitedById: invite.createdById,
         inviteId: invite.id,
         removedAt: null,
+        // Like a world made while billing is off, a member who joins then
+        // stays outside the plan's limits.
+        grandfathered: !this.config.billing.enabled,
       };
       const member = existing
         ? await tx.worldMember.update({
@@ -541,6 +544,8 @@ export class MembersService {
         where: { id: member.id },
         data: {
           role,
+          // A new role is counted, as if they joined in it today.
+          ...(role !== member.role && { grandfathered: false }),
           // A new Author/GM gets admin rights unless the owner says otherwise;
           // players never have them.
           isAdmin:
@@ -688,6 +693,8 @@ export class MembersService {
         userId,
         role: "AUTHOR",
         status: "ACTIVE",
+        // A grandfathered seat doesn't count, so it can't be shared.
+        grandfathered: false,
         project: { ownerId },
       },
     });
