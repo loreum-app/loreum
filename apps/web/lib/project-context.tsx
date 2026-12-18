@@ -2,7 +2,11 @@
 
 import { createContext, useContext } from "react";
 import type { Project } from "@loreum/types";
-import { membershipCanAuthor, useMembership } from "@/lib/membership-context";
+import {
+  membershipCanAuthor,
+  playerCharacterIds,
+  useMembership,
+} from "@/lib/membership-context";
 
 interface ProjectContextValue {
   project: Project;
@@ -40,6 +44,23 @@ export function useCanAuthor(): boolean {
   if (ctx === null) return true;
   if (ctx.project.readOnlySince !== null) return false;
   return membership === null || membershipCanAuthor(membership);
+}
+
+/**
+ * Whether the signed-in person may edit a character: an author may edit any,
+ * and a player their assigned characters, in the parts the API accepts from
+ * them. Nobody may while viewing the world as a player or in a read-only
+ * world. Matches canEditCharacter in lib/members.ts.
+ */
+export function useCanEditCharacter(characterId: string): boolean {
+  const ctx = useContext(ProjectContext);
+  const membership = useMembership();
+  const canAuthor = useCanAuthor();
+  if (canAuthor) return true;
+  if (ctx === null || ctx.project.readOnlySince !== null) return false;
+  return (
+    membership !== null && playerCharacterIds(membership).includes(characterId)
+  );
 }
 
 /**

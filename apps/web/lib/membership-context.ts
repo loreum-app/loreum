@@ -35,3 +35,17 @@ export function membershipCanAuthor(membership: MyWorldMembership): boolean {
     (membership.role === "OWNER" || membership.role === "AUTHOR")
   );
 }
+
+/**
+ * The characters a player may edit: their assigned characters while they are
+ * active, and none while an author views the world as them. Empty for
+ * authors, who may edit every character. The world's own read-only state is
+ * checked separately.
+ */
+export function playerCharacterIds(membership: MyWorldMembership): string[] {
+  return membership.role === "PLAYER" &&
+    membership.status === "ACTIVE" &&
+    membership.viewingAs === null
+    ? membership.characters.map((c) => c.id)
+    : [];
+}

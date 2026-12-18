@@ -21,12 +21,9 @@ export function ViewAsBar({
   if (!viewingAs) return null;
   const playing = characters.map((c) => c.name).join(", ");
   return (
-    <div
-      role="status"
-      className="flex shrink-0 items-center gap-3 border-b border-signal/40 bg-signal/10 px-4 py-2 text-sm"
-    >
+    <div className="flex shrink-0 items-center gap-3 border-b border-signal/40 bg-signal/10 px-4 py-2 text-sm">
       <Eye aria-hidden className="size-4 text-signal" />
-      <span className="min-w-0 flex-1 truncate">
+      <span role="status" className="min-w-0 flex-1 truncate">
         Viewing as <span className="font-medium">{viewingAs.name}</span>
         {playing && ` (${playing})`}
       </span>

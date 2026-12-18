@@ -1,0 +1,162 @@
+import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MyWorldMembership, Project } from "@loreum/types";
+import { SidebarProvider } from "@loreum/ui/sidebar";
+import { api } from "@/lib/api";
+import { BuiltInTypeColorsValueProvider } from "@/lib/built-in-type-colors-context";
+import { CustomTypesValueProvider } from "@/lib/custom-types-context";
+import { MembershipProvider } from "@/lib/members";
+import { ProjectProvider } from "@/lib/project-context";
+import { ProjectSidebar } from "./project-sidebar";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  usePathname: () => "/projects/saltmere",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const SALTMERE: Project = {
+  id: "project-1",
+  name: "Saltmere",
+  slug: "saltmere",
+  description: null,
+  visibility: "PRIVATE",
+  ownerId: "dana",
+  usePronouns: false,
+  kind: "GAME",
+  theme: "loreum",
+  creditKind: "NONE",
+  creditName: null,
+  creditUrl: null,
+  grandfathered: false,
+  readOnlySince: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+function membership(
+  role: MyWorldMembership["role"],
+  viewingAs: MyWorldMembership["viewingAs"] = null,
+): MyWorldMembership {
+  return {
+    world: {
+      slug: "saltmere",
+      name: "Saltmere",
+      description: null,
+      kind: "GAME",
+      theme: "loreum",
+      ownerName: "Dana",
+    },
+    role,
+    isAdmin: role === "OWNER",
+    status: "ACTIVE",
+    characters: [],
+    viewingAs,
+  };
+}
+
+beforeEach(() => {
+  // The sidebar asks whether the viewport is a phone's.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+  vi.mocked(api).mockReset();
+  vi.mocked(api).mockResolvedValue([]);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function renderSidebar(member: MyWorldMembership) {
+  render(
+    <MembershipProvider value={member}>
+      <ProjectProvider value={{ project: SALTMERE, setProject: vi.fn() }}>
+        <CustomTypesValueProvider
+          value={{
+            types: [],
+            error: null,
+            reload: vi.fn(),
+            upsert: vi.fn(),
+            remove: vi.fn(),
+          }}
+        >
+          <BuiltInTypeColorsValueProvider
+            value={{ colors: null, error: null, setColor: vi.fn() }}
+          >
+            <SidebarProvider>
+              <ProjectSidebar projectSlug="saltmere" projectName="Saltmere" />
+            </SidebarProvider>
+          </BuiltInTypeColorsValueProvider>
+        </CustomTypesValueProvider>
+      </ProjectProvider>
+    </MembershipProvider>,
+  );
+}
+
+/** The sidebar's links and buttons, by name, in page order. */
+function navigation(): string[] {
+  return screen
+    .getAllByRole("link")
+    .concat(screen.queryAllByRole("button", { name: "Add new type" }))
+    .map((element) => element.textContent!.trim());
+}
+
+describe("ProjectSidebar", () => {
+  it("shows an author every section and the type controls", () => {
+    renderSidebar(membership("OWNER"));
+
+    expect(navigation()).toEqual([
+      "WorldSaltmere",
+      "Characters",
+      "Locations",
+      "Organizations",
+      "Relationships",
+      "Timeline",
+      "Maps",
+      "Lore",
+      "Storyboard",
+      "History",
+      "Style Guide",
+      "Settings",
+      "Members",
+      "Add new type",
+    ]);
+  });
+
+  it("shows a player only the sections players can read", () => {
+    renderSidebar(membership("PLAYER"));
+
+    expect(navigation()).toEqual([
+      "WorldSaltmere",
+      "Characters",
+      "Locations",
+      "Organizations",
+      "Relationships",
+      "Timeline",
+      "Maps",
+      "Lore",
+      "History",
+      "Members",
+    ]);
+  });
+
+  it("shows an author viewing the world as a player what the player sees", () => {
+    renderSidebar(
+      membership("PLAYER", { memberId: "member-mira", name: "Mira" }),
+    );
+
+    expect(screen.queryByRole("link", { name: "Storyboard" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add new type" })).toBeNull();
+  });
+});

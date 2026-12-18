@@ -2,7 +2,11 @@
 
 import { useAuth } from "@/lib/auth-context";
 import { useProject } from "@/lib/project-context";
-import { membershipCanAuthor, useMembership } from "@/lib/membership-context";
+import {
+  membershipCanAuthor,
+  playerCharacterIds,
+  useMembership,
+} from "@/lib/membership-context";
 import type { WorldKind, WorldRole } from "@loreum/types";
 
 /**
@@ -70,18 +74,13 @@ export function useWorldAccess(): WorldAccess {
   const { user } = useAuth();
   const worldWritable = project.readOnlySince === null;
   if (membership) {
-    const active =
-      membership.status === "ACTIVE" && membership.viewingAs === null;
     return {
       isOwner: membership.role === "OWNER",
       isAdmin: membership.isAdmin,
       readOnly: membership.status === "READ_ONLY",
       viewingAs: membership.viewingAs,
       canAuthor: worldWritable && membershipCanAuthor(membership),
-      playerCharacterIds:
-        worldWritable && active && membership.role === "PLAYER"
-          ? membership.characters.map((c) => c.id)
-          : [],
+      playerCharacterIds: worldWritable ? playerCharacterIds(membership) : [],
     };
   }
   if (user && user.id === project.ownerId) {

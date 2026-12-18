@@ -25,6 +25,7 @@ import {
 } from "@/components/gallery/gallery-thumbnails";
 import { SortableGalleryThumbnails } from "@/components/gallery/sortable-gallery-thumbnails";
 import { ApiError } from "@/lib/api";
+import { useWorldReadOnly } from "@/lib/project-context";
 import { CENTERED, cropsImage } from "@/lib/image-crop";
 import {
   ACCEPTED_IMAGE_TYPES,
@@ -82,6 +83,7 @@ export function EntityGallery({
   /** Receives the gallery as saved after each change. */
   onChange: (gallery: GalleryImage[]) => void;
 }) {
+  const readOnly = useWorldReadOnly();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -328,16 +330,23 @@ export function EntityGallery({
                   style={iconColor ? { color: iconColor } : undefined}
                 />
                 <span className="eyebrow">No images yet</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInput.current?.click()}
-                  disabled={busy !== null}
-                >
-                  <ImagePlus />
-                  Upload image
-                </Button>
-                <span className="text-xs">Or drop or paste an image here.</span>
+                {/* Hidden from those the API refuses uploads from. */}
+                {!readOnly && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInput.current?.click()}
+                      disabled={busy !== null}
+                    >
+                      <ImagePlus />
+                      Upload image
+                    </Button>
+                    <span className="text-xs">
+                      Or drop or paste an image here.
+                    </span>
+                  </>
+                )}
               </div>
               {busy && <BusyOverlay label={busy} />}
             </div>

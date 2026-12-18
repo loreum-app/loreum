@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@loreum/types";
+import type { MyWorldMembership, Project } from "@loreum/types";
 import { api } from "@/lib/api";
 import { BuiltInTypeColorsValueProvider } from "@/lib/built-in-type-colors-context";
 import { ProjectProvider } from "@/lib/project-context";
+import { MembershipProvider } from "@/lib/members";
+import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import CharacterPage from "./page";
 
 const router = { replace: vi.fn(), push: vi.fn() };
@@ -84,17 +86,104 @@ beforeEach(() => {
   }) as typeof api);
 });
 
-function renderPage() {
+function renderPage(membership: MyWorldMembership | null = null) {
   return render(
-    <ProjectProvider value={{ project, setProject: () => {} }}>
-      <BuiltInTypeColorsValueProvider
-        value={{ colors: null, error: null, setColor: () => {} }}
-      >
-        <CharacterPage />
-      </BuiltInTypeColorsValueProvider>
-    </ProjectProvider>,
+    <MembershipProvider value={membership}>
+      <ProjectProvider value={{ project, setProject: () => {} }}>
+        <CustomTypesValueProvider
+          value={{
+            types: [],
+            error: null,
+            reload: vi.fn(),
+            upsert: vi.fn(),
+            remove: vi.fn(),
+          }}
+        >
+          <BuiltInTypeColorsValueProvider
+            value={{ colors: null, error: null, setColor: () => {} }}
+          >
+            <CharacterPage />
+          </BuiltInTypeColorsValueProvider>
+        </CustomTypesValueProvider>
+      </ProjectProvider>
+    </MembershipProvider>,
   );
 }
+
+function player(
+  characters: MyWorldMembership["characters"],
+  viewingAs: MyWorldMembership["viewingAs"] = null,
+): MyWorldMembership {
+  return {
+    world: {
+      slug: "reach",
+      name: "Reach",
+      description: null,
+      kind: "GAME",
+      theme: "loreum",
+      ownerName: "Dana",
+    },
+    role: "PLAYER",
+    isAdmin: false,
+    status: "ACTIVE",
+    characters,
+    viewingAs,
+  };
+}
+
+const MARA = { id: "entity-1", slug: "mara-vell", name: "Mara Vell" };
+
+/** The names of the page's edit and delete buttons, in page order. */
+function editControls(): string[] {
+  return screen
+    .queryAllByRole("button", { name: /^(Edit|Delete)\b/ })
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent!);
+}
+
+describe("character page for a player", () => {
+  it("lets the player edit only the parts of their own character the API accepts from them", async () => {
+    vi.mocked(api).mockImplementation(((url: string) => {
+      if (url === ENTITY_URL) return Promise.resolve(mara);
+      if (url.endsWith("/entity-schemas/CHARACTER")) {
+        return Promise.resolve([{ key: "rank", label: "Rank", type: "text" }]);
+      }
+      if (url.includes("/history?")) {
+        return Promise.resolve({ entries: [], total: 0 });
+      }
+      return Promise.resolve([]);
+    }) as typeof api);
+    renderPage(player([MARA]));
+    await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
+    await screen.findByText("No values yet.");
+
+    expect(editControls()).toEqual([
+      "Edit name and summary",
+      "Edit other names",
+      "Edit images",
+      "Edit custom fields",
+      "Edit description",
+      "Edit backstory",
+      "Edit secrets",
+    ]);
+    expect(
+      screen.queryByRole("link", { name: "Edit fields and sheet" }),
+    ).toBeNull();
+  });
+
+  it("shows no edit controls on another player's character", async () => {
+    renderPage(player([{ id: "entity-2", slug: "orrin", name: "Orrin" }]));
+    await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
+
+    expect(editControls()).toEqual([]);
+  });
+
+  it("shows no edit controls while an author views the world as the player", async () => {
+    renderPage(player([MARA], { memberId: "member-mira", name: "Mira" }));
+    await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
+
+    expect(editControls()).toEqual([]);
+  });
+});
 
 describe("character page", () => {
   it("shows the character's gender in its own section", async () => {

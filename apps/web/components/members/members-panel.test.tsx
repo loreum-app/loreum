@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Project,
   WorldMembersResponse,
@@ -15,6 +15,11 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const mockedApi = vi.mocked(api);
+
+afterEach(() => {
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 const SALTMERE: Project = {
   id: "project-1",
@@ -136,7 +141,7 @@ describe("MembersPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("gives a GM without admin rights a read-only list that names who can make changes", async () => {
+  it("gives a GM without admin rights a list that names who can make changes, where they can only view the world as a player", async () => {
     serve(membersResponse({ userId: "priya", role: "AUTHOR", isAdmin: false }));
     renderPanel();
 
@@ -150,8 +155,34 @@ describe("MembersPanel", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /^Actions for/ }),
-    ).not.toBeInTheDocument();
+      screen
+        .getAllByRole("button", { name: /^Actions for/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Actions for Mira Okafor"]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Mira Okafor" }),
+    );
+    expect(
+      (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
+    ).toEqual(["View as Mira Okafor"]);
+  });
+
+  it("views the world as a player from their row and reloads the world", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Actions for Mira Okafor" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "View as Mira Okafor" }),
+    );
+
+    expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe("m-mira");
+    expect(assign.mock.calls).toEqual([["/projects/saltmere"]]);
   });
 
   it("lets an admin GM manage players but not other GMs", async () => {
