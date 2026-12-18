@@ -125,6 +125,43 @@ describe("scrubEvent", () => {
 
 const WEBHOOK = "https://discord.com/api/webhooks/1234567890/hook-secret-token";
 
+describe("invite links", () => {
+  it("keeps an invite token out of the request URL, transaction, message, and breadcrumbs", () => {
+    const token = "lrmi_01UVPxUPmSiuARJdI9kV_vHdLfvW7ml35eogz0otLXI";
+    const event: ErrorEvent = {
+      type: undefined,
+      transaction: `POST /v1/invites/${token}/accept`,
+      request: {
+        method: "POST",
+        url: `https://api.loreum.app/v1/invites/${token}/accept`,
+      },
+      message: `accepting /v1/invites/${token}/accept failed`,
+      breadcrumbs: [
+        { category: "http", data: { url: `/v1/invites/${token}` } },
+      ],
+    };
+
+    expect(scrubEvent(event)).toEqual({
+      type: undefined,
+      transaction: "POST /v1/invites/[redacted]/accept",
+      request: {
+        method: "POST",
+        url: "https://api.loreum.app/v1/invites/[redacted]/accept",
+      },
+      message: "accepting /v1/invites/[redacted]/accept failed",
+      breadcrumbs: [
+        { category: "http", data: { url: "/v1/invites/[redacted]" } },
+      ],
+    });
+  });
+
+  it("redacts a Loreum credential quoted anywhere in a message", () => {
+    expect(redactSecrets("link lrmi_abcDEF123_-x was refused")).toBe(
+      "link [redacted] was refused",
+    );
+  });
+});
+
 describe("outbound URLs", () => {
   it("keeps only the origin of a request breadcrumb, whose path can be a secret", () => {
     expect(
