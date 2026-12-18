@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import type { Visibility } from "../world-access/visibility";
 import {
   AuditLedgerService,
   compareLockOrder,
@@ -63,12 +64,15 @@ export class ErasService {
     });
   }
 
-  async findAllByProject(projectId: string) {
+  /** The eras the reader may see, counting the events they may see. */
+  async findAllByProject(projectId: string, reader: Visibility) {
     return this.prisma.era.findMany({
-      where: { projectId },
+      where: { projectId, ...reader.where.era() },
       orderBy: { sortOrder: "asc" },
       include: {
-        _count: { select: { timelineEvents: true } },
+        _count: {
+          select: { timelineEvents: { where: reader.where.event() } },
+        },
         // Lore articles about the era, listed with it on the timeline.
         loreArticles: {
           orderBy: { title: "asc" as const },

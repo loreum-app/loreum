@@ -54,9 +54,11 @@ export class RelationshipsController {
     @Query("entity") entity?: string,
   ) {
     const { project } = viewer;
-    return this.relationshipsService.findAllByProject(project.id, {
-      entity,
-    });
+    return this.relationshipsService.findAllByProject(
+      project.id,
+      { entity },
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")

@@ -39,7 +39,7 @@ export class LoreCategoriesController {
   @ApiOperation({ summary: "List lore categories in display order" })
   async list(@Viewer() viewer: WorldViewer) {
     const { project } = viewer;
-    return this.categories.list(project.id);
+    return this.categories.list(project.id, await viewer.visibility());
   }
 
   @WorldAccess("author")

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { Visibility } from "../world-access/visibility";
 import {
   AuditLedgerService,
   LedgerWriter,
@@ -27,12 +28,18 @@ export class LoreCategoriesService {
     private auditLedger: AuditLedgerService,
   ) {}
 
-  /** The project's categories in display order, with article counts. */
-  async list(projectId: string) {
+  /**
+   * The project's categories in display order, with counts of the articles
+   * the reader may see.
+   */
+  async list(projectId: string, reader: Visibility) {
     const categories = await this.prisma.loreCategory.findMany({
       where: { projectId },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      select: { ...categorySelect, _count: { select: { articles: true } } },
+      select: {
+        ...categorySelect,
+        _count: { select: { articles: { where: reader.where.lore() } } },
+      },
     });
     return categories.map(({ _count, ...category }) => ({
       ...category,
@@ -130,7 +137,8 @@ export class LoreCategoriesService {
         before,
       });
     });
-    return this.list(projectId);
+    // Reordering is an author's write; the author sees every article.
+    return this.list(projectId, Visibility.all());
   }
 
   /** Deletes a category; its articles stay and become uncategorized. */

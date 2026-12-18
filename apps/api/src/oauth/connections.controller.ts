@@ -25,7 +25,7 @@ import {
 export class ConnectionsController {
   constructor(private connections: ConnectionsService) {}
 
-  @WorldAccess("author")
+  @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List active MCP OAuth connections for a project" })
   async list(@Viewer() viewer: WorldViewer) {
@@ -35,7 +35,7 @@ export class ConnectionsController {
     );
   }
 
-  @WorldAccess("author")
+  @WorldAccess("read")
   @Delete(":connectionId")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({

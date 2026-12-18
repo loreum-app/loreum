@@ -47,7 +47,11 @@ export function registerRelationshipTools(
       }),
     },
     async ({ entitySlug }) =>
-      relationships.findAllByProject(ctx.projectId, { entity: entitySlug }),
+      relationships.findAllByProject(
+        ctx.projectId,
+        { entity: entitySlug },
+        await reg.visibility(),
+      ),
   );
 
   reg.operation(

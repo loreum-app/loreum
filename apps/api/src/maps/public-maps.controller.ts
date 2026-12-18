@@ -1,10 +1,12 @@
 import { Controller, Get, Param, UseInterceptors } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { MapSummary, MapView } from "@loreum/types";
-import { StoryCutoffInterceptor } from "../projects/story-cutoff.interceptor";
+import { PublicVisibilityInterceptor } from "../projects/public-visibility.interceptor";
 import { ProjectsService } from "../projects/projects.service";
 import { MapViewService } from "./map-view.service";
 import { WorldAccess } from "../world-access/world-access.decorator";
+import { PrismaService } from "../prisma/prisma.service";
+import { Visibility } from "../world-access/visibility";
 
 /**
  * The wiki's maps. Registered here rather than with PublicWikiController
@@ -13,11 +15,12 @@ import { WorldAccess } from "../world-access/world-access.decorator";
 @ApiTags("Public Wiki")
 @Controller("worlds/:slug/maps")
 @WorldAccess("public")
-@UseInterceptors(StoryCutoffInterceptor)
+@UseInterceptors(PublicVisibilityInterceptor)
 export class PublicMapsController {
   constructor(
     private mapViews: MapViewService,
     private projectsService: ProjectsService,
+    private prisma: PrismaService,
   ) {}
 
   // Only the global throttle applies, as for the relationship map: the wiki
@@ -39,6 +42,10 @@ export class PublicMapsController {
     @Param("mapSlug") mapSlug: string,
   ): Promise<MapView> {
     const project = await this.projectsService.findPublicBySlug(slug);
-    return this.mapViews.build(project, mapSlug, "public");
+    return this.mapViews.build(
+      project,
+      mapSlug,
+      await Visibility.load(this.prisma, project.id, { audience: "public" }),
+    );
   }
 }

@@ -124,10 +124,11 @@ export function registerTimelineTools(
       }),
     },
     async ({ entitySlug, significance }) => {
-      const rows = await deps.timeline.findAllByProject(ctx.projectId, {
-        entity: entitySlug,
-        significance,
-      });
+      const rows = await deps.timeline.findAllByProject(
+        ctx.projectId,
+        { entity: entitySlug, significance },
+        await reg.visibility(),
+      );
       return rows.map(shapeEvent);
     },
   );
@@ -155,7 +156,8 @@ export function registerTimelineTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.eras.findAllByProject(ctx.projectId),
+    async () =>
+      deps.eras.findAllByProject(ctx.projectId, await reg.visibility()),
   );
 
   reg.operation(

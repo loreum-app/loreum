@@ -16,6 +16,8 @@ import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { EntitiesService } from "./entities.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { playerEntityUpdate } from "../world-access/player-edits";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
@@ -28,7 +30,10 @@ import type { WorldViewer } from "../world-access/world-viewer";
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class EntitiesController {
-  constructor(private entitiesService: EntitiesService) {}
+  constructor(
+    private entitiesService: EntitiesService,
+    private prisma: PrismaService,
+  ) {}
 
   @WorldAccess("author")
   @Post()
@@ -57,12 +62,11 @@ export class EntitiesController {
     @Query("kind") kind?: string,
   ) {
     const { project } = viewer;
-    return this.entitiesService.findAllByProject(project.id, {
-      type,
-      q,
-      itemType,
-      kind,
-    });
+    return this.entitiesService.findAllByProject(
+      project.id,
+      { type, q, itemType, kind },
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")
@@ -70,7 +74,11 @@ export class EntitiesController {
   @ApiOperation({ summary: "Get an entity with all connected data" })
   async findOne(@Viewer() viewer: WorldViewer, @Param("slug") slug: string) {
     const { project } = viewer;
-    return this.entitiesService.findBySlugWithHub(project.id, slug);
+    return this.entitiesService.findBySlugWithHub(
+      project.id,
+      slug,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("write")
@@ -83,8 +91,26 @@ export class EntitiesController {
     @Body() dto: UpdateEntityDto,
   ) {
     const { project } = viewer;
-    const { relabels, relabelsFromGender, ...changes } = dto;
     const audit = auditContextFromUser(user);
+    if (viewer.role === "PLAYER") {
+      // A player changes only their own character, and only some fields;
+      // the result is read back through their visibility.
+      const changes = await playerEntityUpdate(this.prisma, viewer, slug, {
+        ...dto,
+      });
+      const updated = await this.entitiesService.update(
+        project.id,
+        slug,
+        changes,
+        audit,
+      );
+      return this.entitiesService.findBySlugWithHub(
+        project.id,
+        updated.slug,
+        await viewer.visibility(),
+      );
+    }
+    const { relabels, relabelsFromGender, ...changes } = dto;
     // Null, like an omitted list, means no relabels: a plain update.
     return relabels == null
       ? this.entitiesService.update(project.id, slug, changes, audit)

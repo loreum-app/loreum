@@ -17,7 +17,7 @@ import type { WorldViewer } from "../world-access/world-viewer";
 export class StyleGuideController {
   constructor(private styleGuideService: StyleGuideService) {}
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get()
   @ApiOperation({ summary: "Get the project style guide" })
   async findOne(@Viewer() viewer: WorldViewer) {

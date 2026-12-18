@@ -18,10 +18,10 @@ export class GalaxyController {
   @Get()
   @ApiOperation({
     summary:
-      "Everything the relationship map shows for a world, secret status changes included",
+      "Everything the relationship map shows for a world, as the viewer may see it",
   })
   async get(@Viewer() viewer: WorldViewer): Promise<GalaxyPayload> {
     const { project } = viewer;
-    return this.galaxyService.build(project, "workspace");
+    return this.galaxyService.build(project, await viewer.visibility());
   }
 }

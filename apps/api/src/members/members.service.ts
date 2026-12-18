@@ -171,7 +171,17 @@ export class MembersService {
       isAdmin: viewer.isAdmin,
       status: viewer.member?.status ?? "ACTIVE",
       characters: assignments.map((a) => a.entity),
-      viewingAs: null,
+      viewingAs: viewer.viewingAs && {
+        memberId: viewer.viewingAs.memberId,
+        name: displayName(
+          (
+            await this.prisma.worldMember.findUniqueOrThrow({
+              where: { id: viewer.viewingAs.memberId },
+              select: { user: { select: PERSON_SELECT } },
+            })
+          ).user,
+        ),
+      },
     };
   }
 

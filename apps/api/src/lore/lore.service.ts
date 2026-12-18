@@ -4,6 +4,7 @@ import {
   BadRequestException,
 } from "@nestjs/common";
 import { assertTimelineEventInProject } from "../common/utils/project-refs";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { Tx } from "../audit/record-snapshot";
@@ -178,11 +179,16 @@ export class LoreService {
     return parent;
   }
 
+  /** The articles the reader may see; filters match only what they may see. */
   async findAllByProject(
     projectId: string,
-    filters?: { q?: string; category?: string; entity?: string },
+    filters: { q?: string; category?: string; entity?: string },
+    visibility: Visibility,
   ) {
-    const where: Prisma.LoreArticleWhereInput = { projectId };
+    const where: Prisma.LoreArticleWhereInput = {
+      projectId,
+      ...visibility.where.lore(),
+    };
 
     if (filters?.category) {
       where.category = {
@@ -196,7 +202,9 @@ export class LoreService {
 
     if (filters?.entity) {
       where.entities = {
-        some: { entity: { slug: filters.entity } },
+        some: {
+          entity: { slug: filters.entity, ...visibility.where.entity() },
+        },
       };
     }
 
@@ -205,6 +213,7 @@ export class LoreService {
       orderBy: { title: "asc" },
       select: {
         id: true,
+        secret: true,
         title: true,
         slug: true,
         categoryId: true,

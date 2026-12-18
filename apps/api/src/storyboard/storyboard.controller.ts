@@ -47,7 +47,7 @@ export class StoryboardController {
 
   // ── Overview ──
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get()
   @ApiOperation({ summary: "Get storyboard overview (plotlines + works)" })
   async getOverview(@Viewer() viewer: WorldViewer) {
@@ -73,7 +73,7 @@ export class StoryboardController {
     );
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("plotlines")
   @ApiOperation({ summary: "List plotlines" })
   async findAllPlotlines(@Viewer() viewer: WorldViewer) {
@@ -81,7 +81,7 @@ export class StoryboardController {
     return this.storyboardService.findAllPlotlines(project.id);
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("plotlines/:slug")
   @ApiOperation({ summary: "Get a plotline by slug" })
   async findPlotline(
@@ -221,7 +221,7 @@ export class StoryboardController {
     );
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("works")
   @ApiOperation({ summary: "List works" })
   async findAllWorks(@Viewer() viewer: WorldViewer) {
@@ -229,7 +229,7 @@ export class StoryboardController {
     return this.storyboardService.findAllWorks(project.id);
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("works/:slug")
   @ApiOperation({ summary: "Get a work by slug with chapters" })
   async findWork(@Viewer() viewer: WorldViewer, @Param("slug") slug: string) {
@@ -237,7 +237,7 @@ export class StoryboardController {
     return this.storyboardService.findWorkBySlug(project.id, slug);
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("works/:slug/manuscript")
   @ApiOperation({
     summary:
@@ -402,7 +402,7 @@ export class StoryboardController {
     );
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("scenes")
   @ApiOperation({
     summary:
@@ -423,7 +423,7 @@ export class StoryboardController {
     return this.storyboardService.findScenesByChapter(project.id, chapterId);
   }
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get("scenes/:id")
   @ApiOperation({
     summary:

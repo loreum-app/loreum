@@ -14,7 +14,7 @@ import type { WorldViewer } from "../world-access/world-viewer";
 export class StatusLabelsController {
   constructor(private prisma: PrismaService) {}
 
-  @WorldAccess("read")
+  @WorldAccess("read-all")
   @Get()
   @ApiOperation({
     summary:

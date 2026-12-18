@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { loadStoryCutoff } from "../projects/story-cutoff";
+import type { Visibility } from "../world-access/visibility";
 import {
   BadRequestException,
   ConflictException,
@@ -153,6 +154,11 @@ export interface LedgerWriter {
 interface FindOptions {
   targetModel?: string;
   targetId?: string;
+  /**
+   * A player's view: only the entries this user made, about records the
+   * visibility shows.
+   */
+  player?: { userId: string; visibility: Visibility };
   limit?: number;
   offset?: number;
 }
@@ -661,6 +667,16 @@ export class AuditLedgerService {
     };
     if (options?.targetModel) where.targetModel = options.targetModel;
     if (options?.targetId) where.targetId = options.targetId;
+    if (options?.player) {
+      where.actorUserId = options.player.userId;
+      Object.assign(where, options.player.visibility.where.ledgerEntry());
+      if (
+        options.targetId &&
+        options.player.visibility.hides(options.targetId)
+      ) {
+        return { entries: [], total: 0 };
+      }
+    }
 
     const [entries, total] = await Promise.all([
       this.prisma.ledgerEntry.findMany({
@@ -676,10 +692,22 @@ export class AuditLedgerService {
     return { entries: await this.describe(projectId, entries), total };
   }
 
-  async findById(projectId: string, id: string) {
+  async findById(
+    projectId: string,
+    id: string,
+    player?: FindOptions["player"],
+  ) {
     const retained = await this.retainedFilter(projectId);
     const entry = await this.prisma.ledgerEntry.findFirst({
-      where: { id, projectId, ...(retained && { AND: [retained] }) },
+      where: {
+        id,
+        projectId,
+        ...(retained && { AND: [retained] }),
+        ...(player && {
+          actorUserId: player.userId,
+          ...player.visibility.where.ledgerEntry(),
+        }),
+      },
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
@@ -766,6 +794,43 @@ export class AuditLedgerService {
    * first entry of an operation (a rename) also reverses the rest of it (the
    * reference rewrites); every part is checked before anything changes.
    */
+  /**
+   * Throws unless a player may undo the entry: they made every entry of its
+   * operation, and each one changed a character they may still edit.
+   * Players change nothing else, so this is the whole of what they did.
+   */
+  async assertPlayerMayUndo(
+    projectId: string,
+    entryId: string,
+    player: { userId: string; ownCharacterIds: ReadonlySet<string> },
+  ): Promise<void> {
+    const entry = await this.prisma.ledgerEntry.findFirst({
+      where: { id: entryId, projectId },
+      select: { operationId: true, actorUserId: true },
+    });
+    if (!entry || entry.actorUserId !== player.userId) {
+      throw new NotFoundException("Ledger entry not found");
+    }
+    const group = await this.prisma.ledgerEntry.findMany({
+      where: {
+        projectId,
+        OR: [{ id: entryId }, { operationId: entry.operationId ?? entryId }],
+      },
+      select: { actorUserId: true, targetModel: true, targetId: true },
+    });
+    const allowed = group.every(
+      (row) =>
+        row.actorUserId === player.userId &&
+        row.targetModel === "Entity" &&
+        player.ownCharacterIds.has(row.targetId),
+    );
+    if (!allowed) {
+      throw new ForbiddenException(
+        "Players can undo only their own changes to their characters",
+      );
+    }
+  }
+
   async undo(viewer: WorldViewer, entryId: string, actor: AuditContext) {
     const projectId = viewer.project.id;
     // An undo can rename the world or change its visibility; the wiki pages

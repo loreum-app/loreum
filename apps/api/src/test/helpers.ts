@@ -174,3 +174,30 @@ export async function cleanDatabase(prisma: PrismaService) {
     END $$;
   `);
 }
+
+/**
+ * Puts an uploaded image in the gallery of a new, non-secret entity, so
+ * readers who see that entity may open the image (see imageVisibleTo).
+ * Returns the entity's id.
+ */
+export async function showImageInGallery(
+  prisma: PrismaService,
+  projectId: string,
+  imageId: string,
+  entity: { name?: string; secret?: boolean } = {},
+): Promise<string> {
+  const name = entity.name ?? `Pictured ${imageId.slice(-6)}`;
+  const created = await prisma.entity.create({
+    data: {
+      projectId,
+      type: "CHARACTER",
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      secret: entity.secret ?? false,
+    },
+  });
+  await prisma.entityImage.create({
+    data: { projectId, entityId: created.id, imageId, position: 0 },
+  });
+  return created.id;
+}

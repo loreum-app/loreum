@@ -17,7 +17,7 @@ import {
   scopesForPermission,
 } from "../oauth/oauth.types";
 import { WorldAccessService } from "../world-access/world-access.service";
-import { grantAllows } from "../world-access/world-viewer";
+import { canConnectMcp, grantAllows } from "../world-access/world-viewer";
 import { isApiKey } from "../oauth/tokens";
 import { extractBearerToken } from "../common/utils/bearer";
 
@@ -150,17 +150,18 @@ export class McpCredentials {
     }
 
     // A credential acts as the user who created it, with that user's role
-    // today: one who has lost access to the world can't use it. The MCP
-    // tools are author tools and none of them filters what it reads for a
-    // player, so a player's credential is refused until they are.
+    // today: one who has lost access to the world can't use it. It gets the
+    // lesser of its own permission and the member's: a read-only member's
+    // credential reads only. A player's tools read through their visibility
+    // and change only their own characters (see McpService.createServer).
     const { projectOwnerId, ...rest } = credential;
     const grant = await this.worldAccess.accessOf(
       { id: credential.projectId, ownerId: projectOwnerId },
       credential.userId,
     );
-    if (!grant || !grantAllows(grant, "author")) {
+    if (!grant || !canConnectMcp(grant)) {
       this.logger.warn(
-        `No world access: ${credential.kind} ${credential.credentialId} acts as a user without author access to project ${credential.projectSlug}`,
+        `No world access: ${credential.kind} ${credential.credentialId} acts as a user who may not connect to project ${credential.projectSlug}`,
       );
       return {
         ok: false,
@@ -168,9 +169,19 @@ export class McpCredentials {
         description: "The credential's user has no access to this world",
       };
     }
-    const role = grant.role;
-
-    return { ok: true, token, ctx: { ...rest, role } };
+    const permissions = grantAllows(grant, "write")
+      ? rest.permissions
+      : "READ_ONLY";
+    return {
+      ok: true,
+      token,
+      ctx: {
+        ...rest,
+        permissions,
+        scopes: scopesForPermission(permissions),
+        role: grant.role,
+      },
+    };
   }
 
   private async resolveApiKey(token: string): Promise<McpCredential | null> {

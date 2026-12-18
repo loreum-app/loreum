@@ -7,6 +7,7 @@ import {
 import { promoteAfterDelete } from "../storyboard/scene-lists";
 import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   AuditLedgerService,
@@ -310,9 +311,13 @@ export class EntitiesService {
 
   /**
    * The record page's view of an entity (see toHub), read through `db`.
-   * Relationship ages count secret status changes, as the owner sees them.
+   * Relationship ages count secret status changes only for authors.
    */
-  private async hubView(db: Tx, entity: HubRow) {
+  private async hubView(
+    db: Tx,
+    entity: HubRow,
+    visibility: Visibility = Visibility.all(),
+  ) {
     const calendar = await loadStatusCalendar(db, entity.projectId);
     const lives = await loadEntityLives(
       db,
@@ -321,7 +326,7 @@ export class EntitiesService {
         ...entity.sourceRelationships,
         ...entity.targetRelationships,
       ]),
-      { includeSecret: true, calendar },
+      { includeSecret: !visibility.restricted, calendar },
     );
     const { schema, values } = await this.fieldsOf(
       db,
@@ -813,11 +818,20 @@ export class EntitiesService {
     });
   }
 
+  /**
+   * The world's entities the reader may see. For a restricted reader the
+   * query leaves out hidden entities, and `q` matches only names they may
+   * see, so a match never reveals a secret name.
+   */
   async findAllByProject(
     projectId: string,
-    filters?: { type?: string; q?: string; itemType?: string; kind?: string },
+    filters: { type?: string; q?: string; itemType?: string; kind?: string },
+    visibility: Visibility,
   ) {
-    const where: Record<string, unknown> = { projectId };
+    const where: Record<string, unknown> = {
+      projectId,
+      ...visibility.where.entity(),
+    };
 
     if (filters?.type) {
       where.type = filters.type;
@@ -837,11 +851,22 @@ export class EntitiesService {
       where.item = { is: { itemType: { is: { slug: filters.itemType } } } };
     }
 
-    // Any of the entity's names matches, secret ones included: this list is
-    // for the world's owner and their AI.
+    // Any of the entity's names the reader may see matches; authors match
+    // secret ones too.
     if (filters?.q) {
       const contains = { contains: filters.q, mode: "insensitive" as const };
-      where.OR = [{ name: contains }, { names: { some: { name: contains } } }];
+      where.OR = [
+        { name: contains },
+        {
+          names: {
+            some: {
+              name: contains,
+              ...(visibility.restricted && { secret: false }),
+              ...visibility.where.entityName(),
+            },
+          },
+        },
+      ];
     }
 
     const [rows, calendar, usePronouns] = await Promise.all([
@@ -901,10 +926,17 @@ export class EntitiesService {
    * resolveEntitySlug); the result carries the current slug, so callers can
    * tell when they asked by another address.
    */
-  async findBySlugWithHub(projectId: string, slug: string) {
-    const id = await resolveEntitySlug(this.prisma, projectId, slug, {
-      includeSecretNames: true,
+  async findBySlugWithHub(
+    projectId: string,
+    slug: string,
+    visibility: Visibility,
+  ) {
+    // A restricted reader can't reach an entity by a secret name's address,
+    // which would tell them whose name it is.
+    const found = await resolveEntitySlug(this.prisma, projectId, slug, {
+      includeSecretNames: !visibility.restricted,
     });
+    const id = found && !visibility.hides(found) ? found : null;
     const entity =
       id &&
       (await this.prisma.entity.findUnique({
@@ -916,7 +948,7 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return this.hubView(this.prisma, entity);
+    return this.hubView(this.prisma, entity, visibility);
   }
 
   /**

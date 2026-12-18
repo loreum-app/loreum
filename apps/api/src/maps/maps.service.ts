@@ -8,6 +8,7 @@ import { MAX_ROUTE_WAYPOINTS } from "@loreum/references";
 import type { MapPin, MapPoint, MapRoute, MapSummary } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import type { Visibility } from "../world-access/visibility";
 import {
   AuditLedgerService,
   LedgerWriter,
@@ -243,11 +244,28 @@ export class MapsService {
     private auditLedger: AuditLedgerService,
   ) {}
 
-  async list(projectId: string): Promise<MapSummary[]> {
+  /**
+   * The maps the reader may see: a restricted reader doesn't see the map of
+   * a hidden place, as on the public wiki, and pins count only places they
+   * may see.
+   */
+  async list(projectId: string, reader: Visibility): Promise<MapSummary[]> {
     const rows = await this.prisma.map.findMany({
-      where: { projectId },
+      where: {
+        projectId,
+        ...(reader.restricted && {
+          OR: [{ locationId: null }, { location: reader.where.entity() }],
+        }),
+      },
       orderBy: [{ name: "asc" }, { id: "asc" }],
-      select: mapSummarySelect,
+      select: {
+        ...mapSummarySelect,
+        _count: {
+          select: {
+            placements: { where: { entity: reader.where.entity() } },
+          },
+        },
+      },
     });
     return rows.map(mapSummary);
   }

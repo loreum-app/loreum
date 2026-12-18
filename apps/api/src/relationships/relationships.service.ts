@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import type { EntityNameBoundInput, Relationship } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { Tx } from "../audit/record-snapshot";
 import {
@@ -113,11 +114,20 @@ export class RelationshipsService {
     return view!;
   }
 
-  async findAllByProject(projectId: string, filters?: { entity?: string }) {
-    return loadRelationships(this.prisma, projectId, {
+  /**
+   * The relationships the reader may see. Ages and periods come from status
+   * changes and names the reader may see too.
+   */
+  async findAllByProject(
+    projectId: string,
+    filters: { entity?: string },
+    visibility: Visibility,
+  ) {
+    const rows = await loadRelationships(this.prisma, projectId, {
       ...filters,
-      includeSecret: true,
+      includeSecret: !visibility.restricted,
     });
+    return rows.filter((row) => !visibility.hides(row.id));
   }
 
   async findById(projectId: string, id: string, db: Tx = this.prisma) {

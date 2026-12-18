@@ -50,7 +50,10 @@ export class ErasController {
   @ApiOperation({ summary: "List eras for a project" })
   async findAll(@Viewer() viewer: WorldViewer) {
     const { project } = viewer;
-    return this.erasService.findAllByProject(project.id);
+    return this.erasService.findAllByProject(
+      project.id,
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")

@@ -242,7 +242,7 @@ export function registerMapTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.maps.list(ctx.projectId),
+    async () => deps.maps.list(ctx.projectId, await reg.visibility()),
   );
 
   reg.tool(
@@ -271,7 +271,11 @@ export function registerMapTools(
     },
     async ({ mapSlug, at, within, entitySlug }) => {
       const { project } = await mcpViewer(deps.worldAccess, ctx, "read");
-      const view = await deps.mapViews.build(project, mapSlug, "workspace");
+      const view = await deps.mapViews.build(
+        project,
+        mapSlug,
+        await reg.visibility(),
+      );
       return readMap(view, { at, within: within ?? 0, entitySlug });
     },
   );

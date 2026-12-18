@@ -572,11 +572,11 @@ export function registerEntityTools(
       }),
     },
     async ({ type, q, kind }) => {
-      const rows = await entities.findAllByProject(ctx.projectId, {
-        type,
-        q,
-        kind,
-      });
+      const rows = await entities.findAllByProject(
+        ctx.projectId,
+        { type, q, kind },
+        await reg.visibility(),
+      );
       const usePronouns = await entities.usesPronouns(ctx.projectId);
       return rows.map((row) =>
         withoutHiddenPronouns(shapeEntity(row), usePronouns),
@@ -595,7 +595,11 @@ export function registerEntityTools(
       input: z.object({ entitySlug: slugArg("entity") }),
     },
     async ({ entitySlug }) => {
-      const e = await entities.findBySlugWithHub(ctx.projectId, entitySlug);
+      const e = await entities.findBySlugWithHub(
+        ctx.projectId,
+        entitySlug,
+        await reg.visibility(),
+      );
       const fieldValues = await entities.describeFieldValues(ctx.projectId, e);
       const {
         // fieldValues carries the calculated values with their fields.
@@ -656,21 +660,38 @@ export function registerEntityTools(
     },
   );
 
+  const updateEntityInput = z.object({
+    entitySlug: slugArg("entity"),
+    name: z.string().min(1).max(100).optional(),
+    ...contentFields,
+    namesPatch: namesPatchField,
+    statusesPatch: statusesPatchField,
+  });
   reg.operation(
     "update_entity",
     {
       description:
         "Partially update an entity. Only the fields you pass change; renaming may change the slug (the response includes the current slug). Tags replace the existing tag set when provided. To add, change, or remove a single other name or status change, use namesPatch or statusesPatch; names and statuses replace the whole list.",
       references: "Entity",
-      input: z.object({
-        entitySlug: slugArg("entity"),
-        name: z.string().min(1).max(100).optional(),
-        ...contentFields,
-        namesPatch: namesPatchField,
-        statusesPatch: statusesPatchField,
-      }),
+      // A player changes their own characters' text, other names, and
+      // custom fields; see player-edits.ts.
+      forPlayers: true,
+      input: reg.isPlayer
+        ? updateEntityInput.pick({
+            entitySlug: true,
+            name: true,
+            summary: true,
+            description: true,
+            backstory: true,
+            secrets: true,
+            names: true,
+            namesPatch: true,
+            character: true,
+          })
+        : updateEntityInput,
     },
-    async ({ entitySlug, ...updates }) => {
+    async ({ entitySlug, ...given }) => {
+      const updates = await reg.checkedEntityUpdate(entitySlug, given);
       const before =
         updates.character?.gender !== undefined
           ? await entities.findBySlug(ctx.projectId, entitySlug)

@@ -78,6 +78,8 @@ interface ResourceTool {
   title: string;
   /** What the tool manages and when to use it. */
   description: string;
+  /** The description a player's connection gets, for tools players use. */
+  playerDescription?: string;
   /** The tool's properties, in the order a call runs them. */
   steps: Step[];
 }
@@ -94,6 +96,8 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
   {
     name: "entities",
     title: "Create and edit entities",
+    playerDescription:
+      "Change the characters assigned to you: their name, summary, description, backstory, secrets, other names, and custom field values. Status changes, relationships, and timeline appearances stay with the GM.",
     description:
       "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, a character's gender and pronouns (pronouns need the world setting Use pronouns, and a gender change returns relationships you may want to relabel), tags, custom field values, and organization memberships (add_members creates membership relationships). Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
     steps: [
@@ -307,6 +311,8 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
   {
     name: "gallery",
     title: "Edit entity galleries",
+    playerDescription:
+      "Add uploaded images (ids from upload_image) to the galleries of the characters assigned to you, change their label, caption, crop, or profile image, and reorder a gallery.",
     description:
       "Add uploaded images (ids from upload_image) to entities' galleries, change their label, caption, crop, or profile image, and reorder a gallery. To take an image out of a gallery, use the delete tool.",
     steps: [
@@ -826,10 +832,16 @@ export function registerWriteTools(
   }
 
   for (const tool of RESOURCE_TOOLS) {
-    const steps = tool.steps.map((step) => ({
-      step,
-      operation: reg.operationNamed(step.operation),
-    }));
+    // A player's connection registers only the operations on their own
+    // characters (see OperationOptions.forPlayers); a tool keeps the lists
+    // its connection has.
+    const steps = tool.steps
+      .filter((step) => reg.hasOperation(step.operation))
+      .map((step) => ({
+        step,
+        operation: reg.operationNamed(step.operation),
+      }));
+    if (!steps.length) continue;
     const shape = Object.fromEntries(
       steps.map(({ step, operation }) => [
         step.key,
@@ -852,8 +864,10 @@ export function registerWriteTools(
       tool.name,
       {
         title: tool.title,
-        description: `${tool.description} ${SLUG_SOURCES} Send only the lists you need. They run in this order: ${keys.join(", ")}.${renamesSomething ? " After a list renames a record, later items in the same call must use its new slug or name; the old one is refused." : ""} ${RUN_NOTE} Returns {historyEntryId, results}, with results under the same keys and in the same order as your items. ${ERROR_NOTE}${writesText ? REFERENCE_SYNTAX : ""}`,
+        description: `${(reg.isPlayer && tool.playerDescription) || tool.description} ${SLUG_SOURCES} Send only the lists you need. They run in this order: ${keys.join(", ")}.${renamesSomething ? " After a list renames a record, later items in the same call must use its new slug or name; the old one is refused." : ""} ${RUN_NOTE} Returns {historyEntryId, results}, with results under the same keys and in the same order as your items. ${ERROR_NOTE}${writesText ? REFERENCE_SYNTAX : ""}`,
         access: "write",
+        // Offered to a player when one of their operations is in it.
+        roles: "players",
         checksInput: true,
         input,
       },

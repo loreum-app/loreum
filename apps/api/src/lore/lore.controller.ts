@@ -52,11 +52,11 @@ export class LoreController {
     @Query("entity") entity?: string,
   ) {
     const { project } = viewer;
-    return this.loreService.findAllByProject(project.id, {
-      q,
-      category,
-      entity,
-    });
+    return this.loreService.findAllByProject(
+      project.id,
+      { q, category, entity },
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")

@@ -1,10 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import {
-  hides,
-  loadStoryCutoff,
-  showAsOf,
-  shownRelationships,
-} from "../projects/story-cutoff";
+import { hides, showAsOf, shownRelationships } from "../projects/story-cutoff";
 import type {
   EntityLife,
   GalaxyEntity,
@@ -13,6 +8,7 @@ import type {
   Significance,
 } from "@loreum/types";
 import type { Project } from "../../generated/prisma/client";
+import type { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { lifeOf } from "../entities/entity-life";
@@ -39,13 +35,6 @@ import {
   timelineMode,
   zeroSide,
 } from "../timeline/era-calendar";
-
-/**
- * Who reads the payload. The workspace sees everything; the public wiki
- * leaves out secret other names and secret status changes, so lives, ages,
- * and event links follow the same rules as the rest of the wiki.
- */
-export type GalaxyAudience = "workspace" | "public";
 
 const SIGNIFICANCES: readonly Significance[] = [
   "minor",
@@ -122,11 +111,9 @@ export class GalaxyService {
    * per collection. Positions come from the shared period, life, and age
    * rules; the client places them without re-deriving any.
    */
-  async build(
-    project: Project,
-    audience: GalaxyAudience,
-  ): Promise<GalaxyPayload> {
-    const isPublic = audience === "public";
+  async build(project: Project, reader: Visibility): Promise<GalaxyPayload> {
+    // Players and the public read under the same rules (see visibility.ts).
+    const isPublic = reader.restricted;
     const calendar = statusCalendarOf(project);
     const projectId = project.id;
 
@@ -213,9 +200,7 @@ export class GalaxyService {
         { isolationLevel: "RepeatableRead" },
       );
     // The public map shows the story up to the wiki's cutoff, if any.
-    const cutoff = isPublic
-      ? await loadStoryCutoff(this.prisma, projectId)
-      : null;
+    const cutoff = reader.hidden;
 
     const lives = new Map<string, EntityLife>();
     const entities: GalaxyEntity[] = entityRows

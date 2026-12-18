@@ -1,3 +1,4 @@
+import { Visibility } from "../world-access/visibility";
 import { execFileSync } from "child_process";
 import path from "path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,7 +41,9 @@ describe("Seeded Star Wars world on the relationship map (integration)", () => {
     const project = await prisma.project.findUniqueOrThrow({
       where: { slug: "star-wars" },
     });
-    const payload = await module.get(GalaxyService).build(project, "workspace");
+    const payload = await module
+      .get(GalaxyService)
+      .build(project, Visibility.all());
 
     expect(
       payload.events.map((event) => [event.name, event.start, event.end]),

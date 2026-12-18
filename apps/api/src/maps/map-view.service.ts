@@ -10,13 +10,17 @@ import type {
   Significance,
 } from "@loreum/types";
 import type { Project } from "../../generated/prisma/client";
+import {
+  loadHiddenForReader,
+  type Visibility,
+} from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   entityStatusesInclude,
   publicEntityStatusesInclude,
   statusPosition,
 } from "../entities/entity-statuses";
-import { hides, loadStoryCutoff } from "../projects/story-cutoff";
+import { hides } from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
 import {
   eventExtent,
@@ -32,13 +36,6 @@ import {
   visitEventOrder,
   visitSceneOrder,
 } from "./visits";
-
-/**
- * Who reads the view. The workspace and MCP see everything; the public wiki
- * leaves out what the story cutoff hides and secret status changes, so a
- * secret death doesn't stop a character there.
- */
-export type MapAudience = "workspace" | "public";
 
 const SIGNIFICANCES: readonly Significance[] = [
   "minor",
@@ -85,7 +82,9 @@ export class MapViewService {
 
   /** The maps the public wiki lists: those of a place the cutoff doesn't hide. */
   async publicMaps(project: Project) {
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
+    const cutoff = await loadHiddenForReader(this.prisma, project.id, {
+      audience: "public",
+    });
     const rows = await this.prisma.map.findMany({
       where: { projectId: project.id },
       orderBy: [{ name: "asc" }, { id: "asc" }],
@@ -99,14 +98,13 @@ export class MapViewService {
   async build(
     project: Project,
     mapSlug: string,
-    audience: MapAudience,
+    reader: Visibility,
   ): Promise<MapView> {
-    const isPublic = audience === "public";
+    // Players and the public read under the same rules (see visibility.ts).
+    const isPublic = reader.restricted;
     const projectId = project.id;
     const mode = timelineMode(project.timelineMode);
-    const cutoff = isPublic
-      ? await loadStoryCutoff(this.prisma, projectId)
-      : null;
+    const cutoff = reader.hidden;
 
     const map = await this.prisma.map.findUnique({
       where: { projectId_slug: { projectId, slug: mapSlug } },

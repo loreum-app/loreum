@@ -49,7 +49,7 @@ export function registerProjectTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.projects.getSummary(ctx.projectId),
+    async () => deps.projects.getSummary(ctx.projectId, await reg.visibility()),
   );
 
   reg.tool(
@@ -75,7 +75,11 @@ export function registerProjectTools(
       }),
     },
     async ({ query, types, limit }) =>
-      deps.search.search(ctx.projectId, { q: query, types, limit }),
+      deps.search.search(
+        ctx.projectId,
+        { q: query, types, limit },
+        await reg.visibility(),
+      ),
   );
 
   reg.tool(

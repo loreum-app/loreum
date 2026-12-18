@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   AuditLedgerService,
@@ -291,11 +292,16 @@ export class TimelineService {
   }
 
   /** The project's events in timeline order (see sortChronologically). */
+  /** The events the reader may see; filters match only what they may see. */
   async findAllByProject(
     projectId: string,
-    filters?: { entity?: string; significance?: string },
+    filters: { entity?: string; significance?: string },
+    visibility: Visibility,
   ) {
-    const where: Record<string, unknown> = { projectId };
+    const where: Record<string, unknown> = {
+      projectId,
+      ...visibility.where.event(),
+    };
 
     if (filters?.significance) {
       where.significance = filters.significance;
@@ -303,7 +309,9 @@ export class TimelineService {
 
     if (filters?.entity) {
       where.entities = {
-        some: { entity: { slug: filters.entity } },
+        some: {
+          entity: { slug: filters.entity, ...visibility.where.entity() },
+        },
       };
     }
 

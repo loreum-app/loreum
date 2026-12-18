@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
 } from "@nestjs/common";
@@ -28,9 +29,14 @@ import { ImagesService } from "../images/images.service";
 import { GalleryService } from "../images/gallery.service";
 import { RemoteImageFetcher } from "../images/remote-image";
 import { AppConfig } from "../config/app.config";
+import { PrismaService } from "../prisma/prisma.service";
 import { McpAuthContext } from "../oauth/oauth.types";
 import { mcpContextFromAuthInfo } from "./mcp-auth.guard";
-import { ToolRegistrar } from "./tool-utils";
+import { mcpViewer, ToolRegistrar } from "./tool-utils";
+import {
+  assertOwnCharacter,
+  playerEntityUpdate,
+} from "../world-access/player-edits";
 import {
   registerProjectTools,
   registerProjectWriteTools,
@@ -50,6 +56,7 @@ import { MapsService } from "../maps/maps.service";
 import { MapViewService } from "../maps/map-view.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WorldAccessService } from "../world-access/world-access.service";
+import type { Visibility } from "../world-access/visibility";
 
 export const MCP_SERVER_NAME = "loreum";
 export const MCP_SERVER_VERSION = "0.2.0";
@@ -94,6 +101,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
     private worldAccess: WorldAccessService,
+    private prisma: PrismaService,
   ) {}
 
   onModuleInit() {
@@ -122,6 +130,27 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     await this.handler?.close();
   }
 
+  /**
+   * The visibility of the player a connection acts as. Read at the time of
+   * the call, so a change of assignments applies at once.
+   */
+  private async playerVisibility(ctx: McpAuthContext): Promise<Visibility> {
+    const grant = await this.worldAccess.accessOf(
+      { id: ctx.projectId, ownerId: await this.ownerOf(ctx.projectId) },
+      ctx.userId,
+    );
+    if (!grant) throw new NotFoundException("Project not found");
+    return this.worldAccess.visibilityFor(ctx.projectId, grant);
+  }
+
+  private async ownerOf(projectId: string): Promise<string> {
+    const project = await this.prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { ownerId: true },
+    });
+    return project.ownerId;
+  }
+
   /** Serve one HTTP exchange. The body was already parsed by Nest. */
   handle(req: Request, res: Response, parsedBody: unknown): Promise<void> {
     return this.nodeHandler(req, res, parsedBody);
@@ -133,15 +162,25 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION, title: "Loreum" },
       {
         instructions: [
-          `You are connected to the Loreum world "${ctx.projectSlug}" with ${
-            ctx.permissions === "READ_WRITE" ? "read and write" : "read-only"
-          } access.`,
+          ctx.role === "PLAYER"
+            ? `You are connected as a player in the Loreum world "${ctx.projectSlug}". You see what the GM hasn't marked secret, and the characters assigned to the player${
+                ctx.permissions === "READ_WRITE"
+                  ? "; you can change those characters' text, other names, custom fields, and gallery, and nothing else"
+                  : ", read-only"
+              }.`
+            : `You are connected to the Loreum world "${ctx.projectSlug}" with ${
+                ctx.permissions === "READ_WRITE"
+                  ? "read and write"
+                  : "read-only"
+              } access.`,
           "Start with get_project for an overview, then search_project or the list_* tools to find things by slug/id before reading or editing them.",
           "Entities (characters, locations, organizations, items) are addressed by slug; timeline events, scenes, chapters, plot points, and relationships by id.",
           "Timeline date fields differ by calendar mode; get_project → timeline.dateGuide says exactly which fields to fill and in what format.",
-          ctx.permissions === "READ_WRITE"
-            ? "There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting."
-            : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
+          ctx.permissions === "READ_WRITE" && ctx.role === "PLAYER"
+            ? "Change a character with the entities tool's update list, and its pictures with the gallery tool. list_history shows the changes you made, and undo_change reverses one."
+            : ctx.permissions === "READ_WRITE"
+              ? "There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting."
+              : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
         ].join(" "),
       },
     );
@@ -151,7 +190,25 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       ctx,
       this.logger,
       this.referencesService,
+      () => this.playerVisibility(ctx),
+      {
+        entityUpdate: async (entitySlug, updates) =>
+          playerEntityUpdate(
+            this.prisma,
+            await mcpViewer(this.worldAccess, ctx, "write"),
+            entitySlug,
+            updates,
+          ),
+        galleryEdit: async (entitySlug) => {
+          await assertOwnCharacter(
+            this.prisma,
+            await mcpViewer(this.worldAccess, ctx, "write"),
+            entitySlug,
+          );
+        },
+      },
     );
+    const isPlayer = ctx.role === "PLAYER";
 
     // Registration order is the tools/list order; keep it stable so clients
     // can cache the list and LLM prompt caches hit.
@@ -179,7 +236,8 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       tags: this.tagsService,
       worldAccess: this.worldAccess,
     });
-    registerStyleGuideTools(reg, ctx, this.styleGuideService);
+    // The style guide and the storyboard are the authors' preparation.
+    if (!isPlayer) registerStyleGuideTools(reg, ctx, this.styleGuideService);
     registerEntityTools(
       reg,
       ctx,
@@ -199,7 +257,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       worldAccess: this.worldAccess,
     });
-    registerStoryboardTools(reg, ctx, this.storyboardService);
+    if (!isPlayer) registerStoryboardTools(reg, ctx, this.storyboardService);
     registerMapTools(reg, ctx, {
       maps: this.mapsService,
       mapViews: this.mapViewService,
@@ -220,7 +278,10 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
         mimeType: "application/json",
       },
       async (uri) => {
-        const summary = await this.projectsService.getSummary(ctx.projectId);
+        const summary = await this.projectsService.getSummary(
+          ctx.projectId,
+          await reg.visibility(),
+        );
         return {
           contents: [
             {

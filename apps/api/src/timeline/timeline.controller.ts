@@ -61,10 +61,11 @@ export class TimelineController {
     @Query("significance") significance?: string,
   ) {
     const { project } = viewer;
-    return this.timelineService.findAllByProject(project.id, {
-      entity,
-      significance,
-    });
+    return this.timelineService.findAllByProject(
+      project.id,
+      { entity, significance },
+      await viewer.visibility(),
+    );
   }
 
   @WorldAccess("read")

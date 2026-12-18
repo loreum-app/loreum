@@ -54,7 +54,7 @@ export class MapsController {
   @ApiOperation({ summary: "List a world's maps" })
   async list(@Viewer() viewer: WorldViewer): Promise<MapSummary[]> {
     const { project } = viewer;
-    return this.mapsService.list(project.id);
+    return this.mapsService.list(project.id, await viewer.visibility());
   }
 
   @WorldAccess("author")
@@ -87,7 +87,7 @@ export class MapsController {
     @Viewer() viewer: WorldViewer,
   ): Promise<MapView> {
     const { project } = viewer;
-    return this.mapViews.build(project, mapSlug, "workspace");
+    return this.mapViews.build(project, mapSlug, await viewer.visibility());
   }
 
   @WorldAccess("author")

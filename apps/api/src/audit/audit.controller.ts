@@ -16,6 +16,7 @@ import { AuditLedgerService } from "./audit-ledger.service";
 import { auditContextFromUser } from "./audit.types";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
+import { WorldAccessService } from "../world-access/world-access.service";
 import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("History")
@@ -23,7 +24,19 @@ import type { WorldViewer } from "../world-access/world-viewer";
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class AuditController {
-  constructor(private auditLedger: AuditLedgerService) {}
+  constructor(
+    private auditLedger: AuditLedgerService,
+    private worldAccess: WorldAccessService,
+  ) {}
+
+  /** A player's view of the history: their own entries they may still see. */
+  private async playerScope(viewer: WorldViewer) {
+    if (viewer.role !== "PLAYER") return undefined;
+    return {
+      userId: await this.worldAccess.readerUserId(viewer),
+      visibility: await viewer.visibility(),
+    };
+  }
 
   @WorldAccess("read")
   @Get()
@@ -43,7 +56,13 @@ export class AuditController {
     const offset = Math.max(parseInt(offsetStr ?? "0", 10) || 0, 0);
     const { entries, total } = await this.auditLedger.findByProject(
       project.id,
-      { targetModel, targetId, limit, offset },
+      {
+        targetModel,
+        targetId,
+        limit,
+        offset,
+        player: await this.playerScope(viewer),
+      },
     );
     return {
       entries: await this.auditLedger.withoutHiddenPronouns(
@@ -60,7 +79,11 @@ export class AuditController {
   async findOne(@Viewer() viewer: WorldViewer, @Param("id") id: string) {
     const { project } = viewer;
     const [entry] = await this.auditLedger.withoutHiddenPronouns(project.id, [
-      await this.auditLedger.findById(project.id, id),
+      await this.auditLedger.findById(
+        project.id,
+        id,
+        await this.playerScope(viewer),
+      ),
     ]);
     return entry;
   }
@@ -74,6 +97,13 @@ export class AuditController {
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
   ) {
+    const player = await this.playerScope(viewer);
+    if (player) {
+      await this.auditLedger.assertPlayerMayUndo(viewer.project.id, id, {
+        userId: player.userId,
+        ownCharacterIds: player.visibility.ownCharacters,
+      });
+    }
     const [entry] = await this.auditLedger.withoutHiddenPronouns(
       viewer.project.id,
       [await this.auditLedger.undo(viewer, id, auditContextFromUser(user))],
