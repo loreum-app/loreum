@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters; it stays off until the player view is ready.
+- Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
+- Members can keep private notes that nobody else reads, write notes to the GM or the whole party, and write session notes about timeline events together.
+- An author can add a session note to the world, as an event's description or a new lore article.
+- Members can download the notes they wrote, and world backups include comments and shared notes.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
 - The Features section has a page for maps and journeys.
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.

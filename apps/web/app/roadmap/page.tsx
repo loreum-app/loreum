@@ -468,8 +468,8 @@ const phases: RoadmapPhase[] = [
       {
         title: "Comments and session notes",
         description:
-          "Discuss any page, and keep notes for each game session linked to the timeline",
-        status: "planned",
+          "Discuss any page to the table or to the GM only, keep private and party notes, and write notes for each game session linked to the timeline",
+        status: "in-progress",
       },
       {
         title: "GM secrets",

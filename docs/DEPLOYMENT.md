@@ -314,7 +314,8 @@ note and needs a maintenance window.
 - **0.13.0 (unreleased):** Expand-only migrations and no maintenance window.
   `20261231000000_world_members` adds the `world_members`, `world_invites`,
   and `character_assignments` tables, `projects.kind`, and
-  `ledger_entries.actorUserId`. Leave `COLLABORATION_ENABLED` off. Turn it
+  `ledger_entries.actorUserId`. `20261231000300_comments_and_notes` adds
+  the `comments` and `member_notes` tables. Leave `COLLABORATION_ENABLED` off. Turn it
   on only after the previous color is drained, and only once the player
   view ships: until then the API keeps players out of the workspace.
   History entries written before this release have no `actorUserId`; a

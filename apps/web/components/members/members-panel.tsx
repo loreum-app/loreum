@@ -276,14 +276,19 @@ export function MembersPanel() {
     }
     if (m.role !== "AUTHOR") return playerRights(m);
     if (!isOwner) {
-      return <span className="text-xs">{m.isAdmin ? "On" : "Off"}</span>;
+      return (
+        <span className="text-xs">Admin rights {m.isAdmin ? "on" : "off"}</span>
+      );
     }
     return (
-      <Switch
-        checked={m.isAdmin}
-        aria-label={`Admin rights for ${m.name}`}
-        onCheckedChange={(on) => setPending({ kind: "admin", member: m, on })}
-      />
+      <div className="flex items-center gap-2 text-xs">
+        <Switch
+          checked={m.isAdmin}
+          aria-label={`Admin rights for ${m.name}`}
+          onCheckedChange={(on) => setPending({ kind: "admin", member: m, on })}
+        />
+        <span aria-hidden>Admin rights</span>
+      </div>
     );
   };
 
