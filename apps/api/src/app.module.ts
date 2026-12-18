@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { AppConfigModule } from "./config/config.module";
+import { MembersModule } from "./members/members.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
 import { ApiKeysModule } from "./api-keys/api-keys.module";
@@ -83,6 +84,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     AuditModule,
     GalaxyModule,
     MapsModule,
+    MembersModule,
   ],
   controllers: [AppController],
   providers: [

@@ -184,6 +184,17 @@ export class AppConfig {
   }
 
   /**
+   * World members: invites, roles, and character assignments. Off, the
+   * members routes answer 404 and a world's owner is its only role. Turned on
+   * only after the previous deploy color is drained (see docs/DEPLOYMENT.md).
+   */
+  get collaboration() {
+    return {
+      enabled: this.configService.get("COLLABORATION_ENABLED") === "true",
+    };
+  }
+
+  /**
    * Stripe settings (see BillingService), or null when none is set. They
    * are all or nothing, and BILLING_ENABLED=true requires them, since no one
    * could pay otherwise. Read at startup, so a missing or malformed value

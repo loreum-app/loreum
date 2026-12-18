@@ -1,4 +1,5 @@
 import type { ProjectTheme, ProjectVisibility } from "./types";
+import type { WorldKind } from "../members";
 
 export interface CreateProjectRequest {
   name: string;
@@ -15,4 +16,6 @@ export interface UpdateProjectRequest {
   theme?: ProjectTheme;
   /** A plain setting: no history entry, no undo. */
   usePronouns?: boolean;
+  /** A plain setting: no history entry, no undo. */
+  kind?: WorldKind;
 }
