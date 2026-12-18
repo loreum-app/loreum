@@ -611,7 +611,8 @@ describe("What players can derive (integration)", () => {
       watch.purged.length = 0;
 
       await as(owner, "patch", world("/entities/kael"))
-        .send({ summary: "Any change." })
+        // A change to what is hidden, so the comparison runs.
+        .send({ secret: true })
         .expect(200);
       failing.mockRestore();
       watch.stop();
@@ -684,6 +685,64 @@ describe("What players can derive (integration)", () => {
       watch.stop();
 
       expect(order).toEqual(["visibility version moved", "pictures purged"]);
+    });
+
+    it("are purged when a write changed rows before its first history call", async () => {
+      const watch = await watchPurges();
+      const vela = await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/entities/vela/images"))
+        .send({ imageId: watch.imageId })
+        .expect(201);
+      watch.purged.length = 0;
+
+      // A write path that changes the row first and only then snapshots it.
+      await module
+        .get(AuditLedgerService)
+        .transact({ type: "user", id: owner.userId }, async (tx, ledger) => {
+          await tx.entity.update({
+            where: { id: vela.body.id },
+            data: { secret: true },
+          });
+          const before = await ledger.capture(
+            projectId,
+            "Entity",
+            vela.body.id,
+            "update",
+          );
+          await ledger.record({
+            projectId,
+            operation: "UPDATE",
+            model: "Entity",
+            targetId: vela.body.id,
+            before,
+          });
+        });
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("compare what is hidden only when a change can alter it", async () => {
+      await watchPurges();
+      const ledger = module.get(AuditLedgerService);
+      const compared = vi.spyOn(
+        ledger as unknown as { loadPublicHidden: () => Promise<unknown> },
+        "loadPublicHidden",
+      );
+
+      await as(owner, "patch", world("/entities/kael"))
+        .send({ summary: "A sailor.", description: "Of the docks." })
+        .expect(200);
+      const afterText = compared.mock.calls.length;
+      await as(owner, "patch", world("/entities/kael"))
+        .send({ secret: true })
+        .expect(200);
+      const afterSecret = compared.mock.calls.length;
+      compared.mockRestore();
+
+      expect([afterText, afterSecret]).toEqual([0, 2]);
     });
 
     it("are purged when an era that showed them is made secret", async () => {

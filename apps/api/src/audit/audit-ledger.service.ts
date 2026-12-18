@@ -4,6 +4,7 @@ import {
   type PurgeImageCache,
 } from "../images/edge-cache-purger";
 import type { StoryCutoff } from "../projects/story-cutoff";
+import { changesWhatIsHidden } from "../world-access/hidden-set-reads";
 import {
   loadHiddenForReader,
   PUBLIC_READER,
@@ -25,6 +26,7 @@ import {
 import { Prisma, type LedgerEntry } from "../../generated/prisma/client";
 import type { WorldViewer } from "../world-access/world-viewer";
 import { PrismaService } from "../prisma/prisma.service";
+import { CommittedReads } from "../prisma/committed-reads";
 import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
@@ -130,14 +132,6 @@ export interface LedgerWriter {
    */
   projectChanged(projectId: string): void;
   /**
-   * Takes the world's public-visibility lock and notes what the public may
-   * not see before this transaction changes the world (see
-   * picturesItHides). capture and record call it on their first use for a
-   * world; a write that changes a world without them (undo) calls it before
-   * its first change. Runs once per world and transaction.
-   */
-  beforeChanging(projectId: string): Promise<void>;
-  /**
    * Locks the record until the transaction ends, then snapshots it. Call it
    * before reading anything the write depends on, so a concurrent undo of the
    * same record runs either entirely before or entirely after this write.
@@ -238,6 +232,7 @@ export class AuditLedgerService {
     private wikiRevalidation: WikiRevalidationService,
     private events: EventEmitter2,
     private visibilityVersions: VisibilityVersions,
+    private committed: CommittedReads,
   ) {}
 
   /**
@@ -267,31 +262,18 @@ export class AuditLedgerService {
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
       let xactId: bigint | null = null;
-      let hiddenPictures: string[] = [];
-      const publicBefore: PublicHiddenBefore = new Map();
+      let hiding: HidingFound = { pictures: [], changed: new Set() };
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
-          this.writer(
-            tx,
-            audit,
-            touchedProjects,
-            changedProjects,
-            null,
-            publicBefore,
-          ),
+          this.writer(tx, audit, touchedProjects, changedProjects, null),
         );
         madePrivate = await projectsMadePrivate(tx, changedProjects);
         xactId = await currentTransactionId(tx);
-        hiddenPictures = await this.picturesItHides(tx, xactId, publicBefore);
+        hiding = await this.picturesItHides(tx, xactId);
         return done;
       }, TRANSACTION_OPTIONS);
-      await this.afterCommit(
-        touchedProjects,
-        madePrivate,
-        xactId,
-        hiddenPictures,
-      );
+      await this.afterCommit(touchedProjects, madePrivate, xactId, hiding);
       return result;
     });
   }
@@ -350,8 +332,7 @@ export class AuditLedgerService {
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
       let xactId: bigint | null = null;
-      let hiddenPictures: string[] = [];
-      const publicBefore: PublicHiddenBefore = new Map();
+      let hiding: HidingFound = { pictures: [], changed: new Set() };
       const operation: BatchOperation = {
         id: undefined,
         renameLocked: lockRenames,
@@ -359,8 +340,6 @@ export class AuditLedgerService {
       };
       try {
         const result = await this.prisma.runInSharedTransaction(async (tx) => {
-          // Before the rename lock, in the order every write takes them.
-          await this.notePublicHidden(tx, projectId, publicBefore);
           if (lockRenames && !(await tryLockRenames(tx, projectId))) {
             throw new RenameLockBusy();
           }
@@ -370,21 +349,15 @@ export class AuditLedgerService {
             touchedProjects,
             changedProjects,
             operation,
-            publicBefore,
           );
           const done = await this.batches.run({ tx, ledger }, work);
           await this.assertFitsHistory(tx, projectId, operation.entries);
           madePrivate = await projectsMadePrivate(tx, changedProjects);
           xactId = await currentTransactionId(tx);
-          hiddenPictures = await this.picturesItHides(tx, xactId, publicBefore);
+          hiding = await this.picturesItHides(tx, xactId);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        await this.afterCommit(
-          touchedProjects,
-          madePrivate,
-          xactId,
-          hiddenPictures,
-        );
+        await this.afterCommit(touchedProjects, madePrivate, xactId, hiding);
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -467,7 +440,6 @@ export class AuditLedgerService {
     touchedProjects: Set<string>,
     changedProjects: Set<string>,
     batch: BatchOperation | null,
-    publicBefore: PublicHiddenBefore,
   ): LedgerWriter {
     // Names of records locked for update, so a write that renames one can
     // rewrite the references that used the old name.
@@ -482,15 +454,12 @@ export class AuditLedgerService {
     // to a read-only world before it commits.
     const assertWritable = async (projectId: string) => {
       if (writableProjects.has(projectId)) return;
-      await this.notePublicHidden(tx, projectId, publicBefore);
       await this.entitlements.assertProjectWritable(tx, projectId);
       writableProjects.add(projectId);
     };
 
     const ledger: LedgerWriter = {
       enabled: audit !== undefined,
-      beforeChanging: (projectId) =>
-        this.notePublicHidden(tx, projectId, publicBefore),
       projectChanged: (projectId) => {
         changedProjects.add(projectId);
       },
@@ -985,7 +954,6 @@ export class AuditLedgerService {
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx, ledger) => {
       // An undo writes its entries directly, not through the ledger writer.
-      await ledger.beforeChanging(projectId);
       await this.entitlements.assertProjectWritable(tx, projectId);
       const found = await tx.ledgerEntry.findFirst({
         where: {
@@ -1136,7 +1104,7 @@ export class AuditLedgerService {
     touchedProjects: Set<string>,
     madePrivate: string[],
     xactId: bigint | null,
-    hiddenPictures: string[],
+    hiding: HidingFound,
   ) {
     this.announcePrivate(madePrivate);
     // What readers may see can change with any write, an undo included.
@@ -1152,15 +1120,18 @@ export class AuditLedgerService {
     for (const projectId of changed) {
       await this.visibilityVersions.changed(projectId);
     }
-    if (hiddenPictures.length) {
+    if (hiding.pictures.length) {
       this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
-        imageIds: hiddenPictures,
+        imageIds: hiding.pictures,
       } satisfies PurgeImageCache);
     }
     for (const projectId of changed) {
       this.schedulePrune(projectId);
       this.wikiRevalidation.projectChanged(projectId);
-      await this.refreshHiddenRecordCount(projectId);
+      // The count changes only with what is hidden.
+      if (hiding.changed.has(projectId)) {
+        await this.refreshHiddenRecordCount(projectId);
+      }
     }
   }
 
@@ -1179,55 +1150,87 @@ export class AuditLedgerService {
    * before it commits so the purge can follow the commit (see afterCommit).
    * A reader may open a picture that something they can see uses
    * (imageVisibleTo), so the answer follows what became hidden, whatever
-   * the change was: for each published world the transaction wrote, the
-   * records the public may not see are loaded twice, as committed (before
-   * this transaction) and as this transaction leaves them, and the gallery,
-   * map, and mentioned pictures of every entity, lore article, event, era,
-   * scene, and plot point that became hidden are purged, along with the
-   * pictures a change's text stopped mentioning or a deleted record
-   * mentioned. A gallery change purges its own picture (GalleryService).
-   * Private worlds need nothing: their pictures aren't cached at the edge.
-   * Fails closed: if either load fails, every picture of that world is
+   * the change was.
+   *
+   * For each world the transaction wrote history for, under the world's
+   * advisory lock, which makes these comparisons run one world-write at a
+   * time:
+   * - A world that was private before the transaction (as committed) had
+   *   nothing cached at the edge, and one without pictures has nothing to
+   *   purge.
+   * - When the transaction changes something the public hidden set is
+   *   computed from (changesWhatIsHidden), what the public may not
+   *   see is read as committed, which this transaction's own writes can't
+   *   be part of, and as the transaction leaves it. The gallery, map, and
+   *   mentioned pictures of every entity, lore article, event, era, scene,
+   *   and plot point that became hidden are purged.
+   * - The pictures a change's text stopped mentioning, or a deleted record
+   *   mentioned, are purged either way. A gallery change purges its own
+   *   picture (GalleryService).
+   *
+   * Fails closed: if either read fails, every picture of the world is
    * purged, and the failure is logged.
    */
-  private async picturesItHides(
-    tx: Tx,
-    xactId: bigint,
-    publicBefore: PublicHiddenBefore,
-  ): Promise<string[]> {
+  private async picturesItHides(tx: Tx, xactId: bigint): Promise<HidingFound> {
     const written = await tx.ledgerEntry.findMany({
-      where: { xactId, project: { visibility: { not: "PRIVATE" } } },
-      distinct: ["projectId"],
-      select: { projectId: true },
+      where: { xactId },
+      select: {
+        projectId: true,
+        targetModel: true,
+        targetId: true,
+        operation: true,
+        beforeData: true,
+        afterData: true,
+      },
     });
     const pictures: string[] = [];
-    const everyPicture = async (projectId: string) => {
-      const all = await tx.image.findMany({
-        where: { projectId },
-        select: { id: true },
-      });
-      pictures.push(...all.map((image) => image.id));
-    };
-    for (const { projectId } of written) {
-      const before = publicBefore.get(projectId);
-      // Noted only for a published world with pictures (notePublicHidden).
-      if (before === "nothing to purge") continue;
-      let hidden: string[];
-      try {
-        if (before === undefined || before === "failed") {
-          throw new Error("what the public saw before the change is unknown");
-        }
-        hidden = becameHidden(
-          before,
-          await this.loadPublicHidden(tx, projectId),
-        );
-      } catch (err) {
-        this.logger.error(
-          `Couldn't tell which pictures a change hid in world ${projectId}; purging all of its pictures`,
-          err instanceof Error ? err.stack : String(err),
-        );
-        await everyPicture(projectId);
+    const changed = new Set<string>();
+    for (const projectId of new Set(written.map((entry) => entry.projectId))) {
+      const entries = written.filter((entry) => entry.projectId === projectId);
+      // The rows these entries change are locked by this transaction, so
+      // their committed state can't move while it is compared.
+      const hidingChanged = await changesWhatIsHidden(
+        tx,
+        this.committed,
+        entries,
+      );
+      if (hidingChanged) changed.add(projectId);
+      // As committed: this transaction may have published the world or
+      // added its first picture, but nothing of it was cached before.
+      const [world, picture] = await Promise.all([
+        this.committed.project.findUnique({
+          where: { id: projectId },
+          select: { visibility: true },
+        }),
+        this.committed.image.findFirst({
+          where: { projectId },
+          select: { id: true },
+        }),
+      ]);
+      if (!world || world.visibility === "PRIVATE" || !picture) {
         continue;
+      }
+      let hidden: string[] = [];
+      if (hidingChanged) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`public-hidden:${projectId}`}))`;
+        try {
+          const [before, after] = await Promise.all([
+            this.loadPublicHidden(this.committed, projectId),
+            this.loadPublicHidden(tx, projectId),
+          ]);
+          hidden = becameHidden(before, after);
+        } catch (err) {
+          this.logger.error(
+            `Couldn't tell which pictures a change hid in world ${projectId}; purging all of its pictures`,
+            err instanceof Error ? err.stack : String(err),
+          );
+          const all = await tx.image.findMany({
+            where: { projectId },
+            select: { id: true },
+          });
+          pictures.push(...all.map((image) => image.id));
+          continue;
+        }
       }
       const rows = await tx.$queryRaw<{ id: string }[]>`
         WITH changed AS (
@@ -1273,48 +1276,7 @@ export class AuditLedgerService {
                             AND strpos(c.before || c.restore, i.id) > 0)))`;
       pictures.push(...rows.map((row) => row.id));
     }
-    return pictures;
-  }
-
-  /**
-   * Takes the world's public-visibility lock and notes what the public may
-   * not see before the transaction changes the world (see LedgerWriter
-   * beforeChanging). The lock makes writes to one published world compare
-   * before and after one at a time, so two changes that together hide a
-   * record can't each miss it. It is the first lock a write takes for a
-   * world: before the rename lock and record locks, and no write takes the
-   * account lock. A private world, or one without pictures, needs nothing.
-   */
-  private async notePublicHidden(
-    tx: Tx,
-    projectId: string,
-    publicBefore: PublicHiddenBefore,
-  ): Promise<void> {
-    if (publicBefore.has(projectId)) return;
-    const project = await tx.project.findUnique({
-      where: { id: projectId },
-      select: { visibility: true },
-    });
-    const picture =
-      project?.visibility !== "PRIVATE" &&
-      (await tx.image.findFirst({
-        where: { projectId },
-        select: { id: true },
-      }));
-    if (!project || !picture) {
-      publicBefore.set(projectId, "nothing to purge");
-      return;
-    }
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`public-hidden:${projectId}`}))`;
-    try {
-      publicBefore.set(projectId, await this.loadPublicHidden(tx, projectId));
-    } catch (err) {
-      this.logger.error(
-        `Couldn't read what the public saw in world ${projectId} before a change`,
-        err instanceof Error ? err.stack : String(err),
-      );
-      publicBefore.set(projectId, "failed");
-    }
+    return { pictures, changed };
   }
 
   /** What the public may not see in a world, read through `db`, uncached. */
@@ -2225,14 +2187,13 @@ async function currentTransactionId(tx: Tx): Promise<bigint> {
 }
 
 /**
- * Per world in one transaction: what the public could not see before it,
- * "failed" when that couldn't be read (every picture is then purged), or
- * "nothing to purge" for a private world or one without pictures.
+ * What picturesItHides found: the pictures to purge, and the worlds whose
+ * hidden records may have changed (changesWhatIsHidden).
  */
-type PublicHiddenBefore = Map<
-  string,
-  StoryCutoff | "failed" | "nothing to purge"
->;
+interface HidingFound {
+  pictures: string[];
+  changed: Set<string>;
+}
 
 /** The ids of records hidden in `after` that `before` showed. */
 function becameHidden(before: StoryCutoff, after: StoryCutoff): string[] {

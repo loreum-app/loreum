@@ -64,6 +64,18 @@ export default function PublicWikiDocsPage() {
         work&apos;s manuscript from its page. Readers can&apos;t edit anything.
       </Callout>
 
+      <H2 id="secret-records">Secret records</H2>
+      <P>
+        Turn on <Ui>Secret</Ui> on a character, place, organization, item, lore
+        article, event, era, or relationship to hide the whole record from the
+        wiki and from players. Links to it read as plain text, and a
+        relationship is hidden while either of its ends is.
+      </P>
+      <P>
+        A secret era hides only the era. Its events stay visible, without the
+        era&apos;s name; mark an event secret to hide it too.
+      </P>
+
       <H2 id="ai">From an AI client</H2>
       <P>
         The <Code>world</Code> tool can change visibility. Clients are asked to

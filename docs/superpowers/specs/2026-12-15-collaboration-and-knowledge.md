@@ -123,6 +123,10 @@ They connect in one direction: **revealing a fact to a character reveals it to t
 | Section of text | a paragraph of a lore article or backstory              | restricted section (below)                                    |
 | Infobox row     | "Allegiance: the Duke"                                  | optional `secret: true` in the row's JSON                     |
 
+A secret era hides only the era (decided 2026-12-18): its events stay visible without the era's name, and a GM who wants them hidden marks them secret.
+
+A player may give their character a name that only a record hidden from them has (decided 2026-12-18): refusing it would tell them the hidden record exists. The rename keeps the character's address, since a new one could collide with a hidden record's. Names can then repeat across hidden and visible records, and an author's `[[link]]` to such a name needs a type prefix or reads as ambiguous.
+
 A restricted thing with no grants is visible to authors only. Grants widen who can see it; they never affect the public wiki, which shows only what is not secret.
 
 Relationships stay hidden while either end is hidden, and references to a hidden record read as plain text, the way the story cutoff already handles them (`ReferencesService.withoutHidden`). Both rules stop a visible record from revealing that a hidden one exists.
