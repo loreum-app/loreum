@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters; it stays off until the player view is ready.
+- A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
 - The Features section has a page for maps and journeys.
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.

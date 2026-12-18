@@ -165,6 +165,8 @@ Deleting the event copies its date onto the grant and keeps the detached event i
 
 ## Data model
 
+`Project.kind` (`STORY` or `GAME`, a plain setting) decides the role names: Author and Reader in a story, GM and Player in a game. Templates set it; a blank world is a story. Readers read and comment, and have no characters.
+
 All changes are additive. New tables, and new columns with defaults that keep today's meaning.
 
 ```prisma
@@ -350,7 +352,7 @@ Changes to existing models:
 
 - A world has exactly one owner, `Project.ownerId`, and the owner has no member row.
 - A person has at most one membership per world (`@@unique([projectId, userId])`).
-- Assignments only join a PLAYER member and a CHARACTER entity of the same world. A character may have several players.
+- Assignments only join a member and a CHARACTER entity of the same world, and new assignments go to players only. A character may have several players. A player made Author/GM keeps their characters (the approved members prototype shows this).
 - Active Authors/GMs across all of an owner's worlds, counted as distinct people, are at most the owner's paid seats minus one. Active players in a world are at most the plan's per-world limit. Both are checked inside the transaction that accepts an invite or changes a role, under the existing `lockAccount` lock on the owner's subscription.
 - A grant's target and character belong to the grant's world.
 - Restricted content never reaches a viewer who lacks a grant for it, through any path, including the existence of a match in search.
