@@ -296,6 +296,70 @@ describe("What players can derive (integration)", () => {
     });
   });
 
+  describe("undoing a rename", () => {
+    /** The player's rename of Kael, which rewrites the link in Vela. */
+    async function renameKael() {
+      await as(owner, "post", world("/entities"))
+        .send({
+          type: "CHARACTER",
+          name: "Vela",
+          description: "Vela trusts [[Kael]].",
+        })
+        .expect(201);
+      await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Kael Storm" })
+        .expect(200);
+      const entries = await prisma.ledgerEntry.findMany({
+        where: { projectId, actorUserId: player.userId },
+        select: {
+          id: true,
+          operationId: true,
+          targetModel: true,
+          targetId: true,
+          afterData: true,
+        },
+      });
+      const opener = entries.find((e) => e.id === e.operationId)!;
+      const rewrite = entries.find((e) => e.targetId !== kaelId)!;
+      return { opener, rewrite };
+    }
+
+    it("is refused when a link rewrite in it also changed another field", async () => {
+      const { opener, rewrite } = await renameKael();
+      await prisma.ledgerEntry.update({
+        where: { id: rewrite.id },
+        data: {
+          afterData: {
+            ...(rewrite.afterData as Record<string, unknown>),
+            summary: "Changed along with the link.",
+          },
+        },
+      });
+
+      await as(player, "post", world(`/history/${opener.id}/undo`)).expect(403);
+    });
+
+    it("is refused when the operation also changed the world", async () => {
+      const { opener } = await renameKael();
+      await prisma.ledgerEntry.create({
+        data: {
+          projectId,
+          operationId: opener.id,
+          operation: "UPDATE",
+          targetModel: "Project",
+          targetId: projectId,
+          beforeData: { name: "Saltmere", visibility: "PUBLIC" },
+          afterData: { name: "Saltmere", visibility: "PRIVATE" },
+          actorType: "user",
+          actorId: player.userId,
+          actorUserId: player.userId,
+        },
+      });
+
+      await as(player, "post", world(`/history/${opener.id}/undo`)).expect(403);
+    });
+  });
+
   describe("names", () => {
     it("let the player take a name only a secret record has, keeping their character's address", async () => {
       const res = await as(player, "patch", world("/entities/kael"))

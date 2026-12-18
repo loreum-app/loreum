@@ -30,6 +30,19 @@ import { WORLD_ACCESS, type WorldRouteAccess } from "./world-access.decorator";
  */
 
 const CANARY = "zqxcanary";
+/** A secret item's number, which a calculated value could pass on. */
+const SECRET_DAMAGE = 4242;
+/**
+ * A second word in every hidden text, for queries: searching for it tests
+ * that a match isn't revealed, while the canary itself stays out of every
+ * request, so a response that repeats the request can't hide a leak.
+ */
+const HIDDEN_WORD = "obsidian";
+/**
+ * The storyboard's word: the GM's preparation, which players don't see but
+ * the public wiki shows (its works and published manuscripts).
+ */
+const PREP = "zqxprep";
 
 type Session = { cookie: string; csrfToken: string; userId: string };
 
@@ -86,6 +99,15 @@ function worldGetRoutes(module: TestingModule): Route[] {
   return routes;
 }
 
+/** A picture only secret entities' galleries show (a map picture is shown). */
+function onlySecretGalleries(image: {
+  galleries: { entity: { secret: boolean } }[];
+}): boolean {
+  return (
+    image.galleries.length > 0 && image.galleries.every((g) => g.entity.secret)
+  );
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -110,7 +132,7 @@ describe("Canary leak test (integration)", () => {
 
   function as(
     session: Session | null,
-    method: "get" | "post" | "patch",
+    method: "get" | "post" | "patch" | "put",
     path: string,
   ) {
     const req = request(app.getHttpServer())[method](path);
@@ -128,22 +150,23 @@ describe("Canary leak test (integration)", () => {
     where: string,
     received: string | undefined,
     sent: string[] = [],
+    /** The public wiki shows the storyboard, so it isn't checked for PREP. */
+    words: string[] = [CANARY, PREP],
   ) {
     let body = received ?? "";
     for (const value of sent) {
       if (!value) continue;
       for (const form of new Set([value, JSON.stringify(value).slice(1, -1)])) {
-        body = body
-          .split(form)
-          .join("")
-          .replace(new RegExp(escapeRegExp(form), "gi"), "");
+        body = body.replace(new RegExp(escapeRegExp(form), "gi"), "");
       }
     }
-    const index = body.toLowerCase().indexOf(CANARY);
-    if (index >= 0) {
-      leaks.push(
-        `${where}: …${body.slice(Math.max(0, index - 80), index + 40)}…`,
-      );
+    for (const word of words) {
+      const index = body.toLowerCase().indexOf(word);
+      if (index >= 0) {
+        leaks.push(
+          `${where}: …${body.slice(Math.max(0, index - 80), index + 40)}…`,
+        );
+      }
     }
   }
 
@@ -191,7 +214,7 @@ describe("Canary leak test (integration)", () => {
     const vela = await entity({
       name: "Vela",
       summary: "A harbor master.",
-      secrets: `The ${CANARY} vela secrets mention [[Harbor Tales]].`,
+      secrets: `The ${CANARY} obsidian vela secrets mention [[Harbor Tales]] and betray [[Kael]].`,
     });
     const later = await entity({
       name: "Zqxcanary Later",
@@ -200,12 +223,12 @@ describe("Canary leak test (integration)", () => {
     // Secret records of each kind.
     const secretOne = await entity({
       name: "Zqxcanary Secret One",
-      summary: `${CANARY} summary`,
+      summary: `${CANARY} obsidian summary`,
       secret: true,
     });
     const ally = await entity({
       name: "Hidden Ally",
-      summary: `${CANARY} ally summary`,
+      summary: `${CANARY} obsidian ally summary`,
       secret: true,
     });
     await post("/lore", {
@@ -214,7 +237,7 @@ describe("Canary leak test (integration)", () => {
     });
     await post("/lore", {
       title: "Zqxcanary Lore",
-      content: `${CANARY} lore content`,
+      content: `${CANARY} obsidian lore content`,
       secret: true,
     });
     await post("/relationships", {
@@ -222,7 +245,7 @@ describe("Canary leak test (integration)", () => {
       targetEntitySlug: vela.slug,
       label: "Bound to",
       targetLabel: "Bound to",
-      description: `${CANARY} secret bond`,
+      description: `${CANARY} obsidian secret bond`,
       secret: true,
     });
     await post("/relationships", {
@@ -236,7 +259,7 @@ describe("Canary leak test (integration)", () => {
       targetEntitySlug: secretOne.slug,
       label: "Knows",
       targetLabel: "Known by",
-      description: `${CANARY} link to a secret entity`,
+      description: `${CANARY} obsidian link to a secret entity`,
     });
 
     // Timeline: a secret era and event, and an event after the cutoff.
@@ -254,7 +277,7 @@ describe("Canary leak test (integration)", () => {
       data: {
         projectId,
         name: "Zqxcanary Feast",
-        description: `${CANARY} feast`,
+        description: `${CANARY} obsidian feast`,
         date: "1300-01-01",
         sortOrder: 1,
         secret: true,
@@ -264,14 +287,14 @@ describe("Canary leak test (integration)", () => {
       data: {
         projectId,
         name: "Zqxcanary Future Battle",
-        description: `${CANARY} after the cutoff`,
+        description: `${CANARY} obsidian after the cutoff`,
         date: "1800-01-01",
         sortOrder: 3,
       },
     });
     const elder = await entity({
       name: "Zqxcanary Hidden Elder",
-      summary: `${CANARY} elder`,
+      summary: `${CANARY} obsidian elder`,
       secret: true,
     });
     const council = await prisma.timelineEvent.create({
@@ -355,7 +378,7 @@ describe("Canary leak test (integration)", () => {
       .expect(201);
     await post(`/entities/${secretOne.slug}/images`, {
       imageId: image.body.id,
-      caption: `${CANARY} caption`,
+      caption: `${CANARY} obsidian caption`,
     });
 
     // The player, with Kael, and an AI connection.
@@ -376,9 +399,128 @@ describe("Canary leak test (integration)", () => {
     await post("/comments", {
       targetModel: "Entity",
       targetId: secretOne.id,
-      body: `${CANARY} comment on a secret entity`,
+      body: `${CANARY} obsidian comment on a secret entity`,
     });
-    await post("/notes", { title: "GM prep", body: `${CANARY} private note` });
+    await post("/notes", {
+      title: "GM prep",
+      body: `${CANARY} obsidian private note`,
+    });
+
+    // A sheet whose formula reads a secret linked record.
+    const weapons = await post("/entity-types", {
+      name: "Weapons",
+      fieldSchema: [{ key: "damage", label: "Damage", type: "number" }],
+    });
+    await as(owner, "put", `${world}/entity-schemas/CHARACTER`)
+      .send({
+        fieldSchema: [
+          {
+            key: "weapon",
+            label: "Weapon",
+            type: "entity_ref",
+            entityTypeId: weapons.body.id,
+          },
+          {
+            key: "weapon_damage",
+            label: "Weapon damage",
+            type: "calculated",
+            formula: "weapon.damage",
+          },
+        ],
+      })
+      .expect(200);
+    await post("/entities", {
+      type: "ITEM",
+      name: "Zqxcanary Blade",
+      secret: true,
+      item: { itemTypeId: weapons.body.id, fields: { damage: SECRET_DAMAGE } },
+    });
+    await as(owner, "patch", `${world}/entities/vela`)
+      .send({ character: { customFields: { weapon: "zqxcanary-blade" } } })
+      .expect(200);
+    // A secret former name, and an other name that starts after the cutoff.
+    await entity({ name: "Zqxcanary Shadow", summary: "A spy." });
+    await as(owner, "patch", `${world}/entities/zqxcanary-shadow`)
+      .send({ name: "Ben" })
+      .expect(200);
+    await as(owner, "patch", `${world}/entities/ben`)
+      .send({
+        namesPatch: { add: [{ name: "Zqxcanary Shadow", secret: true }] },
+      })
+      .expect(200);
+    const anakin = await entity({ name: "Anakin", summary: "A pilot." });
+    await prisma.entityName.create({
+      data: {
+        entityId: anakin.id,
+        name: "Zqxcanary Vader",
+        slug: "zqxcanary-vader",
+        position: 0,
+        startDate: "1800-01-01",
+      },
+    });
+    // The storyboard, which players don't see.
+    const work = await prisma.work.create({
+      data: {
+        projectId,
+        title: "Zqxprep Saga",
+        slug: "zqxprep-saga",
+        synopsis: `${PREP} obsidian synopsis`,
+        chronologicalOrder: 0,
+        releaseOrder: 0,
+      },
+    });
+    const chapter = await prisma.chapter.create({
+      data: {
+        projectId,
+        workId: work.id,
+        title: "Zqxprep Chapter",
+        sequenceNumber: 1,
+      },
+    });
+    await prisma.scene.create({
+      data: {
+        projectId,
+        chapterId: chapter.id,
+        sequenceNumber: 1,
+        title: "Zqxprep Scene",
+        content: `${PREP} obsidian scene prose`,
+      },
+    });
+    // A map with a pin on a secret place.
+    const mapImage = await as(owner, "post", `${world}/images`)
+      .attach("file", PNG, { filename: "m.png", contentType: "image/png" })
+      .expect(201);
+    const map = await prisma.map.create({
+      data: {
+        projectId,
+        name: "Harbor Map",
+        slug: "harbor-map",
+        imageId: mapImage.body.id,
+        width: 3,
+        height: 2,
+      },
+    });
+    const hideout = await entity({
+      type: "LOCATION",
+      name: "Zqxcanary Hideout",
+      summary: `${CANARY} obsidian hideout`,
+      secret: true,
+    });
+    await prisma.mapPlacement.create({
+      data: { projectId, mapId: map.id, entityId: hideout.id, x: 1, y: 1 },
+    });
+    // A tag only a secret record uses.
+    await entity({
+      name: "Zqxcanary Tagged",
+      summary: `${CANARY} obsidian tagged`,
+      secret: true,
+      tags: ["zqxcanary-tag"],
+    });
+    // The player renames their character, which rewrites the link to it in
+    // Vela's secrets.
+    await as(player, "patch", `${world}/entities/kael`)
+      .send({ name: "Kael Storm" })
+      .expect(200);
 
     const ids = async () => {
       const rows = await Promise.all([
@@ -461,7 +603,7 @@ describe("Canary leak test (integration)", () => {
     ];
   }
 
-  const QUERY = `?q=${CANARY}&target=Hidden%20Ally&target=Zqxcanary%20Later&entity=zqxcanary-secret-one&targetModel=Entity`;
+  const QUERY = `?q=${HIDDEN_WORD}&target=Hidden%20Ally&target=Early%20Name&target=${HIDDEN_WORD}&entity=elder-name&targetModel=Entity`;
 
   beforeEach(() => {
     leaks.length = 0;
@@ -476,12 +618,17 @@ describe("Canary leak test (integration)", () => {
       for (const path of filled(route)) {
         for (const url of [`/v1/${path}`, `/v1/${path}${QUERY}`]) {
           const res = await send(url);
+          if (res.status >= 500) {
+            leaks.push(`${who} GET ${url}: status ${res.status}`);
+          }
           const sent = sentValues(url);
-          record(`${who} GET ${url}`, res.text, sent);
+          const words = who === "public" ? [CANARY] : [CANARY, PREP];
+          record(`${who} GET ${url}`, res.text, sent, words);
           record(
             `${who} GET ${url} headers`,
             JSON.stringify(res.headers),
             sent,
+            words,
           );
         }
       }
@@ -540,7 +687,9 @@ describe("Canary leak test (integration)", () => {
       const textArgs = Object.keys(schema.properties ?? {}).filter((name) =>
         /^(q|query|search)$/.test(name),
       );
-      const base = Object.fromEntries(textArgs.map((name) => [name, CANARY]));
+      const base = Object.fromEntries(
+        textArgs.map((name) => [name, HIDDEN_WORD]),
+      );
       const variants: Record<string, unknown>[] =
         required.length === 0 ? [base, {}] : [];
       if (required.length > 0) {
@@ -551,7 +700,7 @@ describe("Canary leak test (integration)", () => {
               required.map((name) => [
                 name,
                 /^(q|query|search)$/.test(name)
-                  ? CANARY
+                  ? HIDDEN_WORD
                   : name === "id" && tool.name === "fetch"
                     ? `entity:${value}`
                     : value,
@@ -650,5 +799,170 @@ describe("Canary leak test (integration)", () => {
     expect(list.body).toEqual([]);
     expect(bySlug.status).toBe(404);
     expect(shown.body.name).toBe("Early Name");
+  });
+
+  it("shows the player's AI connection no canary in the world overview resource", async () => {
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, player.userId, { name: "mira-resource" });
+    const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+    await client.initialize();
+
+    const { status, text } = await client.rpc("resources/read", {
+      uri: "loreum://project/overview",
+    });
+
+    expect(status).toBe(200);
+    record("MCP resource project_overview", text);
+    expect(leaks).toEqual([]);
+  });
+
+  it("opens to the player and the public only the pictures a record they see uses", async () => {
+    const images = await prisma.image.findMany({
+      where: { projectId },
+      select: {
+        id: true,
+        galleries: { select: { entity: { select: { secret: true } } } },
+      },
+    });
+    const statuses = [];
+    for (const image of images) {
+      const hidden = onlySecretGalleries(image);
+      for (const [who, session] of [
+        ["player", player],
+        ["public", null],
+      ] as const) {
+        const res = await as(session, "get", `/v1/images/${image.id}`);
+        statuses.push([who, hidden ? "hidden" : "shown", res.status]);
+      }
+    }
+
+    expect(statuses).toEqual(
+      images.flatMap((image) => {
+        const hidden = onlySecretGalleries(image);
+        const status = hidden ? 404 : 200;
+        return [
+          ["player", hidden ? "hidden" : "shown", status],
+          ["public", hidden ? "hidden" : "shown", status],
+        ];
+      }),
+    );
+  });
+
+  it("doesn't pass a secret linked record's values to the player's calculated sheet", async () => {
+    const res = await as(player, "get", `/v1/projects/${slug}/entities/vela`);
+
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.body)).not.toContain(String(SECRET_DAMAGE));
+  });
+
+  describe("answers a hidden record exactly as a missing one", () => {
+    const pairs: [string, string, string][] = [
+      ["entity", "/entities/zqxcanary-secret-one", "/entities/no-one-here"],
+      ["lore article", "/lore/zqxcanary-lore", "/lore/no-lore-here"],
+      ["future other name", "/entities/zqxcanary-vader", "/entities/no-vader"],
+      [
+        "secret former name",
+        "/entities/zqxcanary-shadow",
+        "/entities/no-shadow",
+      ],
+      [
+        "gallery",
+        "/entities/zqxcanary-secret-one/images",
+        "/entities/no-one-here/images",
+      ],
+    ];
+    it.each(pairs)("for a %s", async (_kind, hiddenPath, missingPath) => {
+      const world = `/v1/projects/${slug}`;
+      const hidden = await as(player, "get", `${world}${hiddenPath}`);
+      const missing = await as(player, "get", `${world}${missingPath}`);
+
+      expect([hidden.status, hidden.body]).toEqual([
+        missing.status,
+        missing.body,
+      ]);
+      expect(hidden.status).toBe(404);
+    });
+
+    it("for a timeline event and a relationship by id", async () => {
+      const world = `/v1/projects/${slug}`;
+      const feast = await prisma.timelineEvent.findFirstOrThrow({
+        where: { projectId, name: "Zqxcanary Feast" },
+      });
+      const bond = await prisma.relationship.findFirstOrThrow({
+        where: { projectId, secret: true },
+      });
+      const answers = [];
+      for (const path of [
+        `/timeline/${feast.id}`,
+        "/timeline/cmissingeventid0000000000",
+        `/relationships/${bond.id}`,
+        "/relationships/cmissingrelationship00000",
+      ]) {
+        const res = await as(player, "get", `${world}${path}`);
+        answers.push([res.status, res.body]);
+      }
+
+      expect(answers).toEqual([
+        [404, answers[1]![1]],
+        [404, answers[1]![1]],
+        [404, answers[1]![1]],
+        [404, answers[1]![1]],
+      ]);
+    });
+
+    it("for MCP get_entity", async () => {
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, player.userId, { name: "mira-oracle" });
+      const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+      await client.initialize();
+      const call = async (entitySlug: string) =>
+        (
+          await client.rpc("tools/call", {
+            name: "get_entity",
+            arguments: { entitySlug },
+          })
+        ).message?.result;
+
+      expect(await call("zqxcanary-secret-one")).toEqual(
+        await call("no-one-here"),
+      );
+    });
+
+    it("for a link the player writes", async () => {
+      const send = (weapon: string) =>
+        as(player, "patch", `/v1/projects/${slug}/entities/kael`).send({
+          character: { customFields: { weapon } },
+        });
+
+      const hidden = await send("zqxcanary-blade");
+      const missing = await send("no-blade-here");
+
+      expect([
+        hidden.status,
+        hidden.body.message.replace("zqxcanary-blade", "X"),
+      ]).toEqual([
+        missing.status,
+        missing.body.message.replace("no-blade-here", "X"),
+      ]);
+    });
+
+    it("for a name the player gives their character", async () => {
+      const rename = async (name: string) => {
+        const res = await as(
+          player,
+          "patch",
+          `/v1/projects/${slug}/entities/kael`,
+        ).send({ name });
+        return [res.status, res.body.slug];
+      };
+
+      const taken = await rename("Zqxcanary Secret One");
+      const free = await rename("Nobody Has This Name");
+      await rename("Kael Storm");
+
+      expect(taken).toEqual(free);
+    });
   });
 });

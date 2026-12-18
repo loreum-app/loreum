@@ -184,7 +184,7 @@ export async function assertPlayerGalleryEdit(
  * character's custom fields), the slug that follows the name, and the
  * gallery. Derived from the write check's fields, so the two agree.
  */
-const PLAYER_SNAPSHOT_KEYS = new Set([
+export const PLAYER_SNAPSHOT_KEYS: ReadonlySet<string> = new Set([
   ...[...PLAYER_ENTITY_FIELDS].flatMap((field) =>
     field === "namesPatch" ? ["names"] : field === "character" ? [] : [field],
   ),

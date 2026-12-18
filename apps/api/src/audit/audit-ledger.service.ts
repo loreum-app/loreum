@@ -1,12 +1,18 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { loadStoryCutoff } from "../projects/story-cutoff";
 import {
   PURGE_IMAGE_CACHE_EVENT,
   type PurgeImageCache,
 } from "../images/edge-cache-purger";
-import type { Visibility } from "../world-access/visibility";
+import {
+  loadHiddenForReader,
+  PUBLIC_READER,
+  type Visibility,
+} from "../world-access/visibility";
 import { VisibilityVersions } from "../world-access/visibility-versions";
-import { isPlayerEditableChange } from "../world-access/player-edits";
+import {
+  isPlayerEditableChange,
+  PLAYER_SNAPSHOT_KEYS,
+} from "../world-access/player-edits";
 import {
   BadRequestException,
   ConflictException,
@@ -41,7 +47,7 @@ import {
   EntryDescription,
   entityRefValues,
 } from "./describe-entry";
-import { referenceKey } from "@loreum/references";
+import { referenceKey, splitTarget } from "@loreum/references";
 import {
   isPrefixSafeTypeName,
   isReferenceSafeName,
@@ -877,13 +883,21 @@ export class AuditLedgerService {
     const edits = group.filter(ownEdit);
     // A rename of their character rewrote the links to it in other records;
     // those rewrites are part of the rename and undo with it.
-    const renamed = edits.some(
-      (row) => nameIn(row.beforeData) !== nameIn(row.afterData),
-    );
+    const rename = edits
+      .map((row) => ({
+        from: nameOfView(row.beforeData),
+        to: nameOfView(row.afterData),
+      }))
+      .find(
+        (names): names is { from: string; to: string } =>
+          names.from !== null &&
+          names.to !== null &&
+          referenceKey(names.from) !== referenceKey(names.to),
+      );
     const isRewrite = (row: (typeof group)[number]) =>
-      renamed &&
+      rename !== undefined &&
       row.operation === "UPDATE" &&
-      nameIn(row.beforeData) === nameIn(row.afterData);
+      isLinkRewrite(row, rename);
     const allowed =
       edits.length > 0 &&
       group.every(
@@ -1162,7 +1176,8 @@ export class AuditLedgerService {
   }
 
   /**
-   * Stores how many entities the world's story cutoff hides, so the worlds
+   * Stores how many entities the public may not see (secret ones and those
+   * the story cutoff hides), so the worlds
    * directory counts and sorts by what readers can see. Awaited after the
    * commit, so a directory read that follows a write sees the new number; a
    * failure is logged and doesn't undo the committed write.
@@ -1184,11 +1199,10 @@ export class AuditLedgerService {
           },
         });
         if (!project) return;
-        const hasCutoff =
-          project.publicUntilDate !== null || project.publicUntilValue !== null;
-        const hidden = hasCutoff
-          ? ((await loadStoryCutoff(tx, projectId))?.entities.size ?? 0)
-          : 0;
+        // What the public may not see: secret entities and those the story
+        // cutoff hides (see visibility.ts).
+        const hidden = (await loadHiddenForReader(tx, projectId, PUBLIC_READER))
+          .entities.size;
         if (hidden !== project.hiddenRecordCount) {
           await tx.project.update({
             where: { id: projectId },
@@ -1531,6 +1545,60 @@ function operationKind(opener: EntryRow, members: EntryRow[]): OperationKind {
   return members.every((m) => m.operation === "UPDATE" && !isRename(m))
     ? "rename"
     : "other";
+}
+
+function nameOfView(data: unknown): string | null {
+  const view = data as Record<string, unknown> | null;
+  return typeof view?.name === "string" ? view.name : null;
+}
+
+/** A [[link]], with its target and its optional shown text. */
+const LINK = /\[\[([^\]|]+)(\|[^\]]*)?\]\]/g;
+
+/**
+ * Whether an entry is only a rewrite of links that a rename from `from` to
+ * `to` made (see planRenameRewrites): it updates a record that holds links,
+ * and every value that differs is text that, with each link to either name
+ * written the same, reads the same before and after. Any other change, or a
+ * change to a record that holds no links, is not part of the rename.
+ */
+function isLinkRewrite(
+  entry: { targetModel: string; beforeData: unknown; afterData: unknown },
+  rename: { from: string; to: string },
+): boolean {
+  if (!isSourceModel(entry.targetModel)) return false;
+  const before = entry.beforeData as Record<string, unknown> | null;
+  const after = entry.afterData as Record<string, unknown> | null;
+  if (!before || !after) return false;
+  const names = new Set([referenceKey(rename.from), referenceKey(rename.to)]);
+  // Each link to either name reads "[[@]]", keeping its shown text.
+  const sameLinks = (text: string) =>
+    text.replace(LINK, (link: string, target: string, shown = "") =>
+      names.has(referenceKey(splitTarget(target).name))
+        ? `[[@${shown}]]`
+        : link,
+    );
+  const normalized = (value: unknown): unknown =>
+    typeof value === "string"
+      ? sameLinks(value)
+      : Array.isArray(value)
+        ? value.map(normalized)
+        : value;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  let changed = false;
+  for (const key of keys) {
+    const was = JSON.stringify(before[key] ?? null);
+    const is = JSON.stringify(after[key] ?? null);
+    if (was === is) continue;
+    changed = true;
+    if (
+      JSON.stringify(normalized(before[key] ?? null)) !==
+      JSON.stringify(normalized(after[key] ?? null))
+    ) {
+      return false;
+    }
+  }
+  return changed;
 }
 
 function nameIn(data: unknown): string | null {
@@ -1958,29 +2026,49 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * History entries as a reader may see them: their snapshots pass through
- * the reader's visibility before anything is described from them, so a
- * change list or summary can't name a field, value, or record the reader
- * may not see. Authors (no visibility) get the entries unchanged.
+ * History entries as a reader may see them. A player sees only entries they
+ * made (see findByProject), and from those only what they may change on
+ * their own characters: the snapshot of such a character keeps the keys a
+ * player edits (PLAYER_SNAPSHOT_KEYS, without other names, whose snapshot
+ * lists secret ones by name), redacted, and every other entry, such as a
+ * link their rename rewrote in another record, keeps no snapshot. Changes
+ * and summaries are then described from what is left, so they can't name a
+ * field, value, or record the reader may not see. Authors (no visibility)
+ * get the entries unchanged.
  */
-function asSeenBy<E extends { beforeData: unknown; afterData: unknown }>(
-  entries: E[],
-  visibility: Visibility | undefined,
-): E[] {
+function asSeenBy<
+  E extends {
+    targetModel: string;
+    targetId: string;
+    beforeData: unknown;
+    afterData: unknown;
+  },
+>(entries: E[], visibility: Visibility | undefined): E[] {
   if (!visibility?.restricted) return entries;
-  const seen = (data: unknown) => {
+  const shown = (data: unknown) => {
+    if (data === null || typeof data !== "object") return null;
+    let seen: unknown;
     try {
-      return visibility.redact(data);
+      seen = visibility.redact(data);
     } catch {
-      // The snapshot is itself a record the reader may not see.
       return null;
     }
+    return Object.fromEntries(
+      Object.entries(seen as Record<string, unknown>).filter(
+        ([key]) => key !== "names" && PLAYER_SNAPSHOT_KEYS.has(key),
+      ),
+    );
   };
-  return entries.map((entry) => ({
-    ...entry,
-    beforeData: seen(entry.beforeData),
-    afterData: seen(entry.afterData),
-  }));
+  return entries.map((entry) => {
+    const own =
+      entry.targetModel === "Entity" &&
+      visibility.ownCharacters.has(entry.targetId);
+    return {
+      ...entry,
+      beforeData: own ? shown(entry.beforeData) : null,
+      afterData: own ? shown(entry.afterData) : null,
+    };
+  });
 }
 
 /** The id of the transaction `tx` runs in, as ledger_entries.xactId stores it. */
