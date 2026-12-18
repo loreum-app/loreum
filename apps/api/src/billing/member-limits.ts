@@ -38,6 +38,8 @@ export interface MemberLimits {
   authors: MemberLimitGroup;
   /** The worlds the owner's Authors/GMs are in, by name. */
   authorWorlds: MemberLimitWorld[];
+  /** Players the plan allows in each world. */
+  playerLimit: number;
   /** Players per world, for each of the owner's worlds that has any. */
   players: { world: MemberLimitWorld; group: MemberLimitGroup }[];
 }
@@ -132,6 +134,7 @@ export async function readMemberLimits(
     authorWorlds: [...authorWorlds.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     ),
+    playerLimit,
     players: [...players.values()],
   };
 }

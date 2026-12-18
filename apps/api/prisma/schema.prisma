@@ -1627,40 +1627,48 @@ enum SubscriptionStatus {
 /// One row per user. Absence means FREE. Provider fields are generic so a
 /// Stripe (or other) integration can be added without a schema change.
 model Subscription {
-  id                     String             @id @default(cuid())
-  userId                 String             @unique
-  plan                   Plan               @default(FREE)
-  status                 SubscriptionStatus @default(ACTIVE)
-  externalProvider       String?
-  externalCustomerId     String?
-  externalSubscriptionId String?
-  currentPeriodEnd       DateTime?
+  id                         String             @id @default(cuid())
+  userId                     String             @unique
+  plan                       Plan               @default(FREE)
+  status                     SubscriptionStatus @default(ACTIVE)
+  externalProvider           String?
+  externalCustomerId         String?
+  externalSubscriptionId     String?
+  currentPeriodEnd           DateTime?
   /// Seats on the plan; storage on TEAM is per seat. 1 until collaboration exists.
-  seats                  Int                @default(1)
+  seats                      Int                @default(1)
   /// Extra image storage bought in add-on blocks (PLAN_LIMITS.addonBlockBytes).
   /// Counts on paid plans only.
-  addonStorageBytes      BigInt             @default(0)
+  addonStorageBytes          BigInt             @default(0)
   /// The subscription ends at currentPeriodEnd instead of renewing.
-  cancelAtPeriodEnd      Boolean            @default(false)
+  cancelAtPeriodEnd          Boolean            @default(false)
   /// "month" or "year" for a paid plan; null on Free.
-  billingInterval        String?
+  billingInterval            String?
   /// When the account was told it has more worlds than its plan allows.
   /// Null while it is within the limit.
-  overLimitSince         DateTime?
+  overLimitSince             DateTime?
   /// When the worlds past the limit become read-only: overLimitSince plus
   /// the notice period. Kept after it passes, until the account is within
   /// the limit again.
-  readOnlyAfter          DateTime?
+  readOnlyAfter              DateTime?
   /// The world the owner chose to keep editing while over the limit.
-  keptProjectId          String?
+  keptProjectId              String?
   /// When the account was told its plan no longer covers all its
   /// Authors/GMs or a world's players. Null while it is within those limits.
-  membersOverLimitSince  DateTime?
+  membersOverLimitSince      DateTime?
   /// When the members past those limits become read-only: the notice's
   /// start plus the notice period. Kept until the account is within them.
-  membersReadOnlyAfter   DateTime?
-  createdAt              DateTime           @default(now())
-  updatedAt              DateTime           @updatedAt
+  membersReadOnlyAfter       DateTime?
+  /// The Author/GM and per-world player limits the open member notice
+  /// announced. A later cut below either starts a new notice.
+  membersNoticeAuthorLimit   Int?
+  membersNoticePlayerLimit   Int?
+  /// The limits in force while a new notice runs: those of the notice whose
+  /// deadline passed. Null when no deadline has passed.
+  membersEnforcedAuthorLimit Int?
+  membersEnforcedPlayerLimit Int?
+  createdAt                  DateTime           @default(now())
+  updatedAt                  DateTime           @updatedAt
 
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   keptProject Project? @relation("KeptProject", fields: [keptProjectId], references: [id], onDelete: SetNull)
@@ -1888,6 +1896,11 @@ model WorldMember {
   /// The owner chose to keep this member active while the account has more
   /// members than its plan allows (see PlanLimitsService).
   keptOverLimit Boolean      @default(false)
+  /// Joined while billing was off, so plan limits never count or touch this
+  /// membership, as with grandfathered worlds. Set when billing first starts
+  /// (PlanLimitsService.recordBillingStart) and on joining while it is off;
+  /// cleared when the member's role changes.
+  grandfathered Boolean      @default(false)
   /// Authors/GMs only: the admin rights switch.
   isAdmin       Boolean      @default(true)
   // Player abilities, used once comments, party notes, and per-member AI

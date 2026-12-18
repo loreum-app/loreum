@@ -229,24 +229,20 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     await lockAccount(tx, ownerId);
     const account = await readAccountPlan(tx, ownerId, now);
     const limits = await readMemberLimits(tx, ownerId, account);
-    const groups = memberGroups(limits);
     const subscription = account.subscription;
+    const current: MemberCaps = {
+      authors: limits.authors.limit,
+      players: limits.playerLimit,
+    };
 
-    if (!groups.some(isOverLimit)) {
+    if (!memberGroups(limits).some(isOverLimit)) {
       if (subscription?.membersOverLimitSince != null) {
         await tx.subscription.update({
           where: { userId: ownerId },
-          data: { membersOverLimitSince: null, membersReadOnlyAfter: null },
+          data: CLOSED_MEMBER_NOTICE,
         });
       }
-      await tx.worldMember.updateMany({
-        where: {
-          project: { ownerId },
-          status: "READ_ONLY",
-          statusReason: PLAN_LIMIT_REASON,
-        },
-        data: { status: "ACTIVE", statusReason: null },
-      });
+      await this.applyMemberCaps(tx, ownerId, limits, null);
       // A later notice starts without the choices made for this one.
       await tx.worldMember.updateMany({
         where: { project: { ownerId }, keptOverLimit: true },
@@ -255,53 +251,143 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       return null;
     }
 
-    if (subscription?.membersOverLimitSince == null) {
+    const open = subscription?.membersOverLimitSince != null;
+    // A notice opened before notices recorded their limits announced the
+    // limits in force now.
+    const announced: MemberCaps | null = open
+      ? {
+          authors: subscription.membersNoticeAuthorLimit ?? current.authors,
+          players: subscription.membersNoticePlayerLimit ?? current.players,
+        }
+      : null;
+    const deadlinePassed =
+      open &&
+      subscription.membersReadOnlyAfter !== null &&
+      now >= subscription.membersReadOnlyAfter;
+    let enforced: MemberCaps | null =
+      subscription?.membersEnforcedAuthorLimit != null &&
+      subscription.membersEnforcedPlayerLimit != null
+        ? {
+            authors: subscription.membersEnforcedAuthorLimit,
+            players: subscription.membersEnforcedPlayerLimit,
+          }
+        : null;
+
+    if (
+      !announced ||
+      current.authors < announced.authors ||
+      current.players < announced.players
+    ) {
+      // A cut no notice announced: it gets its own notice period. The
+      // limits whose deadline passed stay in force meanwhile, so members
+      // already read-only stay so and the newly affected stay active.
+      if (announced && deadlinePassed) enforced = announced;
       const readOnlyAfter = new Date(
         now.getTime() + OVER_LIMIT_NOTICE_DAYS * DAY_MS,
       );
+      const notice = {
+        membersOverLimitSince: now,
+        membersReadOnlyAfter: readOnlyAfter,
+        membersNoticeAuthorLimit: current.authors,
+        membersNoticePlayerLimit: current.players,
+        membersEnforcedAuthorLimit: enforced?.authors ?? null,
+        membersEnforcedPlayerLimit: enforced?.players ?? null,
+      };
       await tx.subscription.upsert({
         where: { userId: ownerId },
-        create: {
-          userId: ownerId,
-          plan: "FREE",
-          status: "ACTIVE",
-          membersOverLimitSince: now,
-          membersReadOnlyAfter: readOnlyAfter,
-        },
-        update: {
-          membersOverLimitSince: now,
-          membersReadOnlyAfter: readOnlyAfter,
-        },
+        create: { userId: ownerId, plan: "FREE", status: "ACTIVE", ...notice },
+        update: notice,
       });
-      return { since: now, readOnlyAfter, ...overLimitCounts(limits) };
+      await this.applyMemberCaps(tx, ownerId, limits, enforced);
+      const counts = overLimitCounts(limits);
+      return {
+        since: now,
+        readOnlyAfter,
+        // The email names only what this notice newly cuts.
+        authors:
+          !announced || current.authors < announced.authors
+            ? counts.authors
+            : null,
+        worlds:
+          !announced || current.players < announced.players
+            ? counts.worlds
+            : [],
+      };
     }
 
-    if (
-      subscription.membersReadOnlyAfter !== null &&
-      now >= subscription.membersReadOnlyAfter
-    ) {
-      const readOnly: string[] = [];
-      const active: string[] = [];
-      for (const group of groups) {
-        const staying = stayingKeys(group);
-        for (const entry of group.entries) {
-          (staying.has(entry.key) ? active : readOnly).push(...entry.memberIds);
-        }
-      }
-      await tx.worldMember.updateMany({
-        where: { id: { in: readOnly }, status: "ACTIVE" },
-        data: { status: "READ_ONLY", statusReason: PLAN_LIMIT_REASON },
-      });
+    // The limits are those announced, or higher after an upgrade that
+    // still leaves the account over: the notice and anything in force
+    // follow them up, never down.
+    if (enforced) {
+      enforced = {
+        authors: Math.max(enforced.authors, current.authors),
+        players: Math.max(enforced.players, current.players),
+      };
+    }
+    await tx.subscription.update({
+      where: { userId: ownerId },
+      data: {
+        membersNoticeAuthorLimit: current.authors,
+        membersNoticePlayerLimit: current.players,
+        membersEnforcedAuthorLimit: enforced?.authors ?? null,
+        membersEnforcedPlayerLimit: enforced?.players ?? null,
+      },
+    });
+    await this.applyMemberCaps(
+      tx,
+      ownerId,
+      limits,
+      deadlinePassed ? current : enforced,
+    );
+    return null;
+  }
+
+  /**
+   * Makes the members past `caps` read-only and the others active, by
+   * stayingKeys. With no caps every member the plan made read-only is
+   * active again.
+   */
+  private async applyMemberCaps(
+    tx: Tx,
+    ownerId: string,
+    limits: MemberLimits,
+    caps: MemberCaps | null,
+  ): Promise<void> {
+    if (!caps) {
       await tx.worldMember.updateMany({
         where: {
-          id: { in: active },
+          project: { ownerId },
           status: "READ_ONLY",
           statusReason: PLAN_LIMIT_REASON,
         },
         data: { status: "ACTIVE", statusReason: null },
       });
+      return;
     }
-    return null;
+    const readOnly: string[] = [];
+    const active: string[] = [];
+    const groups = [
+      { ...limits.authors, limit: caps.authors },
+      ...limits.players.map(({ group }) => ({ ...group, limit: caps.players })),
+    ];
+    for (const group of groups) {
+      const staying = stayingKeys(group);
+      for (const entry of group.entries) {
+        (staying.has(entry.key) ? active : readOnly).push(...entry.memberIds);
+      }
+    }
+    await tx.worldMember.updateMany({
+      where: { id: { in: readOnly }, status: "ACTIVE" },
+      data: { status: "READ_ONLY", statusReason: PLAN_LIMIT_REASON },
+    });
+    await tx.worldMember.updateMany({
+      where: {
+        id: { in: active },
+        status: "READ_ONLY",
+        statusReason: PLAN_LIMIT_REASON,
+      },
+      data: { status: "ACTIVE", statusReason: null },
+    });
   }
 
   /**
@@ -767,6 +853,21 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     } satisfies OutgoingMessage);
   }
 }
+
+/** Author/GM seats and players per world that a notice or a deadline applies. */
+interface MemberCaps {
+  authors: number;
+  players: number;
+}
+
+const CLOSED_MEMBER_NOTICE = {
+  membersOverLimitSince: null,
+  membersReadOnlyAfter: null,
+  membersNoticeAuthorLimit: null,
+  membersNoticePlayerLimit: null,
+  membersEnforcedAuthorLimit: null,
+  membersEnforcedPlayerLimit: null,
+};
 
 /** The member notice as it opened, for its email. */
 export type OpenedMemberNotice = MemberLimitNotice;

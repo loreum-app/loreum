@@ -505,6 +505,54 @@ describe("Plan member limits (integration)", () => {
     expect(await membersNotice()).toBeNull();
   });
 
+  it("gives a new notice when a later plan change cuts members a passed deadline didn't cover", async () => {
+    await setPlan("TEAM", 3);
+    await addMember("Ravi", "AUTHOR", 0);
+    for (let i = 1; i <= 21; i++) {
+      await addMember(`Player ${String(i).padStart(2, "0")}`, "PLAYER", i / 2);
+    }
+    // Two seats: one GM seat and 20 players a world.
+    await setPlan("TEAM", 2);
+    await daysLater(30);
+    expect(await statuses()).toMatchObject({
+      Ravi: "ACTIVE",
+      "Player 20": "ACTIVE",
+      "Player 21": "READ_ONLY (plan_limit)",
+    });
+    emails = [];
+
+    await endPlan();
+
+    // The cut is new, so it gets its own 30 days and its own email.
+    expect(await statuses()).toMatchObject({
+      Ravi: "ACTIVE",
+      "Player 04": "ACTIVE",
+      "Player 20": "ACTIVE",
+      "Player 21": "READ_ONLY (plan_limit)",
+    });
+    expect(emails.map((e) => e.kind)).toEqual(["MEMBER_LIMIT_NOTICE"]);
+    expect(emails[0]!.text).toContain(
+      "Your Loreum plan doesn't include GMs, and your worlds have 1.",
+    );
+    expect((await membersNotice()).readOnlyAfter).toBe(
+      new Date(now.getTime() + 30 * DAY_MS).toISOString(),
+    );
+
+    await daysLater(29);
+    expect(await statuses()).toMatchObject({
+      Ravi: "ACTIVE",
+      "Player 04": "ACTIVE",
+    });
+    await daysLater(1);
+    const after = await statuses();
+    expect(after.Ravi).toBe("READ_ONLY (plan_limit)");
+    expect(
+      Object.entries(after)
+        .filter(([, status]) => status === "ACTIVE")
+        .map(([name]) => name),
+    ).toEqual(["Player 01", "Player 02", "Player 03"]);
+  });
+
   it("finds an owner with too many members in the hourly check", async () => {
     await fourPlayers();
 
