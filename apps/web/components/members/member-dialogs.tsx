@@ -6,6 +6,7 @@ import type {
   CreateInviteRequest,
   Entity,
   InviteExpiryDays,
+  MemberAllowance,
   MemberRole,
   WorldMembersResponse,
   WorldMemberView,
@@ -46,17 +47,13 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 /** Player places a new link can still promise, or null for no limit. */
-export function freePlayerPlaces(
-  allowance: WorldMembersResponse["allowance"],
-): number | null {
+export function freePlayerPlaces(allowance: MemberAllowance): number | null {
   const { used, held, limit } = allowance.players;
   return limit === null ? null : Math.max(0, limit - used - held);
 }
 
 /** Author/GM seats not taken by a member, or null for no limit. */
-export function freeAuthorSeats(
-  allowance: WorldMembersResponse["allowance"],
-): number | null {
+export function freeAuthorSeats(allowance: MemberAllowance): number | null {
   const { used, total } = allowance.authorSeats;
   if (!allowance.includesAuthors) return 0;
   return total === null ? null : Math.max(0, total - used);
@@ -70,16 +67,19 @@ export function InviteDialog({
   open,
   onOpenChange,
   data,
+  allowance,
   characters,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   data: WorldMembersResponse;
+  /** The owner's plan limits; only admins invite, and only they get them. */
+  allowance: MemberAllowance;
   characters: Entity[];
   onCreated: () => void;
 }) {
-  const { world, viewer, allowance } = data;
+  const { world, viewer } = data;
   const author = roleLabel(world.kind, "AUTHOR");
   const player = roleLabel(world.kind, "PLAYER");
   const places = freePlayerPlaces(allowance);
@@ -101,7 +101,12 @@ export function InviteDialog({
   const useChoices = USE_CHOICES.filter(
     (n) => n <= Math.min(places ?? MAX_INVITE_USES, MAX_INVITE_USES),
   );
-  const ready = role === "PLAYER" ? places === null || places > 0 : seats !== 0;
+  // An Author/GM link holds no seat, so it can be made while every seat is
+  // taken; only someone who already has a seat can accept it then.
+  const ready =
+    role === "PLAYER"
+      ? places === null || places > 0
+      : allowance.includesAuthors;
 
   const create = async () => {
     setSubmitting(true);
@@ -249,11 +254,21 @@ export function InviteDialog({
               place.
             </p>
           )}
-          {role === "AUTHOR" && seats === 0 && (
+          {role === "AUTHOR" && !allowance.includesAuthors && (
             <p className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm">
-              {allowance.includesAuthors
-                ? `All ${allowance.authorSeats.total} ${author} seats are in use. You can add a seat from your account page, or make an ${author} a ${player.toLowerCase()} to free one.`
-                : `${author}s need the Team plan. You can change your plan from your account page.`}
+              {author}s need the Team plan. You can change your plan from your
+              account page.
+            </p>
+          )}
+          {role === "AUTHOR" && allowance.includesAuthors && seats === 0 && (
+            <p
+              data-testid="seat-note"
+              className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"
+            >
+              All {allowance.authorSeats.total} {author} seats are in use. Only
+              someone who is already {withArticle(author)} in another of your
+              worlds can accept this link until a seat is free. You can add a
+              seat from your account page.
             </p>
           )}
 

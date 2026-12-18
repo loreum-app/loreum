@@ -13,7 +13,7 @@ import {
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
-import { useMembership } from "@/lib/members";
+import { useWorldAccess } from "@/lib/members";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
 import type { Project, ProjectVisibility } from "@loreum/types";
@@ -90,7 +90,7 @@ export function ProjectDetailsPanel() {
   // A plain setting, saved as soon as it is switched. Turning it off hides
   // pronouns and keeps the stored ones.
   const pronouns = usePlainProjectSetting("usePronouns");
-  const membership = useMembership();
+  const { isOwner } = useWorldAccess();
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -270,9 +270,8 @@ export function ProjectDetailsPanel() {
         </div>
       </div>
 
-      {/* Only the owner deletes a world; membership is null while
-          collaboration is off, when the owner is the only one here. */}
-      {(membership === null || membership.role === "OWNER") && (
+      {/* Only the owner deletes a world. */}
+      {isOwner && (
         <div className="rounded-lg border border-destructive/40 p-4">
           <h3 className="font-medium">Delete world</h3>
           <p className="mt-1 text-sm text-muted-foreground">

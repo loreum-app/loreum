@@ -19,6 +19,11 @@ import { WorldCreditPanel } from "./world-credit-panel";
 
 const router = { replace: vi.fn(), push: vi.fn() };
 
+// The signed-in owner, so owner-only controls such as Delete world show.
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "user-1" } }),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));

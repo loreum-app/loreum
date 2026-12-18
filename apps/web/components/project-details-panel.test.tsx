@@ -6,6 +6,11 @@ import { api } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
 import { ProjectDetailsPanel } from "./project-details-panel";
 
+// The signed-in owner, so owner-only controls such as Delete world show.
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "user-1" } }),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));

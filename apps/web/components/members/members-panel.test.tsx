@@ -76,13 +76,16 @@ function membersResponse(
     viewer,
     members: [DANA, RAVI, PRIYA, MIRA],
     invites: [],
-    allowance: {
-      billingEnabled: true,
-      plan: "TEAM",
-      includesAuthors: true,
-      authorSeats: { used: 2, total: 2 },
-      players: { used: 1, held: 0, limit: 30 },
-    },
+    // The API sends the plan's counts only to people who manage members.
+    allowance: viewer.isAdmin
+      ? {
+          billingEnabled: true,
+          plan: "TEAM",
+          includesAuthors: true,
+          authorSeats: { used: 2, total: 2 },
+          players: { used: 1, held: 0, limit: 30 },
+        }
+      : null,
     ...overrides,
   };
 }
@@ -259,5 +262,30 @@ describe("MembersPanel", () => {
         }),
       },
     );
+  });
+
+  it("lets the owner make a GM link while every seat is taken, saying who can accept it", async () => {
+    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
+
+    expect(within(dialog).getByTestId("seat-note")).toHaveTextContent(
+      "All 2 GM seats are in use. Only someone who is already a GM in another of your worlds can accept this link until a seat is free.",
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Create link" }),
+    ).toBeEnabled();
+  });
+
+  it("shows a GM without admin rights no plan counts", async () => {
+    serve(membersResponse({ userId: "priya", role: "AUTHOR", isAdmin: false }));
+    renderPanel();
+
+    await screen.findByRole("table");
+    expect(screen.queryByText(/seats/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/places/)).not.toBeInTheDocument();
   });
 });

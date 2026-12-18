@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
 import type {
   Entity,
+  MemberAllowance,
   WorldInviteView,
   WorldKind,
   WorldMembersResponse,
@@ -270,7 +271,7 @@ export function MembersPanel() {
             {world.name} · Settings
           </div>
           <h1 className="mt-1">Members</h1>
-          <UsageLine allowance={allowance} kind={world.kind} />
+          {allowance && <UsageLine allowance={allowance} kind={world.kind} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {viewer.isAdmin && (
@@ -426,11 +427,12 @@ export function MembersPanel() {
           : `Only ${firstName(owner.name)}, the owner, can change roles, change the plan, or delete the world.`}
       </p>
 
-      {inviteOpen && (
+      {inviteOpen && allowance && (
         <InviteDialog
           open
           onOpenChange={setInviteOpen}
           data={data}
+          allowance={allowance}
           characters={characters}
           onCreated={() => void load()}
         />
@@ -445,10 +447,11 @@ export function MembersPanel() {
           onSaved={() => void load()}
         />
       )}
-      {pending && (
+      {pending && allowance && (
         <PendingChange
           pending={pending}
           data={data}
+          allowance={allowance}
           upgradeAdmin={upgradeAdmin}
           setUpgradeAdmin={setUpgradeAdmin}
           onClose={() => setPending(null)}
@@ -463,6 +466,7 @@ export function MembersPanel() {
 function PendingChange({
   pending,
   data,
+  allowance,
   upgradeAdmin,
   setUpgradeAdmin,
   onClose,
@@ -471,13 +475,14 @@ function PendingChange({
 }: {
   pending: Pending;
   data: WorldMembersResponse;
+  allowance: MemberAllowance;
   upgradeAdmin: boolean;
   setUpgradeAdmin: (on: boolean) => void;
   onClose: () => void;
   change: (path: string, init: RequestInit) => Promise<void>;
   memberUrl: (m: WorldMemberView, suffix?: string) => string;
 }) {
-  const { world, allowance } = data;
+  const { world } = data;
   const author = roleLabel(world.kind, "AUTHOR");
   const player = roleLabel(world.kind, "PLAYER");
   const close = (open: boolean) => !open && onClose();
@@ -551,7 +556,7 @@ function PendingChange({
   }
   if (pending.kind === "upgrade") {
     const seats = freeAuthorSeats(allowance);
-    if (seats === 0) {
+    if (!allowance.includesAuthors) {
       return (
         <ConfirmMemberDialog
           title={`Make ${n} ${withArticle(author)}`}
@@ -560,9 +565,7 @@ function PendingChange({
           onConfirm={async () => {}}
         >
           <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
-            {allowance.includesAuthors
-              ? `All ${allowance.authorSeats.total} ${author} seats are in use. You can add a seat from your account page, or make an ${author} a ${player.toLowerCase()} to free one.`
-              : `${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`}
+            {`${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`}
           </p>
         </ConfirmMemberDialog>
       );
@@ -589,8 +592,18 @@ function PendingChange({
               assigned to {n}.
             </li>
           )}
-          {seats !== null && (
-            <li>This uses 1 of your {allowance.authorSeats.total} seats.</li>
+          {seats !== null && seats > 0 && (
+            <li>
+              This uses 1 of your {allowance.authorSeats.total} seats, unless{" "}
+              {n} is already {withArticle(author)} in another of your worlds.
+            </li>
+          )}
+          {seats === 0 && (
+            <li>
+              All {allowance.authorSeats.total} seats are in use, so this works
+              only if {n} is already {withArticle(author)} in another of your
+              worlds. You can add a seat from your account page.
+            </li>
           )}
         </ul>
         <div className="flex items-start justify-between gap-4">
@@ -612,7 +625,7 @@ function PendingChange({
   }
   const placeFree =
     allowance.players.limit === null ||
-    allowance.players.used < allowance.players.limit;
+    allowance.players.used + allowance.players.held < allowance.players.limit;
   return (
     <ConfirmMemberDialog
       title={`Make ${m.name} ${withArticle(player)}`}
@@ -634,8 +647,8 @@ function PendingChange({
       ) : (
         <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
           All {allowance.players.limit} {player.toLowerCase()} places are in
-          use, so {n} can&apos;t become {withArticle(player.toLowerCase())}{" "}
-          until one is free.
+          use, counting places held by unused invite links, so {n} can&apos;t
+          become {withArticle(player.toLowerCase())} until one is free.
         </p>
       )}
     </ConfirmMemberDialog>
@@ -646,7 +659,7 @@ function UsageLine({
   allowance,
   kind,
 }: {
-  allowance: WorldMembersResponse["allowance"];
+  allowance: MemberAllowance;
   kind: WorldKind;
 }) {
   const author = roleLabel(kind, "AUTHOR");
@@ -803,7 +816,7 @@ function inviteName(invite: WorldInviteView): string {
   return invite.maxUses > 1 ? "Shared invite link" : "Invite link";
 }
 
-function planName(plan: WorldMembersResponse["allowance"]["plan"]): string {
+function planName(plan: MemberAllowance["plan"]): string {
   return plan === "FREE" ? "Free" : plan === "PRO" ? "Pro" : "Team";
 }
 
