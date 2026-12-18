@@ -351,6 +351,23 @@ describe("Player view (integration)", () => {
       expect(res.body.message).toMatch(/viewing the world as a player/);
     });
 
+    it.each([
+      ["a note", "post", "/notes", { title: "Prep", body: "Wine." }],
+      ["a comment", "post", "/comments", { targetModel: "Entity", body: "Hi" }],
+    ] as const)(
+      "refuses to write %s while it is set",
+      async (_what, method, path, body) => {
+        const res = await as(owner, method, path)
+          .set("Loreum-View-As", memberId)
+          .send({ ...body, targetId: kaelId })
+          .expect(403);
+
+        expect(res.body.message).toMatch(/viewing the world as a player/);
+        expect(await prisma.memberNote.count()).toBe(0);
+        expect(await prisma.comment.count()).toBe(0);
+      },
+    );
+
     it("describes the previewed player in their membership", async () => {
       const res = await viewAs("get", "/members/me").expect(200);
 

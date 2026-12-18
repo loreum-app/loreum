@@ -7,12 +7,15 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  HttpException,
+  ConflictException,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { AuditLedgerService } from "./audit-ledger.service";
+import { PLAYER_UNDO_REFUSED } from "../world-access/player-edits";
 import { auditContextFromUser } from "./audit.types";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
@@ -100,9 +103,19 @@ export class AuditController {
         ownCharacterIds: player.visibility.ownCharacters,
       });
     }
+    const undone = await this.auditLedger
+      .undo(viewer, id, auditContextFromUser(user))
+      .catch((error: unknown) => {
+        // A refusal can name a record changed since, which may be one the
+        // player can't see (a link rewritten by their rename).
+        if (player && error instanceof HttpException) {
+          throw new ConflictException(PLAYER_UNDO_REFUSED);
+        }
+        throw error;
+      });
     const [entry] = await this.auditLedger.withoutHiddenPronouns(
       viewer.project.id,
-      [await this.auditLedger.undo(viewer, id, auditContextFromUser(user))],
+      [undone],
     );
     return entry;
   }

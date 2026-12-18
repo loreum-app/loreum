@@ -15,6 +15,10 @@ import { PUBLIC_READER, Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { imageVisibleTo } from "./image-visibility";
 import {
+  VIEW_AS_COOKIE,
+  viewAsFromCookie,
+} from "../world-access/view-as-cookie";
+import {
   imageOwnerUserId,
   ImagesService,
   isPubliclyReadable,
@@ -94,7 +98,16 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       // Runs the JWT strategy, which also rotates the session cookie when due.
       await super.canActivate(context);
       const user = request.user as AuthUser | null | undefined;
-      if (user?.emailVerified && user.id === imageOwnerUserId(image)) {
+      // While the owner previews the world as a player, they see what the
+      // player would; see view-as-cookie.ts.
+      const viewAs =
+        image.projectId &&
+        viewAsFromCookie(request.cookies?.[VIEW_AS_COOKIE], image.projectId);
+      if (
+        !viewAs &&
+        user?.emailVerified &&
+        user.id === imageOwnerUserId(image)
+      ) {
         return true;
       }
       if (
@@ -106,6 +119,7 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
           image.id,
           image.project.ownerId,
           user.id,
+          viewAs || undefined,
         ))
       ) {
         return true;
@@ -123,7 +137,24 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     imageId: string,
     ownerId: string,
     userId: string,
+    /** The player an author previews the world as (see view-as-cookie.ts). */
+    viewAsMemberId?: string,
   ): Promise<boolean> {
+    if (viewAsMemberId !== undefined) {
+      // Refuses a preview the person may not make, like the header does.
+      const viewer = await this.worldAccess
+        .resolveById(projectId, { userId }, "read", viewAsMemberId)
+        .catch(() => null);
+      return (
+        viewer !== null &&
+        imageVisibleTo(
+          this.prisma,
+          projectId,
+          imageId,
+          await viewer.visibility(),
+        )
+      );
+    }
     const grant = await this.worldAccess.accessOf(
       { id: projectId, ownerId },
       userId,

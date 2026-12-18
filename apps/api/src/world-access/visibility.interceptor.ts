@@ -4,7 +4,8 @@ import {
   Injectable,
   NestInterceptor,
 } from "@nestjs/common";
-import { from, mergeMap, type Observable } from "rxjs";
+import { catchError, from, mergeMap, throwError, type Observable } from "rxjs";
+import { readerNotFound } from "./visibility";
 import { VIEWER_KEY, type RequestWithViewer } from "./world-access.decorator";
 
 /**
@@ -22,14 +23,15 @@ export class VisibilityInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest<RequestWithViewer>();
     const viewer = request[VIEWER_KEY];
     if (!viewer) return next.handle();
-    return next
-      .handle()
-      .pipe(
-        mergeMap((body: unknown) =>
-          from(
-            viewer.visibility().then((visibility) => visibility.redact(body)),
-          ),
-        ),
-      );
+    // A player gets one "not found" for hidden and missing records alike.
+    const restricted = viewer.role === "PLAYER";
+    return next.handle().pipe(
+      mergeMap((body: unknown) =>
+        from(viewer.visibility().then((visibility) => visibility.redact(body))),
+      ),
+      catchError((error: unknown) =>
+        throwError(() => (restricted ? readerNotFound(error) : error)),
+      ),
+    );
   }
 }

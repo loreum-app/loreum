@@ -10,6 +10,13 @@ import { readerUserId, type WorldViewer } from "./world-viewer";
  * ledger transaction, so a refused edit writes nothing.
  */
 
+/**
+ * Why a player's undo is refused, whatever the reason: a refusal can name a
+ * record changed since, which may be one they can't see.
+ */
+export const PLAYER_UNDO_REFUSED =
+  "This change can't be undone now: something it changed has changed since.";
+
 /** Entity update fields a player may send for their own character. */
 export const PLAYER_ENTITY_FIELDS = new Set([
   "name",

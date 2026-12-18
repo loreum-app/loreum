@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { loadStoryCutoff } from "../projects/story-cutoff";
+import {
+  PURGE_IMAGE_CACHE_EVENT,
+  type PurgeImageCache,
+} from "../images/edge-cache-purger";
 import type { Visibility } from "../world-access/visibility";
+import { VisibilityVersions } from "../world-access/visibility-versions";
 import { isPlayerEditableChange } from "../world-access/player-edits";
 import {
   BadRequestException,
@@ -217,6 +222,7 @@ export class AuditLedgerService {
     private entitlements: EntitlementsService,
     private wikiRevalidation: WikiRevalidationService,
     private events: EventEmitter2,
+    private visibilityVersions: VisibilityVersions,
   ) {}
 
   /**
@@ -245,15 +251,17 @@ export class AuditLedgerService {
       const touchedProjects = new Set<string>();
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
+      let xactId: bigint | null = null;
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
           this.writer(tx, audit, touchedProjects, changedProjects, null),
         );
         madePrivate = await projectsMadePrivate(tx, changedProjects);
+        xactId = await currentTransactionId(tx);
         return done;
       }, TRANSACTION_OPTIONS);
-      await this.afterCommit(touchedProjects, madePrivate);
+      await this.afterCommit(touchedProjects, madePrivate, xactId);
       return result;
     });
   }
@@ -311,6 +319,7 @@ export class AuditLedgerService {
       const touchedProjects = new Set<string>();
       const changedProjects = new Set<string>();
       let madePrivate: string[] = [];
+      let xactId: bigint | null = null;
       const operation: BatchOperation = {
         id: undefined,
         renameLocked: lockRenames,
@@ -331,9 +340,10 @@ export class AuditLedgerService {
           const done = await this.batches.run({ tx, ledger }, work);
           await this.assertFitsHistory(tx, projectId, operation.entries);
           madePrivate = await projectsMadePrivate(tx, changedProjects);
+          xactId = await currentTransactionId(tx);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        await this.afterCommit(touchedProjects, madePrivate);
+        await this.afterCommit(touchedProjects, madePrivate, xactId);
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -690,7 +700,13 @@ export class AuditLedgerService {
       this.prisma.ledgerEntry.count({ where }),
     ]);
 
-    return { entries: await this.describe(projectId, entries), total };
+    return {
+      entries: await this.describe(
+        projectId,
+        asSeenBy(entries, options?.player?.visibility),
+      ),
+      total,
+    };
   }
 
   async findById(
@@ -712,7 +728,10 @@ export class AuditLedgerService {
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
-    const [described] = await this.describe(projectId, [entry]);
+    const [described] = await this.describe(
+      projectId,
+      asSeenBy([entry], player?.visibility),
+    );
     return described!;
   }
 
@@ -818,7 +837,8 @@ export class AuditLedgerService {
   /**
    * Throws unless a player may undo the entry: they made every entry of its
    * operation, and each one is an update of a character they may still
-   * edit that changed only what a player may change (isPlayerEditableChange).
+   * edit that changed only what a player may change (isPlayerEditableChange),
+   * or, after a rename of such a character, a rewrite of the links to it.
    * The fields decide, not the role the person had then: an entry they made
    * as an Author/GM that changed a status is refused, and one that changed
    * only the backstory undoes the way a player's own edit would.
@@ -849,14 +869,27 @@ export class AuditLedgerService {
         afterData: true,
       },
     });
-    const allowed = group.every(
-      (row) =>
-        row.actorUserId === player.userId &&
-        row.operation === "UPDATE" &&
-        row.targetModel === "Entity" &&
-        player.ownCharacterIds.has(row.targetId) &&
-        isPlayerEditableChange(row.beforeData, row.afterData),
+    const ownEdit = (row: (typeof group)[number]) =>
+      row.operation === "UPDATE" &&
+      row.targetModel === "Entity" &&
+      player.ownCharacterIds.has(row.targetId) &&
+      isPlayerEditableChange(row.beforeData, row.afterData);
+    const edits = group.filter(ownEdit);
+    // A rename of their character rewrote the links to it in other records;
+    // those rewrites are part of the rename and undo with it.
+    const renamed = edits.some(
+      (row) => nameIn(row.beforeData) !== nameIn(row.afterData),
     );
+    const isRewrite = (row: (typeof group)[number]) =>
+      renamed &&
+      row.operation === "UPDATE" &&
+      nameIn(row.beforeData) === nameIn(row.afterData);
+    const allowed =
+      edits.length > 0 &&
+      group.every(
+        (row) =>
+          row.actorUserId === player.userId && (ownEdit(row) || isRewrite(row)),
+      );
     if (!allowed) {
       throw new ForbiddenException(
         "Players can undo only their own changes to their characters",
@@ -1051,12 +1084,80 @@ export class AuditLedgerService {
   private async afterCommit(
     touchedProjects: Set<string>,
     madePrivate: string[],
+    xactId: bigint | null,
   ) {
     this.announcePrivate(madePrivate);
+    // What readers may see can change with any write, an undo included.
+    const changed = new Set(touchedProjects);
+    if (xactId !== null) {
+      for (const projectId of await this.projectsWrittenIn(xactId)) {
+        changed.add(projectId);
+      }
+      await this.purgeImagesItChanged(xactId);
+    }
+    for (const projectId of changed) {
+      await this.visibilityVersions.changed(projectId);
+    }
     for (const projectId of touchedProjects) {
       this.schedulePrune(projectId);
       this.wikiRevalidation.projectChanged(projectId);
       await this.refreshHiddenRecordCount(projectId);
+    }
+  }
+
+  /** The worlds a committed transaction wrote history entries for. */
+  private async projectsWrittenIn(xactId: bigint): Promise<string[]> {
+    const rows = await this.prisma.ledgerEntry.findMany({
+      where: { xactId },
+      distinct: ["projectId"],
+      select: { projectId: true },
+    });
+    return rows.map((row) => row.projectId);
+  }
+
+  /**
+   * Purges from the edge cache the pictures of a published world whose
+   * public visibility a committed transaction may have reduced. A reader may
+   * open a picture that something they can see uses (imageVisibleTo), so a
+   * change can only take a picture away from them by changing a record that
+   * used it: the pictures each changed record's earlier snapshot or restore
+   * data mentions are purged, found with the substring rule imageVisibleTo
+   * uses, along with the gallery and map pictures of changed entities. A change to the world itself
+   * (such as its story cutoff) purges all its pictures. The next request
+   * then asks the API, which decides again. A failure is logged; it doesn't
+   * undo the committed write.
+   */
+  private async purgeImagesItChanged(xactId: bigint): Promise<void> {
+    try {
+      const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+        WITH changed AS (
+          SELECT e."projectId", e."targetModel", e."targetId",
+                 coalesce(e."beforeData"::text, '') ||
+                 coalesce(e."restoreData"::text, '') AS before
+          FROM ledger_entries e
+          JOIN projects p ON p.id = e."projectId"
+          WHERE e."xactId" = ${xactId} AND p.visibility <> 'PRIVATE'
+        )
+        SELECT DISTINCT i.id FROM images i
+        JOIN changed c ON c."projectId" = i."projectId"
+        WHERE c."targetModel" = 'Project'
+           OR strpos(c.before, i.id) > 0
+           OR (c."targetModel" = 'Entity' AND EXISTS (
+                SELECT 1 FROM entity_images g
+                WHERE g."imageId" = i.id AND g."entityId" = c."targetId"))
+           OR (c."targetModel" = 'Entity' AND EXISTS (
+                SELECT 1 FROM maps m
+                WHERE m."imageId" = i.id AND m."locationId" = c."targetId"))`;
+      if (rows.length) {
+        this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+          imageIds: rows.map((row) => row.id),
+        } satisfies PurgeImageCache);
+      }
+    } catch (err) {
+      this.logger.error(
+        "Couldn't find the pictures a change may have hidden",
+        err instanceof Error ? err.stack : String(err),
+      );
     }
   }
 
@@ -1854,4 +1955,37 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+/**
+ * History entries as a reader may see them: their snapshots pass through
+ * the reader's visibility before anything is described from them, so a
+ * change list or summary can't name a field, value, or record the reader
+ * may not see. Authors (no visibility) get the entries unchanged.
+ */
+function asSeenBy<E extends { beforeData: unknown; afterData: unknown }>(
+  entries: E[],
+  visibility: Visibility | undefined,
+): E[] {
+  if (!visibility?.restricted) return entries;
+  const seen = (data: unknown) => {
+    try {
+      return visibility.redact(data);
+    } catch {
+      // The snapshot is itself a record the reader may not see.
+      return null;
+    }
+  };
+  return entries.map((entry) => ({
+    ...entry,
+    beforeData: seen(entry.beforeData),
+    afterData: seen(entry.afterData),
+  }));
+}
+
+/** The id of the transaction `tx` runs in, as ledger_entries.xactId stores it. */
+async function currentTransactionId(tx: Tx): Promise<bigint> {
+  const [row] = await tx.$queryRaw<{ id: bigint }[]>`
+    SELECT pg_current_xact_id()::text::bigint AS id`;
+  return row!.id;
 }

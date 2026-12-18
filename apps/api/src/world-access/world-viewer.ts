@@ -74,6 +74,10 @@ export function levelsFor(
   );
 }
 
+/** Why a request is refused while an author views the world as a player. */
+export const VIEW_AS_WRITE_REFUSED =
+  "You are viewing the world as a player, so nothing can be changed. Stop viewing as the player to edit.";
+
 /** The levels of an author viewing the world as a player: reads only. */
 export const VIEW_AS_LEVELS: ReadonlySet<WorldAccessLevel> = new Set([
   "member",

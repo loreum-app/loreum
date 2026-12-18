@@ -9,8 +9,17 @@ import {
   Patch,
   Post,
   Put,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
+import { AppConfig } from "../config/app.config";
+import { WorldAccessService } from "../world-access/world-access.service";
+import {
+  VIEW_AS_COOKIE,
+  VIEW_AS_COOKIE_PATH,
+  viewAsCookieValue,
+} from "../world-access/view-as-cookie";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -35,13 +44,56 @@ import { MembersService } from "./members.service";
 @UseGuards(CollaborationEnabledGuard, JwtAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class MembersController {
-  constructor(private members: MembersService) {}
+  constructor(
+    private members: MembersService,
+    private worldAccess: WorldAccessService,
+    private config: AppConfig,
+  ) {}
 
   @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List the world's members and invite links" })
   list(@Viewer() viewer: WorldViewer) {
     return this.members.list(viewer);
+  }
+
+  // Any author may preview the world as a player; the header carries the
+  // preview everywhere but the image route, which reads this cookie.
+  @WorldAccess("read-all")
+  @Put(":memberId/preview")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Show pictures as a player sees them while previewing as them",
+  })
+  async startPreview(
+    @Viewer() viewer: WorldViewer,
+    @Param("memberId") memberId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    // Refuses anything but a player of this world, as the header does.
+    await this.worldAccess.resolveById(
+      viewer.project.id,
+      viewer.principal,
+      "read",
+      memberId,
+    );
+    res.cookie(VIEW_AS_COOKIE, viewAsCookieValue(viewer.project.id, memberId), {
+      ...this.config.cookies,
+      path: VIEW_AS_COOKIE_PATH,
+      maxAge: undefined,
+    });
+  }
+
+  @WorldAccess("member")
+  @Delete("preview")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Stop showing pictures as a player sees them" })
+  stopPreview(@Res({ passthrough: true }) res: Response): void {
+    res.clearCookie(VIEW_AS_COOKIE, {
+      ...this.config.cookies,
+      path: VIEW_AS_COOKIE_PATH,
+      maxAge: undefined,
+    });
   }
 
   @WorldAccess("member")

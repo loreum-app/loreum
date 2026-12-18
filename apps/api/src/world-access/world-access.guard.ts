@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
 } from "@nestjs/common";
@@ -15,7 +16,11 @@ import {
   WORLD_ACCESS,
   type WorldRouteAccess,
 } from "./world-access.decorator";
-import { isWorldAccessLevel, principalFromUser } from "./world-viewer";
+import {
+  isWorldAccessLevel,
+  principalFromUser,
+  VIEW_AS_WRITE_REFUSED,
+} from "./world-viewer";
 
 /**
  * Resolves the caller's WorldViewer for a workspace route and attaches it
@@ -53,6 +58,11 @@ export class WorldAccessGuard implements CanActivate {
     // An author previewing the world as a player; WorldAccessService checks
     // that they may, and refuses every write while it is set.
     const viewAs = request.header(VIEW_AS_HEADER)?.trim() || undefined;
+    // A preview changes nothing, whatever the route's level: notes and
+    // comments are "member" routes, so the rule is the request's method.
+    if (viewAs !== undefined && !["GET", "HEAD"].includes(request.method)) {
+      throw new ForbiddenException(VIEW_AS_WRITE_REFUSED);
+    }
     request[VIEWER_KEY] = await this.worldAccess.resolve(
       slug,
       principalFromUser(user),

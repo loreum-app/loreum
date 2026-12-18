@@ -1,0 +1,476 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+import { INestApplication } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { TestingModule } from "@nestjs/testing";
+import request from "supertest";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
+import { PrismaService } from "../prisma/prisma.service";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
+
+/*
+ * Values the API derives from records, which a player must not be able to
+ * use to learn about hidden ones: calculated sheet values, link checks,
+ * former addresses, history, name checks, "not found" answers, counts,
+ * periods, tags, and cached pictures. What a player reads directly is the
+ * canary leak test's (canary-leak.spec.ts).
+ */
+
+type Session = { cookie: string; csrfToken: string; userId: string };
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
+  "base64",
+);
+
+describe("What players can derive (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let owner: Session;
+  let player: Session;
+  let slug: string;
+  let projectId: string;
+  let memberId: string;
+  let kaelId: string;
+  let weaponsId: string;
+
+  const as = (
+    session: Session | null,
+    method: "get" | "post" | "patch" | "put" | "delete",
+    path: string,
+  ) => {
+    const req = request(app.getHttpServer())[method](path);
+    return session
+      ? req.set("Cookie", session.cookie).set("x-csrf-token", session.csrfToken)
+      : req;
+  };
+  const world = (path: string) => `/v1/projects/${slug}${path}`;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  afterEach(() => {
+    delete process.env.COLLABORATION_ENABLED;
+  });
+
+  beforeEach(async () => {
+    process.env.COLLABORATION_ENABLED = "true";
+    await cleanDatabase(prisma);
+    const signIn = async (email: string): Promise<Session> => {
+      const auth = await createAuthenticatedUser(prisma, module, { email });
+      return {
+        cookie: auth.cookie,
+        csrfToken: auth.csrfToken,
+        userId: auth.user.id,
+      };
+    };
+    owner = await signIn("gm@example.com");
+    player = await signIn("mira@example.com");
+    const created = await as(owner, "post", "/v1/projects")
+      .send({ name: "Saltmere" })
+      .expect(201);
+    slug = created.body.slug;
+    projectId = created.body.id;
+    const weapons = await as(owner, "post", world("/entity-types"))
+      .send({
+        name: "Weapons",
+        fieldSchema: [{ key: "damage", label: "Damage", type: "number" }],
+      })
+      .expect(201);
+    weaponsId = weapons.body.id;
+    await as(owner, "put", world("/entity-schemas/CHARACTER"))
+      .send({
+        fieldSchema: [
+          {
+            key: "weapon",
+            label: "Weapon",
+            type: "entity_ref",
+            entityTypeId: weaponsId,
+          },
+          {
+            key: "weapon_damage",
+            label: "Weapon damage",
+            type: "calculated",
+            formula: "weapon.damage",
+          },
+        ],
+      })
+      .expect(200);
+    await as(owner, "post", world("/entities"))
+      .send({
+        type: "ITEM",
+        name: "Hidden Blade",
+        secret: true,
+        item: { itemTypeId: weaponsId, fields: { damage: 77 } },
+      })
+      .expect(201);
+    const kael = await as(owner, "post", world("/entities"))
+      .send({
+        type: "CHARACTER",
+        name: "Kael",
+        character: { customFields: { weapon: "hidden-blade" } },
+      })
+      .expect(201);
+    kaelId = kael.body.id;
+    await as(owner, "post", world("/entities"))
+      .send({ type: "CHARACTER", name: "Orrin", secret: true })
+      .expect(201);
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { publicUntilDate: "1500-01-01", visibility: "PUBLIC" },
+    });
+    const member = await prisma.worldMember.create({
+      data: {
+        projectId,
+        userId: player.userId,
+        role: "PLAYER",
+        canConnectAi: true,
+      },
+    });
+    memberId = member.id;
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: kaelId, memberId },
+    });
+  });
+
+  async function mcp(session: Session) {
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, session.userId, {
+        name: "mcp",
+        permissions: "READ_WRITE",
+      });
+    const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+    await client.initialize();
+    return client;
+  }
+
+  describe("calculated values", () => {
+    it("read a secret linked record as empty for the player", async () => {
+      const res = await as(player, "get", world("/entities/kael")).expect(200);
+
+      expect(res.body.calculated).toEqual({
+        weapon_damage: { value: null, display: "" },
+      });
+    });
+
+    it("read a secret linked record as empty through MCP get_entity", async () => {
+      const client = await mcp(player);
+
+      const { message } = await client.rpc("tools/call", {
+        name: "get_entity",
+        arguments: { entitySlug: "kael" },
+      });
+      const text = JSON.stringify(message);
+
+      expect(message?.result?.isError).toBeFalsy();
+      expect(text).not.toContain("77");
+    });
+  });
+
+  describe("link values a player writes", () => {
+    it("answer a secret record exactly as a missing one", async () => {
+      const send = (weapon: string) =>
+        as(player, "patch", world("/entities/kael")).send({
+          character: { customFields: { weapon } },
+        });
+
+      const hidden = await send("orrin");
+      const missing = await send("nobody-at-all");
+
+      expect([hidden.status, missing.status]).toEqual([400, 400]);
+      expect(hidden.body.message.replace("orrin", "X")).toBe(
+        missing.body.message.replace("nobody-at-all", "X"),
+      );
+    });
+  });
+
+  describe("addresses", () => {
+    it("leave a secret former name out of the player's entity", async () => {
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Shadow" })
+        .expect(201);
+      await as(owner, "patch", world("/entities/shadow"))
+        .send({ name: "Ben" })
+        .expect(200);
+      await as(owner, "patch", world("/entities/ben"))
+        .send({ namesPatch: { add: [{ name: "Shadow", secret: true }] } })
+        .expect(200);
+
+      const res = await as(player, "get", world("/entities/ben")).expect(200);
+
+      expect(res.body.formerSlugs).toEqual([]);
+      await as(player, "get", world("/entities/shadow")).expect(404);
+    });
+
+    it("don't follow an other name that starts after the cutoff, for players, the public, and MCP", async () => {
+      const anakin = await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Anakin" })
+        .expect(201);
+      await prisma.entityName.create({
+        data: {
+          entityId: anakin.body.id,
+          name: "Darth Vader",
+          slug: "darth-vader",
+          position: 0,
+          startDate: "1800-01-01",
+        },
+      });
+      const client = await mcp(player);
+
+      await as(player, "get", world("/entities/darth-vader")).expect(404);
+      await as(null, "get", `/v1/worlds/${slug}/entities/darth-vader`).expect(
+        404,
+      );
+      const { message } = await client.rpc("tools/call", {
+        name: "get_entity",
+        arguments: { entitySlug: "darth-vader" },
+      });
+      const text = JSON.stringify(message);
+      expect(message?.result?.isError).toBe(true);
+      expect(text).toContain("Not found");
+      expect(text).not.toContain("Anakin");
+    });
+  });
+
+  describe("history", () => {
+    it("doesn't show another character's secrets after the player's rename rewrote a link in them", async () => {
+      await as(owner, "post", world("/entities"))
+        .send({
+          type: "CHARACTER",
+          name: "Vela",
+          secrets: "Vela plans to betray [[Kael]] at dawn.",
+        })
+        .expect(201);
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Kael Storm" })
+        .expect(200);
+      const res = await as(player, "get", world("/history")).expect(200);
+
+      expect(JSON.stringify(res.body)).not.toContain("betray");
+    });
+
+    it("lets the player undo their own rename and the links it rewrote", async () => {
+      await as(owner, "post", world("/entities"))
+        .send({
+          type: "CHARACTER",
+          name: "Vela",
+          description: "Vela trusts [[Kael]].",
+        })
+        .expect(201);
+      await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Kael Storm" })
+        .expect(200);
+      const entries = await prisma.ledgerEntry.findMany({
+        where: { projectId, actorUserId: player.userId },
+        select: { id: true, operationId: true },
+      });
+      const opener = entries.find((e) => e.id === e.operationId) ?? entries[0]!;
+
+      await as(player, "post", world(`/history/${opener.id}/undo`)).expect(200);
+
+      const kael = await prisma.entity.findUniqueOrThrow({
+        where: { id: kaelId },
+      });
+      expect(kael.name).toBe("Kael");
+    });
+  });
+
+  describe("names", () => {
+    it("let the player take a name only a secret record has, keeping their character's address", async () => {
+      const res = await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Orrin" })
+        .expect(200);
+
+      expect([res.body.name, res.body.slug]).toEqual(["Orrin", "kael"]);
+    });
+  });
+
+  describe("not found", () => {
+    it.each([
+      ["lore article", "/lore/secret-pact", "/lore/nothing-here"],
+      ["entity", "/entities/orrin", "/entities/nobody"],
+    ])(
+      "is the same for a secret %s and a missing one",
+      async (_kind, secretPath, missingPath) => {
+        await as(owner, "post", world("/lore"))
+          .send({ title: "Secret Pact", content: "x", secret: true })
+          .expect(201);
+
+        const hidden = await as(player, "get", world(secretPath));
+        const missing = await as(player, "get", world(missingPath));
+
+        expect(hidden.status).toBe(404);
+        expect(hidden.body).toEqual(missing.body);
+      },
+    );
+
+    it("is the same for a secret lore article and a missing one on the public wiki", async () => {
+      await as(owner, "post", world("/lore"))
+        .send({ title: "Secret Pact", content: "x", secret: true })
+        .expect(201);
+
+      const hidden = await as(
+        null,
+        "get",
+        `/v1/worlds/${slug}/lore/secret-pact`,
+      );
+      const missing = await as(
+        null,
+        "get",
+        `/v1/worlds/${slug}/lore/nothing-here`,
+      );
+
+      expect(hidden.status).toBe(404);
+      expect(hidden.body).toEqual(missing.body);
+    });
+  });
+
+  describe("counts", () => {
+    it("count only the items the player may see in each type", async () => {
+      const res = await as(player, "get", world("/entity-types")).expect(200);
+
+      expect(
+        res.body.map((t: { name: string; _count: { items: number } }) => [
+          t.name,
+          t._count.items,
+        ]),
+      ).toEqual([["Weapons", 0]]);
+    });
+
+    it("keep a type's deletion impact from players", async () => {
+      await as(
+        player,
+        "get",
+        world("/entity-types/weapons/deletion-impact"),
+      ).expect(403);
+    });
+  });
+
+  describe("periods", () => {
+    it("hide a relationship that starts at a secret event, whose date it would give away", async () => {
+      const feast = await prisma.timelineEvent.create({
+        data: {
+          projectId,
+          name: "The Feast",
+          date: "1300-01-01",
+          sortOrder: 0,
+          secret: true,
+        },
+      });
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/relationships"))
+        .send({
+          sourceEntitySlug: "kael",
+          targetEntitySlug: "vela",
+          label: "Sworn to",
+          targetLabel: "Sworn by",
+          start: { eventId: feast.id },
+        })
+        .expect(201);
+
+      const res = await as(player, "get", world("/relationships")).expect(200);
+
+      expect(res.body).toEqual([]);
+    });
+  });
+
+  describe("tags", () => {
+    it("leave out a tag only secret records use", async () => {
+      await as(owner, "post", world("/entities"))
+        .send({
+          type: "CHARACTER",
+          name: "Spy",
+          secret: true,
+          tags: ["poisoner"],
+        })
+        .expect(201);
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Baker", tags: ["townsfolk"] })
+        .expect(201);
+
+      const res = await as(player, "get", world("/tags")).expect(200);
+
+      expect(res.body.map((t: { name: string }) => t.name)).toEqual([
+        "townsfolk",
+      ]);
+    });
+  });
+
+  describe("pictures", () => {
+    it("are purged from the edge cache when the record that showed them is made secret", async () => {
+      const image = await as(owner, "post", world("/images"))
+        .attach("file", PNG, { filename: "p.png", contentType: "image/png" })
+        .expect(201);
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/entities/vela/images"))
+        .send({ imageId: image.body.id })
+        .expect(201);
+      const purged: string[][] = [];
+      const events = module.get(EventEmitter2);
+      const listener = (payload: { imageIds: string[] }) =>
+        purged.push(payload.imageIds);
+      events.on(PURGE_IMAGE_CACHE_EVENT, listener);
+
+      await as(owner, "patch", world("/entities/vela"))
+        .send({ secret: true })
+        .expect(200);
+      events.off(PURGE_IMAGE_CACHE_EVENT, listener);
+
+      expect(purged).toEqual([[image.body.id]]);
+    });
+
+    it("show an author viewing as a player only the pictures the player may open", async () => {
+      const image = await as(owner, "post", world("/images"))
+        .attach("file", PNG, { filename: "p.png", contentType: "image/png" })
+        .expect(201);
+      await as(owner, "post", world("/entities/orrin/images"))
+        .send({ imageId: image.body.id })
+        .expect(201);
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { visibility: "PRIVATE" },
+      });
+      const started = await as(
+        owner,
+        "put",
+        world(`/members/${memberId}/preview`),
+      ).expect(204);
+      const previewCookie = (
+        started.headers["set-cookie"] as unknown as string[]
+      )
+        .map((c) => c.split(";")[0])
+        .join("; ");
+
+      await request(app.getHttpServer())
+        .get(`/v1/images/${image.body.id}`)
+        .set("Cookie", `${owner.cookie}; ${previewCookie}`)
+        .expect(404);
+      await as(owner, "get", `/v1/images/${image.body.id}`).expect(200);
+    });
+  });
+});

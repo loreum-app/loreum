@@ -11,6 +11,7 @@ import {
   canConnectMcp,
   grantAllows,
   VIEW_AS_LEVELS,
+  VIEW_AS_WRITE_REFUSED,
   memberStatusInEffect,
   type WorldAccessGrant,
   type WorldAccessLevel,
@@ -80,11 +81,12 @@ export class WorldAccessService {
     projectId: string,
     principal: WorldPrincipal,
     level: WorldAccessLevel,
+    viewAsMemberId?: string,
   ): Promise<WorldViewer> {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
     });
-    return this.viewerFor(project, principal, level);
+    return this.viewerFor(project, principal, level, viewAsMemberId);
   }
 
   /**
@@ -206,9 +208,7 @@ export class WorldAccessService {
       grant = preview.grant;
       viewingAs = { memberId: viewAsMemberId, userId: preview.userId };
       if (!VIEW_AS_LEVELS.has(level)) {
-        throw new ForbiddenException(
-          "You are viewing the world as a player, so nothing can be changed. Stop viewing as the player to edit.",
-        );
+        throw new ForbiddenException(VIEW_AS_WRITE_REFUSED);
       }
     } else if (!grantAllows(grant, level)) {
       throw new ForbiddenException("Your role in this world can't do this");
