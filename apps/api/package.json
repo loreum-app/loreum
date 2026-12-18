@@ -20,6 +20,7 @@
     "db:backfill-slugs": "tsx prisma/backfill-slugs.ts",
     "db:backfill-word-counts": "tsx prisma/backfill-word-counts.ts",
     "db:backfill-event-locations": "tsx prisma/backfill-event-locations.ts",
+    "db:backfill-actor-users": "tsx prisma/backfill-actor-users.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
     "images:backfill-variants": "tsx scripts/backfill-image-variants.ts"

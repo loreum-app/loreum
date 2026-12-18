@@ -18,7 +18,11 @@ function shapeEntry(entry: DescribedEntry) {
     targetModel: entry.targetModel,
     targetId: entry.targetId,
     changes: entry.changes,
-    actor: { type: entry.actorType, label: entry.actorLabel },
+    actor: {
+      type: entry.actorType,
+      label: entry.actorLabel,
+      person: entry.person?.name ?? null,
+    },
     operationId: entry.operationId,
     batch: entry.batch,
     reversible: entry.reversible,

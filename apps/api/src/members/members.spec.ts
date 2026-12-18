@@ -899,6 +899,109 @@ describe("World members", () => {
     });
   });
 
+  describe("history", () => {
+    it("names the person behind each change, made in the app or with their API key", async () => {
+      // REST requests with an API key act as the key's creator, like the app.
+      const ravi = await join("AUTHOR", "Ravi");
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, ravi.userId, { name: "Ravi's script" });
+      await as(ravi, "post", `/v1/projects/${slug}/entities`)
+        .send({ type: "CHARACTER", name: "Orrin" })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/v1/projects/${slug}/entities`)
+        .set("Authorization", `Bearer ${key}`)
+        .send({ type: "CHARACTER", name: "Ilsa" })
+        .expect(201);
+
+      const res = await as(owner, "get", `/v1/projects/${slug}/history`).expect(
+        200,
+      );
+
+      const raviPerson = { id: ravi.userId, name: "Ravi" };
+      expect(
+        res.body.entries.map(
+          (e: {
+            record: { name: string };
+            actorType: string;
+            person: unknown;
+          }) => [e.record.name, e.actorType, e.person],
+        ),
+      ).toEqual([
+        ["Ilsa", "user", raviPerson],
+        ["Orrin", "user", raviPerson],
+        ["Kael", "user", { id: owner.userId, name: "Dana" }],
+      ]);
+    });
+  });
+
+  describe("connecting an AI app", () => {
+    const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+
+    async function registerClient(): Promise<string> {
+      const res = await request(app.getHttpServer())
+        .post("/v1/oauth/register")
+        .send({ client_name: "Claude", redirect_uris: [CALLBACK] })
+        .expect(201);
+      return res.body.client_id as string;
+    }
+
+    function authorizeRequest(clientId: string) {
+      return {
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: CALLBACK,
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        code_challenge_method: "S256",
+      };
+    }
+
+    it("offers the worlds the person owns and those where their role can connect an AI app", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+      const projects = module.get(ProjectsService);
+      const notes = await projects.create(ravi.userId, {
+        name: "Ravi's Notes",
+      });
+      const harrow = await projects.create(owner.userId, { name: "Harrow" });
+      await prisma.worldMember.create({
+        data: { projectId: harrow.id, userId: ravi.userId, role: "PLAYER" },
+      });
+      const clientId = await registerClient();
+
+      const res = await as(ravi, "get", "/v1/oauth/consent")
+        .query(authorizeRequest(clientId))
+        .expect(200);
+
+      expect(res.body.projects).toEqual([
+        { slug: notes.slug, name: "Ravi's Notes", ownerName: null },
+        { slug, name: "Saltmere", ownerName: "Dana" },
+      ]);
+    });
+
+    it("grants a GM's connection to a shared world and refuses a player's", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+      const mira = await join("PLAYER", "Mira");
+      const clientId = await registerClient();
+      const allow = (session: Session) =>
+        as(session, "post", "/v1/oauth/consent").send({
+          ...authorizeRequest(clientId),
+          decision: "allow",
+          projectSlug: slug,
+        });
+
+      const granted = await allow(ravi).expect(200);
+      const refused = await allow(mira).expect(403);
+
+      expect(new URL(granted.body.redirect).searchParams.get("code")).toMatch(
+        /\S/,
+      );
+      expect(refused.body.message).toBe(
+        "Your role in this world can't connect an AI app.",
+      );
+    });
+  });
+
   describe("credentials of members who lose access", () => {
     const PNG = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGM8ISfHAAZMEIqBgQEAEy4BCM4gtFgAAAAASUVORK5CYII=",
