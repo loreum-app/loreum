@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
-import type { BillingSummary, Project } from "@loreum/types";
+import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
+import { roleLabel } from "@/lib/members";
 import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
@@ -17,6 +18,9 @@ export default function ProjectsPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
+  // Worlds others own that the user is a member of; the API answers 404
+  // while collaboration is off.
+  const [shared, setShared] = useState<SharedWorld[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -30,12 +34,17 @@ export default function ProjectsPage() {
       api<Project[]>("/projects").catch(() => [] as Project[]),
       // The notice is informational; if the summary fails, show nothing.
       api<BillingSummary>("/billing/me").catch(() => null),
+      api<SharedWorld[]>("/memberships").catch(() => [] as SharedWorld[]),
     ])
-      .then(([projectList, summary]) => {
+      .then(([projectList, summary, sharedList]) => {
         setProjects(projectList);
+        setShared(sharedList);
         // So opening a project from the list paints in its theme at once.
         rememberProjectThemes(
-          projectList.map(({ slug, theme }) => ({ slug, theme })),
+          [...projectList, ...sharedList].map(({ slug, theme }) => ({
+            slug,
+            theme,
+          })),
         );
         setBilling(summary);
       })
@@ -137,6 +146,36 @@ export default function ProjectsPage() {
             </Link>
           ))}
         </div>
+      )}
+
+      {shared.length > 0 && (
+        <section className="mt-10">
+          <h2 className="mb-1 text-lg font-medium">Shared with you</h2>
+          <p className="mb-4 text-sm text-muted-foreground">
+            Worlds other people invited you to
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {shared.map((world) => (
+              <Link key={world.slug} href={`/projects/${world.slug}`}>
+                <Card className="transition-colors hover:border-foreground/20">
+                  <CardHeader>
+                    <div className="flex items-start justify-between gap-3">
+                      <CardTitle className="text-base">{world.name}</CardTitle>
+                      <span className="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                        {roleLabel(world.kind, world.role)}
+                      </span>
+                    </div>
+                    {world.description && (
+                      <CardDescription className="line-clamp-2">
+                        {world.description}
+                      </CardDescription>
+                    )}
+                  </CardHeader>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

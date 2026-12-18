@@ -1,0 +1,163 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { AcceptedInvite, InvitePreview } from "@loreum/types";
+import { Button, buttonVariants } from "@loreum/ui/button";
+import { api, ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import { roleLabel, withArticle } from "@/lib/members";
+import { signUpPath } from "@/lib/return-to";
+import { AuthShell } from "@/components/auth-shell";
+
+const CLOSED: Record<Exclude<InvitePreview["state"], "open">, string> = {
+  expired:
+    "This invite link has expired. Ask the person who sent it for a new one.",
+  revoked:
+    "This invite link was revoked. Ask the person who sent it for a new one.",
+  used_up:
+    "This invite link has been used. Ask the person who sent it for a new one.",
+};
+
+/**
+ * /invite/<token>: shows which world an invite link is for, and lets a
+ * signed-in person accept it. Someone signed out signs in or makes a free
+ * account and comes back here.
+ */
+export function InvitePage({ token }: { token: string }) {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+  const [preview, setPreview] = useState<InvitePreview | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [accepting, setAccepting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const path = `/invite/${encodeURIComponent(token)}`;
+
+  useEffect(() => {
+    api<InvitePreview>(`/invites/${encodeURIComponent(token)}`)
+      .then(setPreview)
+      .catch((err: unknown) =>
+        setLoadError(
+          err instanceof ApiError && err.status === 404
+            ? "This invite link doesn't exist. Check that you copied all of it."
+            : "Couldn't open this invite. Try again in a moment.",
+        ),
+      );
+  }, [token]);
+
+  const accept = async () => {
+    setAccepting(true);
+    setError(null);
+    try {
+      const joined = await api<AcceptedInvite>(
+        `/invites/${encodeURIComponent(token)}/accept`,
+        { method: "POST" },
+      );
+      router.push(`/projects/${joined.projectSlug}`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't accept the invite.",
+      );
+      setAccepting(false);
+    }
+  };
+
+  if (loadError) {
+    return (
+      <AuthShell
+        eyebrow="Invitation"
+        title="Invite not found"
+        description={loadError}
+      >
+        <Link href="/" className={buttonVariants({ variant: "outline" })}>
+          Go to Loreum
+        </Link>
+      </AuthShell>
+    );
+  }
+  if (!preview || authLoading) {
+    return (
+      <p className="py-24 text-center text-sm text-muted-foreground">
+        Loading...
+      </p>
+    );
+  }
+
+  const role = roleLabel(preview.world.kind, preview.role);
+  const description = (
+    <>
+      {preview.invitedBy} invited you to join <b>{preview.world.name}</b> as{" "}
+      {withArticle(role)}
+      {preview.role === "AUTHOR" && preview.isAdmin ? " with admin rights" : ""}
+      {preview.character ? `, playing ${preview.character.name}` : ""}.
+    </>
+  );
+
+  if (preview.state !== "open") {
+    return (
+      <AuthShell
+        eyebrow="Invitation"
+        title={`Join ${preview.world.name}`}
+        description={description}
+      >
+        <p role="alert" className="text-sm text-destructive">
+          {CLOSED[preview.state]}
+        </p>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Invitation"
+      title={`Join ${preview.world.name}`}
+      description={description}
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          {preview.role === "AUTHOR"
+            ? `${role}s edit the whole world and see everything in it.`
+            : preview.world.kind === "GAME"
+              ? `${role}s edit the characters assigned to them. Joining is free.`
+              : `${role}s read the world. Joining is free.`}
+        </p>
+        {user ? (
+          <>
+            <p className="text-sm">
+              You&apos;re signed in as{" "}
+              <b>{user.displayName || user.username}</b>.
+            </p>
+            <Button
+              className="w-full"
+              disabled={accepting}
+              onClick={() => void accept()}
+            >
+              {accepting ? "Joining..." : `Join ${preview.world.name}`}
+            </Button>
+          </>
+        ) : (
+          <div className="grid gap-2">
+            <Link
+              href={`/auth/signin?return_to=${encodeURIComponent(path)}`}
+              className={buttonVariants()}
+            >
+              Sign in to accept
+            </Link>
+            <Link
+              href={signUpPath(path)}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Create a free account
+            </Link>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    </AuthShell>
+  );
+}

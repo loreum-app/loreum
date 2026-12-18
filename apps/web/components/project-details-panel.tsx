@@ -13,6 +13,7 @@ import {
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
+import { useMembership } from "@/lib/members";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
 import type { Project, ProjectVisibility } from "@loreum/types";
@@ -89,6 +90,7 @@ export function ProjectDetailsPanel() {
   // A plain setting, saved as soon as it is switched. Turning it off hides
   // pronouns and keeps the stored ones.
   const pronouns = usePlainProjectSetting("usePronouns");
+  const membership = useMembership();
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
@@ -268,25 +270,29 @@ export function ProjectDetailsPanel() {
         </div>
       </div>
 
-      <div className="rounded-lg border border-destructive/40 p-4">
-        <h3 className="font-medium">Delete world</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Permanently removes this world and everything in it: entities, lore,
-          timeline, storyboard, and API keys.
-        </p>
-        <Button
-          type="button"
-          variant="destructive"
-          className="mt-3"
-          onClick={() => {
-            setConfirmName("");
-            setDeleteError(null);
-            setDeleteOpen(true);
-          }}
-        >
-          Delete world
-        </Button>
-      </div>
+      {/* Only the owner deletes a world; membership is null while
+          collaboration is off, when the owner is the only one here. */}
+      {(membership === null || membership.role === "OWNER") && (
+        <div className="rounded-lg border border-destructive/40 p-4">
+          <h3 className="font-medium">Delete world</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Permanently removes this world and everything in it: entities, lore,
+            timeline, storyboard, and API keys.
+          </p>
+          <Button
+            type="button"
+            variant="destructive"
+            className="mt-3"
+            onClick={() => {
+              setConfirmName("");
+              setDeleteError(null);
+              setDeleteOpen(true);
+            }}
+          >
+            Delete world
+          </Button>
+        </div>
+      )}
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent>
