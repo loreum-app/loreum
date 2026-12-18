@@ -254,6 +254,12 @@ export interface PlayerWriteChecks {
     updates: T,
   ): Promise<T>;
   galleryEdit(entitySlug: string): Promise<void>;
+  /** Runs a change to a character under the refused-name limit. */
+  rename<R>(
+    entitySlug: string,
+    updates: Record<string, unknown>,
+    run: () => Promise<R>,
+  ): Promise<R>;
 }
 
 /**
@@ -285,6 +291,19 @@ export class ToolRegistrar {
   ): Promise<T> {
     if (!this.isPlayer) return updates;
     return this.requirePlayerWrites().entityUpdate(entitySlug, updates);
+  }
+
+  /**
+   * Runs an entity update; a player's runs under the limit on refused names
+   * for their character (PlayerRenames).
+   */
+  async entityWrite<R>(
+    entitySlug: string,
+    updates: Record<string, unknown>,
+    run: () => Promise<R>,
+  ): Promise<R> {
+    if (!this.isPlayer) return run();
+    return this.requirePlayerWrites().rename(entitySlug, updates, run);
   }
 
   async checkGalleryEdit(entitySlug: string): Promise<void> {

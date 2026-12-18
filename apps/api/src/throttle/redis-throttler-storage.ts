@@ -80,6 +80,23 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
     }
   }
 
+  /**
+   * Whether going over the limit has blocked `key`, without counting a hit.
+   * False while Redis is unavailable, as increment allows then.
+   */
+  async isBlocked(key: string, throttlerName: string): Promise<boolean> {
+    try {
+      if (!this.redis.ready) throw new Error("Redis is not connected");
+      return (
+        (await this.redis.pttl(`throttle:${throttlerName}:${key}:block`)) > 0
+      );
+    } catch (error) {
+      this.metrics.rateLimitStorageFailures.inc();
+      this.logFailure(error);
+      return false;
+    }
+  }
+
   private logFailure(error: unknown) {
     const now = Date.now();
     if (now - this.lastFailureLog < FAILURE_LOG_INTERVAL_MS) return;

@@ -22,6 +22,7 @@ import {
   playerNameRefusal,
 } from "../world-access/player-edits";
 import { auditContextFromUser } from "../audit/audit.types";
+import { PlayerRenames } from "../world-access/player-renames";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -36,6 +37,7 @@ export class EntitiesController {
   constructor(
     private entitiesService: EntitiesService,
     private prisma: PrismaService,
+    private playerRenames: PlayerRenames,
   ) {}
 
   @WorldAccess("author")
@@ -98,12 +100,14 @@ export class EntitiesController {
     if (viewer.role === "PLAYER") {
       // A player changes only their own character, and only some fields;
       // links and the result follow their visibility.
-      const changes = await playerEntityUpdate(this.prisma, viewer, slug, {
-        ...dto,
+      return this.playerRenames.guard(viewer, slug, { ...dto }, async () => {
+        const changes = await playerEntityUpdate(this.prisma, viewer, slug, {
+          ...dto,
+        });
+        return this.entitiesService
+          .update(project.id, slug, changes, audit, await viewer.visibility())
+          .catch(playerNameRefusal(changes));
       });
-      return this.entitiesService
-        .update(project.id, slug, changes, audit, await viewer.visibility())
-        .catch(playerNameRefusal(changes));
     }
     const { relabels, relabelsFromGender, ...changes } = dto;
     // Null, like an omitted list, means no relabels: a plain update.

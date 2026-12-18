@@ -29,6 +29,7 @@ import { ImagesService } from "../images/images.service";
 import { GalleryService } from "../images/gallery.service";
 import { RemoteImageFetcher } from "../images/remote-image";
 import { AppConfig } from "../config/app.config";
+import { PlayerRenames } from "../world-access/player-renames";
 import { PrismaService } from "../prisma/prisma.service";
 import { McpAuthContext } from "../oauth/oauth.types";
 import { mcpContextFromAuthInfo } from "./mcp-auth.guard";
@@ -107,6 +108,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private prisma: PrismaService,
     private commentsService: CommentsService,
     private notesService: NotesService,
+    private playerRenames: PlayerRenames,
   ) {}
 
   onModuleInit() {
@@ -203,6 +205,13 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
             await mcpViewer(this.worldAccess, ctx, "write"),
             entitySlug,
             updates,
+          ),
+        rename: async (entitySlug, updates, run) =>
+          this.playerRenames.guard(
+            await mcpViewer(this.worldAccess, ctx, "write"),
+            entitySlug,
+            updates,
+            run,
           ),
         galleryEdit: async (entitySlug) => {
           await assertOwnCharacter(

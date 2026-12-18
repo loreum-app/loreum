@@ -707,26 +707,33 @@ export function registerEntityTools(
         : updateEntityInput,
     },
     async ({ entitySlug, ...given }) => {
-      const updates = await reg.checkedEntityUpdate(entitySlug, given);
-      const before =
-        updates.character?.gender !== undefined
-          ? await entities.findBySlug(ctx.projectId, entitySlug)
-          : null;
-      const updated = await entities
-        .update(
-          ctx.projectId,
-          entitySlug,
-          updates as UpdateEntityDto,
-          auditContextFromMcp(ctx),
-          await reg.visibility(),
-        )
-        .catch(
-          reg.isPlayer
-            ? playerNameRefusal(updates as Record<string, unknown>)
-            : (error: unknown) => {
-                throw error;
-              },
-        );
+      const { before, updated } = await reg.entityWrite(
+        entitySlug,
+        given,
+        async () => {
+          const updates = await reg.checkedEntityUpdate(entitySlug, given);
+          const before =
+            updates.character?.gender !== undefined
+              ? await entities.findBySlug(ctx.projectId, entitySlug)
+              : null;
+          const updated = await entities
+            .update(
+              ctx.projectId,
+              entitySlug,
+              updates as UpdateEntityDto,
+              auditContextFromMcp(ctx),
+              await reg.visibility(),
+            )
+            .catch(
+              reg.isPlayer
+                ? playerNameRefusal(updates as Record<string, unknown>)
+                : (error: unknown) => {
+                    throw error;
+                  },
+            );
+          return { before, updated };
+        },
+      );
       const { entityTags, ...rest } = updated;
       const result = withoutHiddenPronouns(
         { ...rest, tags: entityTags.map((t) => t.tag.name) },

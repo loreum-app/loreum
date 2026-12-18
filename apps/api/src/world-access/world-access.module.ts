@@ -4,6 +4,7 @@ import { WorldAccessService } from "./world-access.service";
 import { WorldAccessGuard } from "./world-access.guard";
 import { WorldRouteCheck } from "./world-route-check";
 import { VisibilityVersions } from "./visibility-versions";
+import { PlayerRenames } from "./player-renames";
 
 // Global: almost every module has world routes that use WorldAccessGuard.
 @Global()
@@ -14,7 +15,13 @@ import { VisibilityVersions } from "./visibility-versions";
     WorldAccessGuard,
     WorldRouteCheck,
     VisibilityVersions,
+    PlayerRenames,
   ],
-  exports: [WorldAccessService, WorldAccessGuard, VisibilityVersions],
+  exports: [
+    WorldAccessService,
+    WorldAccessGuard,
+    VisibilityVersions,
+    PlayerRenames,
+  ],
 })
 export class WorldAccessModule {}
