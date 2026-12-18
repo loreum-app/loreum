@@ -445,7 +445,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "World members",
         description:
-          "Invite people to a world with an invite link and give each a role",
+          "Invite people to a world with an invite link, give each a role, and choose who stays active when your plan changes",
         status: "in-progress",
       },
       {

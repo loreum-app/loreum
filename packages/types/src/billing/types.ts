@@ -1,3 +1,5 @@
+import type { WorldKind } from "../members";
+
 export type Plan = "FREE" | "PRO" | "TEAM";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
@@ -57,6 +59,41 @@ export interface OverLimitNotice {
   worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
 }
 
+/**
+ * An account whose plan no longer covers all its Authors/GMs, or all the
+ * players of a world (see the API's PlanLimitsService). Members past the
+ * limits stay active until `readOnlyAfter` and are read-only after it; the
+ * owner chooses who stays on each world's Members page.
+ */
+export interface MemberLimitNotice {
+  /** When the owner was told. ISO date. */
+  since: string;
+  /** When the members past the limits become read-only, or became so. ISO date. */
+  readOnlyAfter: string;
+  /** Set when the owner's worlds have more Authors/GMs than the plan's seats. */
+  authors:
+    | (MemberLimitCount & {
+        /** The worlds the Authors/GMs are in, by name. */
+        worlds: { id: string; slug: string; name: string; kind: WorldKind }[];
+      })
+    | null;
+  /** The worlds with more players than the plan allows. */
+  worlds: ({
+    id: string;
+    slug: string;
+    name: string;
+    kind: WorldKind;
+  } & MemberLimitCount)[];
+}
+
+export interface MemberLimitCount {
+  limit: number;
+  /** Members the limit counts, read-only ones included. */
+  count: number;
+  /** The kinds of world the members are in, to name the role. */
+  kinds: WorldKind[];
+}
+
 /** Where the plan an account holds comes from. */
 export type PlanSource = "complimentary" | "paid" | "free";
 
@@ -101,6 +138,8 @@ export interface BillingSummary {
   canManageBilling: boolean;
   /** Set while the account has more worlds than its plan allows. */
   overLimit: OverLimitNotice | null;
+  /** Set while the account has more members than its plan allows. */
+  membersOverLimit: MemberLimitNotice | null;
   /**
    * The new worlds the plan allows and how many the account has made, by the
    * rule the API applies when a world is created. Null while billing is off

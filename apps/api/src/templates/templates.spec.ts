@@ -599,6 +599,24 @@ describe("World templates (integration)", () => {
     expect(await prisma.itemType.count()).toBe(0);
   });
 
+  it("makes a template world the template's kind unless the owner chose another", async () => {
+    const campaign = await createWorld("5e-campaign", "Saltmere");
+    const novel = await call("post", "/templates/5e-campaign/worlds", {
+      name: "Saltmere Novel",
+      kind: "STORY",
+    }).expect(201);
+
+    const kinds = await prisma.project.findMany({
+      where: { id: { in: [campaign.id, novel.body.id] } },
+      select: { name: true, kind: true },
+      orderBy: { name: "asc" },
+    });
+    expect(kinds).toEqual([
+      { name: "Saltmere", kind: "GAME" },
+      { name: "Saltmere Novel", kind: "STORY" },
+    ]);
+  });
+
   it("refuses an unknown template without creating a world", async () => {
     const res = await call("post", "/templates/space-opera/worlds", {
       name: "Nowhere",
@@ -610,17 +628,20 @@ describe("World templates (integration)", () => {
     expect(await prisma.project.count()).toBe(0);
   });
 
-  it("lists the templates with the SRD attribution on the 5e campaign", async () => {
+  it("lists the templates with their kind of world and the SRD attribution on the 5e campaign", async () => {
     const res = await call("get", "/templates").expect(200);
 
     expect(
-      res.body.map((t: { key: string; attribution: string | null }) => [
-        t.key,
-        t.attribution,
-      ]),
+      res.body.map(
+        (t: { key: string; attribution: string | null; worldKind: string }) => [
+          t.key,
+          t.worldKind,
+          t.attribution,
+        ],
+      ),
     ).toEqual([
-      ["5e-campaign", FIFTH_EDITION_CAMPAIGN.attribution],
-      ["fantasy-novel", null],
+      ["5e-campaign", "GAME", FIFTH_EDITION_CAMPAIGN.attribution],
+      ["fantasy-novel", "STORY", null],
     ]);
     expect(FIFTH_EDITION_CAMPAIGN.attribution).toBe(
       'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.',

@@ -77,6 +77,35 @@ export function grantAllows(
 }
 
 /**
+ * Whether the person may connect an AI client (MCP) to the world, by API key
+ * or OAuth. The MCP endpoint checks every request with it and the OAuth
+ * consent page lists the worlds it allows, so the two can't disagree. The
+ * MCP tools are author tools that don't filter what they read for a player,
+ * so a player can't connect until they do.
+ */
+export function canConnectMcp(grant: WorldAccessGrant): boolean {
+  return grantAllows(grant, "author");
+}
+
+/**
+ * The status that applies to a member row. A member made read-only by the
+ * owner's plan ("plan_limit") is active again while billing is off, when no
+ * plan limit applies, matching how read-only worlds are treated.
+ */
+export function memberStatusInEffect(
+  member: { status: "ACTIVE" | "READ_ONLY"; statusReason: string | null },
+  billingEnabled: boolean,
+): "ACTIVE" | "READ_ONLY" {
+  return member.status === "READ_ONLY" &&
+    (member.statusReason !== PLAN_LIMIT_REASON || billingEnabled)
+    ? "READ_ONLY"
+    : "ACTIVE";
+}
+
+/** WorldMember.statusReason of a member the owner's plan made read-only. */
+export const PLAN_LIMIT_REASON = "plan_limit";
+
+/**
  * The person making a request, and the credential they used when it is not
  * a signed-in session. Credentials act as the user who created them.
  */

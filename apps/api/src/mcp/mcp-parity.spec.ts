@@ -170,6 +170,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: a connection must not manage invites.",
   "PATCH projects/:projectSlug/members/:memberId":
     "Membership, session-only: roles and admin rights.",
+  "PUT projects/:projectSlug/members/:memberId/kept":
+    "Membership: who stays active under the owner's plan is the owner's choice in the web app.",
   "PATCH projects/:projectSlug/members/:memberId/abilities":
     "Membership, session-only: a player's abilities.",
   "PUT projects/:projectSlug/members/:memberId/characters":

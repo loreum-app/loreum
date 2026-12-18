@@ -46,8 +46,9 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "oauth-client-prune", data: {} },
     );
 
-    // Makes worlds past a plan's limit read-only once their notice period
-    // ends (PlanLimitsService). Hourly, so the switch is at most an hour late.
+    // Makes worlds and members past a plan's limits read-only once their
+    // notice period ends (PlanLimitsService). Hourly, so the switch is at
+    // most an hour late.
     await this.maintenanceQueue.upsertJobScheduler(
       "plan-limits-scheduler",
       { pattern: "20 * * * *" }, // 20 minutes past every hour

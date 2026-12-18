@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { MoreHorizontal, Plus } from "lucide-react";
 import type {
   Entity,
   MemberAllowance,
   WorldInviteView,
   WorldKind,
+  WorldMemberLimitNotice,
   WorldMembersResponse,
   WorldMemberView,
 } from "@loreum/types";
@@ -65,6 +67,7 @@ export function MembersPanel() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [abilityError, setAbilityError] = useState<string | null>(null);
+  const [keepError, setKeepError] = useState<string | null>(null);
   const kind = usePlainProjectSetting("kind");
 
   const load = useCallback(
@@ -114,13 +117,33 @@ export function MembersPanel() {
     return <p className="text-sm text-muted-foreground">Loading...</p>;
   }
 
-  const { world, viewer, members, invites, allowance } = data;
+  const { world, viewer, members, invites, allowance, limitNotice } = data;
   const author = roleLabel(world.kind, "AUTHOR");
   const player = roleLabel(world.kind, "PLAYER");
   const isOwner = viewer.role === "OWNER";
   const owner = members.find((m) => m.role === "OWNER")!;
   const memberUrl = (m: WorldMemberView, suffix = "") =>
     `/projects/${world.slug}/members/${m.id}${suffix}`;
+
+  // A plan with no Author/GM seats can keep none of them active.
+  const canKeep = (m: WorldMemberView) =>
+    isOwner && !(m.role === "AUTHOR" && limitNotice?.authors?.limit === 0);
+
+  const keep = async (m: WorldMemberView, kept: boolean) => {
+    setKeepError(null);
+    try {
+      setData(
+        await api<WorldMembersResponse>(memberUrl(m, "/kept"), {
+          method: "PUT",
+          body: JSON.stringify({ kept }),
+        }),
+      );
+    } catch (err) {
+      setKeepError(
+        err instanceof ApiError ? err.message : "Couldn't save your choice.",
+      );
+    }
+  };
 
   const menuFor = (m: WorldMemberView) => {
     if (!viewer.isAdmin || m.role === "OWNER" || m.userId === viewer.userId) {
@@ -141,6 +164,16 @@ export function MembersPanel() {
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
+          {m.overLimit && canKeep(m) && (
+            <>
+              <DropdownMenuItem
+                onClick={() => void keep(m, !m.overLimit!.kept)}
+              >
+                {m.overLimit.kept ? "Stop keeping active" : "Keep active"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           {m.role === "PLAYER" && (
             <DropdownMenuItem onClick={() => setAssigning(m)}>
               Assign characters
@@ -378,6 +411,19 @@ export function MembersPanel() {
         </p>
       )}
 
+      {limitNotice && (
+        <LimitNoticeBanner
+          notice={limitNotice}
+          kind={world.kind}
+          chooser={isOwner ? null : firstName(owner.name)}
+        />
+      )}
+      {keepError && (
+        <p role="alert" className="text-sm text-destructive">
+          {keepError}
+        </p>
+      )}
+
       {!viewer.isAdmin && (
         <div className="rounded-lg border border-l-2 border-l-signal bg-signal/5 px-4 py-2.5 text-sm">
           {adminNames} can invite people and change roles. Ask one of them if
@@ -426,6 +472,15 @@ export function MembersPanel() {
                   <td className="px-4 py-3">{adminCell(m)}</td>
                   <td className="px-4 py-3">
                     <Status readOnly={m.status === "READ_ONLY"} />
+                    {limitNotice && m.overLimit && (
+                      <LimitFate
+                        member={m}
+                        notice={limitNotice}
+                        kept={m.overLimit.kept}
+                        staysActive={m.overLimit.staysActive}
+                        chooser={isOwner ? null : firstName(owner.name)}
+                      />
+                    )}
                   </td>
                   <td className="px-2 py-3">{menuFor(m)}</td>
                 </tr>
@@ -724,6 +779,117 @@ function PendingChange({
       )}
     </ConfirmMemberDialog>
   );
+}
+
+/**
+ * The owner's notice that their plan no longer covers everyone here: what
+ * is over, when the members past it become read-only, and how to choose.
+ */
+function LimitNoticeBanner({
+  notice,
+  kind,
+  chooser,
+}: {
+  notice: WorldMemberLimitNotice;
+  kind: WorldKind;
+  /** The owner's name when someone else is looking; only the owner chooses. */
+  chooser: string | null;
+}) {
+  const author = roleLabel(kind, "AUTHOR");
+  const player = roleLabel(kind, "PLAYER");
+  const date = formatLongDate(notice.readOnlyAfter);
+  // The owner reads "your plan"; an admin reads whose plan it is.
+  const plan = chooser ? `${chooser}'s plan` : "your plan";
+  const Plan = chooser ? plan : "Your plan";
+  const worlds = chooser ? `${chooser}'s worlds` : "your worlds";
+  const choose = chooser
+    ? `${chooser} chooses who stays from this page`
+    : "Use Keep active to choose who stays";
+  const counts: string[] = [];
+  if (notice.authors) {
+    counts.push(
+      notice.authors.limit === 0
+        ? `${Plan} doesn't include ${author}s, and ${worlds} have ${notice.authors.count}.`
+        : `${Plan} has ${notice.authors.limit === 1 ? "1 seat" : `${notice.authors.limit} seats`} for ${author}s, and ${worlds} have ${notice.authors.count}.`,
+    );
+  }
+  if (notice.players) {
+    counts.push(
+      `This world has ${notice.players.count} ${player.toLowerCase()}s, and ${plan} allows ${notice.players.limit}.`,
+    );
+  }
+  return (
+    <div
+      role="status"
+      className="space-y-1.5 rounded-lg border border-warning/40 border-l-2 border-l-warning bg-warning/5 px-4 py-3 text-sm"
+    >
+      <p className="font-medium">
+        {notice.passed
+          ? `Some members are read-only because of ${plan}`
+          : `${Plan} doesn't cover everyone here after ${date}`}
+      </p>
+      <p>{counts.join(" ")}</p>
+      <p className="text-muted-foreground">
+        {notice.passed
+          ? `Since ${date}, the members past ${plan}'s limits can read the world but can't change it. ${choose}; adding seats or changing the plan makes everyone active again.`
+          : `On ${date}, the members marked below become read-only: they can still read the world but can't change it. ${choose}; otherwise the people who joined most recently become read-only first. Nothing is deleted.`}
+        {!chooser && (
+          <>
+            {" "}
+            <Link
+              href="/account#plan"
+              className="text-foreground underline underline-offset-2"
+            >
+              Change your plan
+            </Link>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** Under a member's status while the notice is open: what happens to them. */
+function LimitFate({
+  member,
+  notice,
+  kept,
+  staysActive,
+  chooser,
+}: {
+  member: WorldMemberView;
+  notice: WorldMemberLimitNotice;
+  kept: boolean;
+  staysActive: boolean;
+  /** The owner's name when someone else is looking. */
+  chooser: string | null;
+}) {
+  let text: string;
+  if (staysActive) {
+    text = kept ? `Kept active by ${chooser ?? "you"}` : "Stays active";
+  } else if (notice.passed || member.status === "READ_ONLY") {
+    text = "Past the plan's limit";
+  } else {
+    text = `Read-only from ${formatDate(notice.readOnlyAfter)}`;
+  }
+  return (
+    <div
+      className={cn(
+        "mt-0.5 text-xs",
+        staysActive ? "text-muted-foreground" : "text-warning",
+      )}
+    >
+      {text}
+    </div>
+  );
+}
+
+function formatLongDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 }
 
 function UsageLine({

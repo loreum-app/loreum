@@ -4,6 +4,7 @@ import {
   Get,
   Header,
   HttpCode,
+  HttpException,
   Logger,
   Post,
   Query,
@@ -94,6 +95,14 @@ function sendOAuthError(
     }
     res.status(status).json(err.toResponseBody());
     return;
+  }
+  // An HTTP refusal, such as a world the user's role can't connect, is an
+  // expected answer: Nest sends it, and the log says why.
+  if (err instanceof HttpException && err.getStatus() < 500) {
+    logger.warn(
+      `${where} client=${clientId ?? "?"} -> ${err.getStatus()} refused: ${err.message}`,
+    );
+    throw err;
   }
   logger.error(
     `${where} client=${clientId ?? "?"} unexpected error`,

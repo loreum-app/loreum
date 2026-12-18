@@ -8,6 +8,10 @@
 - An author can add a session note to the world, as an event's description or a new lore article.
 - Members can download the notes they wrote, and world backups include comments and shared notes.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
+- The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
+- When your plan stops covering everyone in your worlds, you get 30 days to choose who stays active; the others become read-only until there is room again.
+- The page for connecting an AI app lists the worlds you belong to where your role can connect one.
+- The history names the person behind each change, including changes made with their API keys and AI apps.
 - The Features section has a page for maps and journeys.
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.

@@ -39,6 +39,35 @@ export interface WorldMemberView {
   abilities: MemberAbilities;
   /** ISO date; the world's creation for the owner. */
   joinedAt: string;
+  /**
+   * Shown to the owner and Authors/GMs with admin rights while the owner's
+   * plan doesn't cover everyone in this member's group (see
+   * WorldMemberLimitNotice); null otherwise.
+   */
+  overLimit: {
+    /** The owner chose to keep them active. */
+    kept: boolean;
+    /** Whether they stay active after the deadline, by choice or by default. */
+    staysActive: boolean;
+  } | null;
+}
+
+/**
+ * The owner's plan no longer covers this world's Authors/GMs or players.
+ * Until `readOnlyAfter` everyone stays active; after it, the members whose
+ * `overLimit.staysActive` is false are read-only. The owner chooses who
+ * stays; without a choice the people who joined most recently become
+ * read-only first.
+ */
+export interface WorldMemberLimitNotice {
+  /** ISO date. */
+  readOnlyAfter: string;
+  /** The deadline has passed. */
+  passed: boolean;
+  /** Authors/GMs across the owner's worlds, when there are more than seats. */
+  authors: { limit: number; count: number } | null;
+  /** This world's players, when there are more than the plan allows. */
+  players: { limit: number; count: number } | null;
 }
 
 /** What a player may do beyond reading; set by the world's admins. */
@@ -102,6 +131,17 @@ export interface WorldMembersResponse {
   invites: WorldInviteView[];
   /** The owner's plan limits; null unless the viewer has admin rights. */
   allowance: MemberAllowance | null;
+  /**
+   * Shown to the owner and Authors/GMs with admin rights while the owner's
+   * plan doesn't cover everyone; null otherwise. Only the owner chooses who
+   * stays active.
+   */
+  limitNotice: WorldMemberLimitNotice | null;
+}
+
+/** PUT /projects/:slug/members/:memberId/kept */
+export interface KeepMemberRequest {
+  kept: boolean;
 }
 
 /** GET /projects/:slug/members/me */
