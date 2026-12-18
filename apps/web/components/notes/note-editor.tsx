@@ -73,6 +73,14 @@ export function NoteEditor({
   const { user } = useAuth();
   // Only the writer changes who reads a note.
   const isWriter = note === null || note.author.userId === user?.id;
+  // The writer and the world's authors change a note's session; others who
+  // may edit a party note change its text only.
+  const canEditSession = isWriter || isAuthor;
+  // A note about an event the viewer can't read keeps it: they can't see it
+  // to change it, and the API refuses to clear it for them.
+  const eventHidden = note !== null && note.isSessionNote && !note.event;
+  const initialEventId = note?.event?.id ?? null;
+  const initialSessionDate = note?.sessionDate ?? "";
 
   useEffect(() => {
     if (!editable) return;
@@ -91,11 +99,15 @@ export function NoteEditor({
     setSaving(true);
     setError(null);
     try {
+      // The session goes with the save only when the viewer changed it, so
+      // saving the text never clears an event the viewer didn't touch.
       const fields = {
         title,
         body,
-        timelineEventId: eventId,
-        sessionDate: sessionDate || null,
+        ...(eventId !== initialEventId && { timelineEventId: eventId }),
+        ...(sessionDate !== initialSessionDate && {
+          sessionDate: sessionDate || null,
+        }),
       };
       const saved = note
         ? await api<MemberNoteView>(
@@ -175,7 +187,10 @@ export function NoteEditor({
     </p>
   );
 
-  const addedToWorld = note?.addedToWorld && (
+  const addedToWorld = note?.isAddedToWorld && !note.addedToWorld && (
+    <p className="text-sm">Added to the world.</p>
+  );
+  const addedToWorldLink = note?.addedToWorld && (
     <p className="text-sm">
       Added to the world as{" "}
       <Link
@@ -229,6 +244,7 @@ export function NoteEditor({
           {note.body}
         </CommentMarkdown>
         {addedToWorld}
+        {addedToWorldLink}
         {addActions}
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -286,7 +302,7 @@ export function NoteEditor({
         </div>
         <div className="space-y-1.5">
           <Label>Session about</Label>
-          {events ? (
+          {events && canEditSession && !eventHidden ? (
             <Select
               items={Object.fromEntries(events.map((e) => [e.id, e.name]))}
               value={eventId}
@@ -306,7 +322,8 @@ export function NoteEditor({
             </Select>
           ) : (
             <p className="py-2 text-sm text-muted-foreground">
-              {note?.event?.name ?? "Not a session note"}
+              {note?.event?.name ??
+                (eventHidden ? "An event you can't see" : "Not a session note")}
             </p>
           )}
         </div>
@@ -316,6 +333,7 @@ export function NoteEditor({
             id="note-session-date"
             type="date"
             value={sessionDate}
+            disabled={!canEditSession}
             onChange={(e) => setSessionDate(e.target.value)}
           />
         </div>
@@ -347,6 +365,7 @@ export function NoteEditor({
         )}
       </div>
       {addedToWorld}
+      {addedToWorldLink}
       {addActions}
     </form>
   );

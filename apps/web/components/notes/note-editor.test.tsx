@@ -46,6 +46,7 @@ const SESSION_NOTE: MemberNoteView = {
   },
   isSessionNote: true,
   sessionDate: "2026-12-12",
+  isAddedToWorld: false,
   addedToWorld: null,
   createdAt: "2026-12-12T20:00:00.000Z",
   updatedAt: "2026-12-12T21:00:00.000Z",
@@ -54,14 +55,18 @@ const SESSION_NOTE: MemberNoteView = {
   canAddToWorld: true,
 };
 
-function renderEditor(onSaved = vi.fn()) {
+function renderEditor(
+  onSaved = vi.fn(),
+  note: MemberNoteView = SESSION_NOTE,
+  isAuthor = true,
+) {
   render(
     <NoteEditor
       projectSlug="saltmere"
       kind="GAME"
-      note={SESSION_NOTE}
+      note={note}
       canWriteParty
-      isAuthor
+      isAuthor={isAuthor}
       onSaved={onSaved}
       onDeleted={vi.fn()}
     />,
@@ -99,7 +104,11 @@ describe("NoteEditor", () => {
   });
 
   it("adds a session note to its event's description", async () => {
-    const added = { ...SESSION_NOTE, addedToWorld: SESSION_NOTE.event };
+    const added = {
+      ...SESSION_NOTE,
+      isAddedToWorld: true,
+      addedToWorld: SESSION_NOTE.event,
+    };
     mockedApi.mockImplementation(async (path) =>
       path.endsWith("/add-to-world") ? added : [],
     );
@@ -116,5 +125,47 @@ describe("NoteEditor", () => {
       "/projects/saltmere/notes/n1/add-to-world",
       { method: "POST", body: JSON.stringify({ to: "event" }) },
     );
+  });
+  it("saves only the text of a session note whose event the writer can't see", async () => {
+    mockedApi.mockImplementation(async (path, options) =>
+      options?.method === "PATCH" ? SESSION_NOTE : [],
+    );
+    renderEditor(
+      vi.fn(),
+      {
+        ...SESSION_NOTE,
+        author: {
+          userId: "ravi",
+          name: "Ravi",
+          avatarUrl: null,
+          role: "PLAYER",
+        },
+        event: null,
+      },
+      false,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mockedApi.mock.calls.some(([, o]) => o?.method === "PATCH")).toBe(
+        true,
+      ),
+    );
+    const patch = mockedApi.mock.calls.find(([, o]) => o?.method === "PATCH");
+    expect(JSON.parse(patch![1]!.body as string)).toEqual({
+      title: "Feast night",
+      body: "We met the duke.",
+      baseUpdatedAt: "2026-12-12T21:00:00.000Z",
+    });
+    expect(screen.getByText("An event you can't see")).toBeInTheDocument();
+  });
+
+  it("doesn't let another party member change the session", async () => {
+    mockedApi.mockImplementation(async () => []);
+    renderEditor(vi.fn(), SESSION_NOTE, false);
+
+    expect(screen.getByLabelText("Played on")).toBeDisabled();
+    expect(screen.queryByLabelText("Session about")).not.toBeInTheDocument();
   });
 });
