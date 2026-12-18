@@ -274,9 +274,9 @@ function hiddenFor(
 
 /**
  * Where a world's version is read: a counter that every committed change to
- * the world, and every change to who plays which character, moves on (see
- * VisibilityVersions). Null when no version is known, such as while Redis is
- * down; the world's hiding is then loaded afresh.
+ * the world moves on (see VisibilityVersions). Null when no version is
+ * known, such as while Redis is down; the world's hiding is then loaded
+ * afresh.
  */
 type WorldVersionSource = (projectId: string) => Promise<string | null>;
 
@@ -286,7 +286,7 @@ const MAX_CACHED_WORLDS = 200;
  * How long a cached hiding is used at most, even when its version hasn't
  * moved: a bound on staleness should a version bump be lost.
  */
-const MAX_CACHE_AGE_MS = 60_000;
+export const MAX_CACHE_AGE_MS = 60_000;
 const cachedHiding = new Map<
   string,
   { version: string; at: number; hiding: Promise<WorldHiding> }

@@ -113,9 +113,19 @@ export class AuditController {
         }
         throw error;
       });
+    // A player gets the entry as their history shows it (findOne), through
+    // the same field allow-list.
     const [entry] = await this.auditLedger.withoutHiddenPronouns(
       viewer.project.id,
-      [undone],
+      [
+        player
+          ? await this.auditLedger.findById(
+              viewer.project.id,
+              undone.id,
+              player,
+            )
+          : undone,
+      ],
     );
     return entry;
   }

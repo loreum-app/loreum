@@ -344,6 +344,32 @@ export function hides(
   return !!cutoff && !!id && cutoff[set].has(id);
 }
 
+/** The name a reader sees an entity by: the one it goes by at the cutoff. */
+export function shownName(
+  cutoff: StoryCutoff | null,
+  entity: { id: string; name: string },
+): string {
+  return cutoff?.asOf.get(entity.id)?.name ?? entity.name;
+}
+
+/**
+ * Entities, already ordered by stored name, reordered by the name the reader
+ * sees, then by id. An order by the stored name would place an entity by a
+ * name the reader may not know yet. Returns the rows as they are when no
+ * entity goes by another name at the cutoff.
+ */
+export function inShownNameOrder<T extends { id: string; name: string }>(
+  cutoff: StoryCutoff | null,
+  rows: T[],
+): T[] {
+  if (!cutoff?.asOf.size) return rows;
+  return [...rows].sort(
+    (a, b) =>
+      shownName(cutoff, a).localeCompare(shownName(cutoff, b)) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
 /** Event fields an open event keeps; everything else is left out. */
 const OPEN_EVENT_FIELDS = [
   "id",

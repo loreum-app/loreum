@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { playerNameRefusal } from "../../world-access/player-edits";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
 import {
@@ -711,13 +712,21 @@ export function registerEntityTools(
         updates.character?.gender !== undefined
           ? await entities.findBySlug(ctx.projectId, entitySlug)
           : null;
-      const updated = await entities.update(
-        ctx.projectId,
-        entitySlug,
-        updates as UpdateEntityDto,
-        auditContextFromMcp(ctx),
-        await reg.visibility(),
-      );
+      const updated = await entities
+        .update(
+          ctx.projectId,
+          entitySlug,
+          updates as UpdateEntityDto,
+          auditContextFromMcp(ctx),
+          await reg.visibility(),
+        )
+        .catch(
+          reg.isPlayer
+            ? playerNameRefusal(updates as Record<string, unknown>)
+            : (error: unknown) => {
+                throw error;
+              },
+        );
       const { entityTags, ...rest } = updated;
       const result = withoutHiddenPronouns(
         { ...rest, tags: entityTags.map((t) => t.tag.name) },

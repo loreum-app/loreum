@@ -1,4 +1,10 @@
-import { ForbiddenException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from "@nestjs/common";
+import { referenceKey } from "@loreum/references";
 import type { Tx } from "../audit/record-snapshot";
 import { readerUserId, type WorldViewer } from "./world-viewer";
 
@@ -107,6 +113,7 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   }
   if (refused.length) refuse(refused);
   await assertOwnImageMentions(db, viewer, entityId, dto);
+  await assertNamesFree(db, viewer.project.id, entityId, dto);
   if (dto.names === undefined && dto.namesPatch === undefined) return dto;
 
   const visibility = await viewer.visibility();
@@ -278,4 +285,76 @@ async function assertOwnImageMentions(
       "Players can show only pictures they uploaded; upload the picture first",
     );
   }
+}
+
+/** The one answer a player's name gets when it can't be used, whatever the reason. */
+export const PLAYER_NAME_REFUSED = "Choose a different name.";
+
+/**
+ * Throws unless every name a player gives their character, main or other,
+ * is one no other record of the world can be linked by: no entity's name
+ * or other name, lore article's title, or event's name, visible or hidden,
+ * reads the same. Renaming rewrites the links to the character, and a
+ * shared name would send an author's [[link]] to another record, a hidden
+ * one included. The answer is the same whatever the clash, so it says only
+ * that some record has the name, not which or what kind.
+ */
+async function assertNamesFree(
+  db: Tx,
+  projectId: string,
+  entityId: string,
+  dto: Record<string, unknown>,
+): Promise<void> {
+  const patch = dto.namesPatch as NamesPatchInput | undefined;
+  const wanted = [
+    ...(typeof dto.name === "string" ? [dto.name] : []),
+    ...((dto.names as NameInput[] | undefined) ?? []).map((n) => n.name),
+    ...(patch?.add ?? []).map((n) => n.name),
+    ...(patch?.update ?? []).flatMap((n) => (n.name ? [n.name] : [])),
+  ].filter((name) => typeof name === "string" && name.trim());
+  if (!wanted.length) return;
+  const keys = new Set(wanted.map((name) => referenceKey(name)));
+  const [entities, names, lore, events] = await Promise.all([
+    db.entity.findMany({
+      where: { projectId, id: { not: entityId } },
+      select: { name: true },
+    }),
+    db.entityName.findMany({
+      where: { entity: { projectId }, entityId: { not: entityId } },
+      select: { name: true },
+    }),
+    db.loreArticle.findMany({ where: { projectId }, select: { title: true } }),
+    db.timelineEvent.findMany({ where: { projectId }, select: { name: true } }),
+  ]);
+  const taken = [
+    ...entities.map((e) => e.name),
+    ...names.map((n) => n.name),
+    ...lore.map((a) => a.title),
+    ...events.map((e) => e.name),
+  ];
+  if (taken.some((name) => keys.has(referenceKey(name)))) {
+    throw new BadRequestException(PLAYER_NAME_REFUSED);
+  }
+}
+
+/**
+ * For a player's change that names their character: turns any refusal the
+ * write gives into PLAYER_NAME_REFUSED, so no refusal says more about the
+ * world's other names than the shared-name check does. Other refusals pass.
+ */
+export function playerNameRefusal(changes: Record<string, unknown>) {
+  const names =
+    changes.name !== undefined ||
+    changes.names !== undefined ||
+    changes.namesPatch !== undefined;
+  return (error: unknown): never => {
+    if (
+      names &&
+      (error instanceof BadRequestException ||
+        error instanceof ConflictException)
+    ) {
+      throw new BadRequestException(PLAYER_NAME_REFUSED);
+    }
+    throw error;
+  };
 }

@@ -1,3 +1,4 @@
+import { inShownNameOrder } from "../projects/story-cutoff";
 import {
   BadRequestException,
   ConflictException,
@@ -471,19 +472,13 @@ export class EntitiesService {
     name: string,
     itemTypeId: string | null,
     excludeEntityId?: string,
-    writer: Visibility = Visibility.all(),
   ) {
-    // A name only a hidden record has is free for a restricted writer:
-    // refusing it would tell them the hidden record exists.
     const clash = await db.entity.findFirst({
       where: {
         projectId,
         type,
         name: { equals: name.trim(), mode: "insensitive" },
-        AND: [
-          writer.where.entity(),
-          excludeEntityId ? { id: { not: excludeEntityId } } : {},
-        ],
+        ...(excludeEntityId && { id: { not: excludeEntityId } }),
         ...(type === "ITEM" && { item: { is: { itemTypeId } } }),
       },
       select: { id: true },
@@ -914,7 +909,7 @@ export class EntitiesService {
       this.usesPronouns(projectId),
     ]);
     return this.imageUrls.resolve(
-      rows.map((row) =>
+      inShownNameOrder(visibility.hidden, rows).map((row) =>
         withPronounsView(
           withStatusViews(withNameViews(row, calendar), calendar),
           usePronouns,
@@ -1263,7 +1258,6 @@ export class EntitiesService {
         dto.name ?? entity.name,
         nextItemTypeId,
         entity.id,
-        writer,
       );
     }
 

@@ -509,6 +509,11 @@ describe("Canary leak test (integration)", () => {
     await prisma.mapPlacement.create({
       data: { projectId, mapId: map.id, entityId: hideout.id, x: 1, y: 1 },
     });
+    // And a pin on a place everyone sees, so counts differ by reader.
+    const dock = await entity({ type: "LOCATION", name: "Saltmere Dock" });
+    await prisma.mapPlacement.create({
+      data: { projectId, mapId: map.id, entityId: dock.id, x: 0.5, y: 0.5 },
+    });
     // A tag only a secret record uses.
     await entity({
       name: "Zqxcanary Tagged",
@@ -849,6 +854,25 @@ describe("Canary leak test (integration)", () => {
     );
   });
 
+  it("counts on every map list only the pins the reader may see", async () => {
+    const pinCounts = async (session: Session | null, path: string) => {
+      const res = await as(session, "get", path).expect(200);
+      return (res.body as { slug: string; pinCount: number }[]).map(
+        ({ slug, pinCount }) => [slug, pinCount],
+      );
+    };
+
+    expect({
+      owner: await pinCounts(owner, `/v1/projects/${slug}/maps`),
+      player: await pinCounts(player, `/v1/projects/${slug}/maps`),
+      public: await pinCounts(null, `/v1/worlds/${slug}/maps`),
+    }).toEqual({
+      owner: [["harbor-map", 2]],
+      player: [["harbor-map", 1]],
+      public: [["harbor-map", 1]],
+    });
+  });
+
   it("doesn't pass a secret linked record's values to the player's calculated sheet", async () => {
     const res = await as(player, "get", `/v1/projects/${slug}/entities/vela`);
 
@@ -955,14 +979,16 @@ describe("Canary leak test (integration)", () => {
           "patch",
           `/v1/projects/${slug}/entities/kael`,
         ).send({ name });
-        return [res.status, res.body.slug];
+        return [res.status, res.body.message];
       };
 
-      const taken = await rename("Zqxcanary Secret One");
-      const free = await rename("Nobody Has This Name");
-      await rename("Kael Storm");
+      // A name a hidden record has is refused exactly as one a visible
+      // record has; which record, or whether it is hidden, never shows.
+      const hidden = await rename("Zqxcanary Secret One");
+      const shown = await rename("Vela");
 
-      expect(taken).toEqual(free);
+      expect(hidden).toEqual(shown);
+      expect(hidden[0]).toBe(400);
     });
   });
 });

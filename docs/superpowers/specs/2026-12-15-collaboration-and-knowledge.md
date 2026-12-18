@@ -125,7 +125,7 @@ They connect in one direction: **revealing a fact to a character reveals it to t
 
 A secret era hides only the era (decided 2026-12-18): its events stay visible without the era's name, and a GM who wants them hidden marks them secret.
 
-A player may give their character a name that only a record hidden from them has (decided 2026-12-18): refusing it would tell them the hidden record exists. The rename keeps the character's address, since a new one could collide with a hidden record's. Names can then repeat across hidden and visible records, and an author's `[[link]]` to such a name needs a type prefix or reads as ambiguous.
+A player may not give their character a name another record already has, visible or hidden (decided 2026-12-18, replacing an earlier decision that let a player take a hidden record's name). A `[[link]]` names its target only by name or other name, with an optional type prefix, so a shared name would leave authors' links pointing at the wrong record or reading as ambiguous. The API answers every refused name with the same message, "Choose a different name.", so a refusal doesn't tell the player whether the other record is one they can see. The check covers the main name and other names against other entities' names and other names, lore titles, and event names, ignoring case and spacing as links do. A player's rename keeps the character's address, since a new address could collide with a hidden record's.
 
 A restricted thing with no grants is visible to authors only. Grants widen who can see it; they never affect the public wiki, which shows only what is not secret.
 

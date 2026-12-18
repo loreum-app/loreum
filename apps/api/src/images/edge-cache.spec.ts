@@ -314,4 +314,25 @@ describe("Edge cache purges (integration)", () => {
 
     expect(await purgesSent()).toEqual([]);
   });
+  it("holds a delayed purge in the queue until its delay has passed", async () => {
+    app.get(EventEmitter2).emit(PURGE_IMAGE_CACHE_EVENT, {
+      imageIds: ["img-1"],
+      delayMs: 65_000,
+    });
+
+    const queue = maintenanceQueue();
+    const delayed = await vi.waitFor(async () => {
+      const jobs = (await queue.getJobs(["delayed"])).filter(
+        (job) => job.name === "purge-image-cache",
+      );
+      expect(jobs).toHaveLength(1);
+      return jobs[0]!;
+    });
+    await delayed.remove();
+
+    expect({ data: delayed.data, delay: delayed.opts.delay }).toEqual({
+      data: { imageIds: ["img-1"] },
+      delay: 65_000,
+    });
+  });
 });

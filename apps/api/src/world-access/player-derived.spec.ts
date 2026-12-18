@@ -9,12 +9,15 @@ import {
   vi,
 } from "vitest";
 import { INestApplication } from "@nestjs/common";
+import { getQueueToken } from "@nestjs/bullmq";
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { Queue } from "bullmq";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { VisibilityVersions } from "./visibility-versions";
+import { SharedRedis } from "../redis/shared-redis";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -327,6 +330,33 @@ describe("What players can derive (integration)", () => {
       return { opener, rewrite };
     }
 
+    it("is refused for one of the rename's link rewrites alone", async () => {
+      const { rewrite } = await renameKael();
+
+      await as(player, "post", world(`/history/${rewrite.id}/undo`)).expect(
+        403,
+      );
+    });
+
+    it("answers the player with the undo entry as their history shows it", async () => {
+      const { opener } = await renameKael();
+
+      const undo = await as(
+        player,
+        "post",
+        world(`/history/${opener.id}/undo`),
+      ).expect(200);
+      const listed = await as(
+        player,
+        "get",
+        world(`/history/${undo.body.id}`),
+      ).expect(200);
+
+      expect(undo.body).toEqual(listed.body);
+      expect(undo.body.targetId).toBe(kaelId);
+      expect(JSON.stringify(undo.body)).not.toContain("trusts");
+    });
+
     it("is refused when a link rewrite in it also changed another field", async () => {
       const { opener, rewrite } = await renameKael();
       await prisma.ledgerEntry.update({
@@ -364,12 +394,41 @@ describe("What players can derive (integration)", () => {
   });
 
   describe("names", () => {
-    it("let the player take a name only a secret record has, keeping their character's address", async () => {
+    it("refuse a name a secret record has with the same answer as a visible one's, and leave links alone", async () => {
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/lore"))
+        .send({ title: "Harbor Tales", content: "Ask [[Kael]]." })
+        .expect(201);
+      const rename = async (body: object) => {
+        const res = await as(player, "patch", world("/entities/kael")).send(
+          body,
+        );
+        return [res.status, res.body.message];
+      };
+
+      const answers = [
+        await rename({ name: "Orrin" }),
+        await rename({ name: "orrin" }),
+        await rename({ name: "Vela" }),
+        await rename({ name: "Harbor Tales" }),
+        await rename({ names: [{ name: "Orrin" }] }),
+      ];
+      const lore = await prisma.loreArticle.findFirstOrThrow({
+        where: { projectId, slug: "harbor-tales" },
+      });
+
+      expect(answers).toEqual(Array(5).fill([400, "Choose a different name."]));
+      expect(lore.content).toBe("Ask [[Kael]].");
+    });
+
+    it("keep the character's address when the player renames it", async () => {
       const res = await as(player, "patch", world("/entities/kael"))
-        .send({ name: "Orrin" })
+        .send({ name: "Kael Storm" })
         .expect(200);
 
-      expect([res.body.name, res.body.slug]).toEqual(["Orrin", "kael"]);
+      expect([res.body.name, res.body.slug]).toEqual(["Kael Storm", "kael"]);
     });
   });
 
@@ -672,6 +731,7 @@ describe("What players can derive (integration)", () => {
         .spyOn(versions, "changed")
         .mockImplementation(async () => {
           order.push("visibility version moved");
+          return true;
         });
       const events = module.get(EventEmitter2);
       const listener = () => order.push("pictures purged");
@@ -685,6 +745,62 @@ describe("What players can derive (integration)", () => {
       watch.stop();
 
       expect(order).toEqual(["visibility version moved", "pictures purged"]);
+    });
+
+    it("are purged again once cached visibility has aged out when the version can't move", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/entities/vela/images"))
+        .send({ imageId: watch.imageId })
+        .expect(201);
+      const purges: unknown[] = [];
+      const events = module.get(EventEmitter2);
+      const listener = (payload: unknown) => purges.push(payload);
+      events.on(PURGE_IMAGE_CACHE_EVENT, listener);
+      const lost = vi
+        .spyOn(module.get(SharedRedis), "incr")
+        .mockRejectedValue(new Error("Connection is closed."));
+
+      await as(owner, "patch", world("/entities/vela"))
+        .send({ secret: true })
+        .expect(200);
+      lost.mockRestore();
+      events.off(PURGE_IMAGE_CACHE_EVENT, listener);
+      watch.stop();
+      // The delayed purge is a real queued job; other test files wait for
+      // the queue's purges to finish.
+      const queue = app.get<Queue>(getQueueToken("maintenance"));
+      await vi.waitFor(async () => {
+        const delayed = (await queue.getJobs(["delayed"])).filter(
+          (job) => job.name === "purge-image-cache",
+        );
+        expect(delayed).toHaveLength(1);
+        await delayed[0]!.remove();
+      });
+
+      expect(purges).toEqual([
+        { imageIds: [watch.imageId] },
+        { imageIds: [watch.imageId], delayMs: 65_000 },
+      ]);
+    });
+
+    it("never return a world to a visibility version it had before Redis lost its data", async () => {
+      const versions = module.get(VisibilityVersions);
+      const redis = module.get(SharedRedis);
+      const lose = () => redis.del(`visibility:version:${projectId}`);
+      await lose();
+      const seen = [await versions.current(projectId)];
+      await versions.changed(projectId);
+      seen.push(await versions.current(projectId));
+
+      await lose();
+      await versions.changed(projectId);
+      const afterLoss = await versions.current(projectId);
+
+      expect(afterLoss).not.toBeNull();
+      expect(seen).not.toContain(afterLoss);
     });
 
     it("are purged when a write changed rows before its first history call", async () => {
@@ -812,6 +928,139 @@ describe("What players can derive (integration)", () => {
         .set("Cookie", `${owner.cookie}; ${previewCookie}`)
         .expect(404);
       await as(owner, "get", `/v1/images/${image.body.id}`).expect(200);
+    });
+  });
+  describe("maps", () => {
+    it("list the map of a place the player sees in a world that hides nothing", async () => {
+      await prisma.entity.deleteMany({ where: { projectId, secret: true } });
+      const place = await prisma.entity.create({
+        data: { projectId, type: "LOCATION", name: "Bay", slug: "bay" },
+      });
+      const image = await as(owner, "post", world("/images"))
+        .attach("file", PNG, { filename: "m.png", contentType: "image/png" })
+        .expect(201);
+      await prisma.map.create({
+        data: {
+          projectId,
+          name: "Bay Map",
+          slug: "bay-map",
+          imageId: image.body.id,
+          locationId: place.id,
+          width: 3,
+          height: 2,
+        },
+      });
+
+      const res = await as(player, "get", world("/maps")).expect(200);
+
+      expect(res.body.map((map: { slug: string }) => map.slug)).toEqual([
+        "bay-map",
+      ]);
+    });
+  });
+
+  describe("order", () => {
+    /**
+     * Two places, Bay and Zed Harbor; until 2000 Zed Harbor goes by Ashore,
+     * which is the name a reader sees with the story cut off at 1500. A third
+     * place, Cove, is joined to both by roads on one map.
+     */
+    async function placesWithAnEarlierName() {
+      const place = (name: string) =>
+        prisma.entity.create({
+          data: {
+            projectId,
+            type: "LOCATION",
+            name,
+            slug: name.toLowerCase().replace(" ", "-"),
+          },
+        });
+      const bay = await place("Bay");
+      const harbor = await place("Zed Harbor");
+      const cove = await place("Cove");
+      await prisma.entityName.create({
+        data: {
+          entityId: harbor.id,
+          name: "Ashore",
+          slug: "ashore",
+          position: 0,
+          startDate: "1000-01-01",
+          endDate: "2000-01-01",
+        },
+      });
+      const image = await as(owner, "post", world("/images"))
+        .attach("file", PNG, { filename: "m.png", contentType: "image/png" })
+        .expect(201);
+      const map = await prisma.map.create({
+        data: {
+          projectId,
+          name: "Coast",
+          slug: "coast",
+          imageId: image.body.id,
+          width: 3,
+          height: 2,
+        },
+      });
+      for (const [entity, x] of [
+        [bay, 0.1],
+        [harbor, 0.5],
+        [cove, 0.9],
+      ] as const) {
+        await prisma.mapPlacement.create({
+          data: { projectId, mapId: map.id, entityId: entity.id, x, y: 0.5 },
+        });
+      }
+      for (const from of [bay, harbor]) {
+        await prisma.mapRoute.create({
+          data: {
+            mapId: map.id,
+            fromEntityId: from.id,
+            toEntityId: cove.id,
+            waypoints: [],
+          },
+        });
+      }
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { publicUntilDate: "1500-01-01" },
+      });
+      return { bay, harbor, cove };
+    }
+
+    it("lists places by the names the player sees", async () => {
+      await placesWithAnEarlierName();
+
+      const res = await as(
+        player,
+        "get",
+        world("/entities?type=LOCATION"),
+      ).expect(200);
+
+      expect(res.body.map((e: { name: string }) => e.name)).toEqual([
+        "Ashore",
+        "Bay",
+        "Cove",
+      ]);
+    });
+
+    it("orders a map's pins, places, and roads by the names the player sees", async () => {
+      const { bay, harbor } = await placesWithAnEarlierName();
+
+      const res = await as(player, "get", world("/maps/coast")).expect(200);
+
+      expect({
+        pins: res.body.pins.map((pin: { name: string }) => pin.name),
+        locations: res.body.locations.map(
+          (place: { name: string }) => place.name,
+        ),
+        routesFrom: res.body.routes.map(
+          (route: { fromEntityId: string }) => route.fromEntityId,
+        ),
+      }).toEqual({
+        pins: ["Ashore", "Bay", "Cove"],
+        locations: ["Ashore", "Bay", "Cove"],
+        routesFrom: [harbor.id, bay.id],
+      });
     });
   });
 });

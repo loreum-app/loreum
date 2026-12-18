@@ -7,6 +7,7 @@ import type { StoryCutoff } from "../projects/story-cutoff";
 import { changesWhatIsHidden } from "../world-access/hidden-set-reads";
 import {
   loadHiddenForReader,
+  MAX_CACHE_AGE_MS,
   PUBLIC_READER,
   type Visibility,
 } from "../world-access/visibility";
@@ -197,6 +198,13 @@ const BATCH_LOCK_RETRY_MAX_MS = 1_000;
 class RenameLockBusy extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * When to purge a change's pictures again after its visibility version
+ * couldn't move: past the age at which every process drops a cached
+ * visibility (MAX_CACHE_AGE_MS), with room for requests already answering.
+ */
+export const STALE_PICTURE_PURGE_DELAY_MS = MAX_CACHE_AGE_MS + 5_000;
 
 /** How many times a unit of work runs before a conflict reaches the caller. */
 export const CONFLICT_ATTEMPTS = 3;
@@ -849,8 +857,9 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    */
   /**
-   * Throws unless a player may undo the entry: they made every entry of its
-   * operation, and each one is an update of a character they may still
+   * Throws unless a player may undo the entry: it opens its operation (or
+   * stands alone), they made every entry of the operation, and each one is
+   * an update of a character they may still
    * edit that changed only what a player may change (isPlayerEditableChange),
    * or, after a rename of such a character, a rewrite of the links to it.
    * The fields decide, not the role the person had then: an entry they made
@@ -868,6 +877,13 @@ export class AuditLedgerService {
     });
     if (!entry || entry.actorUserId !== player.userId) {
       throw new NotFoundException("Ledger entry not found");
+    }
+    // Only an operation's first entry, which undoes all of it: undoing one
+    // link rewrite alone would leave the rename half undone.
+    if (entry.operationId !== null && entry.operationId !== entryId) {
+      throw new ForbiddenException(
+        "Players can undo only their own changes to their characters",
+      );
     }
     const group = await this.prisma.ledgerEntry.findMany({
       where: {
@@ -1117,13 +1133,25 @@ export class AuditLedgerService {
     // Every process drops its cached visibility before the edge cache drops
     // the pictures, so a picture requested in between can't be cached again
     // under the old rules.
+    let versionsMoved = true;
     for (const projectId of changed) {
-      await this.visibilityVersions.changed(projectId);
+      if (!(await this.visibilityVersions.changed(projectId))) {
+        versionsMoved = false;
+      }
     }
     if (hiding.pictures.length) {
       this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
         imageIds: hiding.pictures,
       } satisfies PurgeImageCache);
+      // A version that didn't move leaves other processes on their cached
+      // visibility, which they stop using within MAX_CACHE_AGE_MS; a picture
+      // they let the edge cache meanwhile is purged once that has passed.
+      if (!versionsMoved) {
+        this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
+          imageIds: hiding.pictures,
+          delayMs: STALE_PICTURE_PURGE_DELAY_MS,
+        } satisfies PurgeImageCache);
+      }
     }
     for (const projectId of changed) {
       this.schedulePrune(projectId);

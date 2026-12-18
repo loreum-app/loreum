@@ -253,8 +253,13 @@ export class MapsService {
     const rows = await this.prisma.map.findMany({
       where: {
         projectId,
+        // `is` is needed: Prisma matches no map with a place for a bare
+        // `location: {}`, the filter of a reader from whom nothing is hidden.
         ...(reader.restricted && {
-          OR: [{ locationId: null }, { location: reader.where.entity() }],
+          OR: [
+            { locationId: null },
+            { location: { is: reader.where.entity() } },
+          ],
         }),
       },
       orderBy: [{ name: "asc" }, { id: "asc" }],

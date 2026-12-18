@@ -330,7 +330,13 @@ note and needs a maintenance window.
   counter in Redis that every committed change moves on; with Redis down
   the API loads them on every request. A script that writes to the
   database directly, such as a backfill, doesn't move it, so caches may
-  show the old state for up to a minute. After each committed change in a
+  show the old state for up to a minute, the cache's age limit. The same
+  holds during the blue/green switch for changes made through the previous
+  color, which doesn't move the counter. When the API can't move the
+  counter it logs an error and purges the change's pictures a second time
+  65 seconds later, after every process has dropped its cached copy. A
+  counter Redis has lost starts again from a random number, so a process
+  never mistakes an old copy for the current one. After each committed change in a
   published world the API purges the edge-cached pictures of what became
   hidden, so `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` need to be
   set wherever pictures are edge-cached.

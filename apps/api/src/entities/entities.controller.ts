@@ -17,7 +17,10 @@ import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { EntitiesService } from "./entities.service";
 import { PrismaService } from "../prisma/prisma.service";
-import { playerEntityUpdate } from "../world-access/player-edits";
+import {
+  playerEntityUpdate,
+  playerNameRefusal,
+} from "../world-access/player-edits";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
@@ -98,13 +101,9 @@ export class EntitiesController {
       const changes = await playerEntityUpdate(this.prisma, viewer, slug, {
         ...dto,
       });
-      return this.entitiesService.update(
-        project.id,
-        slug,
-        changes,
-        audit,
-        await viewer.visibility(),
-      );
+      return this.entitiesService
+        .update(project.id, slug, changes, audit, await viewer.visibility())
+        .catch(playerNameRefusal(changes));
     }
     const { relabels, relabelsFromGender, ...changes } = dto;
     // Null, like an omitted list, means no relabels: a plain update.
