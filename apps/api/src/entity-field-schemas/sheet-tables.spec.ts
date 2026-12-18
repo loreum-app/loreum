@@ -334,6 +334,24 @@ describe("table values", () => {
     ]);
   });
 
+  it("gives each new row of a full list its own id", () => {
+    const ids = ["r1", "r1", "r2"];
+    const merged = mergeCustomFields(
+      schema,
+      {},
+      { attacks: [{ cells: { name: "Bite" } }, { cells: { name: "Claw" } }] },
+      null,
+      { newRowId: () => ids.shift()! },
+    );
+
+    expect(merged).toEqual({
+      attacks: [
+        { id: "r1", cells: { name: "Bite" } },
+        { id: "r2", cells: { name: "Claw" } },
+      ],
+    });
+  });
+
   it("keeps the cell of a column that left the schema when the row is resent", () => {
     const merged = mergeCustomFields(
       schema,

@@ -1226,7 +1226,7 @@ function mergeTable(
       return null;
     }
     const cells = { ...base };
-    const before = problems.length;
+    const problemsBefore = problems.length;
     for (const [key, cell] of Object.entries(changes)) {
       if (cell === null) {
         delete cells[key];
@@ -1258,7 +1258,7 @@ function mergeTable(
       cells[key] =
         column.type === "dice" ? (cell as string).trim() : (cell as unknown);
     }
-    return problems.length === before ? cells : null;
+    return problems.length === problemsBefore ? cells : null;
   };
 
   /** A row as sent: an object with cells and, where allowed, an id. */
@@ -1319,7 +1319,10 @@ function mergeTable(
       const row = rowShape(raw, where, false);
       if (!row) return;
       const cells = mergeCells(retired(row.id), row.cells, where);
-      if (cells) rows.push({ id: row.id ?? freshId(), cells });
+      if (!cells) return;
+      const id = row.id ?? freshId();
+      ids.add(id);
+      rows.push({ id, cells });
     });
   } else if (isPlainObject(value)) {
     const extra = Object.keys(value).find(

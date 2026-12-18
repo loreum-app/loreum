@@ -682,7 +682,7 @@ describe("MCP endpoint (integration)", () => {
 
     it("builds the spaceship worked example from two types and reads the ship's complete sheet", async () => {
       const weapons = await rw.run<{ id: string }>("create_entity_type", {
-        name: "Ship weapons",
+        name: "Ship guns",
         fieldSchema: [
           {
             key: "size",
@@ -703,7 +703,7 @@ describe("MCP endpoint (integration)", () => {
       });
       expect(weapons.ok, weapons.text).toBe(true);
       const ships = await rw.run<{ id: string }>("create_entity_type", {
-        name: "Ships",
+        name: "Fighters",
         fieldSchema: [
           { key: "cargo", label: "Cargo", type: "number", unit: "SCU" },
           { key: "scm_speed", label: "SCM speed", type: "number", unit: "m/s" },
@@ -732,7 +732,7 @@ describe("MCP endpoint (integration)", () => {
                 key: "weapon",
                 label: "Weapon",
                 type: "entity_ref",
-                entityTypeId: "ship-weapons",
+                entityTypeId: "ship-guns",
               },
               {
                 key: "dps",
@@ -764,7 +764,7 @@ describe("MCP endpoint (integration)", () => {
       expect(massDriver.ok, massDriver.text).toBe(true);
       const ship = await rw.run("create_entity", {
         type: "ITEM",
-        name: "Gladius",
+        name: "Hornet",
         item: {
           itemTypeId: ships.data.id,
           fields: {
@@ -790,7 +790,7 @@ describe("MCP endpoint (integration)", () => {
       expect(ship.ok, ship.text).toBe(true);
       // A second hardpoint, added without resending the first.
       const fitted = await rw.run("update_entity", {
-        entitySlug: "gladius",
+        entitySlug: "hornet",
         item: {
           fields: {
             hardpoints: {
@@ -812,7 +812,7 @@ describe("MCP endpoint (integration)", () => {
 
       const read = await ro.run<{
         fieldValues: { key: string; value: unknown }[];
-      }>("get_entity", { entitySlug: "gladius" });
+      }>("get_entity", { entitySlug: "hornet" });
 
       expect(read.ok, read.text).toBe(true);
       const rows = read.data.fieldValues.find((f) => f.key === "hardpoints")
