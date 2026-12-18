@@ -6,6 +6,7 @@ import {
   type FieldDefinition,
   type FieldEntityRef,
 } from "./field-schema";
+import { summaryOnlyLinkedRecord } from "./wiki-sheet";
 
 const entityRefSelect = {
   id: true,
@@ -29,6 +30,13 @@ export interface LoadLinksOptions {
    * as empty and every formula that reads through it treats it as empty.
    */
   hidden?: (entityId: string) => boolean;
+  /**
+   * Loads for the public wiki: a linked record whose type hides its sheet
+   * there (showSheetOnWiki off) gives formulas only its summary fields, and
+   * its other values read as empty (see summaryOnlyLinkedRecord). A built-in
+   * type without a schema row shows its sheet.
+   */
+  publicWiki?: boolean;
 }
 
 /**
@@ -71,7 +79,10 @@ export async function loadLinkedRecords(
       location: { select: { customFields: true } },
       organization: { select: { customFields: true } },
       item: {
-        select: { fields: true, itemType: { select: { fieldSchema: true } } },
+        select: {
+          fields: true,
+          itemType: { select: { fieldSchema: true, showSheetOnWiki: true } },
+        },
       },
     },
   });
@@ -83,11 +94,14 @@ export async function loadLinkedRecords(
   const schemaRows = builtInTypes.length
     ? await db.entityFieldSchema.findMany({
         where: { projectId, entityType: { in: builtInTypes } },
-        select: { entityType: true, fieldSchema: true },
+        select: { entityType: true, fieldSchema: true, showSheetOnWiki: true },
       })
     : [];
   const builtInSchemas = new Map(
     schemaRows.map((row) => [row.entityType, readFieldSchema(row.fieldSchema)]),
+  );
+  const builtInSheetShown = new Map(
+    schemaRows.map((row) => [row.entityType, row.showSheetOnWiki]),
   );
 
   const links = new Map<string, LinkedRecord>();
@@ -100,13 +114,23 @@ export async function loadLinkedRecords(
       row.type === "ITEM"
         ? row.item?.fields
         : (row.character ?? row.location ?? row.organization)?.customFields;
-    links.set(row.id, {
+    const record: LinkedRecord = {
       fields,
       values:
         stored && typeof stored === "object" && !Array.isArray(stored)
           ? (stored as Record<string, unknown>)
           : {},
-    });
+    };
+    const sheetShown =
+      (row.type === "ITEM"
+        ? row.item?.itemType?.showSheetOnWiki
+        : builtInSheetShown.get(row.type)) ?? true;
+    links.set(
+      row.id,
+      options.publicWiki && !sheetShown
+        ? summaryOnlyLinkedRecord(record)
+        : record,
+    );
   }
   return { links, entities };
 }

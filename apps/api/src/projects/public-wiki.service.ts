@@ -22,8 +22,8 @@ import {
   fieldsForKind,
   readFieldSchema,
   referencedEntityIds,
-  type FieldDefinition,
 } from "../entity-field-schemas/field-schema";
+import { isSummaryField } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
@@ -578,7 +578,7 @@ export class PublicWikiService {
       project.id,
       fieldSchema,
       referencedEntityIds(fieldSchema, fieldValues),
-      { hidden: (id) => hides(cutoff, "entities", id) },
+      { hidden: (id) => hides(cutoff, "entities", id), publicWiki: true },
     );
     const fieldEntities = [...linkedEntities.values()];
 
@@ -1333,17 +1333,4 @@ function shownAddress(
   if (address === entity.slug) return true;
   const named = entity.names.filter((n) => n.slug === address);
   return named.length === 0 || named.some((n) => !cutoff.names.has(n.id));
-}
-
-/**
- * A field the wiki shows while its type's sheet is hidden: one placed in the
- * summary that holds a value of its own. Tables are always on the sheet, and
- * calculated fields are left out wherever they are placed.
- */
-function isSummaryField(field: FieldDefinition): boolean {
-  return (
-    (field.placement ?? "summary") === "summary" &&
-    field.type !== "table" &&
-    field.type !== "calculated"
-  );
 }

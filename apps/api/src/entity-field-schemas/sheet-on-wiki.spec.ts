@@ -195,6 +195,87 @@ describe("Sheet on the public wiki (integration)", () => {
     expect(res.body.calculated).toEqual({});
   });
 
+  it("reads only the summary fields of a linked record whose type hides its sheet on the wiki", async () => {
+    const weapons = await call("post", "/entity-types", {
+      name: "Weapons",
+      fieldSchema: [
+        { key: "rank", label: "Rank", type: "number" },
+        { key: "damage", label: "Damage", type: "number", placement: "sheet" },
+        {
+          key: "dps",
+          label: "DPS",
+          type: "calculated",
+          formula: "damage * 2",
+          placement: "sheet",
+        },
+      ],
+      showSheetOnWiki: false,
+    }).expect(201);
+    const ships = await call("post", "/entity-types", {
+      name: "Ships",
+      fieldSchema: [
+        {
+          key: "main_weapon",
+          label: "Main weapon",
+          type: "entity_ref",
+          entityTypeId: weapons.body.id,
+          placement: "sheet",
+        },
+        {
+          key: "weapon_rank",
+          label: "Weapon rank",
+          type: "calculated",
+          formula: "main_weapon.rank",
+          placement: "sheet",
+        },
+        {
+          key: "weapon_damage",
+          label: "Weapon damage",
+          type: "calculated",
+          formula: "main_weapon.damage",
+          placement: "sheet",
+        },
+        {
+          key: "weapon_dps",
+          label: "Weapon DPS",
+          type: "calculated",
+          formula: "main_weapon.dps",
+          placement: "sheet",
+        },
+      ],
+    }).expect(201);
+    await call("post", "/entities", {
+      type: "ITEM",
+      name: "Railgun",
+      item: {
+        itemTypeId: weapons.body.id,
+        fields: { rank: 3, damage: 400 },
+      },
+    }).expect(201);
+    await call("post", "/entities", {
+      type: "ITEM",
+      name: "Gladius",
+      item: {
+        itemTypeId: ships.body.id,
+        fields: { main_weapon: "railgun" },
+      },
+    }).expect(201);
+
+    const onWiki = await wiki("gladius");
+    const inWorkspace = await call("get", "/entities/gladius").expect(200);
+
+    expect(onWiki.body.calculated).toEqual({
+      weapon_rank: { value: 3, display: "3" },
+      weapon_damage: { value: null, display: "" },
+      weapon_dps: { value: null, display: "" },
+    });
+    expect(inWorkspace.body.calculated).toEqual({
+      weapon_rank: { value: 3, display: "3" },
+      weapon_damage: { value: 400, display: "400" },
+      weapon_dps: { value: 800, display: "800" },
+    });
+  });
+
   it("counts a built-in type whose fields were never saved as showing its sheet", async () => {
     const res = await call("get", "/entity-schemas/LOCATION/wiki").expect(200);
 
