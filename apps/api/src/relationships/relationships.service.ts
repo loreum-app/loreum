@@ -127,8 +127,19 @@ export class RelationshipsService {
     filters: { entity?: string },
     visibility: Visibility,
   ) {
+    // The entity filter reaches an entity the way every other read does
+    // (Visibility.where.entityAt), so a hidden name finds nothing.
+    let entity = filters.entity;
+    if (entity !== undefined && visibility.restricted) {
+      const reached = await this.prisma.entity.findFirst({
+        where: { projectId, ...visibility.where.entityAt(entity) },
+        select: { slug: true },
+      });
+      if (!reached) return [];
+      entity = reached.slug;
+    }
     const rows = await loadRelationships(this.prisma, projectId, {
-      ...filters,
+      entity,
       includeSecret: !visibility.restricted,
     });
     return rows.filter((row) => !visibility.hides(row.id));

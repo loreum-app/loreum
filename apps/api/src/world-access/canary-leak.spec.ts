@@ -226,6 +226,12 @@ describe("Canary leak test (integration)", () => {
       secret: true,
     });
     await post("/relationships", {
+      sourceEntitySlug: kael.slug,
+      targetEntitySlug: later.slug,
+      label: "Trusts",
+      targetLabel: "Trusted by",
+    });
+    await post("/relationships", {
       sourceEntitySlug: vela.slug,
       targetEntitySlug: secretOne.slug,
       label: "Knows",
@@ -623,6 +629,21 @@ describe("Canary leak test (integration)", () => {
       `${world}/timeline?entity=elder-name`,
     ).expect(200);
 
+    const laterLinks = await as(
+      player,
+      "get",
+      `${world}/relationships?entity=zqxcanary-later`,
+    ).expect(200);
+    const earlyLinks = await as(
+      player,
+      "get",
+      `${world}/relationships?entity=early-name`,
+    ).expect(200);
+
+    expect(laterLinks.body).toEqual([]);
+    expect(earlyLinks.body.map((r: { label: string }) => r.label)).toEqual([
+      "Trusts",
+    ]);
     expect(byElderName.status).toBe(404);
     expect(elderEvents.body).toEqual([]);
     expect(search.body.results).toEqual([]);
