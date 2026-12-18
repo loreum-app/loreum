@@ -35,9 +35,22 @@ export interface WorldMemberView {
   isAdmin: boolean;
   status: MemberStatus;
   characters: MemberCharacter[];
+  /** Players' switches; always true for the owner and Authors/GMs. */
+  abilities: MemberAbilities;
   /** ISO date; the world's creation for the owner. */
   joinedAt: string;
 }
+
+/** What a player may do beyond reading; set by the world's admins. */
+export interface MemberAbilities {
+  /** Comment on records and wiki pages. */
+  comment: boolean;
+  /** Write party notes and help write session notes. */
+  partyNotes: boolean;
+}
+
+/** PATCH /projects/:slug/members/:memberId/abilities (players only) */
+export type UpdateMemberAbilitiesRequest = Partial<MemberAbilities>;
 
 /** A live invite link. The token itself is shown only when it is made. */
 export interface WorldInviteView {
@@ -105,6 +118,11 @@ export interface MyWorldMembership {
   isAdmin: boolean;
   status: MemberStatus;
   characters: MemberCharacter[];
+  /**
+   * What the viewer may do now: their switches, and false for everything
+   * while their membership is read-only.
+   */
+  abilities: MemberAbilities;
 }
 
 /** GET /memberships: worlds the user belongs to without owning them. */

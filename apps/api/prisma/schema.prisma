@@ -78,6 +78,11 @@ model User {
   membersInvited   WorldMember[] @relation("WorldMemberInvitedBy")
   worldInvitesMade WorldInvite[]
 
+  // Notes and comments in worlds they belong to
+  memberNotes       MemberNote[] @relation("MemberNoteAuthor")
+  memberNotesEdited MemberNote[] @relation("MemberNoteEditor")
+  comments          Comment[]
+
   @@index([email])
   @@index([lastActiveAt])
   @@map("users")
@@ -357,6 +362,8 @@ model Project {
   members              WorldMember[]
   invites              WorldInvite[]
   characterAssignments CharacterAssignment[]
+  memberNotes          MemberNote[]
+  comments             Comment[]
 
   @@index([ownerId])
   @@map("projects")
@@ -1954,4 +1961,87 @@ model CharacterAssignment {
   @@index([memberId])
   @@index([projectId])
   @@map("character_assignments")
+}
+
+enum NoteAudience {
+  /// Only the person who wrote it; not the owner or any Author/GM.
+  PRIVATE
+  /// The writer, the owner, and the Authors/GMs.
+  GM
+  /// Everyone in the world.
+  PARTY
+}
+
+/// A member's note, or the owner's. Notes are not world data: they are kept
+/// out of the world's history, and they stay with the world, credited to
+/// their writer, after the writer leaves it.
+model MemberNote {
+  id                 String       @id @default(cuid())
+  projectId          String
+  /// Null after the writer's account is deleted.
+  authorUserId       String?
+  audience           NoteAudience @default(PRIVATE)
+  title              String
+  body               String       @db.Text
+  /// Session notes: the timeline event the session covered. No foreign key,
+  /// so undoing the event's deletion links the note again.
+  timelineEventId    String?
+  /// Session notes: the day the session was played.
+  sessionDate        DateTime?    @db.Date
+  /// Party notes can be edited by others in the party.
+  lastEditedByUserId String?
+  /// Set when an Author/GM copied the note into the world: "TimelineEvent"
+  /// (the event's description) or "LoreArticle" (a new article).
+  promotedToModel    String?
+  promotedToId       String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  deletedAt          DateTime?
+
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author       User?   @relation("MemberNoteAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+  lastEditedBy User?   @relation("MemberNoteEditor", fields: [lastEditedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, audience])
+  @@index([projectId, authorUserId])
+  @@index([projectId, timelineEventId])
+  @@map("member_notes")
+}
+
+enum CommentAudience {
+  /// Everyone in the world who can read the record.
+  TABLE
+  /// The comment's writer, the owner, and the Authors/GMs.
+  AUTHORS
+}
+
+/// A comment on a record: an entity, lore article, or timeline event. Not
+/// world data, so kept out of the world's history. The target has no foreign
+/// key, so comments come back when an undo restores a deleted record.
+model Comment {
+  id           String          @id @default(cuid())
+  projectId    String
+  /// Null after the writer's account is deleted.
+  authorUserId String?
+  targetModel  String
+  targetId     String
+  /// A reply's top-level comment. Replies take its audience.
+  parentId     String?
+  audience     CommentAudience @default(TABLE)
+  body         String          @db.Text
+  resolvedAt   DateTime?
+  editedAt     DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  project Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author  User?     @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies Comment[] @relation("CommentReplies")
+
+  @@index([projectId, targetModel, targetId])
+  @@index([projectId, createdAt])
+  @@index([parentId])
+  @@map("comments")
 }
