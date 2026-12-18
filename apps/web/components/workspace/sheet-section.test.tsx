@@ -65,6 +65,7 @@ function world(readOnlySince: string | null): Project {
     theme: "loreum",
     ownerId: "user-1",
     usePronouns: false,
+    kind: "STORY",
     creditKind: "NONE",
     creditName: null,
     creditUrl: null,

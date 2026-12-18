@@ -46,6 +46,7 @@ const CREATED: Project = {
   visibility: "PRIVATE",
   ownerId: "u1",
   usePronouns: false,
+  kind: "STORY",
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -86,6 +87,8 @@ const FREE_LIMITS: PlanLimits = {
   maxHistoryEntries: 2_000,
   maxImageStorageBytes: 250 * 1024 ** 2,
   addonBlockBytes: null,
+  playersPerWorldPerSeat: 3,
+  includesAuthors: false,
 };
 
 function freeAccount(overrides: Partial<BillingSummary>): BillingSummary {

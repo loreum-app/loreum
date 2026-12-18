@@ -159,6 +159,7 @@ describe("HistoryEntryItem", () => {
       visibility: "PRIVATE",
       ownerId: "u1",
       usePronouns: false,
+      kind: "STORY",
       theme: "loreum",
       creditKind: "NONE",
       creditName: null,
