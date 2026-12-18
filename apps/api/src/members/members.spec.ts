@@ -6,8 +6,9 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
-import { INestApplication } from "@nestjs/common";
+import { INestApplication, Logger } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { randomUUID } from "crypto";
@@ -988,6 +989,30 @@ describe("World members", () => {
         { slug: notes.slug, name: "Ravi's Notes", ownerName: null },
         { slug, name: "Saltmere", ownerName: "Dana" },
       ]);
+    });
+
+    it("logs a refused consent as a refusal, not an unexpected error", async () => {
+      const mira = await join("PLAYER", "Mira");
+      const clientId = await registerClient();
+      const errors = vi.spyOn(Logger.prototype, "error");
+      const warnings = vi.spyOn(Logger.prototype, "warn");
+
+      await as(mira, "post", "/v1/oauth/consent")
+        .send({
+          ...authorizeRequest(clientId),
+          decision: "allow",
+          projectSlug: slug,
+        })
+        .expect(403);
+
+      expect(errors).not.toHaveBeenCalled();
+      expect(warnings.mock.calls.map(([message]) => message)).toContainEqual(
+        expect.stringMatching(
+          /^consent user=\S+ decision=allow client=\S+ -> 403 refused: Your role in this world can't connect an AI app\.$/,
+        ),
+      );
+      errors.mockRestore();
+      warnings.mockRestore();
     });
 
     it("grants a GM's connection to a shared world and refuses a player's", async () => {
