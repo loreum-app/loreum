@@ -18,6 +18,7 @@ function row(
     imageUrl: `https://example.com/${slug}.png`,
     imageCrop: null,
     facts: [],
+    secret: false,
   };
 }
 

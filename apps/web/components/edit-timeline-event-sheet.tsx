@@ -30,6 +30,7 @@ import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { SecretSwitch } from "@/components/secret-controls";
 import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   formatIsoDate,
@@ -50,6 +51,7 @@ interface EventSheetFields {
   locationSlug: string;
   travelledFromSlug: string;
   entitySlugs: string[];
+  secret: boolean;
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -65,6 +67,7 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     locationSlug: event.location?.slug ?? "",
     travelledFromSlug: event.travelledFrom?.slug ?? "",
     entitySlugs: event.entities.map((link) => link.entity.slug),
+    secret: event.secret,
   };
 }
 
@@ -96,6 +99,7 @@ export function EditTimelineEventSheet({
   const [locationSlug, setLocationSlug] = useState("");
   const [travelledFromSlug, setTravelledFromSlug] = useState("");
   const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
+  const [secret, setSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +123,7 @@ export function EditTimelineEventSheet({
     locationSlug,
     travelledFromSlug,
     entitySlugs,
+    secret,
   };
   const standard = config?.timelineMode === "standard";
   const dirty =
@@ -138,6 +143,7 @@ export function EditTimelineEventSheet({
     setLocationSlug(from.locationSlug);
     setTravelledFromSlug(from.travelledFromSlug);
     setEntitySlugs(from.entitySlugs);
+    setSecret(from.secret);
   };
 
   useEffect(() => {
@@ -205,6 +211,7 @@ export function EditTimelineEventSheet({
             ...(entitySlugs.join() !== stored?.entitySlugs.join() && {
               entitySlugs,
             }),
+            secret,
           }),
         },
       );
@@ -421,6 +428,11 @@ export function EditTimelineEventSheet({
               rows={6}
             />
           </div>
+          <SecretSwitch
+            id="edit-te-secret"
+            checked={secret}
+            onCheckedChange={setSecret}
+          />
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}

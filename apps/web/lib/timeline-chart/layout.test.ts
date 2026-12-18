@@ -90,7 +90,13 @@ describe("eventBox", () => {
 describe("buildRows", () => {
   const era = (key: string, events: ChartEvent[]): Section => ({
     key,
-    era: { id: key, name: key, color: "red", range: { start: 0, end: 10 } },
+    era: {
+      id: key,
+      name: key,
+      color: "red",
+      range: { start: 0, end: 10 },
+      secret: false,
+    },
     events,
   });
   /** Each event is drawn from its start to start + 100 px, on a 1000 px chart. */

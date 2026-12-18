@@ -153,6 +153,7 @@ describe("usePickerCreate", () => {
     expect(JSON.parse(init?.body as string)).toEqual({
       type: "LOCATION",
       name: "Sunken Crown",
+      secret: false,
       location: {},
     });
   });

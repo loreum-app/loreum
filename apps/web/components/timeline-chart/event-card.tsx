@@ -44,6 +44,7 @@ import {
   unreadableDateMessage,
   type DateDraft,
 } from "@/components/calendar-date-field";
+import { SecretBadge } from "@/components/secret-controls";
 
 interface Neighbor {
   id: string;
@@ -291,6 +292,7 @@ function EventDetails({
           <span className="rounded-full bg-muted px-2.5 py-0.5 font-mono text-[11px] tracking-wide uppercase">
             {SIGNIFICANCE_LABELS[event.significance]}
           </span>
+          {event.secret && <SecretBadge />}
         </div>
         {event.description && (
           <p className="text-sm leading-relaxed">

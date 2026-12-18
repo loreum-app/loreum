@@ -6,6 +6,7 @@ import { EventParticipantsField } from "@/components/event-participants-field";
 import { api } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
+import { SecretSwitch } from "@/components/secret-controls";
 import {
   Dialog,
   DialogContent,
@@ -63,6 +64,7 @@ export function CreateTimelineEventDialog({
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
   const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
+  const [secret, setSecret] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Which date pickers hold text that is not a date. Only the pickers set
@@ -97,6 +99,7 @@ export function CreateTimelineEventDialog({
     setEraSlug("");
     setLocationSlug("");
     setEntitySlugs([]);
+    setSecret(false);
     setError(null);
   };
   const dirty =
@@ -111,7 +114,8 @@ export function CreateTimelineEventDialog({
     significance !== "moderate" ||
     eraSlug !== "" ||
     locationSlug !== "" ||
-    entitySlugs.length > 0;
+    entitySlugs.length > 0 ||
+    secret;
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -182,6 +186,7 @@ export function CreateTimelineEventDialog({
             eraSlug: eraSlug || undefined,
             locationSlug: locationSlug || undefined,
             entitySlugs: entitySlugs.length > 0 ? entitySlugs : undefined,
+            secret,
           }),
         },
       );
@@ -407,6 +412,11 @@ export function CreateTimelineEventDialog({
                 rows={3}
               />
             </div>
+            <SecretSwitch
+              id="te-secret"
+              checked={secret}
+              onCheckedChange={setSecret}
+            />
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

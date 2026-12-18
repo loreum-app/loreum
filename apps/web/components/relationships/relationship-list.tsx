@@ -7,6 +7,7 @@ import {
   overlappingMembershipIds,
   relationshipFlags,
 } from "./relationship-text";
+import { SecretBadge } from "@/components/secret-controls";
 
 /*
  * The {" "} between the children of flex containers below has no effect on
@@ -86,6 +87,7 @@ export function RelationshipList({
                 </span>
               </>
             )}
+            {rel.secret && <SecretBadge className="mt-1 self-start" />}
             <RelationshipFlags flags={relationshipFlags(rel, overlaps)} />
           </>
         );

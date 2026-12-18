@@ -199,7 +199,8 @@ export default function LoreArticlePage() {
         trail={trail}
         title={article.title}
         draftKey={draftKey("title")}
-        onSave={(title) => patch({ title })}
+        secret={article.secret}
+        onSave={(values) => patch(values)}
         onDelete={handleDelete}
         hasSubArticles={childArticles.length > 0}
       />

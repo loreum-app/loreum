@@ -23,6 +23,7 @@ const EMPTY: RelationshipDraft = {
   description: "",
   start: { kind: "open" },
   end: { kind: "open" },
+  secret: false,
 };
 
 const VADER: RelationshipParty = {
@@ -357,6 +358,7 @@ describe("relationshipBody", () => {
         description: "  ",
         start: { kind: "date", date: "", dateValue: "-19" },
         end: { kind: "open" },
+        secret: false,
       },
       "custom",
     );
@@ -368,10 +370,11 @@ describe("relationshipBody", () => {
       description: null,
       start: { dateValue: -19 },
       end: null,
+      secret: false,
     });
   });
 
-  it("trims both labels and the description, and sends a standard date and an event as given", () => {
+  it("trims both labels and the description, and sends a standard date, an event, and the secret flag as given", () => {
     const body = relationshipBody(
       {
         label: " Mentor of ",
@@ -380,6 +383,7 @@ describe("relationshipBody", () => {
         description: " Taught her the tides. ",
         start: { kind: "event", eventId: "event-1" },
         end: { kind: "date", date: " 0004-05-04 ", dateValue: "" },
+        secret: true,
       },
       "standard",
     );
@@ -391,6 +395,7 @@ describe("relationshipBody", () => {
       description: "Taught her the tides.",
       start: { eventId: "event-1" },
       end: { date: "0004-05-04" },
+      secret: true,
     });
   });
 });

@@ -52,6 +52,8 @@ interface EntityHub {
   description: string | null;
   backstory: string | null;
   secrets: string | null;
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   notes: string | null;
   imageUrl: string | null;
   gallery: GalleryImage[];
@@ -236,6 +238,7 @@ export default function LocationDetailPage() {
               kind="Location"
               name={entity.name}
               summary={entity.summary}
+              secret={entity.secret}
               draftKey={draftKey("header")}
               onSave={patch}
               onDelete={handleDelete}
