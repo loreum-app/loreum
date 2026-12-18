@@ -455,13 +455,13 @@ describe("NewWorldPage plan step", () => {
     expect(screen.getByRole("button", { name: "Create world" })).toBeEnabled();
   });
 
-  it("says players arrive with collaboration wherever plans are offered", async () => {
+  it("says players can join on every plan and Team isn't on sale, wherever plans are offered", async () => {
     serve();
     await renderPage();
 
     expect(
       screen.getByText(
-        "Some parts of the plans aren't ready yet. Players can join worlds once collaboration arrives, and Team goes on sale at the same time.",
+        "Players can join worlds on every plan. Team, which gives co-authors and co-GMs a seat each, isn't on sale yet.",
       ),
     ).toBeInTheDocument();
   });

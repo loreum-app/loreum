@@ -106,7 +106,7 @@ describe("Pricing page", () => {
     ]);
   });
 
-  it("lists players as arriving with collaboration, per world on Free and Pro and per seat on Team", () => {
+  it("lists players per world on Free and Pro and per seat on Team", () => {
     render(<PricingPage />);
 
     const row = screen.getByRole("row", { name: /Players per world/ });
@@ -114,23 +114,14 @@ describe("Pricing page", () => {
       within(row)
         .getAllByRole("cell")
         .map((cell) => cell.textContent),
-    ).toEqual([
-      "Players per world (arriving with collaboration)",
-      "3",
-      "Up to 10",
-      "10 per seat",
-    ]);
-    expect(
-      screen.getByText("3 players per world, arriving with collaboration"),
-    ).toBeInTheDocument();
+    ).toEqual(["Players per world", "3", "Up to 10", "10 per seat"]);
+    expect(screen.getByText("3 players per world")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Up to 10 players per world for game masters and their tabletop groups, arriving with collaboration",
+        "Up to 10 players per world for game masters and their tabletop groups",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("10 players per seat, arriving with collaboration"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("10 players per seat")).toBeInTheDocument();
   });
 
   it("works out the Team price for a team of five", () => {
@@ -143,7 +134,7 @@ describe("Pricing page", () => {
     );
   });
 
-  it("shows Pro as coming soon while the server sells no plans, and Team as arriving with collaboration", async () => {
+  it("shows Pro as coming soon while the server sells no plans, and Team as not on sale", async () => {
     render(<PricingPage />);
 
     await waitFor(() =>
@@ -153,7 +144,7 @@ describe("Pricing page", () => {
       ["Get started free"],
     );
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(screen.getByText("Arrives with collaboration")).toHaveAttribute(
+    expect(screen.getByText("Not on sale yet")).toHaveAttribute(
       "aria-disabled",
     );
   });

@@ -22,8 +22,8 @@ type TierAction = "checkout" | "create-world" | { soon: string };
 const TIER_ACTIONS: Record<PlanKey, TierAction> = {
   FREE: "create-world",
   PRO: "checkout",
-  // Team is sold once collaboration exists.
-  TEAM: { soon: "Arrives with collaboration" },
+  // Team has no Stripe price yet.
+  TEAM: { soon: "Not on sale yet" },
 };
 
 interface ComparisonRow {
@@ -80,7 +80,7 @@ const comparison: ComparisonRow[] = [
     team: "Last 5,000",
   },
   {
-    feature: "Players per world (arriving with collaboration)",
+    feature: "Players per world",
     free: "3",
     pro: "Up to 10",
     team: "10 per seat",
@@ -192,7 +192,7 @@ export default function PricingPage() {
       <PageHeader
         eyebrow="Pricing"
         title="Start free. Upgrade when your world outgrows it."
-        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and Team adds collaborators once collaboration arrives."
+        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and players can join your worlds on every plan."
       />
 
       <div className="mt-14 grid gap-6 lg:grid-cols-3">
