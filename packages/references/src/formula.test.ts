@@ -5,6 +5,7 @@ import {
   evaluateSheet,
   expectedRoll,
   formulaInputs,
+  formulaLinkReads,
   parseFormula,
   type FormulaField,
   type LinkedRecord,
@@ -203,6 +204,103 @@ describe("Star Citizen ship", () => {
         message:
           "Ship weapons › Rating reads another link, and formulas reach only one link away.",
       },
+    ]);
+  });
+});
+
+describe("reads through links", () => {
+  it("refuses reading a linked total whose table column reads another link", () => {
+    const loadouts: FormulaField[] = [
+      {
+        key: "mounts",
+        label: "Mounts",
+        type: "table",
+        columns: [
+          { key: "part", label: "Part", type: "entity_ref", entityTypeId: "p" },
+          {
+            key: "weight",
+            label: "Weight",
+            type: "calculated",
+            formula: "part.weight",
+          },
+        ],
+      },
+      {
+        key: "total_weight",
+        label: "Total weight",
+        type: "calculated",
+        formula: "sum(mounts.weight)",
+      },
+    ];
+    const reading: FormulaField[] = [
+      {
+        key: "loadout",
+        label: "Loadout",
+        type: "entity_ref",
+        entityTypeId: "l",
+      },
+      {
+        key: "weight",
+        label: "Weight",
+        type: "calculated",
+        formula: "loadout.total_weight",
+      },
+    ];
+
+    assert.deepEqual(
+      checkFormulas(reading, {
+        linkedType: () => ({ name: "Loadouts", fields: loadouts }),
+      }),
+      [
+        {
+          key: "weight",
+          label: "Weight",
+          message:
+            "Loadouts › Total weight reads another link, and formulas reach only one link away.",
+        },
+      ],
+    );
+  });
+
+  it("lists every read through a typed link with the formula that makes it", () => {
+    const ships: FormulaField[] = [
+      {
+        key: "flagship",
+        label: "Flagship",
+        type: "entity_ref",
+        entityTypeId: "s",
+      },
+      { key: "anything", label: "Anything", type: "entity_ref" },
+      {
+        key: "hardpoints",
+        label: "Hardpoints",
+        type: "table",
+        columns: [
+          {
+            key: "weapon",
+            label: "Weapon",
+            type: "entity_ref",
+            entityTypeId: "w",
+          },
+          {
+            key: "dps",
+            label: "DPS",
+            type: "calculated",
+            formula: "weapon.dps",
+          },
+        ],
+      },
+      {
+        key: "escort_speed",
+        label: "Escort speed",
+        type: "calculated",
+        formula: "flagship.speed + anything.speed",
+      },
+    ];
+
+    assert.deepEqual(formulaLinkReads(ships), [
+      { label: "Hardpoints › DPS", entityTypeId: "w", member: "dps" },
+      { label: "Escort speed", entityTypeId: "s", member: "speed" },
     ]);
   });
 });

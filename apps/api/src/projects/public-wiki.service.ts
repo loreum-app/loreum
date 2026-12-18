@@ -1,4 +1,5 @@
 import { calculatedValues } from "@loreum/references";
+import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import { visiblePronouns } from "../entities/pronouns";
 import {
   hides,
@@ -555,14 +556,18 @@ export class PublicWikiService {
         entity.organization?.customFields ??
         entity.item?.fields,
     );
-    // entity_ref values are stored as ids; the infobox links them by name.
-    const refIds = referencedEntityIds(fieldSchema, fieldValues);
-    const fieldEntities = refIds.length
-      ? await this.prisma.entity.findMany({
-          where: { projectId: project.id, id: { in: refIds } },
-          select: { id: true, name: true, slug: true, type: true },
-        })
-      : [];
+    // Link values are stored as ids; the infobox and sheet name them. A
+    // record the cutoff hides isn't loaded, so its link shows as empty and
+    // formulas that read through it treat it as empty (the cutoff
+    // interceptor also blanks its id in the response).
+    const { links, entities: linkedEntities } = await loadLinkedRecords(
+      this.prisma,
+      project.id,
+      fieldSchema,
+      referencedEntityIds(fieldSchema, fieldValues),
+      { hidden: (id) => hides(cutoff, "entities", id) },
+    );
+    const fieldEntities = [...linkedEntities.values()];
 
     const shown = shownAsOfCutoff(entity, cutoff);
     const {
@@ -661,7 +666,7 @@ export class PublicWikiService {
       },
       fieldSchema,
       fieldEntities,
-      calculated: calculatedValues(fieldSchema, fieldValues),
+      calculated: calculatedValues(fieldSchema, fieldValues, { links }),
     });
   }
 

@@ -3,8 +3,11 @@ import { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import type { BuiltInEntityType } from "@loreum/types";
+import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
 import {
   FieldDefinition,
+  fieldSchemaJson,
   prepareFieldSchema,
   prepareKinds,
   readFieldSchema,
@@ -123,8 +126,14 @@ export class EntityFieldSchemasService {
         fields,
         storedFields,
         kinds,
+        {
+          entityTypeId: entityType,
+          name:
+            BUILT_IN_TYPE_PLURALS[entityType as BuiltInEntityType] ??
+            entityType,
+        },
       );
-      const value: Prisma.InputJsonValue = prepared.map((f) => ({ ...f }));
+      const value = fieldSchemaJson(prepared);
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
         create: { projectId, entityType, fieldSchema: value, kinds },

@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import { formatFieldValue } from "./field-values";
 
 describe("formatFieldValue", () => {
+  it("reads a table as its row count", () => {
+    const table = { type: "table" };
+    const row = (id: string) => ({ id, cells: {} });
+    assert.equal(formatFieldValue(table, [row("a")]), "1 row");
+    assert.equal(formatFieldValue(table, [row("a"), row("b")]), "2 rows");
+    assert.equal(formatFieldValue(table, []), "");
+  });
+
   it("shows a number with thousands separators and its unit", () => {
     assert.equal(
       formatFieldValue({ type: "number", unit: "XP" }, 6500),

@@ -19,25 +19,42 @@ import {
   ValidateIf,
   ValidateNested,
 } from "class-validator";
+import { randomBytes } from "crypto";
 import {
   DICE_PATTERN,
   checkFormulas,
   evaluateSheet,
+  formulaLinkReads,
   formatFieldValue,
   formulaInputs,
   isFormulaError,
+  isTableRows,
   listInWords,
   type EvaluateOptions,
+  type LinkedType,
 } from "@loreum/references";
 import type {
+  BuiltInEntityType,
   FieldDefinition,
   FieldPlacement,
   FieldType,
   NumberFormat,
+  TableColumn,
+  TableColumnType,
+  TableRow,
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
+import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
 
-export type { FieldDefinition, FieldPlacement, FieldType, NumberFormat };
+export type {
+  FieldDefinition,
+  FieldPlacement,
+  FieldType,
+  NumberFormat,
+  TableColumn,
+  TableColumnType,
+  TableRow,
+};
 
 export const FIELD_TYPES = [
   "text",
@@ -51,8 +68,27 @@ export const FIELD_TYPES = [
   "entity_ref",
   "dice",
   "pool",
+  "table",
   "calculated",
 ] as const satisfies readonly FieldType[];
+
+export const TABLE_COLUMN_TYPES = [
+  "text",
+  "number",
+  "dice",
+  "select",
+  "multi_select",
+  "boolean",
+  "entity_ref",
+  "calculated",
+] as const satisfies readonly TableColumnType[];
+
+/** Most columns a table can have. */
+export const MAX_TABLE_COLUMNS = 20;
+/** Most rows a table can hold. */
+export const MAX_TABLE_ROWS = 200;
+/** Longest text a table cell can hold, in characters. */
+export const MAX_CELL_TEXT = 1000;
 
 export const NUMBER_FORMATS = [
   "plain",
@@ -100,12 +136,104 @@ const OPTION_TYPES = {
   poolStyle: ["pool"],
   maxFormula: ["pool"],
   formula: ["calculated"],
+  columns: ["table"],
 } as const satisfies Partial<Record<keyof FieldDefinition, FieldType[]>>;
+
+/** The column types each column option applies to. */
+const COLUMN_OPTION_TYPES = {
+  options: ["select", "multi_select"],
+  entityTypeId: ["entity_ref"],
+  unit: ["number", "calculated"],
+  format: ["number", "calculated"],
+  decimals: ["number", "calculated"],
+  min: ["number"],
+  max: ["number"],
+  formula: ["calculated"],
+} as const satisfies Partial<Record<keyof TableColumn, TableColumnType[]>>;
 
 const FINITE = { allowNaN: false, allowInfinity: false } as const;
 
 function hasOptions(type: string): boolean {
   return type === "select" || type === "multi_select";
+}
+
+export class TableColumnDto implements TableColumn {
+  @ApiProperty({ example: "range" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  key!: string;
+
+  @ApiProperty({ example: "Range" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  label!: string;
+
+  @ApiProperty({ enum: TABLE_COLUMN_TYPES, example: "number" })
+  @IsIn(TABLE_COLUMN_TYPES)
+  type!: TableColumnType;
+
+  @ApiPropertyOptional({
+    description: "select and multi_select columns: the choices",
+    example: ["Fixed", "Gimbal", "Turret"],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  options?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'entity_ref columns: the type of record a cell links to, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id or slug (stored as its id)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  entityTypeId?: string;
+
+  @ApiPropertyOptional({ description: "number and calculated columns" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(24)
+  unit?: string;
+
+  @ApiPropertyOptional({
+    enum: NUMBER_FORMATS,
+    description: "number and calculated columns",
+  })
+  @IsOptional()
+  @IsIn(NUMBER_FORMATS)
+  format?: NumberFormat;
+
+  @ApiPropertyOptional({ description: "number and calculated columns" })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_DECIMALS)
+  decimals?: number;
+
+  @ApiPropertyOptional({ description: "number columns" })
+  @IsOptional()
+  @IsNumber(FINITE)
+  min?: number;
+
+  @ApiPropertyOptional({ description: "number columns" })
+  @IsOptional()
+  @IsNumber(FINITE)
+  max?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "calculated columns (required): the formula, over the row's columns and the record's fields",
+    example: "weapon.dps",
+  })
+  @IsOptional()
+  @IsString()
+  formula?: string;
 }
 
 export class FieldDefinitionDto implements FieldDefinition {
@@ -262,6 +390,16 @@ export class FieldDefinitionDto implements FieldDefinition {
   @IsString()
   formula?: string;
 
+  @ApiPropertyOptional({
+    type: [TableColumnDto],
+    description: `Table fields (required): the columns, in order, 1 to ${MAX_TABLE_COLUMNS}.`,
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TableColumnDto)
+  columns?: TableColumnDto[];
+
   /** Refused with a message naming display "box" and boxNote, its replacement. */
   @ApiPropertyOptional({
     deprecated: true,
@@ -365,8 +503,9 @@ type IncomingField = FieldDefinition & { entityTypeSlug?: string };
  */
 function assertValidFieldSchema(
   fields: IncomingField[],
-  storedKeys: ReadonlySet<string>,
+  stored: readonly FieldDefinition[],
 ): void {
+  const storedKeys = new Set(stored.map((f) => f.key));
   const seen = new Set<string>();
   for (const field of fields) {
     if (!storedKeys.has(field.key) && !FIELD_KEY_PATTERN.test(field.key)) {
@@ -421,6 +560,13 @@ function assertValidFieldSchema(
       );
     }
     if (field.boxNote !== undefined) assertValidBoxNote(field, fields);
+    if (field.type === "table") {
+      assertValidTable(
+        field,
+        fields,
+        stored.find((f) => f.key === field.key),
+      );
+    }
     if (
       field.type !== "entity_ref" &&
       (field.entityTypeId !== undefined || field.entityTypeSlug !== undefined)
@@ -475,12 +621,133 @@ function assertValidBoxNote(
 }
 
 /**
- * Every formula in a prepared schema parses, reads fields that exist (of the
- * formula's own kind, or of none), and takes part in no loop. Reading a field
- * of a linked record (weapon.dps) is refused until links are loaded on read.
+ * A table has 1 to MAX_TABLE_COLUMNS columns with unique keys, none equal to
+ * a field key of the type, so a bare name in a formula has one meaning. Each
+ * column has a known type, its options only where they apply, choices for a
+ * select column, and a formula for a calculated column. New column keys
+ * follow the field key format; keys already stored for the table are kept.
+ * A table is always on the sheet.
  */
-function assertValidFormulas(fields: FieldDefinition[]): void {
-  const [problem] = checkFormulas(fields);
+function assertValidTable(
+  field: FieldDefinition,
+  fields: readonly FieldDefinition[],
+  stored: FieldDefinition | undefined,
+): void {
+  const table = `Table "${field.key}"`;
+  if (field.placement === "summary") {
+    throw new BadRequestException(
+      `${table} is set to show in the summary, but tables are always on the sheet; leave placement out or set it to "sheet".`,
+    );
+  }
+  const columns: unknown[] = Array.isArray(field.columns) ? field.columns : [];
+  if (columns.length === 0) {
+    throw new BadRequestException(
+      `${table} needs at least one column, such as { "key": "name", "label": "Name", "type": "text" }.`,
+    );
+  }
+  if (columns.length > MAX_TABLE_COLUMNS) {
+    throw new BadRequestException(
+      `${table} has ${columns.length} columns; a table can have at most ${MAX_TABLE_COLUMNS}.`,
+    );
+  }
+  const storedColumnKeys = new Set(
+    stored?.type === "table" ? (stored.columns ?? []).map((c) => c.key) : [],
+  );
+  const fieldKeys = new Set(fields.map((f) => f.key));
+  const seen = new Set<string>();
+  for (const raw of columns) {
+    const column = raw as Partial<TableColumn> | null;
+    if (
+      column === null ||
+      typeof column !== "object" ||
+      typeof column.key !== "string" ||
+      column.key.length < 1 ||
+      column.key.length > 64 ||
+      typeof column.label !== "string" ||
+      !column.label.trim() ||
+      column.label.length > 100
+    ) {
+      throw new BadRequestException(
+        `${table} has a column without a key (1 to 64 characters) and a label (1 to 100 characters).`,
+      );
+    }
+    const name = `Column "${column.key}" of table "${field.key}"`;
+    if (
+      !storedColumnKeys.has(column.key) &&
+      !FIELD_KEY_PATTERN.test(column.key)
+    ) {
+      throw new BadRequestException(
+        `${name} must be lowercase letters, digits and single underscores (e.g. armour_penetration).`,
+      );
+    }
+    if (seen.has(column.key)) {
+      throw new BadRequestException(
+        `${table} has the column key "${column.key}" more than once.`,
+      );
+    }
+    seen.add(column.key);
+    if (fieldKeys.has(column.key)) {
+      throw new BadRequestException(
+        `${table} has a column "${column.key}", which is also a field of this type; rename one so each name in a formula has one meaning.`,
+      );
+    }
+    if (!(TABLE_COLUMN_TYPES as readonly string[]).includes(column.type!)) {
+      throw new BadRequestException(
+        `${name} has the type "${String(column.type)}"; a column can be ${listInWords(TABLE_COLUMN_TYPES).replace(/, and /, ", or ")}.`,
+      );
+    }
+    for (const [option, types] of Object.entries(COLUMN_OPTION_TYPES)) {
+      if (
+        column[option as keyof typeof COLUMN_OPTION_TYPES] !== undefined &&
+        !(types as readonly string[]).includes(column.type!)
+      ) {
+        throw new BadRequestException(
+          `${name} is a ${column.type} column; ${option} only applies to ${listInWords(types).replace(/ and /, " or ")} columns.`,
+        );
+      }
+    }
+    if (hasOptions(column.type!) && !column.options?.length) {
+      throw new BadRequestException(
+        `${name} is a ${column.type} column and needs at least one option.`,
+      );
+    }
+    if (column.type === "calculated" && !column.formula?.trim()) {
+      throw new BadRequestException(
+        `${name} is a calculated column and needs a formula, such as damage * hits / cooldown.`,
+      );
+    }
+    if (
+      column.decimals !== undefined &&
+      (!Number.isInteger(column.decimals) ||
+        column.decimals < 0 ||
+        column.decimals > MAX_DECIMALS)
+    ) {
+      throw new BadRequestException(
+        `${name} shows ${column.decimals} decimals; choose a whole number from 0 to ${MAX_DECIMALS}.`,
+      );
+    }
+    if (
+      column.min !== undefined &&
+      column.max !== undefined &&
+      column.min > column.max
+    ) {
+      throw new BadRequestException(
+        `${name} has a minimum (${column.min}) greater than its maximum (${column.max}).`,
+      );
+    }
+  }
+}
+
+/**
+ * Every formula in a prepared schema parses, reads fields that exist (of the
+ * formula's own kind, or of none, and of the linked type for `weapon.dps`),
+ * and takes part in no loop.
+ */
+function assertValidFormulas(
+  fields: FieldDefinition[],
+  linkedType: (entityTypeId: string) => LinkedType | undefined,
+): void {
+  const [problem] = checkFormulas(fields, { linkedType });
   if (!problem) return;
   throw new BadRequestException(
     problem.cycle
@@ -489,15 +756,110 @@ function assertValidFormulas(fields: FieldDefinition[]): void {
   );
 }
 
+/** The type whose schema is being saved: a built-in type or a custom type's id, and its name. */
+export interface SchemaOwner {
+  entityTypeId: string;
+  name: string;
+}
+
+/** A type another schema can link to, with its name and fields. */
+interface LinkableType extends LinkedType {
+  entityTypeId: string;
+  fields: FieldDefinition[];
+}
+
+/**
+ * The world's types with the given ids, or every type when `ids` is
+ * undefined: built-in types from their schema rows (a type without a row has
+ * no fields) and custom types from the project's item types.
+ */
+async function loadLinkableTypes(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  ids?: readonly string[],
+): Promise<LinkableType[]> {
+  const builtIn = BUILT_IN_REF_TYPES.filter((t) => !ids || ids.includes(t));
+  const custom = ids?.filter((id) => !BUILT_IN_REF_TYPES.includes(id));
+  const [schemaRows, itemTypes] = await Promise.all([
+    builtIn.length
+      ? db.entityFieldSchema.findMany({
+          where: {
+            projectId,
+            entityType: { in: builtIn as BuiltInEntityType[] },
+          },
+          select: { entityType: true, fieldSchema: true },
+        })
+      : [],
+    !custom || custom.length
+      ? db.itemType.findMany({
+          where: { projectId, ...(custom && { id: { in: custom } }) },
+          select: { id: true, name: true, fieldSchema: true },
+        })
+      : [],
+  ]);
+  return [
+    ...builtIn.map((type) => ({
+      entityTypeId: type,
+      name: BUILT_IN_TYPE_PLURALS[type as BuiltInEntityType],
+      fields: readFieldSchema(
+        schemaRows.find((row) => row.entityType === type)?.fieldSchema,
+      ),
+    })),
+    ...itemTypes.map((type) => ({
+      entityTypeId: type.id,
+      name: type.name,
+      fields: readFieldSchema(type.fieldSchema),
+    })),
+  ];
+}
+
+/**
+ * Refuses to remove a field that another type's formula reads through a
+ * link, naming the formula: "Ships › Hardpoints › DPS reads Ship weapons ›
+ * DPS." Reads by the type's own formulas are checked with its formulas.
+ */
+async function assertRemovedFieldsUnread(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  owner: SchemaOwner,
+  stored: readonly FieldDefinition[],
+  prepared: readonly FieldDefinition[],
+): Promise<void> {
+  const kept = new Set(prepared.map((f) => f.key));
+  const removed = new Map(
+    stored.filter((f) => !kept.has(f.key)).map((f) => [f.key, f]),
+  );
+  if (!removed.size) return;
+  const others = (await loadLinkableTypes(db, projectId)).filter(
+    (type) => type.entityTypeId !== owner.entityTypeId,
+  );
+  for (const other of others) {
+    for (const read of formulaLinkReads(other.fields)) {
+      const field = removed.get(read.member);
+      if (read.entityTypeId !== owner.entityTypeId || !field) continue;
+      throw new BadRequestException(
+        `${field.label} can't be removed while another type's formula reads it: ${other.name} › ${read.label} reads ${owner.name} › ${field.label}. Change that formula first.`,
+      );
+    }
+  }
+}
+
 /**
  * Checks a schema and returns it as it should be stored: plain copies with
- * section and unit trimmed (so "Defense " and "Defense" are one section) and
- * each entity_ref target as an id. An `entityTypeId` may give a custom type's
- * current slug instead of its id, and a legacy `entityTypeSlug` is converted
- * to the built-in type or the project's custom type it names. A new target must
- * be a built-in type or a custom type in the project; a target already stored
- * for the same field is kept even if its type was deleted since, so the
- * schema stays saveable (the picker then offers any entity).
+ * section, unit, and formulas trimmed (so "Defense " and "Defense" are one
+ * section), tables placed on the sheet, and each entity_ref target, of a
+ * field or a table column, as an id. An `entityTypeId` may give a custom
+ * type's current slug instead of its id, and a legacy `entityTypeSlug` is
+ * converted to the built-in type or the project's custom type it names. A new
+ * target must be a built-in type or a custom type in the project; a target
+ * already stored for the same field or column is kept even if its type was
+ * deleted since, so the schema stays saveable (the picker then offers any
+ * entity).
+ *
+ * Formulas that read through a link (`weapon.dps`) are checked against the
+ * linked type's fields. With `owner`, the type being saved, a link to the
+ * type itself reads the new fields, and a field that another type's formula
+ * reads through a link can't be removed.
  */
 export async function prepareFieldSchema(
   db: Prisma.TransactionClient,
@@ -505,8 +867,9 @@ export async function prepareFieldSchema(
   fields: IncomingField[],
   stored: FieldDefinition[],
   kinds: readonly string[] = [],
+  owner?: SchemaOwner,
 ): Promise<FieldDefinition[]> {
-  assertValidFieldSchema(fields, new Set(stored.map((f) => f.key)));
+  assertValidFieldSchema(fields, stored);
   for (const field of fields) {
     if (field.kind !== undefined && !kinds.includes(field.kind.trim())) {
       throw new BadRequestException(
@@ -515,15 +878,14 @@ export async function prepareFieldSchema(
     }
   }
 
-  const storedTargets = new Map(
-    stored.map((f) => [f.key, f.entityTypeId] as const),
-  );
+  const isCustomTarget = (target: string | undefined) =>
+    target !== undefined && !BUILT_IN_REF_TYPES.includes(target);
   const needsLookup = fields.some(
     (f) =>
       (f.entityTypeSlug !== undefined &&
         LEGACY_BUILT_IN_SLUGS[f.entityTypeSlug] === undefined) ||
-      (f.entityTypeId !== undefined &&
-        !BUILT_IN_REF_TYPES.includes(f.entityTypeId)),
+      isCustomTarget(f.entityTypeId) ||
+      (f.columns ?? []).some((c) => isCustomTarget(c.entityTypeId)),
   );
   const customTypes = needsLookup
     ? await db.itemType.findMany({
@@ -532,8 +894,25 @@ export async function prepareFieldSchema(
       })
     : [];
 
+  /** A target given by id or custom type slug, as its id; checked when new. */
+  const resolveTarget = (
+    target: string,
+    storedTarget: string | undefined,
+    subject: string,
+  ): string => {
+    if (BUILT_IN_REF_TYPES.includes(target)) return target;
+    if (customTypes.some((t) => t.id === target)) return target;
+    const bySlug = customTypes.find((t) => t.slug === target);
+    if (bySlug) return bySlug.id;
+    if (storedTarget === target) return target;
+    throw new BadRequestException(
+      `${subject} refers to entity type "${target}", which is not a built-in type or a custom type in this world.`,
+    );
+  };
+
   const prepared = fields.map(({ entityTypeSlug, ...field }) => {
     const copy: FieldDefinition = { ...field };
+    const storedField = stored.find((f) => f.key === copy.key);
     if (copy.section !== undefined) copy.section = copy.section.trim();
     if (copy.unit !== undefined) copy.unit = copy.unit.trim();
     if (copy.kind !== undefined) copy.kind = copy.kind.trim();
@@ -550,29 +929,61 @@ export async function prepareFieldSchema(
         );
       }
       copy.entityTypeId = target;
-    } else if (
-      copy.entityTypeId !== undefined &&
-      !BUILT_IN_REF_TYPES.includes(copy.entityTypeId) &&
-      !customTypes.some((t) => t.id === copy.entityTypeId)
-    ) {
-      const bySlug = customTypes.find((t) => t.slug === copy.entityTypeId);
-      if (bySlug) copy.entityTypeId = bySlug.id;
-    }
-    const target = copy.entityTypeId;
-    if (
-      target !== undefined &&
-      !BUILT_IN_REF_TYPES.includes(target) &&
-      storedTargets.get(copy.key) !== target &&
-      !customTypes.some((t) => t.id === target)
-    ) {
-      throw new BadRequestException(
-        `Field "${copy.key}" refers to entity type "${target}", which is not a built-in type or a custom type in this world.`,
+    } else if (copy.entityTypeId !== undefined) {
+      copy.entityTypeId = resolveTarget(
+        copy.entityTypeId,
+        storedField?.entityTypeId,
+        `Field "${copy.key}"`,
       );
+    }
+
+    if (copy.type === "table") {
+      copy.placement = "sheet";
+      copy.columns = (copy.columns ?? []).map((column) => {
+        const prepared: TableColumn = { ...column };
+        if (prepared.unit !== undefined) prepared.unit = prepared.unit.trim();
+        if (prepared.formula !== undefined) {
+          prepared.formula = prepared.formula.trim();
+        }
+        if (prepared.entityTypeId !== undefined) {
+          prepared.entityTypeId = resolveTarget(
+            prepared.entityTypeId,
+            storedField?.columns?.find((c) => c.key === column.key)
+              ?.entityTypeId,
+            `Column "${column.key}" of table "${copy.key}"`,
+          );
+        }
+        return prepared;
+      });
     }
     return copy;
   });
-  assertValidFormulas(prepared);
+
+  const linkedIds = [
+    ...new Set(formulaLinkReads(prepared).map((read) => read.entityTypeId)),
+  ].filter((id) => id !== owner?.entityTypeId);
+  const linkable = linkedIds.length
+    ? await loadLinkableTypes(db, projectId, linkedIds)
+    : [];
+  assertValidFormulas(prepared, (entityTypeId) =>
+    entityTypeId === owner?.entityTypeId
+      ? { name: owner.name, fields: prepared }
+      : linkable.find((type) => type.entityTypeId === entityTypeId),
+  );
+  if (owner) {
+    await assertRemovedFieldsUnread(db, projectId, owner, stored, prepared);
+  }
   return prepared;
+}
+
+/** A prepared schema as the JSON column stores it: plain copies of fields and columns. */
+export function fieldSchemaJson(
+  fields: readonly FieldDefinition[],
+): Prisma.InputJsonValue {
+  return fields.map(({ columns, ...field }) => ({
+    ...field,
+    ...(columns && { columns: columns.map((column) => ({ ...column })) }),
+  }));
 }
 
 /**
@@ -736,6 +1147,365 @@ function mergePool(
   return { current: merged.current, max: merged.max };
 }
 
+/** How row ids look: short, so history and MCP clients can name a row. */
+const ROW_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** A new row id: "r" and seven random base-36 characters, such as "r8k2x0qa". */
+export function newTableRowId(): string {
+  const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+  return `r${[...randomBytes(7)].map((b) => alphabet[b % 36]).join("")}`;
+}
+
+export interface MergeOptions {
+  /** Makes ids for rows added without one; random by default. */
+  newRowId?: () => string;
+  /** Linked records, for pool maximums that read through a link. */
+  links?: EvaluateOptions["links"];
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function storedRows(value: unknown): TableRow[] {
+  return isTableRows(value) ? value : [];
+}
+
+/** A cell value checked against its column; dice are trimmed. */
+function checkCell(column: TableColumn, value: unknown): string | null {
+  if (column.type === "text") {
+    if (typeof value !== "string") {
+      return `must be text, got ${describeValue(value)}`;
+    }
+    return value.length > MAX_CELL_TEXT
+      ? `holds at most ${MAX_CELL_TEXT} characters, got ${value.length}`
+      : null;
+  }
+  return checkValue(column, value);
+}
+
+/**
+ * A table value merged over the stored table. A list of rows replaces the
+ * table: rows keep the ids they are sent with, and a row without one gets a
+ * new id. Row changes, `{ add, update, remove }`, change only the rows they
+ * name: removed rows go, updated rows merge their cells by column key, and
+ * added rows are appended. In both forms a null cell clears it, a cell of a
+ * column that left the schema is kept from the stored row with the same id,
+ * and the table holds at most MAX_TABLE_ROWS rows. Returns the rows, or every
+ * problem found.
+ */
+function mergeTable(
+  field: FieldDefinition,
+  stored: unknown,
+  value: unknown,
+  schema: readonly FieldDefinition[],
+  newRowId: () => string,
+): TableRow[] | { problems: string[] } {
+  const columns = new Map((field.columns ?? []).map((c) => [c.key, c]));
+  const before = storedRows(stored);
+  const problems: string[] = [];
+  const ids = new Set<string>();
+
+  const freshId = (): string => {
+    for (;;) {
+      const id = newRowId();
+      if (!ids.has(id)) return id;
+    }
+  };
+
+  /** Cells merged over `base`, or null after recording the problems. */
+  const mergeCells = (
+    base: Record<string, unknown>,
+    changes: unknown,
+    where: string,
+  ): Record<string, unknown> | null => {
+    if (!isPlainObject(changes)) {
+      problems.push(
+        `${where} needs cells, an object keyed by column, got ${describeValue(changes)}`,
+      );
+      return null;
+    }
+    const cells = { ...base };
+    const problemsBefore = problems.length;
+    for (const [key, cell] of Object.entries(changes)) {
+      if (cell === null) {
+        delete cells[key];
+        continue;
+      }
+      const column = columns.get(key);
+      if (!column) {
+        // A retired column's value sent back unchanged is kept.
+        if (
+          Object.prototype.hasOwnProperty.call(base, key) &&
+          JSON.stringify(base[key]) === JSON.stringify(cell)
+        ) {
+          continue;
+        }
+        problems.push(`${where} has no column "${key}"`);
+        continue;
+      }
+      if (column.type === "calculated") {
+        problems.push(
+          `${where}: ${calculatedWriteRefusal(column, [...columns.values(), ...schema])}`,
+        );
+        continue;
+      }
+      const problem = checkCell(column, cell);
+      if (problem) {
+        problems.push(`${where} › ${column.label} ${problem}`);
+        continue;
+      }
+      cells[key] =
+        column.type === "dice" ? (cell as string).trim() : (cell as unknown);
+    }
+    return problems.length === problemsBefore ? cells : null;
+  };
+
+  /** A row as sent: an object with cells and, where allowed, an id. */
+  const rowShape = (
+    row: unknown,
+    where: string,
+    idRequired: boolean,
+  ): { id?: string; cells: unknown } | null => {
+    if (!isPlainObject(row)) {
+      problems.push(
+        `${where} must be a row such as { "cells": { ... } }, got ${describeValue(row)}`,
+      );
+      return null;
+    }
+    const extra = Object.keys(row).find((k) => k !== "id" && k !== "cells");
+    if (extra !== undefined) {
+      problems.push(`${where} takes only id and cells, got "${extra}"`);
+      return null;
+    }
+    const { id } = row;
+    if (id === undefined && idRequired) {
+      problems.push(`${where} needs the id of the row to change`);
+      return null;
+    }
+    if (
+      id !== undefined &&
+      (typeof id !== "string" || !ROW_ID_PATTERN.test(id))
+    ) {
+      problems.push(
+        `${where} has the id ${JSON.stringify(id)}; a row id is 1 to 32 letters, digits, "-" or "_"`,
+      );
+      return null;
+    }
+    return { id, cells: row.cells };
+  };
+
+  /** The stored row's cells of columns no longer in the schema. */
+  const retired = (id: string | undefined): Record<string, unknown> => {
+    const row = id === undefined ? undefined : before.find((r) => r.id === id);
+    return row
+      ? Object.fromEntries(
+          Object.entries(row.cells).filter(([key]) => !columns.has(key)),
+        )
+      : {};
+  };
+
+  let rows: TableRow[];
+  if (Array.isArray(value)) {
+    rows = [];
+    for (const id of value
+      .map((row) => (isPlainObject(row) ? row.id : undefined))
+      .filter((id): id is string => typeof id === "string")) {
+      if (ids.has(id)) problems.push(`has the row id "${id}" more than once`);
+      ids.add(id);
+    }
+    value.forEach((raw, index) => {
+      const where = `row ${index + 1}`;
+      const row = rowShape(raw, where, false);
+      if (!row) return;
+      const cells = mergeCells(retired(row.id), row.cells, where);
+      if (!cells) return;
+      const id = row.id ?? freshId();
+      ids.add(id);
+      rows.push({ id, cells });
+    });
+  } else if (isPlainObject(value)) {
+    const extra = Object.keys(value).find(
+      (k) => k !== "add" && k !== "update" && k !== "remove",
+    );
+    if (extra !== undefined) {
+      return {
+        problems: [
+          `takes a list of rows, or row changes with add, update, and remove, got "${extra}"`,
+        ],
+      };
+    }
+    const { add = [], update = [], remove = [] } = value;
+    for (const [name, list] of Object.entries({ add, update, remove })) {
+      if (!Array.isArray(list)) {
+        return {
+          problems: [`${name} must be a list, got ${describeValue(list)}`],
+        };
+      }
+    }
+    rows = before.map((row) => ({ id: row.id, cells: { ...row.cells } }));
+    for (const row of rows) ids.add(row.id);
+    for (const id of remove as unknown[]) {
+      const index = rows.findIndex((row) => row.id === id);
+      if (index === -1) {
+        problems.push(`has no row ${JSON.stringify(id)} to remove`);
+      } else {
+        rows.splice(index, 1);
+      }
+    }
+    for (const raw of update as unknown[]) {
+      const row = rowShape(raw, "a row to update", true);
+      if (!row) continue;
+      const target = rows.find((r) => r.id === row.id);
+      if (!target) {
+        problems.push(`has no row "${row.id}" to update`);
+        continue;
+      }
+      const cells = mergeCells(target.cells, row.cells, `row ${row.id}`);
+      if (cells) target.cells = cells;
+    }
+    (add as unknown[]).forEach((raw, index) => {
+      const where = `added row ${index + 1}`;
+      const row = rowShape(raw, where, false);
+      if (!row) return;
+      if (row.id !== undefined && ids.has(row.id)) {
+        problems.push(`already has a row "${row.id}"`);
+        return;
+      }
+      const cells = mergeCells({}, row.cells, where);
+      if (!cells) return;
+      const id = row.id ?? freshId();
+      ids.add(id);
+      rows.push({ id, cells });
+    });
+  } else {
+    return {
+      problems: [
+        `must be a list of rows such as [{ "cells": { ... } }], or row changes with add, update, and remove, got ${describeValue(value)}`,
+      ],
+    };
+  }
+
+  if (rows.length > MAX_TABLE_ROWS) {
+    problems.push(`holds at most ${MAX_TABLE_ROWS} rows, got ${rows.length}`);
+  }
+  return problems.length ? { problems } : rows;
+}
+
+/**
+ * Link values in a write, by id or slug, replaced with what `resolve` gives:
+ * entity_ref fields and the link cells of tables, in a list of rows or in
+ * row changes. Returns new objects; the caller's changes are left as they
+ * were.
+ */
+export function mapLinkValues(
+  schema: readonly FieldDefinition[],
+  changes: Record<string, unknown>,
+  resolve: (ref: string) => string,
+): Record<string, unknown> {
+  const byKey = new Map(schema.map((f) => [f.key, f]));
+  const mapRow = (field: FieldDefinition, row: unknown): unknown => {
+    if (!isPlainObject(row) || !isPlainObject(row.cells)) return row;
+    const links = new Set(
+      (field.columns ?? [])
+        .filter((c) => c.type === "entity_ref")
+        .map((c) => c.key),
+    );
+    return {
+      ...row,
+      cells: Object.fromEntries(
+        Object.entries(row.cells).map(([key, cell]) => [
+          key,
+          links.has(key) && typeof cell === "string" ? resolve(cell) : cell,
+        ]),
+      ),
+    };
+  };
+  return Object.fromEntries(
+    Object.entries(changes).map(([key, value]) => {
+      const field = byKey.get(key);
+      if (field?.type === "entity_ref" && typeof value === "string") {
+        return [key, resolve(value)];
+      }
+      if (field?.type !== "table") return [key, value];
+      if (Array.isArray(value)) {
+        return [key, value.map((row) => mapRow(field, row))];
+      }
+      if (isPlainObject(value)) {
+        return [
+          key,
+          {
+            ...value,
+            ...(Array.isArray(value.add) && {
+              add: value.add.map((row) => mapRow(field, row)),
+            }),
+            ...(Array.isArray(value.update) && {
+              update: value.update.map((row) => mapRow(field, row)),
+            }),
+          },
+        ];
+      }
+      return [key, value];
+    }),
+  );
+}
+
+/** A link cell written to a table column that names the type it links to. */
+export interface LinkCell {
+  /** The linked entity, by id or slug as written. */
+  ref: string;
+  /** The column's type: a built-in type or a custom type's id. */
+  entityTypeId: string;
+  /** "Hardpoints › Weapon". */
+  label: string;
+}
+
+/**
+ * The link cells a write sets in table columns limited to one type, so the
+ * caller can check each linked record is of that type.
+ */
+export function typedLinkCells(
+  schema: readonly FieldDefinition[],
+  changes: Record<string, unknown>,
+): LinkCell[] {
+  const found: LinkCell[] = [];
+  for (const field of schema) {
+    if (field.type !== "table") continue;
+    const typed = (field.columns ?? []).filter(
+      (c) => c.type === "entity_ref" && c.entityTypeId !== undefined,
+    );
+    if (!typed.length) continue;
+    for (const cells of writtenCells(changes[field.key])) {
+      for (const column of typed) {
+        const ref = cells[column.key];
+        if (typeof ref === "string" && ref) {
+          found.push({
+            ref,
+            entityTypeId: column.entityTypeId!,
+            label: `${field.label} › ${column.label}`,
+          });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** The cells of every row a table value sets: a list of rows, or row changes. */
+function writtenCells(value: unknown): Record<string, unknown>[] {
+  const rows: unknown[] = Array.isArray(value)
+    ? value
+    : isPlainObject(value)
+      ? [
+          ...(Array.isArray(value.add) ? value.add : []),
+          ...(Array.isArray(value.update) ? value.update : []),
+        ]
+      : [];
+  return rows.flatMap((row) =>
+    isPlainObject(row) && isPlainObject(row.cells) ? [row.cells] : [],
+  );
+}
+
 /**
  * Validates custom field values against a schema and merges them over the
  * current values by key. A null value removes the key, whether or not the
@@ -744,7 +1514,9 @@ function mergePool(
  * the field type exactly ("172" is not a number) and a number field's min and
  * max. A pool merges over the stored pool, and its current value must be
  * between 0 and its maximum; a pool with a calculated maximum is checked
- * against the maximum the merged values give. Dice are stored trimmed.
+ * against the maximum the merged values give (reading linked records from
+ * `options.links`). A table takes a full list of rows, which replaces it, or
+ * row changes (see mergeTable). Dice are stored trimmed.
  * Calculated fields store nothing, so a value for one is refused. Values
  * already stored are not re-checked, so a value written before a field gained
  * a range or changed type stays readable until it is replaced.
@@ -755,7 +1527,9 @@ export function mergeCustomFields(
   changes: Record<string, unknown>,
   /** The entity's kind; a field of another kind is refused. */
   kind: string | null = null,
+  options: MergeOptions = {},
 ): Record<string, unknown> {
+  const { newRowId = newTableRowId, links } = options;
   const byKey = new Map(schema.map((f) => [f.key, f]));
   const problems: string[] = [];
   const merged = { ...current };
@@ -781,6 +1555,17 @@ export function mergeCustomFields(
       problems.push(calculatedWriteRefusal(field, schema));
       continue;
     }
+    if (field.type === "table") {
+      const rows = mergeTable(field, current[key], value, schema, newRowId);
+      if (Array.isArray(rows)) {
+        merged[key] = rows;
+      } else {
+        problems.push(
+          ...rows.problems.map((p) => `${field.label} (${key}) ${p}`),
+        );
+      }
+      continue;
+    }
     if (field.type === "pool") {
       const pool = mergePool(field, current[key], value);
       if (typeof pool === "string") {
@@ -802,7 +1587,9 @@ export function mergeCustomFields(
   // A calculated maximum depends on the other values, so pools written with
   // one are checked against the values as they will be stored.
   if (calculatedPools.length && !problems.length) {
-    const { poolMax } = evaluateSheet(fieldsForKind(schema, kind), merged);
+    const { poolMax } = evaluateSheet(fieldsForKind(schema, kind), merged, {
+      links,
+    });
     for (const field of calculatedPools) {
       const max = poolMax.get(field.key);
       const pool = merged[field.key] as { current: number };
@@ -822,17 +1609,30 @@ export function mergeCustomFields(
   return merged;
 }
 
-/** The entity ids that the non-null entity_ref values in `changes` point at. */
+/**
+ * The entity ids that the non-null link values in `values` point at: of
+ * entity_ref fields, and of link cells in tables, given as stored rows or as
+ * row changes.
+ */
 export function referencedEntityIds(
-  schema: FieldDefinition[],
-  changes: Record<string, unknown>,
+  schema: readonly FieldDefinition[],
+  values: Record<string, unknown>,
 ): string[] {
-  const refKeys = new Set(
-    schema.filter((f) => f.type === "entity_ref").map((f) => f.key),
-  );
   const ids: string[] = [];
-  for (const [key, value] of Object.entries(changes)) {
-    if (refKeys.has(key) && typeof value === "string") ids.push(value);
+  for (const field of schema) {
+    const value = values[field.key];
+    if (field.type === "entity_ref" && typeof value === "string" && value) {
+      ids.push(value);
+    }
+    if (field.type !== "table") continue;
+    const links = (field.columns ?? []).filter((c) => c.type === "entity_ref");
+    if (!links.length) continue;
+    for (const cells of writtenCells(value)) {
+      for (const column of links) {
+        const cell = cells[column.key];
+        if (typeof cell === "string" && cell) ids.push(cell);
+      }
+    }
   }
   return [...new Set(ids)];
 }
@@ -864,8 +1664,85 @@ export interface DescribedField {
   max?: number;
   /** For an entity_ref value that resolves to an entity in the project. */
   entity?: FieldEntityRef;
+  /** A table's rows, in order, each cell described. */
+  rows?: DescribedRow[];
   /** True for a stored value whose field was removed from the schema. */
   retired?: true;
+}
+
+/** A table row with its stored and calculated cells, in column order. */
+export interface DescribedRow {
+  id: string;
+  /** Cells by column key; empty cells are left out, failed calculations kept. */
+  cells: Record<string, DescribedCell>;
+}
+
+export interface DescribedCell {
+  label: string;
+  value: unknown;
+  /** The cell as a person reads it: "24″", "D6+1", the linked record's name. */
+  display: string;
+  /** Why a calculated cell couldn't be computed, in a sentence. */
+  error?: string;
+  /** For a link cell whose record is in the project. */
+  entity?: FieldEntityRef;
+}
+
+/** A table's rows described cell by cell, with calculated cells from `results`. */
+function describeRows(
+  field: FieldDefinition,
+  value: unknown,
+  calculated: ReadonlyMap<string, ReadonlyMap<string, unknown>> | undefined,
+  entities: ReadonlyMap<string, FieldEntityRef>,
+): DescribedRow[] {
+  return storedRows(value).map((row) => {
+    const cells: [string, DescribedCell][] = [];
+    for (const column of field.columns ?? []) {
+      const base = { label: column.label };
+      if (column.type === "calculated") {
+        const result = calculated?.get(row.id)?.get(column.key) ?? null;
+        if (isFormulaError(result)) {
+          cells.push([
+            column.key,
+            { ...base, value: null, display: "", error: result.error },
+          ]);
+        } else if (!isEmptyValue(result)) {
+          cells.push([
+            column.key,
+            {
+              ...base,
+              value: result,
+              display: formatFieldValue(column, result),
+            },
+          ]);
+        }
+        continue;
+      }
+      const cell = Object.prototype.hasOwnProperty.call(row.cells, column.key)
+        ? row.cells[column.key]
+        : undefined;
+      if (isEmptyValue(cell)) continue;
+      if (column.type === "entity_ref") {
+        const entity =
+          typeof cell === "string" ? entities.get(cell) : undefined;
+        cells.push([
+          column.key,
+          {
+            ...base,
+            value: cell,
+            display: entity ? entity.name : "Deleted record",
+            ...(entity && { entity }),
+          },
+        ]);
+        continue;
+      }
+      cells.push([
+        column.key,
+        { ...base, value: cell, display: formatFieldValue(column, cell) },
+      ]);
+    }
+    return { id: row.id, cells: Object.fromEntries(cells) };
+  });
 }
 
 function isEmptyValue(value: unknown): boolean {
@@ -895,7 +1772,9 @@ export function orderBySection(schema: FieldDefinition[]): FieldDefinition[] {
 
 /**
  * Stored and calculated values in display order (see orderBySection), then
- * values whose field has left the schema. Empty values are skipped, but a
+ * values whose field has left the schema. A table is described row by row,
+ * with link cells named by `entities` ("Deleted record" when the linked
+ * record is gone) and calculated cells computed. Empty values are skipped, but a
  * calculated value that failed is kept with its error. Stored values are
  * returned as stored, never coerced, so a legacy string in a number field
  * stays visible.
@@ -938,6 +1817,15 @@ export function describeFields(
     }
     const value = values[field.key];
     if (isEmptyValue(value)) continue;
+    if (field.type === "table") {
+      described.push({
+        ...base,
+        value,
+        display: formatFieldValue(field, value),
+        rows: describeRows(field, value, results.rows.get(field.key), entities),
+      });
+      continue;
+    }
     if (field.type === "pool") {
       const max = results.poolMax.get(field.key);
       const calculatedMax = typeof max === "number" ? max : undefined;

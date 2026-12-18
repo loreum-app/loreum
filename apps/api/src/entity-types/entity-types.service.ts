@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   AuditLedgerService,
@@ -21,14 +20,10 @@ import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
 import { slugify } from "../common/utils/slug";
 import {
-  FieldDefinition,
+  fieldSchemaJson,
   prepareFieldSchema,
   readFieldSchema,
 } from "../entity-field-schemas/field-schema";
-
-function toJson(fields: FieldDefinition[]): Prisma.InputJsonValue {
-  return fields.map((f) => ({ ...f }));
-}
 
 @Injectable()
 export class EntityTypesService {
@@ -53,7 +48,7 @@ export class EntityTypesService {
           description: dto.description?.trim() || null,
           icon: dto.icon,
           color: dto.color,
-          fieldSchema: toJson(
+          fieldSchema: fieldSchemaJson(
             await prepareFieldSchema(tx, projectId, dto.fieldSchema ?? [], []),
           ),
         },
@@ -115,12 +110,14 @@ export class EntityTypesService {
       if (dto.fieldSchema !== undefined) {
         // Keys and reference targets already stored are kept as they are,
         // as for built-in schemas.
-        data.fieldSchema = toJson(
+        data.fieldSchema = fieldSchemaJson(
           await prepareFieldSchema(
             tx,
             projectId,
             dto.fieldSchema,
             readFieldSchema(itemType.fieldSchema),
+            [],
+            { entityTypeId: itemType.id, name: dto.name ?? itemType.name },
           ),
         );
       }
