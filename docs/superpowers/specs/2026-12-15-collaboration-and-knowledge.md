@@ -11,7 +11,7 @@ A Loreum world has one person in it: the owner. Writers want co-authors who edit
 Decided on 2026-12-15 and 2026-12-17.
 
 - A world has three roles. The **owner** is the world's admin and, in a game, its GM. An **Author/GM** is one role, shown as "Author" or "GM" depending on the world; it covers a writer's co-author and a game's co-GM. A **player** is always a player.
-- Each Author/GM either has admin rights or doesn't. Admin rights are one switch per person, on by default for a new Author/GM, and the owner can turn them off. They cover inviting and managing players and revealing secrets to players and their characters; billing, seats, and deleting or transferring the world stay with the owner. **Admin rights** below lists them in full.
+- Each Author/GM either has admin rights or doesn't. Admin rights are one switch per person, on by default for a new Author/GM, and the owner can turn them off. They cover inviting and managing players and changing the world's visibility and address; billing, seats, and deleting or transferring the world stay with the owner. **Admin rights** below lists them in full.
 - Players and Authors/GMs join through the same invite links and appear in the same member list. From that list the owner can upgrade a player to Author/GM, which needs a free paid seat.
 - Authors/GMs need the Team plan and take one paid seat each, priced at $12 a month or $120 a year. The world owner pays for the seats.
 - Pro allows players only, up to 10 per world, and no Authors/GMs. Free allows up to 3 players per world and no Authors/GMs. Team allows 10 players per seat, at the same rate as Pro.
@@ -74,7 +74,7 @@ Roles describe the people. Credentials (API keys and MCP connections) always act
 | Create and edit lore, timeline, relationships, storyboard, tags, and types | yes         | yes                         | yes                            | no                            | no                       |
 | Edit an assigned character                                                 | yes         | yes                         | yes                            | yes, see **Player edits**     | no                       |
 | Mark records and parts of them secret                                      | yes         | yes                         | yes                            | no                            | no                       |
-| Reveal secrets to characters or players                                    | yes         | yes                         | no                             | no                            | no                       |
+| Reveal secrets to characters or players                                    | yes         | yes                         | yes                            | no                            | no                       |
 | Comment on records and wiki pages                                          | yes         | yes                         | yes                            | yes (ability, on by default)  | no                       |
 | Private notes                                                              | yes         | yes                         | yes                            | yes                           | no                       |
 | Party and session notes                                                    | yes         | yes                         | yes                            | yes (ability, on by default)  | no                       |
@@ -88,7 +88,7 @@ Roles describe the people. Credentials (API keys and MCP connections) always act
 | API keys and AI connections                                                | yes         | yes                         | yes                            | yes (ability, off by default) | no                       |
 | "View as" preview                                                          | yes         | yes                         | yes                            | no                            | no                       |
 
-**Admin rights.** An Author/GM with admin rights can invite players, remove them, and assign their characters; reveal secrets to characters and players; change every world setting, including visibility and the world's address; and export everything. Only the owner manages billing and seats, upgrades a player to Author/GM, removes an Author/GM or switches their admin rights, and deletes or transfers the world.
+**Admin rights.** An Author/GM with admin rights can invite players, remove them, and assign their characters; change the world's visibility and address; and export everything. Every Author/GM, with or without admin rights, can mark things secret, reveal secrets to characters and players, and change the story cutoff and the calendar. Only the owner manages billing and seats, upgrades a player to Author/GM, removes an Author/GM or switches their admin rights, and deletes or transfers the world.
 
 **Player edits.** On an assigned character a player can edit the name, summary, description, backstory, the character's `secrets` field, other names, custom fields and stats, and the gallery. Status changes, relationships, timeline participation, and deleting the character stay with the authors; a player asks for those in a comment.
 
