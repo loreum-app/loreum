@@ -98,7 +98,7 @@ interface WorldHiding {
     names: ReadonlySet<string>;
     statuses: ReadonlySet<string>;
   };
-  /** Names, status changes, and relationships bounded by a hidden event. */
+  /** Names, status changes, and relationships bounded by a secret event. */
   boundedByHiddenEvents: {
     names: ReadonlySet<string>;
     statuses: ReadonlySet<string>;
@@ -143,10 +143,11 @@ async function loadWorldHiding(
         select: { id: true },
       }),
     ]);
-  // Other names, status changes, and relationships bounded by a hidden
+  // Other names, status changes, and relationships bounded by a secret
   // event are hidden with it: their periods and positions would give away
-  // the event's date.
-  const eventList = [...union(cutoff?.events ?? [], ids(events))];
+  // the event's date. The story cutoff has its own rule for those bounded
+  // by an event after it: they read as still running.
+  const eventList = [...ids(events)];
   const bounded = (field: "startEventId" | "endEventId") => ({
     [field]: { in: eventList },
   });
@@ -343,8 +344,17 @@ export async function loadHiddenForReader(
   db: Tx,
   projectId: string,
   options: LoadReaderOptions,
+  /**
+   * Read through `db` without the shared cache, for a caller inside a
+   * transaction: what it reads must neither come from nor go into a cache
+   * other requests use.
+   */
+  { uncached = false }: { uncached?: boolean } = {},
 ): Promise<StoryCutoff> {
-  return hiddenFor(await worldHiding(db, projectId), options);
+  const hiding = uncached
+    ? await loadWorldHiding(db, projectId)
+    : await worldHiding(db, projectId);
+  return hiddenFor(hiding, options);
 }
 
 /**

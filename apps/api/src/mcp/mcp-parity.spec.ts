@@ -120,6 +120,10 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
 
 /** Write routes with no MCP tool, and why. */
 const EXCLUDED_ROUTES: Record<string, string> = {
+  "PUT projects/:projectSlug/members/:memberId/preview":
+    "Starts a picture preview in the author's browser; MCP has no browser.",
+  "DELETE projects/:projectSlug/members/preview":
+    "Ends a picture preview in the author's browser; MCP has no browser.",
   "POST projects":
     "Creates a world. An MCP connection belongs to one existing world.",
   "POST templates/:key/worlds":

@@ -1134,10 +1134,12 @@ export class AuditLedgerService {
    * public visibility a committed transaction may have reduced. A reader may
    * open a picture that something they can see uses (imageVisibleTo), so a
    * change can only take a picture away from them by changing a record that
-   * used it: the pictures each changed record's earlier snapshot or restore
-   * data mentions are purged, found with the substring rule imageVisibleTo
-   * uses, along with the gallery and map pictures of changed entities. A change to the world itself
-   * (such as its story cutoff) purges all its pictures. The next request
+   * used it. Purged are the pictures that text mentioned and no longer
+   * does, or whose record was deleted or made hidden (found with the
+   * substring rule imageVisibleTo uses), and the gallery and map pictures
+   * of an entity made secret or whose life changed. A gallery change
+   * purges its own picture (GalleryService). A change to a published
+   * world's settings (such as its story cutoff) purges all its pictures. The next request
    * then asks the API, which decides again. A failure is logged; it doesn't
    * undo the committed write.
    */
@@ -1145,23 +1147,40 @@ export class AuditLedgerService {
     try {
       const rows = await this.prisma.$queryRaw<{ id: string }[]>`
         WITH changed AS (
-          SELECT e."projectId", e."targetModel", e."targetId",
-                 coalesce(e."beforeData"::text, '') ||
-                 coalesce(e."restoreData"::text, '') AS before
+          SELECT e."projectId", e."targetModel", e."targetId", e.operation,
+                 coalesce(e."beforeData"::text, '') AS before,
+                 coalesce(e."restoreData"::text, '') AS restore,
+                 coalesce(e."afterData"::text, '') AS after,
+                 -- The record became hidden, or its life moved, which can
+                 -- hide it after the story cutoff.
+                 (coalesce(e."afterData"->>'secret', 'false') = 'true'
+                   AND coalesce(e."beforeData"->>'secret', 'false') <> 'true')
+                 OR (e."beforeData"->'statuses') IS DISTINCT FROM
+                    (e."afterData"->'statuses') AS hidden,
+                 -- A change to a world that was already published, such as
+                 -- its story cutoff.
+                 e."targetModel" = 'Project'
+                   AND coalesce(e."beforeData"->>'visibility', 'PRIVATE')
+                       <> 'PRIVATE' AS world
           FROM ledger_entries e
           JOIN projects p ON p.id = e."projectId"
           WHERE e."xactId" = ${xactId} AND p.visibility <> 'PRIVATE'
         )
         SELECT DISTINCT i.id FROM images i
         JOIN changed c ON c."projectId" = i."projectId"
-        WHERE c."targetModel" = 'Project'
-           OR strpos(c.before, i.id) > 0
-           OR (c."targetModel" = 'Entity' AND EXISTS (
-                SELECT 1 FROM entity_images g
-                WHERE g."imageId" = i.id AND g."entityId" = c."targetId"))
-           OR (c."targetModel" = 'Entity' AND EXISTS (
-                SELECT 1 FROM maps m
-                WHERE m."imageId" = i.id AND m."locationId" = c."targetId"))`;
+        WHERE c.world
+           -- Text that mentioned the picture: deleted, made hidden, or no
+           -- longer mentioning it.
+           OR (strpos(c.before, i.id) > 0 AND strpos(c.after, i.id) = 0)
+           OR ((c.operation = 'DELETE' OR c.hidden)
+               AND strpos(c.before || c.restore, i.id) > 0)
+           OR (c.hidden AND c."targetModel" = 'Entity' AND (
+                EXISTS (SELECT 1 FROM entity_images g
+                        WHERE g."imageId" = i.id
+                          AND g."entityId" = c."targetId")
+                OR EXISTS (SELECT 1 FROM maps m
+                           WHERE m."imageId" = i.id
+                             AND m."locationId" = c."targetId")))`;
       if (rows.length) {
         this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
           imageIds: rows.map((row) => row.id),
@@ -1201,8 +1220,11 @@ export class AuditLedgerService {
         if (!project) return;
         // What the public may not see: secret entities and those the story
         // cutoff hides (see visibility.ts).
-        const hidden = (await loadHiddenForReader(tx, projectId, PUBLIC_READER))
-          .entities.size;
+        const hidden = (
+          await loadHiddenForReader(tx, projectId, PUBLIC_READER, {
+            uncached: true,
+          })
+        ).entities.size;
         if (hidden !== project.hiddenRecordCount) {
           await tx.project.update({
             where: { id: projectId },

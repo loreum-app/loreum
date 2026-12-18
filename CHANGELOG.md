@@ -10,6 +10,8 @@
 - Players with AI connections turned on can connect an AI app or make an API key, which reads what they read and edits only their characters.
 - Read-only members can still connect an AI app, with read-only access.
 - A picture of a published world opens for readers only when something they can see uses it.
+- Players see only their own changes in a world's history, and can undo them, renames included.
+- Viewing the world as a player shows only the pictures that player could open.
 - Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
 - Members can keep private notes that nobody else reads, write notes to the GM or the whole party, and write session notes about timeline events together.
 - An author can add a session note to the world, as an event's description or a new lore article.

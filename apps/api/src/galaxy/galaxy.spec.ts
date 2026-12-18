@@ -929,7 +929,8 @@ describe("GET /worlds/:slug/galaxy", () => {
 
     const res = await wikiGalaxy().expect(404);
 
-    expect(res.body.message).toBe("Project not found");
+    // The public wiki's one "not found", the same as for a missing world.
+    expect(res.body.message).toBe("Not found");
   });
 
   it("serves an unlisted world, like the other wiki endpoints", async () => {

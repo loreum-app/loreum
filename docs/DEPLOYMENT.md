@@ -325,7 +325,13 @@ note and needs a maintenance window.
   and `lore_articles`. Leave `COLLABORATION_ENABLED` off during the deploy
   and turn it on only after the previous color is drained: the previous
   color's public wiki doesn't read the `secret` column, and the API refuses
-  to mark records secret while the flag is off.
+  to mark records secret while the flag is off. Each API process caches a
+  world's hidden records, keyed by a `visibility:version:<projectId>`
+  counter in Redis that every committed change moves on; with Redis down
+  the API loads them on every request. After each committed change in a
+  published world the API purges the edge-cached pictures the change could
+  have hidden, so `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` need to be
+  set wherever pictures are edge-cached.
   `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
   `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
   `20261231000600_member_notice_limits` adds the limits each member notice
