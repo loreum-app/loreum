@@ -59,6 +59,12 @@ export interface HistoryRecord {
   name: string | null;
 }
 
+export interface HistoryPerson {
+  id: string;
+  /** Their name, or their username when they have none. */
+  name: string;
+}
+
 /** An entry of GET /projects/:slug/history. */
 export interface HistoryEntry {
   id: string;
@@ -77,6 +83,12 @@ export interface HistoryEntry {
   actorType: string;
   actorId: string;
   actorLabel: string | null;
+  /**
+   * The person who made the change, in the app or with an API key or AI
+   * connection they created. Null when the entry predates people being
+   * recorded and its user, key, or connection was deleted.
+   */
+  person: HistoryPerson | null;
   /** Flat display snapshots of the record before and after the change. */
   beforeData: Record<string, unknown> | null;
   afterData: Record<string, unknown> | null;

@@ -10,8 +10,10 @@ import type {
   CreateProjectRequest,
   ProjectTheme,
   ProjectVisibility,
+  WorldKind,
 } from "@loreum/types";
 import { PROJECT_THEMES } from "./project-theme";
+import { WORLD_KINDS } from "./update-project.dto";
 
 const VISIBILITY = ["PRIVATE", "PUBLIC", "UNLISTED"] as const;
 
@@ -37,4 +39,13 @@ export class CreateProjectDto implements CreateProjectRequest {
   @IsOptional()
   @IsEnum(PROJECT_THEMES)
   theme?: ProjectTheme;
+
+  @ApiPropertyOptional({
+    enum: WORLD_KINDS,
+    description:
+      "A story or a game; decides what members are called (Authors and Readers, or GMs and Players). Defaults to a story, or to the template's kind.",
+  })
+  @IsOptional()
+  @IsEnum(WORLD_KINDS)
+  kind?: WorldKind;
 }

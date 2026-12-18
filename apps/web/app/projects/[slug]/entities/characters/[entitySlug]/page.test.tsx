@@ -128,6 +128,7 @@ function player(
     status: "ACTIVE",
     characters,
     viewingAs,
+    abilities: { comment: true, partyNotes: true },
   };
 }
 

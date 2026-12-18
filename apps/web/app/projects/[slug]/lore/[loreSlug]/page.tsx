@@ -15,6 +15,7 @@ import { confirmNavigation } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { LoadFailure } from "@/components/load-failure";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
@@ -369,6 +370,11 @@ export default function LoreArticlePage() {
             targetModel="LoreArticle"
             targetId={article.id}
             reloadKey={historyKey}
+          />
+          <WorkspaceComments
+            projectSlug={params.slug}
+            targetModel="LoreArticle"
+            targetId={article.id}
           />
           <HistorySection
             projectSlug={params.slug}

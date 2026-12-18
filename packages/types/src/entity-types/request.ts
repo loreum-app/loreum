@@ -6,6 +6,8 @@ export interface CreateItemTypeRequest {
   icon?: string;
   color?: string;
   fieldSchema?: FieldDefinition[];
+  /** Whether the public wiki shows the type's sheet; on when left out. */
+  showSheetOnWiki?: boolean;
 }
 
 export interface UpdateItemTypeRequest {
@@ -14,6 +16,8 @@ export interface UpdateItemTypeRequest {
   icon?: string;
   color?: string;
   fieldSchema?: FieldDefinition[];
+  /** Whether the public wiki shows the type's sheet; on when left out. */
+  showSheetOnWiki?: boolean;
 }
 
 /** Body of PUT /projects/:slug/built-in-types/:entityType. */

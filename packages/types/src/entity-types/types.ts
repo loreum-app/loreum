@@ -196,6 +196,16 @@ export interface EntityFieldSchema {
   projectId: string;
   entityType: EntityType;
   fieldSchema: FieldDefinition[];
+  showSheetOnWiki: boolean;
+}
+
+/**
+ * A built-in type's wiki setting, from GET
+ * /projects/:slug/entity-schemas/:entityType/wiki. A type whose fields were
+ * never saved reads as on.
+ */
+export interface SheetOnWikiSetting {
+  showSheetOnWiki: boolean;
 }
 
 export interface ItemType {
@@ -207,6 +217,11 @@ export interface ItemType {
   icon: string | null;
   color: string | null;
   fieldSchema: FieldDefinition[];
+  /**
+   * Whether the public wiki shows the type's sheet fields and calculated
+   * values. While off, the wiki shows the summary fields only.
+   */
+  showSheetOnWiki: boolean;
   createdAt: string;
   updatedAt: string;
 }

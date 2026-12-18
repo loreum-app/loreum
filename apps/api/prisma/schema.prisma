@@ -78,6 +78,11 @@ model User {
   membersInvited   WorldMember[] @relation("WorldMemberInvitedBy")
   worldInvitesMade WorldInvite[]
 
+  // Notes and comments in worlds they belong to
+  memberNotes       MemberNote[] @relation("MemberNoteAuthor")
+  memberNotesEdited MemberNote[] @relation("MemberNoteEditor")
+  comments          Comment[]
+
   @@index([email])
   @@index([lastActiveAt])
   @@map("users")
@@ -357,6 +362,8 @@ model Project {
   members              WorldMember[]
   invites              WorldInvite[]
   characterAssignments CharacterAssignment[]
+  memberNotes          MemberNote[]
+  comments             Comment[]
 
   @@index([ownerId])
   @@map("projects")
@@ -619,14 +626,16 @@ model Item {
 }
 
 model ItemType {
-  id          String  @id @default(cuid())
-  projectId   String
-  name        String
-  slug        String
-  description String? @db.Text
-  icon        String?
-  color       String?
-  fieldSchema Json    @default("[]")
+  id              String  @id @default(cuid())
+  projectId       String
+  name            String
+  slug            String
+  description     String? @db.Text
+  icon            String?
+  color           String?
+  fieldSchema     Json    @default("[]")
+  /// Whether the public wiki shows the type's sheet fields and calculated values.
+  showSheetOnWiki Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -641,11 +650,14 @@ model ItemType {
 // ── Entity Field Schemas (custom fields per built-in type) ──
 
 model EntityFieldSchema {
-  projectId   String
-  entityType  EntityType
-  fieldSchema Json       @default("[]")
+  projectId       String
+  entityType      EntityType
+  fieldSchema     Json       @default("[]")
   /// Kinds of this type the world defines, in order, e.g. ["Droid", "Clone"].
-  kinds       String[]   @default([])
+  kinds           String[]   @default([])
+  /// Whether the public wiki shows the type's sheet fields and calculated
+  /// values. A type with no row counts as on.
+  showSheetOnWiki Boolean    @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1638,34 +1650,48 @@ enum SubscriptionStatus {
 /// One row per user. Absence means FREE. Provider fields are generic so a
 /// Stripe (or other) integration can be added without a schema change.
 model Subscription {
-  id                     String             @id @default(cuid())
-  userId                 String             @unique
-  plan                   Plan               @default(FREE)
-  status                 SubscriptionStatus @default(ACTIVE)
-  externalProvider       String?
-  externalCustomerId     String?
-  externalSubscriptionId String?
-  currentPeriodEnd       DateTime?
+  id                         String             @id @default(cuid())
+  userId                     String             @unique
+  plan                       Plan               @default(FREE)
+  status                     SubscriptionStatus @default(ACTIVE)
+  externalProvider           String?
+  externalCustomerId         String?
+  externalSubscriptionId     String?
+  currentPeriodEnd           DateTime?
   /// Seats on the plan; storage on TEAM is per seat. 1 until collaboration exists.
-  seats                  Int                @default(1)
+  seats                      Int                @default(1)
   /// Extra image storage bought in add-on blocks (PLAN_LIMITS.addonBlockBytes).
   /// Counts on paid plans only.
-  addonStorageBytes      BigInt             @default(0)
+  addonStorageBytes          BigInt             @default(0)
   /// The subscription ends at currentPeriodEnd instead of renewing.
-  cancelAtPeriodEnd      Boolean            @default(false)
+  cancelAtPeriodEnd          Boolean            @default(false)
   /// "month" or "year" for a paid plan; null on Free.
-  billingInterval        String?
+  billingInterval            String?
   /// When the account was told it has more worlds than its plan allows.
   /// Null while it is within the limit.
-  overLimitSince         DateTime?
+  overLimitSince             DateTime?
   /// When the worlds past the limit become read-only: overLimitSince plus
   /// the notice period. Kept after it passes, until the account is within
   /// the limit again.
-  readOnlyAfter          DateTime?
+  readOnlyAfter              DateTime?
   /// The world the owner chose to keep editing while over the limit.
-  keptProjectId          String?
-  createdAt              DateTime           @default(now())
-  updatedAt              DateTime           @updatedAt
+  keptProjectId              String?
+  /// When the account was told its plan no longer covers all its
+  /// Authors/GMs or a world's players. Null while it is within those limits.
+  membersOverLimitSince      DateTime?
+  /// When the members past those limits become read-only: the notice's
+  /// start plus the notice period. Kept until the account is within them.
+  membersReadOnlyAfter       DateTime?
+  /// The Author/GM and per-world player limits the open member notice
+  /// announced. A later cut below either starts a new notice.
+  membersNoticeAuthorLimit   Int?
+  membersNoticePlayerLimit   Int?
+  /// The limits in force while a new notice runs: those of the notice whose
+  /// deadline passed. Null when no deadline has passed.
+  membersEnforcedAuthorLimit Int?
+  membersEnforcedPlayerLimit Int?
+  createdAt                  DateTime           @default(now())
+  updatedAt                  DateTime           @updatedAt
 
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   keptProject Project? @relation("KeptProject", fields: [keptProjectId], references: [id], onDelete: SetNull)
@@ -1833,7 +1859,8 @@ model ContentReference {
 model OutboundEmail {
   id                String    @id @default(cuid())
   /// OPS_ALERT for alerts to the operator; PLAN_LIMIT_NOTICE for an owner
-  /// whose plan no longer covers all their worlds; EMAIL_VERIFICATION_CODE
+  /// whose plan no longer covers all their worlds; MEMBER_LIMIT_NOTICE for
+  /// one whose plan no longer covers all their members; EMAIL_VERIFICATION_CODE
   /// for an account's address code.
   kind              String
   /// The period a recurring email covers; at most one is sent per kind and
@@ -1889,6 +1916,14 @@ model WorldMember {
   status        MemberStatus @default(ACTIVE)
   /// Why status is READ_ONLY: "plan_limit", or null.
   statusReason  String?
+  /// The owner chose to keep this member active while the account has more
+  /// members than its plan allows (see PlanLimitsService).
+  keptOverLimit Boolean      @default(false)
+  /// Joined while billing was off, so plan limits never count or touch this
+  /// membership, as with grandfathered worlds. Set when billing first starts
+  /// (PlanLimitsService.recordBillingStart) and on joining while it is off;
+  /// cleared when the member's role changes.
+  grandfathered Boolean      @default(false)
   /// Authors/GMs only: the admin rights switch.
   isAdmin       Boolean      @default(true)
   // Player abilities, used once comments, party notes, and per-member AI
@@ -1965,4 +2000,97 @@ model CharacterAssignment {
   @@index([memberId])
   @@index([projectId])
   @@map("character_assignments")
+}
+
+enum NoteAudience {
+  /// Only the person who wrote it; not the owner or any Author/GM.
+  PRIVATE
+  /// The writer, the owner, and the Authors/GMs.
+  GM
+  /// Everyone in the world.
+  PARTY
+}
+
+/// A member's note, or the owner's. Notes are not world data: they are kept
+/// out of the world's history, and they stay with the world, credited to
+/// their writer, after the writer leaves it.
+model MemberNote {
+  id                 String       @id @default(cuid())
+  projectId          String
+  /// Null after the writer's account is deleted. Deleting an account
+  /// deletes its private notes (a trigger on users; see the migration
+  /// 20261231000400_comment_roles_and_note_entries).
+  authorUserId       String?
+  audience           NoteAudience @default(PRIVATE)
+  title              String
+  body               String       @db.Text
+  /// Session notes: the timeline event the session covered. No foreign key,
+  /// so undoing the event's deletion links the note again.
+  timelineEventId    String?
+  /// Session notes: the day the session was played.
+  sessionDate        DateTime?    @db.Date
+  /// Party notes can be edited by others in the party.
+  lastEditedByUserId String?
+  /// Set when an Author/GM copied the note into the world: "TimelineEvent"
+  /// (the event's description) or "LoreArticle" (a new article).
+  promotedToModel    String?
+  promotedToId       String?
+  /// The history entry that recorded the copy. The note counts as added
+  /// while that entry isn't undone, so undoing the copy in the world's
+  /// history makes the note addable again; the ledger stays the one record
+  /// of what was undone. An entry pruned from history still counts as added.
+  promotedEntryId    String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  deletedAt          DateTime?
+
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author       User?   @relation("MemberNoteAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+  lastEditedBy User?   @relation("MemberNoteEditor", fields: [lastEditedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, audience])
+  @@index([projectId, authorUserId])
+  @@index([projectId, timelineEventId])
+  @@map("member_notes")
+}
+
+enum CommentAudience {
+  /// Everyone in the world who can read the record.
+  TABLE
+  /// The comment's writer, the owner, and the Authors/GMs.
+  AUTHORS
+}
+
+/// A comment on a record: an entity, lore article, or timeline event. Not
+/// world data, so kept out of the world's history. The target has no foreign
+/// key, so comments come back when an undo restores a deleted record.
+model Comment {
+  id           String          @id @default(cuid())
+  projectId    String
+  /// Null after the writer's account is deleted.
+  authorUserId String?
+  /// The writer's role in the world when they wrote it: OWNER, AUTHOR, or
+  /// PLAYER. Decides who reads the answers to a GM-only comment.
+  authorRole   String?
+  targetModel  String
+  targetId     String
+  /// A reply's top-level comment. Replies take its audience.
+  parentId     String?
+  audience     CommentAudience @default(TABLE)
+  body         String          @db.Text
+  resolvedAt   DateTime?
+  editedAt     DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  project Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author  User?     @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies Comment[] @relation("CommentReplies")
+
+  @@index([projectId, targetModel, targetId])
+  @@index([projectId, createdAt])
+  @@index([parentId])
+  @@map("comments")
 }

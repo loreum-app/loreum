@@ -12,6 +12,12 @@ import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
 import EntityArticlePage from "./page";
 
+// Comments are a client island for signed-in members; these tests are
+// about the article itself.
+vi.mock("@/components/comments/wiki-comments", () => ({
+  WikiComments: () => null,
+}));
+
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
     throw new Error("not found");

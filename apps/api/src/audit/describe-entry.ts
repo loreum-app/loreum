@@ -47,6 +47,12 @@ interface Found {
   change: HistoryChange;
   /** E.g. the next image becoming the profile image when the profile image is removed. */
   consequence?: boolean;
+  /**
+   * The table field a change was made in, with one sentence for all of that
+   * table's changes in the entry, so an entry that changed only the table
+   * reads as one sentence about it.
+   */
+  table?: { field: string; label: string; summary: string };
 }
 
 // ── Field catalog ─────────────────────────────────────────────────────────
@@ -69,6 +75,8 @@ type FieldSpec =
       /** Summaries for turning the flag on and off, in place of "Changed …". */
       summaries?: { on: string; off: string };
     }
+  /** A setting turned on or off, described by what turning it did. */
+  | { type: "switch"; label: string; on: string; off: string }
   /** A reference stored as `<key>Id`, shown by the name stored under `<key>`. */
   | { type: "ref"; label: string; noun: string }
   | { type: "list"; label: string; noun: [string, string] }
@@ -187,6 +195,12 @@ const secret: FieldSpec = {
   type: "boolean",
   label: "Secret",
   summaries: { on: "Marked as secret", off: "Unmarked as secret" },
+};
+const sheetOnWiki: FieldSpec = {
+  type: "switch",
+  label: "Sheet on the public wiki",
+  on: "Showed the sheet on the public wiki",
+  off: "Hid the sheet from the public wiki",
 };
 
 /**
@@ -339,6 +353,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     color: short("Color"),
     description: long("Description"),
     fieldSchema: { type: "fieldSchema" },
+    showSheetOnWiki: sheetOnWiki,
   },
   Tag: { name: short("Name"), color: short("Color") },
   Map: {
@@ -374,7 +389,10 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     vocabulary: long("Vocabulary"),
     customRules: long("Custom rules"),
   },
-  EntityFieldSchema: { fieldSchema: { type: "fieldSchema" } },
+  EntityFieldSchema: {
+    fieldSchema: { type: "fieldSchema" },
+    showSheetOnWiki: sheetOnWiki,
+  },
   Project: {
     name: short("Name"),
     visibility: short("Visibility", VISIBILITY),
@@ -566,7 +584,14 @@ function summarize(found: Found[]): string | null {
   const main = found.filter((f) => !f.consequence);
   if (main.length === 0) return found[0]?.change.summary ?? null;
   if (main.length === 1) return main[0]!.change.summary;
-  const labels = [...new Set(main.map((f) => f.change.label))];
+  const table = main[0]!.table;
+  if (table && main.every((f) => f.table?.field === table.field)) {
+    return table.summary;
+  }
+  // A table's changes count as one change to the table.
+  const labels = [
+    ...new Set(main.map((f) => f.table?.label ?? f.change.label)),
+  ];
   if (labels.length === 1 && labels[0] === "Gallery")
     return "Updated the gallery";
   if (labels.length > 4) {
@@ -792,6 +817,23 @@ function diffField(
           : spec.summaries.off;
       }
       return [found];
+    }
+    case "switch": {
+      // Entries written before the setting existed have no value: it was on.
+      const on = after[key] !== false;
+      if (on === (before[key] !== false)) return [];
+      return [
+        {
+          change: {
+            kind: "value",
+            field: key,
+            label: spec.label,
+            summary: on ? spec.on : spec.off,
+            before: before[key] !== false ? "Shown" : "Hidden",
+            after: on ? "Shown" : "Hidden",
+          },
+        },
+      ];
     }
     case "ref": {
       const from = refName(before, key, spec.noun);
@@ -1162,6 +1204,8 @@ function diffTable(
     });
   }
 
+  // The rows whose cells changed, by name, with the labels of those cells.
+  const edited = new Map<string, string[]>();
   to.forEach((row, index) => {
     const old = from.find((r) => r.id === row.id);
     if (!old) return;
@@ -1179,6 +1223,7 @@ function diffTable(
       const was = cellText(key, old.cells[key]);
       const now = cellText(key, row.cells[key]);
       const subject = `${field.label} › ${name}`;
+      edited.set(name, [...(edited.get(name) ?? []), label]);
       found.push({
         change: {
           kind: "value",
@@ -1199,17 +1244,45 @@ function diffTable(
 
   const keptBefore = from.filter((row) => toIds.has(row.id));
   const keptAfter = to.filter((row) => fromIds.has(row.id));
+  let moves: string | null = null;
   if (keptBefore.some((row, i) => row.id !== keptAfter[i]?.id)) {
+    moves = describeMoves(
+      keptBefore.map((row) => row.id),
+      keptAfter.map((row) => ({
+        id: row.id,
+        name: title(row, to.indexOf(row)),
+      })),
+    );
     found.push({
       change: {
         kind: "order",
         field: id,
         label: field.label,
-        summary: `${field.label}: reordered rows`,
+        summary: `${field.label}: ${moves}`,
         before: keptBefore.map((row) => title(row, from.indexOf(row))),
         after: keptAfter.map((row) => title(row, to.indexOf(row))),
       },
     });
+  }
+  if (found.length > 1) {
+    const parts = [
+      added.length ? `added ${joinNames(added)}` : null,
+      removed.length ? `removed ${joinNames(removed)}` : null,
+      edited.size === 1
+        ? [...edited].map(
+            ([name, labels]) => `changed ${name} › ${joinNames(labels)}`,
+          )[0]!
+        : edited.size > 1
+          ? `changed ${joinNames([...edited.keys()])}`
+          : null,
+      moves,
+    ].filter((part): part is string => part !== null);
+    const table = {
+      field: id,
+      label: field.label,
+      summary: `${field.label}: ${joinNames(parts)}`,
+    };
+    for (const item of found) item.table = table;
   }
   if (!found.length) {
     found.push({
@@ -1222,6 +1295,60 @@ function diffTable(
     });
   }
   return found;
+}
+
+/**
+ * Which rows of a table moved, as the fewest moves that give the new order:
+ * "moved Volley to first", "moved Slash after Volley". The rows that keep
+ * their relative order (the longest such run) stay put, and every other row
+ * is named with its new place. More than two moves read as "reordered rows".
+ */
+function describeMoves(
+  beforeIds: string[],
+  after: { id: string; name: string }[],
+): string {
+  const positions = after.map((row) => beforeIds.indexOf(row.id));
+  const stay = longestIncreasingRun(positions);
+  const moved = after.flatMap((row, index) => {
+    if (stay.has(index)) return [];
+    const place =
+      index === 0
+        ? "to first"
+        : index === after.length - 1
+          ? "to last"
+          : `after ${after[index - 1]!.name}`;
+    return [`${row.name} ${place}`];
+  });
+  return moved.length > 0 && moved.length <= 2
+    ? `moved ${joinNames(moved)}`
+    : "reordered rows";
+}
+
+/** The indexes of one longest strictly increasing run in a list of numbers. */
+function longestIncreasingRun(values: number[]): Set<number> {
+  // tails[k] is the index ending the best run of length k + 1 found so far.
+  const tails: number[] = [];
+  const previous: number[] = [];
+  values.forEach((value, index) => {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (values[tails[mid]!]! < value) low = mid + 1;
+      else high = mid;
+    }
+    previous[index] = low > 0 ? tails[low - 1]! : -1;
+    tails[low] = index;
+  });
+  const run = new Set<number>();
+  for (
+    let index = tails.length ? tails[tails.length - 1]! : -1;
+    index >= 0;
+    index = previous[index]!
+  ) {
+    run.add(index);
+  }
+  return run;
 }
 
 // ── Infobox ───────────────────────────────────────────────────────────────

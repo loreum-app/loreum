@@ -52,6 +52,9 @@ import { registerChatGptTools } from "./tools/chatgpt.tools";
 import { registerHistoryTools } from "./tools/history.tools";
 import { registerWriteTools } from "./tools/write.tools";
 import { registerMapTools } from "./tools/map.tools";
+import { registerCommentTools } from "./tools/comment.tools";
+import { CommentsService } from "../comments/comments.service";
+import { NotesService } from "../notes/notes.service";
 import { MapsService } from "../maps/maps.service";
 import { MapViewService } from "../maps/map-view.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -102,6 +105,8 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private config: AppConfig,
     private worldAccess: WorldAccessService,
     private prisma: PrismaService,
+    private commentsService: CommentsService,
+    private notesService: NotesService,
   ) {}
 
   onModuleInit() {
@@ -267,6 +272,14 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     // After every operation: the write tools run the operations registered
     // above.
     registerWriteTools(reg, ctx, this.auditLedger, this.logger);
+    // Comments and notes come with collaboration, as their REST routes do.
+    if (this.config.collaboration.enabled) {
+      registerCommentTools(reg, ctx, {
+        comments: this.commentsService,
+        notes: this.notesService,
+        worldAccess: this.worldAccess,
+      });
+    }
 
     server.registerResource(
       "project_overview",

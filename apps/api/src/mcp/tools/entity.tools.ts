@@ -11,6 +11,7 @@ import {
   NUMBER_FORMATS,
   POOL_STYLES,
   TABLE_COLUMN_TYPES,
+  readFieldSchema,
 } from "../../entity-field-schemas/field-schema";
 import { WORLD_TEMPLATES } from "../../templates/world-templates";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
@@ -104,6 +105,14 @@ const customFieldsSchema = z
   );
 
 /** One field definition, shared by the built-in and custom type schema tools. */
+/** The per-type switch that shows or hides a type's sheet on the public wiki. */
+export const showSheetOnWikiArg = z
+  .boolean()
+  .optional()
+  .describe(
+    "Whether the public wiki shows the type's sheet fields and calculated values (on by default). false leaves only the summary fields on the wiki, e.g. to keep a monster's hit points from players.",
+  );
+
 export const fieldDefinitionSchema = z.object({
   key: z
     .string()
@@ -747,7 +756,7 @@ export function registerEntityTools(
       {
         title: "Get entity field schema",
         description:
-          "Get the custom field schema defined for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION): `kinds`, the kinds the world defines for the type (such as Droid), and `fieldSchema`, the field definitions. A field with a `kind` applies only to entities of that kind.",
+          "Get the custom field schema defined for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION): `kinds`, the kinds the world defines for the type (such as Droid), `fieldSchema`, the field definitions, and `showSheetOnWiki`, whether the public wiki shows the type's sheet fields and calculated values. A field with a `kind` applies only to entities of that kind.",
         access: "read",
         input: z.object({
           entityType: z
@@ -758,6 +767,10 @@ export function registerEntityTools(
       async ({ entityType }) => ({
         kinds: await entityFieldSchemas.getKinds(ctx.projectId, entityType),
         fieldSchema: await entityFieldSchemas.getSchema(
+          ctx.projectId,
+          entityType,
+        ),
+        showSheetOnWiki: await entityFieldSchemas.getShowSheetOnWiki(
           ctx.projectId,
           entityType,
         ),
@@ -786,14 +799,17 @@ export function registerEntityTools(
       "update_entity_field_schema",
       {
         description:
-          'Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref/dice/pool/table/calculated), and optional options (for select/multi_select), required, description, section, placement (summary or sheet), kind, for number fields unit, min, max, step, format (plain, signed, percent stored as a fraction, or target for a roll to beat such as 3+), decimals, and display (box for a score box, with a calculated boxNote shown inside it), for pools poolStyle and maxFormula, for tables columns (each with key, label, type, and its options, entityTypeId, unit, format, decimals, min, max, or formula), and for calculated fields formula, format, decimals, and unit. Formulas read field keys, e.g. "damage * hits / cooldown", "floor((strength - 10) / 2)", or "sum(hardpoints.dps)", and link.field reads a linked record\'s field, e.g. "weapon.dps"; a schema with a formula that names a missing field or loops is refused, and so is removing a field another type\'s formula reads through a link. A url field\'s values must be http or https addresses. Send kinds to replace the type\'s kinds first (a kind entities or fields still use can\'t be removed).',
+          'Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref/dice/pool/table/calculated), and optional options (for select/multi_select), required, description, section, placement (summary or sheet), kind, for number fields unit, min, max, step, format (plain, signed, percent stored as a fraction, or target for a roll to beat such as 3+), decimals, and display (box for a score box, with a calculated boxNote shown inside it), for pools poolStyle and maxFormula, for tables columns (each with key, label, type, and its options, entityTypeId, unit, format, decimals, min, max, or formula), and for calculated fields formula, format, decimals, and unit. Formulas read field keys, e.g. "damage * hits / cooldown", "floor((strength - 10) / 2)", or "sum(hardpoints.dps)", and link.field reads a linked record\'s field, e.g. "weapon.dps"; a schema with a formula that names a missing field or loops is refused, and so is removing a field another type\'s formula reads through a link. A url field\'s values must be http or https addresses. Send kinds to replace the type\'s kinds first (a kind entities or fields still use can\'t be removed). showSheetOnWiki false hides the type\'s sheet fields and calculated values on the public wiki, leaving the summary fields; leave fieldSchema out to change only kinds or the switch.',
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)
             .describe("The built-in entity type"),
           fieldSchema: z
             .array(fieldDefinitionSchema)
-            .describe("The complete field schema (replaces existing)"),
+            .optional()
+            .describe(
+              "The complete field schema (replaces existing); left out keeps it",
+            ),
           kinds: z
             .array(z.string().min(1).max(60))
             .max(50)
@@ -801,18 +817,21 @@ export function registerEntityTools(
             .describe(
               "The type's kinds, in order (replaces existing), e.g. Droid and Clone for characters",
             ),
+          showSheetOnWiki: showSheetOnWikiArg,
         }),
       },
-      async ({ entityType, fieldSchema, kinds }) => {
-        // Kinds and fields are saved and checked together, as one change.
-        await entityFieldSchemas.saveSchema(
+      async ({ entityType, fieldSchema, kinds, showSheetOnWiki }) => {
+        // Kinds, fields, and the wiki switch are saved and checked together,
+        // as one change.
+        const saved = await entityFieldSchemas.saveSchema(
           ctx.projectId,
           entityType,
-          { fieldSchema, kinds },
+          { fieldSchema, kinds, showSheetOnWiki },
           auditContextFromMcp(ctx),
         );
+        const fields = readFieldSchema(saved.fieldSchema).length;
         return textResult(
-          `Updated custom field schema for ${entityType} with ${fieldSchema.length} field(s).`,
+          `Updated custom field schema for ${entityType} with ${fields} field(s); the public wiki ${saved.showSheetOnWiki ? "shows" : "hides"} its sheet.`,
         );
       },
     );

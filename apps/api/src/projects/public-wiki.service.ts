@@ -23,6 +23,7 @@ import {
   readFieldSchema,
   referencedEntityIds,
 } from "../entity-field-schemas/field-schema";
+import { isSummaryField } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
@@ -163,6 +164,7 @@ const entityArticleSelect = {
           icon: true,
           color: true,
           fieldSchema: true,
+          showSheetOnWiki: true,
         },
       },
     },
@@ -540,7 +542,7 @@ export class PublicWikiService {
                 entityType: entity.type,
               },
             },
-            select: { fieldSchema: true },
+            select: { fieldSchema: true, showSheetOnWiki: true },
           });
 
     const fullSchema = readFieldSchema(
@@ -548,18 +550,29 @@ export class PublicWikiService {
         ? entity.item?.itemType?.fieldSchema
         : builtInSchema?.fieldSchema,
     );
-    // Fields of another kind, and values kept from one, aren't shown.
-    const fieldSchema =
+    // A type without a schema row, or a record without a type, shows its sheet.
+    const sheetShown =
+      (entity.type === "ITEM"
+        ? entity.item?.itemType?.showSheetOnWiki
+        : builtInSchema?.showSheetOnWiki) ?? true;
+    // Fields of another kind, and values kept from one, aren't shown. With
+    // the type's wiki switch off, only the summary fields are: no sheet
+    // fields, no calculated values, and no values kept from removed fields.
+    const kindFields =
       entity.type === "ITEM"
         ? fullSchema
         : fieldsForKind(fullSchema, entity.kind);
+    const fieldSchema = sheetShown
+      ? kindFields
+      : kindFields.filter(isSummaryField);
     const hiddenKeys = new Set(
       fullSchema.filter((f) => !fieldSchema.includes(f)).map((f) => f.key),
     );
+    const shownKeys = new Set(fieldSchema.map((f) => f.key));
     const shownFields = (value: unknown) =>
       Object.fromEntries(
-        Object.entries(jsonObject(value)).filter(
-          ([key]) => !hiddenKeys.has(key),
+        Object.entries(jsonObject(value)).filter(([key]) =>
+          sheetShown ? !hiddenKeys.has(key) : shownKeys.has(key),
         ),
       );
     const fieldValues = shownFields(
@@ -577,7 +590,7 @@ export class PublicWikiService {
       project.id,
       fieldSchema,
       referencedEntityIds(fieldSchema, fieldValues),
-      { hidden: (id) => hides(cutoff, "entities", id) },
+      { hidden: (id) => hides(cutoff, "entities", id), publicWiki: true },
     );
     const fieldEntities = [...linkedEntities.values()];
 
@@ -673,12 +686,20 @@ export class PublicWikiService {
         customFields: shownFields(entity.organization.customFields),
       },
       item: entity.item && {
-        ...entity.item,
-        fields: jsonObject(entity.item.fields),
+        fields: shownFields(entity.item.fields),
+        itemType: entity.item.itemType && {
+          name: entity.item.itemType.name,
+          slug: entity.item.itemType.slug,
+          icon: entity.item.itemType.icon,
+          color: entity.item.itemType.color,
+          fieldSchema,
+        },
       },
       fieldSchema,
       fieldEntities,
-      calculated: calculatedValues(fieldSchema, fieldValues, { links }),
+      calculated: sheetShown
+        ? calculatedValues(fieldSchema, fieldValues, { links })
+        : {},
     });
   }
 

@@ -16,7 +16,7 @@ import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { actorUserId, AuditContext } from "./audit.types";
-import type { FieldDefinition } from "@loreum/types";
+import type { FieldDefinition, HistoryPerson } from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
 import { recordFormerSlug } from "../entities/entity-slugs";
 import { loadStatusCalendar } from "../entities/entity-statuses";
@@ -740,12 +740,19 @@ export class AuditLedgerService {
   }
 
   /** Adds each entry's record, summary, and field changes (see describeEntry). */
-  private async describe<T extends DescribableEntry>(
+  private async describe<
+    T extends DescribableEntry & { actorUserId: string | null },
+  >(
     projectId: string,
     entries: T[],
-  ): Promise<Array<T & EntryDescription>> {
+  ): Promise<Array<T & EntryDescription & { person: HistoryPerson | null }>> {
     if (entries.length === 0) return [];
-    const [builtIn, itemTypes, project] = await Promise.all([
+    const personIds = [
+      ...new Set(
+        entries.flatMap((e) => (e.actorUserId ? [e.actorUserId] : [])),
+      ),
+    ];
+    const [builtIn, itemTypes, project, persons] = await Promise.all([
       this.prisma.entityFieldSchema.findMany({
         where: { projectId },
         select: { entityType: true, fieldSchema: true },
@@ -758,7 +765,19 @@ export class AuditLedgerService {
         where: { id: projectId },
         select: { usePronouns: true },
       }),
+      personIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.user.findMany({
+            where: { id: { in: personIds } },
+            select: { id: true, name: true, username: true },
+          }),
     ]);
+    const people = new Map(
+      persons.map((p): [string, HistoryPerson] => [
+        p.id,
+        { id: p.id, name: p.name?.trim() || p.username },
+      ]),
+    );
     const fieldSchemas = new Map<string, FieldDefinition[]>([
       ...builtIn.map(
         (s) => [s.entityType, readFieldSchema(s.fieldSchema)] as const,
@@ -784,6 +803,7 @@ export class AuditLedgerService {
     return entries.map((entry) => ({
       ...entry,
       ...describeEntry(entry, context),
+      person: (entry.actorUserId && people.get(entry.actorUserId)) || null,
     }));
   }
 

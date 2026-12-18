@@ -15,7 +15,6 @@ import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
 import { PLAIN_PROJECT_SETTINGS } from "./plain-settings";
-import type { WorldKind } from "../../generated/prisma/client";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { generateUniqueProjectSlug } from "../common/utils/slug";
 import { LiveCredentials } from "../throttle/live-credentials";
@@ -130,12 +129,8 @@ export class ProjectsService {
     private events: EventEmitter2,
   ) {}
 
-  /** `kind` is set by templates; a blank world is a story. */
-  async create(
-    userId: string,
-    dto: CreateProjectDto & { kind?: WorldKind },
-    audit?: AuditContext,
-  ) {
+  /** Without a `kind`, a world is a story. */
+  async create(userId: string, dto: CreateProjectDto, audit?: AuditContext) {
     const slug = await generateUniqueProjectSlug(this.prisma, dto.name);
 
     return this.auditLedger.transact(audit, async (tx, ledger) => {

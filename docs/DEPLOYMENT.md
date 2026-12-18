@@ -271,6 +271,7 @@ pnpm --filter api images:backfill-variants
 pnpm --filter api db:backfill-slugs --apply
 pnpm --filter api db:backfill-name-slugs --apply
 pnpm --filter api db:backfill-event-locations
+pnpm --filter api db:backfill-actor-users
 
 # Start production
 pnpm --filter api start
@@ -298,6 +299,7 @@ fresh database, is harmless.
 | Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
 | Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                   |
 | Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`    | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                   |
+| History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`        | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                        |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -314,11 +316,27 @@ note and needs a maintenance window.
 - **0.13.0 (unreleased):** Expand-only migrations and no maintenance window.
   `20261231000000_world_members` adds the `world_members`, `world_invites`,
   and `character_assignments` tables, `projects.kind`, and
-  `ledger_entries.actorUserId`. Leave `COLLABORATION_ENABLED` off. Turn it
+  `ledger_entries.actorUserId`. `20261231000300_comments_and_notes` adds
+  the `comments` and `member_notes` tables, and
+  `20261231000400_comment_roles_and_note_entries` adds two nullable columns
+  and a trigger that deletes an account's private notes when its user row
+  is deleted. Leave `COLLABORATION_ENABLED` off. Turn it
   on only after the previous color is drained, and only once the player
   view ships: until then the API keeps players out of the workspace.
-  History entries written before this release have no `actorUserId`; a
-  backfill comes with player history.
+  `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
+  `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
+  `20261231000600_member_notice_limits` adds the limits each member notice
+  announced to `subscriptions`, and `world_members.grandfathered`.
+  Members are grandfathered the way worlds are: everyone who is a member
+  when the API first starts with `BILLING_ENABLED=true`, and everyone who
+  joins while it is off, never counts toward a plan's Author/GM seats or
+  players and never becomes read-only. A grandfathered member whose role
+  the owner changes counts from then on. Members who join after billing
+  has started count.
+  Once the previous color is drained, run
+  `pnpm --filter api db:backfill-actor-users` to record the person behind
+  history entries written before this release, including those the
+  previous color wrote during the deploy.
   Before rolling back to a release older than 0.13.0, turn
   `COLLABORATION_ENABLED` off: the older image guard accepts any API key of
   a world, so a key a member made would read the world's private images.

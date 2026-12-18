@@ -10,7 +10,7 @@ import {
   TYPE_COLOR_MESSAGE,
   TYPE_COLOR_PATTERN,
 } from "../../common/validation/type-color";
-import { fieldDefinitionSchema } from "./entity.tools";
+import { fieldDefinitionSchema, showSheetOnWikiArg } from "./entity.tools";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
@@ -219,6 +219,7 @@ export function registerProjectWriteTools(
         icon: iconArg,
         color: typeColorArg.optional(),
         fieldSchema: typeFieldSchemaArg,
+        showSheetOnWiki: showSheetOnWikiArg,
       }),
     },
     async (input) =>
@@ -229,7 +230,7 @@ export function registerProjectWriteTools(
     "update_entity_type",
     {
       description:
-        "Rename a custom entity type or change its description, icon, color, or field schema. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
+        "Rename a custom entity type or change its description, icon, color, field schema, or whether the public wiki shows its sheet. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
         name: z.string().min(1).max(50).optional(),
@@ -241,6 +242,7 @@ export function registerProjectWriteTools(
         icon: iconArg,
         color: typeColorArg.optional(),
         fieldSchema: typeFieldSchemaArg,
+        showSheetOnWiki: showSheetOnWikiArg,
       }),
     },
     async ({ slug, ...dto }) =>

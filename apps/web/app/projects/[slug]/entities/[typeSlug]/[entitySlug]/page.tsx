@@ -15,6 +15,7 @@ import {
 } from "../../_components/entity-sections";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
@@ -336,6 +337,11 @@ export default function ItemDetailPage() {
             targetModel="Entity"
             targetId={entity.id}
             reloadKey={historyKey}
+          />
+          <WorkspaceComments
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
           />
 
           <HistorySection

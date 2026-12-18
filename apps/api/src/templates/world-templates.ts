@@ -26,6 +26,7 @@ export function summarize(template: WorldTemplate): WorldTemplateSummary {
     name: template.name,
     summary: template.summary,
     attribution: template.attribution,
+    worldKind: template.worldKind,
     customTypes: template.customTypes.map(({ name, icon, color }) => ({
       name,
       icon,

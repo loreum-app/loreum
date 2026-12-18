@@ -5,18 +5,20 @@ import Link from "next/link";
 import type {
   BillingSummary,
   ImageStorageUsage,
+  MemberLimitNotice,
   OverLimitNotice,
 } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/images";
 import { formatBillingDate, openBillingPortal, planName } from "@/lib/billing";
+import { roleLabel } from "@/lib/members";
 import { SignalPanel } from "@/components/signal-panel";
 
 /**
  * The account page's plan section: the plan and its renewal, image storage
- * and add-on blocks, the button to Stripe's billing portal, and the notice
- * for an account with more worlds than its plan allows.
+ * and add-on blocks, the button to Stripe's billing portal, and the notices
+ * for an account with more worlds or members than its plan allows.
  */
 export function BillingPanel({
   billing,
@@ -48,6 +50,9 @@ export function BillingPanel({
     <div id="plan" className="scroll-mt-20 space-y-6">
       {billing?.overLimit && (
         <OverLimitPanel notice={billing.overLimit} onChange={onChange} />
+      )}
+      {billing?.membersOverLimit && (
+        <MembersOverLimitPanel notice={billing.membersOverLimit} />
       )}
       <SignalPanel label="Plan">
         <div className="p-6">
@@ -378,6 +383,85 @@ function StorageAddon({
 }
 
 /** The world picker for an account with more worlds than its plan allows. */
+/**
+ * The notice for an account whose plan no longer covers its Authors/GMs or
+ * a world's players. The owner chooses who stays on each world's Members
+ * page, which the list links to.
+ */
+function MembersOverLimitPanel({ notice }: { notice: MemberLimitNotice }) {
+  const deadline = formatBillingDate(notice.readOnlyAfter);
+  const passed = new Date(notice.readOnlyAfter).getTime() <= Date.now();
+  const authors = notice.authors;
+  const authorLabel = authors
+    ? [...new Set(authors.kinds.map((k) => `${roleLabel(k, "AUTHOR")}s`))].join(
+        " and ",
+      ) || "Authors"
+    : "";
+  // Every world the notice touches, with what is over in it.
+  const worlds = new Map<
+    string,
+    { id: string; slug: string; name: string; detail: string[] }
+  >();
+  for (const world of authors?.worlds ?? []) {
+    worlds.set(world.id, {
+      ...world,
+      detail: [`${roleLabel(world.kind, "AUTHOR")}s`],
+    });
+  }
+  for (const world of notice.worlds) {
+    const players = `${world.count} ${roleLabel(world.kind, "PLAYER").toLowerCase()}s, ${world.limit} allowed`;
+    const row = worlds.get(world.id);
+    if (row) row.detail.push(players);
+    else worlds.set(world.id, { ...world, detail: [players] });
+  }
+  const rows = [...worlds.values()]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((row) => ({ ...row, detail: row.detail.join(" · ") }));
+  return (
+    <SignalPanel label="Choose who stays active">
+      <div className="space-y-3 p-6 text-sm leading-relaxed">
+        {authors && (
+          <p>
+            {authors.limit === 0
+              ? `Your plan doesn't include ${authorLabel}, and your worlds have ${authors.count}.`
+              : `Your plan has ${authors.limit === 1 ? "1 seat" : `${authors.limit} seats`} for ${authorLabel}, and your worlds have ${authors.count}.`}{" "}
+            Each person takes one seat, however many of your worlds they help
+            with.
+          </p>
+        )}
+        <p className="text-muted-foreground">
+          {passed
+            ? `Since ${deadline}, the members past your plan's limits can read your worlds but can't change them. You can change who stays on each world's Members page, and adding seats or upgrading makes everyone active again.`
+            : `Choose who stays active on each world's Members page by ${deadline}. After that the others become read-only; without a choice, the people who joined most recently become read-only first. Nothing is deleted, and adding seats or upgrading makes everyone active again.`}
+        </p>
+      </div>
+      {rows.length > 0 && (
+        <ul className="divide-y border-t">
+          {rows.map((world) => (
+            <li
+              key={world.id}
+              className="flex items-center justify-between gap-4 px-6 py-3 text-sm"
+            >
+              <span className="min-w-0 truncate">
+                <span className="font-medium">{world.name}</span>
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {world.detail}
+                </span>
+              </span>
+              <Link
+                href={`/projects/${world.slug}/members`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Choose
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </SignalPanel>
+  );
+}
+
 function OverLimitPanel({
   notice,
   onChange,

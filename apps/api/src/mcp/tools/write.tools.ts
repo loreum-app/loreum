@@ -288,7 +288,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "entity_types",
     title: "Create and edit entity types",
     description:
-      "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. To remove a custom type, use the delete tool.",
+      "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. Every type has showSheetOnWiki, which hides its sheet from the public wiki when false. To remove a custom type, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity_type" },
       {

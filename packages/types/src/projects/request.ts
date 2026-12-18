@@ -6,6 +6,11 @@ export interface CreateProjectRequest {
   description?: string;
   visibility?: ProjectVisibility;
   theme?: ProjectTheme;
+  /**
+   * A story or a game. Defaults to a story, or to the template's kind when
+   * the world is made from a template.
+   */
+  kind?: WorldKind;
 }
 
 export interface UpdateProjectRequest {

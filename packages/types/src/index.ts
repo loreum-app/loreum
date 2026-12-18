@@ -22,3 +22,5 @@ export * from "./admin";
 export * from "./templates";
 export * from "./maps";
 export * from "./members";
+export * from "./comments";
+export * from "./notes";

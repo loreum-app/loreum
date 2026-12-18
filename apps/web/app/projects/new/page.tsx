@@ -10,6 +10,7 @@ import type {
   Project,
   ProjectTheme,
   ProjectVisibility,
+  WorldKind,
   WorldTemplateSummary,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -40,6 +41,7 @@ import {
 } from "@/components/name-list-input";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
 import { TemplateChoice } from "@/components/new-world/template-choice";
+import { WorldKindChoice } from "@/components/new-world/world-kind-choice";
 import { atWorldLimit, PlanStep } from "@/components/new-world/plan-step";
 
 /** The form's values, kept as a draft so they survive a checkout. */
@@ -49,6 +51,8 @@ interface NewWorldValues {
   description: string;
   visibility: ProjectVisibility;
   theme: ProjectTheme;
+  /** A story or a game; a template selects its own kind. */
+  kind: WorldKind;
   /** Names for each of the chosen template's first entities, in order. */
   firstNames: NameList[];
 }
@@ -59,6 +63,7 @@ const EMPTY_FORM: NewWorldValues = {
   description: "",
   visibility: "PRIVATE",
   theme: "loreum",
+  kind: "STORY",
   firstNames: [],
 };
 
@@ -166,6 +171,7 @@ function NewWorldForm({
   const [baseline] = useState<NewWorldValues>(() => ({
     ...EMPTY_FORM,
     templateKey: requestedTemplate,
+    kind: kindOf(templates, requestedTemplate),
   }));
   const [restored] = useState(() => {
     const draft = restoreDraft(DRAFT_KEY, baseline);
@@ -179,7 +185,12 @@ function NewWorldForm({
         : null);
     return templateKey === draft.templateKey
       ? draft
-      : { ...draft, templateKey, firstNames: [] };
+      : {
+          ...draft,
+          templateKey,
+          kind: kindOf(templates, templateKey),
+          firstNames: [],
+        };
   });
   const [form, setForm] = useState<NewWorldValues>(restored ?? baseline);
   const dirty = !sameValues(form, baseline);
@@ -227,6 +238,7 @@ function NewWorldForm({
             description: form.description.trim() || undefined,
             visibility: form.visibility,
             theme: form.theme,
+            kind: form.kind,
           }),
         },
       );
@@ -300,7 +312,13 @@ function NewWorldForm({
           <TemplateChoice
             templates={templates}
             value={form.templateKey}
-            onChange={(templateKey) => change({ templateKey, firstNames: [] })}
+            onChange={(templateKey) =>
+              change({
+                templateKey,
+                kind: kindOf(templates, templateKey),
+                firstNames: [],
+              })
+            }
           />
         </section>
 
@@ -332,6 +350,11 @@ function NewWorldForm({
                   disabled={locked}
                 />
               </div>
+              <WorldKindChoice
+                value={form.kind}
+                onChange={(kind) => change({ kind })}
+                disabled={locked}
+              />
               <div className="space-y-2">
                 <Label htmlFor="visibility">Visibility</Label>
                 <VisibilitySelect
@@ -451,6 +474,14 @@ function NewWorldForm({
       </form>
     </div>
   );
+}
+
+/** The kind a template selects, or a story for a blank world. */
+function kindOf(
+  templates: WorldTemplateSummary[],
+  templateKey: string | null,
+): WorldKind {
+  return templates.find((t) => t.key === templateKey)?.worldKind ?? "STORY";
 }
 
 /**

@@ -37,7 +37,7 @@ const SKILLS = [
   "Survival",
 ];
 
-// Exhaustion has levels, so it is its own number field.
+// Exhaustion has levels, so it is its own field, six tick boxes.
 const CONDITIONS = [
   "Blinded",
   "Charmed",
@@ -108,6 +108,22 @@ const CREATURE_TYPES = [
   "Undead",
 ];
 
+const DAMAGE_TYPES = [
+  "Acid",
+  "Bludgeoning",
+  "Cold",
+  "Fire",
+  "Force",
+  "Lightning",
+  "Necrotic",
+  "Piercing",
+  "Poison",
+  "Psychic",
+  "Radiant",
+  "Slashing",
+  "Thunder",
+];
+
 const CHALLENGE_RATINGS = [
   "0",
   "1/8",
@@ -162,16 +178,26 @@ function abilityScores(section: string): TemplateField[] {
   });
 }
 
+/**
+ * Spell slots for levels 1 to 9 as tick boxes. Each record stores how many
+ * slots it has, since that follows its class and level.
+ */
 function spellSlots(): TemplateField[] {
   return Array.from({ length: 9 }, (_, i): TemplateField => ({
     key: `spell_slots_${i + 1}`,
     label: `Level ${i + 1} slots`,
-    type: "number",
-    min: 0,
-    step: 1,
+    type: "pool",
+    poolStyle: "pips",
     section: "Spellcasting",
   }));
 }
+
+/**
+ * The spellcasting ability's modifier: Intelligence unless the character
+ * casts with Wisdom or Charisma.
+ */
+const SPELLCASTING_MODIFIER =
+  'if(spellcasting_ability = "Wisdom", wisdom_modifier, if(spellcasting_ability = "Charisma", charisma_modifier, intelligence_modifier))';
 
 function coins(): TemplateField[] {
   const coinTypes: [key: string, label: string, unit: string][] = [
@@ -276,18 +302,9 @@ const CHARACTER_FIELDS: TemplateField[] = [
       section: "Combat",
     },
     {
-      key: "hit_points_max",
-      label: "Hit points max",
-      type: "number",
-      min: 0,
-      step: 1,
-      section: "Combat",
-    },
-    {
-      key: "hit_points_current",
-      label: "Hit points current",
-      type: "number",
-      step: 1,
+      key: "hit_points",
+      label: "Hit points",
+      type: "pool",
       section: "Combat",
     },
     {
@@ -308,10 +325,49 @@ const CHARACTER_FIELDS: TemplateField[] = [
     {
       key: "proficiency_bonus",
       label: "Proficiency bonus",
-      type: "number",
-      min: 0,
-      step: 1,
+      type: "calculated",
+      formula: "ceil(level / 4) + 1",
       format: "signed",
+      description: "From the character's level.",
+      section: "Combat",
+    },
+    {
+      key: "death_save_successes",
+      label: "Death save successes",
+      type: "pool",
+      poolStyle: "pips",
+      maxFormula: "3",
+      section: "Combat",
+    },
+    {
+      key: "death_save_failures",
+      label: "Death save failures",
+      type: "pool",
+      poolStyle: "pips",
+      maxFormula: "3",
+      section: "Combat",
+    },
+    {
+      key: "attacks",
+      label: "Attacks",
+      type: "table",
+      columns: [
+        { key: "name", label: "Name", type: "text" },
+        {
+          key: "attack_bonus",
+          label: "Attack bonus",
+          type: "number",
+          format: "signed",
+        },
+        { key: "damage", label: "Damage", type: "dice" },
+        {
+          key: "damage_type",
+          label: "Damage type",
+          type: "select",
+          options: DAMAGE_TYPES,
+        },
+        { key: "notes", label: "Notes", type: "text" },
+      ],
       section: "Combat",
     },
     {
@@ -338,6 +394,14 @@ const CHARACTER_FIELDS: TemplateField[] = [
       section: "Proficiencies",
     },
     {
+      key: "passive_perception",
+      label: "Passive Perception",
+      type: "calculated",
+      formula:
+        '10 + wisdom_modifier + if(has(skill_proficiencies, "Perception"), proficiency_bonus, 0) + if(has(skill_expertise, "Perception"), proficiency_bonus, 0)',
+      section: "Proficiencies",
+    },
+    {
       key: "other_proficiencies",
       label: "Other proficiencies and training",
       type: "textarea",
@@ -352,19 +416,18 @@ const CHARACTER_FIELDS: TemplateField[] = [
       section: "Condition",
     },
     {
-      key: "exhaustion_level",
-      label: "Exhaustion level",
-      type: "number",
-      min: 0,
-      max: 6,
-      step: 1,
+      key: "exhaustion",
+      label: "Exhaustion",
+      type: "pool",
+      poolStyle: "pips",
+      maxFormula: "6",
       section: "Condition",
     },
     {
       key: "senses",
       label: "Senses",
       type: "text",
-      description: 'e.g. "Darkvision 60 ft, Passive Perception 14".',
+      description: 'e.g. "Darkvision 60 ft".',
       section: "Condition",
     },
     {
@@ -384,9 +447,10 @@ const CHARACTER_FIELDS: TemplateField[] = [
     {
       key: "spell_save_dc",
       label: "Spell save DC",
-      type: "number",
-      min: 0,
-      step: 1,
+      type: "calculated",
+      formula: `8 + proficiency_bonus + ${SPELLCASTING_MODIFIER}`,
+      description:
+        "From the proficiency bonus and the spellcasting ability's modifier.",
       section: "Spellcasting",
     },
     {
@@ -410,7 +474,8 @@ const CHARACTER_FIELDS: TemplateField[] = [
       key: "actions",
       label: "Actions",
       type: "textarea",
-      description: "Attacks and other actions, with their bonuses and damage.",
+      description:
+        "Actions beyond the attacks table, such as spells cast and special moves.",
       section: "Features",
     },
   ]),
@@ -522,6 +587,30 @@ const EQUIPMENT_FIELDS: TemplateField[] = [
 ];
 
 const CREATURE_FIELDS: TemplateField[] = [
+  {
+    key: "saving_throws",
+    label: "Saving throws",
+    type: "text",
+    description: 'e.g. "Dex +5, Wis +3".',
+    section: "Details",
+  },
+  {
+    key: "skills",
+    label: "Skills",
+    type: "text",
+    description: 'e.g. "Perception +4, Stealth +6".',
+    section: "Details",
+  },
+  {
+    key: "defenses",
+    label: "Defenses",
+    type: "textarea",
+    description:
+      "Damage resistances, immunities, and vulnerabilities, and condition immunities.",
+    section: "Details",
+  },
+  { key: "senses", label: "Senses", type: "text", section: "Details" },
+  { key: "languages", label: "Languages", type: "text", section: "Details" },
   ...onSheet([
     {
       key: "size",
@@ -555,16 +644,14 @@ const CREATURE_FIELDS: TemplateField[] = [
     {
       key: "hit_points",
       label: "Hit points",
-      type: "number",
-      min: 0,
-      step: 1,
+      type: "pool",
       section: "Stat block",
     },
     {
       key: "hit_dice",
       label: "Hit dice",
-      type: "text",
-      description: 'e.g. "7d8 + 14".',
+      type: "dice",
+      description: 'e.g. "7d8+14".',
       section: "Stat block",
     },
     {
@@ -592,30 +679,6 @@ const CREATURE_FIELDS: TemplateField[] = [
     },
     ...abilityScores("Ability scores"),
   ]),
-  {
-    key: "saving_throws",
-    label: "Saving throws",
-    type: "text",
-    description: 'e.g. "Dex +5, Wis +3".',
-    section: "Details",
-  },
-  {
-    key: "skills",
-    label: "Skills",
-    type: "text",
-    description: 'e.g. "Perception +4, Stealth +6".',
-    section: "Details",
-  },
-  {
-    key: "defenses",
-    label: "Defenses",
-    type: "textarea",
-    description:
-      "Damage resistances, immunities, and vulnerabilities, and condition immunities.",
-    section: "Details",
-  },
-  { key: "senses", label: "Senses", type: "text", section: "Details" },
-  { key: "languages", label: "Languages", type: "text", section: "Details" },
   ...onSheet([
     {
       key: "traits",
@@ -641,7 +704,7 @@ const CREATURE_FIELDS: TemplateField[] = [
 
 export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
   key: "5e-campaign",
-  version: 1,
+  version: 2,
   name: "5e campaign",
   summary:
     "A tabletop campaign compatible with fifth edition and the 5e SRD: character sheets, spells, equipment, creatures, quests, and sessions.",

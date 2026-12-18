@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { HistoryEntry, Project } from "@loreum/types";
 import { ProjectProvider } from "@/lib/project-context";
-import { HistoryEntryItem } from "./history-entry";
+import { actorDisplay, HistoryEntryItem } from "./history-entry";
 
 function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
   return {
@@ -19,6 +19,7 @@ function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
     actorType: "user",
     actorId: "user1",
     actorLabel: null,
+    person: null,
     beforeData: null,
     afterData: null,
     record: { kind: "character", name: "Brother Ostin" },
@@ -180,5 +181,66 @@ describe("HistoryEntryItem", () => {
       screen.getByText("Changed status from Alive to Deceased"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("offers no Undo to a member the owner's plan made read-only", () => {
+    const world: Project = {
+      id: "p1",
+      name: "Ember Coast",
+      slug: "ember-coast",
+      description: null,
+      visibility: "PRIVATE",
+      ownerId: "u1",
+      usePronouns: false,
+      kind: "GAME",
+      theme: "loreum",
+      creditKind: "NONE",
+      creditName: null,
+      creditUrl: null,
+      grandfathered: false,
+      readOnlySince: null,
+      createdAt: "2026-09-16T00:00:00.000Z",
+      updatedAt: "2026-09-16T00:00:00.000Z",
+    };
+
+    render(
+      <ProjectProvider
+        value={{ project: world, setProject: () => {}, viewerReadOnly: true }}
+      >
+        <HistoryEntryItem entry={entry({})} showRecord onUndo={vi.fn()} />
+      </ProjectProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+});
+
+describe("actorDisplay", () => {
+  const ravi = { id: "user-ravi", name: "Ravi" };
+
+  it("names the person who made a change in the app", () => {
+    expect(
+      actorDisplay(
+        entry({ actorType: "user", actorLabel: "ravi-1a2b", person: ravi }),
+      ),
+    ).toBe("Ravi");
+  });
+
+  it("names the person and the AI app for a change made through MCP", () => {
+    expect(
+      actorDisplay(
+        entry({
+          actorType: "oauth_connection",
+          actorLabel: "Claude",
+          person: ravi,
+        }),
+      ),
+    ).toBe("Ravi via Claude");
+  });
+
+  it("shows only the key for an old entry whose key's creator is unknown", () => {
+    expect(
+      actorDisplay(entry({ actorType: "api_key", actorLabel: null })),
+    ).toBe("API key");
   });
 });

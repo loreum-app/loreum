@@ -16,6 +16,11 @@ interface ProjectContextValue {
    * a slower response can't overwrite a newer one's fields.
    */
   setProject: (update: Project | ((current: Project) => Project)) => void;
+  /**
+   * The signed-in person can read the world but not change it: a member
+   * the owner's plan made read-only.
+   */
+  viewerReadOnly?: boolean;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -42,7 +47,10 @@ export function useCanAuthor(): boolean {
   const ctx = useContext(ProjectContext);
   const membership = useMembership();
   if (ctx === null) return true;
-  if (ctx.project.readOnlySince !== null) return false;
+  // A read-only world, or a member over the owner's plan limits.
+  if (ctx.project.readOnlySince !== null || ctx.viewerReadOnly === true) {
+    return false;
+  }
   return membership === null || membershipCanAuthor(membership);
 }
 

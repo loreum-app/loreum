@@ -19,7 +19,9 @@ import type { WorldViewer } from "../world-access/world-viewer";
 import { CollaborationEnabledGuard } from "./collaboration.guard";
 import { CreateInviteDto } from "./dto/create-invite.dto";
 import {
+  KeepMemberDto,
   SetMemberCharactersDto,
+  UpdateMemberAbilitiesDto,
   UpdateMemberDto,
 } from "./dto/update-member.dto";
 import { MembersService } from "./members.service";
@@ -76,6 +78,33 @@ export class MembersController {
     @Body() dto: UpdateMemberDto,
   ) {
     return this.members.update(viewer, memberId, dto);
+  }
+
+  @WorldAccess("owner")
+  @Put(":memberId/kept")
+  @ApiOperation({
+    summary:
+      "Choose whether a member stays active while the plan doesn't cover everyone",
+  })
+  keep(
+    @Viewer() viewer: WorldViewer,
+    @Param("memberId") memberId: string,
+    @Body() dto: KeepMemberDto,
+  ) {
+    return this.members.keep(viewer, memberId, dto.kept);
+  }
+
+  @WorldAccess("admin")
+  @Patch(":memberId/abilities")
+  @ApiOperation({
+    summary: "Turn a player's commenting and party notes on or off",
+  })
+  updateAbilities(
+    @Viewer() viewer: WorldViewer,
+    @Param("memberId") memberId: string,
+    @Body() dto: UpdateMemberAbilitiesDto,
+  ) {
+    return this.members.updateAbilities(viewer, memberId, dto);
   }
 
   @WorldAccess("admin")

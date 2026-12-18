@@ -3,7 +3,15 @@
 ## Unreleased
 
 - Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters; it stays off until the player view is ready.
+- Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
+- Members can keep private notes that nobody else reads, write notes to the GM or the whole party, and write session notes about timeline events together.
+- An author can add a session note to the world, as an event's description or a new lore article.
+- Members can download the notes they wrote, and world backups include comments and shared notes.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
+- The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
+- When your plan stops covering everyone in your worlds, you get 30 days to choose who stays active; the others become read-only until there is room again.
+- The page for connecting an AI app lists the worlds you belong to where your role can connect one.
+- The history names the person behind each change, including changes made with their API keys and AI apps.
 - The Features section has a page for maps and journeys.
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 - The documentation has a guide to maps and journeys.
@@ -19,11 +27,13 @@
 - Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
 - A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
 - MCP clients can add, change, or remove single table rows without resending the whole table.
-- The history names table rows that were added, removed, or changed.
+- The history names table rows that were added, removed, changed, or moved, and where a moved row went.
 - A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
 - Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
 - Each section of a sheet has its own Edit button and saves only its own values.
 - Tables on a sheet show one card per row on a phone.
+- New 5e campaign worlds get sheets with hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception.
+- Each type has a switch that hides its sheet from the public wiki and leaves its summary fields.
 
 ### Fixes
 

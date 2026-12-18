@@ -445,7 +445,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "World members",
         description:
-          "Invite people to a world with an invite link and give each a role",
+          "Invite people to a world with an invite link, give each a role, and choose who stays active when your plan changes",
         status: "in-progress",
       },
       {
@@ -457,7 +457,7 @@ const phases: RoadmapPhase[] = [
         title: "Sheet designer",
         description:
           "Lay out stat sheets for characters, units, ships, or items in any game, with pools, tables, and calculated values",
-        status: "planned",
+        status: "in-progress",
       },
       {
         title: "Quick play controls",
@@ -468,8 +468,8 @@ const phases: RoadmapPhase[] = [
       {
         title: "Comments and session notes",
         description:
-          "Discuss any page, and keep notes for each game session linked to the timeline",
-        status: "planned",
+          "Discuss any page to the table or to the GM only, keep private and party notes, and write notes for each game session linked to the timeline",
+        status: "in-progress",
       },
       {
         title: "GM secrets",

@@ -80,6 +80,8 @@ export interface WorldTemplateSummary {
   name: string;
   summary: string;
   attribution: string | null;
+  /** The kind the new-world page selects for the template; the owner can change it. */
+  worldKind: WorldKind;
   customTypes: { name: string; icon: string; color: string }[];
   firstEntities: TemplateFirstEntity[];
 }
@@ -89,4 +91,6 @@ export interface CreateWorldFromTemplateRequest {
   description?: string;
   visibility?: ProjectVisibility;
   theme?: ProjectTheme;
+  /** Defaults to the template's worldKind. */
+  kind?: WorldKind;
 }

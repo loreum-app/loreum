@@ -32,6 +32,7 @@ function previewOf(
     status: "ACTIVE",
     characters,
     viewingAs,
+    abilities: { comment: true, partyNotes: true },
   };
 }
 

@@ -5,19 +5,35 @@ import { Users } from "lucide-react";
 import type { MyWorldMembership } from "@loreum/types";
 import { roleLabel, withArticle } from "@/lib/members";
 import { useOptionalBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
+import { RecentCommentsSection } from "@/components/comments/recent-comments-section";
+import { MyNotesSection } from "@/components/notes/my-notes-section";
+import { SessionNotesSection } from "@/components/notes/session-notes-section";
 
 /**
  * A player's home page in a world, and what an author sees there while
- * viewing the world as a player. Each part of the page is its own section
- * component, rendered in order below the world's introduction.
+ * viewing the world as a player: the world's introduction, their
+ * characters, session notes, their notes, and recent comments, each its own
+ * section component.
  */
 export function PlayerHome({ membership }: { membership: MyWorldMembership }) {
   return (
     <div className="mx-auto max-w-3xl space-y-8 p-4 md:p-6">
       <WorldIntro membership={membership} />
       <MyCharacters membership={membership} />
-      {/* Session notes, My notes, and Recent comments follow here, each as
-          its own section component. */}
+      {membership.world.kind === "GAME" && (
+        <SessionNotesSection
+          projectSlug={membership.world.slug}
+          kind={membership.world.kind}
+        />
+      )}
+      <MyNotesSection
+        projectSlug={membership.world.slug}
+        kind={membership.world.kind}
+      />
+      <RecentCommentsSection
+        projectSlug={membership.world.slug}
+        kind={membership.world.kind}
+      />
     </div>
   );
 }

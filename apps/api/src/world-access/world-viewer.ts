@@ -81,11 +81,12 @@ export const VIEW_AS_LEVELS: ReadonlySet<WorldAccessLevel> = new Set([
 ]);
 
 /**
- * Whether the person may connect an AI tool or make an API key: the owner
- * and Authors/GMs, and players whose "AI connections" ability is on. A
- * read-only member keeps read-only access. Their MCP tools follow their
- * role and status (see McpService.createServer); the OAuth consent page
- * lists the same worlds.
+ * Whether the person may connect an AI client (MCP) to the world, by API key
+ * or OAuth, or make an API key: the owner and Authors/GMs, and players whose
+ * "AI connections" ability is on. A read-only member connects with read-only
+ * access. The MCP endpoint checks every request with it and the OAuth
+ * consent page lists the worlds it allows, so the two can't disagree. Tools
+ * follow the role and status (see McpService.createServer).
  */
 export function canConnectMcp(grant: WorldAccessGrant): boolean {
   if (!grantAllows(grant, "read")) return false;
@@ -102,6 +103,24 @@ export function grantAllows(
 ): boolean {
   return levelsFor(grant).has(level);
 }
+
+/**
+ * The status that applies to a member row. A member made read-only by the
+ * owner's plan ("plan_limit") is active again while billing is off, when no
+ * plan limit applies, matching how read-only worlds are treated.
+ */
+export function memberStatusInEffect(
+  member: { status: "ACTIVE" | "READ_ONLY"; statusReason: string | null },
+  billingEnabled: boolean,
+): "ACTIVE" | "READ_ONLY" {
+  return member.status === "READ_ONLY" &&
+    (member.statusReason !== PLAN_LIMIT_REASON || billingEnabled)
+    ? "READ_ONLY"
+    : "ACTIVE";
+}
+
+/** WorldMember.statusReason of a member the owner's plan made read-only. */
+export const PLAN_LIMIT_REASON = "plan_limit";
 
 /**
  * The person making a request, and the credential they used when it is not

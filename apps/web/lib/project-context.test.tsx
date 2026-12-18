@@ -66,6 +66,7 @@ function member(overrides: Partial<MyWorldMembership> = {}): MyWorldMembership {
     status: "ACTIVE",
     characters: [{ id: "kael", slug: "kael", name: "Kael" }],
     viewingAs: null,
+    abilities: { comment: true, partyNotes: true },
     ...overrides,
   };
 }
