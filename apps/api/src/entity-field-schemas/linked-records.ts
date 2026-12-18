@@ -7,7 +7,7 @@ import {
   type FieldDefinition,
   type FieldEntityRef,
 } from "./field-schema";
-import { summaryOnlyLinkedRecord } from "./wiki-sheet";
+import { linkedRecordSeenBy } from "./wiki-sheet";
 
 const entityRefSelect = {
   id: true,
@@ -35,11 +35,11 @@ export interface LoadedLinks {
  * Every caller states its reader, so calculated values can't read past the
  * reader's visibility. A record hidden from the reader is not loaded: its
  * link shows as empty and every formula reading through it treats it as
- * empty. For a restricted reader (a player or the public wiki), a linked
- * record whose type hides its sheet from the wiki (showSheetOnWiki off)
- * gives formulas only its summary fields, and its other values read as
- * empty (see summaryOnlyLinkedRecord). A built-in type without a schema row
- * shows its sheet.
+ * empty. A linked record gives formulas only the part of its sheet the
+ * reader sees (see sheetSeenBy): for a restricted reader, a record whose
+ * type hides its sheet from the wiki gives only its summary fields, and its
+ * other values read as empty. A built-in type without a schema row shows
+ * its sheet.
  */
 export async function loadLinkedRecords(
   db: Prisma.TransactionClient,
@@ -119,12 +119,7 @@ export async function loadLinkedRecords(
       (row.type === "ITEM"
         ? row.item?.itemType?.showSheetOnWiki
         : builtInSheetShown.get(row.type)) ?? true;
-    links.set(
-      row.id,
-      reader.restricted && !sheetShown
-        ? summaryOnlyLinkedRecord(record)
-        : record,
-    );
+    links.set(row.id, linkedRecordSeenBy(record, reader, row.id, sheetShown));
   }
   return { links, entities };
 }

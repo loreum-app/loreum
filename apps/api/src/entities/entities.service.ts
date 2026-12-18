@@ -32,6 +32,10 @@ import {
 } from "../entity-field-schemas/field-schema";
 import { assertLinkCellTypes } from "../entity-field-schemas/link-cell-types";
 import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
+import {
+  sheetSeenBy,
+  type SheetSeen,
+} from "../entity-field-schemas/wiki-sheet";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import {
@@ -270,6 +274,7 @@ type ExtensionKey = "character" | "location" | "organization";
 
 /** The parts of an entity its field values are read from. */
 interface EntityFieldsSource {
+  id: string;
   type: EntityType;
   kind: string | null;
   character: { customFields: unknown } | null;
@@ -277,8 +282,118 @@ interface EntityFieldsSource {
   organization: { customFields: unknown } | null;
   item: {
     fields: unknown;
-    itemType: { fieldSchema: unknown } | null;
+    itemType: { fieldSchema: unknown; showSheetOnWiki: boolean } | null;
   } | null;
+}
+
+/** A built-in type's schema row, as fieldsFrom reads it. */
+interface BuiltInSchemaRow {
+  fieldSchema: unknown;
+  showSheetOnWiki: boolean;
+}
+
+/** An entity row as the workspace returns it, with its stored field values. */
+interface EntityWithSheet {
+  character: { customFields: Prisma.JsonValue } | null;
+  location: { customFields: Prisma.JsonValue } | null;
+  organization: { customFields: Prisma.JsonValue } | null;
+  item: {
+    fields: Prisma.JsonValue;
+    itemType: { fieldSchema: Prisma.JsonValue } | null;
+  } | null;
+}
+
+/**
+ * The part of an entity's sheet `reader` sees (see sheetSeenBy), from its
+ * stored values and, for a built-in type, the type's schema row (null when
+ * the world never saved one, or for an item).
+ */
+function fieldsFrom(
+  entity: EntityFieldsSource,
+  builtIn: BuiltInSchemaRow | null,
+  reader: Visibility,
+): SheetSeen {
+  let schema: FieldDefinition[];
+  let stored: unknown;
+  let sheetShown: boolean;
+  if (entity.type === "ITEM") {
+    schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
+    stored = entity.item?.fields;
+    sheetShown = entity.item?.itemType?.showSheetOnWiki ?? true;
+  } else {
+    schema = fieldsForKind(readFieldSchema(builtIn?.fieldSchema), entity.kind);
+    stored = (entity.character ?? entity.location ?? entity.organization)
+      ?.customFields;
+    sheetShown = builtIn?.showSheetOnWiki ?? true;
+  }
+  let values =
+    stored && typeof stored === "object" && !Array.isArray(stored)
+      ? (stored as Record<string, unknown>)
+      : {};
+  if (entity.type !== "ITEM") {
+    // Values kept from another kind stay stored but aren't returned.
+    const full = readFieldSchema(builtIn?.fieldSchema);
+    const kindKeys = new Set(schema.map((f) => f.key));
+    const otherKind = new Set(
+      full.filter((f) => !kindKeys.has(f.key)).map((f) => f.key),
+    );
+    values = Object.fromEntries(
+      Object.entries(values).filter(([key]) => !otherKind.has(key)),
+    );
+  }
+  return sheetSeenBy({ fields: schema, values }, reader, entity.id, sheetShown);
+}
+
+/** The entries of a stored JSON object whose keys are in `keys`. */
+function pickKeys(
+  value: Prisma.JsonValue,
+  keys: ReadonlySet<string>,
+): Prisma.JsonValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => keys.has(key)),
+  );
+}
+
+/**
+ * The entity as a reader who sees only `seen` of its sheet reads it: its
+ * stored values limited to the fields shown, and an item's type limited to
+ * those fields. Unchanged for a reader who sees the whole sheet.
+ */
+function withSheetSeen<T extends EntityWithSheet>(
+  entity: T,
+  seen: SheetSeen,
+): T {
+  if (seen.whole) return entity;
+  const keys = new Set(seen.fields.map((field) => field.key));
+  const extension = <E extends { customFields: Prisma.JsonValue } | null>(
+    row: E,
+  ): E => row && { ...row, customFields: pickKeys(row.customFields, keys) };
+  const item = entity.item;
+  const fieldSchema = item?.itemType?.fieldSchema;
+  return {
+    ...entity,
+    character: extension(entity.character),
+    location: extension(entity.location),
+    organization: extension(entity.organization),
+    item: item && {
+      ...item,
+      fields: pickKeys(item.fields, keys),
+      itemType: item.itemType && {
+        ...item.itemType,
+        fieldSchema: Array.isArray(fieldSchema)
+          ? fieldSchema.filter(
+              (field) =>
+                !!field &&
+                typeof field === "object" &&
+                !Array.isArray(field) &&
+                typeof field.key === "string" &&
+                keys.has(field.key),
+            )
+          : fieldSchema,
+      },
+    },
+  };
 }
 
 const EXTENSION_TYPE: Record<ExtensionKey, EntityType> = {
@@ -332,18 +447,19 @@ export class EntitiesService {
         calendar,
       },
     );
-    const { schema, values } = await this.fieldsOf(
+    const sheet = await this.sheetSeenBy(
       db,
       entity.projectId,
       entity,
+      visibility,
     );
     // Calculated values read linked records through the reader's
     // visibility, and the former addresses are the owner's to manage.
     const { links } = await loadLinkedRecords(
       db,
       entity.projectId,
-      schema,
-      referencedEntityIds(schema, values),
+      sheet.fields,
+      referencedEntityIds(sheet.fields, sheet.values),
       visibility,
     );
     const formerSlugs = visibility.restricted
@@ -352,8 +468,10 @@ export class EntitiesService {
     return this.withGalleryView(
       withPronounsView(
         {
-          ...toHub(entity, calendar, lives, formerSlugs),
-          calculated: calculatedValues(schema, values, { links }),
+          ...withSheetSeen(toHub(entity, calendar, lives, formerSlugs), sheet),
+          calculated: sheet.whole
+            ? calculatedValues(sheet.fields, sheet.values, { links })
+            : {},
         },
         await this.usesPronouns(entity.projectId, db),
       ),
@@ -899,7 +1017,7 @@ export class EntitiesService {
       where.OR = visibility.where.entityNameMatches(contains);
     }
 
-    const [rows, calendar, usePronouns] = await Promise.all([
+    const [rows, calendar, usePronouns, builtInSchemas] = await Promise.all([
       this.prisma.entity.findMany({
         where,
         orderBy: { name: "asc" },
@@ -907,11 +1025,32 @@ export class EntitiesService {
       }),
       loadStatusCalendar(this.prisma, projectId),
       this.usesPronouns(projectId),
+      // Authors see every sheet whole, so only restricted readers need them.
+      visibility.restricted
+        ? this.prisma.entityFieldSchema.findMany({
+            where: { projectId },
+            select: {
+              entityType: true,
+              fieldSchema: true,
+              showSheetOnWiki: true,
+            },
+          })
+        : [],
     ]);
+    const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
     return this.imageUrls.resolve(
       inShownNameOrder(visibility.hidden, rows).map((row) =>
         withPronounsView(
-          withStatusViews(withNameViews(row, calendar), calendar),
+          withStatusViews(
+            withNameViews(
+              withSheetSeen(
+                row,
+                fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
+              ),
+              calendar,
+            ),
+            calendar,
+          ),
           usePronouns,
         ),
       ),
@@ -982,77 +1121,54 @@ export class EntitiesService {
   }
 
   /**
-   * The fields an entity has (its type's schema, limited to its kind for
-   * built-in types) and their stored values. Values kept from another kind
-   * stay stored but aren't returned.
+   * The part of an entity's sheet `reader` sees (see sheetSeenBy): its
+   * type's fields, limited to its kind for built-in types, and their stored
+   * values. Values kept from another kind stay stored but aren't returned.
    */
-  private async fieldsOf(
+  private async sheetSeenBy(
     db: Tx | PrismaService,
     projectId: string,
     entity: EntityFieldsSource,
-  ): Promise<{ schema: FieldDefinition[]; values: Record<string, unknown> }> {
-    let schema: FieldDefinition[];
-    let values: unknown;
-    if (entity.type === "ITEM") {
-      schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
-      values = entity.item?.fields;
-    } else {
-      const row = await db.entityFieldSchema.findUnique({
-        where: {
-          projectId_entityType: { projectId, entityType: entity.type },
-        },
-        select: { fieldSchema: true },
-      });
-      const full = readFieldSchema(row?.fieldSchema);
-      schema = fieldsForKind(full, entity.kind);
-      const hidden = new Set(
-        full.filter((f) => !schema.includes(f)).map((f) => f.key),
-      );
-      const stored = (
-        entity.character ??
-        entity.location ??
-        entity.organization
-      )?.customFields;
-      values =
-        stored && typeof stored === "object" && !Array.isArray(stored)
-          ? Object.fromEntries(
-              Object.entries(stored).filter(([key]) => !hidden.has(key)),
-            )
-          : stored;
-    }
-    return {
-      schema,
-      values:
-        values && typeof values === "object" && !Array.isArray(values)
-          ? (values as Record<string, unknown>)
-          : {},
-    };
+    reader: Visibility,
+  ): Promise<SheetSeen> {
+    const builtIn =
+      entity.type === "ITEM"
+        ? null
+        : await db.entityFieldSchema.findUnique({
+            where: {
+              projectId_entityType: { projectId, entityType: entity.type },
+            },
+            select: { fieldSchema: true, showSheetOnWiki: true },
+          });
+    return fieldsFrom(entity, builtIn, reader);
   }
 
   /**
    * An entity's custom field values (built-in types) or type field values
    * (items) in display order, with units, sections, link values and table
    * link cells resolved to the entities they name, and calculated values,
-   * including those read through links. Retired values come last.
+   * including those read through links. Retired values come last. Only the
+   * part of the sheet the reader sees is described (see sheetSeenBy).
    */
   async describeFieldValues(
     projectId: string,
     entity: EntityFieldsSource,
     reader: Visibility,
   ): Promise<DescribedField[]> {
-    const { schema, values } = await this.fieldsOf(
+    const sheet = await this.sheetSeenBy(
       this.prisma,
       projectId,
       entity,
+      reader,
     );
     const { links, entities } = await loadLinkedRecords(
       this.prisma,
       projectId,
-      schema,
-      referencedEntityIds(schema, values),
+      sheet.fields,
+      referencedEntityIds(sheet.fields, sheet.values),
       reader,
     );
-    return describeFields(schema, values, entities, { links });
+    return describeFields(sheet.fields, sheet.values, entities, { links });
   }
 
   /**

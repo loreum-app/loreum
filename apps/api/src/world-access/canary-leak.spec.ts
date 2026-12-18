@@ -438,6 +438,24 @@ describe("Canary leak test (integration)", () => {
     await as(owner, "patch", `${world}/entities/vela`)
       .send({ character: { customFields: { weapon: "zqxcanary-blade" } } })
       .expect(200);
+    // A visible record whose type hides its sheet from the wiki: its sheet
+    // value is the canary.
+    const creatures = await post("/entity-types", {
+      name: "Creatures",
+      fieldSchema: [
+        { key: "habitat", label: "Habitat", type: "text" },
+        { key: "lair", label: "Lair", type: "text", placement: "sheet" },
+      ],
+      showSheetOnWiki: false,
+    });
+    await post("/entities", {
+      type: "ITEM",
+      name: "Ancient Red Dragon",
+      item: {
+        itemTypeId: creatures.body.id,
+        fields: { habitat: "Mountain caves", lair: `${CANARY} lair` },
+      },
+    });
     // A secret former name, and an other name that starts after the cutoff.
     await entity({ name: "Zqxcanary Shadow", summary: "A spy." });
     await as(owner, "patch", `${world}/entities/zqxcanary-shadow`)

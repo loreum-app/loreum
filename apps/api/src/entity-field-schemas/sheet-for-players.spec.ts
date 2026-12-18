@@ -1,0 +1,261 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+import request from "supertest";
+import { INestApplication } from "@nestjs/common";
+import { TestingModule } from "@nestjs/testing";
+import { PrismaService } from "../prisma/prisma.service";
+import { ApiKeysService } from "../api-keys/api-keys.service";
+import {
+  createTestApp,
+  createAuthenticatedUser,
+  cleanDatabase,
+} from "../test/helpers";
+import { TestMcpClient } from "../test/mcp-client";
+import type { FieldDefinition } from "./field-schema";
+
+/**
+ * Players read a record by the public wiki's rules: while its type's "Show
+ * sheets on the public wiki" switch is off, they get its summary fields and
+ * nothing from its sheet, except on the characters assigned to them, whose
+ * sheets they edit. Authors read every sheet whole.
+ */
+
+const creatureFields: FieldDefinition[] = [
+  { key: "habitat", label: "Habitat", type: "text" },
+  {
+    key: "challenge",
+    label: "Challenge",
+    type: "number",
+    placement: "summary",
+  },
+  {
+    key: "strength",
+    label: "Strength",
+    type: "number",
+    placement: "sheet",
+  },
+  {
+    key: "strength_modifier",
+    label: "Strength modifier",
+    type: "calculated",
+    formula: "floor((strength - 10) / 2)",
+    format: "signed",
+    placement: "sheet",
+  },
+  {
+    key: "hit_points",
+    label: "Hit points",
+    type: "pool",
+    placement: "sheet",
+  },
+];
+
+const creatureValues = {
+  habitat: "Mountain caves",
+  challenge: 17,
+  strength: 27,
+  hit_points: { current: 256, max: 256 },
+};
+
+const summaryFields = [
+  { key: "habitat", label: "Habitat", type: "text" },
+  {
+    key: "challenge",
+    label: "Challenge",
+    type: "number",
+    placement: "summary",
+  },
+];
+
+const summaryValues = { habitat: "Mountain caves", challenge: 17 };
+
+type Session = { cookie: string; csrfToken: string; userId: string };
+
+describe("Sheets a player reads (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let owner: Session;
+  let player: Session;
+  let slug: string;
+  let projectId: string;
+  let memberId: string;
+
+  beforeAll(async () => {
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  function as(
+    session: Session,
+    method: "get" | "post" | "patch" | "put",
+    path: string,
+  ) {
+    return request(app.getHttpServer())
+      [method](`/v1/projects/${slug}${path}`)
+      .set("Cookie", session.cookie)
+      .set("x-csrf-token", session.csrfToken);
+  }
+
+  beforeEach(async () => {
+    process.env.COLLABORATION_ENABLED = "true";
+    await cleanDatabase(prisma);
+    const signIn = async (email: string): Promise<Session> => {
+      const auth = await createAuthenticatedUser(prisma, module, { email });
+      return {
+        cookie: auth.cookie,
+        csrfToken: auth.csrfToken,
+        userId: auth.user.id,
+      };
+    };
+    owner = await signIn("gm@example.com");
+    player = await signIn("mira@example.com");
+    const created = await request(app.getHttpServer())
+      .post("/v1/projects")
+      .set("Cookie", owner.cookie)
+      .set("x-csrf-token", owner.csrfToken)
+      .send({ name: "Dragon Coast" })
+      .expect(201);
+    slug = created.body.slug;
+    projectId = created.body.id;
+
+    const creatures = await as(owner, "post", "/entity-types")
+      .send({
+        name: "Creatures",
+        fieldSchema: creatureFields,
+        showSheetOnWiki: false,
+      })
+      .expect(201);
+    await as(owner, "post", "/entities")
+      .send({
+        type: "ITEM",
+        name: "Ancient Red Dragon",
+        item: { itemTypeId: creatures.body.id, fields: creatureValues },
+      })
+      .expect(201);
+
+    const member = await prisma.worldMember.create({
+      data: {
+        projectId,
+        userId: player.userId,
+        role: "PLAYER",
+        canConnectAi: true,
+      },
+    });
+    memberId = member.id;
+  });
+
+  afterEach(() => {
+    delete process.env.COLLABORATION_ENABLED;
+  });
+
+  it("gives a player only the summary of a record whose type hides its sheet", async () => {
+    const res = await as(player, "get", "/entities/ancient-red-dragon").expect(
+      200,
+    );
+
+    expect(res.body.item.fields).toEqual(summaryValues);
+    expect(res.body.item.itemType.fieldSchema).toEqual(summaryFields);
+    expect(res.body.calculated).toEqual({});
+  });
+
+  it("gives an author viewing the world as a player only the summary", async () => {
+    const res = await as(owner, "get", "/entities/ancient-red-dragon")
+      .set("Loreum-View-As", memberId)
+      .expect(200);
+
+    expect(res.body.item.fields).toEqual(summaryValues);
+    expect(res.body.calculated).toEqual({});
+  });
+
+  it("lists the record for a player with only its summary values", async () => {
+    const res = await as(player, "get", "/entities?type=ITEM").expect(200);
+
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].item.fields).toEqual(summaryValues);
+    expect(res.body[0].item.itemType.fieldSchema).toEqual(summaryFields);
+  });
+
+  it("gives a player's AI connection only the summary field values", async () => {
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, player.userId, {
+        name: "mira",
+        permissions: "READ_ONLY",
+      });
+    const mcp = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+
+    const read = await mcp.run<{
+      fieldValues: { key: string }[];
+      item: { fields: unknown };
+      calculated?: unknown;
+    }>("get_entity", { entitySlug: "ancient-red-dragon" });
+    const listed = await mcp.run<{ item: { fields: unknown } }[]>(
+      "list_entities",
+      { type: "ITEM" },
+    );
+
+    expect(read.data.fieldValues.map((field) => field.key)).toEqual([
+      "habitat",
+      "challenge",
+    ]);
+    expect(read.data.item.fields).toEqual(summaryValues);
+    expect(read.data.calculated).toBeUndefined();
+    expect(listed.data.map((row) => row.item.fields)).toEqual([summaryValues]);
+  });
+
+  it("gives an author the whole sheet with its calculated values", async () => {
+    const res = await as(owner, "get", "/entities/ancient-red-dragon").expect(
+      200,
+    );
+
+    expect(res.body.item.fields).toEqual(creatureValues);
+    expect(res.body.calculated).toEqual({
+      strength_modifier: { value: 8, display: "+8" },
+    });
+  });
+
+  it("gives a player the whole sheet of their own character while the type hides its sheet", async () => {
+    await as(owner, "put", "/entity-schemas/CHARACTER")
+      .send({ fieldSchema: creatureFields, showSheetOnWiki: false })
+      .expect(200);
+    const kael = await as(owner, "post", "/entities")
+      .send({
+        type: "CHARACTER",
+        name: "Kael",
+        character: { customFields: creatureValues },
+      })
+      .expect(201);
+    await as(owner, "post", "/entities")
+      .send({
+        type: "CHARACTER",
+        name: "Vela",
+        character: { customFields: creatureValues },
+      })
+      .expect(201);
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: kael.body.id, memberId },
+    });
+
+    const own = await as(player, "get", "/entities/kael").expect(200);
+    const other = await as(player, "get", "/entities/vela").expect(200);
+
+    expect(own.body.character.customFields).toEqual(creatureValues);
+    expect(own.body.calculated).toEqual({
+      strength_modifier: { value: 8, display: "+8" },
+    });
+    expect(other.body.character.customFields).toEqual(summaryValues);
+    expect(other.body.calculated).toEqual({});
+  });
+});
