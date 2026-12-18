@@ -297,6 +297,11 @@ model Project {
   /// the worlds directory can count and sort by the public number. Refreshed
   /// after every committed change to the world.
   hiddenRecordCount        Int     @default(0)
+  /// The ids of the entities, lore articles, events, and eras the public may
+  /// not see, as of the last committed change; null before the first. A
+  /// change compares against it to purge the edge-cached pictures of what it
+  /// hid (AuditLedgerService).
+  publicHiddenRecordIds    Json?
   /// The range the relationship map's time slider opens at, in the
   /// timeline's positions (era years, or a custom calendar's values). Both
   /// null open it at the whole timeline. A reader's own choice overrides it.

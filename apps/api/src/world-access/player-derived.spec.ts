@@ -508,6 +508,104 @@ describe("What players can derive (integration)", () => {
       expect(purged).toEqual([[image.body.id]]);
     });
 
+    /** Uploads a picture and collects what the edge cache is told to purge. */
+    async function watchPurges() {
+      const image = await as(owner, "post", world("/images"))
+        .attach("file", PNG, { filename: "p.png", contentType: "image/png" })
+        .expect(201);
+      const purged: string[][] = [];
+      const events = module.get(EventEmitter2);
+      const listener = (payload: { imageIds: string[] }) =>
+        purged.push(payload.imageIds);
+      events.on(PURGE_IMAGE_CACHE_EVENT, listener);
+      return {
+        imageId: image.body.id as string,
+        purged,
+        stop: () => events.off(PURGE_IMAGE_CACHE_EVENT, listener),
+      };
+    }
+
+    it("are purged when a story cutoff change hides the event that showed them", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/timeline"))
+        .send({
+          name: "The Storm",
+          date: "1400-01-01",
+          description: `![The storm](image:${watch.imageId})`,
+        })
+        .expect(201);
+      watch.purged.length = 0;
+
+      await as(owner, "put", `/v1/projects/${slug}/timeline-config`)
+        .send({ publicUntil: { date: "1300-01-01" } })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are purged when an event moves past the cutoff, hiding the lore article tied to it", async () => {
+      const watch = await watchPurges();
+      const event = await as(owner, "post", world("/timeline"))
+        .send({ name: "The Storm", date: "1400-01-01" })
+        .expect(201);
+      await as(owner, "post", world("/lore"))
+        .send({
+          title: "Storm Tales",
+          content: `![The storm](image:${watch.imageId})`,
+          timelineEventId: event.body.id,
+        })
+        .expect(201);
+      watch.purged.length = 0;
+
+      await as(owner, "patch", world(`/timeline/${event.body.id}`))
+        .send({ date: "1600-01-01" })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are purged when an era that showed them is made secret", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/timeline/eras"))
+        .send({
+          name: "The Old Age",
+          startDate: 100,
+          endDate: 200,
+          description: `![The old age](image:${watch.imageId})`,
+        })
+        .expect(201);
+      watch.purged.length = 0;
+
+      await as(owner, "patch", world("/timeline/eras/the-old-age"))
+        .send({ secret: true })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are purged when removed from a gallery", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/entities/vela/images"))
+        .send({ imageId: watch.imageId })
+        .expect(201);
+      watch.purged.length = 0;
+
+      await as(
+        owner,
+        "delete",
+        world(`/entities/vela/images/${watch.imageId}`),
+      ).expect(200);
+      watch.stop();
+
+      expect(watch.purged.flat()).toContain(watch.imageId);
+    });
+
     it("show an author viewing as a player only the pictures the player may open", async () => {
       const image = await as(owner, "post", world("/images"))
         .attach("file", PNG, { filename: "p.png", contentType: "image/png" })
