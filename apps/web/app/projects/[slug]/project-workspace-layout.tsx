@@ -23,7 +23,10 @@ import { Separator } from "@loreum/ui/separator";
 import { RichTextImagesProvider } from "@/components/references/image-context";
 import { imageSrc, uploadImage } from "@/lib/images";
 import { ProjectThemeScope } from "@/lib/themes/project-theme-scope";
-import { ReadOnlyWorldBanner } from "@/components/billing/plan-limit-banners";
+import {
+  ReadOnlyMemberBanner,
+  ReadOnlyWorldBanner,
+} from "@/components/billing/plan-limit-banners";
 import { MembershipProvider } from "@/lib/members";
 import { PlayerHome } from "@/components/members/player-home";
 
@@ -112,7 +115,13 @@ export function ProjectWorkspaceLayout({
     <>
       {themeScope}
       <MembershipProvider value={membership}>
-        <ProjectProvider value={{ project, setProject }}>
+        <ProjectProvider
+          value={{
+            project,
+            setProject,
+            viewerReadOnly: membership?.status === "READ_ONLY",
+          }}
+        >
           <CustomTypesProvider projectSlug={project.slug}>
             <BuiltInTypeColorsProvider projectSlug={project.slug}>
               <BreadcrumbLabelsProvider>
@@ -143,7 +152,15 @@ export function ProjectWorkspaceLayout({
                           />
                         </header>
                         {/* The API refuses every write to a read-only world. */}
-                        {project.readOnlySince && <ReadOnlyWorldBanner />}
+                        {project.readOnlySince ? (
+                          <ReadOnlyWorldBanner />
+                        ) : (
+                          membership?.status === "READ_ONLY" && (
+                            <ReadOnlyMemberBanner
+                              ownerName={membership.world.ownerName}
+                            />
+                          )
+                        )}
                         {/* The workspace owns its own scroll area rather than the page. */}
                         <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
                           {children}

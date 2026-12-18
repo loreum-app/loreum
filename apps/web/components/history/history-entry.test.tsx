@@ -182,6 +182,37 @@ describe("HistoryEntryItem", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
+
+  it("offers no Undo to a member the owner's plan made read-only", () => {
+    const world: Project = {
+      id: "p1",
+      name: "Ember Coast",
+      slug: "ember-coast",
+      description: null,
+      visibility: "PRIVATE",
+      ownerId: "u1",
+      usePronouns: false,
+      kind: "GAME",
+      theme: "loreum",
+      creditKind: "NONE",
+      creditName: null,
+      creditUrl: null,
+      grandfathered: false,
+      readOnlySince: null,
+      createdAt: "2026-09-16T00:00:00.000Z",
+      updatedAt: "2026-09-16T00:00:00.000Z",
+    };
+
+    render(
+      <ProjectProvider
+        value={{ project: world, setProject: () => {}, viewerReadOnly: true }}
+      >
+        <HistoryEntryItem entry={entry({})} showRecord onUndo={vi.fn()} />
+      </ProjectProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
 });
 
 describe("actorDisplay", () => {
