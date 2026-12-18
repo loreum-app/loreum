@@ -126,6 +126,20 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Credential management: a connection must not revoke credentials.",
   "DELETE projects/:projectSlug/connections/:connectionId":
     "Credential management: a connection must not revoke connections.",
+  "POST projects/:projectSlug/members/invites":
+    "Membership: who belongs to a world is managed in the web app with a signed-in session, never by a credential.",
+  "DELETE projects/:projectSlug/members/invites/:inviteId":
+    "Membership: who belongs to a world is managed in the web app with a signed-in session, never by a credential.",
+  "PATCH projects/:projectSlug/members/:memberId":
+    "Membership: who belongs to a world is managed in the web app with a signed-in session, never by a credential.",
+  "PUT projects/:projectSlug/members/:memberId/kept":
+    "Membership: who stays active under the owner's plan is the owner's choice in the web app.",
+  "PUT projects/:projectSlug/members/:memberId/characters":
+    "Membership: who belongs to a world is managed in the web app with a signed-in session, never by a credential.",
+  "DELETE projects/:projectSlug/members/:memberId":
+    "Membership: who belongs to a world is managed in the web app with a signed-in session, never by a credential.",
+  "POST invites/:token/accept":
+    "Joining a world is done by the person invited, signed in to the web app.",
   "POST projects/:slug/export/image-links":
     "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
