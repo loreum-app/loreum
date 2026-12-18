@@ -174,8 +174,11 @@ export async function loadHiddenForReader(
     openEvents: cutoff?.openEvents ?? new Set(),
     openEras: cutoff?.openEras ?? new Set(),
     entities: hiddenEntities,
+    // A hidden entity is reached by no name, so it keeps no cutoff name.
     asOf: new Map(
-      [...(cutoff?.asOf ?? [])].filter(([entityId]) => !own.has(entityId)),
+      [...(cutoff?.asOf ?? [])].filter(
+        ([entityId]) => !own.has(entityId) && !hiddenEntities.has(entityId),
+      ),
     ),
   };
   // Storyboard records other than scenes and plot points have no set of
@@ -309,9 +312,12 @@ export class Visibility {
      */
     entityAt: (slug: string): Prisma.EntityWhereInput => {
       if (!this.hidden) return { slug };
-      const renamedTo = [...this.hidden.asOf]
-        .filter(([, asOf]) => asOf.slug === slug)
-        .map(([id]) => id);
+      // reachesEntityAt decides: an entity is reached by its current slug
+      // when it is neither hidden nor renamed at the cutoff, and by its
+      // cutoff name's slug when it isn't hidden.
+      const renamedTo = [...this.hidden.asOf.keys()].filter((id) =>
+        this.reachesEntityAt(id, slug),
+      );
       const unreachable = [...this.hidden.entities, ...this.hidden.asOf.keys()];
       return {
         OR: [

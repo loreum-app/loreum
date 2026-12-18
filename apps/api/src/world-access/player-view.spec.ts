@@ -191,6 +191,43 @@ describe("Player view (integration)", () => {
     });
   });
 
+  describe("pictures in their character's text", () => {
+    it("shows a picture they uploaded", async () => {
+      const imageId = await upload(player);
+
+      await as(player, "patch", "/entities/kael")
+        .send({ backstory: `![The docks](image:${imageId})` })
+        .expect(200);
+    });
+
+    it.each([
+      ["backstory", (id: string) => ({ backstory: `![x](image:${id})` })],
+      ["other names", (id: string) => ({ names: [{ name: `Kael ${id}` }] })],
+      [
+        "custom fields",
+        (id: string) => ({
+          character: { customFields: { motto: `image:${id}` } },
+        }),
+      ],
+    ])(
+      "refuses a picture someone else uploaded in %s, which would reveal it",
+      async (_field, body) => {
+        const imageId = await upload(owner);
+        await as(owner, "post", "/entities/orrin/images")
+          .send({ imageId })
+          .expect(201);
+
+        await as(player, "patch", "/entities/kael")
+          .send(body(imageId))
+          .expect(403);
+        await request(app.getHttpServer())
+          .get(`/v1/images/${imageId}`)
+          .set("Cookie", player.cookie)
+          .expect(404);
+      },
+    );
+  });
+
   describe("undoing", () => {
     it("undoes their own edit of their character", async () => {
       await as(player, "patch", "/entities/kael")

@@ -1,6 +1,6 @@
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { Tx } from "../audit/record-snapshot";
-import type { WorldViewer } from "./world-viewer";
+import { readerUserId, type WorldViewer } from "./world-viewer";
 
 /*
  * What a player may change: only the characters assigned to them, and on
@@ -99,6 +99,7 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
     }
   }
   if (refused.length) refuse(refused);
+  await assertOwnImageMentions(db, viewer, entityId, dto);
   if (dto.names === undefined && dto.namesPatch === undefined) return dto;
 
   const visibility = await viewer.visibility();
@@ -228,4 +229,45 @@ export function isPlayerEditableChange(
     changed.every((key) => PLAYER_SNAPSHOT_KEYS.has(key)) &&
     same(secretNames(b), secretNames(a))
   );
+}
+
+/** Strings that could be an image id; ids are cuids. */
+const ID_LIKE = /[a-z0-9]{20,}/g;
+
+/**
+ * Throws unless every picture a player's change mentions is one they
+ * uploaded or one the character's text already mentioned. A reader may
+ * open an image that visible text mentions (see imageVisibleTo), so writing
+ * `image:<id>` of a picture only a secret record uses into their
+ * character's text would show it to them and to everyone who reads the
+ * character. The check covers every field a player may send, in REST and
+ * MCP alike, since both go through playerEntityUpdate.
+ */
+async function assertOwnImageMentions(
+  db: Tx,
+  viewer: WorldViewer,
+  entityId: string,
+  dto: Record<string, unknown>,
+): Promise<void> {
+  const written = new Set(JSON.stringify(dto).match(ID_LIKE) ?? []);
+  if (!written.size) return;
+  const mentioned = await db.image.findMany({
+    where: { projectId: viewer.project.id, id: { in: [...written] } },
+    select: { id: true, uploadedById: true },
+  });
+  const others = mentioned.filter(
+    (image) => image.uploadedById !== readerUserId(viewer),
+  );
+  if (!others.length) return;
+  const stored = await db.entity.findUniqueOrThrow({
+    where: { id: entityId },
+    include: { names: true, character: true },
+  });
+  const before = JSON.stringify(stored);
+  const added = others.filter((image) => !before.includes(image.id));
+  if (added.length) {
+    throw new ForbiddenException(
+      "Players can show only pictures they uploaded; upload the picture first",
+    );
+  }
 }

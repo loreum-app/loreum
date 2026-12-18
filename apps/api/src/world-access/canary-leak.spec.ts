@@ -108,7 +108,11 @@ describe("Canary leak test (integration)", () => {
     "base64",
   );
 
-  function as(session: Session | null, method: "get" | "post", path: string) {
+  function as(
+    session: Session | null,
+    method: "get" | "post" | "patch",
+    path: string,
+  ) {
     const req = request(app.getHttpServer())[method](path);
     return session
       ? req.set("Cookie", session.cookie).set("x-csrf-token", session.csrfToken)
@@ -259,6 +263,17 @@ describe("Canary leak test (integration)", () => {
         sortOrder: 3,
       },
     });
+    const elder = await entity({
+      name: "Zqxcanary Hidden Elder",
+      summary: `${CANARY} elder`,
+      secret: true,
+    });
+    const council = await prisma.timelineEvent.create({
+      data: { projectId, name: "Council", date: "1150-01-01", sortOrder: 0 },
+    });
+    await prisma.timelineEventEntity.create({
+      data: { projectId, timelineEventId: council.id, entityId: elder.id },
+    });
     const harvest = await prisma.timelineEvent.create({
       data: {
         projectId,
@@ -287,6 +302,14 @@ describe("Canary leak test (integration)", () => {
           name: "Zqxcanary Kaelname",
           secret: true,
           position: 0,
+        },
+        {
+          entityId: elder.id,
+          name: "Elder Name",
+          slug: "elder-name",
+          position: 0,
+          startDate: "1000-01-01",
+          endDate: "2000-01-01",
         },
         {
           entityId: later.id,
@@ -556,6 +579,20 @@ describe("Canary leak test (integration)", () => {
     expect(leaks).toEqual([]);
   }, 600_000);
 
+  it("doesn't let the player show a secret entity's picture by naming it in their character's text", async () => {
+    const world = `/v1/projects/${slug}`;
+    const [image] = await prisma.entityImage.findMany({
+      where: { entity: { projectId, secret: true } },
+      select: { imageId: true },
+    });
+
+    await as(player, "patch", `${world}/entities/kael`)
+      .set("x-csrf-token", player.csrfToken)
+      .send({ backstory: `![x](image:${image!.imageId})` })
+      .expect(403);
+    await as(player, "get", `/v1/images/${image!.imageId}`).expect(404);
+  });
+
   it("doesn't confirm a name the player sees only after the cutoff", async () => {
     const world = `/v1/projects/${slug}`;
     const search = await as(
@@ -575,6 +612,15 @@ describe("Canary leak test (integration)", () => {
       `${world}/entities/early-name`,
     ).expect(200);
 
+    const byElderName = await as(player, "get", `${world}/entities/elder-name`);
+    const elderEvents = await as(
+      player,
+      "get",
+      `${world}/timeline?entity=elder-name`,
+    ).expect(200);
+
+    expect(byElderName.status).toBe(404);
+    expect(elderEvents.body).toEqual([]);
     expect(search.body.results).toEqual([]);
     expect(list.body).toEqual([]);
     expect(bySlug.status).toBe(404);
