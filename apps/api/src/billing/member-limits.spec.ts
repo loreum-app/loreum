@@ -478,6 +478,62 @@ describe("Plan member limits (integration)", () => {
     expect(await membersNotice()).toBeNull();
   });
 
+  it("gives a seat freed by a role change to the GM the plan made read-only", async () => {
+    await setPlan("TEAM", 3);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    await addMember("Priya", "AUTHOR", 2);
+    await setPlan("TEAM", 2);
+    await daysLater(30);
+    expect(await statuses()).toEqual({
+      Ravi: "ACTIVE",
+      Priya: "READ_ONLY (plan_limit)",
+    });
+
+    await as(
+      owner,
+      "patch",
+      `/projects/${saltmere.slug}/members/${ravi.memberId}`,
+    )
+      .send({ role: "PLAYER" })
+      .expect(200);
+
+    expect(await statuses()).toEqual({ Ravi: "ACTIVE", Priya: "ACTIVE" });
+  });
+
+  it("refuses an AI connection for a GM the plan made read-only and leaves their world off the consent page", async () => {
+    await setPlan("TEAM", 2);
+    await addMember("Ravi", "AUTHOR", 1);
+    const priya = await addMember("Priya", "AUTHOR", 2);
+    await endPlan();
+    await daysLater(30);
+    const client = await request(app.getHttpServer())
+      .post("/v1/oauth/register")
+      .send({
+        client_name: "Claude",
+        redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+      })
+      .expect(201);
+    const authorize = {
+      response_type: "code",
+      client_id: client.body.client_id,
+      redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      code_challenge_method: "S256",
+    };
+
+    const context = await as(priya, "get", "/oauth/consent")
+      .query(authorize)
+      .expect(200);
+    const refused = await as(priya, "post", "/oauth/consent")
+      .send({ ...authorize, decision: "allow", projectSlug: saltmere.slug })
+      .expect(403);
+
+    expect(context.body.projects).toEqual([]);
+    expect(refused.body.message).toBe(
+      "Your role in this world can't connect an AI app.",
+    );
+  });
+
   it("keeps the GM who joined first in every world when the owner lowers the seats", async () => {
     const harrow = await createWorld("Harrow");
     await setPlan("TEAM", 3);
