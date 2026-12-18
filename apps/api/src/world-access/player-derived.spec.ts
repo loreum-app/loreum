@@ -423,6 +423,70 @@ describe("What players can derive (integration)", () => {
       expect(lore.content).toBe("Ask [[Kael]].");
     });
 
+    it("accept a name only records that links can't reach have", async () => {
+      await as(owner, "post", world("/timeline/eras"))
+        .send({ name: "Age of Storms", startDate: 0, endDate: 100 })
+        .expect(201);
+
+      const res = await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Age of Storms" })
+        .expect(200);
+
+      expect(res.body.name).toBe("Age of Storms");
+    });
+
+    it("tell the world's authors, and not the player, about a refused name", async () => {
+      const playerUser = await prisma.user.findUniqueOrThrow({
+        where: { id: player.userId },
+        select: { name: true, username: true },
+      });
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Orrin" })
+        .expect(400);
+      const notes = await prisma.memberNote.findMany({
+        where: { projectId },
+        select: { audience: true, authorUserId: true, title: true, body: true },
+      });
+      const playerNotes = await as(player, "get", world("/notes")).expect(200);
+
+      expect(notes).toEqual([
+        {
+          audience: "GM",
+          authorUserId: null,
+          title: "Refused character name",
+          body: `${playerUser.name || playerUser.username} tried to name Kael “Orrin”. Another record can be linked by that name, so Loreum refused it.`,
+        },
+      ]);
+      expect(JSON.stringify(playerNotes.body)).not.toContain("Orrin");
+    });
+
+    it("refuse every rename for an hour once ten names are refused", async () => {
+      const rename = async (name: string) =>
+        (await as(player, "patch", world("/entities/kael")).send({ name }))
+          .status;
+
+      const refused = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        refused.push(await rename(attempt % 2 ? "Orrin" : "orrin"));
+      }
+      const free = await as(player, "patch", world("/entities/kael")).send({
+        name: "Kael Storm",
+      });
+      const kael = await prisma.entity.findUniqueOrThrow({
+        where: { id: kaelId },
+      });
+      const notes = await prisma.memberNote.count({ where: { projectId } });
+
+      expect(refused).toEqual(Array(10).fill(400));
+      expect([free.status, free.body.message]).toEqual([
+        400,
+        "Choose a different name.",
+      ]);
+      expect(kael.name).toBe("Kael");
+      expect(notes).toBe(10);
+    });
+
     it("keep the character's address when the player renames it", async () => {
       const res = await as(player, "patch", world("/entities/kael"))
         .send({ name: "Kael Storm" })
@@ -745,6 +809,89 @@ describe("What players can derive (integration)", () => {
       watch.stop();
 
       expect(order).toEqual(["visibility version moved", "pictures purged"]);
+    });
+
+    it("are purged when their map comes to show a place the public may not see", async () => {
+      const watch = await watchPurges();
+      const place = (name: string, secret: boolean) =>
+        prisma.entity.create({
+          data: {
+            projectId,
+            type: "LOCATION",
+            name,
+            slug: name.toLowerCase(),
+            secret,
+          },
+        });
+      await place("Bay", false);
+      await place("Hideout", true);
+      await as(owner, "post", world("/maps"))
+        .send({ name: "Coast", imageId: watch.imageId, locationSlug: "bay" })
+        .expect(201);
+      watch.purged.length = 0;
+
+      await as(owner, "patch", world("/maps/coast"))
+        .send({ locationSlug: "hideout" })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are purged when the manuscript that shows them is unpublished", async () => {
+      const watch = await watchPurges();
+      const work = await prisma.work.create({
+        data: {
+          projectId,
+          title: "Book",
+          slug: "book",
+          chronologicalOrder: 1,
+          releaseOrder: 1,
+          publishManuscript: true,
+        },
+      });
+      const chapter = await prisma.chapter.create({
+        data: { projectId, workId: work.id, title: "One", sequenceNumber: 1 },
+      });
+      await prisma.scene.create({
+        data: {
+          projectId,
+          chapterId: chapter.id,
+          sequenceNumber: 1,
+          content: `![The storm](image:${watch.imageId})`,
+        },
+      });
+
+      await as(owner, "patch", world("/storyboard/works/book"))
+        .send({ publishManuscript: false })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([[watch.imageId]]);
+    });
+
+    it("are kept while something else the public sees still uses them", async () => {
+      const watch = await watchPurges();
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vela" })
+        .expect(201);
+      await as(owner, "post", world("/entities/vela/images"))
+        .send({ imageId: watch.imageId })
+        .expect(201);
+      await as(owner, "post", world("/lore"))
+        .send({
+          title: "Harbor Tales",
+          content: `![Vela](image:${watch.imageId})`,
+        })
+        .expect(201);
+      watch.purged.length = 0;
+
+      await as(owner, "patch", world("/lore/harbor-tales"))
+        .send({ content: "No picture now." })
+        .expect(200);
+      watch.stop();
+
+      expect(watch.purged).toEqual([]);
     });
 
     it("are purged again once cached visibility has aged out when the version can't move", async () => {

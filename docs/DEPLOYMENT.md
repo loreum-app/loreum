@@ -337,16 +337,17 @@ note and needs a maintenance window.
   65 seconds later, after every process has dropped its cached copy. A
   counter Redis has lost starts again from a random number, so a process
   never mistakes an old copy for the current one. After each committed change in a
-  published world the API purges the edge-cached pictures of what became
-  hidden, so `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` need to be
-  set wherever pictures are edge-cached.
-  A write that changes something the hidden set is read from (a secret
-  flag, the story cutoff, dates, other names, status changes) loads what
-  the public may not see before and after it to find those pictures; if
-  that fails it purges all of the world's pictures, four URLs each, 30 to a
-  Cloudflare request. Each API process opens up to 3 more database
-  connections for reading committed state during those writes; allow for
-  them in Postgres's `max_connections`.
+  published world the API purges the edge-cached pictures the public could
+  open before it and can't open after it, so `CLOUDFLARE_ZONE_ID` and
+  `CLOUDFLARE_API_TOKEN` need to be set wherever pictures are edge-cached.
+  Only a write that changes something the hidden set is read from (a
+  secret flag, the story cutoff, dates, other names, status changes) or
+  takes a picture away from a record (its gallery, a map's picture or
+  place, a mention in text, a published manuscript) loads what the public
+  may not see to decide this; if that fails it purges all of the world's
+  pictures, four URLs each, 30 to a Cloudflare request. Each API process
+  opens up to 3 more database connections for reading committed state
+  during those writes; allow for them in Postgres's `max_connections`.
   `20261231000500_member_plan_limits` adds `subscriptions.membersOverLimitSince`,
   `subscriptions.membersReadOnlyAfter`, and `world_members.keptOverLimit`.
   `20261231000600_member_notice_limits` adds the limits each member notice

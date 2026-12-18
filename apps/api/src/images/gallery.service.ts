@@ -12,8 +12,6 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
 import { galleryImageView, galleryInclude, GalleryRow } from "./gallery-view";
-import { EventEmitter2 } from "@nestjs/event-emitter";
-import { PURGE_IMAGE_CACHE_EVENT, PurgeImageCache } from "./edge-cache-purger";
 
 /** Most images one entity's gallery can hold. */
 export const MAX_GALLERY_IMAGES = 50;
@@ -34,7 +32,9 @@ export interface GalleryEntryChange {
  *
  * The profile image (at most one per entity, enforced by a partial unique
  * index) is what lists and avatars show: read models report its URL as the
- * entity's imageUrl (see EntityImageUrls).
+ * entity's imageUrl (see EntityImageUrls). The ledger purges a picture from
+ * the edge cache when a change leaves the public no way to open it
+ * (picturesItHides in AuditLedgerService).
  */
 @Injectable()
 export class GalleryService {
@@ -42,7 +42,6 @@ export class GalleryService {
     private prisma: PrismaService,
     private config: AppConfig,
     private auditLedger: AuditLedgerService,
-    private events: EventEmitter2,
   ) {}
 
   /** The gallery of an entity the reader may see; a hidden one reads as missing. */
@@ -231,16 +230,6 @@ export class GalleryService {
         }
       },
     );
-    // In a public or unlisted world the image may be cached at the edge.
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
-      select: { visibility: true },
-    });
-    if (project && project.visibility !== "PRIVATE") {
-      this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
-        imageIds: [imageId],
-      } satisfies PurgeImageCache);
-    }
     return gallery;
   }
 

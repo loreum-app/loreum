@@ -3,11 +3,7 @@ import type { Visibility } from "../world-access/visibility";
 
 /**
  * Whether a reader may open a world image: some record they may see uses
- * it, as a gallery picture or profile image of an entity, a map's picture,
- * or an inline picture (`image:<id>`) in text they may read. An image used
- * only by hidden records, or by nothing yet, stays with the authors, so a
- * secret record's pictures can't be opened by id. Authors may open every
- * image of their world.
+ * it (see visiblePictureIds). Authors may open every image of their world.
  */
 export async function imageVisibleTo(
   db: Tx,
@@ -16,98 +12,168 @@ export async function imageVisibleTo(
   reader: Visibility,
 ): Promise<boolean> {
   if (!reader.restricted) return true;
-  // The id anywhere in the text, whatever surrounds it. A player's save is
-  // checked with the same substring rule (assertOwnImageMentions in
-  // player-edits.ts), so the two can't disagree about a mention.
-  const mention = { contains: imageId };
+  return (await visiblePictureIds(db, projectId, reader, [imageId])).has(
+    imageId,
+  );
+}
+
+const ENTITY_TEXT = [
+  "imageUrl",
+  "summary",
+  "description",
+  "backstory",
+  "notes",
+] as const;
+
+/**
+ * The candidates a reader may open: those some record they may see uses,
+ * as a gallery picture or profile image of an entity, a map's picture, or
+ * an inline picture (`image:<id>`) in text they may read. An image used
+ * only by hidden records, or by nothing yet, stays with the authors, so a
+ * secret record's pictures can't be opened by id.
+ *
+ * A mention is the id anywhere in the text, whatever surrounds it. A
+ * player's save is checked with the same substring rule
+ * (assertOwnImageMentions in player-edits.ts), so the two can't disagree
+ * about a mention. What this reads besides the hidden set is declared in
+ * PICTURE_USES (picture-uses.ts); hidden-set-reads.spec.ts checks it.
+ */
+export async function visiblePictureIds(
+  db: Tx,
+  projectId: string,
+  reader: Visibility,
+  candidates: readonly string[],
+): Promise<Set<string>> {
+  const ids = [...new Set(candidates)];
+  if (!reader.restricted) return new Set(ids);
+  if (ids.length === 0) return new Set();
   const entity = reader.where.entity();
-  const checks = await Promise.all([
-    db.entityImage.findFirst({
-      where: { imageId, entity: { projectId, ...entity } },
+  const mentions = (field: string) =>
+    ids.map((id) => ({ [field]: { contains: id } }));
+  const anyMention = (...fields: string[]) => ({
+    OR: fields.flatMap(mentions),
+  });
+  const isPublic = reader.audience === "public";
+
+  const [
+    gallery,
+    maps,
+    entities,
+    lore,
+    events,
+    eras,
+    works,
+    scenes,
+    plots,
+    points,
+  ] = await Promise.all([
+    db.entityImage.findMany({
+      where: { imageId: { in: ids }, entity: { projectId, ...entity } },
       select: { imageId: true },
     }),
-    db.map.findFirst({
+    db.map.findMany({
       where: {
         projectId,
-        imageId,
-        OR: [{ locationId: null }, { location: entity }],
+        imageId: { in: ids },
+        // `is` is needed: Prisma matches no map with a place for a bare
+        // `location: {}`, the filter of a reader from whom nothing is
+        // hidden.
+        OR: [{ locationId: null }, { location: { is: entity } }],
       },
-      select: { id: true },
+      select: { imageId: true },
     }),
-    db.entity.findFirst({
+    db.entity.findMany({
+      where: { projectId, ...entity, ...anyMention(...ENTITY_TEXT) },
+      select: {
+        imageUrl: true,
+        summary: true,
+        description: true,
+        backstory: true,
+        notes: true,
+      },
+    }),
+    db.loreArticle.findMany({
+      where: { projectId, ...reader.where.lore(), ...anyMention("content") },
+      select: { content: true },
+    }),
+    db.timelineEvent.findMany({
       where: {
         projectId,
-        ...entity,
-        OR: [
-          { imageUrl: mention },
-          { summary: mention },
-          { description: mention },
-          { backstory: mention },
-          { notes: mention },
-        ],
+        ...reader.where.event(),
+        ...anyMention("description"),
       },
-      select: { id: true },
+      select: { description: true },
     }),
-    db.loreArticle.findFirst({
-      where: { projectId, ...reader.where.lore(), content: mention },
-      select: { id: true },
+    db.era.findMany({
+      where: { projectId, ...reader.where.era(), ...anyMention("description") },
+      select: { description: true },
     }),
-    db.timelineEvent.findFirst({
-      where: { projectId, ...reader.where.event(), description: mention },
-      select: { id: true },
-    }),
-    db.era.findFirst({
-      where: { projectId, ...reader.where.era(), description: mention },
-      select: { id: true },
-    }),
-    // The public wiki also shows the storyboard's public text, and a work's
-    // manuscript when its author publishes it; players see no storyboard.
-    reader.audience === "public"
-      ? db.work.findFirst({
+    // The public wiki also shows the storyboard's public text, and a
+    // work's manuscript when its author publishes it; players see no
+    // storyboard.
+    isPublic
+      ? db.work.findMany({
+          where: { projectId, ...anyMention("synopsis") },
+          select: { synopsis: true },
+        })
+      : [],
+    isPublic
+      ? db.scene.findMany({
           where: {
             projectId,
-            OR: [
-              { synopsis: mention },
-              {
-                chapters: {
-                  some: {
-                    scenes: {
-                      some: {
-                        ...reader.where.scene(),
-                        OR: [
-                          { description: mention },
-                          {
-                            content: mention,
-                            chapter: { work: { publishManuscript: true } },
-                          },
-                        ],
-                      },
-                    },
-                  },
-                },
-              },
-            ],
+            ...reader.where.scene(),
+            ...anyMention("description", "content"),
           },
-          select: { id: true },
+          select: {
+            description: true,
+            content: true,
+            chapter: {
+              select: { work: { select: { publishManuscript: true } } },
+            },
+          },
         })
-      : null,
-    reader.audience === "public"
-      ? db.plotline.findFirst({
+      : [],
+    isPublic
+      ? db.plotline.findMany({
           where: {
             projectId,
-            OR: [
-              { description: mention },
-              { thematicStatement: mention },
-              {
-                plotPoints: {
-                  some: { ...reader.where.plotPoint(), description: mention },
-                },
-              },
-            ],
+            ...anyMention("description", "thematicStatement"),
           },
-          select: { id: true },
+          select: { description: true, thematicStatement: true },
         })
-      : null,
+      : [],
+    isPublic
+      ? db.plotPoint.findMany({
+          where: {
+            projectId,
+            ...reader.where.plotPoint(),
+            ...anyMention("description"),
+          },
+          select: { description: true },
+        })
+      : [],
   ]);
-  return checks.some((found) => found !== null);
+
+  const visible = new Set<string>([
+    ...gallery.map((row) => row.imageId),
+    ...maps.flatMap((row) => (row.imageId ? [row.imageId] : [])),
+  ]);
+  const texts: (string | null)[] = [
+    ...entities.flatMap((row) => ENTITY_TEXT.map((field) => row[field])),
+    ...lore.map((row) => row.content),
+    ...events.map((row) => row.description),
+    ...eras.map((row) => row.description),
+    ...works.map((row) => row.synopsis),
+    ...scenes.flatMap((row) => [
+      row.description,
+      row.chapter.work.publishManuscript ? row.content : null,
+    ]),
+    ...plots.flatMap((row) => [row.description, row.thematicStatement]),
+    ...points.map((row) => row.description),
+  ];
+  for (const text of texts) {
+    if (!text) continue;
+    for (const id of ids) if (text.includes(id)) visible.add(id);
+  }
+  return visible;
 }

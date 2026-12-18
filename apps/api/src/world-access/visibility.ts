@@ -395,6 +395,15 @@ export class Visibility {
     return new Visibility("author", null, new Set());
   }
 
+  /** A reader's visibility from hidden sets already loaded. */
+  static of(
+    audience: ReaderAudience,
+    hidden: StoryCutoff,
+    ownCharacterIds: readonly string[] = [],
+  ): Visibility {
+    return new Visibility(audience, hidden, new Set(ownCharacterIds));
+  }
+
   static async load(
     db: Tx,
     projectId: string,

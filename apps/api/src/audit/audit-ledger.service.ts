@@ -5,11 +5,13 @@ import {
 } from "../images/edge-cache-purger";
 import type { StoryCutoff } from "../projects/story-cutoff";
 import { changesWhatIsHidden } from "../world-access/hidden-set-reads";
+import { visiblePictureIds } from "../images/image-visibility";
+import { picturesWithChangedUses } from "../images/picture-uses";
 import {
   loadHiddenForReader,
   MAX_CACHE_AGE_MS,
   PUBLIC_READER,
-  type Visibility,
+  Visibility,
 } from "../world-access/visibility";
 import { VisibilityVersions } from "../world-access/visibility-versions";
 import {
@@ -1174,30 +1176,29 @@ export class AuditLedgerService {
   }
 
   /**
-   * The edge-cached pictures a transaction may take from the public, found
-   * before it commits so the purge can follow the commit (see afterCommit).
-   * A reader may open a picture that something they can see uses
-   * (imageVisibleTo), so the answer follows what became hidden, whatever
-   * the change was.
+   * The edge-cached pictures a transaction takes from the public, found
+   * before it commits so the purge can follow the commit (see afterCommit):
+   * those the public could open as committed and can't open as the
+   * transaction leaves them, both decided by visiblePictureIds, the rule the
+   * image route applies (imageVisibleTo).
    *
-   * For each world the transaction wrote history for, under the world's
-   * advisory lock, which makes these comparisons run one world-write at a
-   * time:
+   * For each world the transaction wrote history for:
    * - A world that was private before the transaction (as committed) had
    *   nothing cached at the edge, and one without pictures has nothing to
    *   purge.
-   * - When the transaction changes something the public hidden set is
-   *   computed from (changesWhatIsHidden), what the public may not
-   *   see is read as committed, which this transaction's own writes can't
-   *   be part of, and as the transaction leaves it. The gallery, map, and
-   *   mentioned pictures of every entity, lore article, event, era, scene,
-   *   and plot point that became hidden are purged.
-   * - The pictures a change's text stopped mentioning, or a deleted record
-   *   mentioned, are purged either way. A gallery change purges its own
-   *   picture (GalleryService).
+   * - Only a picture that lost a use can stop being visible, so only these
+   *   are compared: pictures whose uses the entries' records changed
+   *   (picturesWithChangedUses) and, when the transaction changes something
+   *   the public hidden set is computed from (changesWhatIsHidden), the
+   *   pictures used by records that became hidden. With neither, the world
+   *   is skipped.
+   * - Otherwise, under the world's advisory lock, which makes these
+   *   comparisons run one world-write at a time, what the public may not
+   *   see is read as committed and as the transaction leaves it, and so is
+   *   which of those pictures the public may open.
    *
-   * Fails closed: if either read fails, every picture of the world is
-   * purged, and the failure is logged.
+   * Fails closed: if a read fails, every picture of the world is purged,
+   * and the failure is logged.
    */
   private async picturesItHides(tx: Tx, xactId: bigint): Promise<HidingFound> {
     const written = await tx.ledgerEntry.findMany({
@@ -1207,104 +1208,132 @@ export class AuditLedgerService {
         targetModel: true,
         targetId: true,
         operation: true,
-        beforeData: true,
-        afterData: true,
       },
     });
     const pictures: string[] = [];
     const changed = new Set<string>();
     for (const projectId of new Set(written.map((entry) => entry.projectId))) {
       const entries = written.filter((entry) => entry.projectId === projectId);
-      // The rows these entries change are locked by this transaction, so
-      // their committed state can't move while it is compared.
-      const hidingChanged = await changesWhatIsHidden(
-        tx,
-        this.committed,
-        entries,
-      );
-      if (hidingChanged) changed.add(projectId);
-      // As committed: this transaction may have published the world or
-      // added its first picture, but nothing of it was cached before.
-      const [world, picture] = await Promise.all([
-        this.committed.project.findUnique({
-          where: { id: projectId },
-          select: { visibility: true },
-        }),
-        this.committed.image.findFirst({
-          where: { projectId },
-          select: { id: true },
-        }),
-      ]);
-      if (!world || world.visibility === "PRIVATE" || !picture) {
-        continue;
-      }
-      let hidden: string[] = [];
-      if (hidingChanged) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`public-hidden:${projectId}`}))`;
-        try {
-          const [before, after] = await Promise.all([
-            this.loadPublicHidden(this.committed, projectId),
-            this.loadPublicHidden(tx, projectId),
-          ]);
-          hidden = becameHidden(before, after);
-        } catch (err) {
-          this.logger.error(
-            `Couldn't tell which pictures a change hid in world ${projectId}; purging all of its pictures`,
-            err instanceof Error ? err.stack : String(err),
-          );
-          const all = await tx.image.findMany({
+      try {
+        // The rows these entries change are locked by this transaction, so
+        // their committed state can't move while it is compared.
+        const hidingChanged = await changesWhatIsHidden(
+          tx,
+          this.committed,
+          entries,
+        );
+        if (hidingChanged) changed.add(projectId);
+        // As committed: this transaction may have published the world or
+        // added its first picture, but nothing of it was cached before.
+        const [world, picture] = await Promise.all([
+          this.committed.project.findUnique({
+            where: { id: projectId },
+            select: { visibility: true },
+          }),
+          this.committed.image.findFirst({
             where: { projectId },
             select: { id: true },
-          });
-          pictures.push(...all.map((image) => image.id));
-          continue;
+          }),
+        ]);
+        if (!world || world.visibility === "PRIVATE" || !picture) continue;
+        const worldPictures = () =>
+          this.committed.image
+            .findMany({ where: { projectId }, select: { id: true } })
+            .then((rows) => rows.map((row) => row.id));
+        const candidates = await picturesWithChangedUses(
+          tx,
+          this.committed,
+          worldPictures,
+          entries,
+        );
+        if (!hidingChanged && candidates.size === 0) continue;
+
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`public-hidden:${projectId}`}))`;
+        const [before, after] = hidingChanged
+          ? await Promise.all([
+              this.loadPublicHidden(this.committed, projectId),
+              this.loadPublicHidden(tx, projectId),
+            ])
+          : await this.loadPublicHidden(tx, projectId).then(
+              (same) => [same, same] as const,
+            );
+        if (hidingChanged) {
+          for (const id of await this.picturesUsedBy(
+            projectId,
+            becameHidden(before, after),
+          )) {
+            candidates.add(id);
+          }
         }
+        if (candidates.size === 0) continue;
+        const [openBefore, openAfter] = await Promise.all([
+          visiblePictureIds(
+            this.committed,
+            projectId,
+            Visibility.of("public", before),
+            [...candidates],
+          ),
+          visiblePictureIds(tx, projectId, Visibility.of("public", after), [
+            ...candidates,
+          ]),
+        ]);
+        pictures.push(...[...openBefore].filter((id) => !openAfter.has(id)));
+      } catch (err) {
+        this.logger.error(
+          `Couldn't tell which pictures a change hid in world ${projectId}; purging all of its pictures`,
+          err instanceof Error ? err.stack : String(err),
+        );
+        changed.add(projectId);
+        const all = await tx.image.findMany({
+          where: { projectId },
+          select: { id: true },
+        });
+        pictures.push(...all.map((image) => image.id));
       }
-      const rows = await tx.$queryRaw<{ id: string }[]>`
-        WITH changed AS (
-          SELECT e.operation,
-                 coalesce(e."beforeData"::text, '') AS before,
-                 coalesce(e."restoreData"::text, '') AS restore,
-                 coalesce(e."afterData"::text, '') AS after
-          FROM ledger_entries e
-          WHERE e."projectId" = ${projectId} AND e."xactId" = ${xactId}
-        ),
-        hidden_text AS (
-          SELECT concat_ws(' ', summary, description, backstory, notes,
-                           "imageUrl") AS text
-          FROM entities WHERE id = ANY(${hidden}::text[])
-          UNION ALL
-          SELECT content FROM lore_articles WHERE id = ANY(${hidden}::text[])
-          UNION ALL
-          SELECT description FROM timeline_events
-          WHERE id = ANY(${hidden}::text[])
-          UNION ALL
-          SELECT description FROM eras WHERE id = ANY(${hidden}::text[])
-          UNION ALL
-          SELECT concat_ws(' ', description, content) FROM scenes
-          WHERE id = ANY(${hidden}::text[])
-          UNION ALL
-          SELECT description FROM plot_points
-          WHERE id = ANY(${hidden}::text[])
-        )
-        SELECT i.id FROM images i
-        WHERE i."projectId" = ${projectId} AND (
-          EXISTS (SELECT 1 FROM entity_images g
-                  WHERE g."imageId" = i.id
-                    AND g."entityId" = ANY(${hidden}::text[]))
-          OR EXISTS (SELECT 1 FROM maps m
-                     WHERE m."imageId" = i.id
-                       AND m."locationId" = ANY(${hidden}::text[]))
-          OR EXISTS (SELECT 1 FROM hidden_text t
-                     WHERE strpos(coalesce(t.text, ''), i.id) > 0)
-          OR EXISTS (SELECT 1 FROM changed c
-                     WHERE (strpos(c.before, i.id) > 0
-                            AND strpos(c.after, i.id) = 0)
-                        OR (c.operation = 'DELETE'
-                            AND strpos(c.before || c.restore, i.id) > 0)))`;
-      pictures.push(...rows.map((row) => row.id));
     }
     return { pictures, changed };
+  }
+
+  /**
+   * The pictures records used as committed: their gallery pictures, the
+   * pictures of maps of them (a place), and the pictures their text
+   * mentions.
+   */
+  private async picturesUsedBy(
+    projectId: string,
+    recordIds: string[],
+  ): Promise<string[]> {
+    if (recordIds.length === 0) return [];
+    const rows = await this.committed.$queryRaw<{ id: string }[]>`
+      WITH used_text AS (
+        SELECT concat_ws(' ', summary, description, backstory, notes,
+                         "imageUrl") AS text
+        FROM entities WHERE id = ANY(${recordIds}::text[])
+        UNION ALL
+        SELECT content FROM lore_articles WHERE id = ANY(${recordIds}::text[])
+        UNION ALL
+        SELECT description FROM timeline_events
+        WHERE id = ANY(${recordIds}::text[])
+        UNION ALL
+        SELECT description FROM eras WHERE id = ANY(${recordIds}::text[])
+        UNION ALL
+        SELECT concat_ws(' ', description, content) FROM scenes
+        WHERE id = ANY(${recordIds}::text[])
+        UNION ALL
+        SELECT description FROM plot_points
+        WHERE id = ANY(${recordIds}::text[])
+      )
+      SELECT i.id FROM images i
+      WHERE i."projectId" = ${projectId} AND (
+        EXISTS (SELECT 1 FROM entity_images g
+                WHERE g."imageId" = i.id
+                  AND g."entityId" = ANY(${recordIds}::text[]))
+        OR EXISTS (SELECT 1 FROM maps m
+                   WHERE m."imageId" = i.id
+                     AND m."locationId" = ANY(${recordIds}::text[]))
+        OR EXISTS (SELECT 1 FROM used_text t
+                   WHERE strpos(coalesce(t.text, ''), i.id) > 0))`;
+    return rows.map((row) => row.id);
   }
 
   /** What the public may not see in a world, read through `db`, uncached. */
