@@ -425,8 +425,10 @@ export class Visibility {
       }
       if (key === "secret" || AUTHOR_ONLY_KEYS.has(key)) continue;
       if (key === "secrets" && !(id && this.ownCharacters.has(id))) continue;
-      if (typeof child === "string" && key.endsWith("Id")) {
-        out[key] = this.hiddenIds.has(child) ? null : child;
+      // A bare id of a hidden record, such as an `...Id` field or an
+      // entity_ref custom field's value.
+      if (typeof child === "string" && this.hiddenIds.has(child)) {
+        out[key] = null;
         continue;
       }
       if (isPlainObject(child) && this.isHiddenRecord(child)) {

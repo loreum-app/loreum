@@ -169,7 +169,8 @@ describe("Edge cache purges (integration)", () => {
 
   it("serves an image at exactly the URLs a purge covers", async () => {
     const slug = await world("PUBLIC");
-    const imageId = await imageIn(slug);
+    // In a gallery, so the public may open it.
+    const imageId = await inGallery(slug);
     const origin = new URL(app.get(AppConfig).imageUrl(imageId)).origin;
 
     const statuses = [];

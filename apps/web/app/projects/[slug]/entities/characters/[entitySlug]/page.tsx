@@ -24,6 +24,7 @@ import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { LoadFailure } from "@/components/load-failure";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { useMembership } from "@/lib/membership-context";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
@@ -145,6 +146,7 @@ export default function CharacterDetailPage() {
   // custom fields and sheet, and gallery. The page is editable for them, and
   // authorsOnly marks the parts only authors edit.
   const canEdit = useCanEditCharacter(entity?.id ?? "");
+  const readsAsPlayer = useMembership()?.role === "PLAYER";
   const authorsOnly = (part: React.ReactNode) => (
     <EditableWhen editable={canAuthor}>{part}</EditableWhen>
   );
@@ -351,17 +353,20 @@ export default function CharacterDetailPage() {
               onSave={(backstory) => patch({ backstory })}
               placeholder="Character backstory..."
             />
-            {authorsOnly(
-              <RichTextSection
-                title="Voice notes"
-                value={entity.character?.voiceNotes ?? null}
-                draftKey={draftKey("voice-notes")}
-                onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
-                rows={4}
-                placeholder="Speech patterns, verbal tics, vocabulary level..."
-                privateNote="Private. Used by your AI, never shown on the public wiki."
-              />,
-            )}
+            {/* Voice notes are the authors' writing aid; the API leaves
+                them out for players. */}
+            {!readsAsPlayer &&
+              authorsOnly(
+                <RichTextSection
+                  title="Voice notes"
+                  value={entity.character?.voiceNotes ?? null}
+                  draftKey={draftKey("voice-notes")}
+                  onSave={(voiceNotes) => saveCharacter({ voiceNotes })}
+                  rows={4}
+                  placeholder="Speech patterns, verbal tics, vocabulary level..."
+                  privateNote="Private. Used by your AI, never shown on the public wiki."
+                />,
+              )}
 
             {authorsOnly(
               <>

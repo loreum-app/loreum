@@ -751,7 +751,6 @@ describe("GET /worlds/:slug/galaxy", () => {
           label: "Mourns",
           targetLabel: null,
           bidirectional: false,
-          secret: false,
           description: null,
           start: {
             eventId: thrawn.id,
@@ -785,7 +784,6 @@ describe("GET /worlds/:slug/galaxy", () => {
           label: "Father of",
           targetLabel: "Son of",
           bidirectional: false,
-          secret: false,
           description: null,
           start: {
             eventId: lukeBirth.id,

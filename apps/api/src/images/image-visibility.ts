@@ -16,6 +16,9 @@ export async function imageVisibleTo(
   reader: Visibility,
 ): Promise<boolean> {
   if (!reader.restricted) return true;
+  // The id anywhere in the text, whatever surrounds it. A player's save is
+  // checked with the same substring rule (assertOwnImageMentions in
+  // player-edits.ts), so the two can't disagree about a mention.
   const mention = { contains: imageId };
   const entity = reader.where.entity();
   const checks = await Promise.all([

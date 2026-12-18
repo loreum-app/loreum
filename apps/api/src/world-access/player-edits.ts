@@ -231,9 +231,6 @@ export function isPlayerEditableChange(
   );
 }
 
-/** Strings that could be an image id; ids are cuids. */
-const ID_LIKE = /[a-z0-9]{20,}/g;
-
 /**
  * Throws unless every picture a player's change mentions is one they
  * uploaded or one the character's text already mentioned. A reader may
@@ -242,6 +239,10 @@ const ID_LIKE = /[a-z0-9]{20,}/g;
  * character's text would show it to them and to everyone who reads the
  * character. The check covers every field a player may send, in REST and
  * MCP alike, since both go through playerEntityUpdate.
+ *
+ * A mention is found the way imageVisibleTo finds it: the id anywhere in
+ * the text, whatever surrounds it. Both use Postgres substring matching, so
+ * text this check lets through can't count as a mention there.
  */
 async function assertOwnImageMentions(
   db: Tx,
@@ -249,22 +250,22 @@ async function assertOwnImageMentions(
   entityId: string,
   dto: Record<string, unknown>,
 ): Promise<void> {
-  const written = new Set(JSON.stringify(dto).match(ID_LIKE) ?? []);
-  if (!written.size) return;
-  const mentioned = await db.image.findMany({
-    where: { projectId: viewer.project.id, id: { in: [...written] } },
-    select: { id: true, uploadedById: true },
-  });
-  const others = mentioned.filter(
-    (image) => image.uploadedById !== readerUserId(viewer),
+  const written = JSON.stringify(dto);
+  const stored = JSON.stringify(
+    await db.entity.findUniqueOrThrow({
+      where: { id: entityId },
+      include: { names: true, character: true },
+    }),
   );
-  if (!others.length) return;
-  const stored = await db.entity.findUniqueOrThrow({
-    where: { id: entityId },
-    include: { names: true, character: true },
-  });
-  const before = JSON.stringify(stored);
-  const added = others.filter((image) => !before.includes(image.id));
+  // Pictures in the world that someone else uploaded, named in the change
+  // and not already in the character's text.
+  const added = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM images
+    WHERE "projectId" = ${viewer.project.id}
+      AND "uploadedById" IS DISTINCT FROM ${readerUserId(viewer)}
+      AND strpos(${written}, id) > 0
+      AND strpos(${stored}, id) = 0
+    LIMIT 1`;
   if (added.length) {
     throw new ForbiddenException(
       "Players can show only pictures they uploaded; upload the picture first",

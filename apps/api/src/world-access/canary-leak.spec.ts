@@ -586,10 +586,14 @@ describe("Canary leak test (integration)", () => {
       select: { imageId: true },
     });
 
-    await as(player, "patch", `${world}/entities/kael`)
-      .set("x-csrf-token", player.csrfToken)
-      .send({ backstory: `![x](image:${image!.imageId})` })
-      .expect(403);
+    for (const backstory of [
+      `![x](image:${image!.imageId})`,
+      `xx${image!.imageId}yy`,
+    ]) {
+      await as(player, "patch", `${world}/entities/kael`)
+        .send({ backstory })
+        .expect(403);
+    }
     await as(player, "get", `/v1/images/${image!.imageId}`).expect(404);
   });
 

@@ -581,15 +581,17 @@ describe("World members", () => {
       await as(ravi, "delete", world()).expect(403);
     });
 
-    it("keeps a player out of the workspace until the player filter exists", async () => {
+    it("lets a player read the world and change only their own character", async () => {
       const mira = await join("PLAYER", "Mira", { characterId: kaelId });
 
-      await as(mira, "get", world()).expect(403);
-      await as(mira, "get", world("/entities")).expect(403);
+      await as(mira, "get", world()).expect(200);
+      await as(mira, "get", world("/entities")).expect(200);
       await as(mira, "patch", world("/entities/kael"))
         .send({ summary: "Changed" })
+        .expect(200);
+      await as(mira, "post", world("/lore"))
+        .send({ title: "Feast", content: "Wine." })
         .expect(403);
-      await as(mira, "get", members()).expect(403);
       const me = await as(mira, "get", members("/me")).expect(200);
 
       expect(me.body).toEqual({
@@ -605,6 +607,7 @@ describe("World members", () => {
         isAdmin: false,
         status: "ACTIVE",
         characters: [{ id: kaelId, slug: "kael", name: "Kael" }],
+        viewingAs: null,
         abilities: { comment: true, partyNotes: true },
       });
     });
@@ -1086,7 +1089,8 @@ describe("World members", () => {
         .send({ role: "PLAYER" })
         .expect(200);
 
-      await withKey(`/v1/projects/${slug}/entities`).expect(403);
+      // A player whose AI connections ability is off has no credentials.
+      await withKey(`/v1/projects/${slug}/entities`).expect(404);
       await withKey(`/v1/images/${imageId}`).expect(404);
       for (const token of [key, accessToken]) {
         const { status } = await new TestMcpClient(

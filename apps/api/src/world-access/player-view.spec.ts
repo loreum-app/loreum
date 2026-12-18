@@ -201,16 +201,27 @@ describe("Player view (integration)", () => {
     });
 
     it.each([
-      ["backstory", (id: string) => ({ backstory: `![x](image:${id})` })],
-      ["other names", (id: string) => ({ names: [{ name: `Kael ${id}` }] })],
       [
-        "custom fields",
+        "a Markdown picture",
+        (id: string) => ({ backstory: `![x](image:${id})` }),
+      ],
+      ["a glued prefix", (id: string) => ({ backstory: `xx${id}` })],
+      ["a glued suffix", (id: string) => ({ summary: `${id}yy` })],
+      [
+        "a picture address",
+        (id: string) => ({
+          description: `See http://localhost:3021/v1/images/${id}?w=640`,
+        }),
+      ],
+      ["another name", (id: string) => ({ names: [{ name: `Kael ${id}` }] })],
+      [
+        "a custom field",
         (id: string) => ({
           character: { customFields: { motto: `image:${id}` } },
         }),
       ],
     ])(
-      "refuses a picture someone else uploaded in %s, which would reveal it",
+      "refuses a picture someone else uploaded named in %s, which would reveal it",
       async (_field, body) => {
         const imageId = await upload(owner);
         await as(owner, "post", "/entities/orrin/images")
