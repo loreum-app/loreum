@@ -461,30 +461,76 @@ describe("What players can derive (integration)", () => {
       expect(JSON.stringify(playerNotes.body)).not.toContain("Orrin");
     });
 
-    it("refuse every rename for an hour once ten names are refused", async () => {
+    it("refuse every rename once 30 names have been tested in an hour", async () => {
       const rename = async (name: string) =>
         (await as(player, "patch", world("/entities/kael")).send({ name }))
           .status;
 
-      const refused = [];
-      for (let attempt = 0; attempt < 10; attempt++) {
-        refused.push(await rename(attempt % 2 ? "Orrin" : "orrin"));
+      const tested = [];
+      for (let attempt = 0; attempt < 30; attempt++) {
+        tested.push(
+          await rename(attempt % 2 ? "Orrin" : `Free Name ${attempt}`),
+        );
       }
-      const free = await as(player, "patch", world("/entities/kael")).send({
+      const next = await as(player, "patch", world("/entities/kael")).send({
         name: "Kael Storm",
       });
       const kael = await prisma.entity.findUniqueOrThrow({
         where: { id: kaelId },
       });
-      const notes = await prisma.memberNote.count({ where: { projectId } });
 
-      expect(refused).toEqual(Array(10).fill(400));
-      expect([free.status, free.body.message]).toEqual([
+      expect(tested).toEqual(
+        Array.from({ length: 30 }, (_, attempt) => (attempt % 2 ? 400 : 200)),
+      );
+      expect([next.status, next.body.message]).toEqual([
         400,
         "Choose a different name.",
       ]);
-      expect(kael.name).toBe("Kael");
-      expect(notes).toBe(10);
+      expect(kael.name).toBe("Free Name 28");
+    });
+
+    it("count each name one request adds toward the limit", async () => {
+      const many = await as(player, "patch", world("/entities/kael")).send({
+        namesPatch: {
+          add: Array.from({ length: 30 }, (_, i) => ({ name: `Alias ${i}` })),
+        },
+      });
+      const next = await as(player, "patch", world("/entities/kael")).send({
+        name: "Kael Storm",
+      });
+
+      expect(many.status).toBe(200);
+      expect([next.status, next.body.message]).toEqual([
+        400,
+        "Choose a different name.",
+      ]);
+    });
+
+    it("test no more names than the limit allows when renames run in parallel", async () => {
+      await prisma.entity.createMany({
+        data: Array.from({ length: 40 }, (_, i) => ({
+          projectId,
+          type: "CHARACTER" as const,
+          name: `Taken ${i}`,
+          slug: `taken-${i}`,
+          secret: true,
+        })),
+      });
+
+      const answers = await Promise.all(
+        Array.from({ length: 40 }, async (_, i) => {
+          const res = await as(player, "patch", world("/entities/kael")).send({
+            name: `Taken ${i}`,
+          });
+          return [res.status, res.body.message];
+        }),
+      );
+      const checked = await prisma.memberNote.count({ where: { projectId } });
+
+      expect(answers).toEqual(
+        Array(40).fill([400, "Choose a different name."]),
+      );
+      expect(checked).toBe(30);
     });
 
     it("keep the character's address when the player renames it", async () => {

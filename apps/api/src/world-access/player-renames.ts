@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { referenceKey } from "@loreum/references";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
 import {
@@ -11,24 +12,25 @@ import type { WorldViewer } from "./world-viewer";
 const HOUR_MS = 60 * 60 * 1000;
 const THROTTLER = "player-renames";
 /**
- * Refused names a player may try in a world per hour before every rename
- * is refused for an hour. A refusal tells the player that some record has
- * the name (see assertNamesFree), so each one is a guess at a hidden name.
- * A player who picks a taken name by accident needs one or two tries; ten
- * leaves room for that and holds guessing to about ten names every two
- * hours.
+ * Names a player's writes may test in a world per hour. Every name a write
+ * would check against the world's other records counts, accepted or
+ * refused, since an accepted name also tells the player that no record has
+ * it. Setting up a character takes a name and a handful of other names,
+ * with a retry or two; 30 leaves room for that and for renaming during
+ * play, and holds guessing to 30 names an hour.
  */
-export const PLAYER_RENAME_REFUSALS_PER_HOUR = 10;
+export const PLAYER_NAMES_TESTED_PER_HOUR = 30;
 
 /**
- * Bounds what a player learns from refused names for their character (see
- * assertNamesFree). Refusals are counted per player per world through the
- * rate limiter's storage. Once a player is over the limit, every change
- * that names their character is refused with the same answer, without
- * looking at the name, so the limit itself tells them nothing. Each
- * counted refusal is written as a note for the world's Authors/GMs, which
- * the player can't read. Like the request limits, the count allows
- * everything while Redis is unavailable.
+ * Bounds what a player learns from the names they give their character
+ * (see assertNamesFree). Before a write runs, every name it would test (a
+ * name the character doesn't already have) is counted against the
+ * player's limit in that world, in one atomic step in the rate limiter's
+ * storage, so parallel writes can't pass the limit together. A write that
+ * would pass it is refused with the same answer as a taken name, without
+ * looking at the names. Each refused name is written as a note for the
+ * world's Authors/GMs, which the player can't read. Like the request
+ * limits, the count allows everything while Redis is unavailable.
  */
 @Injectable()
 export class PlayerRenames {
@@ -45,27 +47,59 @@ export class PlayerRenames {
     run: () => Promise<T>,
   ): Promise<T> {
     if (!namesTheCharacter(changes)) return run();
-    const key = `${viewer.project.id}:${viewer.principal.userId}`;
-    if (await this.limits.isBlocked(key, THROTTLER)) {
+    const tested = await this.namesTested(
+      viewer.project.id,
+      characterSlug,
+      changes,
+    );
+    if (
+      tested > 0 &&
+      !(await this.limits.reserve(
+        `${viewer.project.id}:${viewer.principal.userId}`,
+        tested,
+        HOUR_MS,
+        PLAYER_NAMES_TESTED_PER_HOUR,
+        THROTTLER,
+      ))
+    ) {
       throw new PlayerNameRefused();
     }
     try {
       return await run();
     } catch (error) {
       if (error instanceof PlayerNameRefused) {
-        const { isBlocked } = await this.limits.increment(
-          key,
-          HOUR_MS,
-          // The storage blocks on the hit after the limit; this blocks on
-          // the last refusal allowed.
-          PLAYER_RENAME_REFUSALS_PER_HOUR - 1,
-          HOUR_MS,
-          THROTTLER,
-        );
-        await this.tellAuthors(viewer, characterSlug, changes, isBlocked);
+        await this.tellAuthors(viewer, characterSlug, changes);
       }
       throw error;
     }
+  }
+
+  /**
+   * How many names a change would test: those, compared as links compare
+   * them, that the character doesn't already have. A saved sheet that
+   * repeats the character's names tests none.
+   */
+  private async namesTested(
+    projectId: string,
+    characterSlug: string,
+    changes: Record<string, unknown>,
+  ): Promise<number> {
+    const character = await this.prisma.entity.findUnique({
+      where: { projectId_slug: { projectId, slug: characterSlug } },
+      select: { name: true, names: { select: { name: true } } },
+    });
+    const own = new Set(
+      character
+        ? [character.name, ...character.names.map((n) => n.name)].map(
+            referenceKey,
+          )
+        : [],
+    );
+    return new Set(
+      namesGiven(changes)
+        .map(referenceKey)
+        .filter((key) => !own.has(key)),
+    ).size;
   }
 
   /**
@@ -77,7 +111,6 @@ export class PlayerRenames {
     viewer: WorldViewer,
     characterSlug: string,
     changes: Record<string, unknown>,
-    nowBlocked: boolean,
   ) {
     const [player, character] = await Promise.all([
       this.prisma.user.findUnique({
@@ -103,10 +136,7 @@ export class PlayerRenames {
         title: "Refused character name",
         body:
           `${who} tried to name ${character?.name ?? characterSlug} ${tried}. ` +
-          "Another record can be linked by that name, so Loreum refused it." +
-          (nowBlocked
-            ? ` That is ${PLAYER_RENAME_REFUSALS_PER_HOUR} refused names within an hour, so every rename they try is refused for the next hour.`
-            : ""),
+          "Another record can be linked by that name, so Loreum refused it.",
       },
     });
   }
