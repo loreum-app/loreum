@@ -85,6 +85,11 @@ export interface EntityStatusChange {
 }
 
 export interface Entity {
+  /**
+   * Hidden from players and the public wiki. A player still sees the
+   * characters assigned to them.
+   */
+  secret: boolean;
   id: string;
   projectId: string;
   type: EntityType;

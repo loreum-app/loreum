@@ -171,6 +171,7 @@ export class MembersService {
       isAdmin: viewer.isAdmin,
       status: viewer.member?.status ?? "ACTIVE",
       characters: assignments.map((a) => a.entity),
+      viewingAs: null,
     };
   }
 

@@ -1,6 +1,8 @@
 import { Significance } from "./types";
 
 export interface CreateTimelineEventRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   name: string;
   description?: string;
   date: string;
@@ -21,6 +23,8 @@ export interface CreateTimelineEventRequest {
 }
 
 export interface UpdateTimelineEventRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   name?: string;
   description?: string;
   date?: string;

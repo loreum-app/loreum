@@ -130,6 +130,8 @@ export interface EntityStatusesPatch {
 }
 
 export interface CreateEntityRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   type: EntityType;
   name: string;
   summary?: string;
@@ -152,6 +154,8 @@ export interface CreateEntityRequest {
 }
 
 export interface UpdateEntityRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   name?: string;
   summary?: string;
   description?: string;

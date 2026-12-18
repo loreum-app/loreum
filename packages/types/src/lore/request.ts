@@ -1,6 +1,8 @@
 import type { LoreInfoboxField } from "./types";
 
 export interface CreateLoreArticleRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   title: string;
   content: string;
   /** Category name; an unknown name creates the category. */
@@ -16,6 +18,8 @@ export interface CreateLoreArticleRequest {
 }
 
 export interface UpdateLoreArticleRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   title?: string;
   content?: string;
   /** Category name; an unknown name creates the category, null uncategorises. */

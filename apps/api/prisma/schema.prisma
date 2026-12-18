@@ -366,6 +366,9 @@ model Project {
 
 model Entity {
   id             String             @id @default(cuid())
+  /// Hidden from players and the public wiki; authors see it. The
+  /// characters a player is assigned stay visible to that player.
+  secret         Boolean            @default(false)
   referencesFrom ContentReference[] @relation("ReferenceFromEntity")
   projectId      String
   type           EntityType
@@ -682,6 +685,8 @@ enum RelationshipKind {
 
 model Relationship {
   id                   String           @id @default(cuid())
+  /// Hidden from players and the public wiki; authors see it.
+  secret               Boolean          @default(false)
   projectId            String
   sourceEntityId       String
   targetEntityId       String
@@ -724,6 +729,8 @@ model Relationship {
 
 model Era {
   id          String  @id @default(cuid())
+  /// Hidden from players and the public wiki; authors see it.
+  secret      Boolean @default(false)
   projectId   String
   name        String
   slug        String
@@ -747,6 +754,8 @@ model Era {
 
 model TimelineEvent {
   id              String             @id @default(cuid())
+  /// Hidden from players and the public wiki; authors see it.
+  secret          Boolean            @default(false)
   referencesFrom  ContentReference[] @relation("ReferenceFromTimelineEvent")
   projectId       String
   name            String
@@ -818,6 +827,8 @@ model TimelineEventEntity {
 
 model LoreArticle {
   id              String             @id @default(cuid())
+  /// Hidden from players and the public wiki; authors see it.
+  secret          Boolean            @default(false)
   referencesFrom  ContentReference[] @relation("ReferenceFromLoreArticle")
   projectId       String
   title           String

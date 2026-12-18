@@ -91,7 +91,17 @@ export interface WorldMembersResponse {
   allowance: MemberAllowance | null;
 }
 
-/** GET /projects/:slug/members/me */
+/**
+ * The request header an owner or Author/GM sends to see the world as one of
+ * its players: the player's member id. While it is set the API answers every
+ * read as that player would get it and refuses every write.
+ */
+export const VIEW_AS_HEADER = "Loreum-View-As";
+
+/**
+ * GET /projects/:slug/members/me. While an author views the world as a
+ * player (VIEW_AS_HEADER), it describes that player, and `viewingAs` is set.
+ */
 export interface MyWorldMembership {
   world: {
     slug: string;
@@ -104,7 +114,10 @@ export interface MyWorldMembership {
   role: WorldRole;
   isAdmin: boolean;
   status: MemberStatus;
+  /** A player's assigned characters, which they may edit. */
   characters: MemberCharacter[];
+  /** Set while an author views the world as this player. */
+  viewingAs: { memberId: string; name: string } | null;
 }
 
 /** GET /memberships: worlds the user belongs to without owning them. */

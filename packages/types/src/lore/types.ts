@@ -23,6 +23,8 @@ export interface LoreCategory {
 }
 
 export interface LoreArticle {
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   id: string;
   projectId: string;
   title: string;
