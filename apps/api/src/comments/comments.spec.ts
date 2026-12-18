@@ -240,7 +240,11 @@ describe("Comments", () => {
         "get",
         `/v1/projects/${slug}/members/me`,
       ).expect(200);
-      expect(me.body.abilities).toEqual({ comment: false, partyNotes: true });
+      expect(me.body.abilities).toEqual({
+        comment: false,
+        partyNotes: true,
+        connectAi: false,
+      });
     });
 
     it("can be switched only by the owner and GMs with admin rights", async () => {

@@ -140,7 +140,7 @@ export class MembersService {
       isAdmin: true,
       status: "ACTIVE",
       characters: [],
-      abilities: { comment: true, partyNotes: true },
+      abilities: { comment: true, partyNotes: true, connectAi: true },
       joinedAt: project.createdAt.toISOString(),
       overLimit: null,
     };
@@ -241,6 +241,7 @@ export class MembersService {
       abilities: {
         comment: abilities.comment,
         partyNotes: abilities.partyNotes,
+        connectAi: abilities.connectAi,
       },
     };
   }
@@ -606,9 +607,11 @@ export class MembersService {
   }
 
   /**
-   * Turns a player's abilities on or off: commenting, and writing party and
-   * session notes. Managing players is an admin's job. What the player
-   * already wrote stays.
+   * Turns a player's abilities on or off: commenting, writing party and
+   * session notes, and connecting AI apps. Managing players is an admin's
+   * job. What the player already wrote stays. Their API keys and AI
+   * connections stay too, but stop working while connectAi is off, because
+   * every request checks the member's live grant (see canConnectMcp).
    */
   async updateAbilities(
     viewer: WorldViewer,
@@ -629,6 +632,9 @@ export class MembersService {
           ...(dto.comment !== undefined && { canComment: dto.comment }),
           ...(dto.partyNotes !== undefined && {
             canPartyNotes: dto.partyNotes,
+          }),
+          ...(dto.connectAi !== undefined && {
+            canConnectAi: dto.connectAi,
           }),
         },
         include: MEMBER_INCLUDE,
@@ -898,8 +904,12 @@ function memberView(
     // Abilities are players' switches; Authors/GMs have them all.
     abilities:
       row.role === "PLAYER"
-        ? { comment: row.canComment, partyNotes: row.canPartyNotes }
-        : { comment: true, partyNotes: true },
+        ? {
+            comment: row.canComment,
+            partyNotes: row.canPartyNotes,
+            connectAi: row.canConnectAi,
+          }
+        : { comment: true, partyNotes: true, connectAi: true },
     joinedAt: row.createdAt.toISOString(),
     overLimit: null,
   };

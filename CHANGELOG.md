@@ -7,7 +7,8 @@
 - Players can open the world and read everything that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
 - Players can edit their own characters' text, other names, custom fields, and pictures, and undo their own changes.
 - Owners and GMs can view the world as one of their players from the Members page, without being able to change anything.
-- Players with AI connections turned on can connect an AI app or make an API key, which reads what they read and edits only their characters.
+- Admins can turn on AI apps for a player on the Members page; turning it off stops the player's API keys and AI connections at once.
+- Players with AI apps turned on can connect an AI app or make an API key, which reads what they read, edits only their characters, and comments and writes notes as their switches allow.
 - Read-only members can still connect an AI app, with read-only access.
 - A picture of a published world opens for readers only when something they can see uses it.
 - Players see only their own changes in a world's history, and can undo them, renames included.

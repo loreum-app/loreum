@@ -295,6 +295,7 @@ export function MembersPanel() {
     const abilities = [
       { key: "comment", label: "Comment" },
       { key: "partyNotes", label: "Party notes" },
+      { key: "connectAi", label: "AI apps" },
     ] as const;
     if (!viewer.isAdmin) {
       return (

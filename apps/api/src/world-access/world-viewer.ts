@@ -46,7 +46,7 @@ export interface WorldAccessGrant {
   member: {
     id: string;
     status: "ACTIVE" | "READ_ONLY";
-    /** A player's "AI connections" ability; see canConnectMcp. */
+    /** A player's "AI apps" ability; see canConnectMcp. */
     canConnectAi: boolean;
   } | null;
 }
@@ -87,7 +87,7 @@ export const VIEW_AS_LEVELS: ReadonlySet<WorldAccessLevel> = new Set([
 /**
  * Whether the person may connect an AI client (MCP) to the world, by API key
  * or OAuth, or make an API key: the owner and Authors/GMs, and players whose
- * "AI connections" ability is on. A read-only member connects with read-only
+ * "AI apps" ability is on. A read-only member connects with read-only
  * access. The MCP endpoint checks every request with it and the OAuth
  * consent page lists the worlds it allows, so the two can't disagree. Tools
  * follow the role and status (see McpService.createServer).
@@ -173,7 +173,7 @@ export interface WorldViewer {
 export function assertMayConnectAi(viewer: WorldViewer): void {
   if (!canConnectMcp(viewer)) {
     throw new ForbiddenException(
-      "Your role in this world can't connect AI tools; ask the world's owner to turn on AI connections for you",
+      "Your role in this world can't connect AI tools; ask the world's admins to turn on AI apps for you",
     );
   }
 }

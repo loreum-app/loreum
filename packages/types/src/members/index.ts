@@ -76,6 +76,8 @@ export interface MemberAbilities {
   comment: boolean;
   /** Write party notes and help write session notes. */
   partyNotes: boolean;
+  /** Connect AI apps to the world, with an API key or an AI connection. */
+  connectAi: boolean;
 }
 
 /** PATCH /projects/:slug/members/:memberId/abilities (players only) */

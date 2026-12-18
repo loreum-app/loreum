@@ -58,7 +58,7 @@ function person(
     isAdmin: overrides.role === "OWNER",
     status: "ACTIVE",
     characters: [],
-    abilities: { comment: true, partyNotes: true },
+    abilities: { comment: true, partyNotes: true, connectAi: false },
     joinedAt: "2026-12-01T00:00:00.000Z",
     overLimit: null,
     ...overrides,
@@ -221,7 +221,7 @@ describe("MembersPanel", () => {
     serve(membersResponse({ userId: "ravi", role: "AUTHOR", isAdmin: true }));
     const saved: WorldMemberView = {
       ...MIRA,
-      abilities: { comment: false, partyNotes: true },
+      abilities: { comment: false, partyNotes: true, connectAi: false },
     };
     const serveList = mockedApi.getMockImplementation()!;
     mockedApi.mockImplementation(async (path, init) =>
@@ -253,6 +253,39 @@ describe("MembersPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("lets an admin turn on a player's AI apps and shows the saved switch", async () => {
+    serve(membersResponse({ userId: "ravi", role: "AUTHOR", isAdmin: true }));
+    const saved: WorldMemberView = {
+      ...MIRA,
+      abilities: { comment: true, partyNotes: true, connectAi: true },
+    };
+    const serveList = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, init) =>
+      path === "/projects/saltmere/members/m-mira/abilities"
+        ? saved
+        : serveList(path, init),
+    );
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "AI apps for Mira Okafor",
+        checked: false,
+      }),
+    );
+
+    expect(mockedApi).toHaveBeenCalledWith(
+      "/projects/saltmere/members/m-mira/abilities",
+      { method: "PATCH", body: JSON.stringify({ connectAi: true }) },
+    );
+    expect(
+      await screen.findByRole("switch", {
+        name: "AI apps for Mira Okafor",
+        checked: true,
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a GM without admin rights a player's rights as words", async () => {
     serve(
       membersResponse(
@@ -262,7 +295,10 @@ describe("MembersPanel", () => {
             DANA,
             RAVI,
             PRIYA,
-            { ...MIRA, abilities: { comment: true, partyNotes: false } },
+            {
+              ...MIRA,
+              abilities: { comment: true, partyNotes: false, connectAi: true },
+            },
           ],
         },
       ),
@@ -270,7 +306,7 @@ describe("MembersPanel", () => {
     renderPanel();
 
     expect(
-      await screen.findByText("Comment on · Party notes off"),
+      await screen.findByText("Comment on · Party notes off · AI apps on"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });

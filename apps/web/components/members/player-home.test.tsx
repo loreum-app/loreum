@@ -21,7 +21,7 @@ function playerIn(
     status: "ACTIVE",
     characters,
     viewingAs: null,
-    abilities: { comment: true, partyNotes: true },
+    abilities: { comment: true, partyNotes: true, connectAi: false },
   };
 }
 
