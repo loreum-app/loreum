@@ -317,6 +317,19 @@ note and needs a maintenance window.
 
 - **0.13.0 (unreleased):** Expand-only migrations and no maintenance window.
   Do these in order.
+
+  0. Before deploying, check that no saved schema uses the 0.12 sheet
+     options `abilityModifier` or `signed`, which 0.13.0 refuses when a
+     schema is saved. Both counts must be 0; hold the deploy if either is
+     not:
+
+     ```sql
+     SELECT count(*) FROM entity_field_schemas
+      WHERE "fieldSchema"::text ~ '"(abilityModifier|signed)"';
+     SELECT count(*) FROM item_types
+      WHERE "fieldSchema"::text ~ '"(abilityModifier|signed)"';
+     ```
+
   1. Before deploying, check Postgres `max_connections`. Each API process
      opens up to 3 connections beyond `DATABASE_POOL_SIZE`, for reading
      committed state while a change is saved, and both slots run during the
@@ -393,6 +406,10 @@ note and needs a maintenance window.
   players and never becomes read-only. A grandfathered member whose role
   the owner changes counts from then on, and members who join after
   billing has started count.
+
+  After a rollback to 0.12.1, types saved with the new field types (dice,
+  pool, table, calculated) are readable, but 0.12.1 refuses to save their
+  fields, so their schemas can't be edited until 0.13.0 is deployed again.
 
   Before rolling back to a release older than 0.13.0:
   1. Set `COLLABORATION_ENABLED=false` and restart the 0.13.0 slot's API,
