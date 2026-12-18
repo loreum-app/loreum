@@ -117,8 +117,9 @@ export class MembersService {
             project.id,
           )
         : Promise.resolve(null),
-      // Choosing who stays active is the owner's, as the plan is.
-      viewer.role === "OWNER"
+      // The people who manage members see who stays active; only the owner
+      // chooses (keep).
+      viewer.isAdmin
         ? this.planLimits.worldMemberLimits(project.ownerId, project.id)
         : Promise.resolve(null),
     ]);

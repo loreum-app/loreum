@@ -379,6 +379,38 @@ describe("Plan member limits (integration)", () => {
     );
   });
 
+  it("shows a GM with admin rights the notice and each member's fate", async () => {
+    await setPlan("TEAM", 3);
+    const ravi = await addMember("Ravi", "AUTHOR", 1);
+    await addMember("Priya", "AUTHOR", 2);
+    await addMember("Sol", "AUTHOR", 3);
+    await setPlan("TEAM", 2);
+
+    const res = await as(
+      ravi,
+      "get",
+      `/projects/${saltmere.slug}/members`,
+    ).expect(200);
+
+    expect(res.body.limitNotice).toEqual({
+      readOnlyAfter: new Date(LAUNCH.getTime() + 30 * DAY_MS).toISOString(),
+      passed: false,
+      authors: { limit: 1, count: 3 },
+      players: null,
+    });
+    expect(
+      res.body.members.map((m: { name: string; overLimit: unknown }) => [
+        m.name,
+        m.overLimit,
+      ]),
+    ).toEqual([
+      ["Dana", null],
+      ["Ravi", { kept: false, staysActive: true }],
+      ["Priya", { kept: false, staysActive: false }],
+      ["Sol", { kept: false, staysActive: false }],
+    ]);
+  });
+
   it("lets only the owner choose who stays", async () => {
     await setPlan("TEAM", 2);
     const ravi = await addMember("Ravi", "AUTHOR", 1);

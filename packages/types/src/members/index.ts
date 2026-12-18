@@ -38,8 +38,9 @@ export interface WorldMemberView {
   /** ISO date; the world's creation for the owner. */
   joinedAt: string;
   /**
-   * Shown to the owner while their plan doesn't cover everyone in this
-   * member's group (see WorldMemberLimitNotice); null otherwise.
+   * Shown to the owner and Authors/GMs with admin rights while the owner's
+   * plan doesn't cover everyone in this member's group (see
+   * WorldMemberLimitNotice); null otherwise.
    */
   overLimit: {
     /** The owner chose to keep them active. */
@@ -117,7 +118,11 @@ export interface WorldMembersResponse {
   invites: WorldInviteView[];
   /** The owner's plan limits; null unless the viewer has admin rights. */
   allowance: MemberAllowance | null;
-  /** Shown to the owner while their plan doesn't cover everyone; null otherwise. */
+  /**
+   * Shown to the owner and Authors/GMs with admin rights while the owner's
+   * plan doesn't cover everyone; null otherwise. Only the owner chooses who
+   * stays active.
+   */
   limitNotice: WorldMemberLimitNotice | null;
 }
 

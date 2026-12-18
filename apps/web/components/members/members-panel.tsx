@@ -126,7 +126,7 @@ export function MembersPanel() {
 
   // A plan with no Author/GM seats can keep none of them active.
   const canKeep = (m: WorldMemberView) =>
-    !(m.role === "AUTHOR" && limitNotice?.authors?.limit === 0);
+    isOwner && !(m.role === "AUTHOR" && limitNotice?.authors?.limit === 0);
 
   const keep = async (m: WorldMemberView, kept: boolean) => {
     setKeepError(null);
@@ -347,7 +347,11 @@ export function MembersPanel() {
       )}
 
       {limitNotice && (
-        <LimitNoticeBanner notice={limitNotice} kind={world.kind} />
+        <LimitNoticeBanner
+          notice={limitNotice}
+          kind={world.kind}
+          chooser={isOwner ? null : firstName(owner.name)}
+        />
       )}
       {keepError && (
         <p role="alert" className="text-sm text-destructive">
@@ -403,6 +407,7 @@ export function MembersPanel() {
                         notice={limitNotice}
                         kept={m.overLimit.kept}
                         staysActive={m.overLimit.staysActive}
+                        chooser={isOwner ? null : firstName(owner.name)}
                       />
                     )}
                   </td>
@@ -712,24 +717,34 @@ function PendingChange({
 function LimitNoticeBanner({
   notice,
   kind,
+  chooser,
 }: {
   notice: WorldMemberLimitNotice;
   kind: WorldKind;
+  /** The owner's name when someone else is looking; only the owner chooses. */
+  chooser: string | null;
 }) {
   const author = roleLabel(kind, "AUTHOR");
   const player = roleLabel(kind, "PLAYER");
   const date = formatLongDate(notice.readOnlyAfter);
+  // The owner reads "your plan"; an admin reads whose plan it is.
+  const plan = chooser ? `${chooser}'s plan` : "your plan";
+  const Plan = chooser ? plan : "Your plan";
+  const worlds = chooser ? `${chooser}'s worlds` : "your worlds";
+  const choose = chooser
+    ? `${chooser} chooses who stays from this page`
+    : "Use Keep active to choose who stays";
   const counts: string[] = [];
   if (notice.authors) {
     counts.push(
       notice.authors.limit === 0
-        ? `Your plan doesn't include ${author}s, and your worlds have ${notice.authors.count}.`
-        : `Your plan has ${notice.authors.limit === 1 ? "1 seat" : `${notice.authors.limit} seats`} for ${author}s, and your worlds have ${notice.authors.count}.`,
+        ? `${Plan} doesn't include ${author}s, and ${worlds} have ${notice.authors.count}.`
+        : `${Plan} has ${notice.authors.limit === 1 ? "1 seat" : `${notice.authors.limit} seats`} for ${author}s, and ${worlds} have ${notice.authors.count}.`,
     );
   }
   if (notice.players) {
     counts.push(
-      `This world has ${notice.players.count} ${player.toLowerCase()}s, and your plan allows ${notice.players.limit}.`,
+      `This world has ${notice.players.count} ${player.toLowerCase()}s, and ${plan} allows ${notice.players.limit}.`,
     );
   }
   return (
@@ -739,20 +754,25 @@ function LimitNoticeBanner({
     >
       <p className="font-medium">
         {notice.passed
-          ? "Some members are read-only because of your plan"
-          : `Your plan doesn't cover everyone here after ${date}`}
+          ? `Some members are read-only because of ${plan}`
+          : `${Plan} doesn't cover everyone here after ${date}`}
       </p>
       <p>{counts.join(" ")}</p>
       <p className="text-muted-foreground">
         {notice.passed
-          ? `Since ${date}, the members past your plan's limits can read the world but can't change it. Use Keep active to choose who stays; adding seats or changing your plan makes everyone active again.`
-          : `On ${date}, the members marked below become read-only: they can still read the world but can't change it. Use Keep active to choose who stays; otherwise the people who joined most recently become read-only first. Nothing is deleted.`}{" "}
-        <Link
-          href="/account#plan"
-          className="text-foreground underline underline-offset-2"
-        >
-          Change your plan
-        </Link>
+          ? `Since ${date}, the members past ${plan}'s limits can read the world but can't change it. ${choose}; adding seats or changing the plan makes everyone active again.`
+          : `On ${date}, the members marked below become read-only: they can still read the world but can't change it. ${choose}; otherwise the people who joined most recently become read-only first. Nothing is deleted.`}
+        {!chooser && (
+          <>
+            {" "}
+            <Link
+              href="/account#plan"
+              className="text-foreground underline underline-offset-2"
+            >
+              Change your plan
+            </Link>
+          </>
+        )}
       </p>
     </div>
   );
@@ -764,17 +784,20 @@ function LimitFate({
   notice,
   kept,
   staysActive,
+  chooser,
 }: {
   member: WorldMemberView;
   notice: WorldMemberLimitNotice;
   kept: boolean;
   staysActive: boolean;
+  /** The owner's name when someone else is looking. */
+  chooser: string | null;
 }) {
   let text: string;
   if (staysActive) {
-    text = kept ? "Kept active by you" : "Stays active";
+    text = kept ? `Kept active by ${chooser ?? "you"}` : "Stays active";
   } else if (notice.passed || member.status === "READ_ONLY") {
-    text = "Past your plan's limit";
+    text = "Past the plan's limit";
   } else {
     text = `Read-only from ${formatDate(notice.readOnlyAfter)}`;
   }

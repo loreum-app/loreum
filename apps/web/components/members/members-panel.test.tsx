@@ -208,6 +208,39 @@ describe("MembersPanel", () => {
     ]);
   });
 
+  it("shows an admin GM the notice in the owner's name, without the plan link", async () => {
+    serve(
+      membersResponse(
+        { userId: "ravi", role: "AUTHOR", isAdmin: true },
+        {
+          members: [
+            DANA,
+            { ...RAVI, overLimit: { kept: true, staysActive: true } },
+            { ...PRIYA, overLimit: { kept: false, staysActive: false } },
+            MIRA,
+          ],
+          limitNotice: {
+            readOnlyAfter: "2027-01-31T12:00:00.000Z",
+            passed: false,
+            authors: { limit: 1, count: 2 },
+            players: null,
+          },
+        },
+      ),
+    );
+    renderPanel();
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "Dana's plan has 1 seat for GMs, and Dana's worlds have 2.",
+    );
+    expect(notice).toHaveTextContent("Dana chooses who stays from this page");
+    expect(
+      within(notice).queryByRole("link", { name: "Change your plan" }),
+    ).toBeNull();
+    expect(screen.getByText("Kept active by Dana")).toBeInTheDocument();
+  });
+
   it("names a story world's roles Author and Reader", async () => {
     serve(
       membersResponse(
