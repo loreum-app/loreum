@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsString,
   IsOptional,
   IsArray,
@@ -55,4 +56,13 @@ export class CreateEntityTypeDto implements CreateItemTypeRequest {
   @ValidateNested({ each: true })
   @Type(() => FieldDefinitionDto)
   fieldSchema?: FieldDefinitionDto[];
+
+  @ApiPropertyOptional({
+    description:
+      "Whether the public wiki shows the type's sheet fields and calculated values. While off, the wiki shows its summary fields only.",
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  showSheetOnWiki?: boolean;
 }

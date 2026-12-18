@@ -19,6 +19,7 @@ import { parseBuiltInEntityType } from "../common/utils/built-in-entity-type";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
+import type { SheetOnWikiSetting } from "@loreum/types";
 
 function validateEntityType(raw: string): EntityType {
   const entityType = parseBuiltInEntityType(raw);
@@ -70,6 +71,24 @@ export class EntityFieldSchemasController {
   }
 
   @WorldAccess("read")
+  @Get(":entityType/wiki")
+  @ApiOperation({
+    summary: "Whether the public wiki shows a built-in type's sheet",
+  })
+  async getSheetOnWiki(
+    @Viewer() viewer: WorldViewer,
+    @Param("entityType") entityTypeParam: string,
+  ): Promise<SheetOnWikiSetting> {
+    const { project } = viewer;
+    return {
+      showSheetOnWiki: await this.entityFieldSchemasService.getShowSheetOnWiki(
+        project.id,
+        validateEntityType(entityTypeParam),
+      ),
+    };
+  }
+
+  @WorldAccess("read")
   @Get(":entityType")
   @ApiOperation({ summary: "Get the custom field schema for an entity type" })
   async getSchema(
@@ -97,7 +116,11 @@ export class EntityFieldSchemasController {
     return this.entityFieldSchemasService.saveSchema(
       project.id,
       entityType,
-      { fieldSchema: body.fieldSchema, kinds: body.kinds },
+      {
+        fieldSchema: body.fieldSchema,
+        kinds: body.kinds,
+        showSheetOnWiki: body.showSheetOnWiki,
+      },
       auditContextFromUser(user),
     );
   }

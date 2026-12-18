@@ -19,11 +19,13 @@
 - Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
 - A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
 - MCP clients can add, change, or remove single table rows without resending the whole table.
-- The history names table rows that were added, removed, or changed.
+- The history names table rows that were added, removed, changed, or moved, and where a moved row went.
 - A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
 - Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
 - Each section of a sheet has its own Edit button and saves only its own values.
 - Tables on a sheet show one card per row on a phone.
+- New 5e campaign worlds get sheets with hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception.
+- Each type has a switch that hides its sheet from the public wiki and leaves its summary fields.
 
 ### Fixes
 
