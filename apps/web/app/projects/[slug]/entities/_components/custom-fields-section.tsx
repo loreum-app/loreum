@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { FieldDefinition } from "@loreum/types";
+import type { CalculatedValues, FieldDefinition } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import {
   changedFieldValues,
@@ -19,19 +19,20 @@ import {
   useSectionEdit,
 } from "@/components/workspace/section-edit";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { entityTypeRoute } from "@/lib/sheet-designer";
 
 interface CustomFieldsSectionProps {
   projectSlug: string;
   entityType: "CHARACTER" | "LOCATION" | "ORGANIZATION";
-  /** Plural name of the type, e.g. "Characters", for the field schema dialog. */
-  entityTypeLabel: string;
   /** The values as stored. */
   customFields: FieldValues;
+  /** The record's calculated values from its last read. */
+  calculated?: CalculatedValues;
   /** The entity's kind; only fields without a kind or of this kind show. */
   kind: string | null;
   /** Saves a new kind (null for none). */
   onKindChange: (kind: string | null) => Promise<void>;
-  /** From sectionDraftKey. */
+  /** From sectionDraftKey; the sheet's sections keep their drafts under it. */
   draftKey: string;
   /** Receives only the fields the user changed, emptied ones as null. */
   onSave: (changes: FieldValues) => Promise<void>;
@@ -52,16 +53,16 @@ export interface CustomFieldParts {
 /**
  * The project's custom fields for a built-in entity type, loaded from its
  * schema and shown grouped by section. Summary fields form their own section
- * of the rail, which ends with a button that adds fields to the type, so the
- * first custom field can be created from any record. Sheet fields form a
- * sheet in the main column. Both parts are edited and saved as one section,
- * so the page receives them through `children` to place them.
+ * of the rail, which ends with a button that opens the type's designer, so
+ * the first custom field can be created from any record. Sheet fields form a
+ * sheet in the main column, whose sections are edited one at a time. The
+ * page receives both parts through `children` to place them.
  */
 export function CustomFieldsSection({
   projectSlug,
   entityType,
-  entityTypeLabel,
   customFields,
+  calculated,
   kind,
   onKindChange,
   draftKey,
@@ -93,8 +94,9 @@ export function CustomFieldsSection({
     draftKey,
     initial: customFields,
     onSave: async (edited) => {
+      // The sheet's sections save their own fields.
       const changes = changedFieldValues(
-        (schema ?? []).map((f) => f.key),
+        fieldsPlacedIn(schema ?? [], "summary").map((f) => f.key),
         customFields,
         edited,
       );
@@ -204,10 +206,7 @@ export function CustomFieldsSection({
   const addFieldButton = (
     <AddFieldButton
       projectSlug={projectSlug}
-      target={{ kind: "builtIn", entityType }}
-      entityTypeLabel={entityTypeLabel}
-      // The editor may have added, changed, or removed fields.
-      onClosed={() => setAttempt((n) => n + 1)}
+      typeSlug={entityTypeRoute(entityType)}
     />
   );
 
@@ -220,14 +219,13 @@ export function CustomFieldsSection({
   const sheet = (
     <SheetSection
       title={sheetTitle}
-      section={section}
       projectSlug={projectSlug}
       schema={schema}
       stored={shownValues}
-      values={section.values}
-      onValuesChange={section.setValues}
+      calculated={calculated}
+      draftKey={`${draftKey}/sheet`}
+      onSave={onSave}
       idPrefix="custom-field"
-      ownsForm={!hasSummary}
     />
   );
 
@@ -238,7 +236,7 @@ export function CustomFieldsSection({
         <div className="border-t pt-2">
           {kindRow}
           {kindAlert}
-          {!section.editing && addFieldButton}
+          {addFieldButton}
         </div>
       ),
     });
@@ -249,6 +247,7 @@ export function CustomFieldsSection({
       projectSlug={projectSlug}
       schema={schema}
       stored={shownValues}
+      calculated={calculated}
       editing={section.editing}
       values={section.values}
       onValuesChange={section.setValues}

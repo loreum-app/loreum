@@ -35,6 +35,7 @@ import type {
   FormerSlug,
   GalleryImage,
   EntityHub as EntityHubRecord,
+  CalculatedValues,
 } from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
 import type { FieldConfig } from "@/components/entity-facts";
@@ -70,6 +71,8 @@ interface EntityHub {
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
   formerSlugs: FormerSlug[];
+  /** The values of the record's calculated fields, computed on this read. */
+  calculated: CalculatedValues;
   statuses: EntityStatusChange[];
   organization: {
     ideology: string | null;
@@ -272,8 +275,8 @@ export default function OrganizationDetailPage() {
     <CustomFieldsSection
       projectSlug={params.slug}
       entityType="ORGANIZATION"
-      entityTypeLabel="Organizations"
       customFields={entity.organization?.customFields ?? {}}
+      calculated={entity.calculated}
       kind={entity.kind}
       onKindChange={(kind) => patch({ kind })}
       draftKey={draftKey("custom-fields")}

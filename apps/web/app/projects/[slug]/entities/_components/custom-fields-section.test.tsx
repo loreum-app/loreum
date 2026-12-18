@@ -53,7 +53,6 @@ describe("CustomFieldsSection", () => {
         <CustomFieldsSection
           projectSlug="reach"
           entityType="CHARACTER"
-          entityTypeLabel="Characters"
           customFields={{ rank: "Bosun", ship: "Gull" }}
           kind={null}
           onKindChange={async () => {}}
@@ -98,7 +97,6 @@ describe("CustomFieldsSection", () => {
           <CustomFieldsSection
             projectSlug="reach"
             entityType="CHARACTER"
-            entityTypeLabel="Characters"
             customFields={{
               homeworld: "Naboo",
               model: "R2",
@@ -141,7 +139,6 @@ describe("CustomFieldsSection", () => {
           <CustomFieldsSection
             projectSlug="reach"
             entityType="CHARACTER"
-            entityTypeLabel="Characters"
             customFields={{
               rank: "Bosun",
               features: "Second Wind.\nAction Surge.",
@@ -195,7 +192,6 @@ describe("CustomFieldsSection", () => {
             <CustomFieldsSection
               projectSlug="reach"
               entityType="CHARACTER"
-              entityTypeLabel="Characters"
               customFields={{ rank: "Bosun" }}
               kind="Droid"
               onKindChange={async () => {}}
@@ -223,7 +219,7 @@ describe("CustomFieldsSection", () => {
         key: "strength",
         label: "Strength",
         type: "number",
-        abilityModifier: true,
+        display: "box",
         section: "Ability scores",
         placement: "sheet",
       },
@@ -255,7 +251,6 @@ describe("CustomFieldsSection", () => {
             <CustomFieldsSection
               projectSlug="reach"
               entityType="CHARACTER"
-              entityTypeLabel="Characters"
               customFields={customFields}
               kind={null}
               onKindChange={async () => {}}
@@ -274,7 +269,7 @@ describe("CustomFieldsSection", () => {
       };
     }
 
-    it("shows a blank sheet as one line, and its button opens the sheet and summary forms", async () => {
+    it("shows a blank sheet as one line, and its button opens the sheet's first section", async () => {
       const { rail, main } = await renderSheet({ rank: "Bosun" });
 
       expect(
@@ -288,8 +283,12 @@ describe("CustomFieldsSection", () => {
       fireEvent.click(main.getByRole("button", { name: "Fill in the sheet" }));
 
       expect(main.getByLabelText("Strength")).toBeInTheDocument();
-      expect(main.getByLabelText("Actions")).toBeInTheDocument();
-      expect(rail.getByLabelText("Rank")).toBeInTheDocument();
+      // Combat stays closed until its own Edit button opens it.
+      expect(main.queryByLabelText("Actions")).not.toBeInTheDocument();
+      expect(
+        main.getByRole("button", { name: "Edit combat" }),
+      ).toBeInTheDocument();
+      expect(rail.queryByLabelText("Rank")).not.toBeInTheDocument();
     });
 
     it("shows every sheet field, empty ones as a dash, once one has a value", async () => {
@@ -304,33 +303,33 @@ describe("CustomFieldsSection", () => {
       expect(main.getAllByText("Not filled in")).toHaveLength(2);
     });
 
-    it("saves the summary and sheet fields the user changed as one change", async () => {
+    it("saves a sheet section's changes alone, apart from the summary's", async () => {
       const onSave = vi.fn<(changes: FieldValues) => Promise<void>>(
         async () => {},
       );
       const { rail, main } = await renderSheet(
-        { rank: "Bosun", strength: 12 },
+        { rank: "Bosun", strength: 12, armor_class: 14 },
         onSave,
       );
 
-      expect(
-        main.queryByRole("button", { name: "Fill in the sheet" }),
-      ).not.toBeInTheDocument();
-      fireEvent.click(
-        main.getByRole("button", { name: "Edit character sheet" }),
-      );
+      fireEvent.click(rail.getByRole("button", { name: "Edit custom fields" }));
       fireEvent.change(rail.getByLabelText("Rank"), {
         target: { value: "First mate" },
       });
-      fireEvent.change(main.getByLabelText("Strength"), {
+      fireEvent.click(main.getByRole("button", { name: "Edit combat" }));
+      fireEvent.change(main.getByLabelText("Armor class"), {
         target: { value: "16" },
       });
       await act(async () => {
         fireEvent.click(main.getByRole("button", { name: "Save" }));
       });
+      await act(async () => {
+        fireEvent.click(rail.getByRole("button", { name: "Save" }));
+      });
 
       expect(onSave.mock.calls).toEqual([
-        [{ rank: "First mate", strength: 16 }],
+        [{ armor_class: 16 }],
+        [{ rank: "First mate" }],
       ]);
     });
   });

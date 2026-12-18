@@ -255,11 +255,17 @@ export default async function EntityArticlePage({ params }: Props) {
     entity.fieldSchema,
     customValues,
     entity.fieldEntities,
+    entity.calculated,
   );
   const sheetTitle = entity.type === "CHARACTER" ? "Character sheet" : "Sheet";
   const infobox = [
     ...builtIn,
-    ...customFieldRows(entity.fieldSchema, customValues, entity.fieldEntities),
+    ...customFieldRows(
+      entity.fieldSchema,
+      customValues,
+      entity.fieldEntities,
+      entity.calculated,
+    ),
   ];
   // Consecutive rows that share a section form one group under its name.
   const infoboxGroups: { section?: string; rows: InfoboxRow[] }[] = [];
@@ -404,6 +410,7 @@ export default async function EntityArticlePage({ params }: Props) {
               fields={sheetFields}
               values={customValues}
               fieldEntities={entity.fieldEntities}
+              calculated={entity.calculated}
             />
           </WikiSection>
         )}

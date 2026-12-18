@@ -488,7 +488,17 @@ describe("Wiki entity article sheet", () => {
           key: "strength",
           label: "Strength",
           type: "number",
-          abilityModifier: true,
+          display: "box",
+          boxNote: "strength_modifier",
+          section: "Ability scores",
+          placement: "sheet",
+        },
+        {
+          key: "strength_modifier",
+          label: "Strength modifier",
+          type: "calculated",
+          formula: "floor((strength - 10) / 2)",
+          format: "signed",
           section: "Ability scores",
           placement: "sheet",
         },
@@ -516,6 +526,15 @@ describe("Wiki entity article sheet", () => {
         role: null,
         customFields,
       },
+      calculated:
+        typeof customFields.strength === "number"
+          ? {
+              strength_modifier: {
+                value: Math.floor((customFields.strength - 10) / 2),
+                display: "+3",
+              },
+            }
+          : { strength_modifier: { value: null, display: "" } },
     });
   }
 
@@ -530,7 +549,7 @@ describe("Wiki entity article sheet", () => {
         [...item.querySelectorAll("dt, dd")].map((part) => part.textContent),
       ),
     ).toEqual([
-      ["Strength", "16", "Modifier +3"],
+      ["Strength", "16", "+3"],
       ["Armor class", "17"],
     ]);
     expect(within(sheet).queryByText("Speed")).toBeNull();

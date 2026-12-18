@@ -14,6 +14,10 @@
 - Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
 - Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
 - The ability score and signed number options are replaced by score boxes with a calculated modifier and a signed number format.
+- A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
+- Sheets show pools as bars, tick boxes, or counts, tables of rows, and calculated values that update while you edit.
+- Each section of a sheet has its own Edit button and saves only its own values.
+- Tables on a sheet show one card per row on a phone.
 
 ### Fixes
 

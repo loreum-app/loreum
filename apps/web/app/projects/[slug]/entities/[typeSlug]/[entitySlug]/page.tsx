@@ -19,7 +19,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
 import { PackageOpen } from "lucide-react";
-import type { ItemType } from "@loreum/types";
+import type { CalculatedValues, ItemType } from "@loreum/types";
 import { entityTypeIcon } from "@/lib/entity-type-icons";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { fieldValuesOf } from "@/lib/field-values";
@@ -59,6 +59,8 @@ interface EntityHub {
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
   formerSlugs: FormerSlug[];
+  /** The values of the record's calculated fields, computed on this read. */
+  calculated: CalculatedValues;
   statuses: EntityStatusChange[];
   item: {
     itemTypeId: string | null;
@@ -217,6 +219,7 @@ export default function ItemDetailPage() {
       itemTypes={itemTypes}
       itemType={itemType}
       storedFields={storedFields}
+      calculated={entity.calculated}
       draftKey={draftKey("details")}
       onSave={(item) => patch({ item })}
     >
