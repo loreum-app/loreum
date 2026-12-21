@@ -82,6 +82,8 @@ Skipped for Bearer auth and OAuth callback routes.
 
 ## Error Handling
 
+An error body has `statusCode` and `message`. Refusals a client may need to act on also carry a stable `error` code, so the client does not have to match the message, which may change: `email_unverified`, `rate_limited` (see [Rate limits and fair use](#rate-limits-and-fair-use)), and the [export refusals](#export-refusals).
+
 ### Prisma Exception Mapping
 
 | Prisma Code         | HTTP Status               | Meaning                                                                                                      |
@@ -303,15 +305,49 @@ Records are exported as stored, so the owner's export also holds values the work
 
 Images are listed, not embedded: no file's bytes are in the export. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`, which describes the stored files: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). The original is the file as Loreum stores it, so an uploaded SVG is a PNG (see [uploads](#post-projectsprojectslugimages---built)). Resized copies are listed only once they exist: none is as wide as the original, an animated image has only `w160`, and an image uploaded before resizing existed has none until the operator's backfill makes them. Each upload is its own image with its own id, even when two uploads are the same file. An image's files never change, so a backup job downloads only files whose `etag` it does not have yet.
 
-#### `POST /projects/:slug/export/image-links` - Built
-
-Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. The same people and keys as the export can call it, with the export's rate limit. Download links are never logged.
-
 The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see and each table's row count and latest update (including stored resized image copies, and only the notes this export holds, so two exporters get different ETags). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
 
 **Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, and `scenes` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
 A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, other processes count its export as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
+
+##### Export refusals
+
+Each refusal's body is `{ statusCode, error, message }`, and `error` is one of these codes:
+
+| Status | `error`                   | Meaning                                                                                                           | `Retry-After`                          |
+| ------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 429    | `export_running`          | Another export by the same user, or of the same project, is running; the message says which                       | 30                                     |
+| 429    | `full_export_used`        | The project had a completed full export in the last 24 hours                                                      | Seconds until a full export is allowed |
+| 429    | `full_export_starts_used` | The project started 3 full exports in the last 24 hours                                                           | Seconds until a full export is allowed |
+| 429    | `rate_limited`            | The client went over the export rate limit, as for any route                                                      | Seconds until the window resets        |
+| 503    | `server_busy`             | The API process is already streaming as many exports as it allows                                                 | 30                                     |
+| 410    | `cursor_too_old`          | `since` was issued more than a week ago, or reaches past the history the project keeps; run a full export instead | -                                      |
+| 400    | `cursor_invalid`          | `since` is not a cursor this server issued for this project                                                       | -                                      |
+
+#### `POST /projects/:slug/export/image-links` - Built
+
+Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. The same people and keys as the export can call it, with the export's rate limit. Download links are never logged.
+
+#### `GET /projects/:slug/export/allowance` - Built
+
+Whether the project may have a full export now, without starting one. The same people and keys as the export can call it, with the default rate limit, and reading it uses nothing. It reads the same counters as the export's refusals, so `reason` is the `error` a full export would be refused with now.
+
+```json
+{
+  "state": "refused",
+  "reason": "full_export_used",
+  "nextAllowedAt": "2026-12-22T09:14:03.120Z",
+  "startsUsed": 1,
+  "startsRemaining": 2
+}
+```
+
+- `state` is `allowed`, `refused`, or `unknown`. A full export can still be refused with `export_running` or `rate_limited` while the state is `allowed`.
+- `reason` is `full_export_used` or `full_export_starts_used` while refused, and otherwise `null`.
+- `nextAllowedAt` is when a full export is next allowed while refused, and otherwise `null`.
+- `startsUsed` and `startsRemaining` count the full exports started in the last 24 hours, completed or not, out of 3. A project that had a completed full export is refused even with starts remaining.
+- `unknown` means the API cannot read the counters (Redis is unavailable), and every other field is `null`. While that lasts, full exports are allowed, as rate limits are, but the API does not know whether they will still be allowed once the counters are back.
 
 #### `PATCH /projects/:slug` - Built
 
@@ -1634,7 +1670,7 @@ Requests with a valid credential are rate limited per credential rather than per
 
 ## Rate limits and fair use
 
-A valid API key or OAuth access token is counted on its own, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a bearer token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with a `Retry-After` header in seconds; wait that long before retrying.
+A valid API key or OAuth access token is counted on its own, so many users behind one hosted assistant do not throttle each other. Everything else is counted per client IP, including a bearer token that is unknown, expired, or revoked: sending a different made-up token with each request does not escape the IP limit. The counters are shared by every API process. Going over any one window answers `429 Too Many Requests` with `error: "rate_limited"` in the body and a `Retry-After` header in seconds; wait that long before retrying.
 
 | Route class     | Per second | Per 10 seconds | Per minute |
 | --------------- | ---------- | -------------- | ---------- |
@@ -1649,9 +1685,9 @@ Each window starts at a client's first request in it and resets when it ends. If
 Scheduled backups of your own projects are fine. A well-behaved job:
 
 - Uses a read-only API key for the project.
-- Runs one full export of a project a day at most, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, keeping the new cursor from a `304`'s `Loreum-Export-Cursor` header, and running a full export only after a `410`.
+- Runs one full export of a project a day at most, checking `GET /projects/:slug/export/allowance` first when it has lost track of its last one, and otherwise calls `GET /projects/:slug/export` with `since` set to the last cursor and `If-None-Match` set to the last ETag, keeping the new cursor from a `304`'s `Loreum-Export-Cursor` header, and running a full export only after a `410`.
 - Downloads only the image ids missing from its last backup.
-- Waits for `Retry-After` after a `429`, and backs off exponentially after a `5xx`.
+- Waits for `Retry-After` after a `429`, decides what to do next from the body's `error` code, and backs off exponentially after a `5xx`.
 
 A project with thousands of entities and images fits these limits: the data is one request, and each new image is one request. There is no separate bandwidth quota. Operators are alerted when one client is refused repeatedly, downloads an unusually large number of image bytes in an hour, or requests many exports in a day.
 

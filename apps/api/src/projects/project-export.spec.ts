@@ -901,7 +901,11 @@ describe("Project export (integration)", () => {
         .query({ since: full.body.cursor })
         .expect(410);
 
-      expect(res.body.message).toBe(TOO_OLD);
+      expect(res.body).toEqual({
+        statusCode: 410,
+        error: "cursor_too_old",
+        message: TOO_OLD,
+      });
     });
 
     it("refuses a cursor whose history is pruned after the request arrives and before the export reads it", async () => {
@@ -934,7 +938,11 @@ describe("Project export (integration)", () => {
         .query({ since: full.body.cursor })
         .expect(410);
 
-      expect(res.body.message).toBe(TOO_OLD);
+      expect(res.body).toEqual({
+        statusCode: 410,
+        error: "cursor_too_old",
+        message: TOO_OLD,
+      });
     });
 
     it("refuses a cursor issued more than a week ago", async () => {
@@ -948,7 +956,11 @@ describe("Project export (integration)", () => {
           .query({ since: full.body.cursor })
           .expect(410);
 
-        expect(res.body.message).toBe(TOO_OLD);
+        expect(res.body).toEqual({
+          statusCode: 410,
+          error: "cursor_too_old",
+          message: TOO_OLD,
+        });
       } finally {
         vi.useRealTimers();
       }
@@ -1039,7 +1051,11 @@ describe("Project export (integration)", () => {
         .query({ since: `${edited}.${signature}` })
         .expect(400);
 
-      expect(res.body.message).toBe(NOT_A_CURSOR);
+      expect(res.body).toEqual({
+        statusCode: 400,
+        error: "cursor_invalid",
+        message: NOT_A_CURSOR,
+      });
     });
 
     it("refuses another project's cursor", async () => {
@@ -1050,7 +1066,11 @@ describe("Project export (integration)", () => {
         .query({ since: other.body.cursor })
         .expect(400);
 
-      expect(res.body.message).toBe(NOT_A_CURSOR);
+      expect(res.body).toEqual({
+        statusCode: 400,
+        error: "cursor_invalid",
+        message: NOT_A_CURSOR,
+      });
     });
 
     it("refuses a since value that is not an export cursor", async () => {
@@ -1058,9 +1078,11 @@ describe("Project export (integration)", () => {
         .query({ since: "yesterday" })
         .expect(400);
 
-      expect(res.body.message).toBe(
-        "since must be the cursor of an earlier export of this project.",
-      );
+      expect(res.body).toEqual({
+        statusCode: 400,
+        error: "cursor_invalid",
+        message: NOT_A_CURSOR,
+      });
     });
   });
 
@@ -1117,6 +1139,12 @@ describe("Project export (integration)", () => {
       );
 
       const refused = await exportOf("yavin-world").expect(503);
+      expect(refused.body).toEqual({
+        statusCode: 503,
+        error: "server_busy",
+        message:
+          "Too many exports are running on this server. Try again in a minute.",
+      });
       expect(refused.headers["retry-after"]).toBe("30");
 
       stalled.forEach(({ res }) => res.destroy());
@@ -1226,7 +1254,11 @@ describe("Project export (integration)", () => {
         .write(projectId, { caller: "caller-1" }, res as unknown as Response);
 
       const refused = await exportOf("yavin-world").expect(429);
-      expect(refused.body.message).toBe(COMPLETED_TODAY);
+      expect(refused.body).toEqual({
+        statusCode: 429,
+        error: "full_export_used",
+        message: COMPLETED_TODAY,
+      });
     });
 
     it("refuses a second export from the same caller while one is running", async () => {
@@ -1236,9 +1268,12 @@ describe("Project export (integration)", () => {
 
       const refused = await exportOf("yavin-world").expect(429);
 
-      expect(refused.body.message).toBe(
-        "One of your exports is still running. Wait for it to finish, then try again.",
-      );
+      expect(refused.body).toEqual({
+        statusCode: 429,
+        error: "export_running",
+        message:
+          "One of your exports is still running. Wait for it to finish, then try again.",
+      });
       expect(refused.headers["retry-after"]).toBe("30");
       first.res.destroy();
       await first.done;
@@ -1258,9 +1293,12 @@ describe("Project export (integration)", () => {
 
       const refused = await exportOf("yavin-world").expect(429);
 
-      expect(refused.body.message).toBe(
-        "An export of this project is still running. Wait for it to finish, then try again.",
-      );
+      expect(refused.body).toEqual({
+        statusCode: 429,
+        error: "export_running",
+        message:
+          "An export of this project is still running. Wait for it to finish, then try again.",
+      });
       expect(refused.headers["retry-after"]).toBe("30");
     });
 
@@ -1327,9 +1365,12 @@ describe("Project export (integration)", () => {
 
         const refused = await exportOf("yavin-world").expect(429);
 
-        expect(refused.body.message).toBe(
-          "One of your exports is still running. Wait for it to finish, then try again.",
-        );
+        expect(refused.body).toEqual({
+          statusCode: 429,
+          error: "export_running",
+          message:
+            "One of your exports is still running. Wait for it to finish, then try again.",
+        });
       } finally {
         first.res.destroy();
         await first.done;
@@ -1370,7 +1411,11 @@ describe("Project export (integration)", () => {
 
       const refused = await exportOf("yavin-world").expect(429);
 
-      expect(refused.body.message).toBe(COMPLETED_TODAY);
+      expect(refused.body).toEqual({
+        statusCode: 429,
+        error: "full_export_used",
+        message: COMPLETED_TODAY,
+      });
       const retryAfter = Number(refused.headers["retry-after"]);
       expect(retryAfter).toBeGreaterThan(24 * 60 * 60 - 60);
       expect(retryAfter).toBeLessThanOrEqual(24 * 60 * 60);
@@ -1390,9 +1435,12 @@ describe("Project export (integration)", () => {
       const refused = await exportOf("yavin-world").expect(429);
 
       expect(MAX_FULL_EXPORT_STARTS).toBe(3);
-      expect(refused.body.message).toBe(
-        "A project's full export can be started 3 times a day, completed or not, and this project has used them. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
-      );
+      expect(refused.body).toEqual({
+        statusCode: 429,
+        error: "full_export_starts_used",
+        message:
+          "A project's full export can be started 3 times a day, completed or not, and this project has used them. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.",
+      });
       const retryAfter = Number(refused.headers["retry-after"]);
       expect(retryAfter).toBeGreaterThan(24 * 60 * 60 - 60);
       expect(retryAfter).toBeLessThanOrEqual(24 * 60 * 60);
@@ -1417,6 +1465,154 @@ describe("Project export (integration)", () => {
         .expect(200);
 
       expect(changes.body.since).toBe(full.body.cursor);
+    });
+
+    describe("allowance", () => {
+      const allowanceOf = (slug: string, as = owner) =>
+        request(app.getHttpServer())
+          .get(`/v1/projects/${slug}/export/allowance`)
+          .set("Cookie", as.cookie);
+
+      /** Fails the next `count` full exports after they have started. */
+      async function failedStarts(count: number) {
+        const service = app.get(ProjectExportService);
+        vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+        for (let i = 0; i < count; i++) {
+          vi.spyOn(
+            service as unknown as { writeImages: () => Promise<void> },
+            "writeImages",
+          ).mockRejectedValueOnce(new Error("connection to the database lost"));
+          await exportOf("yavin-world").catch(() => undefined);
+        }
+      }
+
+      it("reports a full export allowed, with every start left, in a project that has had none", async () => {
+        const res = await allowanceOf("yavin-world").expect(200);
+
+        expect(res.body).toEqual({
+          state: "allowed",
+          reason: null,
+          nextAllowedAt: null,
+          startsUsed: 0,
+          startsRemaining: 3,
+        });
+      });
+
+      it("uses nothing when read, so the full export after many reads is allowed and counts one start", async () => {
+        for (let i = 0; i < 5; i++) {
+          await allowanceOf("yavin-world").expect(200);
+        }
+        const redis = app.get(SharedRedis);
+        expect(
+          await redis.exists(
+            `export:full:${projectId}`,
+            `export:full-starts:${projectId}`,
+          ),
+        ).toBe(0);
+
+        await exportOf("yavin-world").expect(200);
+        await completionRecorded();
+
+        expect(await redis.zcard(`export:full-starts:${projectId}`)).toBe(1);
+      });
+
+      it("reports when the next full export is allowed after one completed, as the refusal does", async () => {
+        await exportOf("yavin-world").expect(200);
+        await completionRecorded();
+
+        const before = Date.now();
+        const res = await allowanceOf("yavin-world").expect(200);
+        const refused = await exportOf("yavin-world").expect(429);
+
+        expect(res.body).toEqual({
+          state: "refused",
+          reason: "full_export_used",
+          nextAllowedAt: expect.any(String),
+          startsUsed: 1,
+          startsRemaining: 2,
+        });
+        expect(refused.body.error).toBe(res.body.reason);
+        const nextAllowedAt = new Date(res.body.nextAllowedAt).getTime();
+        expect(nextAllowedAt).toBeGreaterThan(
+          before + 24 * 60 * 60_000 - 60_000,
+        );
+        expect(nextAllowedAt).toBeLessThanOrEqual(
+          Date.now() + 24 * 60 * 60_000,
+        );
+        // Retry-After is whole seconds, rounded up, from the refusal's own
+        // reading a moment later.
+        const retryAt =
+          Date.now() + Number(refused.headers["retry-after"]) * 1000;
+        expect(Math.abs(retryAt - nextAllowedAt)).toBeLessThan(5_000);
+      });
+
+      it("reports the start limit once a day's starts are used without a completed export", async () => {
+        await failedStarts(MAX_FULL_EXPORT_STARTS);
+
+        const res = await allowanceOf("yavin-world").expect(200);
+
+        expect(res.body).toEqual({
+          state: "refused",
+          reason: "full_export_starts_used",
+          nextAllowedAt: expect.any(String),
+          startsUsed: 3,
+          startsRemaining: 0,
+        });
+        const wait = new Date(res.body.nextAllowedAt).getTime() - Date.now();
+        expect(wait).toBeGreaterThan(24 * 60 * 60_000 - 60_000);
+        expect(wait).toBeLessThanOrEqual(24 * 60 * 60_000);
+      });
+
+      it("counts only starts from the last 24 hours", async () => {
+        const redis = app.get(SharedRedis);
+        const day = 24 * 60 * 60_000;
+        await redis.zadd(
+          `export:full-starts:${projectId}`,
+          Date.now() - day - 1_000,
+          "yesterday",
+          Date.now() - 60_000,
+          "a-minute-ago",
+        );
+
+        const res = await allowanceOf("yavin-world").expect(200);
+
+        expect(res.body).toEqual({
+          state: "allowed",
+          reason: null,
+          nextAllowedAt: null,
+          startsUsed: 1,
+          startsRemaining: 2,
+        });
+      });
+
+      it("says the allowance is unknown while Redis cannot answer, though the export itself is allowed", async () => {
+        const redis = app.get(SharedRedis);
+        vi.spyOn(redis, "eval").mockRejectedValue(new Error("Redis is down"));
+        vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+        try {
+          const res = await allowanceOf("yavin-world").expect(200);
+
+          expect(res.body).toEqual({
+            state: "unknown",
+            reason: null,
+            nextAllowedAt: null,
+            startsUsed: null,
+            startsRemaining: null,
+          });
+          await exportOf("yavin-world").expect(200);
+        } finally {
+          vi.restoreAllMocks();
+        }
+      });
+
+      it("refuses someone who cannot export the project", async () => {
+        const stranger = await signIn("stranger@example.com");
+
+        await allowanceOf("yavin-world", stranger).expect(404);
+        await request(app.getHttpServer())
+          .get("/v1/projects/yavin-world/export/allowance")
+          .expect(401);
+      });
     });
   });
 
@@ -1566,6 +1762,17 @@ describe("Project export (integration)", () => {
         imageId,
       ]);
       expect(write.body.message).toBe("This API key is read-only");
+    });
+
+    it("lets a read-only key read the full export allowance", async () => {
+      const key = await readOnlyKey("yavin-world");
+
+      const res = await request(app.getHttpServer())
+        .get("/v1/projects/yavin-world/export/allowance")
+        .set("Authorization", `Bearer ${key}`)
+        .expect(200);
+
+      expect(res.body.state).toBe("allowed");
     });
 
     it("refuses a key that belongs to another project", async () => {

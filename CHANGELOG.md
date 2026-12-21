@@ -67,6 +67,11 @@
 
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
 
+### API
+
+- Refused exports and rate-limited requests carry a code that says why, so backup jobs need not read the message.
+- Backup jobs can check whether a full export is allowed, and when the next one is, without using it.
+
 ### Fixes
 
 - The public wiki no longer gives away a record that the story cutoff hides when a custom field links to it.
