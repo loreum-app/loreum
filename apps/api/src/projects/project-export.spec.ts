@@ -1587,6 +1587,136 @@ describe("Project export (integration)", () => {
         });
       });
 
+      it("drops a start older than a day when it claims one, and allows the export", async () => {
+        const redis = app.get(SharedRedis);
+        const day = 24 * 60 * 60_000;
+        const starts = `export:full-starts:${projectId}`;
+        await redis.zadd(
+          starts,
+          Date.now() - day - 3_000,
+          "expired-1",
+          Date.now() - day - 2_000,
+          "expired-2",
+          Date.now() - day - 1_000,
+          "expired-3",
+        );
+
+        await exportOf("yavin-world").expect(200);
+
+        const left = await redis.zrange(starts, "0", "-1");
+        expect(left).toHaveLength(1);
+        expect(left[0]).not.toMatch(/^expired-/);
+      });
+
+      describe("alongside the 0.12 release during a blue/green deploy", () => {
+        // The 0.12 release's full export scripts, copied from origin/main.
+        // Both releases run against the same Redis keys while a deploy
+        // switches slots, so each must read the starts and completion the
+        // other records the same way. Keep this text as 0.12 shipped it.
+        const OLD_LIMIT = `
+local done = redis.call("PTTL", KEYS[1])
+if done > 0 then return {1, done} end
+redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", ARGV[1] - ARGV[2])
+if redis.call("ZCARD", KEYS[2]) >= tonumber(ARGV[3]) then
+  local oldest = redis.call("ZRANGE", KEYS[2], 0, 0, "WITHSCORES")
+  return {2, tonumber(oldest[2]) + ARGV[2] - ARGV[1]}
+end`;
+        const OLD_REFUSAL = `${OLD_LIMIT}
+return {0, 0}`;
+        const OLD_CLAIM = `${OLD_LIMIT}
+redis.call("ZADD", KEYS[2], ARGV[1], ARGV[4])
+redis.call("PEXPIRE", KEYS[2], ARGV[2])
+return {0, 0}`;
+        const day = 24 * 60 * 60_000;
+
+        /** Runs a 0.12 script at `now`, as that release called it. */
+        function runOld(script: string, now: number, id = "old") {
+          return app
+            .get(SharedRedis)
+            .eval(
+              script,
+              2,
+              `export:full:${projectId}`,
+              `export:full-starts:${projectId}`,
+              now,
+              day,
+              MAX_FULL_EXPORT_STARTS,
+              id,
+            ) as Promise<[number, number]>;
+        }
+
+        it("reads the starts the 0.12 release claimed as that release does", async () => {
+          const now = Date.now();
+          for (const hoursAgo of [3, 2, 1]) {
+            expect(
+              await runOld(
+                OLD_CLAIM,
+                now - hoursAgo * 3_600_000,
+                `h${hoursAgo}`,
+              ),
+            ).toEqual([0, 0]);
+          }
+
+          const allowance = (await allowanceOf("yavin-world").expect(200)).body;
+          const checked = Date.now();
+          const [limit, waitMs] = await runOld(OLD_REFUSAL, checked);
+
+          expect(allowance).toEqual({
+            state: "refused",
+            reason: "full_export_starts_used",
+            nextAllowedAt: new Date(now - 3 * 3_600_000 + day).toISOString(),
+            startsUsed: 3,
+            startsRemaining: 0,
+          });
+          expect([limit, checked + waitMs]).toEqual([
+            2,
+            now - 3 * 3_600_000 + day,
+          ]);
+        });
+
+        it("has the 0.12 release read a start and completion this release recorded as this release does", async () => {
+          await exportOf("yavin-world").expect(200);
+          await completionRecorded();
+
+          const allowance = (await allowanceOf("yavin-world").expect(200)).body;
+          const checked = Date.now();
+          const [limit, waitMs] = await runOld(OLD_REFUSAL, checked);
+
+          expect(allowance.reason).toBe("full_export_used");
+          expect(limit).toBe(1);
+          expect(
+            Math.abs(checked + waitMs - Date.parse(allowance.nextAllowedAt)),
+          ).toBeLessThan(1_000);
+
+          // Once the day's completion has passed, both see one start used.
+          await app.get(SharedRedis).del(`export:full:${projectId}`);
+          expect(await runOld(OLD_REFUSAL, Date.now())).toEqual([0, 0]);
+          expect((await allowanceOf("yavin-world").expect(200)).body).toEqual({
+            state: "allowed",
+            reason: null,
+            nextAllowedAt: null,
+            startsUsed: 1,
+            startsRemaining: 2,
+          });
+        });
+
+        it("ignores starts the 0.12 release claimed over a day ago, as that release does", async () => {
+          const longAgo = Date.now() - day - 60_000;
+          for (const n of [1, 2, 3]) {
+            await runOld(OLD_CLAIM, longAgo - n * 1_000, `old-${n}`);
+          }
+
+          expect((await allowanceOf("yavin-world").expect(200)).body).toEqual({
+            state: "allowed",
+            reason: null,
+            nextAllowedAt: null,
+            startsUsed: 0,
+            startsRemaining: 3,
+          });
+          expect(await runOld(OLD_REFUSAL, Date.now())).toEqual([0, 0]);
+        });
+      });
+
       it("says the allowance is unknown while Redis cannot answer, though the export itself is allowed", async () => {
         const redis = app.get(SharedRedis);
         vi.spyOn(redis, "eval").mockRejectedValue(new Error("Redis is down"));

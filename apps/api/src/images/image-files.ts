@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import type { Readable } from "stream";
 import { imageSize } from "image-size";
 
 /**
@@ -8,6 +9,13 @@ import { imageSize } from "image-size";
  */
 export function fileSha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** As fileSha256, for bytes read from a stream, hashed as they arrive. */
+export async function streamSha256(body: Readable): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of body) hash.update(chunk as Uint8Array);
+  return hash.digest("hex");
 }
 
 /** Largest accepted upload, in bytes. */

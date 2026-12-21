@@ -347,8 +347,8 @@ Whether the project may have a full export now, without starting one. The same p
 }
 ```
 
-- `state` is `allowed`, `refused`, or `unknown`. A full export can still be refused with `export_running` or `rate_limited` while the state is `allowed`.
-- `reason` is `full_export_used` or `full_export_starts_used` while refused, and otherwise `null`.
+- `state` is `allowed`, `refused`, or `unknown`. A full export can still be refused with `export_running`, `rate_limited`, or `server_busy` while the state is `allowed`.
+- `reason` is `full_export_used` or `full_export_starts_used` while refused, and otherwise `null`. It describes an unconditional full export: a conditional one (with `If-None-Match`) can still get a `304` while the state is `refused`, because a `304` counts against neither limit.
 - `nextAllowedAt` is when a full export is next allowed while refused, and otherwise `null`.
 - `startsUsed` and `startsRemaining` count the full exports started in the last 24 hours, completed or not, out of 3. A project that had a completed full export is refused even with starts remaining.
 - `unknown` means the API cannot read the counters (Redis is unavailable), and every other field is `null`. While that lasts, full exports are allowed, as rate limits are, but the API does not know whether they will still be allowed once the counters are back.

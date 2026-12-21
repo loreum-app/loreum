@@ -1,11 +1,12 @@
 import { PrismaClient } from "../../generated/prisma/client";
-import { fileSha256 } from "./image-files";
+import { streamSha256 } from "./image-files";
 import { ImageStorage } from "./image-storage";
 
 const BATCH = 50;
 /**
- * Files read from storage at once. Each read is mostly waiting on R2, and a
- * file is at most 8 MB, so this bounds memory to about 64 MB.
+ * Files read from storage at once. Each read is mostly waiting on R2. A file
+ * is hashed as its bytes arrive and never held whole, so memory stays small
+ * whatever the files' size.
  */
 const READS_AT_ONCE = 8;
 
@@ -97,7 +98,7 @@ async function fingerprint(
     if (!(await rowExists(prisma, file))) return false;
     throw new Error(`no object at ${file.storageKey}`);
   }
-  const sha256 = fileSha256(Buffer.concat(await body.toArray()));
+  const sha256 = await streamSha256(body);
   // Matching the storage key as well keeps the hash on the row of the bytes
   // it was computed from.
   const { count } =
