@@ -1,4 +1,14 @@
+import { createHash } from "crypto";
 import { imageSize } from "image-size";
+
+/**
+ * The fingerprint stored with each image file (Image.sha256 and
+ * ImageVariant.sha256): the SHA-256 of exactly the bytes written to storage,
+ * in lowercase hex.
+ */
+export function fileSha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
 
 /** Largest accepted upload, in bytes. */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;

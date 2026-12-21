@@ -330,6 +330,8 @@ describe("Project export (integration)", () => {
             width: 8,
             height: 8,
             etag: `"${imageId}"`,
+            // Its value is checked in image-sha256.spec.ts.
+            sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
             downloadUrl: `https://storage.test/${storageKey}?X-Amz-Expires=3600&X-Amz-Signature=test`,
           },
         ],

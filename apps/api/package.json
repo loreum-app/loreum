@@ -23,7 +23,8 @@
     "db:backfill-actor-users": "tsx prisma/backfill-actor-users.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
-    "images:backfill-variants": "tsx scripts/backfill-image-variants.ts"
+    "images:backfill-variants": "tsx scripts/backfill-image-variants.ts",
+    "images:backfill-sha256": "tsx scripts/backfill-image-sha256.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",

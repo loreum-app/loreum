@@ -274,6 +274,7 @@ pnpm --filter api db:backfill-slugs --apply
 pnpm --filter api db:backfill-name-slugs --apply
 pnpm --filter api db:backfill-event-locations
 pnpm --filter api db:backfill-actor-users
+pnpm --filter api images:backfill-sha256
 
 # Start production
 pnpm --filter api start
@@ -301,6 +302,7 @@ fresh database, is harmless.
 | Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
 | Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                   |
 | Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`    | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                   |
+| Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`         | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables; about 8 files are read at once. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them.                                                              |
 | History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`        | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                        |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
@@ -350,6 +352,8 @@ note and needs a maintenance window.
      - `20261231000700_record_secrets` adds `secret`, false by default, to
        `entities`, `relationships`, `eras`, `timeline_events`, and
        `lore_articles`.
+     - `20261231000800_image_sha256` adds the nullable `sha256` to `images`
+       and `image_variants`.
   4. Wait until the deploy has finished and the previous slot is drained:
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,
@@ -362,7 +366,14 @@ note and needs a maintenance window.
      checkout, to record the person behind history entries written before
      the switch. It is safe to re-run, so run it again after any rollback
      and roll forward.
-  7. Set `COLLABORATION_ENABLED=true` in `/opt/loreum-shared/env/api.env`
+  7. Run `pnpm --filter api images:backfill-sha256` in the live slot's
+     checkout, with the R2 variables set, to store the fingerprint of image
+     files stored before the switch, including any the previous release
+     stored during the deploy. It reads every such file from R2 once; see
+     "Backfills" for its running time. It is safe to re-run and to run
+     while the API serves, so run it again after any rollback and roll
+     forward.
+  8. Set `COLLABORATION_ENABLED=true` in `/opt/loreum-shared/env/api.env`
      and restart the live slot's API
      (`pm2 restart loreum-api-<slot> --update-env`), which drops requests
      for up to a minute (see "Blue/green deploys"). Until the flag is on,

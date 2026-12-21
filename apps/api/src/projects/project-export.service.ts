@@ -124,7 +124,10 @@ const EXPORTED_IMAGE = {
   height: true,
   createdAt: true,
   storageKey: true,
-  variants: { select: { width: true, byteSize: true, storageKey: true } },
+  sha256: true,
+  variants: {
+    select: { width: true, byteSize: true, storageKey: true, sha256: true },
+  },
 } as const;
 
 const SECTIONS: Section[] = [
@@ -790,7 +793,7 @@ export class ProjectExportService {
     image: Prisma.ImageGetPayload<{ select: typeof EXPORTED_IMAGE }>,
     expiresIn: number,
   ) {
-    const { storageKey, variants, ...fields } = image;
+    const { storageKey, sha256, variants, ...fields } = image;
     const link = (key: string) => this.images.downloadUrl(key, expiresIn);
     return {
       ...fields,
@@ -803,6 +806,7 @@ export class ProjectExportService {
           width: image.width,
           height: image.height,
           etag: `"${image.id}"`,
+          sha256,
           downloadUrl: await link(storageKey),
         },
         ...(await Promise.all(
@@ -814,6 +818,7 @@ export class ProjectExportService {
               byteSize: variant.byteSize,
               width: variant.width,
               etag: `"${image.id}@w${variant.width}"`,
+              sha256: variant.sha256,
               downloadUrl: await link(variant.storageKey),
             })),
         )),
@@ -1328,6 +1333,14 @@ export class ProjectExportService {
       // The variant backfill stores copies without touching their image.
       imageVariants: await tx.imageVariant.count({
         where: { image: inProject },
+      }),
+      // The fingerprint backfill fills in sha256 without touching anything
+      // else either.
+      fingerprintedImages: await tx.image.count({
+        where: { ...inProject, sha256: { not: null } },
+      }),
+      fingerprintedVariants: await tx.imageVariant.count({
+        where: { image: inProject, sha256: { not: null } },
       }),
     };
     const hash = createHash("sha256").update(JSON.stringify(fingerprint));
