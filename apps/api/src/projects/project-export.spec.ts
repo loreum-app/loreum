@@ -1692,6 +1692,38 @@ describe("Project export (integration)", () => {
       expect(res.body.missing).toEqual([otherImage]);
     });
 
+    it("changes neither the export's ETag, its cursor, nor the full export allowance", async () => {
+      const full = await exportOf("yavin-world").expect(200);
+      await completionRecorded();
+      const allowance = () =>
+        request(app.getHttpServer())
+          .get("/v1/projects/yavin-world/export/allowance")
+          .set("Cookie", owner.cookie)
+          .expect(200);
+      const before = (await allowance()).body;
+
+      await renew("yavin-world", [imageId]).expect(200);
+
+      const after = (await allowance()).body;
+      // nextAllowedAt is read from the key's remaining time, to the
+      // millisecond, so two reads may differ by one.
+      expect({ ...after, nextAllowedAt: undefined }).toEqual({
+        ...before,
+        nextAllowedAt: undefined,
+      });
+      expect(
+        Math.abs(
+          Date.parse(after.nextAllowedAt) - Date.parse(before.nextAllowedAt),
+        ),
+      ).toBeLessThanOrEqual(5);
+      expect(before.state).toBe("refused");
+      await exportOf("yavin-world", {
+        "If-None-Match": full.headers.etag as string,
+      })
+        .query({ since: full.body.cursor })
+        .expect(304);
+    });
+
     it("refuses to renew links without authentication or for someone else's project", async () => {
       const stranger = await signIn("stranger@example.com");
 

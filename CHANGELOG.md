@@ -62,6 +62,7 @@
 
 - The documentation has guides to sheets, to members and players, and to maps and journeys.
 - The Features section has a page for maps and journeys.
+- The API reference explains how the export format may change within a version, and that renewing image links changes nothing in the world.
 
 ### Admin
 

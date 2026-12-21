@@ -325,9 +325,13 @@ Each refusal's body is `{ statusCode, error, message }`, and `error` is one of t
 | 410    | `cursor_too_old`          | `since` was issued more than a week ago, or reaches past the history the project keeps; run a full export instead | -                                      |
 | 400    | `cursor_invalid`          | `since` is not a cursor this server issued for this project                                                       | -                                      |
 
+##### Export format and compatibility
+
+`format` is always `loreum-export`, and `version` is the version of the document's shape, now `1`. Within a version, new fields and new collections may be added to any record or to the document. A client should keep fields it does not know when it stores or restores an export, and should not fail on them. Removing a field or collection, or changing what a field means, raises `version`. Every export's `ETag` depends on the version, so the first export after a change of version is a `200`.
+
 #### `POST /projects/:slug/export/image-links` - Built
 
-Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. The same people and keys as the export can call it, with the export's rate limit. Download links are never logged.
+Fresh `downloadUrl`s for a long backup whose links expired, without another full export. The body is `{ "imageIds": [...] }` (1 to 500 ids from an export). The answer is `{ imageLinksExpireAt, images, missing }`: `images` has one entry per image of the project in the same shape as the export's, and `missing` lists ids that are not images of this project. The same people and keys as the export can call it, with the export's rate limit. Download links are never logged. Renewing links reads the image list and signs new links; it changes nothing in the project, so the project's `ETag`, the cursors already issued, and the full export allowance stay as they were. Only the request counts against the export rate limit. An ETag or cursor that does change between two exports changed because of edits or image processing in between, such as an upload or the operator's backfill of resized copies.
 
 #### `GET /projects/:slug/export/allowance` - Built
 
