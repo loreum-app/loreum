@@ -353,7 +353,10 @@ note and needs a maintenance window.
        `entities`, `relationships`, `eras`, `timeline_events`, and
        `lore_articles`.
      - `20261231000800_image_sha256` adds the nullable `sha256` to `images`
-       and `image_variants`.
+       and `image_variants`. The export's ETag now also counts the files
+       that have one, so every project's ETag changes once with this
+       release, and again as the backfill fills them in: a backup client's
+       next conditional export is a `200`.
   4. Wait until the deploy has finished and the previous slot is drained:
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,
