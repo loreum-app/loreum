@@ -50,7 +50,7 @@ const MIRA = {
 
 function invitePreview(matchesYou: boolean | null): InvitePreview {
   return {
-    world: { name: "Saltmere", kind: "GAME" },
+    world: { name: "Saltmere", kind: "TABLETOP" },
     role: "PLAYER",
     isAdmin: false,
     invitedBy: "Dana",

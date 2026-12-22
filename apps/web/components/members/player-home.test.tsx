@@ -29,7 +29,7 @@ describe("PlayerHome", () => {
   it("lists the player's characters as links to their pages", () => {
     render(
       <PlayerHome
-        membership={playerIn("GAME", [
+        membership={playerIn("TABLETOP", [
           { id: "kael", slug: "kael", name: "Kael" },
           { id: "orrin", slug: "orrin-vash", name: "Orrin Vash" },
         ])}
@@ -48,7 +48,7 @@ describe("PlayerHome", () => {
   });
 
   it("introduces the world by name and description", () => {
-    render(<PlayerHome membership={playerIn("GAME", [])} />);
+    render(<PlayerHome membership={playerIn("TABLETOP", [])} />);
 
     expect(
       screen.getByRole("heading", { level: 1, name: "Saltmere" }),
@@ -58,7 +58,7 @@ describe("PlayerHome", () => {
   });
 
   it("says when the GM hasn't assigned a character yet", () => {
-    render(<PlayerHome membership={playerIn("GAME", [])} />);
+    render(<PlayerHome membership={playerIn("TABLETOP", [])} />);
 
     expect(
       within(screen.getByRole("region", { name: "My characters" })).getByText(

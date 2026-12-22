@@ -257,11 +257,11 @@ Create a new project.
 | `description` | string | no       | max 2000 chars                                   |
 | `visibility`  | enum   | no       | `PRIVATE` (default), `PUBLIC`, `UNLISTED`        |
 | `theme`       | enum   | no       | `loreum` (default), `flat`, `fantasy`, `console` |
-| `kind`        | enum   | no       | `STORY` (default) or `GAME`                      |
+| `kind`        | enum   | no       | `STORY` (default), `TABLETOP`, or `VIDEO_GAME`   |
 
 **Response:** 201, project object (slug auto-generated from name).
 
-`kind` says whether the world is a story or a game, which decides what members are called: Authors and Readers in a story, GMs and Players in a game. A world made from a template takes the template's kind unless the request sends one.
+`kind` is the world's type, which decides what members are called: Authors and Readers in a story, GMs and Players in a tabletop game, Designers and Readers in a video game. A world made from a template takes the template's kind unless the request sends one.
 
 #### `GET /projects` - Built
 
@@ -339,16 +339,16 @@ Whether the project may have a full export now, without starting one. The same p
 
 Update a project. Needs [admin rights](#world-access).
 
-| Field                   | Type    | Required | Validation                                                                                                              |
-| ----------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `name`                  | string  | no       | 1-100 chars                                                                                                             |
-| `description`           | string  | no       | max 2000 chars                                                                                                          |
-| `visibility`            | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                                                         |
-| `usePronouns`           | boolean | no       | The "Use pronouns" setting                                                                                              |
-| `theme`                 | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history.                                                        |
-| `kind`                  | enum    | no       | `STORY` or `GAME`. Not recorded in history.                                                                             |
-| `playersSeePartySheets` | boolean | no       | Games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
-| `playersSeeNpcSheets`   | boolean | no       | Games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
+| Field                   | Type    | Required | Validation                                                                                                                       |
+| ----------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                  | string  | no       | 1-100 chars                                                                                                                      |
+| `description`           | string  | no       | max 2000 chars                                                                                                                   |
+| `visibility`            | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                                                                  |
+| `usePronouns`           | boolean | no       | The "Use pronouns" setting                                                                                                       |
+| `theme`                 | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history.                                                                 |
+| `kind`                  | enum    | no       | `STORY`, `TABLETOP`, or `VIDEO_GAME`. Not recorded in history.                                                                   |
+| `playersSeePartySheets` | boolean | no       | Tabletop games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
+| `playersSeeNpcSheets`   | boolean | no       | Tabletop games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
 
 Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
@@ -1260,7 +1260,7 @@ Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an 
 
 ### Members and invites
 
-These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed-in session: API keys and AI connections can't manage who belongs to a world, so none of these routes has an MCP tool. The levels are those of [World access](#world-access). Role names in messages follow the world's `kind`: Authors and Readers in a story, GMs and Players in a game.
+These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed-in session: API keys and AI connections can't manage who belongs to a world, so none of these routes has an MCP tool. The levels are those of [World access](#world-access). Role names in messages follow the world's `kind`: Authors and Readers in a story, GMs and Players in a tabletop game, Designers and Readers in a video game.
 
 #### `GET /projects/:projectSlug/members` - Built
 

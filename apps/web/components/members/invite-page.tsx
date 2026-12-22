@@ -11,7 +11,7 @@ import type {
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { roleLabel, withArticle } from "@/lib/members";
+import { playedAtTable, roleLabel, withArticle } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { signUpPath } from "@/lib/return-to";
 import { AuthShell } from "@/components/auth-shell";
@@ -167,7 +167,7 @@ export function InvitePage({ token }: { token: string }) {
         <p className="text-sm text-muted-foreground">
           {preview.role === "AUTHOR"
             ? `${role}s edit the whole world and see everything in it.`
-            : preview.world.kind === "GAME"
+            : playedAtTable(preview.world.kind)
               ? `${role}s edit the characters assigned to them. Joining is free.`
               : `${role}s read the world. Joining is free.`}
         </p>

@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/custom-types-context", () => ({
   useCustomTypes: () => ({ types: [{ slug: "creatures", name: "Beasts" }] }),
 }));
-let kind = "GAME";
+let kind = "TABLETOP";
 vi.mock("@/lib/project-context", () => ({
   useProject: () => ({ project: { kind } }),
 }));
@@ -38,7 +38,7 @@ function show(path: string, ...names: { name?: string; path?: string }[]) {
 
 beforeEach(() => {
   document.title = "Loreum";
-  kind = "GAME";
+  kind = "TABLETOP";
 });
 
 describe("the browser title in the workspace", () => {

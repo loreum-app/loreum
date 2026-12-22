@@ -21,7 +21,13 @@ import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
 import { api, ApiError } from "@/lib/api";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { roleLabel, setupLabel, useWorldAccess } from "@/lib/members";
+import {
+  playedAtTable,
+  roleLabel,
+  setupLabel,
+  useWorldAccess,
+  WORLD_KINDS,
+} from "@/lib/members";
 import { useProject } from "@/lib/project-context";
 import { customDateLabel, type TimelineConfig } from "@/lib/timeline-dates";
 import {
@@ -48,8 +54,8 @@ function messageOf(err: unknown, fallback: string): string {
 }
 
 /**
- * Everything that decides what a world's players (a story's readers) see and
- * may do, on one page: whether the world is a game or a story, whose sheets
+ * Everything that decides what a world's players (or readers) see and
+ * may do, on one page: the world's type, whose sheets
  * players see, which sheets the public wiki shows, secrets and the story
  * cutoff, and each player's switches. Every switch saves at once.
  */
@@ -57,7 +63,7 @@ export function WorldSetupPanel() {
   const { project } = useProject();
   const { isAdmin, canAuthor } = useWorldAccess();
   const kind = usePlainProjectSetting("kind");
-  const game = project.kind === "GAME";
+  const game = playedAtTable(project.kind);
   const player = roleLabel(project.kind, "PLAYER");
   const players = `${player.toLowerCase()}s`;
   const canAdminister = isAdmin && canAuthor;
@@ -78,35 +84,36 @@ export function WorldSetupPanel() {
         )}
       </div>
 
-      <SignalPanel label="Game or story">
+      <SignalPanel label="World type">
         <div className="space-y-2 p-4">
           <Select
             value={project.kind}
             disabled={!canAdminister || kind.saving}
             onValueChange={(v) => {
-              if (v === "STORY" || v === "GAME") void kind.save(v);
+              const picked = WORLD_KINDS.find((k) => k.value === v);
+              if (picked) void kind.save(picked.value);
             }}
           >
-            <SelectTrigger aria-label="What this world is" className="w-auto">
+            <SelectTrigger aria-label="World type" className="w-auto">
               <SelectValue>
-                {(v: string) =>
-                  v === "GAME"
-                    ? "A game: GMs and Players"
-                    : "A story: Authors and Readers"
-                }
+                {(v: string) => {
+                  const picked = WORLD_KINDS.find((k) => k.value === v);
+                  return picked ? kindOption(picked) : "";
+                }}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="STORY">
-                A story: Authors and Readers
-              </SelectItem>
-              <SelectItem value="GAME">A game: GMs and Players</SelectItem>
+              {WORLD_KINDS.map((k) => (
+                <SelectItem key={k.value} value={k.value}>
+                  {kindOption(k)}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">
             {game
-              ? "In a story, readers see the same sheets as the public wiki, NPCs' included."
-              : "In a game, you also choose whether players see the party's sheets and NPCs' sheets."}
+              ? "In a story or a video game, readers see the same sheets as the public wiki, NPCs' included."
+              : "In a tabletop game, you also choose whether players see the party's sheets and NPCs' sheets."}
           </p>
           <SaveError message={kind.error} />
         </div>
@@ -137,6 +144,11 @@ export function WorldSetupPanel() {
       <PlayerSwitches canChange={isAdmin} player={player} />
     </div>
   );
+}
+
+/** "Tabletop game: GMs and Players". */
+function kindOption({ value, name }: (typeof WORLD_KINDS)[number]): string {
+  return `${name}: ${roleLabel(value, "AUTHOR")}s and ${roleLabel(value, "PLAYER")}s`;
 }
 
 function SaveError({ message }: { message: string | null }) {

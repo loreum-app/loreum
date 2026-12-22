@@ -34,7 +34,12 @@ import {
 import { Switch } from "@loreum/ui/switch";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { INVITE_EXPIRY_DAYS, roleLabel, withArticle } from "@/lib/members";
+import {
+  INVITE_EXPIRY_DAYS,
+  playedAtTable,
+  roleLabel,
+  withArticle,
+} from "@/lib/members";
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -184,7 +189,7 @@ export function InviteDialog({
             {choice(
               "PLAYER",
               player,
-              `${world.kind === "GAME" ? "Edits only the characters you assign." : "Reads the world."} Free for them.${places === null ? "" : ` ${places} of ${allowance.players.limit} places free.`}`,
+              `${playedAtTable(world.kind) ? "Edits only the characters you assign." : "Reads the world."} Free for them.${places === null ? "" : ` ${places} of ${allowance.players.limit} places free.`}`,
               false,
             )}
             {choice(
@@ -244,7 +249,7 @@ export function InviteDialog({
                 />
               </div>
 
-              {role === "PLAYER" && world.kind === "GAME" && (
+              {role === "PLAYER" && playedAtTable(world.kind) && (
                 <div className="space-y-2">
                   <Label htmlFor="invite-character">
                     Character{" "}

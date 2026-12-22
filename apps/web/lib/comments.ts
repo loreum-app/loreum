@@ -4,19 +4,28 @@ import type {
   RecordLabel,
   WorldKind,
 } from "@loreum/types";
+import { playedAtTable, roleLabel } from "@/lib/members";
 import { entityPath } from "@/lib/references";
 
 /**
  * What a comment's audience is called: "To the table" and "To the GM only"
- * in a game, "To everyone" and "To the authors only" in a story.
+ * in a tabletop game, "To everyone" and "To the authors only" in a story.
  */
 export function commentAudienceLabel(
   kind: WorldKind,
   audience: CommentAudience,
 ): string {
   if (audience === "TABLE")
-    return kind === "GAME" ? "To the table" : "To everyone";
-  return kind === "GAME" ? "To the GM only" : "To the authors only";
+    return playedAtTable(kind) ? "To the table" : "To everyone";
+  return playedAtTable(kind)
+    ? "To the GM only"
+    : `To the ${authorsInText(kind)} only`;
+}
+
+/** "GMs", "authors", or "designers", inside a sentence. */
+function authorsInText(kind: WorldKind): string {
+  const plural = `${roleLabel(kind, "AUTHOR")}s`;
+  return plural === "GMs" ? plural : plural.toLowerCase();
 }
 
 /** Who reads a note with this audience. */
@@ -28,9 +37,9 @@ export function noteAudienceLabel(
     case "PRIVATE":
       return "Only you";
     case "GM":
-      return kind === "GAME" ? "You and the GMs" : "You and the authors";
+      return `You and the ${authorsInText(kind)}`;
     case "PARTY":
-      return kind === "GAME" ? "The party" : "Everyone in the world";
+      return playedAtTable(kind) ? "The party" : "Everyone in the world";
   }
 }
 

@@ -36,7 +36,7 @@ const SALTMERE: Project = {
   visibility: "PRIVATE",
   ownerId: "dana",
   usePronouns: false,
-  kind: "GAME",
+  kind: "TABLETOP",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
   theme: "loreum",
@@ -88,7 +88,7 @@ function membersResponse(
   overrides: Partial<WorldMembersResponse> = {},
 ): WorldMembersResponse {
   return {
-    world: { slug: "saltmere", name: "Saltmere", kind: "GAME" },
+    world: { slug: "saltmere", name: "Saltmere", kind: "TABLETOP" },
     viewer,
     members: [DANA, RAVI, PRIYA, MIRA],
     invites: [],

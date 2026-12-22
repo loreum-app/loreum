@@ -63,7 +63,7 @@ function renderEditor(
   render(
     <NoteEditor
       projectSlug="saltmere"
-      kind="GAME"
+      kind="TABLETOP"
       note={note}
       canWriteParty
       isAuthor={isAuthor}
@@ -167,7 +167,7 @@ describe("NoteEditor", () => {
     render(
       <NoteEditor
         projectSlug="saltmere"
-        kind="GAME"
+        kind="TABLETOP"
         note={{
           ...SESSION_NOTE,
           event: null,

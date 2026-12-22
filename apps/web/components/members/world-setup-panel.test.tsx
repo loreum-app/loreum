@@ -32,7 +32,7 @@ const SALTMERE: Project = {
   visibility: "PRIVATE",
   ownerId: "dana",
   usePronouns: false,
-  kind: "GAME",
+  kind: "TABLETOP",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
   theme: "loreum",
@@ -210,23 +210,33 @@ describe("WorldSetupPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers no party or NPC switches in a story", async () => {
-    serve();
-    render(<Setup world={{ kind: "STORY" }} admin />);
+  it.each([
+    ["STORY", "Story: Authors and Readers"],
+    ["VIDEO_GAME", "Video game: Designers and Readers"],
+  ] as const)(
+    "offers no party or NPC switches in a %s world",
+    async (kind, type) => {
+      serve();
+      render(<Setup world={{ kind }} admin />);
 
-    expect(
-      screen.getByRole("heading", { name: "Reader setup" }),
-    ).toBeInTheDocument();
-    expect(Object.keys(await switches())).toEqual([
-      "Characters",
-      "Locations",
-      "Organizations",
-      "Creatures",
-      "Comment for Mira Okafor",
-      "Party notes for Mira Okafor",
-      "AI apps for Mira Okafor",
-    ]);
-  });
+      expect(
+        screen.getByRole("combobox", { name: "World type" }),
+      ).toHaveTextContent(type);
+
+      expect(
+        screen.getByRole("heading", { name: "Reader setup" }),
+      ).toBeInTheDocument();
+      expect(Object.keys(await switches())).toEqual([
+        "Characters",
+        "Locations",
+        "Organizations",
+        "Creatures",
+        "Comment for Mira Okafor",
+        "Party notes for Mira Okafor",
+        "AI apps for Mira Okafor",
+      ]);
+    },
+  );
 
   it("warns that a published wiki still shows NPC sheets, until characters are turned off there", async () => {
     serve({
