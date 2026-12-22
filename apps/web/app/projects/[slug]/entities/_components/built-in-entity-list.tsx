@@ -15,6 +15,7 @@ import { EditBuiltInTypeDialog } from "@/components/dialogs/edit-built-in-type-d
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { designerPath, entityTypeRoute } from "@/lib/sheet-designer";
+import { useMembership } from "@/lib/members";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 
@@ -69,6 +70,10 @@ export function BuiltInEntityList({
   /** The kind the list shows; "" for every entity, NO_KIND for none. */
   const [kindFilter, setKindFilter] = useState("");
   const readOnly = useWorldReadOnly();
+  const membership = useMembership();
+  const yours = new Set(
+    membership?.role === "PLAYER" ? membership.characters.map((c) => c.id) : [],
+  );
   const [showHidden, setShowHidden] = useState(false);
   const iconColor = useBuiltInTypeColor(type);
   const iconStyle = iconColor ? { color: iconColor } : undefined;
@@ -249,6 +254,7 @@ export function BuiltInEntityList({
                   (fact): fact is string => Boolean(fact),
                 ),
                 secret: entity.secret,
+                yours: yours.has(entity.id),
               }))}
             />
           </>

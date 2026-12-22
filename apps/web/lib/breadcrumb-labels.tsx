@@ -50,9 +50,13 @@ export function useBreadcrumbLabels(): Labels {
   return useContext(BreadcrumbLabelsContext)?.labels ?? {};
 }
 
-/** Shows `label` for the current page's breadcrumb segment while mounted. */
-export function useBreadcrumbLabel(label: string | undefined) {
-  const href = useDecodedPathname();
+/**
+ * Shows `label` for the current page's breadcrumb segment while mounted, or
+ * for the segment at `path`, such as the work a scene belongs to.
+ */
+export function useBreadcrumbLabel(label: string | undefined, path?: string) {
+  const pathname = useDecodedPathname();
+  const href = path ?? pathname;
   const setLabel = useContext(BreadcrumbLabelsContext)?.setLabel;
   useEffect(() => {
     if (!setLabel || !label) return;

@@ -143,10 +143,6 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",
   "DELETE auth/sessions": "Account-level: sign-in sessions.",
   "POST auth/logout": "Account-level: sign-in sessions.",
-  "POST auth/pending-signup":
-    "Account-level: confirming a new account in the browser.",
-  "DELETE auth/pending-signup":
-    "Account-level: cancelling a new account in the browser.",
   "POST auth/email-verification/code": "Account-level: email verification.",
   "POST auth/email-verification/verify": "Account-level: email verification.",
   "PUT auth/email-verification/email": "Account-level: email verification.",

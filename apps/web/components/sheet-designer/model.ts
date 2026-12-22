@@ -394,7 +394,12 @@ export function designProblems(
     const { field } = draft;
     const name = field.label.trim() ? `"${field.label.trim()}"` : "A field";
     if (!field.label.trim()) add(draft.uid, "Every field needs a name.");
-    if (!draft.saved && !KEY_PATTERN.test(field.key)) {
+    // The key is made from the name, so a field with neither needs only a name.
+    if (
+      !draft.saved &&
+      (field.key || field.label.trim()) &&
+      !KEY_PATTERN.test(field.key)
+    ) {
       add(
         draft.uid,
         `The key "${field.key}" must be lowercase letters, digits, and single underscores, such as shield_strength.`,
@@ -561,6 +566,31 @@ export function moveDraft(
 }
 
 /**
+ * Moves a draft to the place of another in the same group: below it when
+ * moving down, above it when moving up, as the drag showed it.
+ */
+export function moveDraftOver(
+  drafts: readonly FieldDraft[],
+  uid: number,
+  over: number,
+): FieldDraft[] {
+  const ordered = inDisplayOrder(drafts);
+  const from = ordered.findIndex((d) => d.uid === uid);
+  const to = ordered.findIndex((d) => d.uid === over);
+  const moving = ordered[from];
+  const target = ordered[to];
+  if (!moving || !target) return ordered;
+  if (
+    draftPlacement(moving) !== draftPlacement(target) ||
+    draftSection(moving) !== draftSection(target)
+  ) {
+    return ordered;
+  }
+  const rest = ordered.filter((d) => d.uid !== uid);
+  return [...rest.slice(0, to), moving, ...rest.slice(to)];
+}
+
+/**
  * Moves a dragged draft before another, into that draft's part of the page
  * and section, or to the end of a group when `before` is null.
  */
@@ -601,6 +631,69 @@ export function dropDraft(
     at = groupEnd === -1 ? rest.length : groupEnd;
   }
   return inDisplayOrder([...rest.slice(0, at), moved, ...rest.slice(at)]);
+}
+
+/** Everything about a draft except where it is in the list. */
+function draftContent(draft: FieldDraft): string {
+  return JSON.stringify([
+    { ...toDefinition(draft), placement: undefined, section: undefined },
+    draft.numbers,
+    draft.options.map((o) => o.value),
+  ]);
+}
+
+/**
+ * The unsaved changes to a type's fields in words, such as "1 field added,
+ * 2 edited, 1 moved", or null when there are none. A field counts as moved
+ * when its part of the page or section changed, or when it is one of the
+ * fewest whose move explains the new order.
+ */
+export function describeFieldChanges(
+  saved: readonly FieldDraft[],
+  drafts: readonly FieldDraft[],
+): string | null {
+  const before = new Map(
+    inDisplayOrder(saved).map((d, i) => [d.uid, { d, i }]),
+  );
+  const now = inDisplayOrder(drafts);
+  const kept = now.flatMap((d) => {
+    const old = before.get(d.uid);
+    return old ? [{ d, old: old.d, was: old.i }] : [];
+  });
+  const stayed = kept.filter(
+    ({ d, old }) =>
+      draftPlacement(d) === draftPlacement(old) &&
+      draftSection(d) === draftSection(old),
+  );
+  // The longest run still in its old relative order did not move.
+  const runs: number[] = [];
+  stayed.forEach(({ was }, i) => {
+    runs[i] =
+      1 +
+      Math.max(
+        0,
+        ...stayed.slice(0, i).map((o, j) => (o.was < was ? runs[j]! : 0)),
+      );
+  });
+  const moved = kept.length - Math.max(0, ...runs);
+  const edited = kept.filter(
+    ({ d, old }) => draftContent(d) !== draftContent(old),
+  ).length;
+  const counts: [number, string][] = [
+    [now.length - kept.length, "added"],
+    [edited, "edited"],
+    [moved, "moved"],
+    [before.size - kept.length, "deleted"],
+  ];
+  const parts = counts.filter(([count]) => count > 0);
+  if (parts.length === 0) return null;
+  return parts
+    .map(([count, what], i) =>
+      i === 0
+        ? `${count} ${count === 1 ? "field" : "fields"} ${what}`
+        : `${count} ${what}`,
+    )
+    .join(", ");
 }
 
 /** What the author changed, for the unsaved-changes check. */

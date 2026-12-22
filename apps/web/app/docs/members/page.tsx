@@ -302,9 +302,8 @@ export default function MembersDocsPage() {
           </>,
           <>
             <Ui>The party</Ui> (<Ui>Everyone in the world</Ui> in a story):
-            everyone in the world, and anyone who may write party notes can edit
-            it. Admins can turn a player&apos;s party notes off with the{" "}
-            <Ui>Party notes</Ui> switch.
+            everyone in the world reads it. Admins can turn a player&apos;s
+            party notes off with the <Ui>Party notes</Ui> switch.
           </>,
         ]}
       />
@@ -320,6 +319,12 @@ export default function MembersDocsPage() {
         party reached the city. Choose the event under <Ui>Session about</Ui>{" "}
         and the real-world date under <Ui>Played on</Ui>. A party session note
         lets the whole table write up a session together.
+      </P>
+      <P>
+        Only the writer of a note can edit it, except a party session note,
+        which anyone who may write party notes can edit. The writer can delete
+        their note, and the owner and GMs with admin rights can delete any note
+        written to the GMs or the party.
       </P>
       <P>
         A GM can copy a session note into the world with <Ui>Add to</Ui> the

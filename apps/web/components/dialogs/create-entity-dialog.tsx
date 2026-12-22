@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type {
   Entity,
   CreateEntityRequest,
   FieldDefinition,
+  FieldType,
 } from "@loreum/types";
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
@@ -70,6 +72,8 @@ interface CreateEntityDialogProps {
 }
 
 const NO_FIELDS: FieldDefinition[] = [];
+/** Fields that take the dialog's full width; the others share a row. */
+const WIDE_FIELDS: FieldType[] = ["textarea", "table"];
 
 export function CreateEntityDialog({
   open,
@@ -253,7 +257,12 @@ export function CreateEntityDialog({
 
   return (
     <Dialog open={open} onOpenChange={guardedOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent
+        className={cn(
+          "max-h-[85vh] overflow-y-auto",
+          showMore ? "sm:max-w-4xl" : "sm:max-w-3xl",
+        )}
+      >
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New {noun}</DialogTitle>
@@ -322,7 +331,21 @@ export function CreateEntityDialog({
 
             {showMore && (
               <div className="space-y-3">
-                {optionalFields.map(fieldInput)}
+                {optionalFields.length > 0 && (
+                  <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {optionalFields.map((field) => (
+                      <div
+                        key={field.key}
+                        className={cn(
+                          "min-w-0",
+                          WIDE_FIELDS.includes(field.type) && "col-span-full",
+                        )}
+                      >
+                        {fieldInput(field)}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label htmlFor="ent-desc">Description</Label>
                   <ReferenceTextarea
@@ -361,7 +384,7 @@ export function CreateEntityDialog({
 
             {/* Character-specific fields */}
             {type === "CHARACTER" && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
                   <Label htmlFor="new-entity-species">Species</Label>
                   <SuggestedValuePicker

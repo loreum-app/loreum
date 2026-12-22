@@ -10,6 +10,13 @@ export const OAUTH_PROVIDERS = [
   "linkedin",
 ] as const satisfies readonly OAuthProvider[];
 
+/** How messages to users name each provider. */
+export const OAUTH_PROVIDER_NAMES: Record<OAuthProvider, string> = {
+  google: "Google",
+  discord: "Discord",
+  linkedin: "LinkedIn",
+};
+
 export function isOAuthProvider(value: string): value is OAuthProvider {
   return (OAUTH_PROVIDERS as readonly string[]).includes(value);
 }

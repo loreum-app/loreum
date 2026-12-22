@@ -2029,7 +2029,7 @@ model MemberNote {
   timelineEventId    String?
   /// Session notes: the day the session was played.
   sessionDate        DateTime?    @db.Date
-  /// Party notes can be edited by others in the party.
+  /// Party session notes can be edited by others in the party.
   lastEditedByUserId String?
   /// Set when an Author/GM copied the note into the world: "TimelineEvent"
   /// (the event's description) or "LoreArticle" (a new article).

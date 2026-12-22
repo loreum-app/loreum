@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
 import { DISCORD_INVITE_URL } from "@/lib/community";
+
+export const metadata: Metadata = { title: "Terms of service · Loreum" };
 
 const sections = [
   {

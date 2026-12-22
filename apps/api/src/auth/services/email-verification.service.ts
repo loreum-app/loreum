@@ -12,6 +12,8 @@ import type { EmailVerificationStatus } from "@loreum/types";
 import { AppConfig } from "../../config/app.config";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { OutgoingMessage } from "../../mail/outbound-mail";
+import { OAUTH_PROVIDER_NAMES } from "../oauth/providers";
+import { lockEmail, providersOfVerifiedAccounts } from "./verified-email";
 
 /** How long a code works after it is sent. */
 export const CODE_TTL_MS = 15 * 60 * 1000;
@@ -138,7 +140,9 @@ export class EmailVerificationService {
    * Marks the address verified when `code` is the code last sent to it.
    * A wrong code counts toward the limit; an expired one, a used-up one, or
    * one sent to an address the account no longer has is refused with a
-   * request to send a new code.
+   * request to send a new code. The right code is refused with 409 when
+   * another account has already verified the address, so nobody ends up with
+   * two accounts; only someone who reads that mail learns of the other one.
    */
   async verify(userId: string, code: string, now = new Date()): Promise<void> {
     const user = await this.prisma.user.findUniqueOrThrow({
@@ -190,15 +194,33 @@ export class EmailVerificationService {
             : "That code no longer works. Send a new one.",
       });
     }
-    await this.prisma.$transaction([
+    await this.prisma.$transaction(async (tx) => {
+      await lockEmail(tx, pending.email);
+      const existing = await providersOfVerifiedAccounts(tx, pending.email);
+      // A parallel request with the same code may have verified this account.
+      const { emailVerified } = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { emailVerified: true },
+      });
+      if (emailVerified) return;
+      if (existing.length > 0) {
+        const names = existing.map(
+          (provider) => OAUTH_PROVIDER_NAMES[provider],
+        );
+        throw new ConflictException({
+          statusCode: 409,
+          error: "account_exists",
+          message: `This email already belongs to a Loreum account that signs in with ${names.join(" or ")}. Sign out and sign in to that account, or change the address here.`,
+        });
+      }
       // Conditional on the address, so a change made meanwhile is not
       // marked verified by the code sent to the old one.
-      this.prisma.user.updateMany({
+      await tx.user.updateMany({
         where: { id: userId, email: pending.email },
         data: { emailVerified: true },
-      }),
-      this.prisma.emailVerification.deleteMany({ where: { userId } }),
-    ]);
+      });
+      await tx.emailVerification.deleteMany({ where: { userId } });
+    });
   }
 
   /**

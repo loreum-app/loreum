@@ -5,6 +5,7 @@
 ### Sheets
 
 - A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
+- Designing a sheet shows what is unsaved, and you can undo one change at a time or discard them all.
 - Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
 - Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
 - Score boxes with a calculated modifier, and a signed number format, replace the ability score and signed number options.
@@ -22,6 +23,7 @@
 
 - Worlds can have players or readers who join through invite links, with a Members page to manage their characters and rights; other GMs and Authors arrive with the Team plan.
 - Invites go to one email address: Loreum emails the link, and only the account with that verified address can accept it.
+- A player sees that they are a player in the sidebar, and which character is theirs.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
 - The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
 - Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.
@@ -74,6 +76,9 @@
 - The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
 - Editing a journey's travelers, leaving date, or starting place now checks that everyone is at the starting place when it leaves, as recording one does.
 - The new world page scrolls again.
+- Browser tabs and the back button's history name the page you were on.
+- The windows for creating records are wider on a computer.
+- Signing in with a different provider than your account uses now tells you which one to use, instead of offering a second account.
 
 ## [0.12.1] - 2026-12-17
 

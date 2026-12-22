@@ -25,6 +25,17 @@ export interface EntityRowData {
   facts: string[];
   /** Hidden from players and the public wiki. */
   secret: boolean;
+  /** Assigned to the player viewing the list. */
+  yours?: boolean;
+}
+
+/** Marks a character assigned to the player who is looking at it. */
+export function YourCharacterBadge() {
+  return (
+    <span className="shrink-0 rounded-md border border-primary px-2 py-0.5 text-xs font-medium">
+      Your character
+    </span>
+  );
 }
 
 /** Page header for a workspace list: eyebrow, title, count, and actions. */
@@ -162,6 +173,7 @@ export function EntityList({
                       )}
                     </div>
                   )}
+                  {entry.kind === "main" && row.yours && <YourCharacterBadge />}
                   {entry.kind === "main" && row.secret && <SecretBadge />}
                   {entry.kind === "main" && row.facts.length > 0 && (
                     <ul className="hidden shrink-0 gap-1.5 md:flex">

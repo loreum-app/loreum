@@ -39,7 +39,7 @@ import { useCustomTypes } from "@/lib/custom-types-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
-import { useMembership } from "@/lib/members";
+import { roleLabel, useMembership } from "@/lib/members";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -247,6 +247,11 @@ export function ProjectSidebar({
               <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
                 {projectName}
               </span>
+              {membership?.role === "PLAYER" && (
+                <span className="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground">
+                  {roleLabel(membership.world.kind, membership.role)}
+                </span>
+              )}
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
