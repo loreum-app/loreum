@@ -7,7 +7,7 @@ export interface CreateProjectRequest {
   visibility?: ProjectVisibility;
   theme?: ProjectTheme;
   /**
-   * A story or a game. Defaults to a story, or to the template's kind when
+   * The world's type. Defaults to STORY, or to the template's kind when
    * the world is made from a template.
    */
   kind?: WorldKind;

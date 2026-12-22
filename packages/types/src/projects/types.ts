@@ -16,7 +16,7 @@ export interface Project {
   ownerId: string;
   /** Whether the world shows pronouns on characters. */
   usePronouns: boolean;
-  /** A story or a game; decides what members are called. A plain setting. */
+  /** The world's type; decides what members are called. A plain setting. */
   kind: WorldKind;
   /**
    * Games only: whether players see the whole sheet of each other's

@@ -250,7 +250,7 @@ A worldbuilding project. The top-level container for all world data.
 | `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                      |
 | `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY" |
 | `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden    |
-| `kind`                     | WorldKind       | `STORY` default, or `GAME`; what members are called                              |
+| `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called            |
 | `playersSeePartySheets`    | Boolean         | `true` default. Games: players see the whole sheet of each other's characters    |
 | `playersSeeNpcSheets`      | Boolean         | `false` default. Games: players see the whole sheet of characters no player has  |
 | `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look               |

@@ -368,6 +368,8 @@ note and needs a maintenance window.
      - `20261231001100_player_sheet_settings` adds
        `playersSeePartySheets` (true by default) and `playersSeeNpcSheets`
        (false by default) to `projects`.
+     - `20261231001200_world_types` renames `GAME` to `TABLETOP` and adds
+       `VIDEO_GAME` in the `WorldKind` enum, which no release has read.
   4. Wait until the deploy has finished and the previous slot is drained:
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,
