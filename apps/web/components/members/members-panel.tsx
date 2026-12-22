@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { MoreHorizontal, Plus } from "lucide-react";
 import type {
+  CreatedInvite,
   Entity,
   MemberAllowance,
   WorldInviteView,
@@ -43,6 +44,7 @@ import {
   formatDate,
   freeAuthorSeats,
   InviteDialog,
+  InviteLinkDialog,
   listNames,
 } from "./member-dialogs";
 
@@ -51,7 +53,9 @@ type Pending =
   | { kind: "demote"; member: WorldMemberView }
   | { kind: "admin"; member: WorldMemberView; on: boolean }
   | { kind: "remove"; member: WorldMemberView }
-  | { kind: "revoke"; invite: WorldInviteView };
+  | { kind: "revoke"; invite: WorldInviteView }
+  | { kind: "resend"; invite: WorldInviteView }
+  | { kind: "relink"; invite: WorldInviteView };
 
 /**
  * The world's members page: everyone in the world, live invite links, and
@@ -66,6 +70,10 @@ export function MembersPanel() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [newLink, setNewLink] = useState<{
+    created: CreatedInvite;
+    made: "resent" | "replaced";
+  } | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [abilityError, setAbilityError] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -259,6 +267,21 @@ export function MembersPanel() {
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
+          {invite.email && (
+            <>
+              <DropdownMenuItem
+                onClick={() => setPending({ kind: "resend", invite })}
+              >
+                Resend invite
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setPending({ kind: "relink", invite })}
+              >
+                Copy link
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem
             variant="destructive"
             onClick={() => setPending({ kind: "revoke", invite })}
@@ -518,9 +541,15 @@ export function MembersPanel() {
                   <td className="px-4 py-3">
                     <Person
                       name={inviteName(invite)}
-                      detail={`Invite link made by ${invite.createdBy}`}
+                      detail={`Invited by ${invite.createdBy}`}
                       pending
                     />
+                    {invite.sendFailed && (
+                      <div className="mt-1 text-xs text-destructive">
+                        The email couldn&apos;t be sent yet. You can copy the
+                        link from the actions menu.
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span className="inline-flex rounded-full border px-2.5 py-0.5 text-xs">
@@ -556,8 +585,6 @@ export function MembersPanel() {
                         className="size-[7px] rounded-full border border-warning"
                       />
                       Invited
-                      {invite.maxUses > 1 &&
-                        `, ${invite.uses} of ${invite.maxUses} uses`}
                     </span>
                     <div className="text-xs text-muted-foreground">
                       Link expires {formatDate(invite.expiresAt)}
@@ -611,6 +638,22 @@ export function MembersPanel() {
           onClose={() => setPending(null)}
           change={change}
           memberUrl={memberUrl}
+          onNewLink={async (invite, made) => {
+            const created = await api<CreatedInvite>(
+              `/projects/${world.slug}/members/invites/${invite.id}/${made === "resent" ? "resend" : "link"}`,
+              { method: "POST" },
+            );
+            setNewLink({ created, made });
+            await load();
+          }}
+        />
+      )}
+      {newLink && (
+        <InviteLinkDialog
+          created={newLink.created}
+          kind={world.kind}
+          made={newLink.made}
+          onOpenChange={(open) => !open && setNewLink(null)}
         />
       )}
     </div>
@@ -626,6 +669,7 @@ function PendingChange({
   onClose,
   change,
   memberUrl,
+  onNewLink,
 }: {
   pending: Pending;
   data: WorldMembersResponse;
@@ -635,6 +679,10 @@ function PendingChange({
   onClose: () => void;
   change: (path: string, init: RequestInit) => Promise<void>;
   memberUrl: (m: WorldMemberView, suffix?: string) => string;
+  onNewLink: (
+    invite: WorldInviteView,
+    made: "resent" | "replaced",
+  ) => Promise<void>;
 }) {
   const { world } = data;
   const author = roleLabel(world.kind, "AUTHOR");
@@ -658,8 +706,26 @@ function PendingChange({
         }
       >
         <p>
-          The link {invite.label ? `for ${invite.label} ` : ""}stops working
-          now, and the places it holds become free.
+          The invite{invite.email ? ` for ${invite.email}` : ""} stops working
+          now, and the place it holds becomes free.
+        </p>
+      </ConfirmMemberDialog>
+    );
+  }
+  if (pending.kind === "resend" || pending.kind === "relink") {
+    const { invite } = pending;
+    const resend = pending.kind === "resend";
+    return (
+      <ConfirmMemberDialog
+        title={resend ? "Resend invite" : "Copy invite link"}
+        confirmLabel={resend ? "Resend invite" : "Make a new link"}
+        onOpenChange={close}
+        onConfirm={() => onNewLink(invite, resend ? "resent" : "replaced")}
+      >
+        <p>
+          {resend
+            ? `Loreum emails a new link to ${invite.email}. The link sent before stops working.`
+            : `Loreum shows each link only once, so this makes a new link for ${invite.email} to copy. The link sent before stops working.`}
         </p>
       </ConfirmMemberDialog>
     );
@@ -1081,8 +1147,7 @@ function Status({ readOnly }: { readOnly: boolean }) {
 }
 
 function inviteName(invite: WorldInviteView): string {
-  if (invite.label) return invite.label;
-  return invite.maxUses > 1 ? "Shared invite link" : "Invite link";
+  return invite.email ?? "Old invite link";
 }
 
 function planName(plan: MemberAllowance["plan"]): string {

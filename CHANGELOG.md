@@ -21,6 +21,7 @@
 ### Members and players
 
 - Worlds can have players or readers who join through invite links, with a Members page to manage their characters and rights; other GMs and Authors arrive with the Team plan.
+- Invites go to one email address: Loreum emails the link, and only the account with that verified address can accept it.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
 - The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
 - Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.

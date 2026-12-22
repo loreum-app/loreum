@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Project,
+  WorldInviteView,
   WorldMembersResponse,
   WorldMemberView,
 } from "@loreum/types";
@@ -399,38 +400,39 @@ describe("MembersPanel", () => {
     expect(screen.getByText("Author seats")).toBeInTheDocument();
   });
 
-  it("shows an unused invite link as a pending row", async () => {
+  const SAM_INVITE: WorldInviteView = {
+    id: "inv-1",
+    role: "PLAYER",
+    isAdmin: false,
+    email: "sam@example.com",
+    character: null,
+    sendFailed: false,
+    expiresAt: "2026-12-24T00:00:00.000Z",
+    createdAt: "2026-12-17T00:00:00.000Z",
+    createdBy: "Dana Whitlock",
+  };
+
+  it("shows a pending invite by its address, and says when its email couldn't be sent", async () => {
     serve(
       membersResponse(
         { userId: "dana", role: "OWNER", isAdmin: true },
-        {
-          invites: [
-            {
-              id: "inv-1",
-              role: "PLAYER",
-              isAdmin: false,
-              label: "For Sam",
-              character: null,
-              maxUses: 3,
-              uses: 1,
-              expiresAt: "2026-12-24T00:00:00.000Z",
-              createdAt: "2026-12-17T00:00:00.000Z",
-              createdBy: "Dana Whitlock",
-            },
-          ],
-        },
+        { invites: [{ ...SAM_INVITE, sendFailed: true }] },
       ),
     );
     renderPanel();
 
-    const row = (await screen.findByText("For Sam")).closest("tr")!;
-    expect(within(row).getByText("Invited, 1 of 3 uses")).toBeInTheDocument();
+    const row = (await screen.findByText("sam@example.com")).closest("tr")!;
     expect(
-      within(row).getByText("Invite link made by Dana Whitlock"),
+      within(row).getByText("Invited by Dana Whitlock"),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByText(
+        "The email couldn't be sent yet. You can copy the link from the actions menu.",
+      ),
     ).toBeInTheDocument();
   });
 
-  it("shows the new link once after the owner makes an invite", async () => {
+  it("emails an invite to the address typed and says it was sent, with the link to copy", async () => {
     const response = membersResponse({
       userId: "dana",
       role: "OWNER",
@@ -440,18 +442,8 @@ describe("MembersPanel", () => {
       if (init?.method === "POST") {
         return {
           url: "http://localhost:3420/invite/lrmi_abc",
-          invite: {
-            id: "inv-2",
-            role: "PLAYER",
-            isAdmin: false,
-            label: null,
-            character: null,
-            maxUses: 1,
-            uses: 0,
-            expiresAt: "2026-12-24T00:00:00.000Z",
-            createdAt: "2026-12-17T00:00:00.000Z",
-            createdBy: "Dana Whitlock",
-          },
+          invite: { ...SAM_INVITE, id: "inv-2" },
+          emailSent: true,
         };
       }
       if (path === "/projects/saltmere/members") return response;
@@ -461,23 +453,180 @@ describe("MembersPanel", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
     const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText(/Name/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Uses")).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Email"), {
+      target: { value: " sam@example.com " },
+    });
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Create link" }),
+      within(dialog).getByRole("button", { name: "Send invite" }),
     );
 
-    expect(await screen.findByTestId("invite-link")).toHaveTextContent(
+    expect(
+      await screen.findByRole("heading", {
+        name: "Invite sent to sam@example.com",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("invite-link")).toHaveTextContent(
       "http://localhost:3420/invite/lrmi_abc",
     );
+    expect(
+      screen.getByText(
+        /The link works only for the Loreum account that uses sam@example\.com\./,
+      ),
+    ).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(
       "/projects/saltmere/members/invites",
       {
         method: "POST",
         body: JSON.stringify({
           role: "PLAYER",
+          email: "sam@example.com",
           expiresInDays: 7,
-          maxUses: 1,
         }),
       },
+    );
+  });
+
+  it("asks for an address before sending an invite", async () => {
+    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog");
+
+    expect(within(dialog).getByLabelText("Email")).toBeRequired();
+    expect(
+      within(dialog).getByRole("button", { name: "Send invite" }),
+    ).toBeDisabled();
+  });
+
+  it("tells the inviter to copy the link when the server sends no email", async () => {
+    const response = membersResponse({
+      userId: "dana",
+      role: "OWNER",
+      isAdmin: true,
+    });
+    mockedApi.mockImplementation(async (path, init) => {
+      if (init?.method === "POST") {
+        return {
+          url: "http://localhost:3420/invite/lrmi_abc",
+          invite: SAM_INVITE,
+          emailSent: false,
+        };
+      }
+      if (path === "/projects/saltmere/members") return response;
+      return [];
+    });
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Email"), {
+      target: { value: "sam@example.com" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Send invite" }),
+    );
+
+    expect(
+      await screen.findByText(
+        /Loreum can't send email from this server, so copy this link and send it to sam@example\.com\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /Invite sent/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("resends a pending invite with a new link", async () => {
+    const response = membersResponse(
+      { userId: "dana", role: "OWNER", isAdmin: true },
+      { invites: [SAM_INVITE] },
+    );
+    mockedApi.mockImplementation(async (path, init) => {
+      if (init?.method === "POST") {
+        return {
+          url: "http://localhost:3420/invite/lrmi_new",
+          invite: SAM_INVITE,
+          emailSent: true,
+        };
+      }
+      if (path === "/projects/saltmere/members") return response;
+      return [];
+    });
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Actions for sam@example.com",
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Resend invite" }),
+    );
+    const confirm = await screen.findByRole("dialog");
+    expect(confirm).toHaveTextContent(
+      "Loreum emails a new link to sam@example.com. The link sent before stops working.",
+    );
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Resend invite" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Invite sent to sam@example.com",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("invite-link")).toHaveTextContent(
+      "http://localhost:3420/invite/lrmi_new",
+    );
+    expect(mockedApi).toHaveBeenCalledWith(
+      "/projects/saltmere/members/invites/inv-1/resend",
+      { method: "POST" },
+    );
+  });
+
+  it("makes a new link to copy for a pending invite", async () => {
+    const response = membersResponse(
+      { userId: "dana", role: "OWNER", isAdmin: true },
+      { invites: [SAM_INVITE] },
+    );
+    mockedApi.mockImplementation(async (path, init) => {
+      if (init?.method === "POST") {
+        return {
+          url: "http://localhost:3420/invite/lrmi_copy",
+          invite: SAM_INVITE,
+          emailSent: false,
+        };
+      }
+      if (path === "/projects/saltmere/members") return response;
+      return [];
+    });
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Actions for sam@example.com",
+      }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+    const confirm = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Make a new link" }),
+    );
+
+    expect(await screen.findByTestId("invite-link")).toHaveTextContent(
+      "http://localhost:3420/invite/lrmi_copy",
+    );
+    expect(
+      screen.getByText(
+        /Copy this link and send it to sam@example\.com\. The link sent before stops working\./,
+      ),
+    ).toBeInTheDocument();
+    expect(mockedApi).toHaveBeenCalledWith(
+      "/projects/saltmere/members/invites/inv-1/link",
+      { method: "POST" },
     );
   });
 
@@ -490,11 +639,11 @@ describe("MembersPanel", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
 
     expect(within(dialog).getByTestId("seat-note")).toHaveTextContent(
-      "All 2 GM seats are in use. Only someone who is already a GM in another of your worlds can accept this link until a seat is free.",
+      "All 2 GM seats are in use. Only someone who is already a GM in another of your worlds can accept this invite until a seat is free.",
     );
     expect(
-      within(dialog).getByRole("button", { name: "Create link" }),
-    ).toBeEnabled();
+      within(dialog).getByRole("button", { name: "Send invite" }),
+    ).toBeInTheDocument();
   });
 
   describe("before the Team plan is available", () => {
@@ -529,9 +678,7 @@ describe("MembersPanel", () => {
           "Edits the whole world and sees everything hidden from players. Arrives with the Team plan.",
         ),
       ).toBeInTheDocument();
-      expect(
-        within(dialog).getByRole("button", { name: "Create link" }),
-      ).toBeEnabled();
+      expect(within(dialog).getByLabelText("Email")).toBeInTheDocument();
     });
 
     it("shows Make GM as unavailable on a player's menu, and existing GMs keep their controls", async () => {

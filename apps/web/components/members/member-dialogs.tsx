@@ -8,6 +8,7 @@ import type {
   InviteExpiryDays,
   MemberAllowance,
   MemberRole,
+  WorldKind,
   WorldMembersResponse,
   WorldMemberView,
 } from "@loreum/types";
@@ -33,20 +34,13 @@ import {
 import { Switch } from "@loreum/ui/switch";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import {
-  INVITE_EXPIRY_DAYS,
-  MAX_INVITE_USES,
-  roleLabel,
-  withArticle,
-} from "@/lib/members";
-
-const USE_CHOICES = [1, 3, 5, 10] as const;
+import { INVITE_EXPIRY_DAYS, roleLabel, withArticle } from "@/lib/members";
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-/** Player places a new link can still promise, or null for no limit. */
+/** Player places a new invite can still take, or null for no limit. */
 export function freePlayerPlaces(allowance: MemberAllowance): number | null {
   const { used, held, limit } = allowance.players;
   return limit === null ? null : Math.max(0, limit - used - held);
@@ -60,8 +54,10 @@ export function freeAuthorSeats(allowance: MemberAllowance): number | null {
 }
 
 /**
- * Makes an invite link. Once the Team plan is available the owner can invite
- * Authors/GMs as well as players; the link is shown once, after it is made.
+ * Invites one email address. Loreum emails the link when the server sends
+ * email to users; the link is also shown once, after it is made, and only
+ * that address's account can use it. Once the Team plan is available the
+ * owner can invite Authors/GMs as well as players.
  */
 export function InviteDialog({
   open,
@@ -89,20 +85,14 @@ export function InviteDialog({
 
   const [role, setRole] = useState<MemberRole>("PLAYER");
   const [isAdmin, setIsAdmin] = useState(true);
+  const [email, setEmail] = useState("");
   const [characterId, setCharacterId] = useState("");
-  const [label, setLabel] = useState("");
   const [expiresInDays, setExpiresInDays] = useState<InviteExpiryDays>(7);
-  const [maxUses, setMaxUses] = useState(1);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
-  const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const singleUse = role === "AUTHOR" || characterId !== "";
-  const useChoices = USE_CHOICES.filter(
-    (n) => n <= Math.min(places ?? MAX_INVITE_USES, MAX_INVITE_USES),
-  );
-  // An Author/GM link holds no seat, so it can be made while every seat is
+  // An Author/GM invite holds no seat, so it can be made while every seat is
   // taken; only someone who already has a seat can accept it then.
   const ready =
     role === "PLAYER"
@@ -114,14 +104,11 @@ export function InviteDialog({
     setError(null);
     const body: CreateInviteRequest = {
       role,
+      email: email.trim(),
       expiresInDays,
-      label: label.trim() || undefined,
       ...(role === "AUTHOR"
         ? { isAdmin }
-        : {
-            characterId: characterId || undefined,
-            maxUses: singleUse ? 1 : maxUses,
-          }),
+        : { characterId: characterId || undefined }),
     };
     try {
       const result = await api<CreatedInvite>(
@@ -131,71 +118,21 @@ export function InviteDialog({
       setCreated(result);
       onCreated();
     } catch (err) {
-      setError(errorMessage(err, "Couldn't make the link."));
+      setError(errorMessage(err, "Couldn't make the invite."));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const copy = async () => {
-    if (!created) return;
-    await navigator.clipboard?.writeText(created.url).catch(() => {});
-    setCopied(true);
-  };
-
   if (created) {
-    const { invite } = created;
-    const joinsAs =
-      invite.role === "AUTHOR"
-        ? `${withArticle(author)}${invite.isAdmin ? " with admin rights" : ""}`
-        : `${withArticle(player)}${invite.character ? ` with ${invite.character.name}` : ""}`;
     return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Invite link</DialogTitle>
-            <DialogDescription>
-              Send this link to{" "}
-              {invite.label ??
-                (invite.maxUses === 1
-                  ? "the person you're inviting"
-                  : "the people you're inviting")}
-              . It works{" "}
-              {invite.maxUses === 1 ? "once" : `${invite.maxUses} times`} and
-              expires on {formatDate(invite.expiresAt)}.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="flex min-w-0 gap-2">
-              <code
-                data-testid="invite-link"
-                title={created.url}
-                className="min-w-0 flex-1 truncate rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
-              >
-                {created.url}
-              </code>
-              <Button
-                variant="outline"
-                className="shrink-0"
-                onClick={() => void copy()}
-              >
-                {copied ? "Copied" : "Copy"}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Loreum shows this link only once. If you lose it, revoke the
-              invite and make a new one.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              They join as {joinsAs}. They need a Loreum account, and they can
-              make a free one when they open the link.
-            </p>
-          </div>
-          <DialogFooter>
-            <Button onClick={() => onOpenChange(false)}>Done</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <InviteLinkDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        created={created}
+        kind={world.kind}
+        made="new"
+      />
     );
   }
 
@@ -234,7 +171,14 @@ export function InviteDialog({
         <DialogHeader>
           <DialogTitle>Invite to {world.name}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-4">
+        <form
+          id="invite-form"
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready && !submitting) void create();
+          }}
+        >
           <fieldset className="space-y-2">
             <legend className="mb-2 text-sm font-medium">Invite as</legend>
             {choice(
@@ -258,8 +202,8 @@ export function InviteDialog({
           {role === "PLAYER" && places === 0 && (
             <p className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm">
               All {allowance.players.limit} places are in use, counting places
-              held by unused links. Revoke a link or remove someone to free a
-              place.
+              held by unused invites. Revoke an invite or remove someone to free
+              a place.
             </p>
           )}
           {role === "AUTHOR" && !allowance.includesAuthors && (
@@ -275,7 +219,7 @@ export function InviteDialog({
             >
               All {allowance.authorSeats.total} {author} seats are in use. Only
               someone who is already {withArticle(author)} in another of your
-              worlds can accept this link until a seat is free. You can add a
+              worlds can accept this invite until a seat is free. You can add a
               seat from your account page.
             </p>
           )}
@@ -283,16 +227,20 @@ export function InviteDialog({
           {ready && (
             <>
               <div className="space-y-2">
-                <Label htmlFor="invite-label">Who is this for?</Label>
+                <Label htmlFor="invite-email">Email</Label>
                 <p className="text-xs text-muted-foreground">
-                  Optional. Only people who manage the world see it.
+                  Loreum emails them the invite. Only the Loreum account that
+                  uses this address can accept it.
                 </p>
                 <Input
-                  id="invite-label"
-                  value={label}
-                  maxLength={80}
-                  placeholder="For example, Sam"
-                  onChange={(e) => setLabel(e.target.value)}
+                  id="invite-email"
+                  type="email"
+                  required
+                  autoComplete="off"
+                  maxLength={254}
+                  value={email}
+                  placeholder="sam@example.com"
+                  onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
 
@@ -349,60 +297,28 @@ export function InviteDialog({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label htmlFor="invite-expiry">Link expires</Label>
-                  <Select
-                    value={String(expiresInDays)}
-                    onValueChange={(v) =>
-                      setExpiresInDays(Number(v) as InviteExpiryDays)
-                    }
-                  >
-                    <SelectTrigger id="invite-expiry" className="w-full">
-                      <SelectValue>
-                        {(v: string) => dayLabel(Number(v))}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {INVITE_EXPIRY_DAYS.map((d) => (
-                        <SelectItem key={d} value={String(d)}>
-                          {dayLabel(d)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="invite-uses">Uses</Label>
-                  <Select
-                    value={String(singleUse ? 1 : maxUses)}
-                    disabled={singleUse}
-                    onValueChange={(v) => setMaxUses(Number(v))}
-                  >
-                    <SelectTrigger id="invite-uses" className="w-full">
-                      <SelectValue>
-                        {(v: string) => peopleLabel(Number(v))}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {useChoices.map((n) => (
-                        <SelectItem key={n} value={String(n)}>
-                          {peopleLabel(n)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+              <div className="space-y-2">
+                <Label htmlFor="invite-expiry">Link expires</Label>
+                <Select
+                  value={String(expiresInDays)}
+                  onValueChange={(v) =>
+                    setExpiresInDays(Number(v) as InviteExpiryDays)
+                  }
+                >
+                  <SelectTrigger id="invite-expiry" className="w-full">
+                    <SelectValue>
+                      {(v: string) => dayLabel(Number(v))}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {INVITE_EXPIRY_DAYS.map((d) => (
+                      <SelectItem key={d} value={String(d)}>
+                        {dayLabel(d)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {role === "AUTHOR"
-                  ? `${withArticle(author)} link works for one person, because each ${author} uses a seat.`
-                  : characterId
-                    ? "A link with a character works for one person."
-                    : maxUses > 1
-                      ? `Each person who joins uses a place. The link holds ${maxUses} places until it is used, expires, or is revoked.`
-                      : "The link holds one place until it is used, expires, or is revoked."}
-              </p>
             </>
           )}
           {error && (
@@ -410,14 +326,96 @@ export function InviteDialog({
               {error}
             </p>
           )}
-        </div>
+        </form>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button disabled={!ready || submitting} onClick={() => void create()}>
-            {submitting ? "Making link..." : "Create link"}
+          <Button
+            type="submit"
+            form="invite-form"
+            disabled={!ready || submitting || email.trim() === ""}
+          >
+            {submitting ? "Inviting..." : "Send invite"}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * An invite's new link, shown once: after the invite is made ("new"), after
+ * it is emailed again ("resent"), or after its link is replaced so the
+ * inviter can copy it ("replaced"). Says whether Loreum emailed it.
+ */
+export function InviteLinkDialog({
+  open = true,
+  onOpenChange,
+  created,
+  kind,
+  made,
+}: {
+  open?: boolean;
+  onOpenChange: (open: boolean) => void;
+  created: CreatedInvite;
+  kind: WorldKind;
+  made: "new" | "resent" | "replaced";
+}) {
+  const [copied, setCopied] = useState(false);
+  const { invite } = created;
+  const address = invite.email ?? "";
+  const joinsAs =
+    invite.role === "AUTHOR"
+      ? `${withArticle(roleLabel(kind, "AUTHOR"))}${invite.isAdmin ? " with admin rights" : ""}`
+      : `${withArticle(roleLabel(kind, "PLAYER"))}${invite.character ? ` with ${invite.character.name}` : ""}`;
+
+  const copy = async () => {
+    await navigator.clipboard?.writeText(created.url).catch(() => {});
+    setCopied(true);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {created.emailSent ? `Invite sent to ${address}` : "Invite link"}
+          </DialogTitle>
+          <DialogDescription>
+            {created.emailSent
+              ? "Loreum emailed them the link. If it doesn't arrive, you can copy it and send it yourself."
+              : made === "replaced"
+                ? `Copy this link and send it to ${address}. The link sent before stops working.`
+                : `Loreum can't send email from this server, so copy this link and send it to ${address}.`}{" "}
+            It expires on {formatDate(invite.expiresAt)}.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="flex min-w-0 gap-2">
+            <code
+              data-testid="invite-link"
+              title={created.url}
+              className="min-w-0 flex-1 truncate rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
+            >
+              {created.url}
+            </code>
+            <Button
+              variant="outline"
+              className="shrink-0"
+              onClick={() => void copy()}
+            >
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            The link works only for the Loreum account that uses {address}. They
+            join as {joinsAs}, and they can make a free account when they open
+            the link.
+          </p>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>Done</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -630,8 +628,4 @@ export function formatDate(iso: string): string {
 
 function dayLabel(days: number): string {
   return days === 1 ? "1 day" : `${days} days`;
-}
-
-function peopleLabel(n: number): string {
-  return n === 1 ? "One person" : `${n} people`;
 }

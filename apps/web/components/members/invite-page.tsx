@@ -18,23 +18,32 @@ const CLOSED: Record<Exclude<InvitePreview["state"], "open">, string> = {
     "This invite link was revoked. Ask the person who sent it for a new one.",
   used_up:
     "This invite link has been used. Ask the person who sent it for a new one.",
+  outdated:
+    "This invite link no longer works. Ask the person who sent it for a new one.",
 };
 
 /**
- * /invite/<token>: shows which world an invite link is for, and lets a
- * signed-in person accept it. Someone signed out signs in or makes a free
- * account and comes back here.
+ * /invite/<token>: shows which world an invite link is for, and lets the
+ * signed-in account with the invited address accept it. Someone signed out
+ * signs in or makes a free account and comes back here; an account that
+ * hasn't verified its address verifies it first (EmailVerificationGate) and
+ * comes back too. Another account sees the invited address, masked, and can
+ * sign out.
  */
 export function InvitePage({ token }: { token: string }) {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, logout } = useAuth();
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const path = `/invite/${encodeURIComponent(token)}`;
 
+  // Read again when the account changes: whether the invite is for it
+  // depends on who is signed in.
+  const userId = user?.id ?? null;
   useEffect(() => {
+    if (authLoading) return;
     api<InvitePreview>(`/invites/${encodeURIComponent(token)}`)
       .then(setPreview)
       .catch((err: unknown) =>
@@ -44,7 +53,7 @@ export function InvitePage({ token }: { token: string }) {
             : "Couldn't open this invite. Try again in a moment.",
         ),
       );
-  }, [token]);
+  }, [token, userId, authLoading]);
 
   const accept = async () => {
     setAccepting(true);
@@ -85,6 +94,7 @@ export function InvitePage({ token }: { token: string }) {
   }
 
   const role = roleLabel(preview.world.kind, preview.role);
+  const lock = preview.emailLock;
   const description = (
     <>
       {preview.invitedBy} invited you to join <b>{preview.world.name}</b> as{" "}
@@ -122,7 +132,27 @@ export function InvitePage({ token }: { token: string }) {
               ? `${role}s edit the characters assigned to them. Joining is free.`
               : `${role}s read the world. Joining is free.`}
         </p>
-        {user ? (
+        {lock && (
+          <p className="text-sm">
+            This invite is for <b>{lock.hint}</b>.
+            {!user && " Sign in, or create a free account, with that address."}
+          </p>
+        )}
+        {user && lock?.matchesYou === false ? (
+          <>
+            <p role="alert" className="text-sm">
+              You&apos;re signed in as <b>{user.email}</b>. Sign in with the
+              Loreum account that uses {lock.hint} to accept it.
+            </p>
+            <Button
+              variant="outline"
+              className="w-full"
+              onClick={() => void logout()}
+            >
+              Sign out
+            </Button>
+          </>
+        ) : user ? (
           <>
             <p className="text-sm">
               You&apos;re signed in as{" "}

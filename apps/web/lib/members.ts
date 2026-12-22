@@ -26,8 +26,6 @@ export function withArticle(label: string): string {
 }
 
 export const INVITE_EXPIRY_DAYS = [1, 7, 30] as const;
-/** The most people one player link can admit; the API refuses more. */
-export const MAX_INVITE_USES = 10;
 
 export { MembershipProvider, useMembership } from "@/lib/membership-context";
 

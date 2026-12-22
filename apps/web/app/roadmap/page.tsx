@@ -485,8 +485,14 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
+        title: "Email invitations",
+        description:
+          "Invite people by email address; only the account with that address can accept",
+        status: "done",
+      },
+      {
         title: "Email notifications",
-        description: "Invitations, comments, and changes to shared worlds",
+        description: "Comments and changes to shared worlds",
         status: "planned",
       },
     ],

@@ -90,8 +90,10 @@ export default function MembersDocsPage() {
 
       <H2 id="invite">Invite people</H2>
       <P>
-        You invite people with a link. The owner and GMs with admin rights can
-        make links for players. Links for other GMs arrive with the Team plan.
+        You invite each person by their email address. Loreum emails them a link
+        that only the Loreum account using that address can accept. The owner
+        and GMs with admin rights can invite players. Inviting other GMs arrives
+        with the Team plan.
       </P>
       <Steps
         items={[
@@ -103,43 +105,55 @@ export default function MembersDocsPage() {
             <Ui>Arrives with the Team plan</Ui>.
           </>,
           <>
-            Optionally type <Ui>Who is this for?</Ui>, which names the link on
-            the Members page. In a game you can choose the player&apos;s{" "}
-            <Ui>Character</Ui> now, or <Ui>Assign later</Ui>.
+            Type their address under <Ui>Email</Ui>. In a game you can choose
+            the player&apos;s <Ui>Character</Ui> now, or <Ui>Assign later</Ui>.
           </>,
           <>
             Choose when the link expires under <Ui>Link expires</Ui> (1, 7, or
-            30 days) and how many people can use it under <Ui>Uses</Ui>, up to
-            10. A link for a player with a character works for one person.
-          </>,
-          <>
-            Choose <Ui>Create link</Ui>, then <Ui>Copy</Ui>, and send the link
-            to the people you are inviting.
+            30 days), then choose <Ui>Send invite</Ui>.
           </>,
         ]}
       />
       <P>
-        Loreum shows a link only once. If you lose it, revoke the invite and
-        make a new one. Someone who opens the link sees <Ui>Join</Ui> and the
-        world&apos;s name. They need a Loreum account, and they can choose{" "}
-        <Ui>Create a free account</Ui> there, or <Ui>Sign in to accept</Ui>.
-        Joining as a player is free for them.
+        The dialog then says <Ui>Invite sent to</Ui> and the address, and shows
+        the link once so you can copy it and send it yourself if the email
+        doesn&apos;t arrive. If the server that runs Loreum doesn&apos;t send
+        email, the dialog asks you to copy the link and send it.
       </P>
       <P>
-        Live links appear on the Members page as <Ui>Invited</Ui>, with how many
-        uses are left and when the link expires. To stop a link working, open
-        its actions menu and choose <Ui>Revoke invite</Ui>. A player link holds
-        its unused places until it is used, expires, or is revoked, which
-        matters once a plan limits the number of players (see{" "}
+        Someone who opens the link sees <Ui>Join</Ui>, the world&apos;s name,
+        and the address the invite is for, partly hidden. They need a Loreum
+        account with that address, and they can choose{" "}
+        <Ui>Create a free account</Ui> there, or <Ui>Sign in to accept</Ui>. If
+        Loreum asks them to verify the address, they return to the invite
+        afterwards. Someone signed in with another account sees which address
+        the invite is for and can sign out. Joining as a player is free for
+        them.
+      </P>
+      <P>
+        Pending invites appear on the Members page by address, as{" "}
+        <Ui>Invited</Ui>, with when the link expires, and with a note if the
+        email couldn&apos;t be sent. Each invite&apos;s actions menu offers{" "}
+        <Ui>Resend invite</Ui>, which emails a new link; <Ui>Copy link</Ui>,
+        which makes a new link for you to copy; and <Ui>Revoke invite</Ui>.
+        Loreum keeps only a scrambled copy of each link, so resending or copying
+        replaces the link, and the earlier one stops working. Inviting an
+        address again also replaces its pending invite. An invite holds a player
+        place until it is used, expires, or is revoked, which matters once a
+        plan limits the number of players (see{" "}
         <DocLink href="#plan-limits">plan limits</DocLink>).
+      </P>
+      <P>
+        To keep invite emails from being misused, an account can send 30 a day
+        and an address can receive 3 a day.
       </P>
 
       <H2 id="members-page">The Members page</H2>
       <P>
         <Ui>Members</Ui> in the world sidebar lists everyone in the world and
-        every live invite link, with each person&apos;s role, characters,
-        rights, and status. Everyone in the world can open it. Those who
-        can&apos;t change anything see who to ask.
+        every pending invite, with each person&apos;s role, characters, rights,
+        and status. Everyone in the world can open it. Those who can&apos;t
+        change anything see who to ask.
       </P>
       <P>Each person&apos;s actions menu offers what your role allows:</P>
       <List
@@ -352,7 +366,7 @@ export default function MembersDocsPage() {
         ]}
       />
       <P>
-        Unused places on live player links count toward the player limit. The{" "}
+        Places held by pending invites count toward the player limit. The{" "}
         <DocLink href="/pricing">pricing page</DocLink> has the prices.
       </P>
       <P>
