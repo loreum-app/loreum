@@ -113,7 +113,7 @@ export function registerImageTools(
     "upload_image",
     {
       title: "Upload image",
-      description: `Store PNG, JPEG, WebP, GIF, or SVG images (at most 8 MB each) in this world. For one image pass url (a public https address, fetched by Loreum) or data (the bytes as base64); it returns the image's id, url, width, height, contentType, and byteSize. For up to ${MAX_IMAGES_PER_CALL} images pass images, a list of { url } or { data }; it returns { results } in the same order, each either { ok: true, ...the same fields } or { ok: false, error }, and stores the images that succeed even when others fail. The type is detected from the bytes. An SVG is stored as a PNG picture 2048 pixels on its longer side; it may link only to parts of itself and to embedded PNG, JPEG, GIF, or WebP data. Then add an image to an entity with the gallery tool, make it a map with the maps tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.`,
+      description: `Store PNG, JPEG, WebP, GIF, or SVG images (at most 8 MB each) in this world. For one image pass url (a public https address, fetched by Loreum) or data (the bytes as base64); it returns the image's id, url, width, height, contentType, and byteSize. For up to ${MAX_IMAGES_PER_CALL} images pass images, a list of { url } or { data }; it returns { results } in the same order, each either { ok: true, ...the same fields } or { ok: false, error }, and stores the images that succeed even when others fail. The type is detected from the bytes. An SVG is stored as a PNG picture 2048 pixels on its longer side; it may link only to parts of itself and to embedded PNG, JPEG, GIF, or WebP data. Then add an image to an entity with the gallery tool, make it a map with the maps tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage, and a player's uploads from the last day that are in no gallery may total at most 16 MB.`,
       access: "write",
       // Players upload pictures for their characters' galleries.
       roles: "players",
@@ -165,10 +165,12 @@ export function registerImageTools(
     if (!buffer.length) {
       throw new BadRequestException("The image is empty.");
     }
-    return deps.images.upload({ projectId: ctx.projectId }, ctx.userId, {
-      buffer,
-      size: buffer.length,
-    });
+    return deps.images.upload(
+      { projectId: ctx.projectId },
+      ctx.userId,
+      { buffer, size: buffer.length },
+      { byPlayer: reg.isPlayer },
+    );
   }
 
   reg.operation(

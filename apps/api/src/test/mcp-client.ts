@@ -213,7 +213,8 @@ export class TestMcpClient {
       status: res.status,
       headers: res.headers,
       message: res.status === 200 ? parseMcpBody(res) : null,
-      text: res.text,
+      // raw() collects the body with its own parser, which leaves res.text unset.
+      text: typeof res.text === "string" ? res.text : String(res.body),
     };
   }
 

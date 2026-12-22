@@ -187,9 +187,17 @@ export class EntitlementsService {
       where: { id: projectId },
       select: { readOnlySince: true },
     });
-    if (project?.readOnlySince) {
+    if (project && this.isReadOnly(project)) {
       throw new ForbiddenException(WORLD_READ_ONLY_MESSAGE);
     }
+  }
+
+  /**
+   * Whether the owner's plan made the world read-only, the rule
+   * assertProjectWritable applies. Nothing is read-only while billing is off.
+   */
+  isReadOnly(project: { readOnlySince: Date | null }): boolean {
+    return this.enabled && project.readOnlySince !== null;
   }
 
   /**

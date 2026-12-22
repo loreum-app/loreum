@@ -27,7 +27,7 @@ import {
   readFieldSchema,
   referencedEntityIds,
 } from "../entity-field-schemas/field-schema";
-import { isSummaryField } from "../entity-field-schemas/wiki-sheet";
+import { sheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
@@ -557,31 +557,34 @@ export class PublicWikiService {
         ? entity.item?.itemType?.showSheetOnWiki
         : builtInSchema?.showSheetOnWiki) ?? true;
     // Fields of another kind, and values kept from one, aren't shown. With
-    // the type's wiki switch off, only the summary fields are: no sheet
-    // fields, no calculated values, and no values kept from removed fields.
+    // the type's wiki switch off, only the summary fields are (see
+    // sheetSeenBy).
     const kindFields =
       entity.type === "ITEM"
         ? fullSchema
         : fieldsForKind(fullSchema, entity.kind);
-    const fieldSchema = sheetShown
-      ? kindFields
-      : kindFields.filter(isSummaryField);
-    const hiddenKeys = new Set(
-      fullSchema.filter((f) => !fieldSchema.includes(f)).map((f) => f.key),
+    const otherKindKeys = new Set(
+      fullSchema.filter((f) => !kindFields.includes(f)).map((f) => f.key),
     );
-    const shownKeys = new Set(fieldSchema.map((f) => f.key));
-    const shownFields = (value: unknown) =>
-      Object.fromEntries(
-        Object.entries(jsonObject(value)).filter(([key]) =>
-          sheetShown ? !hiddenKeys.has(key) : shownKeys.has(key),
+    const sheet = sheetSeenBy(
+      {
+        fields: kindFields,
+        values: Object.fromEntries(
+          Object.entries(
+            jsonObject(
+              entity.character?.customFields ??
+                entity.location?.customFields ??
+                entity.organization?.customFields ??
+                entity.item?.fields,
+            ),
+          ).filter(([key]) => !otherKindKeys.has(key)),
         ),
-      );
-    const fieldValues = shownFields(
-      entity.character?.customFields ??
-        entity.location?.customFields ??
-        entity.organization?.customFields ??
-        entity.item?.fields,
+      },
+      reader,
+      entity.id,
+      sheetShown,
     );
+    const { fields: fieldSchema, values: fieldValues } = sheet;
     // Link values are stored as ids; the infobox and sheet name them. A
     // record the cutoff hides isn't loaded, so its link shows as empty and
     // formulas that read through it treat it as empty (the cutoff
@@ -676,18 +679,18 @@ export class PublicWikiService {
           project.usePronouns,
           entity.character.pronouns,
         ),
-        customFields: shownFields(entity.character.customFields),
+        customFields: fieldValues,
       },
       location: entity.location && {
         ...entity.location,
-        customFields: shownFields(entity.location.customFields),
+        customFields: fieldValues,
       },
       organization: entity.organization && {
         ...entity.organization,
-        customFields: shownFields(entity.organization.customFields),
+        customFields: fieldValues,
       },
       item: entity.item && {
-        fields: shownFields(entity.item.fields),
+        fields: fieldValues,
         itemType: entity.item.itemType && {
           name: entity.item.itemType.name,
           slug: entity.item.itemType.slug,
@@ -698,7 +701,7 @@ export class PublicWikiService {
       },
       fieldSchema,
       fieldEntities,
-      calculated: sheetShown
+      calculated: sheet.whole
         ? calculatedValues(fieldSchema, fieldValues, { links })
         : {},
     });

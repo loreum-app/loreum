@@ -10,7 +10,9 @@ import {
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { TestMcpClient } from "../test/mcp-client";
 import {
   cleanDatabase,
   createAuthenticatedUser,
@@ -311,6 +313,94 @@ describe("Player view (integration)", () => {
 
       await open(shown).expect(200);
       await open(hidden).expect(404);
+    });
+  });
+
+  describe("uploads outside a gallery", () => {
+    /** The most a player keeps of the last day's uploads no gallery shows. */
+    const CAP = 16 * 1024 * 1024;
+    const REFUSAL =
+      "Players can upload up to 16 MB a day of pictures that aren't in a gallery. Add your pictures to your character's gallery, or try again tomorrow.";
+
+    /** An upload stored as if `by` had made it `hoursAgo` hours ago. */
+    async function stored(by: Session, byteSize: number, hoursAgo = 0) {
+      const image = await prisma.image.create({
+        data: {
+          projectId,
+          storageKey: `test/${byteSize}-${hoursAgo}-${Math.random()}`,
+          contentType: "image/png",
+          byteSize,
+          width: 3,
+          height: 2,
+          uploadedById: by.userId,
+          createdAt: new Date(Date.now() - hoursAgo * 60 * 60 * 1000),
+        },
+      });
+      return image.id;
+    }
+
+    it("refuses a player's upload, over REST and MCP, once the last day's uploads outside a gallery reach the cap", async () => {
+      await stored(player, CAP);
+      await prisma.worldMember.update({
+        where: { id: memberId },
+        data: { canConnectAi: true },
+      });
+      const { key } = await module
+        .get(ApiKeysService)
+        .create(projectId, player.userId, {
+          name: "mira",
+          permissions: "READ_WRITE",
+        });
+
+      const rest = await as(player, "post", "/images")
+        .attach("file", PNG, { filename: "p.png", contentType: "image/png" })
+        .expect(413);
+      const mcp = await new TestMcpClient(app, `/v1/mcp/${slug}`, key).call(
+        "upload_image",
+        { data: PNG.toString("base64") },
+      );
+
+      expect(rest.body.message).toBe(REFUSAL);
+      expect(mcp.ok).toBe(false);
+      expect(mcp.text).toContain(REFUSAL);
+    });
+
+    it("accepts only the uploads that fit when a player sends several at once", async () => {
+      await stored(player, CAP - 2 * PNG.byteLength);
+
+      const answers = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          as(player, "post", "/images").attach("file", PNG, {
+            filename: "p.png",
+            contentType: "image/png",
+          }),
+        ),
+      );
+      const { _sum } = await prisma.image.aggregate({
+        where: { projectId, uploadedById: player.userId },
+        _sum: { byteSize: true },
+      });
+
+      expect(answers.map((res) => res.status).sort()).toEqual([
+        201, 201, 413, 413, 413, 413,
+      ]);
+      expect(_sum.byteSize).toBe(CAP);
+    });
+
+    it("doesn't count a player's gallery pictures or uploads older than a day", async () => {
+      const inGallery = await stored(player, CAP);
+      await prisma.entityImage.create({
+        data: { projectId, entityId: kaelId, imageId: inGallery, position: 0 },
+      });
+      await stored(player, CAP, 25);
+
+      await upload(player);
+    });
+
+    it("leaves the world's authors uncapped", async () => {
+      await stored(owner, CAP);
+
+      await upload(owner);
     });
   });
 

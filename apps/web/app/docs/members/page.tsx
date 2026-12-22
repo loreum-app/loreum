@@ -70,9 +70,10 @@ export default function MembersDocsPage() {
           </>,
           <>
             <b>GMs with admin rights</b> can also invite and remove players,
-            assign characters, turn players&apos; commenting and party notes on
-            or off, delete other people&apos;s comments, change the world&apos;s
-            visibility, address, and other settings, and export the world.
+            assign characters, turn players&apos; commenting, party notes, and
+            AI apps on or off, delete other people&apos;s comments, change the
+            world&apos;s visibility, address, and other settings, and export the
+            world.
           </>,
           <>
             <b>Players</b> read the world with its secrets hidden, edit only the
@@ -180,9 +181,10 @@ export default function MembersDocsPage() {
         ]}
       />
       <P>
-        The <Ui>Rights</Ui> column has a player&apos;s <Ui>Comment</Ui> and{" "}
-        <Ui>Party notes</Ui> switches, which admins can turn off and on, and a
-        GM&apos;s <Ui>Admin rights</Ui> switch, which only the owner changes.
+        The <Ui>Rights</Ui> column has a player&apos;s <Ui>Comment</Ui>,{" "}
+        <Ui>Party notes</Ui>, and <Ui>AI apps</Ui> switches, which admins can
+        turn off and on, and a GM&apos;s <Ui>Admin rights</Ui> switch, which
+        only the owner changes. A new player starts with <Ui>AI apps</Ui> off.
       </P>
 
       <H2 id="characters">Assign characters</H2>
@@ -206,12 +208,14 @@ export default function MembersDocsPage() {
           "Secret other names, secret status changes, and every record's Secrets field are left out.",
           "What the story cutoff hides is left out.",
           "The storyboard, the style guide, and the world's settings are left out, so players see no plotlines, works, chapters, or scenes.",
+          "While a type's Show sheets on the public wiki switch is off, its records show players only their summary fields, without sheet fields or calculated values.",
         ]}
       />
       <P>
-        Players also see their own characters, including the characters&apos;
-        Secrets field, even when a character is marked secret. A player&apos;s{" "}
-        <Ui>History</Ui> shows only their own changes.
+        Players also see their own characters in full, including the
+        characters&apos; Secrets field and whole sheet, even when a character is
+        marked secret. A player&apos;s <Ui>History</Ui> shows only their own
+        changes.
       </P>
 
       <H2 id="what-players-edit">What players edit</H2>
@@ -220,6 +224,12 @@ export default function MembersDocsPage() {
         description, backstory, Secrets field, other names, custom fields and
         sheet values, and the character&apos;s pictures. They can undo their own
         changes from <Ui>History</Ui>, including renames.
+      </P>
+      <P>
+        Pictures a player uploads count toward the owner&apos;s storage. A
+        player can upload up to 16 MB a day of pictures that aren&apos;t in a
+        gallery, such as pictures shown in a character&apos;s backstory;
+        pictures in their characters&apos; galleries don&apos;t count toward it.
       </P>
       <P>
         Status changes, relationships, which events the character takes part in,
@@ -258,9 +268,9 @@ export default function MembersDocsPage() {
       <P>
         Members can comment on characters, locations, organizations, other
         entities, and lore articles, in the <Ui>Comments</Ui> section of their
-        pages in the workspace and on the wiki. Only signed-in members of the
-        world see comments; other wiki readers don&apos;t. Comments stay out of
-        the world&apos;s history.
+        pages in the workspace and on the wiki, and on timeline events in the
+        workspace. Only signed-in members of the world see comments; other wiki
+        readers don&apos;t. Comments stay out of the world&apos;s history.
       </P>
       <P>
         Under <Ui>Who reads this comment</Ui>, choose who reads a new comment:
@@ -341,8 +351,8 @@ export default function MembersDocsPage() {
         in the world as a JSON file. A world&apos;s export, which admins make,
         includes its comments, the notes written for the GMs or the party, and
         the private notes of the person exporting, and leaves out everyone
-        else&apos;s private notes. When you delete your account, Loreum deletes
-        your private notes.
+        else&apos;s private notes. If an account is deleted, its private notes
+        are deleted with it.
       </P>
 
       <H2 id="ai">AI apps and API keys</H2>
@@ -350,8 +360,12 @@ export default function MembersDocsPage() {
         GMs can connect an AI app to the world over{" "}
         <DocLink href="/docs/mcp">MCP</DocLink> and make{" "}
         <DocLink href="/docs/api-keys">API keys</DocLink> the same way the owner
-        does. The page for connecting an AI app lists the worlds you belong to
-        where your role can connect one. The world&apos;s{" "}
+        does. A player can too while their <Ui>AI apps</Ui> switch on the
+        Members page is on, and their AI app reads the world as they do and
+        edits only their characters. When an admin turns the switch off, the
+        player&apos;s API keys and AI apps stop working in that world at once.
+        The page for connecting an AI app lists the worlds you belong to where
+        you can connect one. The world&apos;s{" "}
         <DocLink href="/docs/change-history">history</DocLink> names the person
         behind each change, including changes made with their API keys and AI
         apps. A member who is read-only because of the owner&apos;s plan can
@@ -396,8 +410,9 @@ export default function MembersDocsPage() {
       </P>
       <Callout title="Read-only worlds">
         A world can also become read-only for everyone when the owner&apos;s
-        plan covers fewer worlds than they have. That notice works the same way,
-        and the owner chooses which world stays editable.
+        plan covers fewer worlds than they have. Nobody can then edit it,
+        comment, or write notes. That notice works the same way, and the owner
+        chooses which world stays editable.
       </Callout>
     </>
   );

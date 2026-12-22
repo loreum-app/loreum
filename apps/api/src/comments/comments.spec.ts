@@ -3,6 +3,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { CommentThreadsResponse } from "@loreum/types";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -288,6 +289,55 @@ describe("Comments", () => {
     await as(mira, "post", comments())
       .send({ targetModel: "Entity", targetId: kaelId, body: "Hello" })
       .expect(403);
+  });
+
+  describe("in a world its owner's plan made read-only", () => {
+    async function makeReadOnly() {
+      await prisma.project.update({
+        where: { slug },
+        data: { readOnlySince: new Date("2026-12-01T00:00:00Z") },
+      });
+    }
+
+    it("refuses new, edited, and deleted comments with the world's read-only message", async () => {
+      const id = await comment(mira, "Before the lock");
+      await makeReadOnly();
+      process.env.BILLING_ENABLED = "true";
+      try {
+        const create = await as(owner, "post", comments())
+          .send({ targetModel: "Entity", targetId: kaelId, body: "Hello" })
+          .expect(403);
+        const edit = await as(mira, "patch", comments(`/${id}`))
+          .send({ body: "Changed" })
+          .expect(403);
+        const remove = await as(mira, "delete", comments(`/${id}`)).expect(403);
+        const threads = await as(mira, "get", onKael()).expect(200);
+
+        expect([
+          create.body.message,
+          edit.body.message,
+          remove.body.message,
+        ]).toEqual([
+          WORLD_READ_ONLY_MESSAGE,
+          WORLD_READ_ONLY_MESSAGE,
+          WORLD_READ_ONLY_MESSAGE,
+        ]);
+        expect(threads.body.canComment).toBe(false);
+      } finally {
+        process.env.BILLING_ENABLED = "false";
+      }
+      expect(await threadsSeenBy(owner)).toEqual([
+        { text: "Mira: Before the lock", audience: "TABLE", replies: [] },
+      ]);
+    });
+
+    it("lets members comment while billing is off, as every other write does", async () => {
+      await makeReadOnly();
+
+      await as(mira, "post", comments())
+        .send({ targetModel: "Entity", targetId: kaelId, body: "Hello" })
+        .expect(201);
+    });
   });
 
   it("keeps a removed player's comments, credited to them", async () => {

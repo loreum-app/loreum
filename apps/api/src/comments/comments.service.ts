@@ -14,9 +14,11 @@ import type {
 } from "@loreum/types";
 import type { Comment, Prisma } from "../../generated/prisma/client";
 import { Clock } from "../common/clock";
+import { EntitlementsService } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   abilitiesOf,
+  assertWritable,
   canModerate,
   isAuthorRole,
   type ViewerAbilities,
@@ -57,6 +59,7 @@ const RECENT_SCAN_MAX = 1000;
 export class CommentsService {
   constructor(
     private prisma: PrismaService,
+    private entitlements: EntitlementsService,
     private clock: Clock,
   ) {}
 
@@ -76,7 +79,7 @@ export class CommentsService {
         },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
-      abilitiesOf(this.prisma, viewer),
+      abilitiesOf(this.prisma, this.entitlements, viewer),
     ]);
     const people = await worldPeople(
       this.prisma,
@@ -141,7 +144,7 @@ export class CommentsService {
         viewer.project,
         shown.map(({ row }) => row.authorUserId),
       ),
-      abilitiesOf(this.prisma, viewer),
+      abilitiesOf(this.prisma, this.entitlements, viewer),
     ]);
     return shown.map(({ row, target }) => ({
       ...commentView(row, viewer, abilities, people),
@@ -154,7 +157,7 @@ export class CommentsService {
     viewer: WorldViewer,
     dto: CreateCommentDto,
   ): Promise<CommentView> {
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
     assertCanComment(abilities);
     const ref: RecordRef = { model: dto.targetModel, id: dto.targetId };
     await this.readableTarget(viewer, ref);
@@ -205,7 +208,8 @@ export class CommentsService {
   ): Promise<CommentView> {
     const comment = await this.visibleComment(viewer, commentId);
     if (comment.deletedAt) throw new NotFoundException(COMMENT_NOT_FOUND);
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
+    assertWritable(abilities);
     const data: Prisma.CommentUpdateInput = {};
 
     if (dto.body !== undefined) {
@@ -249,7 +253,8 @@ export class CommentsService {
   async remove(viewer: WorldViewer, commentId: string): Promise<void> {
     const comment = await this.visibleComment(viewer, commentId);
     if (comment.deletedAt) return;
-    const abilities = await abilitiesOf(this.prisma, viewer);
+    const abilities = await abilitiesOf(this.prisma, this.entitlements, viewer);
+    assertWritable(abilities);
     if (!canDelete(viewer, abilities, comment)) {
       throw new ForbiddenException("You can delete only your own comments.");
     }
@@ -350,11 +355,7 @@ function isWriter(viewer: WorldViewer, comment: Comment): boolean {
 }
 
 function assertCanComment(abilities: ViewerAbilities): void {
-  if (!abilities.write) {
-    throw new ForbiddenException(
-      "Your membership is read-only while the world's owner is over their plan's limits.",
-    );
-  }
+  assertWritable(abilities);
   if (!abilities.comment) {
     throw new ForbiddenException(
       "The world's admins have turned off commenting for you.",

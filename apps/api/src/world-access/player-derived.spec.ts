@@ -16,6 +16,7 @@ import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { VisibilityVersions } from "./visibility-versions";
 import { SharedRedis } from "../redis/shared-redis";
 import { PURGE_IMAGE_CACHE_EVENT } from "../images/edge-cache-purger";
@@ -459,6 +460,44 @@ describe("What players can derive (integration)", () => {
         },
       ]);
       expect(JSON.stringify(playerNotes.body)).not.toContain("Orrin");
+    });
+
+    it("refuse a taken name in a read-only world as read-only, without a note or a count", async () => {
+      const client = await mcp(player);
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { readOnlySince: new Date("2026-12-01T00:00:00Z") },
+      });
+      process.env.BILLING_ENABLED = "true";
+      try {
+        for (const name of ["Orrin", "Free Name"]) {
+          const rest = await as(player, "patch", world("/entities/kael"))
+            .send({ name })
+            .expect(403);
+          expect(rest.body.message).toBe(WORLD_READ_ONLY_MESSAGE);
+        }
+        const viaMcp = await client.call("entities", {
+          update: [{ entitySlug: "kael", name: "Orrin" }],
+        });
+        expect(viaMcp.ok).toBe(false);
+        expect(viaMcp.text).toContain(WORLD_READ_ONLY_MESSAGE);
+      } finally {
+        process.env.BILLING_ENABLED = "false";
+      }
+      expect(await prisma.memberNote.count({ where: { projectId } })).toBe(0);
+
+      // The refused names left all 30 of the hour's tests.
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { readOnlySince: null },
+      });
+      await as(player, "patch", world("/entities/kael"))
+        .send({
+          namesPatch: {
+            add: Array.from({ length: 30 }, (_, i) => ({ name: `Alias ${i}` })),
+          },
+        })
+        .expect(200);
     });
 
     it("refuse every rename once 30 names have been tested in an hour", async () => {

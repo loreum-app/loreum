@@ -1,5 +1,17 @@
 import type { LinkedRecord } from "@loreum/references";
+import type { Visibility } from "../world-access/visibility";
 import type { FieldDefinition } from "./field-schema";
+
+/*
+ * The one rule for how much of a record's sheet a reader sees. Each type has
+ * a "Show sheets on the public wiki" switch (showSheetOnWiki). With it off,
+ * restricted readers (the public wiki, players, and an author viewing the
+ * world as a player) see only the type's summary fields: no sheet fields, no
+ * calculated values, and no values kept from removed fields. Authors see the
+ * whole sheet, and so does a player on the characters assigned to them,
+ * whose sheets they edit. The wiki's article, a record's page and MCP reads
+ * for players, and records read through a formula's link all apply it here.
+ */
 
 /**
  * A field the public wiki shows while its type's sheet is hidden (the type's
@@ -15,25 +27,78 @@ export function isSummaryField(field: FieldDefinition): boolean {
   );
 }
 
+/** A record's fields and its stored values. */
+export interface Sheet {
+  fields: FieldDefinition[];
+  values: Record<string, unknown>;
+}
+
+/** A sheet as one reader sees it (see sheetSeenBy). */
+export interface SheetSeen extends Sheet {
+  /**
+   * Whether the reader sees the whole sheet. Calculated values are worked
+   * out only then: a summary pool's maximum may read sheet fields.
+   */
+  whole: boolean;
+}
+
+/** What sheetSeenBy needs to know of the reader. */
+export type SheetReader = Pick<Visibility, "restricted" | "ownCharacters">;
+
 /**
- * A linked record as a formula on the public wiki may read it when the
- * record's type hides its sheet: its summary fields keep their values, and
- * every other field reads as empty, as a record hidden by the story cutoff
- * does. The fields stay defined, so a formula such as `weapon.dps` gives an
- * empty result and not an error, and the linked record's own calculated
- * fields are never worked out from values the wiki doesn't show.
+ * The part of a record's sheet `reader` sees. `sheetShown` is the record's
+ * type's showSheetOnWiki switch; a type without a schema row shows its
+ * sheet. Without the whole sheet, only summary fields (see isSummaryField)
+ * and their values are kept.
  */
-export function summaryOnlyLinkedRecord(record: LinkedRecord): LinkedRecord {
-  const shown = new Set<string>();
-  const fields = record.fields.map((field) => {
-    if (isSummaryField(field as FieldDefinition)) {
-      shown.add(field.key);
-      return field;
-    }
-    return { key: field.key, label: field.label, type: "text" as const };
-  });
+export function sheetSeenBy(
+  sheet: Sheet,
+  reader: SheetReader,
+  entityId: string,
+  sheetShown: boolean,
+): SheetSeen {
+  const whole =
+    sheetShown || !reader.restricted || reader.ownCharacters.has(entityId);
+  if (whole) return { ...sheet, whole };
+  const fields = sheet.fields.filter(isSummaryField);
+  const keys = new Set(fields.map((field) => field.key));
   const values = Object.fromEntries(
-    Object.entries(record.values).filter(([key]) => shown.has(key)),
+    Object.entries(sheet.values).filter(([key]) => keys.has(key)),
   );
-  return { fields, values };
+  return { fields, values, whole };
+}
+
+/**
+ * A linked record as a formula may read it (see sheetSeenBy). Without the
+ * whole sheet, its summary fields keep their values and every other field
+ * reads as empty, as a record hidden by the story cutoff does. The fields
+ * stay defined, so a formula such as `weapon.dps` gives an empty result and
+ * not an error, and the linked record's own calculated fields are never
+ * worked out from values the reader doesn't see.
+ */
+export function linkedRecordSeenBy(
+  record: LinkedRecord,
+  reader: SheetReader,
+  entityId: string,
+  sheetShown: boolean,
+): LinkedRecord {
+  const seen = sheetSeenBy(
+    {
+      fields: record.fields as FieldDefinition[],
+      values: record.values as Record<string, unknown>,
+    },
+    reader,
+    entityId,
+    sheetShown,
+  );
+  if (seen.whole) return record;
+  const shown = new Set(seen.fields.map((field) => field.key));
+  return {
+    fields: record.fields.map((field) =>
+      shown.has(field.key)
+        ? field
+        : { key: field.key, label: field.label, type: "text" as const },
+    ),
+    values: seen.values,
+  };
 }

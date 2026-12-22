@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -10,7 +11,10 @@ import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuthUser } from "../auth/types/jwt.types";
 import { extractBearerToken } from "../common/utils/bearer";
 import { WorldAccessService } from "../world-access/world-access.service";
-import { grantAllows } from "../world-access/world-viewer";
+import {
+  principalFromUser,
+  type WorldPrincipal,
+} from "../world-access/world-viewer";
 import { PUBLIC_READER, Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { imageVisibleTo } from "./image-visibility";
@@ -39,8 +43,11 @@ export type ImageRequest = Request & {
  * carry a refreshed cookie and stay safe to cache publicly. Any other image
  * needs its owner's session, or for a project's image the session of
  * someone who may read the project; an image of a private project may also
- * be read with an API key of that project whose creator still may. Account images are never readable with an
- * API key. Every refusal is a 404, so the response does not reveal whether a
+ * be read with an API key of that project, by the same rule as every other
+ * request made with the key (see WorldAccessService), so a key that may no
+ * longer reach the world, such as a player's after their AI apps switch is
+ * turned off, opens none of its images either. Account images are never
+ * readable with an API key. Every refusal is a 404, so the response does not reveal whether a
  * private image exists.
  *
  * The image found is attached to the request for the handler.
@@ -82,12 +89,14 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
         image.projectId &&
         key?.project.id === image.projectId &&
         key.project.owner.emailVerified &&
-        (await this.mayRead(
-          image.projectId,
-          image.id,
-          key.project.ownerId,
-          key.userId,
-        ))
+        (await this.mayRead(image.projectId, image.id, {
+          userId: key.userId,
+          credential: {
+            kind: "api_key",
+            id: key.id,
+            permissions: key.permissions,
+          },
+        }))
       ) {
         return true;
       }
@@ -113,12 +122,10 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
       if (
         user?.emailVerified &&
         image.projectId &&
-        image.project &&
         (await this.mayRead(
           image.projectId,
           image.id,
-          image.project.ownerId,
-          user.id,
+          principalFromUser(user),
           viewAs || undefined,
         ))
       ) {
@@ -130,41 +137,31 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
 
   /**
    * Whether someone with a role in the world may open the image: authors
-   * any of them, a player only one a record they may see uses.
+   * any of them, a player only one a record they may see uses. The world
+   * access rules decide who may read the world, a key's included.
    */
   private async mayRead(
     projectId: string,
     imageId: string,
-    ownerId: string,
-    userId: string,
+    principal: WorldPrincipal,
     /** The player an author previews the world as (see view-as-cookie.ts). */
     viewAsMemberId?: string,
   ): Promise<boolean> {
-    if (viewAsMemberId !== undefined) {
-      // Refuses a preview the person may not make, like the header does.
-      const viewer = await this.worldAccess
-        .resolveById(projectId, { userId }, "read", viewAsMemberId)
-        .catch(() => null);
-      return (
-        viewer !== null &&
-        imageVisibleTo(
-          this.prisma,
-          projectId,
-          imageId,
-          await viewer.visibility(),
-        )
-      );
-    }
-    const grant = await this.worldAccess.accessOf(
-      { id: projectId, ownerId },
-      userId,
-    );
-    if (grant === null || !grantAllows(grant, "read")) return false;
-    return imageVisibleTo(
-      this.prisma,
-      projectId,
-      imageId,
-      await this.worldAccess.visibilityFor(projectId, grant),
+    const viewer = await this.worldAccess
+      .resolveById(projectId, principal, "read", viewAsMemberId)
+      .catch((error: unknown) => {
+        // A refusal, whatever its reason, reads as "not found".
+        if (
+          error instanceof NotFoundException ||
+          error instanceof ForbiddenException
+        ) {
+          return null;
+        }
+        throw error;
+      });
+    return (
+      viewer !== null &&
+      imageVisibleTo(this.prisma, projectId, imageId, await viewer.visibility())
     );
   }
 
