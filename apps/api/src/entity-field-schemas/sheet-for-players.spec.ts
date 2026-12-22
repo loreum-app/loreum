@@ -258,4 +258,151 @@ describe("Sheets a player reads (integration)", () => {
     expect(other.body.character.customFields).toEqual(summaryValues);
     expect(other.body.calculated).toEqual({});
   });
+
+  /** Gives the player a character named Kael with the given fields and values. */
+  async function playKael(
+    fieldSchema: FieldDefinition[],
+    customFields: Record<string, unknown>,
+  ): Promise<string> {
+    await as(owner, "put", "/entity-schemas/CHARACTER")
+      .send({ fieldSchema, showSheetOnWiki: false })
+      .expect(200);
+    const kael = await as(owner, "post", "/entities")
+      .send({ type: "CHARACTER", name: "Kael", character: { customFields } })
+      .expect(201);
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: kael.body.id, memberId },
+    });
+    return kael.body.id;
+  }
+
+  it("keeps every stored value when a player saves their own character while the type hides its sheet", async () => {
+    const kaelId = await playKael(creatureFields, creatureValues);
+    // A value kept from a field the type no longer has.
+    await prisma.character.update({
+      where: { entityId: kaelId },
+      data: { customFields: { ...creatureValues, old_title: "Harbormaster" } },
+    });
+    const stored = async () =>
+      (
+        await prisma.character.findUniqueOrThrow({
+          where: { entityId: kaelId },
+        })
+      ).customFields;
+
+    await as(player, "patch", "/entities/kael")
+      .send({ character: { customFields: { habitat: "The harbor" } } })
+      .expect(200);
+    const afterOneField = await stored();
+    await as(player, "patch", "/entities/kael")
+      .send({ summary: "A sailor." })
+      .expect(200);
+
+    expect(afterOneField).toEqual({
+      habitat: "The harbor",
+      challenge: 17,
+      strength: 27,
+      hit_points: { current: 256, max: 256 },
+      old_title: "Harbormaster",
+    });
+    expect(await stored()).toEqual(afterOneField);
+  });
+
+  it("reads another record's hidden sheet as empty through a player's formulas and table links", async () => {
+    const dragon = await prisma.entity.findUniqueOrThrow({
+      where: { projectId_slug: { projectId, slug: "ancient-red-dragon" } },
+      select: { id: true, item: { select: { itemTypeId: true } } },
+    });
+    const creaturesId = dragon.item!.itemTypeId!;
+    await playKael(
+      [
+        {
+          key: "mount",
+          label: "Mount",
+          type: "entity_ref",
+          entityTypeId: creaturesId,
+        },
+        {
+          key: "mount_strength",
+          label: "Mount strength",
+          type: "calculated",
+          formula: "mount.strength",
+        },
+        {
+          key: "mount_challenge",
+          label: "Mount challenge",
+          type: "calculated",
+          formula: "mount.challenge",
+        },
+        {
+          key: "mount_is_strong",
+          label: "Mount is strong",
+          type: "calculated",
+          formula: 'if(mount.strength > 20, "Strong", "")',
+        },
+        {
+          key: "foes",
+          label: "Foes",
+          type: "table",
+          placement: "sheet",
+          columns: [
+            {
+              key: "foe",
+              label: "Foe",
+              type: "entity_ref",
+              entityTypeId: creaturesId,
+            },
+            {
+              key: "foe_strength",
+              label: "Foe strength",
+              type: "calculated",
+              formula: "foe.strength",
+            },
+            {
+              key: "foe_modifier",
+              label: "Foe modifier",
+              type: "calculated",
+              formula: "foe.strength_modifier",
+            },
+          ],
+        },
+        {
+          key: "total_strength",
+          label: "Total strength",
+          type: "calculated",
+          formula: "sum(foes.foe_strength)",
+        },
+      ],
+      {
+        mount: dragon.id,
+        foes: [{ id: "first", cells: { foe: dragon.id } }],
+      },
+    );
+
+    const seenByPlayer = await as(player, "get", "/entities/kael").expect(200);
+    const seenByOwner = await as(owner, "get", "/entities/kael").expect(200);
+
+    const empty = { value: null, display: "" };
+    expect(seenByPlayer.body.calculated).toEqual({
+      mount_strength: empty,
+      mount_challenge: { value: 17, display: "17" },
+      mount_is_strong: empty,
+      foes: { rows: { first: { foe_strength: empty, foe_modifier: empty } } },
+      total_strength: { value: 0, display: "0" },
+    });
+    expect(seenByOwner.body.calculated).toEqual({
+      mount_strength: { value: 27, display: "27" },
+      mount_challenge: { value: 17, display: "17" },
+      mount_is_strong: { value: "Strong", display: "Strong" },
+      foes: {
+        rows: {
+          first: {
+            foe_strength: { value: 27, display: "27" },
+            foe_modifier: { value: 8, display: "8" },
+          },
+        },
+      },
+      total_strength: { value: 27, display: "27" },
+    });
+  });
 });
