@@ -172,6 +172,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: a connection must not invite people.",
   "DELETE projects/:projectSlug/members/invites/:inviteId":
     "Membership, session-only: a connection must not manage invites.",
+  "POST projects/:projectSlug/members/invites/:inviteId/resend":
+    "Membership, session-only: a connection must not send invites.",
+  "POST projects/:projectSlug/members/invites/:inviteId/link":
+    "Membership, session-only: a connection must not manage invites.",
   "PATCH projects/:projectSlug/members/:memberId":
     "Membership, session-only: roles and admin rights.",
   "PUT projects/:projectSlug/members/:memberId/kept":

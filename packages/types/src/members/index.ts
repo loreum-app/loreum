@@ -83,17 +83,23 @@ export interface MemberAbilities {
 /** PATCH /projects/:slug/members/:memberId/abilities (players only) */
 export type UpdateMemberAbilitiesRequest = Partial<MemberAbilities>;
 
-/** A live invite link. The token itself is shown only when it is made. */
+/**
+ * A live invite, for one address and one use. The link's token is shown
+ * only when it is made, resent, or replaced.
+ */
 export interface WorldInviteView {
   id: string;
   role: MemberRole;
   /** Author/GM invites: whether they join with admin rights. */
   isAdmin: boolean;
-  /** Who the link is for, as the inviter wrote it. */
-  label: string | null;
+  /**
+   * The only address whose verified account can accept. Null only for an
+   * invite made before invites named an address, which no longer works.
+   */
+  email: string | null;
   character: MemberCharacter | null;
-  maxUses: number;
-  uses: number;
+  /** The latest email with the link could not be sent; Loreum may still be retrying. */
+  sendFailed: boolean;
   /** ISO date. */
   expiresAt: string;
   createdAt: string;
@@ -200,28 +206,38 @@ export interface SharedWorld {
 /** How long an invite link works, in days. */
 export type InviteExpiryDays = 1 | 7 | 30;
 
+/**
+ * POST /projects/:slug/members/invites. Loreum emails the link to `email`
+ * when the server sends email to users, and only that address's verified
+ * account can accept it. An earlier live invite to the same address is
+ * revoked.
+ */
 export interface CreateInviteRequest {
   role: MemberRole;
   /** Author/GM invites; on by default. */
   isAdmin?: boolean;
-  /**
-   * How many people the link admits, 1 to 10. Player invites without a
-   * character only; Author/GM and character links work once.
-   */
-  maxUses?: number;
+  email: string;
   expiresInDays: InviteExpiryDays;
   /** Player invites: a character to assign on joining. */
   characterId?: string;
-  label?: string;
 }
 
+/**
+ * A new invite link: from making an invite, resending it, or replacing its
+ * link (POST .../invites/:id/resend and .../invites/:id/link). Any earlier
+ * link to the invite stops working.
+ */
 export interface CreatedInvite {
   invite: WorldInviteView;
   /** The invite link. Shown once; only its hash is stored. */
   url: string;
+  /** Loreum queued an email with the link to the invite's address. */
+  emailSent: boolean;
 }
 
-export type InviteState = "open" | "expired" | "revoked" | "used_up";
+/** `outdated`: made before invites named an address; ask for a new one. */
+export type InviteState =
+  "open" | "expired" | "revoked" | "used_up" | "outdated";
 
 /** GET /invites/:token, for the invite page. */
 export interface InvitePreview {
@@ -231,6 +247,12 @@ export interface InvitePreview {
   invitedBy: string;
   character: { name: string } | null;
   state: InviteState;
+  /**
+   * The address the invite is for, masked, such as "s•••@gmail.com", and
+   * whether the signed-in, verified account has it (null when signed out).
+   * Null for an outdated invite.
+   */
+  emailLock: { hint: string; matchesYou: boolean | null } | null;
 }
 
 /** POST /invites/:token/accept */

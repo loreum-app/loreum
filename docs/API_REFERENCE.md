@@ -1244,8 +1244,8 @@ Anyone with a role in the world. Returns `{ world, viewer, members, invites, all
 
 - `world` is `{ slug, name, kind }`, and `viewer` is `{ userId, role, isAdmin }`.
 - `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, and `overLimit`. `email` is null unless the caller has admin rights.
-- `invites` lists the live invite links, each with `id`, `role`, `isAdmin`, `label`, `character`, `maxUses`, `uses`, `expiresAt`, `createdAt`, and `createdBy`. It is empty unless the caller has admin rights.
-- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. `held` counts the unused places of live player links. A null `total` or `limit` means no limit, as while billing is off.
+- `invites` lists the pending invites, each with `id`, `role`, `isAdmin`, `email`, `character`, `sendFailed`, `expiresAt`, `createdAt`, and `createdBy`. `sendFailed` is true when the latest email with the invite's link could not be sent. It is empty unless the caller has admin rights.
+- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. Until the Team plan is available, `teamPlanAvailable` and `includesAuthors` are false. `held` counts the places pending player invites hold. A null `total` or `limit` means no limit, as while billing is off.
 - `limitNotice` and each member's `overLimit` are described in [Plan limits](#plan-limits-for-members).
 
 #### `GET /projects/:projectSlug/members/me` - Built
@@ -1254,32 +1254,39 @@ The caller's own membership: `{ world, role, isAdmin, status, characters, viewin
 
 #### `POST /projects/:projectSlug/members/invites` - Built
 
-Admin rights. Makes an invite link.
+Admin rights. Invites one email address, for one use.
 
-| Field           | Type    | Required | Notes                                                                        |
-| --------------- | ------- | -------- | ---------------------------------------------------------------------------- |
-| `role`          | enum    | yes      | `AUTHOR` or `PLAYER`                                                         |
-| `expiresInDays` | number  | yes      | `1`, `7`, or `30`                                                            |
-| `isAdmin`       | boolean | no       | Author/GM links: join with admin rights. True by default                     |
-| `maxUses`       | number  | no       | 1 (the default) to 10. More than 1 only on a player link without a character |
-| `characterId`   | string  | no       | Player links: a character of this world, by id, assigned to whoever joins    |
-| `label`         | string  | no       | Who the link is for, up to 80 characters                                     |
+| Field           | Type    | Required | Notes                                                                 |
+| --------------- | ------- | -------- | --------------------------------------------------------------------- |
+| `role`          | enum    | yes      | `AUTHOR` or `PLAYER`                                                  |
+| `email`         | string  | yes      | The address the invite is for, stored lowercased                      |
+| `expiresInDays` | number  | yes      | `1`, `7`, or `30`                                                     |
+| `isAdmin`       | boolean | no       | Author/GM invites: join with admin rights. True by default            |
+| `characterId`   | string  | no       | Player invites: a character of this world, by id, assigned on joining |
 
-**Response:** `{ invite, url }`. `url` is the link; it is returned only here, and the API keeps only its hash.
+**Response:** `{ invite, url, emailSent }`. `url` is the link; it is returned only here, and the API keeps only its hash. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Only an account whose verified address is `email` can accept it.
 
-Only the owner invites Authors/GMs (403 for anyone else), and only on a plan that includes them (403). An Author/GM link holds no seat; accepting it checks for one. A player link holds its places from when it is made, so it is refused with 403 when the world's players and the places other live links hold leave too few free.
+A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day; past either, the invite is refused with 429.
+
+#### `POST /projects/:projectSlug/members/invites/:inviteId/resend` - Built
+
+Admin rights; only the owner changes an Author/GM invite. Gives the invite a new link, so the earlier one stops working, and emails it as above. **Response:** `{ invite, url, emailSent }`. 404 for an invite that is no longer pending; 429 past the daily limits.
+
+#### `POST /projects/:projectSlug/members/invites/:inviteId/link` - Built
+
+Admin rights; only the owner changes an Author/GM invite. Gives the invite a new link for the caller to copy, without emailing it; the earlier link stops working. **Response:** `{ invite, url, emailSent: false }`.
 
 #### `DELETE /projects/:projectSlug/members/invites/:inviteId` - Built
 
-Admin rights; only the owner revokes an Author/GM link. **Response:** 204.
+Admin rights; only the owner revokes an Author/GM invite. **Response:** 204.
 
 #### `GET /invites/:token` - Built
 
-No authentication. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state }`, where `state` is `open`, `expired`, `revoked`, or `used_up`. 404 for a token that doesn't exist.
+No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. 404 for a token that doesn't exist.
 
 #### `POST /invites/:token/accept` - Built
 
-Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A member who was removed comes back with the link's role. Refused, without using up the link, with 410 when the link has expired, was revoked, or was used up; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place. Someone who is already an Author/GM in another of the owner's worlds needs no new seat.
+Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't the invited one, compared without regard to case, or isn't verified; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or for an Author/GM invite before the Team plan. Someone who is already an Author/GM in another of the owner's worlds needs no new seat.
 
 #### `GET /memberships` - Built
 
@@ -1287,7 +1294,7 @@ Signed-in session. The worlds the caller belongs to without owning them: `[{ slu
 
 #### `PATCH /projects/:projectSlug/members/:memberId` - Built
 
-The owner only. `{ role?, isAdmin? }` changes a member's role or admin rights and returns the member. Making a player an Author/GM needs a free seat, and making an Author/GM a player needs a free player place (403 otherwise). A new Author/GM gets admin rights unless `isAdmin` says otherwise; `isAdmin` on a player is refused with 400. Characters stay assigned either way.
+The owner only. `{ role?, isAdmin? }` changes a member's role or admin rights and returns the member. Making a player an Author/GM waits for the Team plan and then needs a free seat, and making an Author/GM a player needs a free player place (403 otherwise). A new Author/GM gets admin rights unless `isAdmin` says otherwise; `isAdmin` on a player is refused with 400. Characters stay assigned either way.
 
 #### `PUT /projects/:projectSlug/members/:memberId/characters` - Built
 

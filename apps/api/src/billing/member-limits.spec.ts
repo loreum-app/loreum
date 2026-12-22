@@ -8,6 +8,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
@@ -28,7 +29,12 @@ import { PlanLimitsService } from "./plan-limits.service";
 // available (see TEAM_PLAN_AVAILABLE).
 vi.mock("./team-plan", () => ({ TEAM_PLAN_AVAILABLE: true }));
 
-type Session = { cookie: string; csrfToken: string; userId: string };
+type Session = {
+  cookie: string;
+  csrfToken: string;
+  userId: string;
+  email: string;
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LAUNCH = new Date("2027-03-01T12:00:00.000Z");
@@ -43,6 +49,7 @@ describe("Plan member limits (integration)", () => {
   let now: Date;
   let emails: OutgoingMessage[];
   let people = 0;
+  const run = randomUUID().slice(0, 8);
 
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
@@ -78,14 +85,19 @@ describe("Plan member limits (integration)", () => {
 
   async function signIn(name: string, email?: string): Promise<Session> {
     people += 1;
+    // New on every run: an invite emails its address, which the daily
+    // limits count in Redis, and tests don't clear Redis.
+    const address =
+      email ?? `${name.toLowerCase()}-${people}-${run}@example.test`;
     const auth = await createAuthenticatedUser(prisma, module, {
-      email: email ?? `${name.toLowerCase()}-${people}@example.test`,
+      email: address,
       name,
     });
     return {
       cookie: auth.cookie,
       csrfToken: auth.csrfToken,
       userId: auth.user.id,
+      email: address,
     };
   }
 
@@ -705,13 +717,17 @@ describe("Plan member limits (integration)", () => {
   });
 
   describe("joining through an invite", () => {
-    async function inviteLink(role: "AUTHOR" | "PLAYER", world = saltmere) {
+    async function inviteLink(
+      role: "AUTHOR" | "PLAYER",
+      person: Session,
+      world = saltmere,
+    ) {
       const res = await as(
         owner,
         "post",
         `/projects/${world.slug}/members/invites`,
       )
-        .send({ role, expiresInDays: 7 })
+        .send({ role, email: person.email, expiresInDays: 7 })
         .expect(201);
       return new URL(res.body.url).pathname.split("/").pop()!;
     }
@@ -722,7 +738,7 @@ describe("Plan member limits (integration)", () => {
         where: { id: mira.memberId },
         data: { status: "REMOVED", removedAt: now, keptOverLimit: true },
       });
-      const token = await inviteLink("PLAYER");
+      const token = await inviteLink("PLAYER", mira);
 
       await as(mira, "post", `/invites/${token}/accept`).expect(201);
 
@@ -737,7 +753,7 @@ describe("Plan member limits (integration)", () => {
       const harrow = await createWorld("Harrow");
       await setPlan("TEAM", 3);
       const ravi = await addMember("Ravi", "AUTHOR", 1);
-      const token = await inviteLink("AUTHOR", harrow);
+      const token = await inviteLink("AUTHOR", ravi, harrow);
       // The plan changes without the webhook reaching the API.
       await prisma.subscription.update({
         where: { userId: owner.userId },
@@ -750,7 +766,10 @@ describe("Plan member limits (integration)", () => {
         limit: 0,
         count: 1,
       });
-      expect(emails.map((e) => e.kind)).toEqual(["MEMBER_LIMIT_NOTICE"]);
+      expect(emails.map((e) => e.kind)).toEqual([
+        "WORLD_INVITE",
+        "MEMBER_LIMIT_NOTICE",
+      ]);
     });
   });
 
@@ -780,14 +799,14 @@ describe("Plan member limits (integration)", () => {
 
     it("are grandfathered when they join through an invite while billing is off", async () => {
       process.env.BILLING_ENABLED = "false";
+      const mira = await signIn("Mira");
       const link = await as(
         owner,
         "post",
         `/projects/${saltmere.slug}/members/invites`,
       )
-        .send({ role: "PLAYER", expiresInDays: 7 })
+        .send({ role: "PLAYER", email: mira.email, expiresInDays: 7 })
         .expect(201);
-      const mira = await signIn("Mira");
       await as(
         mira,
         "post",

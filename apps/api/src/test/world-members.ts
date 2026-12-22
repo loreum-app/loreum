@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
@@ -5,7 +6,12 @@ import { AppConfig } from "../config/app.config";
 import type { PrismaService } from "../prisma/prisma.service";
 import { createAuthenticatedUser } from "./helpers";
 
-export type Session = { cookie: string; csrfToken: string; userId: string };
+export type Session = {
+  cookie: string;
+  csrfToken: string;
+  userId: string;
+  email: string;
+};
 export type Member = Session & { memberId: string };
 type Method = "get" | "post" | "patch" | "put" | "delete";
 
@@ -47,17 +53,19 @@ export function worldMembersFixture(
   module: TestingModule,
 ) {
   let people = 0;
+  const run = randomUUID().slice(0, 8);
 
   async function signIn(name: string): Promise<Session> {
     people += 1;
-    const auth = await createAuthenticatedUser(prisma, module, {
-      email: `${name.toLowerCase()}-${people}@example.com`,
-      name,
-    });
+    // New on every run: joining sends an invite email, which the daily
+    // limits count per address in Redis, and tests don't clear Redis.
+    const email = `${name.toLowerCase()}-${people}-${run}@example.com`;
+    const auth = await createAuthenticatedUser(prisma, module, { email, name });
     return {
       cookie: auth.cookie,
       csrfToken: auth.csrfToken,
       userId: auth.user.id,
+      email,
     };
   }
 
@@ -89,7 +97,7 @@ export function worldMembersFixture(
       return { ...person, memberId: row.id };
     }
     const link = await as(owner, "post", `/v1/projects/${slug}/members/invites`)
-      .send({ role, expiresInDays: 7 })
+      .send({ role, email: person.email, expiresInDays: 7 })
       .expect(201);
     const token = new URL(link.body.url).pathname.split("/").pop()!;
     await as(person, "post", `/v1/invites/${token}/accept`).expect(201);

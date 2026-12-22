@@ -21,6 +21,7 @@ import { cleanDatabase, createTestApp } from "../test/helpers";
 import {
   OPS_ALERT_DAILY_CAP,
   OutboundMail,
+  senderFor,
   OutgoingMessage,
 } from "./outbound-mail";
 
@@ -468,6 +469,22 @@ describe("OutboundMail (integration)", () => {
         error: "another try of this email is under way",
       });
       expect(sendMail).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("senderFor", () => {
+  it("sends operator alerts from MAIL_FROM and email to users from Loreum at its address", () => {
+    const from = "Loreum alerts <alerts@loreum.app>";
+
+    expect({
+      alert: senderFor("OPS_ALERT", from),
+      invite: senderFor("WORLD_INVITE", from),
+      code: senderFor("EMAIL_VERIFICATION_CODE", "alerts@loreum.app"),
+    }).toEqual({
+      alert: "Loreum alerts <alerts@loreum.app>",
+      invite: "Loreum <alerts@loreum.app>",
+      code: "Loreum <alerts@loreum.app>",
     });
   });
 });

@@ -13,7 +13,7 @@ const message: OutgoingMessage = {
 };
 
 describe("NotificationListener", () => {
-  it("queues each email on the retry ladder with its own random key", async () => {
+  it("queues each email on the retry ladder with its own random key, removing the job once sent", async () => {
     const added: [string, unknown, unknown][] = [];
     const queue = {
       add: async (name: string, data: unknown, options: unknown) => {
@@ -31,12 +31,12 @@ describe("NotificationListener", () => {
       [
         "send-email",
         { ...message, idempotencyKey: expect.stringMatching(uuid) },
-        LADDER_JOB_OPTIONS,
+        { ...LADDER_JOB_OPTIONS, removeOnComplete: true },
       ],
       [
         "send-email",
         { ...message, idempotencyKey: expect.stringMatching(uuid) },
-        LADDER_JOB_OPTIONS,
+        { ...LADDER_JOB_OPTIONS, removeOnComplete: true },
       ],
     ]);
     const [first, second] = added.map(

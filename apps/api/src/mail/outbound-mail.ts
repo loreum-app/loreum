@@ -9,13 +9,15 @@ import { MetricsService } from "../observability/metrics.service";
  * that their plan no longer covers all their worlds, and MEMBER_LIMIT_NOTICE
  * all their members (PlanLimitsService);
  * EMAIL_VERIFICATION_CODE carries the code an account enters to prove its
- * address (EmailVerificationService).
+ * address (EmailVerificationService); WORLD_INVITE carries an invite link to
+ * the invited address (MembersService).
  */
 export type OutboundEmailKind =
   | "OPS_ALERT"
   | "PLAN_LIMIT_NOTICE"
   | "MEMBER_LIMIT_NOTICE"
-  | "EMAIL_VERIFICATION_CODE";
+  | "EMAIL_VERIFICATION_CODE"
+  | "WORLD_INVITE";
 
 export interface OutgoingMessage {
   kind: OutboundEmailKind;
@@ -280,7 +282,7 @@ export class OutboundMail {
     this.transport ??= smtpTransport(smtp);
     try {
       const info = await this.transport.sendMail({
-        from: this.config.mail.from,
+        from: senderFor(message.kind, this.config.mail.from),
         to: [...message.to],
         subject: message.subject,
         text: message.text,
@@ -345,6 +347,18 @@ export class OutboundMail {
       subject: message.subject,
     };
   }
+}
+
+/**
+ * The From header. Operator alerts use MAIL_FROM as set. Email to users
+ * comes from "Loreum" at MAIL_FROM's address, since a name such as "Loreum
+ * alerts" suits only the operator.
+ */
+export function senderFor(kind: OutboundEmailKind, mailFrom: string): string {
+  if (kind === "OPS_ALERT") return mailFrom;
+  const address =
+    /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(mailFrom)?.[1] ?? mailFrom.trim();
+  return `Loreum <${address}>`;
 }
 
 /**

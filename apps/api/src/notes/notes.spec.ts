@@ -254,7 +254,7 @@ describe("Notes", () => {
     await as(mira, "get", notes()).expect(404);
 
     const link = await as(owner, "post", `/v1/projects/${slug}/members/invites`)
-      .send({ role: "PLAYER", expiresInDays: 7 })
+      .send({ role: "PLAYER", email: mira.email, expiresInDays: 7 })
       .expect(201);
     const token = new URL(link.body.url).pathname.split("/").pop()!;
     await as(mira, "post", `/v1/invites/${token}/accept`).expect(201);
