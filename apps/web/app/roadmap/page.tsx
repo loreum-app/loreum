@@ -490,7 +490,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Email invitations",
         description:
-          "Invite people by email address; only the account with that address can accept",
+          "Invite people by email address; only someone who receives mail there can accept",
         status: "done",
       },
       {

@@ -419,7 +419,7 @@ describe("MembersPanel", () => {
     );
     expect(
       screen.getByText(
-        /The link works only for the Loreum account that uses sam@example\.com\./,
+        /This invite is for sam@example\.com\. To join with an account that uses another address, they need a code/,
       ),
     ).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(

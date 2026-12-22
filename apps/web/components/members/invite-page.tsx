@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type {
   AcceptedInvite,
+  AcceptInviteRequest,
   InvitePreview,
-  OAuthProvider,
 } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
@@ -15,10 +15,7 @@ import { roleLabel, withArticle } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { signUpPath } from "@/lib/return-to";
 import { AuthShell } from "@/components/auth-shell";
-import {
-  PROVIDER_NAMES,
-  useSignInProviders,
-} from "@/components/sign-in-providers";
+import { CodeInput } from "@/components/code-input";
 
 const CLOSED: Record<Exclude<InvitePreview["state"], "open">, string> = {
   expired:
@@ -33,16 +30,15 @@ const CLOSED: Record<Exclude<InvitePreview["state"], "open">, string> = {
 
 /**
  * /invite/<token>: shows which world an invite link is for, and lets the
- * signed-in account with the invited address accept it. Someone signed out
- * signs in or makes a free account and comes back here; an account that
- * hasn't verified its address verifies it first (EmailVerificationGate) and
- * comes back too. Another account sees the invited address, masked, and can
- * sign out.
+ * signed-in account with the invited address accept it. An account with
+ * another address accepts with a code emailed to the invited one. Someone
+ * signed out signs in or makes a free account and comes back here; an
+ * account that hasn't verified its address verifies it first
+ * (EmailVerificationGate) and comes back too.
  */
 export function InvitePage({ token }: { token: string }) {
   const router = useRouter();
   const { user, loading: authLoading, logout } = useAuth();
-  const { providers } = useSignInProviders();
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
@@ -65,13 +61,18 @@ export function InvitePage({ token }: { token: string }) {
       );
   }, [token, userId, authLoading]);
 
-  const accept = async () => {
+  const accept = async (code?: string) => {
     setAccepting(true);
     setError(null);
     try {
       const joined = await api<AcceptedInvite>(
         `/invites/${encodeURIComponent(token)}/accept`,
-        { method: "POST" },
+        {
+          method: "POST",
+          ...(code !== undefined && {
+            body: JSON.stringify({ code } satisfies AcceptInviteRequest),
+          }),
+        },
       );
       router.push(`/projects/${joined.projectSlug}`);
     } catch (err) {
@@ -174,20 +175,36 @@ export function InvitePage({ token }: { token: string }) {
         {lock && (
           <p className="text-sm">
             This invite is for <b className="break-all">{lock.hint}</b>.
-            {!user && " Sign in, or create a free account, with that address."}
+            {!user && " Sign in, or create a free account, to accept it."}
           </p>
         )}
-        {lock && lock.matchesYou !== true && providers && (
+        {lock && !user && lock.canEmailCode && (
           <p className="text-sm text-muted-foreground">
-            {invitedAddressHelp(lock.hint, providers)}
+            If your account uses another address, Loreum can email a code to{" "}
+            <span className="break-all">{lock.hint}</span> for you to enter
+            here.
           </p>
         )}
         {user && lock?.matchesYou === false ? (
           <>
-            <p role="alert" className="text-sm">
-              You&apos;re signed in as <b>{user.email}</b>. Sign in with the
-              Loreum account that uses {lock.hint} to accept it.
+            <p className="text-sm">
+              You&apos;re signed in as <b className="break-all">{user.email}</b>
+              .{" "}
+              {lock.canEmailCode
+                ? "To join with this account, enter a code that Loreum emails to the invited address."
+                : `Sign in with the Loreum account that uses ${lock.hint} to accept it.`}
             </p>
+            {lock.canEmailCode && (
+              <InviteCodeStep
+                key={user.id}
+                token={token}
+                hint={lock.hint}
+                worldName={preview.world.name}
+                alreadySent={lock.codeSent}
+                accepting={accepting}
+                onAccept={(code) => void accept(code)}
+              />
+            )}
             <Button
               variant="outline"
               className="w-full"
@@ -237,25 +254,98 @@ export function InvitePage({ token }: { token: string }) {
 }
 
 /**
- * How to use the invited address, naming only the providers that are on.
- * Google's own verification is trusted; the others prove the address with
- * a code, and the code page lets the person change the address first.
- * The API's invite email says the same (invite-email.ts).
+ * For a signed-in account whose address isn't the invited one: Loreum emails
+ * a code to the invited address, and entering it joins with this account.
  */
-function invitedAddressHelp(
-  address: string,
-  providers: readonly OAuthProvider[],
-): string {
-  const direct = providers.filter((p) => p === "google");
-  const byCode = providers.filter((p) => p !== "google");
-  const names = (list: readonly OAuthProvider[]) =>
-    list.map((p) => PROVIDER_NAMES[p]).join(" or ");
-  return [
-    direct.length > 0 &&
-      `To use ${address}, choose a ${names(direct)} account with that address.`,
-    byCode.length > 0 &&
-      `You can also sign up with ${names(byCode)} and change the address on the page that asks for a code.`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+function InviteCodeStep({
+  token,
+  hint,
+  worldName,
+  alreadySent,
+  accepting,
+  onAccept,
+}: {
+  token: string;
+  /** The invited address, masked. */
+  hint: string;
+  worldName: string;
+  /** A code sent before the page was opened still works. */
+  alreadySent: boolean;
+  accepting: boolean;
+  onAccept: (code: string) => void;
+}) {
+  const [sent, setSent] = useState(alreadySent);
+  const [code, setCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const busy = sending || accepting;
+
+  const send = async () => {
+    setSending(true);
+    setNotice(null);
+    setError(null);
+    try {
+      await api(`/invites/${encodeURIComponent(token)}/code`, {
+        method: "POST",
+      });
+      setSent(true);
+      setCode("");
+      setNotice(`We sent a code to ${hint}. It works for 15 minutes.`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Couldn't send the code. Try again.",
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      {notice && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {sent ? (
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onAccept(code);
+          }}
+        >
+          <CodeInput id="invite-code" value={code} onChange={setCode} />
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={busy || code.length !== 6}
+          >
+            {accepting ? "Joining..." : `Join ${worldName}`}
+          </Button>
+          <Button
+            type="button"
+            variant="link"
+            className="h-auto px-0"
+            disabled={busy}
+            onClick={() => void send()}
+          >
+            Send a new code
+          </Button>
+        </form>
+      ) : (
+        <Button className="w-full" disabled={busy} onClick={() => void send()}>
+          {sending ? "Sending..." : "Email a code to the invited address"}
+        </Button>
+      )}
+    </div>
+  );
 }

@@ -410,9 +410,10 @@ export function InviteLinkDialog({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            The link works only for the Loreum account that uses {address}. They
-            join as {joinsAs}, and they can make a free account when they open
-            the link.
+            This invite is for {address}. To join with an account that uses
+            another address, they need a code that Loreum emails to this one.
+            They join as {joinsAs}, and they can make a free account when they
+            open the link.
           </p>
         </div>
         <DialogFooter>
