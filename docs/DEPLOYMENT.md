@@ -397,8 +397,10 @@ note and needs a maintenance window.
   inviter copies the link and sends it. Invite emails and verification
   codes come from "Loreum" at `MAIL_FROM`'s address; operator alerts keep
   `MAIL_FROM` as set. The daily invite email limits (30 per account, 3 per
-  address) are counted in Redis like the request limits, and allow
-  everything while Redis is unavailable. Sent email jobs are removed from
+  address, with any +tag removed) are counted in Redis like the request
+  limits, and allow everything while Redis is unavailable. A queued invite
+  email whose invite was revoked or whose link was replaced is skipped on
+  its next try. Sent email jobs are removed from
   the queue at once, since their text holds the link or code; a job that
   fails every try stays in the failed set for 30 days.
 

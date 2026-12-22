@@ -1,5 +1,8 @@
+import { Injectable } from "@nestjs/common";
 import type { MemberRole, WorldKind } from "../../generated/prisma/client";
+import { Clock } from "../common/clock";
 import type { OutgoingMessage } from "../mail/outbound-mail";
+import { PrismaService } from "../prisma/prisma.service";
 import { roleLabel, withArticle } from "./member-labels";
 
 /** Longest inviter name an invite email quotes. */
@@ -8,7 +11,7 @@ export const MAX_INVITER_NAME_LENGTH = 60;
 export const MAX_WORLD_NAME_LENGTH = 80;
 
 export interface InviteEmail {
-  /** Names this email in outbound_emails; one per invite link. */
+  /** Names this email in outbound_emails; one per invite link (see inviteSendKey). */
   sendKey: string;
   /** The invited address, lowercased. */
   to: string;
@@ -19,18 +22,28 @@ export interface InviteEmail {
   /** The invite link, with its token. */
   url: string;
   expiresAt: Date;
+  /**
+   * The sign-in providers that are on, by name: `direct` ones whose
+   * verification Loreum trusts, and `byCode` ones whose accounts prove
+   * their address with a code and can change it first.
+   */
+  signIn: { direct: string[]; byCode: string[] };
 }
 
 /**
  * The email that carries an invite link. Plain text. Only the inviter's
- * display name and the world's name come from users, each on one line and
- * cut to a length, so the email can't carry a message of the inviter's own.
- * The subject is recorded in outbound_emails, so it holds neither the
- * address nor the link.
+ * display name and the world's name come from users. Each is put on one
+ * line and cut to a length, and a name a mail client would turn into a
+ * link (a URL, a domain, an address) is replaced with neutral words, so
+ * the email can't carry the inviter's own message or link. The subject is
+ * recorded in outbound_emails, so it holds neither the address nor the
+ * link.
  */
 export function inviteEmail(invite: InviteEmail): OutgoingMessage {
-  const inviter = oneLine(invite.inviterName, MAX_INVITER_NAME_LENGTH);
-  const world = oneLine(invite.worldName, MAX_WORLD_NAME_LENGTH);
+  const inviter =
+    safeName(invite.inviterName, MAX_INVITER_NAME_LENGTH) ?? "A Loreum user";
+  const worldName = safeName(invite.worldName, MAX_WORLD_NAME_LENGTH);
+  const world = worldName ?? "a world";
   const role = roleLabel(invite.worldKind, invite.role);
   const expires = invite.expiresAt.toLocaleDateString("en-US", {
     day: "numeric",
@@ -52,22 +65,114 @@ export function inviteEmail(invite: InviteEmail): OutgoingMessage {
         "To accept:",
         "1. Open the link.",
         `2. Sign in, or create a free account, with ${invite.to}.`,
-        `3. Choose Join ${world}.`,
+        worldName ? `3. Choose Join ${worldName}.` : "3. Choose Join.",
       ].join("\n"),
+      addressHelp(invite.to, invite.signIn),
       "If you weren't expecting this invite, you can ignore this email.",
-    ].join("\n\n"),
+    ]
+      .filter((paragraph) => paragraph !== "")
+      .join("\n\n"),
   };
 }
 
+/** How to use the invited address, naming only providers that are on. The invite page says the same. */
+function addressHelp(
+  address: string,
+  { direct, byCode }: InviteEmail["signIn"],
+): string {
+  return [
+    direct.length > 0 &&
+      `To use ${address}, choose a ${direct.join(" or ")} account with that address.`,
+    byCode.length > 0 &&
+      `You can also sign up with ${byCode.join(" or ")} and change the address to ${address} on the page that asks for a code.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
- * `value` on one line: control characters and line breaks become spaces,
- * runs of spaces become one, and it is cut to `max` characters.
+ * Names the email that carries an invite's current link in outbound_emails
+ * (its periodKey): a new link is a new email. Holds part of the link's hash,
+ * never the link.
  */
-export function oneLine(value: string, max: number): string {
+export function inviteSendKey(invite: {
+  id: string;
+  tokenHash: string;
+}): string {
+  return `${invite.id}:${invite.tokenHash.slice(0, 16)}`;
+}
+
+/**
+ * Whether a queued invite email still carries the invite's link: the invite
+ * is open and its link is the one the email was made for. A resend, a copied
+ * link, or a revocation makes an earlier email's link dead, so a try after
+ * that sends nothing.
+ */
+@Injectable()
+export class CurrentInviteEmails {
+  constructor(
+    private prisma: PrismaService,
+    private clock: Clock,
+  ) {}
+
+  async isCurrent(sendKey: string | null): Promise<boolean> {
+    const [inviteId, hashStart] = sendKey?.split(":") ?? [];
+    if (!inviteId || !hashStart) return false;
+    const invite = await this.prisma.worldInvite.findUnique({
+      where: { id: inviteId },
+      select: {
+        tokenHash: true,
+        email: true,
+        revokedAt: true,
+        expiresAt: true,
+        uses: true,
+        maxUses: true,
+      },
+    });
+    return (
+      invite !== null &&
+      invite.email !== null &&
+      invite.revokedAt === null &&
+      invite.uses < invite.maxUses &&
+      invite.expiresAt > this.clock.now() &&
+      invite.tokenHash.startsWith(hashStart)
+    );
+  }
+}
+
+// Characters that change how text displays without showing: bidirectional
+// controls and marks, and zero-width characters.
+const INVISIBLE =
+  /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/**
+ * What a mail client turns into a link: a URL with a scheme, a www. name,
+ * an email address, or a domain such as evil-prizes.com. "St. Mary's" and
+ * "Dr. Vane" have a space after the dot, so they stay.
+ */
+const LINKABLE = [
+  /\b[a-z][a-z0-9+.-]*:\/\//i,
+  /\b(?:mailto|tel|sms|javascript|data):/i,
+  /\bwww\./i,
+  /[^\s@]+@[^\s@]+\.[^\s@]+/,
+  /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/i,
+];
+
+/**
+ * `value` as one line for an email: control and invisible characters
+ * removed, line breaks and runs of spaces made one space, and cut to `max`
+ * characters. Null when it is empty or holds anything a mail client would
+ * make a link of; the caller then uses neutral words.
+ */
+export function safeName(value: string, max: number): string | null {
   const flat = value
+    .replace(INVISIBLE, "")
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  if (flat === "" || LINKABLE.some((pattern) => pattern.test(flat))) {
+    return null;
+  }
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }

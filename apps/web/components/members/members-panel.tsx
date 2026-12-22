@@ -733,6 +733,7 @@ function PendingChange({
 
   const m = pending.member;
   const n = firstName(m.name);
+  const noAuthorAgain = `${n} can't be made ${withArticle(author)} again until the Team plan arrives.`;
   if (pending.kind === "remove") {
     const chars = m.characters.map((c) => c.name);
     return (
@@ -750,6 +751,9 @@ function PendingChange({
           {m.role === "AUTHOR" &&
             " Their seat becomes free. It stays on your bill until you remove it from your account page."}{" "}
           Their past changes stay in the world&apos;s history.
+          {m.role === "AUTHOR" && !allowance.teamPlanAvailable && (
+            <> {noAuthorAgain}</>
+          )}
         </p>
       </ConfirmMemberDialog>
     );
@@ -865,6 +869,7 @@ function PendingChange({
             Their {author} seat becomes free, and they use one{" "}
             {player.toLowerCase()} place.
           </li>
+          {!allowance.teamPlanAvailable && <li>{noAuthorAgain}</li>}
         </ul>
       ) : (
         <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">

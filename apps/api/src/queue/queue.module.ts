@@ -3,6 +3,7 @@ import { BullModule } from "@nestjs/bullmq";
 import { AppConfig } from "../config/app.config";
 import { ImagesModule } from "../images/images.module";
 import { OAuthModule } from "../oauth/oauth.module";
+import { CurrentInviteEmails } from "../members/invite-email";
 import { NotificationProcessor } from "./processors/notification.processor";
 import { SearchIndexProcessor } from "./processors/search-index.processor";
 import { MaintenanceProcessor } from "./processors/maintenance.processor";
@@ -53,6 +54,7 @@ import { QueueWorkerGate } from "./queue-worker-gate";
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)
     NotificationProcessor,
+    CurrentInviteEmails,
     SearchIndexProcessor,
     MaintenanceProcessor,
     // Listeners (event → job translation)

@@ -3,13 +3,21 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { AcceptedInvite, InvitePreview } from "@loreum/types";
+import type {
+  AcceptedInvite,
+  InvitePreview,
+  OAuthProvider,
+} from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { roleLabel, withArticle } from "@/lib/members";
 import { signUpPath } from "@/lib/return-to";
 import { AuthShell } from "@/components/auth-shell";
+import {
+  PROVIDER_NAMES,
+  useSignInProviders,
+} from "@/components/sign-in-providers";
 
 const CLOSED: Record<Exclude<InvitePreview["state"], "open">, string> = {
   expired:
@@ -33,6 +41,7 @@ const CLOSED: Record<Exclude<InvitePreview["state"], "open">, string> = {
 export function InvitePage({ token }: { token: string }) {
   const router = useRouter();
   const { user, loading: authLoading, logout } = useAuth();
+  const { providers } = useSignInProviders();
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
@@ -49,7 +58,7 @@ export function InvitePage({ token }: { token: string }) {
       .catch((err: unknown) =>
         setLoadError(
           err instanceof ApiError && err.status === 404
-            ? "This invite link doesn't exist. Check that you copied all of it."
+            ? "This invite link doesn't exist. If you got a newer invite email, use the link in that one. Otherwise check that you copied all of it."
             : "Couldn't open this invite. Try again in a moment.",
         ),
       );
@@ -134,8 +143,13 @@ export function InvitePage({ token }: { token: string }) {
         </p>
         {lock && (
           <p className="text-sm">
-            This invite is for <b>{lock.hint}</b>.
+            This invite is for <b className="break-all">{lock.hint}</b>.
             {!user && " Sign in, or create a free account, with that address."}
+          </p>
+        )}
+        {lock && lock.matchesYou !== true && providers && (
+          <p className="text-sm text-muted-foreground">
+            {invitedAddressHelp(lock.hint, providers)}
           </p>
         )}
         {user && lock?.matchesYou === false ? (
@@ -190,4 +204,28 @@ export function InvitePage({ token }: { token: string }) {
       </div>
     </AuthShell>
   );
+}
+
+/**
+ * How to use the invited address, naming only the providers that are on.
+ * Google's own verification is trusted; the others prove the address with
+ * a code, and the code page lets the person change the address first.
+ * The API's invite email says the same (invite-email.ts).
+ */
+function invitedAddressHelp(
+  address: string,
+  providers: readonly OAuthProvider[],
+): string {
+  const direct = providers.filter((p) => p === "google");
+  const byCode = providers.filter((p) => p !== "google");
+  const names = (list: readonly OAuthProvider[]) =>
+    list.map((p) => PROVIDER_NAMES[p]).join(" or ");
+  return [
+    direct.length > 0 &&
+      `To use ${address}, choose a ${names(direct)} account with that address.`,
+    byCode.length > 0 &&
+      `You can also sign up with ${names(byCode)} and change the address on the page that asks for a code.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

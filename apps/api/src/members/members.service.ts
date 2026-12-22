@@ -47,7 +47,12 @@ import type {
   UpdateMemberAbilitiesDto,
   UpdateMemberDto,
 } from "./dto/update-member.dto";
-import { inviteEmail } from "./invite-email";
+import {
+  enabledOAuthProviders,
+  OAUTH_PROVIDER_NAMES,
+  trustsEmailVerification,
+} from "../auth/oauth/providers";
+import { inviteEmail, inviteSendKey } from "./invite-email";
 import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
 
@@ -411,6 +416,8 @@ export class MembersService {
     const { project } = viewer;
     const token = generateSecret(INVITE_TOKEN_PREFIX);
     const invite = await this.prisma.$transaction(async (tx) => {
+      // Under the lock accept takes, so a link isn't replaced mid-acceptance.
+      await lockAccount(tx, project.ownerId);
       const current = await tx.worldInvite.findFirst({
         where: { id: inviteId, projectId: project.id },
       });
@@ -445,20 +452,31 @@ export class MembersService {
 
   /** Stops a link working. Only the owner revokes an Author/GM link. */
   async revokeInvite(viewer: WorldViewer, inviteId: string): Promise<void> {
-    const invite = await this.prisma.worldInvite.findFirst({
-      where: { id: inviteId, projectId: viewer.project.id },
-      select: { id: true, role: true, revokedAt: true },
-    });
-    if (!invite) throw new NotFoundException("Invite not found");
-    if (invite.role === "AUTHOR" && viewer.role !== "OWNER") {
-      throw new ForbiddenException(
-        `Only the world's owner can revoke ${withArticle(roleLabel(viewer.project.kind, "AUTHOR"))} invite.`,
-      );
-    }
-    if (invite.revokedAt) return;
-    await this.prisma.worldInvite.update({
-      where: { id: invite.id },
-      data: { revokedAt: this.clock.now() },
+    const { project } = viewer;
+    await this.prisma.$transaction(async (tx) => {
+      // Under the lock accept takes, so a revoke that succeeds comes before
+      // any acceptance, which then finds the invite revoked.
+      await lockAccount(tx, project.ownerId);
+      const invite = await tx.worldInvite.findFirst({
+        where: { id: inviteId, projectId: project.id },
+        select: { id: true, role: true, revokedAt: true, uses: true },
+      });
+      if (!invite) throw new NotFoundException("Invite not found");
+      if (invite.role === "AUTHOR" && viewer.role !== "OWNER") {
+        throw new ForbiddenException(
+          `Only the world's owner can revoke ${withArticle(roleLabel(project.kind, "AUTHOR"))} invite.`,
+        );
+      }
+      if (invite.uses > 0) {
+        throw new ConflictException(
+          "This invite was already accepted. Remove the member instead.",
+        );
+      }
+      if (invite.revokedAt) return;
+      await tx.worldInvite.update({
+        where: { id: invite.id },
+        data: { revokedAt: this.clock.now() },
+      });
     });
   }
 
@@ -598,11 +616,18 @@ export class MembersService {
           });
 
       const claimed = await tx.worldInvite.updateMany({
-        where: { id: invite.id, uses: { lt: invite.maxUses } },
+        where: {
+          id: invite.id,
+          tokenHash,
+          uses: { lt: invite.maxUses },
+          revokedAt: null,
+          expiresAt: { gt: this.clock.now() },
+        },
         data: { uses: { increment: 1 } },
       });
       if (claimed.count !== 1) {
-        // The lock makes this unreachable; refuse rather than overfill.
+        // The lock makes this unreachable; refuse rather than overfill or
+        // join through a link that was revoked or replaced.
         throw new GoneException(GONE_MESSAGES.used_up);
       }
 
@@ -854,6 +879,19 @@ export class MembersService {
       .then((rows) => rows.filter((row) => row.uses < row.maxUses));
   }
 
+  /** The sign-in providers that are on, by name, for the invite email. */
+  private signInProviders(): { direct: string[]; byCode: string[] } {
+    const providers = enabledOAuthProviders(this.config);
+    return {
+      direct: providers
+        .filter(trustsEmailVerification)
+        .map((p) => OAUTH_PROVIDER_NAMES[p]),
+      byCode: providers
+        .filter((p) => !trustsEmailVerification(p))
+        .map((p) => OAUTH_PROVIDER_NAMES[p]),
+    };
+  }
+
   private inviteUrl(token: string): string {
     return `${this.config.webUrl}/invite/${token}`;
   }
@@ -884,6 +922,7 @@ export class MembersService {
           role: invite.role,
           url,
           expiresAt: invite.expiresAt,
+          signIn: this.signInProviders(),
         }),
       );
     }
@@ -895,7 +934,8 @@ export class MembersService {
    * limits, in one atomic step each in the rate limiter's storage, so
    * parallel invites can't pass them together. Like the request limits, the
    * count allows everything while Redis is unavailable. The address is
-   * counted by its hash, so the storage holds no address.
+   * counted by its hash, so the storage holds no address, and without any
+   * +tag, so sam+1@ and sam+2@ share sam@'s limit.
    */
   private async reserveInviteEmail(
     senderId: string,
@@ -915,7 +955,7 @@ export class MembersService {
       );
     }
     const address = await this.limits.reserve(
-      `address:${createHash("sha256").update(email).digest("hex")}`,
+      `address:${createHash("sha256").update(withoutTag(email)).digest("hex")}`,
       1,
       DAY_MS,
       INVITE_EMAILS_PER_ADDRESS_PER_DAY,
@@ -1117,12 +1157,14 @@ function assertPlayerPlace(
 }
 
 /**
- * Names the email that carries an invite's current link in outbound_emails
- * (its periodKey): a new link is a new email. Holds part of the link's hash,
- * never the link.
+ * An address with any +tag removed from its name: "sam+1@example.com" is
+ * "sam@example.com". Only for counting toward limits; acceptance compares
+ * the whole address.
  */
-function inviteSendKey(invite: { id: string; tokenHash: string }): string {
-  return `${invite.id}:${invite.tokenHash.slice(0, 16)}`;
+function withoutTag(email: string): string {
+  const at = email.lastIndexOf("@");
+  const plus = email.indexOf("+");
+  return plus > 0 && plus < at ? email.slice(0, plus) + email.slice(at) : email;
 }
 
 /** Addresses compare without regard to case; invites store them lowercased. */

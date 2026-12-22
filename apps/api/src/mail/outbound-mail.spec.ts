@@ -1,3 +1,4 @@
+import type { CurrentInviteEmails } from "../members/invite-email";
 import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { Job } from "bullmq";
@@ -301,7 +302,9 @@ describe("OutboundMail (integration)", () => {
       }) as unknown as Job;
 
     const processorFor = (mail: OutboundMail) =>
-      new NotificationProcessor(mail);
+      new NotificationProcessor(mail, {
+        isCurrent: async () => true,
+      } as unknown as CurrentInviteEmails);
 
     it("sends two emails whose jobs have the same queue id", async () => {
       // BullMQ numbers jobs from a counter in Redis, which starts again when

@@ -55,6 +55,24 @@ afterEach(() => {
 });
 
 describe("returning to an invite", () => {
+  it("sends someone signed out of the code page to sign in and back to the invite", async () => {
+    user = null;
+    pathname = "/auth/verify-email";
+    window.history.replaceState(
+      null,
+      "",
+      `/auth/verify-email?return_to=${encodeURIComponent(INVITE)}`,
+    );
+
+    render(<VerifyEmailPage />);
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/auth/signin?return_to=%2Finvite%2Flrmi_abc",
+      ),
+    );
+  });
+
   it("signs up with the invite as the page to return to", async () => {
     window.history.replaceState(
       null,

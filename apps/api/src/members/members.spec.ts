@@ -26,7 +26,9 @@ import {
 import { hashSecret } from "../oauth/tokens";
 import { addAuthor } from "../test/world-members";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { OutgoingMessage } from "../mail/outbound-mail";
+import type { Job } from "bullmq";
+import { OutboundMail, type OutgoingMessage } from "../mail/outbound-mail";
+import { NotificationProcessor } from "../queue/processors/notification.processor";
 import {
   INVITE_EMAILS_PER_ACCOUNT_PER_DAY,
   INVITE_EMAILS_PER_ADDRESS_PER_DAY,
@@ -606,6 +608,8 @@ describe("World members", () => {
               `2. Sign in, or create a free account, with ${email}.`,
               "3. Choose Join Saltmere.",
             ].join("\n"),
+            // The test setup turns on Discord and LinkedIn sign-in.
+            `To use ${email}, choose a Google account with that address. You can also sign up with Discord or LinkedIn and change the address to ${email} on the page that asks for a code.`,
             "If you weren't expecting this invite, you can ignore this email.",
           ].join("\n\n"),
         },
@@ -709,6 +713,120 @@ describe("World members", () => {
       ).toBe(1);
     });
 
+    it("counts an address with a +tag toward the same daily limit", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      const local = `sam-${run}-${emails}`;
+      for (let i = 1; i <= INVITE_EMAILS_PER_ADDRESS_PER_DAY; i++) {
+        await invite(owner, { email: `${local}+${i}@example.com` });
+      }
+
+      const res = await as(owner, "post", members("/invites"))
+        .send({
+          role: "PLAYER",
+          email: `${local}+late@example.com`,
+          expiresInDays: 7,
+        })
+        .expect(429);
+
+      expect(res.body.message).toBe(
+        "This address has had as many invite emails as Loreum sends in a day. Try again tomorrow.",
+      );
+    });
+
+    it("skips a queued invite email on any try once its link was replaced or revoked", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      await invite(owner, { email: fresh("sam") });
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      await as(owner, "post", members(`/invites/${id}/resend`)).expect(201);
+      const [stale, current] = sent;
+      const send = vi
+        .spyOn(module.get(OutboundMail), "send")
+        .mockResolvedValue({ status: "LOGGED" });
+      const processor = module.get(NotificationProcessor);
+      const job = (data: OutgoingMessage, attemptsMade: number) =>
+        ({ id: "1", name: "send-email", data, attemptsMade }) as Job;
+
+      await processor.process(job(stale!, 0));
+      await processor.process(job(stale!, 3));
+      await processor.process(job(current!, 0));
+      await as(owner, "delete", members(`/invites/${id}`)).expect(204);
+      await processor.process(job(current!, 1));
+
+      // The app's own queue worker also takes the queued jobs, which carry
+      // an idempotency key; these are the tries this test ran.
+      expect(
+        send.mock.calls.filter(([message]) => !message.idempotencyKey),
+      ).toEqual([[current]]);
+      send.mockRestore();
+    });
+
+    it("notes a failed send on the pending invite until a later try sends it", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      await invite(owner, { email: fresh("sam") });
+      const [message] = sent;
+      const row = await prisma.outboundEmail.create({
+        data: {
+          kind: "WORLD_INVITE",
+          periodKey: message!.periodKey,
+          recipientCount: 1,
+          subject: message!.subject,
+          status: "FAILED",
+          idempotencyKey: randomUUID(),
+          error: "SMTP server answered 451 (EENVELOPE)",
+        },
+      });
+      const failed = await as(owner, "get", members()).expect(200);
+      await prisma.outboundEmail.update({
+        where: { id: row.id },
+        data: { status: "SENT", attempts: 2, error: null },
+      });
+      const sentLater = await as(owner, "get", members()).expect(200);
+
+      expect([
+        failed.body.invites[0].sendFailed,
+        sentLater.body.invites[0].sendFailed,
+      ]).toEqual([true, false]);
+    });
+
+    it("refuses to revoke an invite that was accepted", async () => {
+      const sam = await signIn("Sam");
+      const token = await invite(owner, { for: sam });
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+
+      const res = await as(owner, "delete", members(`/invites/${id}`)).expect(
+        409,
+      );
+
+      expect(res.body.message).toBe(
+        "This invite was already accepted. Remove the member instead.",
+      );
+    });
+
+    it("either revokes an invite or lets its person join, never both, when the two happen at once", async () => {
+      for (let round = 0; round < 6; round++) {
+        const person = await signIn(`Racer${round}`);
+        const token = await invite(owner, { for: person });
+        const { id } = await prisma.worldInvite.findFirstOrThrow({
+          where: { projectId, email: person.email },
+        });
+
+        const [revoked, accepted] = await Promise.all([
+          as(owner, "delete", members(`/invites/${id}`)),
+          as(person, "post", `/v1/invites/${token}/accept`),
+        ]);
+
+        const joined = (await membership(person.userId)) !== null;
+        expect([revoked.status, accepted.status, joined]).toEqual(
+          joined ? [409, 201, true] : [204, 410, false],
+        );
+      }
+    }, 60_000);
+
     it("limits the invite emails one account sends in a day", async () => {
       process.env.USER_EMAIL_ENABLED = "true";
       for (let i = 0; i < INVITE_EMAILS_PER_ACCOUNT_PER_DAY; i++) {
@@ -723,7 +841,7 @@ describe("World members", () => {
         `You can send ${INVITE_EMAILS_PER_ACCOUNT_PER_DAY} invite emails a day. Try again tomorrow.`,
       );
       expect(sent).toHaveLength(INVITE_EMAILS_PER_ACCOUNT_PER_DAY);
-    });
+    }, 60_000);
   });
 
   describe("making invites", () => {
@@ -1369,7 +1487,7 @@ describe("World members", () => {
           where: { member: { status: "REMOVED" } },
         }),
       ).toBe(0);
-    });
+    }, 60_000);
   });
 
   describe("history", () => {

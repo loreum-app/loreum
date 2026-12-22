@@ -1248,7 +1248,7 @@ Admin rights. Invites one email address, for one use.
 
 **Response:** `{ invite, url, emailSent }`. `url` is the link; it is returned only here, and the API keeps only its hash. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Only an account whose verified address is `email` can accept it.
 
-A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day; past either, the invite is refused with 429.
+A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or its link replaced is not sent.
 
 #### `POST /projects/:projectSlug/members/invites/:inviteId/resend` - Built
 
@@ -1260,7 +1260,7 @@ Admin rights; only the owner changes an Author/GM invite. Gives the invite a new
 
 #### `DELETE /projects/:projectSlug/members/invites/:inviteId` - Built
 
-Admin rights; only the owner revokes an Author/GM invite. **Response:** 204.
+Admin rights; only the owner revokes an Author/GM invite. An invite that was already accepted is refused with 409; remove the member instead. **Response:** 204.
 
 #### `GET /invites/:token` - Built
 

@@ -1,3 +1,4 @@
+import type { CurrentInviteEmails } from "../../members/invite-email";
 import type { Job } from "bullmq";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -29,7 +30,10 @@ describe("NotificationProcessor", () => {
       },
     };
     return {
-      processor: new NotificationProcessor(mail as unknown as OutboundMail),
+      processor: new NotificationProcessor(
+        mail as unknown as OutboundMail,
+        { isCurrent: async () => true } as unknown as CurrentInviteEmails,
+      ),
       sent,
     };
   }

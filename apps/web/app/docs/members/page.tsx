@@ -126,9 +126,11 @@ export default function MembersDocsPage() {
         account with that address, and they can choose{" "}
         <Ui>Create a free account</Ui> there, or <Ui>Sign in to accept</Ui>. If
         Loreum asks them to verify the address, they return to the invite
-        afterwards. Someone signed in with another account sees which address
-        the invite is for and can sign out. Joining as a player is free for
-        them.
+        afterwards. To use the invited address, they can choose a Google account
+        with that address, or, where Discord or LinkedIn sign-in is on, sign up
+        with it and change the address on the page that asks for a code. Someone
+        signed in with another account sees which address the invite is for and
+        can sign out. Joining as a player is free for them.
       </P>
       <P>
         Pending invites appear on the Members page by address, as{" "}

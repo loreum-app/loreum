@@ -12,7 +12,8 @@ let user: {
   username: string;
   emailVerified: boolean;
 } | null = null;
-let preview: InvitePreview;
+let preview: InvitePreview | null;
+let providers = ["google", "discord", "linkedin"];
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
@@ -25,7 +26,16 @@ vi.mock("@/lib/auth-context", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: async (path: string) => {
-    if (path === "/invites/lrmi_abc") return preview;
+    if (path === "/auth/providers") return { providers };
+    if (path === "/invites/lrmi_abc") {
+      if (preview) return preview;
+      const { ApiError } = await import("@/lib/api");
+      throw new ApiError(
+        404,
+        { message: "This invite link doesn't exist." },
+        "This invite link doesn't exist.",
+      );
+    }
     throw new Error(`unexpected ${path}`);
   },
 }));
@@ -54,9 +64,34 @@ beforeEach(() => {
   push.mockReset();
   logout.mockReset();
   user = null;
+  providers = ["google", "discord", "linkedin"];
 });
 
 describe("InvitePage", () => {
+  it("explains how to sign in with the invited address, naming only the providers that are on", async () => {
+    preview = invitePreview(null);
+    providers = ["google", "discord"];
+
+    render(<InvitePage token="lrmi_abc" />);
+
+    expect(
+      await screen.findByText(/^To use s•••@example\.com/),
+    ).toHaveTextContent(
+      "To use s•••@example.com, choose a Google account with that address. You can also sign up with Discord and change the address on the page that asks for a code.",
+    );
+    expect(screen.queryByText(/LinkedIn/)).not.toBeInTheDocument();
+  });
+
+  it("says a newer invite email may have replaced a link that no longer exists", async () => {
+    preview = null;
+
+    render(<InvitePage token="lrmi_abc" />);
+
+    expect(await screen.findByText(/newer invite email/)).toHaveTextContent(
+      "This invite link doesn't exist. If you got a newer invite email, use the link in that one. Otherwise check that you copied all of it.",
+    );
+  });
+
   it("tells someone signed out which address the invite is for", async () => {
     preview = invitePreview(null);
 

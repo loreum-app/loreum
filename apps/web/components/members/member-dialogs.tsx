@@ -378,8 +378,9 @@ export function InviteLinkDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader>
-          <DialogTitle>
+        {/* An address has no spaces, so a long one breaks anywhere. */}
+        <DialogHeader className="[overflow-wrap:anywhere]">
+          <DialogTitle className="leading-snug">
             {created.emailSent ? `Invite sent to ${address}` : "Invite link"}
           </DialogTitle>
           <DialogDescription>
@@ -408,7 +409,7 @@ export function InviteLinkDialog({
               {copied ? "Copied" : "Copy"}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
             The link works only for the Loreum account that uses {address}. They
             join as {joinsAs}, and they can make a free account when they open
             the link.
@@ -585,7 +586,9 @@ export function ConfirmMemberDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3 text-sm">{children}</div>
+        <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
+          {children}
+        </div>
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

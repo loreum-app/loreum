@@ -681,6 +681,27 @@ describe("MembersPanel", () => {
       expect(within(dialog).getByLabelText("Email")).toBeInTheDocument();
     });
 
+    it.each([
+      ["Make Player", "Make Ravi Menon a Player"],
+      ["Remove from world", "Remove Ravi Menon"],
+    ])(
+      "warns that a GM made a player or removed can't be made a GM again before Team (%s)",
+      async (item, title) => {
+        serve(beforeTeam());
+        renderPanel();
+
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Actions for Ravi Menon" }),
+        );
+        fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+
+        const dialog = await screen.findByRole("dialog", { name: title });
+        expect(dialog).toHaveTextContent(
+          "Ravi can't be made a GM again until the Team plan arrives.",
+        );
+      },
+    );
+
     it("shows Make GM as unavailable on a player's menu, and existing GMs keep their controls", async () => {
       serve(beforeTeam());
       renderPanel();
