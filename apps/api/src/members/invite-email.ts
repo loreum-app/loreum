@@ -155,7 +155,8 @@ const LINKABLE = [
   /\b(?:mailto|tel|sms|javascript|data):/i,
   /\bwww\./i,
   /[^\s@]+@[^\s@]+\.[^\s@]+/,
-  /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/i,
+  // In any alphabet, and with the other full stops that browsers read as dots.
+  /[\p{L}\p{N}-][.\u3002\uff0e\uff61]\p{L}{2,}/u,
 ];
 
 /**

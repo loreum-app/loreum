@@ -72,6 +72,8 @@ describe("inviteEmail", () => {
     ["a link", "Free gold at https://evil.example/claim"],
     ["a link without a scheme", "Visit www.evil.example"],
     ["a domain", "Claim it at evil-prizes.com now"],
+    ["a domain in another alphabet", "Claim it at приз.рф, not evil"],
+    ["a domain with a full-width dot", "Claim it at evil．example now"],
     ["an email address", "Dana\r\nBcc: victim@example.com"],
     ["a mailto link", "mailto:victim@example.com"],
   ])(
