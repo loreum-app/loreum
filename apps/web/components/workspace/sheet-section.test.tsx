@@ -66,6 +66,8 @@ function world(readOnlySince: string | null): Project {
     ownerId: "user-1",
     usePronouns: false,
     kind: "STORY",
+    playersSeePartySheets: true,
+    playersSeeNpcSheets: false,
     creditKind: "NONE",
     creditName: null,
     creditUrl: null,

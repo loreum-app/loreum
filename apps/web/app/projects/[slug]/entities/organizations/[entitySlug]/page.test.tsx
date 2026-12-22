@@ -136,6 +136,8 @@ const project: Project = {
   ownerId: "user-1",
   usePronouns: false,
   kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
