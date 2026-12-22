@@ -206,13 +206,15 @@ one for that environment:
 | LinkedIn | `https://api.loreum.app/v1/auth/linkedin/callback` | `http://localhost:3021/v1/auth/linkedin/callback` |
 
 Each provider account is its own Loreum account, and nothing is linked or
-joined by email. A provider account's first sign-in creates an account. When
-other accounts already give the same address, the web app asks first ("A
-Loreum account already uses this email. Do you still want to create a new
-account with Google?"), and the API creates nothing until the user confirms;
-cancelling returns to the sign-in page. The question does not name the
-existing account's provider, so it reveals no more than that an account
-uses the address. Several accounts can therefore share an address.
+joined by email. A provider account's first sign-in creates an account,
+unless an account with a verified address already gives the same address.
+Then the API creates nothing and the sign-in page tells the user to sign in
+the way they created the account. It names the existing account's providers
+only when the provider signing in says it verified the address, so a
+provider account carrying someone else's address learns nothing about how
+they sign in. Accounts that never verified their address do not block a new
+one, so nobody can lock an address's owner out by claiming it first. Accounts
+that already share an address, from before this rule, keep working.
 
 An address counts as verified when Google verified it. Discord's
 verification has been abused to claim other people's addresses, so Discord

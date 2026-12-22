@@ -203,6 +203,68 @@ describe("Email verification (integration)", () => {
       expect(await prisma.emailVerification.count()).toBe(0);
     });
 
+    it("refuses the right code when another account has verified the address, and names how that account signs in", async () => {
+      const first = await createAuthenticatedUser(prisma, module, {
+        email: "Frodo@shire.example",
+        emailVerified: true,
+      });
+      await prisma.account.create({
+        data: {
+          userId: first.user.id,
+          provider: "google",
+          providerAccountId: "google-1",
+        },
+      });
+      const auth = await unverifiedUser();
+      await api(auth).post("/v1/auth/email-verification/code").expect(204);
+
+      const res = await api(auth)
+        .post("/v1/auth/email-verification/verify", { code: lastCode() })
+        .expect(409);
+
+      expect(res.body).toEqual({
+        statusCode: 409,
+        error: "account_exists",
+        message:
+          "This email already belongs to a Loreum account that signs in with Google. Sign out and sign in to that account, or change the address here.",
+      });
+      expect(
+        await prisma.user.findUniqueOrThrow({
+          where: { id: auth.user.id },
+          select: { emailVerified: true },
+        }),
+      ).toEqual({ emailVerified: false });
+    });
+
+    it("verifies only one of two accounts that enter their codes for the same address at once", async () => {
+      const accounts = [await unverifiedUser(), await unverifiedUser()];
+      const codes: string[] = [];
+      for (const [i, auth] of accounts.entries()) {
+        await prisma.account.create({
+          data: {
+            userId: auth.user.id,
+            provider: "discord",
+            providerAccountId: `discord-${i}`,
+          },
+        });
+        await api(auth).post("/v1/auth/email-verification/code").expect(204);
+        codes.push(lastCode());
+      }
+
+      const answers = await Promise.all(
+        accounts.map((auth, i) =>
+          api(auth).post("/v1/auth/email-verification/verify", {
+            code: codes[i],
+          }),
+        ),
+      );
+
+      expect(answers.map((res) => res.status).sort()).toEqual([204, 409]);
+      expect(await prisma.user.count({ where: { emailVerified: true } })).toBe(
+        1,
+      );
+    });
+
     it("refuses a wrong code, and after 5 wrong codes refuses the right one too", async () => {
       const auth = await unverifiedUser();
       await api(auth).post("/v1/auth/email-verification/code").expect(204);

@@ -37,17 +37,3 @@ export interface EmailVerificationStatus {
   /** When the code for the current address was sent; null if none was. */
   codeSentAt: string | null;
 }
-
-/**
- * A first sign-in waiting for its user to confirm a new account, because
- * other accounts give the same address.
- */
-export interface PendingSignupResponse {
-  provider: OAuthProvider;
-  email: string;
-}
-
-export interface ConfirmSignupResponse {
-  /** Same-site path the web app opens next. */
-  redirectTo: string;
-}

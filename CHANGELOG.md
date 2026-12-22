@@ -77,6 +77,7 @@
 - The new world page scrolls again.
 - Browser tabs and the back button's history name the page you were on.
 - The windows for creating records are wider on a computer.
+- Signing in with a different provider than your account uses now tells you which one to use, instead of offering a second account.
 
 ## [0.12.1] - 2026-12-17
 
