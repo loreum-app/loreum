@@ -74,7 +74,7 @@ export function NoteEditor({
   // Only the writer changes who reads a note.
   const isWriter = note === null || note.author.userId === user?.id;
   // The writer and the world's authors change a note's session; others who
-  // may edit a party note change its text only.
+  // may edit a party session note change its text only.
   const canEditSession = isWriter || isAuthor;
   // A note about an event the viewer can't read keeps it: they can't see it
   // to change it, and the API refuses to clear it for them.
@@ -228,6 +228,14 @@ export function NoteEditor({
     </div>
   );
 
+  const deleteButton = note?.canDelete && (
+    <Button type="button" variant="ghost" onClick={() => void remove()}>
+      Delete
+    </Button>
+  );
+
+  // The world's admins delete shared notes they can't edit, so a note shown
+  // as text keeps its Delete button.
   if (!editable && note) {
     return (
       <article className="space-y-3">
@@ -251,6 +259,7 @@ export function NoteEditor({
             {error}
           </p>
         )}
+        {deleteButton && <div>{deleteButton}</div>}
       </article>
     );
   }
@@ -358,11 +367,7 @@ export function NoteEditor({
         <Button type="submit" disabled={saving || title.trim() === ""}>
           {note ? "Save" : "Add note"}
         </Button>
-        {note?.canDelete && (
-          <Button type="button" variant="ghost" onClick={() => void remove()}>
-            Delete
-          </Button>
-        )}
+        {deleteButton}
       </div>
       {addedToWorld}
       {addedToWorldLink}

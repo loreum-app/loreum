@@ -161,6 +161,43 @@ describe("NoteEditor", () => {
     expect(screen.getByText("An event you can't see")).toBeInTheDocument();
   });
 
+  it("shows another member's party note as text with Delete for an admin who can't edit it", async () => {
+    mockedApi.mockImplementation(async () => undefined);
+    const onDeleted = vi.fn();
+    render(
+      <NoteEditor
+        projectSlug="saltmere"
+        kind="GAME"
+        note={{
+          ...SESSION_NOTE,
+          event: null,
+          isSessionNote: false,
+          sessionDate: null,
+          canEdit: false,
+          canDelete: true,
+          canAddToWorld: false,
+        }}
+        canWriteParty
+        isAuthor
+        onSaved={vi.fn()}
+        onDeleted={onDeleted}
+      />,
+    );
+
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("We met the duke.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith("n1"));
+    expect(mockedApi).toHaveBeenCalledWith("/projects/saltmere/notes/n1", {
+      method: "DELETE",
+    });
+  });
+
   it("doesn't let another party member change the session", async () => {
     mockedApi.mockImplementation(async () => []);
     renderEditor(vi.fn(), SESSION_NOTE, false);

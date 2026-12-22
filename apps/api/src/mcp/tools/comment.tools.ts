@@ -30,7 +30,7 @@ const recordArgs = {
 };
 
 const NOTE_AUDIENCE_HELP =
-  "PRIVATE: only you; not even the world's owner or GMs can read it. GM: you and the world's authors/GMs. PARTY: everyone in the world, who can also edit it.";
+  "PRIVATE: only you; not even the world's owner or GMs can read it. GM: you and the world's authors/GMs. PARTY: everyone in the world. Only the writer edits a note, except a PARTY session note, which anyone who may write party notes edits.";
 
 /**
  * Comments on records and members' notes. Neither is world data, so these

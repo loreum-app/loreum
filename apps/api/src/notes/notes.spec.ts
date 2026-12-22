@@ -157,8 +157,76 @@ describe("Notes", () => {
   });
 
   describe("party notes", () => {
-    it("lets another player edit a party note and credits their edit", async () => {
-      const note = await write(mira, "Session one", { audience: "PARTY" });
+    async function storedBody(noteId: string): Promise<string> {
+      const stored = await prisma.memberNote.findUniqueOrThrow({
+        where: { id: noteId },
+      });
+      return stored.body;
+    }
+
+    it("refuses another player's edit of a party note and leaves it unchanged", async () => {
+      const note = await write(mira, "Mira's theory", { audience: "PARTY" });
+
+      const res = await as(tom, "patch", notes(`/${note.id}`))
+        .send({ body: "Tom's theory", baseUpdatedAt: note.updatedAt })
+        .expect(403);
+
+      expect(res.body.message).toBe("Only the note's writer can change it.");
+      expect(await storedBody(note.id)).toBe("Mira's theory body");
+      const seen = await as(tom, "get", notes(`/${note.id}`)).expect(200);
+      expect(seen.body).toMatchObject({ canEdit: false, canDelete: false });
+    });
+
+    it("lets the writer edit their party note", async () => {
+      const note = await write(mira, "Mira's theory", { audience: "PARTY" });
+
+      const res = await as(mira, "patch", notes(`/${note.id}`))
+        .send({ body: "Revised", baseUpdatedAt: note.updatedAt })
+        .expect(200);
+
+      expect(res.body).toMatchObject({
+        body: "Revised",
+        lastEditedBy: null,
+        canEdit: true,
+        canDelete: true,
+      });
+    });
+
+    it("refuses an edit of a player's party note by a GM without admin rights", async () => {
+      await as(owner, "patch", `/v1/projects/${slug}/members/${gm.memberId}`)
+        .send({ isAdmin: false })
+        .expect(200);
+      const note = await write(mira, "Mira's theory", { audience: "PARTY" });
+
+      await as(gm, "patch", notes(`/${note.id}`))
+        .send({ body: "GM's version" })
+        .expect(403);
+
+      expect(await storedBody(note.id)).toBe("Mira's theory body");
+    });
+
+    it("lets the owner and a GM with admin rights delete a player's party note without editing it", async () => {
+      const first = await write(mira, "First", { audience: "PARTY" });
+      const second = await write(mira, "Second", { audience: "PARTY" });
+
+      const seenByOwner = await as(owner, "get", notes(`/${first.id}`)).expect(
+        200,
+      );
+      expect(seenByOwner.body).toMatchObject({
+        canEdit: false,
+        canDelete: true,
+      });
+      await as(owner, "delete", notes(`/${first.id}`)).expect(204);
+      await as(gm, "delete", notes(`/${second.id}`)).expect(204);
+
+      expect(await titlesSeenBy(mira)).toEqual([]);
+    });
+
+    it("lets another player edit a party session note and credits their edit", async () => {
+      const note = await write(mira, "Session one", {
+        audience: "PARTY",
+        timelineEventId: feastId,
+      });
 
       const res = await as(tom, "patch", notes(`/${note.id}`))
         .send({ body: "We met the duke.", baseUpdatedAt: note.updatedAt })
@@ -170,7 +238,10 @@ describe("Notes", () => {
     });
 
     it("refuses an edit made to an older copy of the note", async () => {
-      const note = await write(mira, "Session one", { audience: "PARTY" });
+      const note = await write(mira, "Session one", {
+        audience: "PARTY",
+        timelineEventId: feastId,
+      });
       await as(tom, "patch", notes(`/${note.id}`))
         .send({ body: "Tom's version", baseUpdatedAt: note.updatedAt })
         .expect(200);
@@ -193,6 +264,7 @@ describe("Notes", () => {
     it("stops a player writing party notes once an admin turns it off, and keeps their private notes", async () => {
       const shared = await write(tom, "Tom's party note", {
         audience: "PARTY",
+        timelineEventId: feastId,
       });
       await as(
         owner,
