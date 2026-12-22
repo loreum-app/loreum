@@ -58,7 +58,16 @@ export default function VerifyEmailPage() {
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      router.replace("/auth/signin");
+      // Signed out, including with Sign out here: sign in again, then go on
+      // to the page this one was to return to, such as an invite.
+      const returnTo = safeReturnTo(
+        new URLSearchParams(window.location.search).get("return_to"),
+      );
+      router.replace(
+        returnTo
+          ? `/auth/signin?return_to=${encodeURIComponent(returnTo)}`
+          : "/auth/signin",
+      );
       return;
     }
     if (user.emailVerified) {

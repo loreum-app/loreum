@@ -75,6 +75,19 @@ describe("Pricing page", () => {
     });
   });
 
+  it("marks only the Team plan as coming soon", () => {
+    render(<PricingPage />);
+
+    const badges = Object.fromEntries(
+      ["Free", "Pro", "Team"].map((plan) => [
+        plan,
+        screen.getByRole("heading", { level: 2, name: plan }).nextElementSibling
+          ?.textContent ?? null,
+      ]),
+    );
+    expect(badges).toEqual({ Free: null, Pro: null, Team: "Coming soon" });
+  });
+
   it("says once that prices are in USD before sales tax or VAT", () => {
     render(<PricingPage />);
 

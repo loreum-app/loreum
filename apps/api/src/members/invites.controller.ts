@@ -1,7 +1,10 @@
 import { Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { User } from "../auth/decorators/user.decorator";
-import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import {
+  JwtAuthGuard,
+  OptionalJwtAuthGuard,
+} from "../auth/guards/jwt-auth.guard";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { CollaborationEnabledGuard } from "./collaboration.guard";
 import { MembersService } from "./members.service";
@@ -18,9 +21,10 @@ export class InvitesController {
   constructor(private members: MembersService) {}
 
   @Get()
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: "Describe an invite link" })
-  preview(@Param("token") token: string) {
-    return this.members.preview(token);
+  preview(@Param("token") token: string, @User() user: AuthUser | null) {
+    return this.members.preview(token, user ?? null);
   }
 
   @Post("accept")

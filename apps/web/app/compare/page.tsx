@@ -131,7 +131,7 @@ const comparison: ComparisonRow[] = [
     notion: "Manual permissions",
   },
   {
-    feature: "Collaboration",
+    feature: "Invite players and readers",
     loreum: "yes",
     worldAnvil: "no",
     campfire: "Paid add-on",

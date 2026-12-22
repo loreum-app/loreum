@@ -47,7 +47,7 @@ AI plugs into all of it. Connect Claude, Cursor, or any MCP-compatible assistant
 ## How It Works
 
 1. **Build your world** in the Loreum web app with entities, relationships, timelines, lore, and a style guide
-2. **Add AI** by bringing your own via MCP or using the built-in assistant. Build solo or invite collaborators
+2. **Add AI** by bringing your own via MCP or using the built-in assistant. Invite players and readers to your world, each seeing only what you choose
 3. **Write with context** as AI reads your canon to generate grounded content. Change history with revert is coming soon
 
 ## Tech Stack

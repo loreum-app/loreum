@@ -207,9 +207,10 @@ model WorldMember {
   @@map("world_members")
 }
 
-/// A link that lets a signed-in person join a world. Only the hash of the
-/// token is stored. `email` is set for email invites once email to arbitrary
-/// addresses can be sent; accepting one then requires that verified email.
+/// An invite for one email address and one use. Only the hash of the
+/// link's token is stored. Loreum emails the link to `email`, and only the
+/// account whose verified address is `email` can accept it. Resending or
+/// copying an invite replaces its token.
 model WorldInvite {
   id          String     @id @default(cuid())
   projectId   String
@@ -217,8 +218,10 @@ model WorldInvite {
   tokenHash   String     @unique
   /// Player invites may assign a character on acceptance.
   characterId String?
+  /// Lowercased. Null only on invites made before every invite named an
+  /// address; acceptance refuses those.
   email       String?
-  /// 1 for Author/GM links (each costs a seat); players may share a table link.
+  /// Always 1.
   maxUses     Int        @default(1)
   uses        Int        @default(0)
   expiresAt   DateTime
@@ -468,7 +471,7 @@ A "canary world" test seeds a unique string in every restricted place: a secret 
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The invite dialog asks for role, uses (one for an Author/GM), expiry, and, for a single player, an optional character. It then shows the link once. The invite page (`/invite/<token>`) shows the world's name and the role and asks the person to sign in or create a free account, then accept.
+The invite dialog asks for role, the person's email address, expiry, and, for a player, an optional character. Loreum emails the link (the `WORLD_INVITE` email, sent through the `send-email` job once the invite is saved), and the dialog shows it once as a fallback. Inviting an address that already has a pending invite replaces it; an address already in the world is refused. Each account can send 30 invite emails a day and each address can receive 3, counted in the rate limiter's Redis storage. The invite page (`/invite/<token>`) shows the world's name, the role, and the invited address masked, and asks the person to sign in or create a free account with that address, then accept; another signed-in account is told which address the invite expects and can sign out. Pending invites on the Members page show the address and offer Resend, Copy link, and Revoke; since only a hash is stored, Resend and Copy link replace the link. Other Authors/GMs wait for the Team plan (`TEAM_PLAN_AVAILABLE`).
 
 ### "Who knows this?" control
 
@@ -515,7 +518,7 @@ Release rules make each feature release a minor version, so the slices are 0.13.
 | **0.13.0 Members**         | Members, roles, admin rights, player abilities; link invites; the members dashboard; the viewer context, route access declarations, and the one filtering layer, applied to every path listed above; record-level `secret`; the player layer using today's secret markers; player character editing; comments; private, party, and session notes; seat and player limits with the over-limit notice; `actorUserId`; per-member API keys and MCP; "view as player"; the canary leak test; `COLLABORATION_ENABLED`. | Moving about 30 callers off `findBySlug` in one release; the canary test is the guard. Search performance with filters in the query. "View as" is included here because the GM needs it to check what players see once record secrets exist. |
 | **0.14.0 Who knows what**  | Knowledge grants for records, fields, names, status changes, and infobox rows; the "Who knows this?" control; from-event grants; the players' present; "view as character at event"; the galaxy filtered by knowledge; MCP tools to read and set grants for authors.                                                                                                                                                                                                                                              | Per-request visibility cost on large worlds; clear wording for the players' present.                                                                                                                                                         |
 | **0.15.0 Secret sections** | `TextSection`, section markers, readers first (stripping in every path including the public wiki), then the editor node, the player-save merge, section grants, and `ContentReference.sectionId`.                                                                                                                                                                                                                                                                                                                 | Editor round-trip and the marker merge; ordering readers before writers across blue/green deploys.                                                                                                                                           |
-| Later                      | Email invites, once email to arbitrary addresses is available; email notifications for comment replies; inline secret spans if writers ask for them.                                                                                                                                                                                                                                                                                                                                                              | —                                                                                                                                                                                                                                            |
+| Later                      | Email notifications for comment replies; inline secret spans if writers ask for them.                                                                                                                                                                                                                                                                                                                                                                                                                             | —                                                                                                                                                                                                                                            |
 
 Each slice updates the Roadmap page, the CHANGELOG, and the pricing page (Team leaves "Arrives with collaboration" in 0.13.0).
 

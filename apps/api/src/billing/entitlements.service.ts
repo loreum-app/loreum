@@ -9,6 +9,7 @@ import { Clock } from "../common/clock";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { AccountPlan, grantedPlan, readAccountPlan } from "./account-plan";
+import { TEAM_PLAN_AVAILABLE } from "./team-plan";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
 
@@ -16,6 +17,9 @@ export type Feature = "mcp" | "api_keys" | "public_wiki";
 export interface MemberAllowance {
   billingEnabled: boolean;
   plan: Plan;
+  /** See TEAM_PLAN_AVAILABLE. */
+  teamPlanAvailable: boolean;
+  /** Whether the owner can add Authors/GMs besides themselves now. */
   includesAuthors: boolean;
   /** Distinct active Authors/GMs across the owner's worlds; null total: no limit. */
   authorSeats: { used: number; total: number | null };
@@ -351,17 +355,16 @@ export class EntitlementsService {
     );
     const plan = account.plan;
     const limits = PLAN_LIMITS[plan];
+    const includesAuthors =
+      TEAM_PLAN_AVAILABLE && (!this.enabled || limits.includesAuthors);
     return {
       billingEnabled: this.enabled,
       plan,
-      includesAuthors: !this.enabled || limits.includesAuthors,
+      teamPlanAvailable: TEAM_PLAN_AVAILABLE,
+      includesAuthors,
       authorSeats: {
         used: authors.length,
-        total: !this.enabled
-          ? null
-          : limits.includesAuthors
-            ? account.seats - 1
-            : 0,
+        total: !includesAuthors ? 0 : !this.enabled ? null : account.seats - 1,
       },
       players: {
         used: players,

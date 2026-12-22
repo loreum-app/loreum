@@ -142,7 +142,8 @@ SMTP_USER=api_token
 SMTP_PASSWORD=
 MAIL_FROM=Loreum alerts <alerts@loreum.app>
 # Optional. "true" once SMTP delivers to any user's address, which Discord
-# and LinkedIn sign-in need for their verification codes. With it, the API
+# and LinkedIn sign-in need for their verification codes, and which emails
+# world invites (without it, inviters copy the link). With it, the API
 # refuses to start in production without SMTP_HOST. Off by default.
 USER_EMAIL_ENABLED=true
 # Optional, and deprecated. Comma-separated addresses that receive operator
@@ -352,6 +353,8 @@ note and needs a maintenance window.
      - `20261231000700_record_secrets` adds `secret`, false by default, to
        `entities`, `relationships`, `eras`, `timeline_events`, and
        `lore_articles`.
+     - `20261231001000_invite_email_only` drops `world_invites.label`,
+       which no release has read.
   4. Wait until the deploy has finished and the previous slot is drained:
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,
@@ -388,6 +391,18 @@ note and needs a maintenance window.
   mention in text, a published manuscript), reads committed state to
   decide which images to purge. If that read fails, the API purges all of
   the world's images, four URLs each, 30 to a Cloudflare request.
+
+  Invites are emailed to the invited address only while
+  `USER_EMAIL_ENABLED=true`. Without it, inviting still works, and the
+  inviter copies the link and sends it. Invite emails and verification
+  codes come from "Loreum" at `MAIL_FROM`'s address; operator alerts keep
+  `MAIL_FROM` as set. The daily invite email limits (30 per account, 3 per
+  address, with any +tag removed) are counted in Redis like the request
+  limits, and allow everything while Redis is unavailable. A queued invite
+  email whose invite was revoked or whose link was replaced is skipped on
+  its next try. Sent email jobs are removed from
+  the queue at once, since their text holds the link or code; a job that
+  fails every try stays in the failed set for 30 days.
 
   Members are grandfathered the way worlds are. Everyone who is a member
   when the API first starts with `BILLING_ENABLED=true`, and everyone who

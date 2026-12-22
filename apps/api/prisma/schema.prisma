@@ -1961,11 +1961,11 @@ model WorldInvite {
   tokenHash   String     @unique
   /// Player invites may assign a character on acceptance.
   characterId String?
-  /// Who the link is for, as the inviter wrote it; shown to world admins.
-  label       String?
-  /// Set for email invites once email to arbitrary addresses can be sent.
+  /// The only address whose verified account can accept, lowercased.
+  /// Required for new invites; null only on invites made before that,
+  /// which acceptance refuses.
   email       String?
-  /// 1 for Author/GM links (each costs a seat); players may share a link.
+  /// Always 1 for new invites, which are for one address.
   maxUses     Int        @default(1)
   uses        Int        @default(0)
   expiresAt   DateTime
