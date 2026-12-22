@@ -25,32 +25,37 @@ export default function MembersDocsPage() {
         lede="Invite people into a world to play its characters or read it, and decide what each of them sees."
       />
 
-      <H2 id="story-or-game">Stories and games</H2>
+      <H2 id="world-types">World types</H2>
       <P>
         When you create a world, the new-world page asks{" "}
-        <Ui>Is this a story or a game?</Ui> A template chooses its own answer,
-        and you can change it. The answer decides what the app calls the people
-        you invite:
+        <Ui>What are you making?</Ui> A template chooses its own answer, and you
+        can change it. The answer decides what the app calls the people you
+        invite:
       </P>
       <List
         items={[
           <>
-            In <Ui>A story</Ui>, such as a novel series or a screenplay, you are
-            the Author, and you invite Readers, who read the world and comment.
-            Readers usually play no characters.
+            In a <Ui>Story</Ui>, such as a novel series, a film, or a TV series,
+            you are the Author, and you invite Readers, who read the world and
+            comment. Readers usually play no characters.
           </>,
           <>
-            In <Ui>A game</Ui>, such as a tabletop campaign, you are the GM, and
-            you invite Players, who each play the characters you give them.
+            In a <Ui>Tabletop game</Ui>, you are the GM, and you invite Players,
+            who each play the characters you give them.
+          </>,
+          <>
+            In a <Ui>Video game</Ui>, you are the Designer, and you invite
+            Readers, who read the world and comment, like a story&apos;s.
           </>,
         ]}
       />
       <P>
-        The roles work the same way in both. This guide says GMs and players; in
-        a story, read Authors and Readers. Inviting other GMs or Authors to run
-        the world with you arrives with the Team plan. The owner and GMs with
-        admin rights can change the answer later from the menu at the top of the{" "}
-        <Ui>Members</Ui> page.
+        The roles work the same way in all three. This guide says GMs and
+        players; in a story or a video game, read Authors or Designers, and
+        Readers. Inviting other GMs, Authors, or Designers to run the world with
+        you arrives with the Team plan. The owner and GMs with admin rights can
+        change the type later on the world&apos;s setup page. Changing it keeps
+        everything in the world.
       </P>
 
       <H2 id="roles">Roles and admin rights</H2>
@@ -86,7 +91,7 @@ export default function MembersDocsPage() {
         Worlds shared with you are listed under <Ui>Shared with you</Ui> on your
         worlds page. A player who opens a world sees a home page with{" "}
         <Ui>My characters</Ui>, <Ui>My notes</Ui>, and <Ui>Recent comments</Ui>,
-        and in a game, <Ui>Session notes</Ui>.
+        and in a tabletop game, <Ui>Session notes</Ui>.
       </P>
 
       <H2 id="invite">Invite people</H2>
@@ -106,8 +111,9 @@ export default function MembersDocsPage() {
             <Ui>Arrives with the Team plan</Ui>.
           </>,
           <>
-            Type their address under <Ui>Email</Ui>. In a game you can choose
-            the player&apos;s <Ui>Character</Ui> now, or <Ui>Assign later</Ui>.
+            Type their address under <Ui>Email</Ui>. In a tabletop game you can
+            choose the player&apos;s <Ui>Character</Ui> now, or{" "}
+            <Ui>Assign later</Ui>.
           </>,
           <>
             Choose when the link expires under <Ui>Link expires</Ui> (1, 7, or
@@ -194,9 +200,9 @@ export default function MembersDocsPage() {
       </P>
       <List
         items={[
-          <>Whether the world is a game or a story.</>,
+          <>The world&apos;s type.</>,
           <>
-            In a game, whether players see{" "}
+            In a tabletop game, whether players see{" "}
             <Ui>Each other&apos;s character sheets</Ui> (on at first) and{" "}
             <Ui>NPC sheets</Ui> (off at first). An NPC is any character with no
             player. With NPC sheets off, players see an NPC&apos;s page and
@@ -240,8 +246,8 @@ export default function MembersDocsPage() {
           "Secret other names, secret status changes, and every record's Secrets field are left out.",
           "What the story cutoff hides is left out.",
           "The storyboard, the style guide, and the world's settings are left out, so players see no plotlines, works, chapters, or scenes.",
-          "In a game, players see each other's character sheets, and not NPCs' sheets, unless the GM changes that in Game setup. Where a sheet is hidden, its summary fields still show.",
-          "Other types' sheets, and every sheet in a story, follow the type's Show the sheet on the public wiki switch.",
+          "In a tabletop game, players see each other's character sheets, and not NPCs' sheets, unless the GM changes that in Game setup. Where a sheet is hidden, its summary fields still show.",
+          "Other types' sheets, and every sheet in other worlds, follow the type's Show the sheet on the public wiki switch.",
         ]}
       />
       <P>
@@ -354,8 +360,8 @@ export default function MembersDocsPage() {
       />
       <P>
         Notes stay out of the world&apos;s history and never change its records.
-        The list can show <Ui>All</Ui> notes or <Ui>Mine</Ui>, and in a game,{" "}
-        <Ui>Sessions</Ui>.
+        The list can show <Ui>All</Ui> notes or <Ui>Mine</Ui>, and in a tabletop
+        game, <Ui>Sessions</Ui>.
       </P>
 
       <H3 id="session-notes">Session notes</H3>

@@ -92,7 +92,7 @@ describe("Projects (integration)", () => {
       expect(res.body.visibility).toBe("PUBLIC");
     });
 
-    it("makes a game when asked and a story by default", async () => {
+    it("makes the type of world asked for and a story by default", async () => {
       const create = (body: object) =>
         request(app.getHttpServer())
           .post("/v1/projects")
@@ -101,13 +101,24 @@ describe("Projects (integration)", () => {
           .send(body)
           .expect(201);
 
-      const game = await create({ name: "Saltmere Campaign", kind: "GAME" });
+      const campaign = await create({
+        name: "Saltmere Campaign",
+        kind: "TABLETOP",
+      });
+      const videoGame = await create({
+        name: "Saltmere Online",
+        kind: "VIDEO_GAME",
+      });
       const story = await create({ name: "Saltmere Novel" });
 
-      expect([game.body.kind, story.body.kind]).toEqual(["GAME", "STORY"]);
+      expect([
+        campaign.body.kind,
+        videoGame.body.kind,
+        story.body.kind,
+      ]).toEqual(["TABLETOP", "VIDEO_GAME", "STORY"]);
     });
 
-    it("refuses a world kind other than a story or a game", async () => {
+    it("refuses an unknown world type", async () => {
       await request(app.getHttpServer())
         .post("/v1/projects")
         .set("Cookie", authCookie)

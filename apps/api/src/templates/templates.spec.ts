@@ -618,7 +618,7 @@ describe("World templates (integration)", () => {
       orderBy: { name: "asc" },
     });
     expect(kinds).toEqual([
-      { name: "Saltmere", kind: "GAME" },
+      { name: "Saltmere", kind: "TABLETOP" },
       { name: "Saltmere Novel", kind: "STORY" },
     ]);
   });
@@ -646,7 +646,7 @@ describe("World templates (integration)", () => {
         ],
       ),
     ).toEqual([
-      ["5e-campaign", "GAME", FIFTH_EDITION_CAMPAIGN.attribution],
+      ["5e-campaign", "TABLETOP", FIFTH_EDITION_CAMPAIGN.attribution],
       ["fantasy-novel", "STORY", null],
     ]);
     expect(FIFTH_EDITION_CAMPAIGN.attribution).toBe(

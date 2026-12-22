@@ -13,10 +13,11 @@ describe("the members guide", () => {
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
     ).toEqual([
-      "Stories and games",
+      "World types",
       "Roles and admin rights",
       "Invite people",
       "The Members page",
+      "Game setup",
       "Assign characters",
       "What players see",
       "What players edit",

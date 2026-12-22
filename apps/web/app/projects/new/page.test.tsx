@@ -65,7 +65,7 @@ const CAMPAIGN: WorldTemplateSummary = {
   name: "5e campaign",
   summary: "A tabletop campaign compatible with fifth edition.",
   attribution: "This work includes material from the SRD 5.2.1.",
-  worldKind: "GAME",
+  worldKind: "TABLETOP",
   customTypes: [{ name: "Spells", icon: "sparkles", color: "#8b5cf6" }],
   firstEntities: [
     {
@@ -225,34 +225,34 @@ describe("NewWorldPage", () => {
     expect(screen.getByLabelText("Who is in the party?")).toBeInTheDocument();
   });
 
-  it("asks whether the world is a story or a game, with the template's kind chosen", async () => {
+  it("asks what the world is for, with the template's type chosen", async () => {
     serve();
     await renderPage();
-    expect(screen.getByRole("radio", { name: /A story/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Story/ })).toBeChecked();
 
     fireEvent.click(screen.getByRole("radio", { name: "5e campaign" }));
-    expect(screen.getByRole("radio", { name: /A game/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Tabletop game/ })).toBeChecked();
 
     fireEvent.click(screen.getByRole("radio", { name: "Blank world" }));
-    expect(screen.getByRole("radio", { name: /A story/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Story/ })).toBeChecked();
   });
 
-  it("says that Readers in a story don't get characters", async () => {
+  it("says that only tabletop players get characters", async () => {
     serve();
     await renderPage();
 
     expect(
       screen.getByText(
-        /Readers in a story read and comment but don't play characters; in a game, each Player plays the characters you give them\./,
+        /Readers read the world and comment on it\. In a tabletop game, each Player plays the characters you give them\./,
       ),
     ).toBeInTheDocument();
   });
 
-  it("creates a game from a blank world when the owner says it is one", async () => {
+  it("creates a blank world of the type the owner picks", async () => {
     serve();
     await renderPage();
     nameWorld();
-    fireEvent.click(screen.getByRole("radio", { name: /A game/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Video game/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create world" }));
 
     await waitFor(() => expect(push).toHaveBeenCalled());
@@ -263,7 +263,7 @@ describe("NewWorldPage", () => {
           name: "Second World",
           visibility: "PRIVATE",
           theme: "loreum",
-          kind: "GAME",
+          kind: "VIDEO_GAME",
         },
       ],
     ]);
@@ -298,7 +298,7 @@ describe("NewWorldPage", () => {
           name: "Second World",
           visibility: "PRIVATE",
           theme: "loreum",
-          kind: "GAME",
+          kind: "TABLETOP",
         },
       ],
       [

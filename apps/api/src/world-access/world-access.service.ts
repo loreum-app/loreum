@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { WORLD_KIND_RULES } from "@loreum/types";
 import type { Project, WorldMember } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
@@ -119,8 +120,8 @@ export class WorldAccessService {
   }
 
   /**
-   * Which characters' sheets a game's players see, or null in a story,
-   * whose readers follow each type's wiki switch. Read on every request and
+   * Which characters' sheets a tabletop game's players see, or null in other
+   * worlds, whose readers follow each type's wiki switch. Read on every request and
    * never cached with the world's hidden records: assigning a character and
    * changing these settings don't move the world's version.
    */
@@ -135,7 +136,7 @@ export class WorldAccessService {
         playersSeeNpcSheets: true,
       },
     });
-    if (project.kind !== "GAME") return null;
+    if (!WORLD_KIND_RULES[project.kind].playedAtTable) return null;
     const assigned = await this.prisma.characterAssignment.findMany({
       where: {
         projectId,

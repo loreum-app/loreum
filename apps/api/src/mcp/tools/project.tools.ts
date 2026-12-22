@@ -372,7 +372,7 @@ export function registerProjectWriteTools(
     "update_project",
     {
       description:
-        "Change this world's name, description, visibility, theme, whether it is a story or a game, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public. Theme changes the world's look and is not recorded in history.",
+        "Change this world's name, description, visibility, theme, type, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public. Theme changes the world's look and is not recorded in history.",
       input: z.object({
         name: z.string().min(1).max(100).optional(),
         description: z
@@ -397,19 +397,19 @@ export function registerProjectWriteTools(
           .enum(WORLD_KINDS)
           .optional()
           .describe(
-            "STORY (the default) or GAME. Decides what the world's members are called: Authors and Readers in a story, GMs and Players in a game. A plain setting with no history entry.",
+            "The world's type: STORY (the default, with Authors and Readers), TABLETOP for a game played at a table (GMs and Players), or VIDEO_GAME (Designers and Readers). A plain setting with no history entry.",
           ),
         playersSeePartySheets: z
           .boolean()
           .optional()
           .describe(
-            "In a GAME, whether players see the whole sheet of each other's characters. On by default. A player always sees their own characters' sheets. A plain setting with no history entry.",
+            "In a TABLETOP world, whether players see the whole sheet of each other's characters. On by default. A player always sees their own characters' sheets. A plain setting with no history entry.",
           ),
         playersSeeNpcSheets: z
           .boolean()
           .optional()
           .describe(
-            "In a GAME, whether players see the whole sheet of characters no player has (NPCs). Off by default; while off they see only the summary fields. To hide an NPC altogether, mark it secret. A plain setting with no history entry.",
+            "In a TABLETOP world, whether players see the whole sheet of characters no player has (NPCs). Off by default; while off they see only the summary fields. To hide an NPC altogether, mark it secret. A plain setting with no history entry.",
           ),
       }),
     },

@@ -43,7 +43,7 @@ export class CreateProjectDto implements CreateProjectRequest {
   @ApiPropertyOptional({
     enum: WORLD_KINDS,
     description:
-      "A story or a game; decides what members are called (Authors and Readers, or GMs and Players). Defaults to a story, or to the template's kind.",
+      "The world's type: STORY (Authors and Readers), TABLETOP (GMs and Players), or VIDEO_GAME (Designers and Readers). Defaults to STORY, or to the template's kind.",
   })
   @IsOptional()
   @IsEnum(WORLD_KINDS)

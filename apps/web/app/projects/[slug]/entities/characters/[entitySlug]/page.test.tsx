@@ -134,7 +134,7 @@ function player(
       slug: "reach",
       name: "Reach",
       description: null,
-      kind: "GAME",
+      kind: "TABLETOP",
       theme: "loreum",
       ownerName: "Dana",
     },

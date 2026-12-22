@@ -237,9 +237,12 @@ enum Visibility {
   UNLISTED
 }
 
+/// What a world is made for. WORLD_KIND_RULES in packages/types holds what
+/// differs between the types.
 enum WorldKind {
   STORY
-  GAME
+  TABLETOP
+  VIDEO_GAME
 }
 
 /// Who a public world credits. NONE keeps the world anonymous; PROFILE shows
@@ -271,14 +274,13 @@ model Project {
   ownerId               String
   /// Whether the world shows pronouns on characters.
   usePronouns           Boolean            @default(false)
-  /// Whether the world is a story or a game. Decides what members are
-  /// called: Authors and Readers in a story, GMs and Players in a game.
-  /// A plain setting: not recorded in history.
+  /// The world's type: decides what members are called and whether the
+  /// GM's sheet settings apply. A plain setting: not recorded in history.
   kind                  WorldKind          @default(STORY)
-  /// Games only: whether players see the whole sheet of each other's
+  /// Tabletop games only: whether players see the whole sheet of each other's
   /// characters. Plain settings: not recorded in history.
   playersSeePartySheets Boolean            @default(true)
-  /// Games only: whether players see the whole sheet of characters no player
+  /// Tabletop games only: whether players see the whole sheet of characters no player
   /// has (NPCs).
   playersSeeNpcSheets   Boolean            @default(false)
 
@@ -1903,8 +1905,8 @@ model OutboundEmail {
 // See docs/superpowers/specs/2026-12-15-collaboration-and-knowledge.md.
 // Membership is not world data: none of these rows go through the ledger.
 
-/// An Author/GM (shown as Author in a story, GM in a game) or a player
-/// (Reader in a story, Player in a game).
+/// An Author/GM or a player; WORLD_KIND_RULES names each role for the
+/// world's type.
 enum MemberRole {
   AUTHOR
   PLAYER

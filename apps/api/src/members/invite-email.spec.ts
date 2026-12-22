@@ -6,7 +6,7 @@ const invite = {
   to: "sam@example.com",
   inviterName: "Dana Whitlock",
   worldName: "Saltmere",
-  worldKind: "GAME" as const,
+  worldKind: "TABLETOP" as const,
   role: "PLAYER" as const,
   url: "https://loreum.app/invite/lrmi_abc",
   expiresAt: new Date("2026-12-28T12:00:00.000Z"),

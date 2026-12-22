@@ -18,10 +18,11 @@ import {
   cleanDatabase,
 } from "../test/helpers";
 import { TestMcpClient } from "../test/mcp-client";
+import type { WorldKind } from "@loreum/types";
 import type { FieldDefinition } from "./field-schema";
 
 /**
- * How much of a sheet players read. In a game, two world settings decide for
+ * How much of a sheet players read. In a tabletop game, two world settings decide for
  * characters: one for the party's, one for NPCs. For every other type, and in
  * a story, the type's "Show the sheet on the public wiki" switch decides.
  * With a sheet hidden, players get the summary fields and nothing else.
@@ -270,7 +271,7 @@ describe("Sheets a player reads (integration)", () => {
       kind,
       showSheetOnWiki = true,
     }: {
-      kind: "GAME" | "STORY";
+      kind: "TABLETOP" | "STORY";
       showSheetOnWiki?: boolean;
     }) {
       await as(owner, "patch", "").send({ kind }).expect(200);
@@ -318,7 +319,7 @@ describe("Sheets a player reads (integration)", () => {
     }
 
     it("shows a game's players the party's sheets and not NPCs' until the GM changes it", async () => {
-      await party({ kind: "GAME" });
+      await party({ kind: "TABLETOP" });
 
       expect(await valuesRead()).toEqual({
         kael: creatureValues,
@@ -328,7 +329,7 @@ describe("Sheets a player reads (integration)", () => {
     });
 
     it("shows NPCs' sheets when the GM turns them on", async () => {
-      await party({ kind: "GAME" });
+      await party({ kind: "TABLETOP" });
 
       await as(owner, "patch", "")
         .send({ playersSeeNpcSheets: true })
@@ -342,7 +343,7 @@ describe("Sheets a player reads (integration)", () => {
     });
 
     it("hides the party's sheets from each other when the GM turns them off, and keeps a player's own", async () => {
-      await party({ kind: "GAME" });
+      await party({ kind: "TABLETOP" });
 
       await as(owner, "patch", "")
         .send({ playersSeePartySheets: false, playersSeeNpcSheets: true })
@@ -356,7 +357,7 @@ describe("Sheets a player reads (integration)", () => {
     });
 
     it("follows the GM's settings and not the wiki switch in a game", async () => {
-      await party({ kind: "GAME", showSheetOnWiki: false });
+      await party({ kind: "TABLETOP", showSheetOnWiki: false });
 
       expect(await valuesRead()).toEqual({
         kael: creatureValues,
@@ -366,7 +367,7 @@ describe("Sheets a player reads (integration)", () => {
     });
 
     it("counts a character as an NPC once its player leaves the world", async () => {
-      const { teaganMemberId } = await party({ kind: "GAME" });
+      const { teaganMemberId } = await party({ kind: "TABLETOP" });
 
       await prisma.worldMember.update({
         where: { id: teaganMemberId },
@@ -376,18 +377,21 @@ describe("Sheets a player reads (integration)", () => {
       expect((await valuesRead()).vela).toEqual(summaryValues);
     });
 
-    it("follows the type's wiki switch for a story's readers", async () => {
-      await party({ kind: "STORY" });
+    it.each(["STORY", "VIDEO_GAME"] as const)(
+      "follows the type's wiki switch for readers of a %s world",
+      async (kind) => {
+        await party({ kind });
 
-      expect(await valuesRead()).toEqual({
-        kael: creatureValues,
-        vela: creatureValues,
-        orsk: creatureValues,
-      });
-    });
+        expect(await valuesRead()).toEqual({
+          kael: creatureValues,
+          vela: creatureValues,
+          orsk: creatureValues,
+        });
+      },
+    );
 
     it("lists characters for a player with only the values they may read", async () => {
-      await party({ kind: "GAME" });
+      await party({ kind: "TABLETOP" });
 
       const res = await as(player, "get", "/entities?type=CHARACTER").expect(
         200,

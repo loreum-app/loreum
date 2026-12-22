@@ -106,7 +106,7 @@ describe("Plan member limits (integration)", () => {
     process.env.BILLING_ENABLED = "false";
     const project = await module
       .get(ProjectsService)
-      .create(owner.userId, { name, kind: "GAME" });
+      .create(owner.userId, { name, kind: "TABLETOP" });
     process.env.BILLING_ENABLED = "true";
     return { id: project.id, slug: project.slug };
   }
@@ -226,13 +226,13 @@ describe("Plan member limits (integration)", () => {
       authors: {
         limit: 0,
         count: 2,
-        kinds: ["GAME"],
+        kinds: ["TABLETOP"],
         worlds: [
           {
             id: saltmere.id,
             slug: saltmere.slug,
             name: "Saltmere",
-            kind: "GAME",
+            kind: "TABLETOP",
           },
         ],
       },
@@ -241,10 +241,10 @@ describe("Plan member limits (integration)", () => {
           id: saltmere.id,
           slug: saltmere.slug,
           name: "Saltmere",
-          kind: "GAME",
+          kind: "TABLETOP",
           limit: 3,
           count: 4,
-          kinds: ["GAME"],
+          kinds: ["TABLETOP"],
         },
       ],
     });
@@ -565,14 +565,14 @@ describe("Plan member limits (integration)", () => {
     expect((await membersNotice()).authors).toEqual({
       limit: 1,
       count: 2,
-      kinds: ["GAME"],
+      kinds: ["TABLETOP"],
       worlds: [
-        { id: harrow.id, slug: harrow.slug, name: "Harrow", kind: "GAME" },
+        { id: harrow.id, slug: harrow.slug, name: "Harrow", kind: "TABLETOP" },
         {
           id: saltmere.id,
           slug: saltmere.slug,
           name: "Saltmere",
-          kind: "GAME",
+          kind: "TABLETOP",
         },
       ],
     });

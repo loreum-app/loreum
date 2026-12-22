@@ -51,7 +51,7 @@ interface NewWorldValues {
   description: string;
   visibility: ProjectVisibility;
   theme: ProjectTheme;
-  /** A story or a game; a template selects its own kind. */
+  /** The world's type; a template selects its own. */
   kind: WorldKind;
   /** Names for each of the chosen template's first entities, in order. */
   firstNames: NameList[];
@@ -476,7 +476,7 @@ function NewWorldForm({
   );
 }
 
-/** The kind a template selects, or a story for a blank world. */
+/** The kind a template selects, or STORY for a blank world. */
 function kindOf(
   templates: WorldTemplateSummary[],
   templateKey: string | null,

@@ -87,7 +87,7 @@ describe("World members", () => {
     owner = await signIn("Dana");
     const project = await module
       .get(ProjectsService)
-      .create(owner.userId, { name: "Saltmere", kind: "GAME" });
+      .create(owner.userId, { name: "Saltmere", kind: "TABLETOP" });
     slug = project.slug;
     projectId = project.id;
     const kael = await as(owner, "post", `/v1/projects/${slug}/entities`)
@@ -242,7 +242,7 @@ describe("World members", () => {
         .expect(200);
 
       expect(res.body).toEqual({
-        world: { name: "Saltmere", kind: "GAME" },
+        world: { name: "Saltmere", kind: "TABLETOP" },
         role: "PLAYER",
         isAdmin: false,
         invitedBy: "Dana",
@@ -1188,7 +1188,7 @@ describe("World members", () => {
           slug,
           name: "Saltmere",
           description: null,
-          kind: "GAME",
+          kind: "TABLETOP",
           theme: "loreum",
           ownerName: "Dana",
         },
@@ -1219,7 +1219,7 @@ describe("World members", () => {
           slug,
           name: "Saltmere",
           description: null,
-          kind: "GAME",
+          kind: "TABLETOP",
           theme: "loreum",
           role: "AUTHOR",
           isAdmin: true,
@@ -1381,7 +1381,7 @@ describe("World members", () => {
       const ravi = await join("AUTHOR", "Ravi");
       const second = await module
         .get(ProjectsService)
-        .create(owner.userId, { name: "Second Sea", kind: "GAME" });
+        .create(owner.userId, { name: "Second Sea", kind: "TABLETOP" });
 
       const link = await as(
         owner,

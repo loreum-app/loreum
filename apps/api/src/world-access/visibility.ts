@@ -72,7 +72,7 @@ function isPlainObject(value: Json): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** Which characters' sheets a game's GM lets its players see. */
+/** Which characters' sheets a tabletop game's GM lets its players see. */
 export interface PlayerSheetSettings {
   /** Characters assigned to any player still in the world. */
   partyCharacterIds: ReadonlySet<string>;
@@ -86,7 +86,7 @@ export interface LoadReaderOptions {
   audience: Exclude<ReaderAudience, "author">;
   /** A player's assigned characters: shown even when secret. */
   ownCharacterIds?: readonly string[];
-  /** Set for the player audience of a game; see PlayerSheetSettings. */
+  /** Set for the player audience of a tabletop game; see PlayerSheetSettings. */
   playerSheets?: PlayerSheetSettings | null;
 }
 
@@ -383,7 +383,7 @@ export class Visibility {
     readonly hidden: StoryCutoff | null,
     /** A player's assigned characters. */
     readonly ownCharacters: ReadonlySet<string>,
-    /** Null unless the reader is a player of a game. */
+    /** Null unless the reader is a player of a tabletop game. */
     readonly playerSheets: PlayerSheetSettings | null = null,
   ) {
     const all = new Set<string>();

@@ -709,7 +709,7 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
   summary:
     "A tabletop campaign compatible with fifth edition and the 5e SRD: character sheets, spells, equipment, creatures, quests, and sessions.",
   attribution: SRD_ATTRIBUTION,
-  worldKind: "GAME",
+  worldKind: "TABLETOP",
   builtInTypes: {
     CHARACTER: {
       kinds: ["Player character", "NPC"],
