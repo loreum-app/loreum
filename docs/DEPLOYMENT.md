@@ -277,6 +277,7 @@ pnpm --filter api db:backfill-slugs --apply
 pnpm --filter api db:backfill-name-slugs --apply
 pnpm --filter api db:backfill-event-locations
 pnpm --filter api db:backfill-actor-users
+pnpm --filter api db:backfill-sheet-options --apply
 pnpm --filter api images:backfill-sha256
 
 # Start production
@@ -297,16 +298,17 @@ Some releases add an index over existing content and ask for a one-off backfill
 after migrating. Each backfill is idempotent, so running it twice, or on a
 fresh database, is harmless.
 
-| Release                           | Command                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| References (`content_references`) | `pnpm --filter api db:backfill-references`         | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`        | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                                                                                                                                                                                                                                     |
-| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries.                                                                                                                                                                                                          |
-| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                                                                                                                                                                                                                            |
-| Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`    | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`         | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables. It reads 8 files at once and hashes each as it streams, so it holds little memory. Its time is set by R2's latency and the link: about 5 to 6 minutes per 10,000 images at about 50 ms per read, and longer on a slow link, where it is about the images' total stored size divided by the bandwidth. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them. |
-| History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`        | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
+| Release                           | Command                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references`            | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`           | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`          | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                                                                                                                                                                                                                                     |
+| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`         | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries.                                                                                                                                                                                                          |
+| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply`    | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                                                                                                                                                                                                                            |
+| Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`       | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`            | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables. It reads 8 files at once and hashes each as it streams, so it holds little memory. Its time is set by R2's latency and the link: about 5 to 6 minutes per 10,000 images at about 50 ms per read, and longer on a slow link, where it is about the images' total stored size divided by the bandwidth. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them. |
+| History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
+| Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -322,18 +324,6 @@ note and needs a maintenance window.
 
 - **0.13.0 (unreleased):** Expand-only migrations and no maintenance window.
   Do these in order.
-
-  0. Before deploying, check that no saved schema uses the 0.12 sheet
-     options `abilityModifier` or `signed`, which 0.13.0 refuses when a
-     schema is saved. Both counts must be 0; hold the deploy if either is
-     not:
-
-     ```sql
-     SELECT count(*) FROM entity_field_schemas
-      WHERE "fieldSchema"::text ~ '"(abilityModifier|signed)"';
-     SELECT count(*) FROM item_types
-      WHERE "fieldSchema"::text ~ '"(abilityModifier|signed)"';
-     ```
 
   1. Before deploying, check Postgres `max_connections`. Each API process
      opens up to 3 connections beyond `DATABASE_POOL_SIZE`, for reading
@@ -379,22 +369,39 @@ note and needs a maintenance window.
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,
      and writes history entries without a person.
-  5. Purge the images cached at the edge under the API's `/v1/images/`
+  5. Right after that, convert the sheet options `abilityModifier` and
+     `signed` that 0.12 saved in types' fields, as its 5e campaign template
+     did. In the live slot's checkout, count them first, then convert:
+
+     ```bash
+     pnpm --filter api db:backfill-sheet-options
+     pnpm --filter api db:backfill-sheet-options --apply
+     ```
+
+     Until it runs, 0.13.0 shows those numbers without their modifier or
+     sign, and an author who saves the type's fields drops the options. It
+     can't run earlier, because 0.12.1 doesn't know the options that replace
+     them and refuses to save a type with a calculated field. It names any
+     ability score it had to leave as it is. Cached wiki pages show the
+     result once their cache time passes. It is safe to re-run, so run it
+     again after any rollback and roll forward.
+
+  6. Purge the images cached at the edge under the API's `/v1/images/`
      path, by prefix where the Cloudflare plan offers it, or with Purge
      Everything. The previous release served every image of a published
      world as public, and Cloudflare keeps those copies for up to a day.
-  6. Run `pnpm --filter api db:backfill-actor-users` in the live slot's
+  7. Run `pnpm --filter api db:backfill-actor-users` in the live slot's
      checkout, to record the person behind history entries written before
      the switch. It is safe to re-run, so run it again after any rollback
      and roll forward.
-  7. Run `pnpm --filter api images:backfill-sha256` in the live slot's
+  8. Run `pnpm --filter api images:backfill-sha256` in the live slot's
      checkout, with the R2 variables set, to store the fingerprint of image
      files stored before the switch, including any the previous release
      stored during the deploy. It reads every such file from R2 once; see
      "Backfills" for its running time. It is safe to re-run and to run
      while the API serves, so run it again after any rollback and roll
      forward.
-  8. Set `COLLABORATION_ENABLED=true` in `/opt/loreum-shared/env/api.env`
+  9. Set `COLLABORATION_ENABLED=true` in `/opt/loreum-shared/env/api.env`
      and restart the live slot's API
      (`pm2 restart loreum-api-<slot> --update-env`), which drops requests
      for up to a minute (see "Blue/green deploys"). Until the flag is on,
@@ -441,6 +448,9 @@ note and needs a maintenance window.
   After a rollback to 0.12.1, types saved with the new field types (dice,
   pool, table, calculated) are readable, but 0.12.1 refuses to save their
   fields, so their schemas can't be edited until 0.13.0 is deployed again.
+  That includes types with ability scores that step 5 converted. Numbers in
+  the signed format show without their sign, and 0.12.1 drops the format if
+  it saves the type's fields.
 
   Before rolling back to a release older than 0.13.0:
   1. Set `COLLABORATION_ENABLED=false` and restart the 0.13.0 slot's API,

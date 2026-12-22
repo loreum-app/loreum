@@ -9,6 +9,7 @@
 - Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
 - Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
 - Score boxes with a calculated modifier, and a signed number format, replace the ability score and signed number options.
+- Sheets made with the older ability score and signed number options keep their modifiers and signs.
 - Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
 - A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
 - Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
