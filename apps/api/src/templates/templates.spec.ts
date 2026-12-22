@@ -74,6 +74,7 @@ describe("World templates (integration)", () => {
           icon: true,
           color: true,
           fieldSchema: true,
+          showSheetOnWiki: true,
         },
       }),
       prisma.entityFieldSchema.findMany({
@@ -105,6 +106,7 @@ describe("World templates (integration)", () => {
           id: expect.any(String),
           name: "Artifacts",
           slug: "artifacts",
+          showSheetOnWiki: true,
           description: "Objects of power and the stories attached to them.",
           icon: "gem",
           color: "#d97706",
@@ -122,6 +124,7 @@ describe("World templates (integration)", () => {
           id: expect.any(String),
           name: "Magic systems",
           slug: "magic-systems",
+          showSheetOnWiki: true,
           description:
             "How magic works in this world: where it comes from, what it costs, and what it can't do.",
           icon: "wand-sparkles",
@@ -164,6 +167,9 @@ describe("World templates (integration)", () => {
       "Sessions",
       "Spells",
     ]);
+    expect(
+      setup.types.filter((t) => !t.showSheetOnWiki).map((t) => t.name),
+    ).toEqual(["Creatures"]);
     expect(setup.schemas.map((s) => [s.entityType, s.kinds])).toEqual([
       ["CHARACTER", ["Player character", "NPC"]],
       [

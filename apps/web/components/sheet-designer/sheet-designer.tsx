@@ -42,7 +42,7 @@ import { api, ApiError } from "@/lib/api";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { fieldValuesOf, type FieldValues } from "@/lib/field-values";
 import { roleLabel, useMembership } from "@/lib/members";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -269,6 +269,7 @@ export function SheetDesigner({
 }) {
   const readOnly = useWorldReadOnly();
   const membership = useMembership();
+  const { project } = useProject();
   const mobile = useIsMobile();
   const { types, upsert } = useCustomTypes();
   const customTypes: ItemType[] = useMemo(() => types ?? [], [types]);
@@ -1073,8 +1074,7 @@ export function SheetDesigner({
                 href={`/projects/${projectSlug}/setup`}
                 className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
               >
-                What {roleLabel(membership.world.kind, "PLAYER").toLowerCase()}s
-                see
+                What {roleLabel(project.kind, "PLAYER").toLowerCase()}s see
               </Link>
             )}
           </div>

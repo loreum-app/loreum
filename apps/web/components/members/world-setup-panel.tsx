@@ -72,7 +72,7 @@ export function WorldSetupPanel() {
         {!canAdminister && (
           <p className="mt-2 text-sm text-muted-foreground">
             {project.readOnlySince !== null
-              ? "This world is read-only, so its setup can't change."
+              ? "This world is read-only, so only each person's switches at the bottom can change."
               : "Only the owner and members with admin rights can change everything here."}
           </p>
         )}
@@ -124,7 +124,7 @@ export function WorldSetupPanel() {
             <SettingSwitch
               setting="playersSeeNpcSheets"
               label="NPC sheets"
-              hint="Characters with no player. While this is off, players still see an NPC's page and summary. To hide an NPC until the party meets them, mark them secret on their page."
+              hint="Characters with no player. While this is off, players still see an NPC's page and summary, and a formula on their own sheet that reads an NPC is blank. To hide an NPC until the party meets them, mark them secret on their page."
               disabled={!canAdminister}
             />
           </div>
@@ -133,7 +133,8 @@ export function WorldSetupPanel() {
 
       <TypeSheets canChange={canAuthor} players={players} game={game} />
       <HiddenThings players={players} />
-      <PlayerSwitches canChange={canAdminister} player={player} />
+      {/* The API takes these in a read-only world too. */}
+      <PlayerSwitches canChange={isAdmin} player={player} />
     </div>
   );
 }
@@ -214,7 +215,10 @@ function SettingSwitch({
   );
 }
 
-/** Each type's "Show the sheet on the public wiki" switch, in one list. */
+/**
+ * Each type's "Show the sheet on the public wiki" switch, in one list. In a
+ * game, players follow it too for every type but characters.
+ */
 function TypeSheets({
   canChange,
   players,
@@ -277,23 +281,34 @@ function TypeSheets({
 
   const problem = loadError ?? typesError;
   const published = project.visibility !== "PRIVATE";
-  const wikiShowsNpcs =
-    game && published && !project.playersSeeNpcSheets && builtIn?.CHARACTER;
+  // Sheets hidden from players that they can still read on the wiki.
+  const hiddenButOnWiki =
+    game && published && builtIn?.CHARACTER
+      ? [
+          ...(project.playersSeePartySheets ? [] : ["each other's"]),
+          ...(project.playersSeeNpcSheets ? [] : ["NPC"]),
+        ].join(" and ")
+      : "";
 
   return (
     <SignalPanel
-      label={game ? "Sheets on the public wiki" : "Sheets readers see"}
+      label={
+        game
+          ? "Creature, item, and other sheets"
+          : "Sheets readers and the public wiki see"
+      }
     >
       <p className="border-b px-4 py-3 text-sm text-muted-foreground">
         {game
-          ? "Characters here covers only the public wiki. For every other type, players see a sheet when the wiki does."
+          ? "Players and the public wiki both follow these switches, so turn off a type such as monsters to keep its stats to the GM."
           : `Your ${players} and the public wiki see the same sheets.`}
-        {!published && " This world is private, so it has no public wiki now."}
+        {!published &&
+          ` This world is private, so only your ${players} are affected now.`}
       </p>
-      {wikiShowsNpcs && (
+      {hiddenButOnWiki && (
         <p role="note" className="border-b px-4 py-3 text-sm text-warning">
-          Players can still read NPC sheets on this world&apos;s public wiki.
-          Turn off Characters below to keep them to the GM.
+          Players can still read {hiddenButOnWiki} sheets on this world&apos;s
+          public wiki. Turn off Characters below to hide them there too.
         </p>
       )}
       {problem ? (
@@ -313,7 +328,11 @@ function TypeSheets({
           {BUILT_IN_TYPES.map(({ type, name }) => (
             <SwitchRow
               key={type}
-              label={name}
+              label={
+                game && type === "CHARACTER"
+                  ? "Characters, on the public wiki only"
+                  : name
+              }
               checked={builtIn[type]!}
               {...rowState(type)}
               onChange={(on) =>
@@ -452,8 +471,20 @@ function PlayerSwitches({
         `${membersPath}/${member.id}/abilities`,
         { method: "PATCH", body: JSON.stringify({ [ability]: on }) },
       );
+      // Only this switch: a slower answer must not undo another one's.
       setMembers(
-        (now) => now?.map((m) => (m.id === saved.id ? saved : m)) ?? null,
+        (now) =>
+          now?.map((m) =>
+            m.id === saved.id
+              ? {
+                  ...m,
+                  abilities: {
+                    ...m.abilities,
+                    [ability]: saved.abilities[ability],
+                  },
+                }
+              : m,
+          ) ?? null,
       );
     } catch (err) {
       setError(

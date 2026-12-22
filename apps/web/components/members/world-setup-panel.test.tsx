@@ -165,7 +165,7 @@ describe("WorldSetupPanel", () => {
     expect(await switches()).toEqual({
       "Each other's character sheets": true,
       "NPC sheets": false,
-      Characters: true,
+      "Characters, on the public wiki only": true,
       Locations: true,
       Organizations: true,
       Creatures: true,
@@ -237,9 +237,48 @@ describe("WorldSetupPanel", () => {
     expect(await screen.findByRole("note")).toHaveTextContent(
       "Players can still read NPC sheets on this world's public wiki.",
     );
-    fireEvent.click(await screen.findByRole("switch", { name: "Characters" }));
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "Characters, on the public wiki only",
+      }),
+    );
 
     await waitFor(() => expect(screen.queryByRole("note")).toBeNull());
+  });
+
+  it("warns that a published wiki shows the party's sheets a GM hid from each other", async () => {
+    serve();
+    render(
+      <Setup
+        world={{
+          visibility: "PUBLIC",
+          playersSeePartySheets: false,
+          playersSeeNpcSheets: true,
+        }}
+        admin
+      />,
+    );
+
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Players can still read each other's sheets on this world's public wiki.",
+    );
+  });
+
+  it("lets an admin change only players' switches while the world is read-only", async () => {
+    serve();
+    render(
+      <Setup world={{ readOnlySince: "2026-12-01T00:00:00.000Z" }} admin />,
+    );
+    await switches();
+
+    const enabled = screen
+      .getAllByRole("switch")
+      .filter((element) => !element.hasAttribute("data-disabled"));
+    expect(enabled).toEqual([
+      screen.getByRole("switch", { name: "Comment for Mira Okafor" }),
+      screen.getByRole("switch", { name: "Party notes for Mira Okafor" }),
+      screen.getByRole("switch", { name: "AI apps for Mira Okafor" }),
+    ]);
   });
 
   it("saves one player's switch and shows the saved row", async () => {
@@ -276,7 +315,9 @@ describe("WorldSetupPanel", () => {
       .getAllByRole("switch")
       .filter((element) => !element.hasAttribute("data-disabled"));
     expect(enabled).toEqual([
-      screen.getByRole("switch", { name: "Characters" }),
+      screen.getByRole("switch", {
+        name: "Characters, on the public wiki only",
+      }),
       screen.getByRole("switch", { name: "Locations" }),
       screen.getByRole("switch", { name: "Organizations" }),
       screen.getByRole("switch", { name: "Creatures" }),

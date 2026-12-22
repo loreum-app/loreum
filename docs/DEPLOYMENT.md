@@ -365,6 +365,9 @@ note and needs a maintenance window.
        next conditional export is a `200`.
      - `20261231001000_invite_email_only` drops `world_invites.label`,
        which no release has read.
+     - `20261231001100_player_sheet_settings` adds
+       `playersSeePartySheets` (true by default) and `playersSeeNpcSheets`
+       (false by default) to `projects`.
   4. Wait until the deploy has finished and the previous slot is drained:
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,

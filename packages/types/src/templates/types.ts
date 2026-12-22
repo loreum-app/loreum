@@ -23,6 +23,11 @@ export interface TemplateCustomType {
   icon: string;
   color: string;
   fields: TemplateField[];
+  /**
+   * False when a new world starts with the type's sheet hidden from players
+   * and the public wiki. Left out, the sheet is shown.
+   */
+  showSheetOnWiki?: boolean;
 }
 
 export interface TemplateBuiltInType {

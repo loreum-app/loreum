@@ -200,10 +200,13 @@ export default function MembersDocsPage() {
             <Ui>Each other&apos;s character sheets</Ui> (on at first) and{" "}
             <Ui>NPC sheets</Ui> (off at first). An NPC is any character with no
             player. To hide an NPC until the party meets them, mark them secret.
+            While NPC sheets are off, a formula on a player&apos;s own sheet
+            that reads an NPC is blank for them.
           </>,
           <>
-            Which types&apos; sheets the public wiki shows. If the world is
-            published, players can read there whatever the wiki shows.
+            Which other types&apos; sheets, such as creatures, players and the
+            public wiki see. If the world is published, players can also read
+            whatever its wiki shows.
           </>,
           <>Where the story cutoff is.</>,
           <>

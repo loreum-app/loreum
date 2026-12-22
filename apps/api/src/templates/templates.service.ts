@@ -103,6 +103,7 @@ export class TemplatesService {
               icon: type.icon,
               color: type.color,
               fieldSchema: resolveFields(type.fields, typeIds),
+              showSheetOnWiki: type.showSheetOnWiki,
             },
             audit,
           );

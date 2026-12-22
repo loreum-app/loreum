@@ -23,7 +23,7 @@
 ### Members and players
 
 - A setup page gathers what your players see and can do: character sheets, the public wiki, the story cutoff, and each player's rights.
-- GMs choose whether players see each other's character sheets, and whether they see NPC sheets.
+- GMs choose whether players see each other's character sheets, and whether they see NPC sheets; new 5e campaign worlds also start with monsters' stat blocks hidden.
 - Worlds can have players or readers who join through invite links, with a Members page to manage their characters and rights; other GMs and Authors arrive with the Team plan.
 - Invites go to one email address: Loreum emails the link, and only the account with that verified address can accept it.
 - A player sees that they are a player in the sidebar, and which character is theirs.
@@ -33,8 +33,8 @@
 - Players can read everything in the world that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
 - Players can edit their own characters' text, other names, custom fields, and pictures, and see and undo their own changes in the history.
 - Players have a daily limit on pictures they upload outside a gallery, so unused uploads can't fill the owner's storage.
-- Owners and GMs can view the world as one of their players from the Members page, seeing only what that player sees and changing nothing.
-- Admins can turn on AI apps for a player on the Members page; turning it off stops the player's API keys and AI connections at once.
+- Owners and GMs can view the world as one of their players from the Members or setup page, seeing only what that player sees and changing nothing.
+- Admins can turn on AI apps for a player on the setup page; turning it off stops the player's API keys and AI connections at once.
 - Players with AI apps turned on can connect an AI app or make an API key, which reads what they read, edits only their characters, and comments and writes notes as their switches allow.
 - Read-only members can still connect an AI app, with read-only access.
 - The page for connecting an AI app lists the worlds you belong to where your role can connect one.
