@@ -3,6 +3,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { Tx } from "../audit/record-snapshot";
@@ -36,6 +37,8 @@ export const INVITE_CODES_PER_ADDRESS_PER_DAY = 10;
  */
 @Injectable()
 export class InviteCodes {
+  private readonly logger = new Logger(InviteCodes.name);
+
   constructor(
     private prisma: PrismaService,
     private config: AppConfig,
@@ -83,6 +86,10 @@ export class InviteCodes {
       create: { inviteId: invite.id, userId, ...row },
       update: row,
     });
+    if (!this.config.mail.smtp && !this.config.isProduction) {
+      // Development without SMTP: OutboundMail only logs the subject.
+      this.logger.log(`Invite code for ${invite.email}: ${code}`);
+    }
     return { code, sentAt: now };
   }
 

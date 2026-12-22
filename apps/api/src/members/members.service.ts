@@ -1030,7 +1030,8 @@ export class MembersService {
    * Counts one invite email against the sender's and the address's daily
    * limits, in one atomic step each in the rate limiter's storage, so
    * parallel invites can't pass them together. Like the request limits, the
-   * count allows everything while Redis is unavailable.   */
+   * count allows everything while Redis is unavailable.
+   */
   private async reserveInviteEmail(
     senderId: string,
     email: string,
