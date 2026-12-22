@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
 import { SignalDot } from "@/components/signal-panel";
+
+export const metadata: Metadata = { title: "What's new · Loreum" };
 
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [

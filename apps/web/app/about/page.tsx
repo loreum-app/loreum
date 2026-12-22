@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { cn } from "@/lib/utils";
 import { tileGridClass } from "@/lib/tile-grid";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
@@ -17,6 +18,8 @@ import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import { CreateWorldLink } from "@/components/landing/create-world-link";
+
+export const metadata: Metadata = { title: "About · Loreum" };
 
 const engineeringPoints = [
   {

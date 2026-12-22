@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Check, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
@@ -11,6 +12,8 @@ import {
   type PlanFacts,
   type PlanKey,
 } from "@/lib/plans";
+
+export const metadata: Metadata = { title: "Pricing · Loreum" };
 
 /**
  * How a plan's card is bought: "checkout" for the plan sold through Stripe,
