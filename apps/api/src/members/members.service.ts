@@ -487,18 +487,31 @@ export class MembersService {
    */
   async preview(
     token: string,
-    viewer: { email: string } | null,
+    viewer: { id: string; email: string } | null,
   ): Promise<InvitePreview> {
     const invite = await this.prisma.worldInvite.findUnique({
       where: { tokenHash: hashSecret(token) },
       include: {
         ...INVITE_INCLUDE,
-        project: { select: { name: true, kind: true } },
+        project: {
+          select: { name: true, kind: true, slug: true, ownerId: true },
+        },
       },
     });
     if (!invite) throw new NotFoundException("This invite link doesn't exist.");
+    const { name, kind, slug, ownerId } = invite.project;
+    const belongs =
+      viewer !== null &&
+      (viewer.id === ownerId ||
+        (await this.prisma.worldMember.count({
+          where: {
+            projectId: invite.projectId,
+            userId: viewer.id,
+            status: { not: "REMOVED" },
+          },
+        })) > 0);
     return {
-      world: invite.project,
+      world: { name, kind },
       role: invite.role,
       isAdmin: invite.isAdmin,
       invitedBy: displayName(invite.createdBy),
@@ -510,6 +523,7 @@ export class MembersService {
             matchesYou: viewer ? sameEmail(viewer.email, invite.email) : null,
           }
         : null,
+      yourWorldSlug: belongs ? slug : null,
     };
   }
 

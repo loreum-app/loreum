@@ -57,6 +57,7 @@ function invitePreview(matchesYou: boolean | null): InvitePreview {
     character: null,
     state: "open",
     emailLock: { hint: "s•••@example.com", matchesYou },
+    yourWorldSlug: null,
   };
 }
 
@@ -135,6 +136,32 @@ describe("InvitePage", () => {
       await screen.findByRole("button", { name: "Join Saltmere" }),
     ).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("opens the world for someone who returns to an invite they already used", async () => {
+    user = MIRA;
+    preview = {
+      ...invitePreview(true),
+      state: "used_up",
+      yourWorldSlug: "saltmere",
+    };
+
+    render(<InvitePage token="lrmi_abc" />);
+
+    expect(
+      await screen.findByRole("link", { name: "Open Saltmere" }),
+    ).toHaveAttribute("href", "/projects/saltmere");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers signing in when someone signed out opens a used invite", async () => {
+    preview = { ...invitePreview(null), state: "used_up" };
+
+    render(<InvitePage token="lrmi_abc" />);
+
+    expect(
+      await screen.findByRole("link", { name: "sign in" }),
+    ).toHaveAttribute("href", "/auth/signin?return_to=%2Finvite%2Flrmi_abc");
   });
 
   it("asks for a new link when the invite is from before invites named an address", async () => {

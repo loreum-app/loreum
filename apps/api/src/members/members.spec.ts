@@ -59,6 +59,9 @@ describe("World members", () => {
 
   let owner: Session;
   let slug: string;
+  // In addresses that get invite emails: the daily limit per address is
+  // counted in Redis, which outlives a run.
+  const run = randomUUID().slice(0, 8);
   let projectId: string;
   let kaelId: string;
   let emails = 0;
@@ -142,7 +145,7 @@ describe("World members", () => {
     const res = await as(by, "post", members("/invites"))
       .send({
         role: "PLAYER",
-        email: person?.email ?? `guest-${guests}@example.com`,
+        email: person?.email ?? `guest-${run}-${guests}@example.com`,
         expiresInDays: 7,
         ...body,
       })
@@ -246,6 +249,7 @@ describe("World members", () => {
         character: { name: "Kael" },
         state: "open",
         emailLock: { hint: "s•••@example.com", matchesYou: null },
+        yourWorldSlug: null,
       });
       expect(JSON.stringify(res.body)).not.toContain("sam.rivers");
     });
@@ -465,8 +469,6 @@ describe("World members", () => {
   });
 
   describe("invites by email", () => {
-    // Addresses that get invite emails are new on every run (see beforeEach).
-    const run = randomUUID().slice(0, 8);
     const fresh = (name: string) => `${name}-${run}-${emails}@example.com`;
     let sent: OutgoingMessage[];
     const record = (message: OutgoingMessage) => sent.push(message);
@@ -542,6 +544,22 @@ describe("World members", () => {
         { hint: "s•••@example.com", matchesYou: false },
       ]);
       expect(JSON.stringify(forMira.body)).not.toContain("sam@");
+    });
+
+    it("names the world's address only to someone who already belongs to it", async () => {
+      const sam = await signIn("Sam", { email: "sam@example.com" });
+      const mira = await signIn("Mira", { email: "mira@example.com" });
+      const token = await invite(owner, { for: sam });
+      const slugSeenBy = async (viewer: Session) =>
+        (await as(viewer, "get", `/v1/invites/${token}`).expect(200)).body
+          .yourWorldSlug;
+
+      expect(await slugSeenBy(sam)).toBeNull();
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
+
+      expect(await slugSeenBy(sam)).toBe(slug);
+      expect(await slugSeenBy(owner)).toBe(slug);
+      expect(await slugSeenBy(mira)).toBeNull();
     });
 
     it("refuses an invite made before invites named an address", async () => {

@@ -118,7 +118,8 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-base leading-none font-medium", className)}
+      // Room for the close button beside a long title.
+      className={cn("pr-7 text-base leading-snug font-medium", className)}
       {...props}
     />
   );

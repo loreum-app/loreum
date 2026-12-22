@@ -12,6 +12,7 @@ import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { roleLabel, withArticle } from "@/lib/members";
+import { cn } from "@/lib/utils";
 import { signUpPath } from "@/lib/return-to";
 import { AuthShell } from "@/components/auth-shell";
 import {
@@ -113,6 +114,23 @@ export function InvitePage({ token }: { token: string }) {
     </>
   );
 
+  if (preview.yourWorldSlug) {
+    return (
+      <AuthShell
+        eyebrow="Invitation"
+        title={`You're in ${preview.world.name}`}
+        description="You already belong to this world."
+      >
+        <Link
+          href={`/projects/${encodeURIComponent(preview.yourWorldSlug)}`}
+          className={cn(buttonVariants(), "w-full")}
+        >
+          Open {preview.world.name}
+        </Link>
+      </AuthShell>
+    );
+  }
+
   if (preview.state !== "open") {
     return (
       <AuthShell
@@ -123,6 +141,18 @@ export function InvitePage({ token }: { token: string }) {
         <p role="alert" className="text-sm text-destructive">
           {CLOSED[preview.state]}
         </p>
+        {preview.state === "used_up" && !user && (
+          <p className="mt-4 text-sm">
+            If you joined with it,{" "}
+            <Link
+              href={`/auth/signin?return_to=${encodeURIComponent(path)}`}
+              className="underline underline-offset-4"
+            >
+              sign in
+            </Link>{" "}
+            to open the world.
+          </p>
+        )}
       </AuthShell>
     );
   }

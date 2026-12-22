@@ -253,6 +253,11 @@ export interface InvitePreview {
    * Null for an outdated invite.
    */
   emailLock: { hint: string; matchesYou: boolean | null } | null;
+  /**
+   * The world's slug when the signed-in account already belongs to it, as
+   * when someone opens their invite again after joining; otherwise null.
+   */
+  yourWorldSlug: string | null;
 }
 
 /** POST /invites/:token/accept */

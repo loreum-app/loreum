@@ -1264,7 +1264,7 @@ Admin rights; only the owner revokes an Author/GM invite. An invite that was alr
 
 #### `GET /invites/:token` - Built
 
-No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. 404 for a token that doesn't exist.
+No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock, yourWorldSlug }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. `yourWorldSlug` is the world's slug when the signed-in caller already belongs to it, otherwise null. 404 for a token that doesn't exist.
 
 #### `POST /invites/:token/accept` - Built
 
