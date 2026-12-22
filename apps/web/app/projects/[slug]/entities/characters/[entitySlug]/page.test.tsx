@@ -73,6 +73,18 @@ const project: Project = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+const noComments = {
+  target: {
+    model: "Entity",
+    id: mara.id,
+    name: mara.name,
+    slug: mara.slug,
+    entityType: "CHARACTER",
+  },
+  threads: [],
+  canComment: true,
+};
+
 beforeEach(() => {
   window.localStorage.clear();
   router.push.mockReset();
@@ -82,6 +94,7 @@ beforeEach(() => {
     if (url.includes("/history?")) {
       return Promise.resolve({ entries: [], total: 0 });
     }
+    if (url.includes("/comments?")) return Promise.resolve(noComments);
     return Promise.resolve([]);
   }) as typeof api);
 });
@@ -151,19 +164,7 @@ describe("character page for a player", () => {
       if (url.includes("/history?")) {
         return Promise.resolve({ entries: [], total: 0 });
       }
-      if (url.includes("/comments?")) {
-        return Promise.resolve({
-          target: {
-            model: "Entity",
-            id: MARA.id,
-            name: "Mara Vell",
-            slug: MARA.slug,
-            entityType: "CHARACTER",
-          },
-          threads: [],
-          canComment: true,
-        });
-      }
+      if (url.includes("/comments?")) return Promise.resolve(noComments);
       return Promise.resolve([]);
     }) as typeof api);
     renderPage(player([MARA]));
