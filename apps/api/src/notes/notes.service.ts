@@ -25,7 +25,6 @@ import {
   abilitiesOf,
   canModerate,
   isAuthorRole,
-  PARTY_EDITS_PARTY_NOTES,
   type ViewerAbilities,
 } from "../members/member-abilities";
 import { personOf, worldPeople } from "../members/world-people";
@@ -59,8 +58,9 @@ export const NOTES_EXPORT_VERSION = 1;
  * - PRIVATE: the writer alone. The owner and Authors/GMs never read it, and
  *   nothing here (lists, export, add to the world) returns it to them.
  * - GM: the writer, the owner, and the Authors/GMs.
- * - PARTY: everyone in the world. Anyone who may write party notes may
- *   edit it, which is how players help write session notes.
+ * - PARTY: everyone in the world. Only the writer edits it, except a party
+ *   session note, which anyone who may write party notes edits so the table
+ *   can write up a session together.
  *
  * A session note is a note with a timeline event. The event passes through
  * readableRecords like any record, so a note never names an event the viewer
@@ -153,7 +153,7 @@ export class NotesService {
     const abilities = await abilitiesOf(this.prisma, viewer);
     if (!canEdit(viewer, abilities, note)) {
       throw new ForbiddenException(
-        note.audience === "PARTY"
+        note.audience === "PARTY" && !abilities.partyNotes
           ? "The world's admins have turned off party notes for you."
           : "Only the note's writer can change it.",
       );
@@ -200,12 +200,15 @@ export class NotesService {
     };
     // With baseUpdatedAt, the change applies only to the note as the editor
     // loaded it, so two people editing a party note can't overwrite each
-    // other without knowing.
+    // other without knowing. The audience and event decide who may edit, so
+    // the change also applies only while they are as checked above.
     const base = dto.baseUpdatedAt ? new Date(dto.baseUpdatedAt) : null;
     const { count } = await this.prisma.memberNote.updateMany({
       where: {
         id: note.id,
         deletedAt: null,
+        audience: note.audience,
+        timelineEventId: note.timelineEventId,
         ...(base && { updatedAt: base }),
       },
       data,
@@ -474,8 +477,9 @@ function readableWhere(viewer: WorldViewer): Prisma.MemberNoteWhereInput {
   };
 }
 
+/** Viewing the world as a player answers as that player would see it. */
 function isWriter(viewer: WorldViewer, note: MemberNote): boolean {
-  return note.authorUserId === viewer.principal.userId;
+  return note.authorUserId === readerUserId(viewer);
 }
 
 function assertCanWrite(abilities: ViewerAbilities, audience: NoteAudience) {
@@ -500,7 +504,7 @@ function canEdit(
   if (note.audience === "PARTY") {
     return (
       abilities.partyNotes &&
-      (PARTY_EDITS_PARTY_NOTES || isWriter(viewer, note))
+      (isWriter(viewer, note) || note.timelineEventId !== null)
     );
   }
   return isWriter(viewer, note);
@@ -508,7 +512,7 @@ function canEdit(
 
 /**
  * Who changes a note's event and session date: its writer and the world's
- * authors. Others who may edit a party note change its text only.
+ * authors. Others who may edit a party session note change its text only.
  */
 function canEditSession(viewer: WorldViewer, note: MemberNote): boolean {
   return isWriter(viewer, note) || isAuthorRole(viewer);

@@ -560,6 +560,15 @@ describe("Comments", () => {
     await as(owner, "delete", comments(`/${stray.id}`)).expect(404);
   });
 
+  it("lets a GM with admin rights delete someone else's comment", async () => {
+    const id = await comment(mira, "Rude remark");
+
+    await as(gm, "delete", comments(`/${id}`)).expect(204);
+
+    const stored = await prisma.comment.findUniqueOrThrow({ where: { id } });
+    expect(stored.deletedAt).not.toBeNull();
+  });
+
   it("doesn't let a GM without admin rights delete someone else's comment", async () => {
     await as(owner, "patch", `/v1/projects/${slug}/members/${gm.memberId}`)
       .send({ isAdmin: false })
