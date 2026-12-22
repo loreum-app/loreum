@@ -94,6 +94,7 @@ function membersResponse(
       ? {
           billingEnabled: true,
           plan: "TEAM",
+          teamPlanAvailable: true,
           includesAuthors: true,
           authorSeats: { used: 2, total: 2 },
           players: { used: 1, held: 0, limit: 30 },
@@ -494,6 +495,62 @@ describe("MembersPanel", () => {
     expect(
       within(dialog).getByRole("button", { name: "Create link" }),
     ).toBeEnabled();
+  });
+
+  describe("before the Team plan is available", () => {
+    const beforeTeam = () =>
+      membersResponse(
+        { userId: "dana", role: "OWNER", isAdmin: true },
+        {
+          allowance: {
+            billingEnabled: false,
+            plan: "FREE",
+            teamPlanAvailable: false,
+            includesAuthors: false,
+            authorSeats: { used: 2, total: 0 },
+            players: { used: 1, held: 0, limit: null },
+          },
+        },
+      );
+
+    it("offers only Player invites, with the GM choice saying it arrives with Team", async () => {
+      serve(beforeTeam());
+      renderPanel();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const dialog = await screen.findByRole("dialog");
+
+      expect(within(dialog).getByRole("radio", { name: /^GM/ })).toBeDisabled();
+      expect(
+        within(dialog).getByRole("radio", { name: /^Player/ }),
+      ).toBeChecked();
+      expect(
+        within(dialog).getByText(
+          "Edits the whole world and sees everything hidden from players. Arrives with the Team plan.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: "Create link" }),
+      ).toBeEnabled();
+    });
+
+    it("shows Make GM as unavailable on a player's menu, and existing GMs keep their controls", async () => {
+      serve(beforeTeam());
+      renderPanel();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Actions for Mira Okafor" }),
+      );
+      const makeGm = await screen.findByRole("menuitem", { name: /^Make GM/ });
+      expect(makeGm).toHaveAttribute("aria-disabled", "true");
+      expect(makeGm).toHaveTextContent("Make GMArrives with the Team plan");
+      expect(
+        screen.getByText("Other GMs arrive with the Team plan"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("switch", { name: "Admin rights for Ravi Menon" }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("shows a GM without admin rights no plan counts", async () => {

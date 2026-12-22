@@ -438,14 +438,14 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.13",
-    name: "Players, co-authors, and sheets",
+    name: "Players, readers, and sheets",
     description:
-      "Share a world with your players or co-authors, each with the access they need, and design stat sheets for any game.",
+      "Share a world with your players or readers, each with the access they need, and design stat sheets for any game.",
     items: [
       {
         title: "World members",
         description:
-          "Invite people to a world with an invite link, give each a role and admin rights, and choose who stays active when your plan changes",
+          "Invite players and readers to a world with an invite link, and choose who stays active when your plan changes",
         status: "done",
       },
       {

@@ -195,16 +195,25 @@ export function MembersPanel() {
                   Assign characters
                 </DropdownMenuItem>
               )}
-              {m.role === "PLAYER" && isOwner && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    setUpgradeAdmin(true);
-                    setPending({ kind: "upgrade", member: m });
-                  }}
-                >
-                  Make {author}
-                </DropdownMenuItem>
-              )}
+              {m.role === "PLAYER" &&
+                isOwner &&
+                (allowance?.teamPlanAvailable === false ? (
+                  <DropdownMenuItem disabled className="flex-col items-start">
+                    <span>Make {author}</span>
+                    <span className="text-xs text-muted-foreground">
+                      Arrives with the Team plan
+                    </span>
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setUpgradeAdmin(true);
+                      setPending({ kind: "upgrade", member: m });
+                    }}
+                  >
+                    Make {author}
+                  </DropdownMenuItem>
+                ))}
               {m.role === "AUTHOR" && (
                 <DropdownMenuItem
                   onClick={() =>
@@ -710,7 +719,9 @@ function PendingChange({
           onConfirm={async () => {}}
         >
           <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
-            {`${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`}
+            {allowance.teamPlanAvailable
+              ? `${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`
+              : `Other ${author}s arrive with the Team plan.`}
           </p>
         </ConfirmMemberDialog>
       );
@@ -925,7 +936,9 @@ function UsageLine({
     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
       {!allowance.includesAuthors ? (
         <span className="text-muted-foreground">
-          {author}s need the Team plan
+          {allowance.teamPlanAvailable
+            ? `${author}s need the Team plan`
+            : `Other ${author}s arrive with the Team plan`}
         </span>
       ) : authorSeats.total === null ? (
         <span>

@@ -13,7 +13,7 @@ import {
 export const metadata = {
   title: "Members and players",
   description:
-    "Invite co-authors, players, and readers to a world, assign characters, keep secrets, and write comments and notes together.",
+    "Invite players and readers to a world, assign characters, keep secrets, and write comments and notes together.",
 };
 
 export default function MembersDocsPage() {
@@ -22,7 +22,7 @@ export default function MembersDocsPage() {
       <PageHeader
         eyebrow="Sharing & safety"
         title="Members and players"
-        lede="Invite people into a world to build it with you, play its characters, or read it, and decide what each of them sees."
+        lede="Invite people into a world to play its characters or read it, and decide what each of them sees."
       />
 
       <H2 id="story-or-game">Stories and games</H2>
@@ -35,21 +35,21 @@ export default function MembersDocsPage() {
       <List
         items={[
           <>
-            In <Ui>A story</Ui>, such as a novel series or a screenplay, you
-            invite Authors, who write the world with you, and Readers, who read
-            it and comment. Readers usually play no characters.
+            In <Ui>A story</Ui>, such as a novel series or a screenplay, you are
+            the Author, and you invite Readers, who read the world and comment.
+            Readers usually play no characters.
           </>,
           <>
-            In <Ui>A game</Ui>, such as a tabletop campaign, you invite GMs, who
-            run the world with you, and Players, who each play the characters
-            you give them.
+            In <Ui>A game</Ui>, such as a tabletop campaign, you are the GM, and
+            you invite Players, who each play the characters you give them.
           </>,
         ]}
       />
       <P>
         The roles work the same way in both. This guide says GMs and players; in
-        a story, read Authors and Readers. The owner and GMs with admin rights
-        can change the answer later from the menu at the top of the{" "}
+        a story, read Authors and Readers. Inviting other GMs or Authors to run
+        the world with you arrives with the Team plan. The owner and GMs with
+        admin rights can change the answer later from the menu at the top of the{" "}
         <Ui>Members</Ui> page.
       </P>
 
@@ -58,14 +58,15 @@ export default function MembersDocsPage() {
         items={[
           <>
             <b>The owner</b> created the world and can do everything in it. Only
-            the owner changes people&apos;s roles and admin rights, invites and
-            removes GMs, changes the plan, and deletes the world.
+            the owner changes people&apos;s roles and admin rights, removes GMs,
+            changes the plan, and deletes the world.
           </>,
           <>
-            <b>GMs</b> edit everything in the world and see everything hidden
-            from players. Any GM can mark records secret or clear the mark,
-            change the story cutoff and the calendar, view the world as one of
-            its players, and add session notes to the world.
+            <b>Other GMs</b>, who arrive with the Team plan, edit everything in
+            the world and see everything hidden from players. Any GM can mark
+            records secret or clear the mark, change the story cutoff and the
+            calendar, view the world as one of its players, and add session
+            notes to the world.
           </>,
           <>
             <b>GMs with admin rights</b> can also invite and remove players,
@@ -90,7 +91,7 @@ export default function MembersDocsPage() {
       <H2 id="invite">Invite people</H2>
       <P>
         You invite people with a link. The owner and GMs with admin rights can
-        make links for players, and only the owner can make links for GMs.
+        make links for players. Links for other GMs arrive with the Team plan.
       </P>
       <Steps
         items={[
@@ -98,8 +99,8 @@ export default function MembersDocsPage() {
             Choose <Ui>Members</Ui> in the world sidebar, then <Ui>Invite</Ui>.
           </>,
           <>
-            Under <Ui>Invite as</Ui>, choose a player or a GM. For a GM, choose
-            whether they get <Ui>Admin rights</Ui>.
+            Under <Ui>Invite as</Ui>, keep <Ui>Player</Ui>. The GM choice says{" "}
+            <Ui>Arrives with the Team plan</Ui>.
           </>,
           <>
             Optionally type <Ui>Who is this for?</Ui>, which names the link on
@@ -109,8 +110,7 @@ export default function MembersDocsPage() {
           <>
             Choose when the link expires under <Ui>Link expires</Ui> (1, 7, or
             30 days) and how many people can use it under <Ui>Uses</Ui>, up to
-            10. A link for a GM, or for a player with a character, works for one
-            person.
+            10. A link for a player with a character works for one person.
           </>,
           <>
             Choose <Ui>Create link</Ui>, then <Ui>Copy</Ui>, and send the link
@@ -148,9 +148,9 @@ export default function MembersDocsPage() {
             <Ui>Assign characters</Ui> for a player (admins).
           </>,
           <>
-            <Ui>Make GM</Ui> for a player, and <Ui>Make Player</Ui>,{" "}
-            <Ui>Turn admin rights on</Ui>, or <Ui>Turn admin rights off</Ui> for
-            a GM (the owner).
+            <Ui>Make Player</Ui>, <Ui>Turn admin rights on</Ui>, or{" "}
+            <Ui>Turn admin rights off</Ui> for a GM (the owner).{" "}
+            <Ui>Make GM</Ui> for a player arrives with the Team plan.
           </>,
           <>
             <Ui>Remove from world</Ui> (admins for players, the owner for GMs).
@@ -348,7 +348,7 @@ export default function MembersDocsPage() {
         items={[
           "Free: up to 3 players in each world, and no GMs.",
           "Pro: up to 10 players in each world, and no GMs.",
-          "Team: GMs, each using one paid seat, and 10 players in each world for each seat. The owner takes the first seat, and a GM counts once however many of the owner's worlds they help with.",
+          "Team, coming soon: GMs besides the owner, each using one paid seat, and 10 players in each world for each seat. The owner takes the first seat, and a GM counts once however many of the owner's worlds they help with.",
         ]}
       />
       <P>

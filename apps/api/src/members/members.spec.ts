@@ -23,6 +23,16 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { addAuthor } from "../test/world-members";
+
+// Authors/GMs besides the owner wait for the Team plan. Tests of how Team
+// seats work once it is available switch it on.
+const teamPlan = vi.hoisted(() => ({ available: false }));
+vi.mock("../billing/team-plan", () => ({
+  get TEAM_PLAN_AVAILABLE() {
+    return teamPlan.available;
+  },
+}));
 
 type Session = { cookie: string; csrfToken: string; userId: string };
 type Method = "get" | "post" | "patch" | "put" | "delete";
@@ -66,6 +76,7 @@ describe("World members", () => {
 
   afterEach(() => {
     process.env.BILLING_ENABLED = "false";
+    teamPlan.available = false;
   });
 
   async function signIn(name: string): Promise<Session> {
@@ -107,6 +118,15 @@ describe("World members", () => {
     extra: Record<string, unknown> = {},
   ): Promise<Session & { memberId: string }> {
     const person = await signIn(name);
+    if (role === "AUTHOR") {
+      const row = await addAuthor(prisma, module, {
+        projectId,
+        userId: person.userId,
+        invitedById: owner.userId,
+        isAdmin: extra.isAdmin as boolean | undefined,
+      });
+      return { ...person, memberId: row.id };
+    }
     const token = await invite(owner, { role, ...extra });
     await as(person, "post", `/v1/invites/${token}/accept`).expect(201);
     const row = await prisma.worldMember.findUniqueOrThrow({
@@ -272,6 +292,7 @@ describe("World members", () => {
     });
 
     it("refuses a GM invite once every seat is taken", async () => {
+      teamPlan.available = true;
       const ravi = await join("AUTHOR", "Ravi");
       const token = await invite(owner, { role: "AUTHOR" });
       process.env.BILLING_ENABLED = "true";
@@ -295,6 +316,7 @@ describe("World members", () => {
     });
 
     it("brings back a removed member with the new invite's role", async () => {
+      teamPlan.available = true;
       const mira = await join("PLAYER", "Mira");
       await as(owner, "delete", members(`/${mira.memberId}`)).expect(204);
       const token = await invite(owner, { role: "AUTHOR", isAdmin: false });
@@ -302,6 +324,89 @@ describe("World members", () => {
       await as(mira, "post", `/v1/invites/${token}/accept`).expect(201);
 
       expect(await membership(mira.userId)).toEqual({
+        role: "AUTHOR",
+        status: "ACTIVE",
+        isAdmin: false,
+      });
+    });
+  });
+
+  describe("GMs before the Team plan", () => {
+    it("refuses the owner's GM invite and still makes a player invite", async () => {
+      const res = await as(owner, "post", members("/invites"))
+        .send({ role: "AUTHOR", expiresInDays: 7 })
+        .expect(403);
+
+      expect(res.body.message).toBe("Other GMs arrive with the Team plan.");
+      await invite(owner, { role: "PLAYER" });
+      expect(
+        await prisma.worldInvite.findMany({
+          where: { projectId },
+          select: { role: true },
+        }),
+      ).toEqual([{ role: "PLAYER" }]);
+    });
+
+    it("says Authors in a story world", async () => {
+      const story = await module
+        .get(ProjectsService)
+        .create(owner.userId, { name: "Lantern Quay", kind: "STORY" });
+
+      const res = await as(
+        owner,
+        "post",
+        `/v1/projects/${story.slug}/members/invites`,
+      )
+        .send({ role: "AUTHOR", expiresInDays: 7 })
+        .expect(403);
+
+      expect(res.body.message).toBe("Other Authors arrive with the Team plan.");
+    });
+
+    it("refuses a GM link made earlier and adds no member", async () => {
+      teamPlan.available = true;
+      const token = await invite(owner, { role: "AUTHOR" });
+      teamPlan.available = false;
+      const priya = await signIn("Priya");
+
+      const res = await as(priya, "post", `/v1/invites/${token}/accept`).expect(
+        403,
+      );
+
+      expect(res.body.message).toBe("Other GMs arrive with the Team plan.");
+      expect(await membership(priya.userId)).toBeNull();
+      const link = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      expect(link.uses).toBe(0);
+    });
+
+    it("refuses to make a player a GM", async () => {
+      const mira = await join("PLAYER", "Mira");
+
+      const res = await as(owner, "patch", members(`/${mira.memberId}`))
+        .send({ role: "AUTHOR" })
+        .expect(403);
+
+      expect(res.body.message).toBe("Other GMs arrive with the Team plan.");
+      expect(await membership(mira.userId)).toEqual({
+        role: "PLAYER",
+        status: "ACTIVE",
+        isAdmin: false,
+      });
+    });
+
+    it("keeps an existing GM working, with admin rights the owner can switch", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+
+      await as(owner, "patch", members(`/${ravi.memberId}`))
+        .send({ isAdmin: false })
+        .expect(200);
+      await as(ravi, "post", `/v1/projects/${slug}/entities`)
+        .send({ type: "CHARACTER", name: "Wren" })
+        .expect(201);
+
+      expect(await membership(ravi.userId)).toEqual({
         role: "AUTHOR",
         status: "ACTIVE",
         isAdmin: false,
@@ -342,7 +447,8 @@ describe("World members", () => {
       );
     });
 
-    it("refuses a GM invite on the Pro plan", async () => {
+    it("refuses a GM invite on the Pro plan once Team is available", async () => {
+      teamPlan.available = true;
       process.env.BILLING_ENABLED = "true";
       await prisma.subscription.create({
         data: { userId: owner.userId, plan: "PRO", status: "ACTIVE" },
@@ -387,6 +493,7 @@ describe("World members", () => {
 
   describe("roles and admin rights", () => {
     it("lets the owner make a player a GM, keeping their characters", async () => {
+      teamPlan.available = true;
       const mira = await join("PLAYER", "Mira", { characterId: kaelId });
 
       const res = await as(owner, "patch", members(`/${mira.memberId}`))
@@ -401,6 +508,7 @@ describe("World members", () => {
     });
 
     it("refuses to make a player a GM with no free seat", async () => {
+      teamPlan.available = true;
       const mira = await join("PLAYER", "Mira");
       process.env.BILLING_ENABLED = "true";
       await giveTeamSeats(1);
@@ -786,6 +894,7 @@ describe("World members", () => {
 
   describe("seats and places", () => {
     it("lets a GM who already has a seat join another of the owner's worlds when every seat is taken", async () => {
+      teamPlan.available = true;
       process.env.BILLING_ENABLED = "true";
       await giveTeamSeats(2);
       const ravi = await join("AUTHOR", "Ravi");
@@ -811,6 +920,7 @@ describe("World members", () => {
     });
 
     it("refuses a new GM through a link made while every seat was taken", async () => {
+      teamPlan.available = true;
       process.env.BILLING_ENABLED = "true";
       await giveTeamSeats(2);
       await join("AUTHOR", "Ravi");

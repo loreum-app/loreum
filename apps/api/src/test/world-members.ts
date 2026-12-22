@@ -1,6 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import { AppConfig } from "../config/app.config";
 import type { PrismaService } from "../prisma/prisma.service";
 import { createAuthenticatedUser } from "./helpers";
 
@@ -9,8 +10,36 @@ export type Member = Session & { memberId: string };
 type Method = "get" | "post" | "patch" | "put" | "delete";
 
 /**
- * Signs people in and brings them into a world through invite links, as
- * the members routes do. Collaboration must be on (COLLABORATION_ENABLED).
+ * Adds an Author/GM to a world directly, as members who joined before
+ * Authors/GMs waited for the Team plan (TEAM_PLAN_AVAILABLE). Like joining
+ * by invite, the member is grandfathered while billing is off.
+ */
+export async function addAuthor(
+  prisma: PrismaService,
+  module: TestingModule,
+  member: {
+    projectId: string;
+    userId: string;
+    invitedById: string;
+    isAdmin?: boolean;
+  },
+) {
+  return prisma.worldMember.create({
+    data: {
+      projectId: member.projectId,
+      userId: member.userId,
+      role: "AUTHOR",
+      isAdmin: member.isAdmin ?? true,
+      invitedById: member.invitedById,
+      grandfathered: !module.get(AppConfig).billing.enabled,
+    },
+  });
+}
+
+/**
+ * Signs people in and brings them into a world: players through invite
+ * links, as the members routes do, and Authors/GMs directly (see
+ * addAuthor). Collaboration must be on (COLLABORATION_ENABLED).
  */
 export function worldMembersFixture(
   app: INestApplication,
@@ -39,7 +68,7 @@ export function worldMembersFixture(
       .set("x-csrf-token", session.csrfToken);
   }
 
-  /** Invites `name` as `role` with the owner's link and accepts it. */
+  /** Invites `name` as a player with the owner's link and accepts it, or adds an Author/GM. */
   async function join(
     owner: Session,
     slug: string,
@@ -47,6 +76,18 @@ export function worldMembersFixture(
     name: string,
   ): Promise<Member> {
     const person = await signIn(name);
+    if (role === "AUTHOR") {
+      const project = await prisma.project.findUniqueOrThrow({
+        where: { slug },
+        select: { id: true },
+      });
+      const row = await addAuthor(prisma, module, {
+        projectId: project.id,
+        userId: person.userId,
+        invitedById: owner.userId,
+      });
+      return { ...person, memberId: row.id };
+    }
     const link = await as(owner, "post", `/v1/projects/${slug}/members/invites`)
       .send({ role, expiresInDays: 7 })
       .expect(201);

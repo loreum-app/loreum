@@ -107,7 +107,12 @@ export interface WorldInviteView {
 export interface MemberAllowance {
   billingEnabled: boolean;
   plan: "FREE" | "PRO" | "TEAM";
-  /** Whether the plan includes Authors/GMs (Team only). */
+  /**
+   * Whether the Team plan is available yet. Until it is, no plan includes
+   * Authors/GMs besides the owner.
+   */
+  teamPlanAvailable: boolean;
+  /** Whether the owner can add Authors/GMs besides themselves now (Team only). */
   includesAuthors: boolean;
   /**
    * Author/GM seats across all of the owner's worlds: the owner's paid seats

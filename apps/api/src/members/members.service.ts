@@ -467,6 +467,8 @@ export class MembersService {
         project.id,
       );
       if (invite.role === "AUTHOR") {
+        // Refuses links made before Authors/GMs waited for the Team plan.
+        assertTeamPlanAvailable(allowance, project.kind);
         if (!(await this.holdsSeat(tx, project.ownerId, userId))) {
           assertAuthorSeat(allowance, project.kind);
         }
@@ -560,6 +562,7 @@ export class MembersService {
           project.id,
         );
         if (role === "AUTHOR") {
+          assertTeamPlanAvailable(allowance, kind);
           if (!(await this.holdsSeat(tx, project.ownerId, member.userId))) {
             assertAuthorSeat(allowance, kind);
           }
@@ -822,10 +825,26 @@ const GONE_MESSAGES: Record<Exclude<InviteState, "open">, string> = {
   used_up: "This invite link has been used. Ask for a new one.",
 };
 
+/**
+ * Refuses any new Author/GM until the Team plan is available, including
+ * through links made earlier (see TEAM_PLAN_AVAILABLE).
+ */
+function assertTeamPlanAvailable(
+  allowance: MemberAllowance,
+  kind: WorldKind,
+): void {
+  if (!allowance.teamPlanAvailable) {
+    throw new ForbiddenException(
+      `Other ${plural(roleLabel(kind, "AUTHOR"))} arrive with the Team plan.`,
+    );
+  }
+}
+
 function assertPlanIncludesAuthors(
   allowance: MemberAllowance,
   kind: WorldKind,
 ): void {
+  assertTeamPlanAvailable(allowance, kind);
   if (!allowance.includesAuthors) {
     throw new ForbiddenException(
       `${plural(roleLabel(kind, "AUTHOR"))} need the Team plan. The world's owner can change the plan on their account page.`,

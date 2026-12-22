@@ -60,8 +60,8 @@ export function freeAuthorSeats(allowance: MemberAllowance): number | null {
 }
 
 /**
- * Makes an invite link. The owner can invite Authors/GMs as well as players;
- * the link is shown once, after it is made.
+ * Makes an invite link. Once the Team plan is available the owner can invite
+ * Authors/GMs as well as players; the link is shown once, after it is made.
  */
 export function InviteDialog({
   open,
@@ -84,7 +84,8 @@ export function InviteDialog({
   const player = roleLabel(world.kind, "PLAYER");
   const places = freePlayerPlaces(allowance);
   const seats = freeAuthorSeats(allowance);
-  const canInviteAuthors = viewer.role === "OWNER";
+  const canInviteAuthors =
+    viewer.role === "OWNER" && allowance.teamPlanAvailable;
 
   const [role, setRole] = useState<MemberRole>("PLAYER");
   const [isAdmin, setIsAdmin] = useState(true);
@@ -165,14 +166,19 @@ export function InviteDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="flex gap-2">
+            <div className="flex min-w-0 gap-2">
               <code
                 data-testid="invite-link"
-                className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
+                title={created.url}
+                className="min-w-0 flex-1 truncate rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
               >
                 {created.url}
               </code>
-              <Button variant="outline" onClick={() => void copy()}>
+              <Button
+                variant="outline"
+                className="shrink-0"
+                onClick={() => void copy()}
+              >
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
@@ -240,9 +246,11 @@ export function InviteDialog({
             {choice(
               "AUTHOR",
               author,
-              canInviteAuthors
-                ? `Edits the whole world and sees everything hidden from ${roleLabel(world.kind, "PLAYER").toLowerCase()}s. Uses a paid seat.${seats === null ? "" : allowance.includesAuthors ? ` ${seats} of ${allowance.authorSeats.total} seats free.` : " Needs the Team plan."}`
-                : `Only the owner can invite ${author}s, because each one uses a paid seat.`,
+              !allowance.teamPlanAvailable
+                ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Arrives with the Team plan.`
+                : canInviteAuthors
+                  ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Uses a paid seat.${seats === null ? "" : allowance.includesAuthors ? ` ${seats} of ${allowance.authorSeats.total} seats free.` : " Needs the Team plan."}`
+                  : `Only the owner can invite ${author}s, because each one uses a paid seat.`,
               !canInviteAuthors,
             )}
           </fieldset>

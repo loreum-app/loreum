@@ -24,6 +24,10 @@ import {
 } from "../test/helpers";
 import { PlanLimitsService } from "./plan-limits.service";
 
+// These tests cover Team seats, so they run as if the Team plan were
+// available (see TEAM_PLAN_AVAILABLE).
+vi.mock("./team-plan", () => ({ TEAM_PLAN_AVAILABLE: true }));
+
 type Session = { cookie: string; csrfToken: string; userId: string };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
