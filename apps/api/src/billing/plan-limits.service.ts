@@ -915,13 +915,15 @@ function overLimitCounts(
   };
 }
 
-/** "Authors", "GMs", or "Authors and GMs", by the kinds of world they're in. */
+/** "Authors", "GMs", or "Authors, GMs, and Designers", by the kinds of world they're in. */
 function authorsLabel(kinds: WorldKind[]): string {
   const labels = [...new Set(kinds.map((kind) => roleLabel(kind, "AUTHOR")))];
   return labels.length === 0
     ? "Authors"
-    : labels.map((l) => `${l}s`).join(" and ");
+    : authorList.format(labels.map((l) => `${l}s`));
 }
+
+const authorList = new Intl.ListFormat("en", { type: "conjunction" });
 
 interface OpenedNotice {
   since: Date;

@@ -1310,7 +1310,7 @@ No authentication needed. What the invite page shows: `{ world: { name, kind }, 
 
 #### `POST /invites/:token/code` - Built
 
-Signed-in session. Emails a 6-digit code to the invited address, for a caller whose own verified address is another one (204). The code works for 15 minutes and 5 tries, only for this invite and this caller, and replaces the caller's earlier code. `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code or past 5 an hour, and `429` past 10 codes a day to one address. 410 for an invite that no longer works; 409 when the caller owns the world, belongs to it, or has the invited address; 503 on a server without `USER_EMAIL_ENABLED`.
+Signed-in session. Emails a 6-digit code to the invited address, for a caller whose own verified address is another one (204). The code works for 15 minutes and 5 tries, only for this invite and this caller, and replaces the caller's earlier code. `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code or past 5 an hour, and `429` past 10 codes a day to one address, 10 for one caller, or 5 for one caller to one address. 410 for an invite that no longer works; 409 when the caller owns the world, belongs to it, or has the invited address; 503 on a server without `USER_EMAIL_ENABLED`.
 
 #### `POST /invites/:token/accept` - Built
 

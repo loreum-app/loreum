@@ -158,10 +158,12 @@ describe("InvitePage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "That code no longer works. Send a new one.",
     );
-    expect(
-      screen.getByRole("button", { name: "Send a new code" }),
-    ).toBeEnabled();
     expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send a new code" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "We sent a code to",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("asks another account to sign in with the invited address when the server sends no email", async () => {

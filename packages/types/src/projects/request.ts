@@ -23,8 +23,8 @@ export interface UpdateProjectRequest {
   usePronouns?: boolean;
   /** A plain setting: no history entry, no undo. */
   kind?: WorldKind;
-  /** Games only. A plain setting: no history entry, no undo. */
+  /** Tabletop games only. A plain setting: no history entry, no undo. */
   playersSeePartySheets?: boolean;
-  /** Games only. A plain setting: no history entry, no undo. */
+  /** Tabletop games only. A plain setting: no history entry, no undo. */
   playersSeeNpcSheets?: boolean;
 }

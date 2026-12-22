@@ -13,7 +13,10 @@ export const CODE_TTL_MS = 15 * 60 * 1000;
 export const MAX_CODE_ATTEMPTS = 5;
 /** The wait before another code can be sent to the same address. */
 export const RESEND_WAIT_MS = 60 * 1000;
-/** Codes one account may have sent in an hour, for each use of codes. */
+/**
+ * Codes one account may have sent in an hour: to verify its address, or for
+ * one invite.
+ */
 export const MAX_SENDS_PER_HOUR = 5;
 const HOUR_MS = 60 * 60 * 1000;
 

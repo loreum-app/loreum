@@ -253,29 +253,29 @@ Project-scoped API tokens for third-party access.
 
 A worldbuilding project. The top-level container for all world data.
 
-| Field                      | Type            | Notes                                                                            |
-| -------------------------- | --------------- | -------------------------------------------------------------------------------- |
-| `id`                       | String (cuid)   | PK                                                                               |
-| `name`                     | String          |                                                                                  |
-| `slug`                     | String          | Unique, used in URLs                                                             |
-| `description`              | String? (Text)  |                                                                                  |
-| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                  |
-| `ownerId`                  | String          | FK -> User                                                                       |
-| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                  |
-| `timelineStart`            | Float?          | Viewport/range start                                                             |
-| `timelineEnd`              | Float?          | Viewport/range end                                                               |
-| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                                         |
-| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                                               |
-| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                   |
-| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                      |
-| `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY" |
-| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden    |
-| `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called            |
-| `playersSeePartySheets`    | Boolean         | `true` default. Games: players see the whole sheet of each other's characters    |
-| `playersSeeNpcSheets`      | Boolean         | `false` default. Games: players see the whole sheet of characters no player has  |
-| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look               |
-| `createdAt`                | DateTime        |                                                                                  |
-| `updatedAt`                | DateTime        |                                                                                  |
+| Field                      | Type            | Notes                                                                                    |
+| -------------------------- | --------------- | ---------------------------------------------------------------------------------------- |
+| `id`                       | String (cuid)   | PK                                                                                       |
+| `name`                     | String          |                                                                                          |
+| `slug`                     | String          | Unique, used in URLs                                                                     |
+| `description`              | String? (Text)  |                                                                                          |
+| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                          |
+| `ownerId`                  | String          | FK -> User                                                                               |
+| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                          |
+| `timelineStart`            | Float?          | Viewport/range start                                                                     |
+| `timelineEnd`              | Float?          | Viewport/range end                                                                       |
+| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                                                 |
+| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                                                       |
+| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                           |
+| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                              |
+| `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY"         |
+| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden            |
+| `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called                    |
+| `playersSeePartySheets`    | Boolean         | `true` default. Tabletop games: players see the whole sheet of each other's characters   |
+| `playersSeeNpcSheets`      | Boolean         | `false` default. Tabletop games: players see the whole sheet of characters no player has |
+| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look                       |
+| `createdAt`                | DateTime        |                                                                                          |
+| `updatedAt`                | DateTime        |                                                                                          |
 
 **Relations:** Entity[], EntitySchema[], Relationship[], TimelineEvent[], LoreArticle[], Tag[], Era[], Map[], Plotline[], Work[]
 **Indexes:** `ownerId`

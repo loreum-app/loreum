@@ -27,6 +27,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * however many accounts guess.
  */
 export const INVITE_CODES_PER_ADDRESS_PER_DAY = 10;
+/**
+ * How many of an address's daily codes one account may ask for, so nobody
+ * else with the link can use up all of them alone.
+ */
+export const INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY = 5;
+/**
+ * Invite codes one account may ask for in a day, for every address, so an
+ * account can't have Loreum email many people who never signed up.
+ */
+export const INVITE_CODES_PER_ACCOUNT_PER_DAY = 10;
 
 /**
  * The codes that let an account with another address accept an invite:
@@ -60,19 +70,7 @@ export class InviteCodes {
     const key = { inviteId_userId: { inviteId: invite.id, userId } };
     const previous = await tx.inviteCode.findUnique({ where: key });
     const window = countSend(previous, true, now);
-    const allowed = await this.limits.reserve(
-      addressLimitKey(invite.email),
-      1,
-      DAY_MS,
-      INVITE_CODES_PER_ADDRESS_PER_DAY,
-      "invite-codes",
-    );
-    if (!allowed) {
-      throw new HttpException(
-        "This address has had as many codes as Loreum sends in a day. Try again tomorrow.",
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.countTowardDailyLimits(invite.email, userId);
     const code = newCode();
     const row = {
       codeHash: this.hash(invite.id, userId, code),
@@ -91,6 +89,38 @@ export class InviteCodes {
       this.logger.log(`Invite code for ${invite.email}: ${code}`);
     }
     return { code, sentAt: now };
+  }
+
+  /**
+   * Counts one code against the daily limits, the account's own first, so a
+   * request the account may not make uses up none of the address's codes.
+   */
+  private async countTowardDailyLimits(
+    email: string,
+    userId: string,
+  ): Promise<void> {
+    const reserve = (key: string, limit: number) =>
+      this.limits.reserve(key, 1, DAY_MS, limit, "invite-codes");
+    const address = addressLimitKey(email);
+    const account = `account:${userId}`;
+    if (
+      !(await reserve(account, INVITE_CODES_PER_ACCOUNT_PER_DAY)) ||
+      !(await reserve(
+        `${account}:${address}`,
+        INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY,
+      ))
+    ) {
+      throw new HttpException(
+        "You've asked for as many codes as Loreum sends one account in a day. Try again tomorrow.",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (!(await reserve(address, INVITE_CODES_PER_ADDRESS_PER_DAY))) {
+      throw new HttpException(
+        "This address has had as many codes as Loreum sends in a day. Try again tomorrow.",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   /** Whether the account has a code for the invite that still works. */

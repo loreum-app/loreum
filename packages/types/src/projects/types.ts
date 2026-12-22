@@ -19,12 +19,12 @@ export interface Project {
   /** The world's type; decides what members are called. A plain setting. */
   kind: WorldKind;
   /**
-   * Games only: whether players see the whole sheet of each other's
+   * Tabletop games only: whether players see the whole sheet of each other's
    * characters. A plain setting.
    */
   playersSeePartySheets: boolean;
   /**
-   * Games only: whether players see the whole sheet of characters no player
+   * Tabletop games only: whether players see the whole sheet of characters no player
    * has (NPCs). A plain setting.
    */
   playersSeeNpcSheets: boolean;

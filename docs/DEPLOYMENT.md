@@ -438,8 +438,8 @@ note and needs a maintenance window.
   invited address can accept, since the code for other accounts can't be
   emailed. Invite emails and codes come from "Loreum" at `MAIL_FROM`'s address; operator alerts keep
   `MAIL_FROM` as set. The daily invite email limits (30 per account, 3 per
-  address, with any +tag removed) and invite code limit (10 per address)
-  are counted in Redis like the request
+  address, with any +tag removed) and invite code limits (10 per address, 10 per
+  account, 5 per account to one address) are counted in Redis like the request
   limits, and allow everything while Redis is unavailable. A queued invite
   email whose invite was revoked or whose link was replaced is skipped on
   its next try. Sent email jobs are removed from

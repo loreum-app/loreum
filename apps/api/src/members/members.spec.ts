@@ -34,7 +34,12 @@ import {
   INVITE_EMAILS_PER_ADDRESS_PER_DAY,
   MembersService,
 } from "./members.service";
-import { INVITE_CODES_PER_ADDRESS_PER_DAY } from "./invite-codes";
+import {
+  INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY,
+  INVITE_CODES_PER_ACCOUNT_PER_DAY,
+  INVITE_CODES_PER_ADDRESS_PER_DAY,
+  InviteCodes,
+} from "./invite-codes";
 
 // Authors/GMs besides the owner wait for the Team plan. Tests of how Team
 // seats work once it is available switch it on.
@@ -1000,7 +1005,7 @@ describe("World members", () => {
     it("refuses a code sent for another invite to the same address", async () => {
       const other = await module
         .get(ProjectsService)
-        .create(owner.userId, { name: "Thornwick", kind: "GAME" });
+        .create(owner.userId, { name: "Thornwick", kind: "TABLETOP" });
       process.env.USER_EMAIL_ENABLED = "false";
       const made = await as(
         owner,
@@ -1010,15 +1015,22 @@ describe("World members", () => {
         .send({ role: "PLAYER", email: sam.email, expiresInDays: 7 })
         .expect(201);
       process.env.USER_EMAIL_ENABLED = "true";
+      const otherToken = new URL(made.body.url).pathname.split("/").pop()!;
       await sendCode(mira).expect(204);
+      const code = lastCode();
 
-      const res = await accept(
+      const withoutOne = await accept(mira, code, otherToken).expect(400);
+      await sendCode(mira, otherToken).expect(204);
+      const ofFirst = await accept(
         mira,
-        lastCode(),
-        new URL(made.body.url).pathname.split("/").pop()!,
+        code === lastCode() ? wrong(code) : code,
+        otherToken,
       ).expect(400);
 
-      expect(res.body.error).toBe("code_expired");
+      expect([withoutOne.body.error, ofFirst.body.error]).toEqual([
+        "code_expired",
+        "code_wrong",
+      ]);
     });
 
     it("stops a code after five wrong tries, however many arrive at once", async () => {
@@ -1117,6 +1129,41 @@ describe("World members", () => {
         "This address has had as many codes as Loreum sends in a day. Try again tomorrow.",
       );
       expect(sent).toHaveLength(INVITE_CODES_PER_ADDRESS_PER_DAY);
+    });
+
+    it("limits the codes one account asks for in a day, to one address and in all, leaving the rest to others", async () => {
+      const refused =
+        "You've asked for as many codes as Loreum sends one account in a day. Try again tomorrow.";
+      for (let i = 0; i < INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY; i++) {
+        await sendCode(mira).expect(204);
+        // Past the hourly limit's window, which is per invite.
+        await age(61 * 60_000);
+      }
+
+      const toSam = await sendCode(mira).expect(429);
+      expect(toSam.body.message).toBe(refused);
+      await sendCode(await signIn("Jo")).expect(204);
+
+      const codes = module.get(InviteCodes);
+      const askFor = (email: string) =>
+        prisma.$transaction(async (tx) => {
+          const { id } = await tx.worldInvite.findFirstOrThrow({
+            where: { projectId },
+          });
+          await tx.inviteCode.deleteMany({ where: { userId: mira.userId } });
+          return codes.create(tx, { id, email }, mira.userId);
+        });
+      // The refused request above counted toward the account's limit too.
+      const left =
+        INVITE_CODES_PER_ACCOUNT_PER_DAY -
+        INVITE_CODES_PER_ACCOUNT_AND_ADDRESS_PER_DAY -
+        1;
+      for (let i = 0; i < left; i++) {
+        await askFor(`${randomUUID()}@example.com`);
+      }
+      await expect(askFor(`${randomUUID()}@example.com`)).rejects.toThrow(
+        refused,
+      );
     });
 
     it("refuses a revoked or expired invite, before and after its code was sent", async () => {
@@ -1223,7 +1270,13 @@ describe("World members", () => {
       expect(page.body.emailLock.canEmailCode).toBe(false);
     });
 
-    it("keeps the code out of the logs, the stored row, and the email's record", async () => {
+    it("keeps the code out of production logs, the stored row, and the email's record", async () => {
+      const config = module.get(AppConfig);
+      const mail = { ...config.mail, smtp: null };
+      const production = [
+        vi.spyOn(config, "isProduction", "get").mockReturnValue(true),
+        vi.spyOn(config, "mail", "get").mockReturnValue(mail),
+      ];
       const lines: string[] = [];
       const spies = (["log", "warn", "error", "debug"] as const).map((level) =>
         vi.spyOn(Logger.prototype, level).mockImplementation((...args) => {
@@ -1234,7 +1287,7 @@ describe("World members", () => {
       const code = lastCode();
       await accept(mira, wrong(code)).expect(400);
       const row = await prisma.inviteCode.findFirstOrThrow();
-      spies.forEach((spy) => spy.mockRestore());
+      [...spies, ...production].forEach((spy) => spy.mockRestore());
 
       expect(lines.join("\n")).not.toContain(code);
       expect(row.codeHash).not.toContain(code);

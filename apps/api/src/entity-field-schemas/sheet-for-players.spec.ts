@@ -271,7 +271,7 @@ describe("Sheets a player reads (integration)", () => {
       kind,
       showSheetOnWiki = true,
     }: {
-      kind: "TABLETOP" | "STORY";
+      kind: WorldKind;
       showSheetOnWiki?: boolean;
     }) {
       await as(owner, "patch", "").send({ kind }).expect(200);

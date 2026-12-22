@@ -383,6 +383,8 @@ function StorageAddon({
 }
 
 /** The world picker for an account with more worlds than its plan allows. */
+const authorList = new Intl.ListFormat("en", { type: "conjunction" });
+
 /**
  * The notice for an account whose plan no longer covers its Authors/GMs or
  * a world's players. The owner chooses who stays on each world's Members
@@ -393,8 +395,8 @@ function MembersOverLimitPanel({ notice }: { notice: MemberLimitNotice }) {
   const passed = new Date(notice.readOnlyAfter).getTime() <= Date.now();
   const authors = notice.authors;
   const authorLabel = authors
-    ? [...new Set(authors.kinds.map((k) => `${roleLabel(k, "AUTHOR")}s`))].join(
-        " and ",
+    ? authorList.format(
+        new Set(authors.kinds.map((k) => `${roleLabel(k, "AUTHOR")}s`)),
       ) || "Authors"
     : "";
   // Every world the notice touches, with what is over in it.

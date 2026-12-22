@@ -158,7 +158,8 @@ export default function MembersDocsPage() {
       </P>
       <P>
         To keep invite emails from being misused, an account can send 30 a day
-        and an address can receive 3 a day, and 10 invite codes.
+        and an address can receive 3 a day, and 10 invite codes. One account can
+        ask for 10 codes a day, 5 of them to the same address.
       </P>
 
       <H2 id="members-page">The Members page</H2>
@@ -198,9 +199,9 @@ export default function MembersDocsPage() {
       <H2 id="setup">Game setup</H2>
       <P>
         <Ui>Game setup</Ui> in the world sidebar (<Ui>Reader setup</Ui> in a
-        story) has everything that decides what players see and can do. Changes
-        save as you make them, and everything except the wiki&apos;s sheets
-        needs admin rights.
+        story or a video game) has everything that decides what players see and
+        can do. Changes save as you make them, and everything except the
+        wiki&apos;s sheets needs admin rights.
       </P>
       <List
         items={[
@@ -321,13 +322,14 @@ export default function MembersDocsPage() {
       <List
         items={[
           <>
-            <Ui>To the table</Ui> (<Ui>To everyone</Ui> in a story): everyone
-            who can read the record.
+            <Ui>To the table</Ui> (<Ui>To everyone</Ui> in a story or a video
+            game): everyone who can read the record.
           </>,
           <>
-            <Ui>To the GM only</Ui> (<Ui>To the authors only</Ui> in a story):
-            the owner and GMs, the writer, and the writer of the comment it
-            answers, so a player sees the GM&apos;s reply to their question.
+            <Ui>To the GM only</Ui> (<Ui>To the authors only</Ui> in a story,{" "}
+            <Ui>To the designers only</Ui> in a video game): the owner and GMs,
+            the writer, and the writer of the comment it answers, so a player
+            sees the GM&apos;s reply to their question.
           </>,
         ]}
       />
@@ -353,12 +355,13 @@ export default function MembersDocsPage() {
             the owner and the GMs.
           </>,
           <>
-            <Ui>You and the GMs</Ui> (<Ui>You and the authors</Ui> in a story).
+            <Ui>You and the GMs</Ui> (<Ui>You and the authors</Ui> in a story,{" "}
+            <Ui>You and the designers</Ui> in a video game).
           </>,
           <>
-            <Ui>The party</Ui> (<Ui>Everyone in the world</Ui> in a story):
-            everyone in the world reads it. Admins can turn a player&apos;s
-            party notes off with the <Ui>Party notes</Ui> switch.
+            <Ui>The party</Ui> (<Ui>Everyone in the world</Ui> in a story or a
+            video game): everyone in the world reads it. Admins can turn a
+            player&apos;s party notes off with the <Ui>Party notes</Ui> switch.
           </>,
         ]}
       />

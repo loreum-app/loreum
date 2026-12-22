@@ -203,6 +203,7 @@ export function InvitePage({ token }: { token: string }) {
                 alreadySent={lock.codeSent}
                 accepting={accepting}
                 onAccept={(code) => void accept(code)}
+                onSend={() => setError(null)}
               />
             )}
             <Button
@@ -264,6 +265,7 @@ function InviteCodeStep({
   alreadySent,
   accepting,
   onAccept,
+  onSend,
 }: {
   token: string;
   /** The invited address, masked. */
@@ -273,6 +275,8 @@ function InviteCodeStep({
   alreadySent: boolean;
   accepting: boolean;
   onAccept: (code: string) => void;
+  /** Asking for a new code, so a refusal of the last one no longer applies. */
+  onSend: () => void;
 }) {
   const [sent, setSent] = useState(alreadySent);
   const [code, setCode] = useState("");
@@ -282,6 +286,7 @@ function InviteCodeStep({
   const busy = sending || accepting;
 
   const send = async () => {
+    onSend();
     setSending(true);
     setNotice(null);
     setError(null);
