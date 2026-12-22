@@ -200,12 +200,15 @@ export class NotesService {
     };
     // With baseUpdatedAt, the change applies only to the note as the editor
     // loaded it, so two people editing a party note can't overwrite each
-    // other without knowing.
+    // other without knowing. The audience and event decide who may edit, so
+    // the change also applies only while they are as checked above.
     const base = dto.baseUpdatedAt ? new Date(dto.baseUpdatedAt) : null;
     const { count } = await this.prisma.memberNote.updateMany({
       where: {
         id: note.id,
         deletedAt: null,
+        audience: note.audience,
+        timelineEventId: note.timelineEventId,
         ...(base && { updatedAt: base }),
       },
       data,
@@ -474,8 +477,9 @@ function readableWhere(viewer: WorldViewer): Prisma.MemberNoteWhereInput {
   };
 }
 
+/** Viewing the world as a player answers as that player would see it. */
 function isWriter(viewer: WorldViewer, note: MemberNote): boolean {
-  return note.authorUserId === viewer.principal.userId;
+  return note.authorUserId === readerUserId(viewer);
 }
 
 function assertCanWrite(abilities: ViewerAbilities, audience: NoteAudience) {

@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
-import type { MemberNotesResponse, MemberNoteView } from "@loreum/types";
+import {
+  VIEW_AS_HEADER,
+  type MemberNotesResponse,
+  type MemberNoteView,
+} from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { ProjectsService } from "../projects/projects.service";
@@ -220,6 +224,26 @@ describe("Notes", () => {
       await as(gm, "delete", notes(`/${second.id}`)).expect(204);
 
       expect(await titlesSeenBy(mira)).toEqual([]);
+    });
+
+    it("shows a GM viewing the world as a player what that player could edit and delete", async () => {
+      const miras = await write(mira, "Mira's", { audience: "PARTY" });
+      const ravis = await write(gm, "Ravi's", { audience: "PARTY" });
+      const seenAsMira = async (id: string) => {
+        const res = await as(gm, "get", notes(`/${id}`))
+          .set(VIEW_AS_HEADER, mira.memberId)
+          .expect(200);
+        return { canEdit: res.body.canEdit, canDelete: res.body.canDelete };
+      };
+
+      expect(await seenAsMira(miras.id)).toEqual({
+        canEdit: true,
+        canDelete: true,
+      });
+      expect(await seenAsMira(ravis.id)).toEqual({
+        canEdit: false,
+        canDelete: false,
+      });
     });
 
     it("lets another player edit a party session note and credits their edit", async () => {
