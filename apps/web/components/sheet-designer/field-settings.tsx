@@ -195,6 +195,8 @@ export function FieldSettings({
             id={id("label")}
             value={field.label}
             maxLength={100}
+            // A field just added opens ready to be named.
+            autoFocus={!draft.saved && !field.label}
             onChange={(e) => setField({ label: e.target.value })}
             placeholder="e.g. Shield strength"
           />
@@ -1216,11 +1218,13 @@ export function KindsEditor({
   return (
     <div className="space-y-1.5 rounded-lg border p-3">
       <Label htmlFor="kind-draft" className="text-xs">
-        Kinds
+        Kinds of {noun}
       </Label>
       <p className="text-xs text-muted-foreground">
-        Optional groups of {noun}, such as Droid or Clone. A field can belong to
-        one kind; only {noun} of that kind have it.
+        Use kinds when some {noun} need fields that others don&apos;t.{" "}
+        {kinds[0]
+          ? `Set a field's Kind to ${kinds[0]}, and only ${noun} of that kind show it.`
+          : "Add a kind here, then choose it as a field's Kind."}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         {kinds.map((kind) => (

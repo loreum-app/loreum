@@ -3,9 +3,13 @@ import {
   ConflictException,
   ForbiddenException,
   GoneException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { createHash } from "node:crypto";
 import type {
   AcceptedInvite,
   CreatedInvite,
@@ -33,6 +37,7 @@ import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import { generateSecret, hashSecret } from "../oauth/tokens";
 import { PrismaService } from "../prisma/prisma.service";
+import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
 import {
   memberStatusInEffect,
   type WorldViewer,
@@ -42,6 +47,12 @@ import type {
   UpdateMemberAbilitiesDto,
   UpdateMemberDto,
 } from "./dto/update-member.dto";
+import {
+  enabledOAuthProviders,
+  OAUTH_PROVIDER_NAMES,
+  trustsEmailVerification,
+} from "../auth/oauth/providers";
+import { inviteEmail, inviteSendKey } from "./invite-email";
 import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
 
@@ -49,6 +60,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Prefix of invite tokens, so one pasted elsewhere is recognizable. */
 const INVITE_TOKEN_PREFIX = "lrmi_";
+
+/**
+ * Invite emails one account may have Loreum send in a day, counting
+ * resends. A table of about ten people, with a few resends and corrected
+ * addresses, fits well inside it.
+ */
+export const INVITE_EMAILS_PER_ACCOUNT_PER_DAY = 30;
+/** Invite emails one address may receive in a day, from anyone. */
+export const INVITE_EMAILS_PER_ADDRESS_PER_DAY = 3;
+const INVITE_EMAIL_THROTTLER = "invite-emails";
 
 const PERSON_SELECT = {
   id: true,
@@ -97,6 +118,8 @@ export class MembersService {
     private planLimits: PlanLimitsService,
     private config: AppConfig,
     private clock: Clock,
+    private events: EventEmitter2,
+    private limits: RedisThrottlerStorage,
   ) {}
 
   /** The members page: everyone in the world, live invites, and the plan's limits. */
@@ -160,7 +183,7 @@ export class MembersService {
         isAdmin: viewer.isAdmin,
       },
       members,
-      invites: invites.map(inviteView),
+      invites: await this.withSendFailures(invites),
       allowance,
       limitNotice: limits && {
         readOnlyAfter: limits.readOnlyAfter.toISOString(),
@@ -293,11 +316,13 @@ export class MembersService {
   }
 
   /**
-   * Makes an invite link. Admins invite players; only the owner invites
+   * Invites one address, for one use, and emails it the link (see
+   * deliverInvite). Admins invite players; only the owner invites
    * Authors/GMs, who take a paid seat. The link is returned once and only
-   * its hash is stored. A player link can't promise more places than the
-   * plan has free, counting places other live links hold. An Author/GM link
-   * holds no seat; accepting it needs one unless the person has one already.
+   * its hash is stored. A live invite to the same address is revoked, and an
+   * address already in the world is refused. A player invite holds a place
+   * from when it is made. An Author/GM invite holds no seat; accepting it
+   * needs one unless the person has one already.
    */
   async createInvite(
     viewer: WorldViewer,
@@ -315,18 +340,7 @@ export class MembersService {
         `${plural(roleLabel(kind, "AUTHOR"))} edit every character; only a ${roleLabel(kind, "PLAYER")} invite can come with one.`,
       );
     }
-    if (dto.role === "AUTHOR" && dto.maxUses !== undefined && dto.maxUses > 1) {
-      throw new BadRequestException(
-        `${withArticle(roleLabel(kind, "AUTHOR"))} link works for one person, because each one takes a seat.`,
-      );
-    }
-    if (dto.characterId && dto.maxUses !== undefined && dto.maxUses > 1) {
-      throw new BadRequestException(
-        "A link that comes with a character works for one person.",
-      );
-    }
-    const maxUses = dto.maxUses ?? 1;
-    const label = dto.label?.trim() || null;
+    const email = dto.email;
     const token = generateSecret(INVITE_TOKEN_PREFIX);
 
     const invite = await this.prisma.$transaction(async (tx) => {
@@ -334,6 +348,18 @@ export class MembersService {
       if (dto.characterId) {
         await this.assertCharacters(tx, project.id, [dto.characterId]);
       }
+      await this.assertNotInWorld(tx, project, email);
+      // One live invite per address: a new one replaces the old, and the
+      // place the old one held is free for it.
+      await tx.worldInvite.updateMany({
+        where: {
+          projectId: project.id,
+          email,
+          revokedAt: null,
+          ...(viewer.role !== "OWNER" && { role: "PLAYER" }),
+        },
+        data: { revokedAt: this.clock.now() },
+      });
       const allowance = await this.entitlements.memberAllowance(
         tx,
         project.ownerId,
@@ -347,12 +373,14 @@ export class MembersService {
         assertPlanIncludesAuthors(allowance, kind);
       } else {
         const { used, held, limit } = allowance.players;
-        if (limit !== null && used + held + maxUses > limit) {
+        if (limit !== null && used + held + 1 > limit) {
           throw new ForbiddenException(
-            `${project.name} has ${Math.max(0, limit - used - held)} of ${limit} ${roleLabel(kind, "PLAYER").toLowerCase()} places free, counting places held by unused invite links. Revoke a link or remove someone to free a place.`,
+            `${project.name} has no free ${roleLabel(kind, "PLAYER").toLowerCase()} place, counting places held by unused invites. Revoke an invite or remove someone to free a place.`,
           );
         }
       }
+      const sends = this.config.mail.userEmailEnabled;
+      if (sends) await this.reserveInviteEmail(viewer.principal.userId, email);
       return tx.worldInvite.create({
         data: {
           projectId: project.id,
@@ -360,8 +388,8 @@ export class MembersService {
           isAdmin: dto.role === "AUTHOR" ? (dto.isAdmin ?? true) : false,
           tokenHash: hashSecret(token),
           characterId: dto.characterId ?? null,
-          label,
-          maxUses,
+          email,
+          maxUses: 1,
           expiresAt: new Date(
             this.clock.now().getTime() + dto.expiresInDays * DAY_MS,
           ),
@@ -370,56 +398,141 @@ export class MembersService {
         include: INVITE_INCLUDE,
       });
     });
+    // Only after the invite is committed, so an email never names a link
+    // that doesn't exist.
+    return this.deliverInvite(invite, token, project);
+  }
+
+  /**
+   * Gives a live invite a new link, so any earlier one stops working, and
+   * emails it to the invite's address when `send` is true. Loreum keeps only
+   * a link's hash, so showing a link again means making a new one.
+   */
+  async renewInvite(
+    viewer: WorldViewer,
+    inviteId: string,
+    send: boolean,
+  ): Promise<CreatedInvite> {
+    const { project } = viewer;
+    const token = generateSecret(INVITE_TOKEN_PREFIX);
+    const invite = await this.prisma.$transaction(async (tx) => {
+      // Under the lock accept takes, so a link isn't replaced mid-acceptance.
+      await lockAccount(tx, project.ownerId);
+      const current = await tx.worldInvite.findFirst({
+        where: { id: inviteId, projectId: project.id },
+      });
+      if (
+        !current ||
+        this.inviteState(current) !== "open" ||
+        current.email === null
+      ) {
+        throw new NotFoundException("Invite not found");
+      }
+      if (current.role === "AUTHOR" && viewer.role !== "OWNER") {
+        throw new ForbiddenException(
+          `Only the world's owner can change ${withArticle(roleLabel(project.kind, "AUTHOR"))} invite.`,
+        );
+      }
+      if (send && this.config.mail.userEmailEnabled) {
+        await this.reserveInviteEmail(viewer.principal.userId, current.email);
+      }
+      return tx.worldInvite.update({
+        where: { id: current.id },
+        data: { tokenHash: hashSecret(token) },
+        include: INVITE_INCLUDE,
+      });
+    });
+    if (send) return this.deliverInvite(invite, token, project);
     return {
-      invite: inviteView(invite),
-      url: `${this.config.webUrl}/invite/${token}`,
+      invite: inviteView(invite, false),
+      url: this.inviteUrl(token),
+      emailSent: false,
     };
   }
 
   /** Stops a link working. Only the owner revokes an Author/GM link. */
   async revokeInvite(viewer: WorldViewer, inviteId: string): Promise<void> {
-    const invite = await this.prisma.worldInvite.findFirst({
-      where: { id: inviteId, projectId: viewer.project.id },
-      select: { id: true, role: true, revokedAt: true },
-    });
-    if (!invite) throw new NotFoundException("Invite not found");
-    if (invite.role === "AUTHOR" && viewer.role !== "OWNER") {
-      throw new ForbiddenException(
-        `Only the world's owner can revoke ${withArticle(roleLabel(viewer.project.kind, "AUTHOR"))} invite.`,
-      );
-    }
-    if (invite.revokedAt) return;
-    await this.prisma.worldInvite.update({
-      where: { id: invite.id },
-      data: { revokedAt: this.clock.now() },
+    const { project } = viewer;
+    await this.prisma.$transaction(async (tx) => {
+      // Under the lock accept takes, so a revoke that succeeds comes before
+      // any acceptance, which then finds the invite revoked.
+      await lockAccount(tx, project.ownerId);
+      const invite = await tx.worldInvite.findFirst({
+        where: { id: inviteId, projectId: project.id },
+        select: { id: true, role: true, revokedAt: true, uses: true },
+      });
+      if (!invite) throw new NotFoundException("Invite not found");
+      if (invite.role === "AUTHOR" && viewer.role !== "OWNER") {
+        throw new ForbiddenException(
+          `Only the world's owner can revoke ${withArticle(roleLabel(project.kind, "AUTHOR"))} invite.`,
+        );
+      }
+      if (invite.uses > 0) {
+        throw new ConflictException(
+          "This invite was already accepted. Remove the member instead.",
+        );
+      }
+      if (invite.revokedAt) return;
+      await tx.worldInvite.update({
+        where: { id: invite.id },
+        data: { revokedAt: this.clock.now() },
+      });
     });
   }
 
-  /** What the invite page shows before someone accepts. */
-  async preview(token: string): Promise<InvitePreview> {
+  /**
+   * What the invite page shows before someone accepts. `viewer` is the
+   * signed-in, verified account, if any. Anyone holding the link can read
+   * this, so it shows the invited address only masked.
+   */
+  async preview(
+    token: string,
+    viewer: { id: string; email: string } | null,
+  ): Promise<InvitePreview> {
     const invite = await this.prisma.worldInvite.findUnique({
       where: { tokenHash: hashSecret(token) },
       include: {
         ...INVITE_INCLUDE,
-        project: { select: { name: true, kind: true } },
+        project: {
+          select: { name: true, kind: true, slug: true, ownerId: true },
+        },
       },
     });
     if (!invite) throw new NotFoundException("This invite link doesn't exist.");
+    const { name, kind, slug, ownerId } = invite.project;
+    const belongs =
+      viewer !== null &&
+      (viewer.id === ownerId ||
+        (await this.prisma.worldMember.count({
+          where: {
+            projectId: invite.projectId,
+            userId: viewer.id,
+            status: { not: "REMOVED" },
+          },
+        })) > 0);
     return {
-      world: invite.project,
+      world: { name, kind },
       role: invite.role,
       isAdmin: invite.isAdmin,
       invitedBy: displayName(invite.createdBy),
       character: invite.character ? { name: invite.character.name } : null,
       state: this.inviteState(invite),
+      emailLock: invite.email
+        ? {
+            hint: maskEmail(invite.email),
+            matchesYou: viewer ? sameEmail(viewer.email, invite.email) : null,
+          }
+        : null,
+      yourWorldSlug: belongs ? slug : null,
     };
   }
 
   /**
    * Joins the signed-in user to the invite's world. A member who was removed
    * comes back with the invite's role. Refused, without using up the link,
-   * when the link no longer works, the user already belongs to the world, or
-   * the owner's plan has no seat or place for them.
+   * when the link no longer works, it is for another address or the
+   * account's address isn't verified, the user already belongs to the world,
+   * or the owner's plan has no seat or place for them.
    */
   async accept(token: string, userId: string): Promise<AcceptedInvite> {
     const tokenHash = hashSecret(token);
@@ -454,6 +567,21 @@ export class MembersService {
       if (project.ownerId === userId) {
         throw new ConflictException(`You own ${project.name}.`);
       }
+      // Checked under the lock, against the address the account has now.
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { email: true, emailVerified: true },
+      });
+      if (!sameEmail(user.email, invite.email!)) {
+        throw new ForbiddenException(
+          `This invite is for ${maskEmail(invite.email!)}. Sign in with the Loreum account that uses that address.`,
+        );
+      }
+      if (!user.emailVerified) {
+        throw new ForbiddenException(
+          "Verify your email address, then accept the invite.",
+        );
+      }
       const existing = await this.lockMembership(tx, project.id, userId);
       if (existing && existing.status !== "REMOVED") {
         throw new ConflictException(
@@ -467,6 +595,8 @@ export class MembersService {
         project.id,
       );
       if (invite.role === "AUTHOR") {
+        // Refuses links made before Authors/GMs waited for the Team plan.
+        assertTeamPlanAvailable(allowance, project.kind);
         if (!(await this.holdsSeat(tx, project.ownerId, userId))) {
           assertAuthorSeat(allowance, project.kind);
         }
@@ -500,11 +630,18 @@ export class MembersService {
           });
 
       const claimed = await tx.worldInvite.updateMany({
-        where: { id: invite.id, uses: { lt: invite.maxUses } },
+        where: {
+          id: invite.id,
+          tokenHash,
+          uses: { lt: invite.maxUses },
+          revokedAt: null,
+          expiresAt: { gt: this.clock.now() },
+        },
         data: { uses: { increment: 1 } },
       });
       if (claimed.count !== 1) {
-        // The lock makes this unreachable; refuse rather than overfill.
+        // The lock makes this unreachable; refuse rather than overfill or
+        // join through a link that was revoked or replaced.
         throw new GoneException(GONE_MESSAGES.used_up);
       }
 
@@ -560,6 +697,7 @@ export class MembersService {
           project.id,
         );
         if (role === "AUTHOR") {
+          assertTeamPlanAvailable(allowance, kind);
           if (!(await this.holdsSeat(tx, project.ownerId, member.userId))) {
             assertAuthorSeat(allowance, kind);
           }
@@ -731,8 +869,11 @@ export class MembersService {
     expiresAt: Date;
     uses: number;
     maxUses: number;
+    email: string | null;
   }): InviteState {
     if (invite.revokedAt) return "revoked";
+    // Made before every invite named an address.
+    if (invite.email === null) return "outdated";
     if (invite.uses >= invite.maxUses) return "used_up";
     if (invite.expiresAt <= this.clock.now()) return "expired";
     return "open";
@@ -750,6 +891,145 @@ export class MembersService {
         orderBy: { createdAt: "asc" },
       })
       .then((rows) => rows.filter((row) => row.uses < row.maxUses));
+  }
+
+  /** The sign-in providers that are on, by name, for the invite email. */
+  private signInProviders(): { direct: string[]; byCode: string[] } {
+    const providers = enabledOAuthProviders(this.config);
+    return {
+      direct: providers
+        .filter(trustsEmailVerification)
+        .map((p) => OAUTH_PROVIDER_NAMES[p]),
+      byCode: providers
+        .filter((p) => !trustsEmailVerification(p))
+        .map((p) => OAUTH_PROVIDER_NAMES[p]),
+    };
+  }
+
+  private inviteUrl(token: string): string {
+    return `${this.config.webUrl}/invite/${token}`;
+  }
+
+  /**
+   * Emails a committed invite's link to its address when the server sends
+   * email to users (USER_EMAIL_ENABLED), and returns the link to show once.
+   * The email job carries the link in its text, as the verification code's
+   * does; the job is removed once sent (EMAIL_JOB_OPTIONS), and
+   * outbound_emails records only the subject and the send key.
+   */
+  private deliverInvite(
+    invite: InviteRow,
+    token: string,
+    project: { name: string; kind: WorldKind },
+  ): CreatedInvite {
+    const url = this.inviteUrl(token);
+    const emailSent = this.config.mail.userEmailEnabled;
+    if (emailSent) {
+      this.events.emit(
+        "email.send",
+        inviteEmail({
+          sendKey: inviteSendKey(invite),
+          to: invite.email!,
+          inviterName: displayName(invite.createdBy),
+          worldName: project.name,
+          worldKind: project.kind,
+          role: invite.role,
+          url,
+          expiresAt: invite.expiresAt,
+          signIn: this.signInProviders(),
+        }),
+      );
+    }
+    return { invite: inviteView(invite, false), url, emailSent };
+  }
+
+  /**
+   * Counts one invite email against the sender's and the address's daily
+   * limits, in one atomic step each in the rate limiter's storage, so
+   * parallel invites can't pass them together. Like the request limits, the
+   * count allows everything while Redis is unavailable. The address is
+   * counted by its hash, so the storage holds no address, and without any
+   * +tag, so sam+1@ and sam+2@ share sam@'s limit.
+   */
+  private async reserveInviteEmail(
+    senderId: string,
+    email: string,
+  ): Promise<void> {
+    const sender = await this.limits.reserve(
+      `account:${senderId}`,
+      1,
+      DAY_MS,
+      INVITE_EMAILS_PER_ACCOUNT_PER_DAY,
+      INVITE_EMAIL_THROTTLER,
+    );
+    if (!sender) {
+      throw new HttpException(
+        `You can send ${INVITE_EMAILS_PER_ACCOUNT_PER_DAY} invite emails a day. Try again tomorrow.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const address = await this.limits.reserve(
+      `address:${createHash("sha256").update(withoutTag(email)).digest("hex")}`,
+      1,
+      DAY_MS,
+      INVITE_EMAILS_PER_ADDRESS_PER_DAY,
+      INVITE_EMAIL_THROTTLER,
+    );
+    if (!address) {
+      throw new HttpException(
+        "This address has had as many invite emails as Loreum sends in a day. Try again tomorrow.",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  /**
+   * Refuses an invite to the owner's address or to someone already in the
+   * world. Admins see members' addresses on the Members page, so this tells
+   * them nothing new, and it says nothing about whether an address has a
+   * Loreum account.
+   */
+  private async assertNotInWorld(
+    tx: Tx,
+    project: { id: string; name: string; ownerId: string },
+    email: string,
+  ): Promise<void> {
+    const owner = await tx.user.findUniqueOrThrow({
+      where: { id: project.ownerId },
+      select: { email: true },
+    });
+    const member = await tx.worldMember.findFirst({
+      where: {
+        projectId: project.id,
+        status: { not: "REMOVED" },
+        user: { email: { equals: email, mode: "insensitive" } },
+      },
+      select: { id: true },
+    });
+    if (sameEmail(owner.email, email) || member) {
+      throw new ConflictException(
+        `${email} already belongs to ${project.name}.`,
+      );
+    }
+  }
+
+  /** Each live invite, and whether its latest email failed to send. */
+  private async withSendFailures(
+    invites: InviteRow[],
+  ): Promise<WorldInviteView[]> {
+    if (invites.length === 0) return [];
+    const failed = await this.prisma.outboundEmail.findMany({
+      where: {
+        kind: "WORLD_INVITE",
+        status: "FAILED",
+        periodKey: { in: invites.map(inviteSendKey) },
+      },
+      select: { periodKey: true },
+    });
+    const keys = new Set(failed.map((row) => row.periodKey));
+    return invites.map((invite) =>
+      inviteView(invite, keys.has(inviteSendKey(invite))),
+    );
   }
 
   /** Whether the user is already an active Author/GM in one of the owner's worlds. */
@@ -820,12 +1100,29 @@ const GONE_MESSAGES: Record<Exclude<InviteState, "open">, string> = {
   expired: "This invite link has expired. Ask for a new one.",
   revoked: "This invite link was revoked. Ask for a new one.",
   used_up: "This invite link has been used. Ask for a new one.",
+  outdated: "This invite link no longer works. Ask for a new one.",
 };
+
+/**
+ * Refuses any new Author/GM until the Team plan is available, including
+ * through links made earlier (see TEAM_PLAN_AVAILABLE).
+ */
+function assertTeamPlanAvailable(
+  allowance: MemberAllowance,
+  kind: WorldKind,
+): void {
+  if (!allowance.teamPlanAvailable) {
+    throw new ForbiddenException(
+      `Other ${plural(roleLabel(kind, "AUTHOR"))} arrive with the Team plan.`,
+    );
+  }
+}
 
 function assertPlanIncludesAuthors(
   allowance: MemberAllowance,
   kind: WorldKind,
 ): void {
+  assertTeamPlanAvailable(allowance, kind);
   if (!allowance.includesAuthors) {
     throw new ForbiddenException(
       `${plural(roleLabel(kind, "AUTHOR"))} need the Team plan. The world's owner can change the plan on their account page.`,
@@ -873,6 +1170,29 @@ function assertPlayerPlace(
   }
 }
 
+/**
+ * An address with any +tag removed from its name: "sam+1@example.com" is
+ * "sam@example.com". Only for counting toward limits; acceptance compares
+ * the whole address.
+ */
+function withoutTag(email: string): string {
+  const at = email.lastIndexOf("@");
+  const plus = email.indexOf("+");
+  return plus > 0 && plus < at ? email.slice(0, plus) + email.slice(at) : email;
+}
+
+/** Addresses compare without regard to case; invites store them lowercased. */
+function sameEmail(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** An address with all but the first character of its name hidden: "s•••@gmail.com". */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at < 1) return "•••";
+  return `${email[0]}•••${email.slice(at)}`;
+}
+
 function plural(label: string): string {
   return `${label}s`;
 }
@@ -915,15 +1235,14 @@ function memberView(
   };
 }
 
-function inviteView(row: InviteRow): WorldInviteView {
+function inviteView(row: InviteRow, sendFailed: boolean): WorldInviteView {
   return {
     id: row.id,
     role: row.role,
     isAdmin: row.role === "AUTHOR" && row.isAdmin,
-    label: row.label,
+    email: row.email,
     character: row.character,
-    maxUses: row.maxUses,
-    uses: row.uses,
+    sendFailed,
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     createdBy: displayName(row.createdBy),

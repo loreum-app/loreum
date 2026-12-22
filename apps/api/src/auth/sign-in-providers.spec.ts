@@ -8,7 +8,6 @@ import {
   afterEach,
   vi,
 } from "vitest";
-import { randomUUID } from "crypto";
 import request from "supertest";
 import nock from "nock";
 import { INestApplication } from "@nestjs/common";
@@ -20,7 +19,6 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
-import { encodePendingSignup, PendingSignup } from "./oauth/pending-signup";
 
 // Discord and LinkedIn are mocked at their HTTP endpoints only: the token
 // exchange and the profile request. Everything between the browser and those
@@ -142,9 +140,11 @@ describe("Sign-in providers (integration)", () => {
   async function runFlow(
     provider: "google" | "discord" | "linkedin",
     userAgent = "test-browser",
+    returnTo?: string,
   ): Promise<request.Response> {
     const start = await request(app.getHttpServer())
       .get(`/v1/auth/${provider}`)
+      .query(returnTo ? { return_to: returnTo } : {})
       .set("User-Agent", userAgent)
       .expect(302);
     const state = new URL(start.headers.location!).searchParams.get("state");
@@ -152,26 +152,19 @@ describe("Sign-in providers (integration)", () => {
     const stateCookieName = `oauth_state_${provider}`;
     const stateCookie = cookiesFrom(start)[stateCookieName];
     expect(stateCookie).toBeTruthy();
+    const returnToCookie = cookiesFrom(start)["return_to"];
 
     return request(app.getHttpServer())
       .get(`/v1/auth/${provider}/callback`)
       .query({ code: "provider-code", state: state! })
-      .set("Cookie", `${stateCookieName}=${stateCookie}`)
+      .set(
+        "Cookie",
+        returnToCookie
+          ? `${stateCookieName}=${stateCookie}; return_to=${returnToCookie}`
+          : `${stateCookieName}=${stateCookie}`,
+      )
       .set("User-Agent", userAgent)
       .expect(302);
-  }
-
-  /** A user who signed up with Google, which verified their address. */
-  async function googleUser(email: string, googleId: string) {
-    const auth = await createAuthenticatedUser(prisma, module, { email });
-    await prisma.account.create({
-      data: {
-        userId: auth.user.id,
-        provider: "google",
-        providerAccountId: googleId,
-      },
-    });
-    return auth;
   }
 
   async function usersWithAccounts() {
@@ -286,56 +279,6 @@ describe("Sign-in providers (integration)", () => {
       ]);
       expect(sentEmails).toEqual([
         { kind: "EMAIL_VERIFICATION_CODE", to: ["radagast@shire.example"] },
-      ]);
-    });
-
-    it("asks before creating a Discord account whose address a Google account gives, and creates and links nothing", async () => {
-      await googleUser("gandalf@shire.example", "google-1");
-      mockDiscord({
-        id: "discord-2",
-        username: "mithrandir",
-        email: "Gandalf@Shire.example",
-        verified: true,
-      });
-
-      const res = await runFlow("discord");
-
-      expect(res.headers.location).toBe(`${WEB_URL}/auth/confirm-signup`);
-      expect(cookiesFrom(res)["auth_token"]).toBeUndefined();
-      expect(cookiesFrom(res)["pending_signup"]).toBeTruthy();
-      expect(await usersWithAccounts()).toEqual([
-        {
-          email: "gandalf@shire.example",
-          emailVerified: true,
-          accounts: [{ provider: "google", providerAccountId: "google-1" }],
-        },
-      ]);
-      expect(sentEmails).toEqual([]);
-    });
-
-    it("asks before creating a Google account whose address a Discord account gives, and leaves the Discord account alone", async () => {
-      mockDiscord({
-        id: "discord-3",
-        username: "grima",
-        email: "eowyn@rohan.example",
-        verified: true,
-      });
-      await runFlow("discord");
-      mockGoogle({
-        sub: "google-eowyn",
-        email: "eowyn@rohan.example",
-        email_verified: true,
-      });
-
-      const res = await runFlow("google");
-
-      expect(res.headers.location).toBe(`${WEB_URL}/auth/confirm-signup`);
-      expect(await usersWithAccounts()).toEqual([
-        {
-          email: "eowyn@rohan.example",
-          emailVerified: false,
-          accounts: [{ provider: "discord", providerAccountId: "discord-3" }],
-        },
       ]);
     });
 
@@ -552,255 +495,170 @@ describe("Sign-in providers (integration)", () => {
     });
   });
 
-  describe("confirming a new account whose address another account gives", () => {
-    /** A Discord account, then a Google sign-in with its address. */
-    async function pendingGoogleSignup(): Promise<string> {
-      mockDiscord({
-        id: "discord-eowyn",
-        username: "eowyn",
-        email: "eowyn@rohan.example",
-        verified: true,
+  describe("a first sign-in whose address another account gives", () => {
+    /** An existing account with `email` that signs in with each of `providers`. */
+    async function existingAccount(
+      email: string,
+      providers: Array<{ provider: string; providerAccountId: string }>,
+      emailVerified = true,
+    ) {
+      const auth = await createAuthenticatedUser(prisma, module, {
+        email,
+        emailVerified,
       });
-      await runFlow("discord");
-      mockGoogle({
-        sub: "google-eowyn",
-        name: "Eowyn",
-        email: "eowyn@rohan.example",
-        email_verified: true,
-      });
-      const res = await runFlow("google");
-      sentEmails = [];
-      return `pending_signup=${cookiesFrom(res)["pending_signup"]}`;
+      for (const account of providers) {
+        await prisma.account.create({
+          data: { userId: auth.user.id, ...account },
+        });
+      }
+      return auth;
     }
 
-    it("keeps the pending sign-in in an HttpOnly, SameSite=Strict cookie", async () => {
+    it("refuses a Google sign-in whose address a verified Discord account gives in another case, names Discord, and creates nothing", async () => {
+      await existingAccount("gandalf@shire.example", [
+        { provider: "discord", providerAccountId: "discord-1" },
+      ]);
+      mockGoogle({
+        sub: "google-1",
+        email: "Gandalf@Shire.example",
+        email_verified: true,
+      });
+
+      const res = await runFlow("google");
+
+      expect(res.headers.location).toBe(
+        `${WEB_URL}/auth/signin?error=account_exists&provider=google&existing=discord`,
+      );
+      expect(cookiesFrom(res)["auth_token"]).toBeUndefined();
+      expect(await usersWithAccounts()).toEqual([
+        {
+          email: "gandalf@shire.example",
+          emailVerified: true,
+          accounts: [{ provider: "discord", providerAccountId: "discord-1" }],
+        },
+      ]);
+      expect(sentEmails).toEqual([]);
+    });
+
+    it("refuses without naming a provider when the signing-in provider did not verify the address", async () => {
+      await existingAccount("gandalf@shire.example", [
+        { provider: "discord", providerAccountId: "discord-1" },
+      ]);
+      mockGoogle({
+        sub: "google-1",
+        email: "gandalf@shire.example",
+        email_verified: false,
+      });
+
+      const res = await runFlow("google");
+
+      expect(res.headers.location).toBe(
+        `${WEB_URL}/auth/signin?error=account_exists&provider=google`,
+      );
+      expect(await usersWithAccounts()).toEqual([
+        {
+          email: "gandalf@shire.example",
+          emailVerified: true,
+          accounts: [{ provider: "discord", providerAccountId: "discord-1" }],
+        },
+      ]);
+    });
+
+    it("names every provider the existing accounts sign in with, once each, in the order the buttons appear", async () => {
+      await existingAccount("eowyn@rohan.example", [
+        { provider: "linkedin", providerAccountId: "linkedin-1" },
+        { provider: "google", providerAccountId: "google-1" },
+      ]);
+      await existingAccount("Eowyn@rohan.example", [
+        { provider: "google", providerAccountId: "google-2" },
+      ]);
       mockDiscord({
-        id: "discord-6",
+        id: "discord-1",
         username: "eowyn",
         email: "eowyn@rohan.example",
         verified: true,
       });
-      await runFlow("discord");
+
+      const res = await runFlow("discord");
+
+      expect(res.headers.location).toBe(
+        `${WEB_URL}/auth/signin?error=account_exists&provider=discord&existing=google%2Clinkedin`,
+      );
+      expect(await prisma.user.count()).toBe(2);
+    });
+
+    it("keeps the page to return to when it refuses", async () => {
+      await existingAccount("gandalf@shire.example", [
+        { provider: "discord", providerAccountId: "discord-1" },
+      ]);
       mockGoogle({
-        sub: "google-6",
+        sub: "google-1",
+        email: "gandalf@shire.example",
+        email_verified: true,
+      });
+
+      const res = await runFlow(
+        "google",
+        "test-browser",
+        "/oauth/authorize?x=1",
+      );
+
+      expect(res.headers.location).toBe(
+        `${WEB_URL}/auth/signin?error=account_exists&provider=google&existing=discord&return_to=%2Foauth%2Fauthorize%3Fx%3D1`,
+      );
+    });
+
+    it("creates a new account when the account that gives the address never verified it", async () => {
+      await existingAccount(
+        "eowyn@rohan.example",
+        [{ provider: "discord", providerAccountId: "discord-1" }],
+        false,
+      );
+      mockGoogle({
+        sub: "google-1",
         email: "eowyn@rohan.example",
         email_verified: true,
       });
 
       const res = await runFlow("google");
 
-      const header = (res.headers["set-cookie"] as unknown as string[]).find(
-        (line) => line.startsWith("pending_signup="),
-      );
-      expect(header).toMatch(/HttpOnly/);
-      expect(header).toMatch(/SameSite=Strict/);
-      expect(header).toMatch(/Max-Age=600/);
-    });
-
-    it("describes the sign-in without naming how the existing account signs in", async () => {
-      const cookie = await pendingGoogleSignup();
-
-      const res = await request(app.getHttpServer())
-        .get("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(200);
-
-      expect(res.body).toEqual({
-        provider: "google",
-        email: "eowyn@rohan.example",
-      });
-    });
-
-    it("creates a separate account on confirmation and signs in to it, leaving the Discord account unchanged", async () => {
-      const cookie = await pendingGoogleSignup();
-
-      const res = await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(200);
-
-      expect(res.body).toEqual({ redirectTo: "/projects" });
+      expect(res.headers.location).toBe(`${WEB_URL}/projects`);
       expect(await usersWithAccounts()).toEqual([
         {
           email: "eowyn@rohan.example",
           emailVerified: false,
-          accounts: [
-            { provider: "discord", providerAccountId: "discord-eowyn" },
-          ],
+          accounts: [{ provider: "discord", providerAccountId: "discord-1" }],
         },
         {
           email: "eowyn@rohan.example",
           emailVerified: true,
-          accounts: [{ provider: "google", providerAccountId: "google-eowyn" }],
+          accounts: [{ provider: "google", providerAccountId: "google-1" }],
         },
       ]);
+    });
+
+    it("signs a returning provider account in to its own account when another verified account gives the same address", async () => {
+      await existingAccount("merry@shire.example", [
+        { provider: "google", providerAccountId: "google-1" },
+      ]);
+      const discordAccount = await existingAccount("merry@shire.example", [
+        { provider: "discord", providerAccountId: "discord-1" },
+      ]);
+      mockDiscord({
+        id: "discord-1",
+        username: "merry",
+        email: "merry@shire.example",
+        verified: true,
+      });
+
+      const res = await runFlow("discord");
+
+      expect(res.headers.location).toBe(`${WEB_URL}/projects`);
       const me = await request(app.getHttpServer())
         .get("/v1/auth/me")
         .set("Cookie", `auth_token=${cookiesFrom(res)["auth_token"]}`)
         .expect(200);
-      expect(me.body).toMatchObject({
-        signInProvider: "google",
-        emailVerified: true,
-      });
-      expect(sentEmails).toEqual([]);
-    });
-
-    it("sends a confirmed Discord account a code like any new Discord account", async () => {
-      await googleUser("gandalf@shire.example", "google-1");
-      mockDiscord({
-        id: "discord-7",
-        username: "mithrandir",
-        email: "gandalf@shire.example",
-        verified: true,
-      });
-      const pending = await runFlow("discord");
-
-      await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set(
-          "Cookie",
-          `pending_signup=${cookiesFrom(pending)["pending_signup"]}`,
-        )
-        .expect(200);
-
-      expect(sentEmails).toEqual([
-        { kind: "EMAIL_VERIFICATION_CODE", to: ["gandalf@shire.example"] },
-      ]);
-      expect(await prisma.user.count()).toBe(2);
-    });
-
-    it("creates nothing when the user cancels, and the cancelled sign-in can't be confirmed later", async () => {
-      const cookie = await pendingGoogleSignup();
-
-      await request(app.getHttpServer())
-        .delete("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(204);
-      await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(404);
-
-      expect(await prisma.user.count()).toBe(1);
-      expect(
-        await prisma.account.count({ where: { provider: "google" } }),
-      ).toBe(0);
-    });
-
-    it("creates one account when the same confirmation is sent twice", async () => {
-      const cookie = await pendingGoogleSignup();
-
-      await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(200);
-      const again = await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(404);
-
-      expect(cookiesFrom(again)["auth_token"]).toBeUndefined();
-      expect(await prisma.user.count()).toBe(2);
-    });
-
-    function signupCookie(overrides: Partial<PendingSignup>, secret?: string) {
-      const signup: PendingSignup = {
-        nonce: "nonce-1",
-        provider: "google",
-        providerId: "google-forged",
-        email: "eowyn@rohan.example",
-        emailVerified: true,
-        name: null,
-        avatarUrl: null,
-        returnTo: null,
-        issuedAt: Date.now(),
-        ...overrides,
-      };
-      return `pending_signup=${encodePendingSignup(
-        signup,
-        secret ?? process.env.JWT_SECRET!,
-      )}`;
-    }
-
-    it("refuses a pending sign-in older than 10 minutes and creates nothing", async () => {
-      const cookie = signupCookie({ issuedAt: Date.now() - 11 * 60 * 1000 });
-
-      await request(app.getHttpServer())
-        .get("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(404);
-      const res = await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set("Cookie", cookie)
-        .expect(404);
-
-      expect(res.body.error).toBe("signup_expired");
-      expect(await prisma.user.count()).toBe(0);
-    });
-
-    it("refuses a pending sign-in signed with another secret, or changed after signing", async () => {
-      const forged = signupCookie({}, "another-secret-at-least-32-characters");
-      const valid = signupCookie({});
-      const [value, signature] = valid
-        .slice("pending_signup=".length)
-        .split(".");
-      const changed = JSON.parse(Buffer.from(value!, "base64url").toString());
-      changed.providerId = "google-someone-else";
-      const tampered = `pending_signup=${Buffer.from(JSON.stringify(changed)).toString("base64url")}.${signature}`;
-
-      for (const cookie of [forged, tampered]) {
-        await request(app.getHttpServer())
-          .post("/v1/auth/pending-signup")
-          .set("Cookie", cookie)
-          .expect(404);
-      }
-
-      expect(await prisma.user.count()).toBe(0);
-    });
-
-    it("sends a confirmed sign-in to its worlds when the stored return path leads to another site", async () => {
-      // A pending sign-in from the release before this one may hold a path
-      // that release's weaker check accepted.
-      const offSite = ["/\t/evil.example", "/..//evil.example"];
-      const redirects: unknown[] = [];
-      for (const [index, returnTo] of offSite.entries()) {
-        const res = await request(app.getHttpServer())
-          .post("/v1/auth/pending-signup")
-          .set(
-            "Cookie",
-            signupCookie({
-              nonce: randomUUID(),
-              providerId: `google-off-site-${index}`,
-              returnTo,
-            }),
-          )
-          .expect(200);
-        redirects.push(res.body);
-      }
-
-      expect(redirects).toEqual([
-        { redirectTo: "/projects" },
-        { redirectTo: "/projects" },
-      ]);
-    });
-
-    it("returns a confirmed sign-in to the same-site page it started from", async () => {
-      const res = await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .set(
-          "Cookie",
-          signupCookie({ nonce: randomUUID(), returnTo: "/projects/echo" }),
-        )
-        .expect(200);
-
-      expect(res.body).toEqual({ redirectTo: "/projects/echo" });
-    });
-
-    it("refuses a confirmation without a pending sign-in", async () => {
-      await request(app.getHttpServer())
-        .post("/v1/auth/pending-signup")
-        .expect(404);
-      expect(await prisma.user.count()).toBe(0);
+      expect(me.body.id).toBe(discordAccount.user.id);
     });
   });
 

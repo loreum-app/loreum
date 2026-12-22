@@ -1,4 +1,22 @@
+import { createHash } from "crypto";
+import type { Readable } from "stream";
 import { imageSize } from "image-size";
+
+/**
+ * The fingerprint stored with each image file (Image.sha256 and
+ * ImageVariant.sha256): the SHA-256 of exactly the bytes written to storage,
+ * in lowercase hex.
+ */
+export function fileSha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** As fileSha256, for bytes read from a stream, hashed as they arrive. */
+export async function streamSha256(body: Readable): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of body) hash.update(chunk as Uint8Array);
+  return hash.digest("hex");
+}
 
 /** Largest accepted upload, in bytes. */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;

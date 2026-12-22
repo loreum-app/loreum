@@ -1,4 +1,10 @@
-import { ExecutionContext, Inject, Injectable } from "@nestjs/common";
+import {
+  ExecutionContext,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+} from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import {
   ThrottlerGuard,
@@ -61,6 +67,16 @@ export class AppThrottlerGuard extends ThrottlerGuard {
       .switchToHttp()
       .getResponse<Response>()
       .setHeader("Retry-After", String(Math.max(1, retryAfter)));
-    return super.throwThrottlingException(context, detail);
+    // The library's exception has only statusCode and message; the `error`
+    // code lets a client tell this limit from a route's own 429s, such as
+    // an export's.
+    throw new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        error: "rate_limited",
+        message: await this.getErrorMessage(context, detail),
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 }

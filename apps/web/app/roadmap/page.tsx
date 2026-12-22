@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { tileGridClass } from "@/lib/tile-grid";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { Check, Circle, Clock } from "lucide-react";
@@ -6,6 +7,8 @@ import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import { DISCORD_INVITE_URL } from "@/lib/community";
+
+export const metadata: Metadata = { title: "Roadmap · Loreum" };
 
 type Status = "done" | "in-progress" | "planned";
 
@@ -239,7 +242,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Export",
         description:
-          "Full and incremental JSON export through the API for backups, with download links for every image; Markdown export and a download button are planned",
+          "Full and incremental JSON export through the API for backups, with download links and content fingerprints for every image file and a check of when the next full export is allowed; Markdown export and a download button are planned",
         status: "in-progress",
       },
       {
@@ -438,14 +441,14 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.13",
-    name: "Players, co-authors, and sheets",
+    name: "Players, readers, and sheets",
     description:
-      "Share a world with your players or co-authors, each with the access they need, and design stat sheets for any game.",
+      "Share a world with your players or readers, each with the access they need, and design stat sheets for any game.",
     items: [
       {
         title: "World members",
         description:
-          "Invite people to a world with an invite link, give each a role and admin rights, and choose who stays active when your plan changes",
+          "Invite players and readers to a world with an invite link, and choose who stays active when your plan changes",
         status: "done",
       },
       {
@@ -485,8 +488,14 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
+        title: "Email invitations",
+        description:
+          "Invite people by email address; only the account with that address can accept",
+        status: "done",
+      },
+      {
         title: "Email notifications",
-        description: "Invitations, comments, and changes to shared worlds",
+        description: "Comments and changes to shared worlds",
         status: "planned",
       },
     ],

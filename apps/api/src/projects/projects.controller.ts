@@ -99,6 +99,17 @@ export class ProjectsController {
 
   @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/allowance")
+  @ApiOperation({
+    summary:
+      "Whether the project may have a full export now, when the next is allowed, and the full export starts used and left in the last 24 hours. Reading it uses nothing.",
+  })
+  exportAllowance(@Viewer() viewer: WorldViewer) {
+    return this.exportService.fullExportAllowance(viewer.project.id);
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
   @Post(":slug/export/image-links")
   // A POST only because the id list is too long for a query string.
   @ReadRoute()

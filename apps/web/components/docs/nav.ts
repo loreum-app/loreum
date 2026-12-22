@@ -77,7 +77,7 @@ export const docSections: DocSection[] = [
         title: "Members and players",
         href: "/docs/members",
         summary:
-          "Invite co-authors, players, and readers, keep secrets, and leave comments and notes.",
+          "Invite players and readers, keep secrets, and leave comments and notes.",
       },
       {
         title: "Public wiki",

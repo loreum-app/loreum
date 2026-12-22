@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Check, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
@@ -11,6 +12,8 @@ import {
   type PlanFacts,
   type PlanKey,
 } from "@/lib/plans";
+
+export const metadata: Metadata = { title: "Pricing · Loreum" };
 
 /**
  * How a plan's card is bought: "checkout" for the plan sold through Stripe,
@@ -134,6 +137,11 @@ function TierCard({ tier }: { tier: PlanFacts }) {
     <div className="flex h-full flex-col p-6 sm:p-7">
       <div className="flex items-center justify-between">
         <h2 className="text-xl tracking-[-0.02em]">{tier.name}</h2>
+        {typeof action === "object" && (
+          <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
+            Coming soon
+          </span>
+        )}
       </div>
       <div className="mt-4 flex items-baseline gap-1">
         <span className="font-display text-4xl font-semibold tracking-[-0.04em]">

@@ -16,6 +16,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { Tx } from "../audit/record-snapshot";
 import {
   detectImage,
+  fileSha256,
   MAX_IMAGE_BYTES,
   PLAYER_LOOSE_UPLOAD_BYTES,
   SWEEP_GRACE_MS,
@@ -297,6 +298,7 @@ export class ImagesService {
               storageKey,
               contentType: detected.contentType,
               byteSize,
+              sha256: fileSha256(file.buffer),
               width: detected.width,
               height: detected.height,
               uploadedById,

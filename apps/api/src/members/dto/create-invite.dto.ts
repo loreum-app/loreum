@@ -1,12 +1,11 @@
+import { Transform } from "class-transformer";
 import {
   IsBoolean,
+  IsEmail,
   IsIn,
-  IsInt,
   IsOptional,
   IsString,
-  Max,
   MaxLength,
-  Min,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type {
@@ -16,8 +15,6 @@ import type {
 } from "@loreum/types";
 
 export const INVITE_EXPIRY_DAYS: readonly InviteExpiryDays[] = [1, 7, 30];
-/** The most people one player link can admit. */
-export const MAX_INVITE_USES = 10;
 
 export class CreateInviteDto implements CreateInviteRequest {
   @ApiProperty({ enum: ["AUTHOR", "PLAYER"] })
@@ -31,15 +28,17 @@ export class CreateInviteDto implements CreateInviteRequest {
   @IsBoolean()
   isAdmin?: boolean;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
+    example: "sam@example.com",
     description:
-      "How many people the link admits. Player links without a character only; others work once.",
+      "The address the invite is for. Loreum emails the link to it, and only that address's verified account can accept. Stored lowercased.",
   })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(MAX_INVITE_USES)
-  maxUses?: number;
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string" ? value.trim().toLowerCase() : value,
+  )
+  @MaxLength(254)
+  @IsEmail({}, { message: "Enter an email address" })
+  email!: string;
 
   @ApiProperty({ enum: INVITE_EXPIRY_DAYS })
   @IsIn([...INVITE_EXPIRY_DAYS])
@@ -52,10 +51,4 @@ export class CreateInviteDto implements CreateInviteRequest {
   @IsString()
   @MaxLength(100)
   characterId?: string;
-
-  @ApiPropertyOptional({ description: "Who the link is for." })
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  label?: string;
 }

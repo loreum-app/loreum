@@ -10,6 +10,7 @@ import { SignalDot } from "@/components/signal-panel";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { useCanAuthor } from "@/lib/project-context";
 import { SecretBadge, SecretSwitch } from "@/components/secret-controls";
+import { YourCharacterBadge } from "./entity-list";
 import { RichTextField } from "./rich-text-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
@@ -32,6 +33,7 @@ export function EntityHeader({
   name,
   summary,
   secret,
+  yours = false,
   draftKey,
   onSave,
   onDelete,
@@ -57,6 +59,8 @@ export function EntityHeader({
   }) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
+  /** Whether the record is a character assigned to the player reading it. */
+  yours?: boolean;
   /** The other names section, shown under the name. */
   names?: React.ReactNode;
   /** The tags section, shown under the summary. */
@@ -83,6 +87,7 @@ export function EntityHeader({
           <p className="eyebrow flex items-center gap-2.5 pt-1 text-muted-foreground">
             <SignalDot />
             {kind}
+            {yours && <YourCharacterBadge />}
             {secret && <SecretBadge />}
           </p>
           {canAuthor && (

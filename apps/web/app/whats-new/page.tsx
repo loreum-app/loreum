@@ -1,14 +1,17 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
 import { SignalDot } from "@/components/signal-panel";
+
+export const metadata: Metadata = { title: "What's new · Loreum" };
 
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
     version: "0.13.0",
     date: "December 2026",
-    title: "Players, co-authors, secrets, and a sheet designer",
+    title: "Players, readers, secrets, and a sheet designer",
     highlights: [
-      "Invite co-authors, players, or readers to a world with a link, and manage their roles and characters on the Members page",
+      "Invite players or readers to a world by email, and manage their characters and rights on the Members page",
       "Mark characters, places, events, lore, and relationships secret, and view the world as one of your players to check what they see",
       "Players read everything that isn't secret and edit their own characters' text, fields, and pictures",
       "Comment on records and wiki pages, and keep private notes, notes for the GM or the party, and shared session notes",

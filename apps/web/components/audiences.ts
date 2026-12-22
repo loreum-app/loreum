@@ -49,9 +49,9 @@ export const audiences: Audience[] = [
     icon: PanelsTopLeft,
   },
   {
-    title: "Shared-world collaborators",
-    short: "Collaborators",
-    body: "Writing groups and shared universes working from one source of truth.",
+    title: "Shared worlds",
+    short: "Shared worlds",
+    body: "Invite players and readers into your world, each seeing only what you choose.",
     icon: Users,
   },
 ];

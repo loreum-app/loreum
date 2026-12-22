@@ -23,8 +23,33 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { hashSecret } from "../oauth/tokens";
+import { addAuthor } from "../test/world-members";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { Job } from "bullmq";
+import { OutboundMail, type OutgoingMessage } from "../mail/outbound-mail";
+import { NotificationProcessor } from "../queue/processors/notification.processor";
+import {
+  INVITE_EMAILS_PER_ACCOUNT_PER_DAY,
+  INVITE_EMAILS_PER_ADDRESS_PER_DAY,
+  MembersService,
+} from "./members.service";
 
-type Session = { cookie: string; csrfToken: string; userId: string };
+// Authors/GMs besides the owner wait for the Team plan. Tests of how Team
+// seats work once it is available switch it on.
+const teamPlan = vi.hoisted(() => ({ available: false }));
+vi.mock("../billing/team-plan", () => ({
+  get TEAM_PLAN_AVAILABLE() {
+    return teamPlan.available;
+  },
+}));
+
+type Session = {
+  cookie: string;
+  csrfToken: string;
+  userId: string;
+  email: string;
+};
 type Method = "get" | "post" | "patch" | "put" | "delete";
 
 describe("World members", () => {
@@ -34,9 +59,13 @@ describe("World members", () => {
 
   let owner: Session;
   let slug: string;
+  // In addresses that get invite emails: the daily limit per address is
+  // counted in Redis, which outlives a run.
+  const run = randomUUID().slice(0, 8);
   let projectId: string;
   let kaelId: string;
   let emails = 0;
+  let guests = 0;
 
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
@@ -51,6 +80,9 @@ describe("World members", () => {
   beforeEach(async () => {
     process.env.COLLABORATION_ENABLED = "true";
     process.env.BILLING_ENABLED = "false";
+    // Invite emails are counted per address in Redis, which tests don't
+    // clear, so only the tests about them send any, to new addresses.
+    process.env.USER_EMAIL_ENABLED = "false";
     await cleanDatabase(prisma);
     owner = await signIn("Dana");
     const project = await module
@@ -66,18 +98,28 @@ describe("World members", () => {
 
   afterEach(() => {
     process.env.BILLING_ENABLED = "false";
+    // The test setup's value.
+    process.env.USER_EMAIL_ENABLED = "true";
+    teamPlan.available = false;
   });
 
-  async function signIn(name: string): Promise<Session> {
+  async function signIn(
+    name: string,
+    options: { email?: string; emailVerified?: boolean } = {},
+  ): Promise<Session> {
     emails += 1;
+    const email =
+      options.email ?? `${name.toLowerCase()}-${emails}@example.com`;
     const auth = await createAuthenticatedUser(prisma, module, {
-      email: `${name.toLowerCase()}-${emails}@example.com`,
+      email,
       name,
+      emailVerified: options.emailVerified,
     });
     return {
       cookie: auth.cookie,
       csrfToken: auth.csrfToken,
       userId: auth.user.id,
+      email,
     };
   }
 
@@ -90,16 +132,28 @@ describe("World members", () => {
 
   const members = (path = "") => `/v1/projects/${slug}/members${path}`;
 
-  /** Makes an invite link as `by` and returns its token. */
+  /**
+   * Invites `for`'s address as `by`, a player unless the body says
+   * otherwise, and returns the link's token. Without `for` or an email, the
+   * invite is for a new address nobody uses.
+   */
   async function invite(
     by: Session,
-    body: Record<string, unknown> = { role: "PLAYER" },
+    { for: person, ...body }: { for?: Session } & Record<string, unknown> = {},
   ): Promise<string> {
+    guests += 1;
     const res = await as(by, "post", members("/invites"))
-      .send({ expiresInDays: 7, ...body })
+      .send({
+        role: "PLAYER",
+        email: person?.email ?? `guest-${run}-${guests}@example.com`,
+        expiresInDays: 7,
+        ...body,
+      })
       .expect(201);
-    return new URL(res.body.url).pathname.split("/").pop()!;
+    return tokenOf(res.body.url);
   }
+
+  const tokenOf = (url: string) => new URL(url).pathname.split("/").pop()!;
 
   async function join(
     role: "AUTHOR" | "PLAYER",
@@ -107,7 +161,16 @@ describe("World members", () => {
     extra: Record<string, unknown> = {},
   ): Promise<Session & { memberId: string }> {
     const person = await signIn(name);
-    const token = await invite(owner, { role, ...extra });
+    if (role === "AUTHOR") {
+      const row = await addAuthor(prisma, module, {
+        projectId,
+        userId: person.userId,
+        invitedById: owner.userId,
+        isAdmin: extra.isAdmin as boolean | undefined,
+      });
+      return { ...person, memberId: row.id };
+    }
+    const token = await invite(owner, { role, for: person, ...extra });
     await as(person, "post", `/v1/invites/${token}/accept`).expect(201);
     const row = await prisma.worldMember.findUniqueOrThrow({
       where: { projectId_userId: { projectId, userId: person.userId } },
@@ -142,7 +205,7 @@ describe("World members", () => {
       const token = await invite(owner, {
         role: "PLAYER",
         characterId: kaelId,
-        label: "For Mira",
+        for: mira,
       });
 
       const res = await as(mira, "post", `/v1/invites/${token}/accept`).expect(
@@ -167,10 +230,11 @@ describe("World members", () => {
       expect(list.body.invites).toEqual([]);
     });
 
-    it("describes the invite to someone who isn't signed in", async () => {
+    it("describes the invite to someone who isn't signed in, with the address masked", async () => {
       const token = await invite(owner, {
         role: "PLAYER",
         characterId: kaelId,
+        email: "sam.rivers@example.com",
       });
 
       const res = await request(app.getHttpServer())
@@ -184,7 +248,10 @@ describe("World members", () => {
         invitedBy: "Dana",
         character: { name: "Kael" },
         state: "open",
+        emailLock: { hint: "s•••@example.com", matchesYou: null },
+        yourWorldSlug: null,
       });
+      expect(JSON.stringify(res.body)).not.toContain("sam.rivers");
     });
 
     it.each([
@@ -207,7 +274,7 @@ describe("World members", () => {
       "refuses a link that is %s and adds no member",
       async (_state, change, message) => {
         const mira = await signIn("Mira");
-        const token = await invite(owner);
+        const token = await invite(owner, { for: mira });
         await prisma.worldInvite.updateMany({
           where: { projectId },
           data: change,
@@ -224,42 +291,45 @@ describe("World members", () => {
       },
     );
 
-    it("refuses someone who is already a member without using up a shared link", async () => {
+    it("refuses an invite to someone already in the world, or to the owner", async () => {
       const mira = await join("PLAYER", "Mira");
-      const token = await invite(owner, { role: "PLAYER", maxUses: 3 });
 
-      const res = await as(mira, "post", `/v1/invites/${token}/accept`).expect(
-        409,
+      const results = await Promise.all(
+        [mira.email.toUpperCase(), owner.email].map((email) =>
+          as(owner, "post", members("/invites")).send({
+            role: "PLAYER",
+            email,
+            expiresInDays: 7,
+          }),
+        ),
       );
 
-      expect(res.body.message).toBe("You're already a member of Saltmere.");
-      const link = await prisma.worldInvite.findFirstOrThrow({
-        where: { maxUses: 3 },
-      });
-      expect(link.uses).toBe(0);
-    });
-
-    it("refuses the owner's own link", async () => {
-      const token = await invite(owner);
-
-      const res = await as(owner, "post", `/v1/invites/${token}/accept`).expect(
-        409,
-      );
-
-      expect(res.body.message).toBe("You own Saltmere.");
+      expect(results.map((r) => [r.status, r.body.message])).toEqual([
+        [409, `${mira.email} already belongs to Saltmere.`],
+        [409, `${owner.email} already belongs to Saltmere.`],
+      ]);
+      expect(await prisma.worldInvite.count({ where: { projectId } })).toBe(1);
     });
 
     it("refuses a fourth player on the Free plan", async () => {
-      // Three links made while billing was off, before the plan applied.
-      const tokens = [await invite(owner), await invite(owner)];
-      const third = await invite(owner);
-      const fourth = await invite(owner);
-      process.env.BILLING_ENABLED = "true";
-      for (const [i, token] of [...tokens, third].entries()) {
-        const player = await signIn(`Player${i}`);
-        await as(player, "post", `/v1/invites/${token}/accept`).expect(201);
-      }
+      // Four invites made while billing was off, before the plan applied.
+      const players = [
+        await signIn("Player0"),
+        await signIn("Player1"),
+        await signIn("Player2"),
+      ];
       const late = await signIn("Late");
+      const tokens = [];
+      for (const person of players) {
+        tokens.push(await invite(owner, { for: person }));
+      }
+      const fourth = await invite(owner, { for: late });
+      process.env.BILLING_ENABLED = "true";
+      for (const [i, token] of tokens.entries()) {
+        await as(players[i]!, "post", `/v1/invites/${token}/accept`).expect(
+          201,
+        );
+      }
 
       const res = await as(late, "post", `/v1/invites/${fourth}/accept`).expect(
         403,
@@ -272,12 +342,13 @@ describe("World members", () => {
     });
 
     it("refuses a GM invite once every seat is taken", async () => {
+      teamPlan.available = true;
       const ravi = await join("AUTHOR", "Ravi");
-      const token = await invite(owner, { role: "AUTHOR" });
+      const priya = await signIn("Priya");
+      const token = await invite(owner, { role: "AUTHOR", for: priya });
       process.env.BILLING_ENABLED = "true";
       await countAgainstPlan();
       await giveTeamSeats(2);
-      const priya = await signIn("Priya");
 
       const res = await as(priya, "post", `/v1/invites/${token}/accept`).expect(
         403,
@@ -295,9 +366,14 @@ describe("World members", () => {
     });
 
     it("brings back a removed member with the new invite's role", async () => {
+      teamPlan.available = true;
       const mira = await join("PLAYER", "Mira");
       await as(owner, "delete", members(`/${mira.memberId}`)).expect(204);
-      const token = await invite(owner, { role: "AUTHOR", isAdmin: false });
+      const token = await invite(owner, {
+        role: "AUTHOR",
+        isAdmin: false,
+        for: mira,
+      });
 
       await as(mira, "post", `/v1/invites/${token}/accept`).expect(201);
 
@@ -309,47 +385,558 @@ describe("World members", () => {
     });
   });
 
-  describe("making invites", () => {
-    it("shows the link once and stores only its hash", async () => {
+  describe("GMs before the Team plan", () => {
+    it("refuses the owner's GM invite and still makes a player invite", async () => {
       const res = await as(owner, "post", members("/invites"))
-        .send({ role: "PLAYER", expiresInDays: 7, maxUses: 3 })
+        .send({ role: "AUTHOR", email: "priya@example.com", expiresInDays: 7 })
+        .expect(403);
+
+      expect(res.body.message).toBe("Other GMs arrive with the Team plan.");
+      await invite(owner, { role: "PLAYER" });
+      expect(
+        await prisma.worldInvite.findMany({
+          where: { projectId },
+          select: { role: true },
+        }),
+      ).toEqual([{ role: "PLAYER" }]);
+    });
+
+    it("says Authors in a story world", async () => {
+      const story = await module
+        .get(ProjectsService)
+        .create(owner.userId, { name: "Lantern Quay", kind: "STORY" });
+
+      const res = await as(
+        owner,
+        "post",
+        `/v1/projects/${story.slug}/members/invites`,
+      )
+        .send({ role: "AUTHOR", email: "priya@example.com", expiresInDays: 7 })
+        .expect(403);
+
+      expect(res.body.message).toBe("Other Authors arrive with the Team plan.");
+    });
+
+    it("refuses a GM link made earlier and adds no member", async () => {
+      const priya = await signIn("Priya");
+      teamPlan.available = true;
+      const token = await invite(owner, { role: "AUTHOR", for: priya });
+      teamPlan.available = false;
+
+      const res = await as(priya, "post", `/v1/invites/${token}/accept`).expect(
+        403,
+      );
+
+      expect(res.body.message).toBe("Other GMs arrive with the Team plan.");
+      expect(await membership(priya.userId)).toBeNull();
+      const link = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      expect(link.uses).toBe(0);
+    });
+
+    it("refuses to make a player a GM", async () => {
+      const mira = await join("PLAYER", "Mira");
+
+      const res = await as(owner, "patch", members(`/${mira.memberId}`))
+        .send({ role: "AUTHOR" })
+        .expect(403);
+
+      expect(res.body.message).toBe("Other GMs arrive with the Team plan.");
+      expect(await membership(mira.userId)).toEqual({
+        role: "PLAYER",
+        status: "ACTIVE",
+        isAdmin: false,
+      });
+    });
+
+    it("keeps an existing GM working, with admin rights the owner can switch", async () => {
+      const ravi = await join("AUTHOR", "Ravi");
+
+      await as(owner, "patch", members(`/${ravi.memberId}`))
+        .send({ isAdmin: false })
+        .expect(200);
+      await as(ravi, "post", `/v1/projects/${slug}/entities`)
+        .send({ type: "CHARACTER", name: "Wren" })
         .expect(201);
 
-      const token = new URL(res.body.url).pathname.split("/").pop()!;
+      expect(await membership(ravi.userId)).toEqual({
+        role: "AUTHOR",
+        status: "ACTIVE",
+        isAdmin: false,
+      });
+    });
+  });
+
+  describe("invites by email", () => {
+    const fresh = (name: string) => `${name}-${run}-${emails}@example.com`;
+    let sent: OutgoingMessage[];
+    const record = (message: OutgoingMessage) => sent.push(message);
+
+    beforeAll(() => {
+      module.get(EventEmitter2).on("email.send", record);
+    });
+    afterAll(() => {
+      module.get(EventEmitter2).off("email.send", record);
+    });
+    beforeEach(() => {
+      sent = [];
+    });
+
+    it("lets the invited account accept whatever the case of its address", async () => {
+      const sam = await signIn("Sam", { email: "Sam.Rivers@Example.com" });
+      const token = await invite(owner, { email: "sam.rivers@example.COM" });
+
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
+
+      expect(await membership(sam.userId)).toEqual({
+        role: "PLAYER",
+        status: "ACTIVE",
+        isAdmin: false,
+      });
+    });
+
+    it("refuses another account without using up the invite, which the invited account can then accept", async () => {
+      const sam = await signIn("Sam", { email: "sam@example.com" });
+      const mira = await signIn("Mira", { email: "mira@example.com" });
+      const token = await invite(owner, { for: sam });
+
+      const res = await as(mira, "post", `/v1/invites/${token}/accept`).expect(
+        403,
+      );
+
+      expect(res.body.message).toBe(
+        "This invite is for s•••@example.com. Sign in with the Loreum account that uses that address.",
+      );
+      expect(await membership(mira.userId)).toBeNull();
+      const stored = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      expect(stored.uses).toBe(0);
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
+    });
+
+    it("refuses the invited address while its account hasn't verified it", async () => {
+      const sam = await signIn("Sam", {
+        email: "sam@example.com",
+        emailVerified: false,
+      });
+      const token = await invite(owner, { for: sam });
+
+      await expect(
+        module.get(MembersService).accept(token, sam.userId),
+      ).rejects.toThrow("Verify your email address, then accept the invite.");
+      expect(await membership(sam.userId)).toBeNull();
+    });
+
+    it("tells a signed-in account whether the invite is for it, never showing the full address", async () => {
+      const sam = await signIn("Sam", { email: "sam@example.com" });
+      const mira = await signIn("Mira", { email: "mira@example.com" });
+      const token = await invite(owner, { for: sam });
+
+      const [forSam, forMira] = await Promise.all([
+        as(sam, "get", `/v1/invites/${token}`).expect(200),
+        as(mira, "get", `/v1/invites/${token}`).expect(200),
+      ]);
+
+      expect([forSam.body.emailLock, forMira.body.emailLock]).toEqual([
+        { hint: "s•••@example.com", matchesYou: true },
+        { hint: "s•••@example.com", matchesYou: false },
+      ]);
+      expect(JSON.stringify(forMira.body)).not.toContain("sam@");
+    });
+
+    it("names the world's address only to someone who already belongs to it", async () => {
+      const sam = await signIn("Sam", { email: "sam@example.com" });
+      const mira = await signIn("Mira", { email: "mira@example.com" });
+      const token = await invite(owner, { for: sam });
+      const slugSeenBy = async (viewer: Session) =>
+        (await as(viewer, "get", `/v1/invites/${token}`).expect(200)).body
+          .yourWorldSlug;
+
+      expect(await slugSeenBy(sam)).toBeNull();
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
+
+      expect(await slugSeenBy(sam)).toBe(slug);
+      expect(await slugSeenBy(owner)).toBe(slug);
+      expect(await slugSeenBy(mira)).toBeNull();
+    });
+
+    it("refuses an invite made before invites named an address", async () => {
+      const mira = await signIn("Mira");
+      const token = "lrmi_outdated";
+      await prisma.worldInvite.create({
+        data: {
+          projectId,
+          role: "PLAYER",
+          tokenHash: hashSecret(token),
+          expiresAt: new Date(Date.now() + 86_400_000),
+          createdById: owner.userId,
+        },
+      });
+
+      const preview = await request(app.getHttpServer())
+        .get(`/v1/invites/${token}`)
+        .expect(200);
+      const res = await as(mira, "post", `/v1/invites/${token}/accept`).expect(
+        410,
+      );
+
+      expect(preview.body).toMatchObject({
+        state: "outdated",
+        emailLock: null,
+      });
+      expect(res.body.message).toBe(
+        "This invite link no longer works. Ask for a new one.",
+      );
+      expect(await membership(mira.userId)).toBeNull();
+    });
+
+    it("emails the invite once it is made, naming the inviter, world, role, link, and address", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      const email = fresh("sam");
+
+      const res = await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email, expiresInDays: 7 })
+        .expect(201);
+
+      const stored = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      const expires = stored.expiresAt.toLocaleDateString("en-US", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      expect(res.body.emailSent).toBe(true);
+      expect(sent).toEqual([
+        {
+          kind: "WORLD_INVITE",
+          periodKey: `${stored.id}:${stored.tokenHash.slice(0, 16)}`,
+          to: [email],
+          subject: "Dana invited you to Saltmere on Loreum",
+          text: [
+            "Dana invited you to join Saltmere on Loreum as a Player.",
+            `Accept the invite: ${res.body.url}`,
+            `The link works only for the Loreum account that uses ${email}. It expires on ${expires} (UTC).`,
+            [
+              "To accept:",
+              "1. Open the link.",
+              `2. Sign in, or create a free account, with ${email}.`,
+              "3. Choose Join Saltmere.",
+            ].join("\n"),
+            // The test setup turns on Discord and LinkedIn sign-in.
+            `To use ${email}, choose a Google account with that address. You can also sign up with Discord or LinkedIn and change the address to ${email} on the page that asks for a code.`,
+            "If you weren't expecting this invite, you can ignore this email.",
+          ].join("\n\n"),
+        },
+      ]);
+      const token = tokenOf(res.body.url);
+      expect(sent[0]!.subject + sent[0]!.periodKey).not.toContain(token);
+    });
+
+    it("sends nothing for an invite that is refused", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      process.env.BILLING_ENABLED = "true";
+      await invite(owner);
+      await invite(owner);
+      await invite(owner);
+      sent = [];
+
+      await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email: fresh("late"), expiresInDays: 7 })
+        .expect(403);
+
+      expect(sent).toEqual([]);
+    });
+
+    it("makes the invite without emailing it while the server sends no email to users", async () => {
+      const res = await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email: "sam@example.com", expiresInDays: 7 })
+        .expect(201);
+
+      expect(res.body.emailSent).toBe(false);
+      expect(sent).toEqual([]);
+    });
+
+    it("resends an invite with a new link, and the old link stops working", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      const sam = await signIn("Sam", { email: fresh("sam") });
+      const first = await invite(owner, { for: sam });
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+
+      const res = await as(owner, "post", members(`/invites/${id}/resend`))
+        .send()
+        .expect(201);
+
+      expect(res.body.emailSent).toBe(true);
+      expect(sent.map((m) => m.text.includes(res.body.url))).toEqual([
+        false,
+        true,
+      ]);
+      const old = await as(sam, "post", `/v1/invites/${first}/accept`);
+      expect(old.status).toBe(404);
+      await as(
+        sam,
+        "post",
+        `/v1/invites/${tokenOf(res.body.url)}/accept`,
+      ).expect(201);
+    });
+
+    it("replaces an invite's link to copy without emailing it", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      const sam = await signIn("Sam", { email: fresh("sam") });
+      await invite(owner, { for: sam });
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      sent = [];
+
+      const res = await as(owner, "post", members(`/invites/${id}/link`))
+        .send()
+        .expect(201);
+
+      expect(res.body.emailSent).toBe(false);
+      expect(sent).toEqual([]);
+      await as(
+        sam,
+        "post",
+        `/v1/invites/${tokenOf(res.body.url)}/accept`,
+      ).expect(201);
+    });
+
+    it("limits the invite emails one address receives in a day", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      const email = fresh("sam");
+      for (let i = 0; i < INVITE_EMAILS_PER_ADDRESS_PER_DAY; i++) {
+        await invite(owner, { email });
+      }
+
+      const res = await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email, expiresInDays: 7 })
+        .expect(429);
+
+      expect(res.body.message).toBe(
+        "This address has had as many invite emails as Loreum sends in a day. Try again tomorrow.",
+      );
+      expect(sent).toHaveLength(INVITE_EMAILS_PER_ADDRESS_PER_DAY);
+      // The refused invite left the last one live.
+      expect(
+        await prisma.worldInvite.count({
+          where: { projectId, revokedAt: null },
+        }),
+      ).toBe(1);
+    });
+
+    it("counts an address with a +tag toward the same daily limit", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      const local = `sam-${run}-${emails}`;
+      for (let i = 1; i <= INVITE_EMAILS_PER_ADDRESS_PER_DAY; i++) {
+        await invite(owner, { email: `${local}+${i}@example.com` });
+      }
+
+      const res = await as(owner, "post", members("/invites"))
+        .send({
+          role: "PLAYER",
+          email: `${local}+late@example.com`,
+          expiresInDays: 7,
+        })
+        .expect(429);
+
+      expect(res.body.message).toBe(
+        "This address has had as many invite emails as Loreum sends in a day. Try again tomorrow.",
+      );
+    });
+
+    it("skips a queued invite email on any try once its link was replaced or revoked", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      await invite(owner, { email: fresh("sam") });
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      await as(owner, "post", members(`/invites/${id}/resend`)).expect(201);
+      const [stale, current] = sent;
+      const send = vi
+        .spyOn(module.get(OutboundMail), "send")
+        .mockResolvedValue({ status: "LOGGED" });
+      const processor = module.get(NotificationProcessor);
+      const job = (data: OutgoingMessage, attemptsMade: number) =>
+        ({ id: "1", name: "send-email", data, attemptsMade }) as Job;
+
+      await processor.process(job(stale!, 0));
+      await processor.process(job(stale!, 3));
+      await processor.process(job(current!, 0));
+      await as(owner, "delete", members(`/invites/${id}`)).expect(204);
+      await processor.process(job(current!, 1));
+
+      // The app's own queue worker also takes the queued jobs, which carry
+      // an idempotency key; these are the tries this test ran.
+      expect(
+        send.mock.calls.filter(([message]) => !message.idempotencyKey),
+      ).toEqual([[current]]);
+      send.mockRestore();
+    });
+
+    it("notes a failed send on the pending invite until a later try sends it", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      await invite(owner, { email: fresh("sam") });
+      const [message] = sent;
+      const row = await prisma.outboundEmail.create({
+        data: {
+          kind: "WORLD_INVITE",
+          periodKey: message!.periodKey,
+          recipientCount: 1,
+          subject: message!.subject,
+          status: "FAILED",
+          idempotencyKey: randomUUID(),
+          error: "SMTP server answered 451 (EENVELOPE)",
+        },
+      });
+      const failed = await as(owner, "get", members()).expect(200);
+      await prisma.outboundEmail.update({
+        where: { id: row.id },
+        data: { status: "SENT", attempts: 2, error: null },
+      });
+      const sentLater = await as(owner, "get", members()).expect(200);
+
+      expect([
+        failed.body.invites[0].sendFailed,
+        sentLater.body.invites[0].sendFailed,
+      ]).toEqual([true, false]);
+    });
+
+    it("refuses to revoke an invite that was accepted", async () => {
+      const sam = await signIn("Sam");
+      const token = await invite(owner, { for: sam });
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+
+      const res = await as(owner, "delete", members(`/invites/${id}`)).expect(
+        409,
+      );
+
+      expect(res.body.message).toBe(
+        "This invite was already accepted. Remove the member instead.",
+      );
+    });
+
+    it("either revokes an invite or lets its person join, never both, when the two happen at once", async () => {
+      for (let round = 0; round < 6; round++) {
+        const person = await signIn(`Racer${round}`);
+        const token = await invite(owner, { for: person });
+        const { id } = await prisma.worldInvite.findFirstOrThrow({
+          where: { projectId, email: person.email },
+        });
+
+        const [revoked, accepted] = await Promise.all([
+          as(owner, "delete", members(`/invites/${id}`)),
+          as(person, "post", `/v1/invites/${token}/accept`),
+        ]);
+
+        const joined = (await membership(person.userId)) !== null;
+        expect([revoked.status, accepted.status, joined]).toEqual(
+          joined ? [409, 201, true] : [204, 410, false],
+        );
+      }
+    }, 60_000);
+
+    it("limits the invite emails one account sends in a day", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      for (let i = 0; i < INVITE_EMAILS_PER_ACCOUNT_PER_DAY; i++) {
+        await invite(owner, { email: fresh(`player${i}`) });
+      }
+
+      const res = await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email: fresh("late"), expiresInDays: 7 })
+        .expect(429);
+
+      expect(res.body.message).toBe(
+        `You can send ${INVITE_EMAILS_PER_ACCOUNT_PER_DAY} invite emails a day. Try again tomorrow.`,
+      );
+      expect(sent).toHaveLength(INVITE_EMAILS_PER_ACCOUNT_PER_DAY);
+    }, 60_000);
+  });
+
+  describe("making invites", () => {
+    it("shows the link once and stores only its hash, with the address lowercased", async () => {
+      const res = await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email: " Sam@Example.COM ", expiresInDays: 7 })
+        .expect(201);
+
+      const token = tokenOf(res.body.url);
       const stored = await prisma.worldInvite.findFirstOrThrow({
         where: { projectId },
       });
       expect(stored.tokenHash).not.toContain(token);
       expect(JSON.stringify(stored)).not.toContain(token);
-      expect(res.body.invite).toMatchObject({
-        role: "PLAYER",
-        maxUses: 3,
-        uses: 0,
-        createdBy: "Dana",
+      expect(stored).toMatchObject({ email: "sam@example.com", maxUses: 1 });
+      expect(res.body).toMatchObject({
+        invite: {
+          role: "PLAYER",
+          email: "sam@example.com",
+          sendFailed: false,
+          createdBy: "Dana",
+        },
+        emailSent: false,
       });
     });
 
-    it("refuses a player link that would promise more places than the plan has", async () => {
+    it.each([
+      ["no address", {}],
+      ["something that isn't an address", { email: "sam at example" }],
+    ])("refuses an invite with %s", async (_case, body) => {
+      await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", expiresInDays: 7, ...body })
+        .expect(400);
+
+      expect(await prisma.worldInvite.count()).toBe(0);
+    });
+
+    it("replaces a live invite to the same address, so only the new link works", async () => {
+      const sam = await signIn("Sam");
+      const first = await invite(owner, { for: sam });
+      const second = await invite(owner, { for: sam });
+
+      const old = await request(app.getHttpServer())
+        .get(`/v1/invites/${first}`)
+        .expect(200);
+      expect(old.body.state).toBe("revoked");
+      const list = await as(owner, "get", members()).expect(200);
+      expect(list.body.invites.map((i: { email: string }) => i.email)).toEqual([
+        sam.email,
+      ]);
+      await as(sam, "post", `/v1/invites/${second}/accept`).expect(201);
+    });
+
+    it("refuses an invite when every player place is taken or held", async () => {
       process.env.BILLING_ENABLED = "true";
-      await invite(owner, { role: "PLAYER", maxUses: 2 });
+      await invite(owner);
+      await invite(owner);
+      await invite(owner);
 
       const res = await as(owner, "post", members("/invites"))
-        .send({ role: "PLAYER", expiresInDays: 7, maxUses: 2 })
+        .send({ role: "PLAYER", email: "late@example.com", expiresInDays: 7 })
         .expect(403);
 
       expect(res.body.message).toBe(
-        "Saltmere has 1 of 3 player places free, counting places held by unused invite links. Revoke a link or remove someone to free a place.",
+        "Saltmere has no free player place, counting places held by unused invites. Revoke an invite or remove someone to free a place.",
       );
     });
 
-    it("refuses a GM invite on the Pro plan", async () => {
+    it("refuses a GM invite on the Pro plan once Team is available", async () => {
+      teamPlan.available = true;
       process.env.BILLING_ENABLED = "true";
       await prisma.subscription.create({
         data: { userId: owner.userId, plan: "PRO", status: "ACTIVE" },
       });
 
       const res = await as(owner, "post", members("/invites"))
-        .send({ role: "AUTHOR", expiresInDays: 7 })
+        .send({ role: "AUTHOR", email: "priya@example.com", expiresInDays: 7 })
         .expect(403);
 
       expect(res.body.message).toBe(
@@ -362,7 +949,7 @@ describe("World members", () => {
 
       await invite(ravi, { role: "PLAYER" });
       const res = await as(ravi, "post", members("/invites"))
-        .send({ role: "AUTHOR", expiresInDays: 7 })
+        .send({ role: "AUTHOR", email: "priya@example.com", expiresInDays: 7 })
         .expect(403);
 
       expect(res.body.message).toBe(
@@ -387,6 +974,7 @@ describe("World members", () => {
 
   describe("roles and admin rights", () => {
     it("lets the owner make a player a GM, keeping their characters", async () => {
+      teamPlan.available = true;
       const mira = await join("PLAYER", "Mira", { characterId: kaelId });
 
       const res = await as(owner, "patch", members(`/${mira.memberId}`))
@@ -401,6 +989,7 @@ describe("World members", () => {
     });
 
     it("refuses to make a player a GM with no free seat", async () => {
+      teamPlan.available = true;
       const mira = await join("PLAYER", "Mira");
       process.env.BILLING_ENABLED = "true";
       await giveTeamSeats(1);
@@ -786,6 +1375,7 @@ describe("World members", () => {
 
   describe("seats and places", () => {
     it("lets a GM who already has a seat join another of the owner's worlds when every seat is taken", async () => {
+      teamPlan.available = true;
       process.env.BILLING_ENABLED = "true";
       await giveTeamSeats(2);
       const ravi = await join("AUTHOR", "Ravi");
@@ -798,7 +1388,7 @@ describe("World members", () => {
         "post",
         `/v1/projects/${second.slug}/members/invites`,
       )
-        .send({ role: "AUTHOR", expiresInDays: 7 })
+        .send({ role: "AUTHOR", email: ravi.email, expiresInDays: 7 })
         .expect(201);
       const token = new URL(link.body.url).pathname.split("/").pop()!;
       await as(ravi, "post", `/v1/invites/${token}/accept`).expect(201);
@@ -811,11 +1401,12 @@ describe("World members", () => {
     });
 
     it("refuses a new GM through a link made while every seat was taken", async () => {
+      teamPlan.available = true;
       process.env.BILLING_ENABLED = "true";
       await giveTeamSeats(2);
       await join("AUTHOR", "Ravi");
-      const token = await invite(owner, { role: "AUTHOR" });
       const priya = await signIn("Priya");
+      const token = await invite(owner, { role: "AUTHOR", for: priya });
 
       const res = await as(priya, "post", `/v1/invites/${token}/accept`).expect(
         403,
@@ -832,7 +1423,8 @@ describe("World members", () => {
       const ravi = await join("AUTHOR", "Ravi");
       process.env.BILLING_ENABLED = "true";
       await countAgainstPlan();
-      await invite(owner, { role: "PLAYER", maxUses: 2 });
+      await invite(owner);
+      await invite(owner);
 
       const res = await as(owner, "patch", members(`/${ravi.memberId}`))
         .send({ role: "PLAYER" })
@@ -859,11 +1451,11 @@ describe("World members", () => {
     it("admits exactly one of two people accepting the last place at once", async () => {
       await join("PLAYER", "Mira");
       await join("PLAYER", "Tom");
-      const first = await invite(owner);
-      const second = await invite(owner);
+      const [jo, sam] = [await signIn("Jo"), await signIn("Sam")];
+      const first = await invite(owner, { for: jo });
+      const second = await invite(owner, { for: sam });
       process.env.BILLING_ENABLED = "true";
       await countAgainstPlan();
-      const [jo, sam] = [await signIn("Jo"), await signIn("Sam")];
 
       const results = await Promise.all([
         as(jo, "post", `/v1/invites/${first}/accept`),
@@ -878,22 +1470,23 @@ describe("World members", () => {
       ).toBe(3);
     });
 
-    it("makes only one of two links that would each take the last places", async () => {
+    it("makes only one of two invites that would each take the last place", async () => {
       process.env.BILLING_ENABLED = "true";
+      await invite(owner);
       await invite(owner);
 
       const results = await Promise.all(
-        [0, 1].map(() =>
+        ["jo@example.com", "sam@example.com"].map((email) =>
           as(owner, "post", members("/invites")).send({
             role: "PLAYER",
+            email,
             expiresInDays: 7,
-            maxUses: 2,
           }),
         ),
       );
 
       expect(results.map((r) => r.status).sort()).toEqual([201, 403]);
-      expect(await prisma.worldInvite.count({ where: { projectId } })).toBe(2);
+      expect(await prisma.worldInvite.count({ where: { projectId } })).toBe(3);
     });
 
     it("leaves no characters on a player removed while their characters change", async () => {
@@ -912,7 +1505,7 @@ describe("World members", () => {
           where: { member: { status: "REMOVED" } },
         }),
       ).toBe(0);
-    });
+    }, 60_000);
   });
 
   describe("history", () => {

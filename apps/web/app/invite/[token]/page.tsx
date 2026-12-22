@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { InvitePage } from "@/components/members/invite-page";
 
 export const metadata: Metadata = {
-  title: "Invitation",
+  title: "Invitation · Loreum",
   robots: { index: false, follow: false },
 };
 

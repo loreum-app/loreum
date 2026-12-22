@@ -105,9 +105,35 @@ export class MembersController {
 
   @WorldAccess("admin")
   @Post("invites")
-  @ApiOperation({ summary: "Make an invite link, shown once" })
+  @ApiOperation({
+    summary: "Invite an email address; the link is emailed and shown once",
+  })
   createInvite(@Viewer() viewer: WorldViewer, @Body() dto: CreateInviteDto) {
     return this.members.createInvite(viewer, dto);
+  }
+
+  @WorldAccess("admin")
+  @Post("invites/:inviteId/resend")
+  @ApiOperation({
+    summary: "Email an invite again, with a new link shown once",
+  })
+  resendInvite(
+    @Viewer() viewer: WorldViewer,
+    @Param("inviteId") inviteId: string,
+  ) {
+    return this.members.renewInvite(viewer, inviteId, true);
+  }
+
+  @WorldAccess("admin")
+  @Post("invites/:inviteId/link")
+  @ApiOperation({
+    summary: "Replace an invite's link with a new one, shown once",
+  })
+  replaceInviteLink(
+    @Viewer() viewer: WorldViewer,
+    @Param("inviteId") inviteId: string,
+  ) {
+    return this.members.renewInvite(viewer, inviteId, false);
   }
 
   @WorldAccess("admin")

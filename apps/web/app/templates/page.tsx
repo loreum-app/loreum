@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import { cn } from "@/lib/utils";
 import { Gamepad2, BookOpen, Rocket, Sword, Wand2, Globe } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import { CreateWorldLink } from "@/components/landing/create-world-link";
+
+export const metadata: Metadata = { title: "Templates · Loreum" };
 
 // Must match the 5e campaign template's attribution in the API, which the
 // SRD's CC-BY-4.0 licence requires wherever its terms are reproduced.

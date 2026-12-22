@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
 import { WorldDirectory } from "@/components/worlds/world-directory";
+
+export const metadata: Metadata = { title: "Public worlds · Loreum" };
 
 export default function WorldsPage() {
   return (

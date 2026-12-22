@@ -146,7 +146,8 @@ export default function CharacterDetailPage() {
   // custom fields and sheet, and gallery. The page is editable for them, and
   // authorsOnly marks the parts only authors edit.
   const canEdit = useCanEditCharacter(entity?.id ?? "");
-  const readsAsPlayer = useMembership()?.role === "PLAYER";
+  const membership = useMembership();
+  const readsAsPlayer = membership?.role === "PLAYER";
   const authorsOnly = (part: React.ReactNode) => (
     <EditableWhen editable={canAuthor}>{part}</EditableWhen>
   );
@@ -277,6 +278,10 @@ export default function CharacterDetailPage() {
                 name={entity.name}
                 summary={entity.summary}
                 secret={entity.secret}
+                yours={
+                  readsAsPlayer &&
+                  membership.characters.some((c) => c.id === entity.id)
+                }
                 draftKey={draftKey("header")}
                 onSave={patch}
                 onDelete={handleDelete}

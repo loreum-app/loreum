@@ -419,7 +419,9 @@ describe("NewWorldPage", () => {
         .querySelector('[data-slot="select-value"]')?.textContent,
     ).toBe("Private");
     expect(
-      screen.getByText("Only you can see this world."),
+      screen.getByText(
+        "Only you and the people you invite can see this world.",
+      ),
     ).toBeInTheDocument();
   });
 

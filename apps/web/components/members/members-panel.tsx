@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { MoreHorizontal, Plus } from "lucide-react";
 import type {
+  CreatedInvite,
   Entity,
   MemberAllowance,
   WorldInviteView,
@@ -43,6 +44,7 @@ import {
   formatDate,
   freeAuthorSeats,
   InviteDialog,
+  InviteLinkDialog,
   listNames,
 } from "./member-dialogs";
 
@@ -51,7 +53,9 @@ type Pending =
   | { kind: "demote"; member: WorldMemberView }
   | { kind: "admin"; member: WorldMemberView; on: boolean }
   | { kind: "remove"; member: WorldMemberView }
-  | { kind: "revoke"; invite: WorldInviteView };
+  | { kind: "revoke"; invite: WorldInviteView }
+  | { kind: "resend"; invite: WorldInviteView }
+  | { kind: "relink"; invite: WorldInviteView };
 
 /**
  * The world's members page: everyone in the world, live invite links, and
@@ -66,6 +70,10 @@ export function MembersPanel() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [newLink, setNewLink] = useState<{
+    created: CreatedInvite;
+    made: "resent" | "replaced";
+  } | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [abilityError, setAbilityError] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -195,16 +203,25 @@ export function MembersPanel() {
                   Assign characters
                 </DropdownMenuItem>
               )}
-              {m.role === "PLAYER" && isOwner && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    setUpgradeAdmin(true);
-                    setPending({ kind: "upgrade", member: m });
-                  }}
-                >
-                  Make {author}
-                </DropdownMenuItem>
-              )}
+              {m.role === "PLAYER" &&
+                isOwner &&
+                (allowance?.teamPlanAvailable === false ? (
+                  <DropdownMenuItem disabled className="flex-col items-start">
+                    <span>Make {author}</span>
+                    <span className="text-xs text-muted-foreground">
+                      Arrives with the Team plan
+                    </span>
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setUpgradeAdmin(true);
+                      setPending({ kind: "upgrade", member: m });
+                    }}
+                  >
+                    Make {author}
+                  </DropdownMenuItem>
+                ))}
               {m.role === "AUTHOR" && (
                 <DropdownMenuItem
                   onClick={() =>
@@ -250,6 +267,21 @@ export function MembersPanel() {
           <MoreHorizontal />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
+          {invite.email && (
+            <>
+              <DropdownMenuItem
+                onClick={() => setPending({ kind: "resend", invite })}
+              >
+                Resend invite
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setPending({ kind: "relink", invite })}
+              >
+                Copy link
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem
             variant="destructive"
             onClick={() => setPending({ kind: "revoke", invite })}
@@ -509,9 +541,15 @@ export function MembersPanel() {
                   <td className="px-4 py-3">
                     <Person
                       name={inviteName(invite)}
-                      detail={`Invite link made by ${invite.createdBy}`}
+                      detail={`Invited by ${invite.createdBy}`}
                       pending
                     />
+                    {invite.sendFailed && (
+                      <div className="mt-1 text-xs text-destructive">
+                        The email couldn&apos;t be sent yet. You can copy the
+                        link from the actions menu.
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span className="inline-flex rounded-full border px-2.5 py-0.5 text-xs">
@@ -547,8 +585,6 @@ export function MembersPanel() {
                         className="size-[7px] rounded-full border border-warning"
                       />
                       Invited
-                      {invite.maxUses > 1 &&
-                        `, ${invite.uses} of ${invite.maxUses} uses`}
                     </span>
                     <div className="text-xs text-muted-foreground">
                       Link expires {formatDate(invite.expiresAt)}
@@ -602,6 +638,22 @@ export function MembersPanel() {
           onClose={() => setPending(null)}
           change={change}
           memberUrl={memberUrl}
+          onNewLink={async (invite, made) => {
+            const created = await api<CreatedInvite>(
+              `/projects/${world.slug}/members/invites/${invite.id}/${made === "resent" ? "resend" : "link"}`,
+              { method: "POST" },
+            );
+            setNewLink({ created, made });
+            await load();
+          }}
+        />
+      )}
+      {newLink && (
+        <InviteLinkDialog
+          created={newLink.created}
+          kind={world.kind}
+          made={newLink.made}
+          onOpenChange={(open) => !open && setNewLink(null)}
         />
       )}
     </div>
@@ -617,6 +669,7 @@ function PendingChange({
   onClose,
   change,
   memberUrl,
+  onNewLink,
 }: {
   pending: Pending;
   data: WorldMembersResponse;
@@ -626,6 +679,10 @@ function PendingChange({
   onClose: () => void;
   change: (path: string, init: RequestInit) => Promise<void>;
   memberUrl: (m: WorldMemberView, suffix?: string) => string;
+  onNewLink: (
+    invite: WorldInviteView,
+    made: "resent" | "replaced",
+  ) => Promise<void>;
 }) {
   const { world } = data;
   const author = roleLabel(world.kind, "AUTHOR");
@@ -649,8 +706,26 @@ function PendingChange({
         }
       >
         <p>
-          The link {invite.label ? `for ${invite.label} ` : ""}stops working
-          now, and the places it holds become free.
+          The invite{invite.email ? ` for ${invite.email}` : ""} stops working
+          now, and the place it holds becomes free.
+        </p>
+      </ConfirmMemberDialog>
+    );
+  }
+  if (pending.kind === "resend" || pending.kind === "relink") {
+    const { invite } = pending;
+    const resend = pending.kind === "resend";
+    return (
+      <ConfirmMemberDialog
+        title={resend ? "Resend invite" : "Copy invite link"}
+        confirmLabel={resend ? "Resend invite" : "Make a new link"}
+        onOpenChange={close}
+        onConfirm={() => onNewLink(invite, resend ? "resent" : "replaced")}
+      >
+        <p>
+          {resend
+            ? `Loreum emails a new link to ${invite.email}. The link sent before stops working.`
+            : `Loreum shows each link only once, so this makes a new link for ${invite.email} to copy. The link sent before stops working.`}
         </p>
       </ConfirmMemberDialog>
     );
@@ -658,6 +733,7 @@ function PendingChange({
 
   const m = pending.member;
   const n = firstName(m.name);
+  const noAuthorAgain = `${n} can't be made ${withArticle(author)} again until the Team plan arrives.`;
   if (pending.kind === "remove") {
     const chars = m.characters.map((c) => c.name);
     return (
@@ -675,6 +751,9 @@ function PendingChange({
           {m.role === "AUTHOR" &&
             " Their seat becomes free. It stays on your bill until you remove it from your account page."}{" "}
           Their past changes stay in the world&apos;s history.
+          {m.role === "AUTHOR" && !allowance.teamPlanAvailable && (
+            <> {noAuthorAgain}</>
+          )}
         </p>
       </ConfirmMemberDialog>
     );
@@ -710,7 +789,9 @@ function PendingChange({
           onConfirm={async () => {}}
         >
           <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
-            {`${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`}
+            {allowance.teamPlanAvailable
+              ? `${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`
+              : `Other ${author}s arrive with the Team plan.`}
           </p>
         </ConfirmMemberDialog>
       );
@@ -788,6 +869,7 @@ function PendingChange({
             Their {author} seat becomes free, and they use one{" "}
             {player.toLowerCase()} place.
           </li>
+          {!allowance.teamPlanAvailable && <li>{noAuthorAgain}</li>}
         </ul>
       ) : (
         <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
@@ -925,7 +1007,9 @@ function UsageLine({
     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
       {!allowance.includesAuthors ? (
         <span className="text-muted-foreground">
-          {author}s need the Team plan
+          {allowance.teamPlanAvailable
+            ? `${author}s need the Team plan`
+            : `Other ${author}s arrive with the Team plan`}
         </span>
       ) : authorSeats.total === null ? (
         <span>
@@ -1068,8 +1152,7 @@ function Status({ readOnly }: { readOnly: boolean }) {
 }
 
 function inviteName(invite: WorldInviteView): string {
-  if (invite.label) return invite.label;
-  return invite.maxUses > 1 ? "Shared invite link" : "Invite link";
+  return invite.email ?? "Old invite link";
 }
 
 function planName(plan: MemberAllowance["plan"]): string {

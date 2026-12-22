@@ -23,6 +23,7 @@ describe("SignInOptions", () => {
         returnTo="/authorize?x=1"
         error={null}
         errorProvider={null}
+        existingProviders={null}
       />,
     );
 
@@ -40,20 +41,47 @@ describe("SignInOptions", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("notes that a cancelled new account was not created, as information and without naming a provider", async () => {
-    mockedApi.mockResolvedValue({ providers: ["google", "discord"] });
+  it.each([
+    {
+      existing: "discord",
+      message:
+        "This email already has a Loreum account. Sign in with Discord, which you used to create it.",
+    },
+    {
+      existing: "discord,linkedin",
+      message:
+        "This email already has a Loreum account. Sign in with Discord or LinkedIn, which you used to create it.",
+    },
+    {
+      existing: null,
+      message:
+        "This email already has a Loreum account. Sign in the way you created it.",
+    },
+    {
+      existing: "google",
+      message:
+        "This email already has a Loreum account, created with a different Google account. Sign in with that Google account.",
+    },
+    {
+      existing: "myspace",
+      message:
+        "This email already has a Loreum account. Sign in the way you created it.",
+    },
+  ])(
+    "tells a user whose email already has an account to sign in the way they created it (existing: $existing)",
+    async ({ existing, message }) => {
+      mockedApi.mockResolvedValue({ providers: ["google", "discord"] });
 
-    render(
-      <SignInOptions
-        returnTo={null}
-        error="signup_cancelled"
-        errorProvider={null}
-      />,
-    );
+      render(
+        <SignInOptions
+          returnTo={null}
+          error="account_exists"
+          errorProvider="google"
+          existingProviders={existing}
+        />,
+      );
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "No new account was created. Sign in the way you usually do.",
-    );
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
+      expect((await screen.findByRole("alert")).textContent).toBe(message);
+    },
+  );
 });

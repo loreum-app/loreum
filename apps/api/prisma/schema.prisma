@@ -992,6 +992,10 @@ model Image {
   /// for an image uploaded before variants existed that the backfill has not
   /// reached yet. Such an image is served at its original size.
   variantsGeneratedAt DateTime?
+  /// SHA-256 of the stored file's bytes, in lowercase hex, written with the
+  /// file. Null for a file stored before fingerprints existed until the
+  /// images:backfill-sha256 script reaches it.
+  sha256              String?
 
   project        Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   accountOwner   User?          @relation("AccountImages", fields: [accountOwnerId], references: [id], onDelete: Cascade)
@@ -1020,8 +1024,10 @@ model ImageVariant {
   imageId    String
   /// Width in pixels; one of VARIANT_WIDTHS, always below the original's.
   width      Int
-  storageKey String @unique
+  storageKey String  @unique
   byteSize   Int
+  /// As Image.sha256, for this variant's file.
+  sha256     String?
 
   image Image @relation(fields: [imageId], references: [id], onDelete: Cascade)
 
@@ -1961,11 +1967,11 @@ model WorldInvite {
   tokenHash   String     @unique
   /// Player invites may assign a character on acceptance.
   characterId String?
-  /// Who the link is for, as the inviter wrote it; shown to world admins.
-  label       String?
-  /// Set for email invites once email to arbitrary addresses can be sent.
+  /// The only address whose verified account can accept, lowercased.
+  /// Required for new invites; null only on invites made before that,
+  /// which acceptance refuses.
   email       String?
-  /// 1 for Author/GM links (each costs a seat); players may share a link.
+  /// Always 1 for new invites, which are for one address.
   maxUses     Int        @default(1)
   uses        Int        @default(0)
   expiresAt   DateTime
@@ -2029,7 +2035,7 @@ model MemberNote {
   timelineEventId    String?
   /// Session notes: the day the session was played.
   sessionDate        DateTime?    @db.Date
-  /// Party notes can be edited by others in the party.
+  /// Party session notes can be edited by others in the party.
   lastEditedByUserId String?
   /// Set when an Author/GM copied the note into the world: "TimelineEvent"
   /// (the event's description) or "LoreArticle" (a new article).
