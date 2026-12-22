@@ -79,12 +79,16 @@ export default function SheetsDocsPage() {
       />
       <P>
         Drag a field in the list to move it within its section or into another
-        one. The app makes each field&apos;s <Ui>Key</Ui> from its name, such as{" "}
-        <Code>strength</Code>. Formulas, AI clients, and the API refer to the
-        field by its key, and a saved key can&apos;t change, because each
-        record&apos;s values are stored under it. <Ui>Delete field</Ui> removes
-        a field from the type; records keep the values they had, and undoing the
-        save in the change history brings the field back.
+        one. Nothing is saved until you choose <Ui>Save</Ui>, which saves every
+        change on the page together. Until then the page lists what is unsaved,{" "}
+        <Ui>Undo</Ui> takes back one change at a time, and{" "}
+        <Ui>Discard changes</Ui> returns to the last save. The app makes each
+        field&apos;s <Ui>Key</Ui> from its name, such as <Code>strength</Code>.
+        Formulas, AI clients, and the API refer to the field by its key, and a
+        saved key can&apos;t change, because each record&apos;s values are
+        stored under it. <Ui>Delete field</Ui> removes a field from the type;
+        records keep the values they had, and undoing the save in the change
+        history brings the field back.
       </P>
       <P>
         Characters, locations, and organizations can have <Ui>Kinds</Ui>, such

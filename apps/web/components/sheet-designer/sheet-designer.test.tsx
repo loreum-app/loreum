@@ -284,6 +284,137 @@ describe("SheetDesigner field list", () => {
     ]);
   });
 
+  it("opens a new field in the settings, named there, and says only that it needs a name", async () => {
+    serve(UNIT);
+    await renderDesigner();
+    fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+    const settings = screen.getByRole("region", { name: "Editing New field" });
+    expect(within(settings).getByLabelText("Name")).toHaveFocus();
+    expect(
+      within(screen.getByRole("region", { name: "Problems" }))
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Every field needs a name."]);
+  });
+
+  it("undoes one change at a time, and can discard them all", async () => {
+    serve(UNIT);
+    await renderDesigner();
+    const button = (name: string) => screen.getByRole("button", { name });
+    fireEvent.click(screen.getByRole("button", { name: /^Shields/ }));
+    fireEvent.click(button("Move down"));
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Shield strength" },
+    });
+    expect(
+      screen.getByText("Unsaved: 1 field edited, 1 moved"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(button("Undo"));
+    expect(screen.getByText("Unsaved: 1 field moved")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Shields");
+
+    fireEvent.click(button("Discard changes"));
+    expect(screen.queryByText(/^Unsaved/)).not.toBeInTheDocument();
+    expect(button("Save")).toBeDisabled();
+
+    fireEvent.click(button("Undo"));
+    expect(screen.getByText("Unsaved: 1 field moved")).toBeInTheDocument();
+    expect(puts()).toEqual([]);
+  });
+
+  describe("dragging from the keyboard", () => {
+    /** Lays the list out as a column: 30px per heading, row, and drop area. */
+    beforeEach(() => {
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        const lines = [
+          ...document.querySelectorAll(
+            "section h3, section li, section h3 + p",
+          ),
+        ];
+        const own = lines.filter((line) => this.contains(line));
+        const first = Math.max(lines.indexOf(own[0] ?? this), 0);
+        return new DOMRect(0, first * 30, 300, Math.max(own.length, 1) * 30);
+      });
+      return () => vi.restoreAllMocks();
+    });
+
+    /** Picks the field up, presses each key in turn, and lets dnd-kit react. */
+    async function drag(field: string, keys: string[]) {
+      const handle = screen.getByRole("button", { name: `Reorder ${field}` });
+      handle.focus();
+      for (const code of ["Space", ...keys]) {
+        await act(async () => {
+          fireEvent.keyDown(document.activeElement ?? document, { code });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      }
+    }
+
+    const listed = () =>
+      within(
+        screen.getByRole("heading", { name: "Fields" }).parentElement!
+          .parentElement!,
+      )
+        .getAllByRole("region")
+        .map((group) => [
+          group.getAttribute("aria-label"),
+          within(group)
+            .queryAllByRole("button", { name: /^Reorder / })
+            .map((b) => b.getAttribute("aria-label")!.slice("Reorder ".length)),
+        ]);
+
+    it("moves a field below the next one in its section", async () => {
+      serve(UNIT);
+      await renderDesigner();
+      await drag("Shields", ["ArrowDown", "Space"]);
+      expect(listed()).toEqual([
+        ["Summary", ["Role"]],
+        ["Sheet › Defense", ["Armor", "Shields"]],
+        ["Sheet › Offense", ["Attacks"]],
+      ]);
+    });
+
+    it("moves a field into another section", async () => {
+      serve(UNIT);
+      await renderDesigner();
+      await drag("Armor", ["ArrowDown", "Space"]);
+      expect(listed()).toEqual([
+        ["Summary", ["Role"]],
+        ["Sheet › Defense", ["Shields"]],
+        ["Sheet › Offense", ["Attacks", "Armor"]],
+      ]);
+    });
+
+    it("keeps a section the dragged field left empty as a place to drop it", async () => {
+      serve(UNIT);
+      await renderDesigner();
+      await drag("Role", ["ArrowDown"]);
+      expect(listed()).toEqual([
+        ["Summary", []],
+        ["Sheet › Defense", ["Role", "Shields", "Armor"]],
+        ["Sheet › Offense", ["Attacks"]],
+      ]);
+      expect(
+        screen.getByText("Drag a field here to show it in Summary"),
+      ).toBeInTheDocument();
+    });
+
+    it("puts the field back when the drag is cancelled", async () => {
+      serve(UNIT);
+      await renderDesigner();
+      await drag("Armor", ["ArrowDown", "Escape"]);
+      expect(listed()).toEqual([
+        ["Summary", ["Role"]],
+        ["Sheet › Defense", ["Shields", "Armor"]],
+        ["Sheet › Offense", ["Attacks"]],
+      ]);
+    });
+  });
+
   it("edits a select field's options one per input and saves them in order", async () => {
     serve([
       {

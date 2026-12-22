@@ -5,6 +5,7 @@
 ### Sheets
 
 - A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
+- Designing a sheet shows what is unsaved, and you can undo one change at a time or discard them all.
 - Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
 - Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
 - Score boxes with a calculated modifier, and a signed number format, replace the ability score and signed number options.
@@ -20,6 +21,7 @@
 
 ### Members and players
 
+- A player sees that they are a player in the sidebar, and which character is theirs.
 - Worlds can have members who join through invite links, with a Members page to manage their roles, admin rights, and characters.
 - A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
 - The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
@@ -73,6 +75,7 @@
 - The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
 - Editing a journey's travelers, leaving date, or starting place now checks that everyone is at the starting place when it leaves, as recording one does.
 - The new world page scrolls again.
+- The windows for creating records are wider on a computer.
 
 ## [0.12.1] - 2026-12-17
 
