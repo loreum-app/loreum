@@ -365,6 +365,28 @@ describe("Player view (integration)", () => {
       expect(mcp.text).toContain(REFUSAL);
     });
 
+    it("accepts only the uploads that fit when a player sends several at once", async () => {
+      await stored(player, CAP - 2 * PNG.byteLength);
+
+      const answers = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          as(player, "post", "/images").attach("file", PNG, {
+            filename: "p.png",
+            contentType: "image/png",
+          }),
+        ),
+      );
+      const { _sum } = await prisma.image.aggregate({
+        where: { projectId, uploadedById: player.userId },
+        _sum: { byteSize: true },
+      });
+
+      expect(answers.map((res) => res.status).sort()).toEqual([
+        201, 201, 413, 413, 413, 413,
+      ]);
+      expect(_sum.byteSize).toBe(CAP);
+    });
+
     it("doesn't count a player's gallery pictures or uploads older than a day", async () => {
       const inGallery = await stored(player, CAP);
       await prisma.entityImage.create({

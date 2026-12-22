@@ -148,9 +148,9 @@ export async function lockProjectImageObjectKeys(
 /**
  * Refuses a player's upload that would take their uploads to the world from
  * the last SWEEP_GRACE_MS that no gallery shows past
- * PLAYER_LOOSE_UPLOAD_BYTES. Runs under the owner's storage lock (see
- * ImagesService.upload), so a player's concurrent uploads are counted one
- * after another.
+ * PLAYER_LOOSE_UPLOAD_BYTES. Call it after reserveImageStorage in the same
+ * transaction: that takes the owner's storage lock, which makes each upload
+ * wait for the one before it to commit, so its image is counted here.
  */
 async function assertPlayerLooseUploadRoom(
   tx: Tx,
@@ -274,16 +274,16 @@ export class ImagesService {
               : owner.accountOwnerId;
           if ("projectId" in owner) {
             await this.entitlements.assertProjectWritable(tx, owner.projectId);
-            if (options.byPlayer) {
-              await assertPlayerLooseUploadRoom(
-                tx,
-                owner.projectId,
-                uploadedById,
-                byteSize,
-              );
-            }
           }
           await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
+          if ("projectId" in owner && options.byPlayer) {
+            await assertPlayerLooseUploadRoom(
+              tx,
+              owner.projectId,
+              uploadedById,
+              byteSize,
+            );
+          }
           written.push(storageKey);
           await this.storage.put(storageKey, file.buffer, detected.contentType);
           const variantRows = await storeVariants(
