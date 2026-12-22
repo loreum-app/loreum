@@ -18,6 +18,16 @@ export interface Project {
   usePronouns: boolean;
   /** A story or a game; decides what members are called. A plain setting. */
   kind: WorldKind;
+  /**
+   * Games only: whether players see the whole sheet of each other's
+   * characters. A plain setting.
+   */
+  playersSeePartySheets: boolean;
+  /**
+   * Games only: whether players see the whole sheet of characters no player
+   * has (NPCs). A plain setting.
+   */
+  playersSeeNpcSheets: boolean;
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;

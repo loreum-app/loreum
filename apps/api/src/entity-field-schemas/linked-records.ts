@@ -36,9 +36,8 @@ export interface LoadedLinks {
  * reader's visibility. A record hidden from the reader is not loaded: its
  * link shows as empty and every formula reading through it treats it as
  * empty. A linked record gives formulas only the part of its sheet the
- * reader sees (see sheetSeenBy): for a restricted reader, a record whose
- * type hides its sheet from the wiki gives only its summary fields, and its
- * other values read as empty. A built-in type without a schema row shows
+ * reader sees (see sheetSeenBy): a record whose sheet is hidden from the
+ * reader gives only its summary fields, and its other values read as empty. A built-in type without a schema row shows
  * its sheet.
  */
 export async function loadLinkedRecords(
@@ -119,7 +118,7 @@ export async function loadLinkedRecords(
       (row.type === "ITEM"
         ? row.item?.itemType?.showSheetOnWiki
         : builtInSheetShown.get(row.type)) ?? true;
-    links.set(row.id, linkedRecordSeenBy(record, reader, row.id, sheetShown));
+    links.set(row.id, linkedRecordSeenBy(record, reader, row, sheetShown));
   }
   return { links, entities };
 }

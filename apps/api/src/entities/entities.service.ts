@@ -341,7 +341,7 @@ function fieldsFrom(
       Object.entries(values).filter(([key]) => !otherKind.has(key)),
     );
   }
-  return sheetSeenBy({ fields: schema, values }, reader, entity.id, sheetShown);
+  return sheetSeenBy({ fields: schema, values }, reader, entity, sheetShown);
 }
 
 /** The entries of a stored JSON object whose keys are in `keys`. */

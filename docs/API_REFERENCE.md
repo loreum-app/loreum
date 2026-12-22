@@ -339,14 +339,16 @@ Whether the project may have a full export now, without starting one. The same p
 
 Update a project. Needs [admin rights](#world-access).
 
-| Field         | Type    | Required | Validation                                                       |
-| ------------- | ------- | -------- | ---------------------------------------------------------------- |
-| `name`        | string  | no       | 1-100 chars                                                      |
-| `description` | string  | no       | max 2000 chars                                                   |
-| `visibility`  | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                  |
-| `usePronouns` | boolean | no       | The "Use pronouns" setting                                       |
-| `theme`       | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history. |
-| `kind`        | enum    | no       | `STORY` or `GAME`. Not recorded in history.                      |
+| Field                   | Type    | Required | Validation                                                                                                              |
+| ----------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `name`                  | string  | no       | 1-100 chars                                                                                                             |
+| `description`           | string  | no       | max 2000 chars                                                                                                          |
+| `visibility`            | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                                                         |
+| `usePronouns`           | boolean | no       | The "Use pronouns" setting                                                                                              |
+| `theme`                 | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history.                                                        |
+| `kind`                  | enum    | no       | `STORY` or `GAME`. Not recorded in history.                                                                             |
+| `playersSeePartySheets` | boolean | no       | Games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
+| `playersSeeNpcSheets`   | boolean | no       | Games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
 
 Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
@@ -696,7 +698,7 @@ Examples: `floor((strength - 10) / 2)` for an ability modifier, `damage * hits /
 
 #### The sheet on the public wiki
 
-Every type has `showSheetOnWiki`, true by default. While it is false, the public wiki shows only the type's summary fields that hold a value of their own: sheet fields, tables, and calculated fields are left out, and a formula on another record that reads this type through a link sees only those summary fields. The workspace, players, and MCP always see the whole sheet. A custom type takes it on `POST` and `PATCH /entity-types`; a built-in type takes it on `PUT /projects/:projectSlug/entity-schemas/:entityType`, and `GET /projects/:projectSlug/entity-schemas/:entityType/wiki` returns `{ showSheetOnWiki }`.
+Every type has `showSheetOnWiki`, true by default. While it is false, the public wiki shows only the type's summary fields that hold a value of their own: sheet fields, tables, and calculated fields are left out, and a formula on another record that reads this type through a link sees only those summary fields. The owner and Authors/GMs always see the whole sheet, and so does a player on their own characters. Players follow the same switch on every other record, except characters in a game, where `playersSeePartySheets` and `playersSeeNpcSheets` decide (see [the project settings](#patch-projectsslug---built)). A custom type takes it on `POST` and `PATCH /entity-types`; a built-in type takes it on `PUT /projects/:projectSlug/entity-schemas/:entityType`, and `GET /projects/:projectSlug/entity-schemas/:entityType/wiki` returns `{ showSheetOnWiki }`, and `PUT` on the same address with that body changes the switch alone.
 
 #### `GET /projects/:projectSlug/entity-types` - Built
 

@@ -282,6 +282,22 @@ describe("Sheet on the public wiki (integration)", () => {
     expect(res.body).toEqual({ showSheetOnWiki: true });
   });
 
+  it("turns a built-in type's sheet off on its own, keeping its fields", async () => {
+    await call("put", "/entity-schemas/CHARACTER", {
+      fieldSchema: creatureFields,
+    }).expect(200);
+
+    const saved = await call("put", "/entity-schemas/CHARACTER/wiki", {
+      showSheetOnWiki: false,
+    }).expect(200);
+
+    expect(saved.body).toEqual({ showSheetOnWiki: false });
+    const fields = await call("get", "/entity-schemas/CHARACTER").expect(200);
+    expect(fields.body.map((f: FieldDefinition) => f.key)).toEqual(
+      creatureFields.map((f) => f.key),
+    );
+  });
+
   it("records the switch in the history, and undo turns it back on", async () => {
     await call("put", "/entity-schemas/CHARACTER", {
       fieldSchema: creatureFields,

@@ -480,6 +480,17 @@ export class UpsertFieldSchemaDto {
   showSheetOnWiki?: boolean;
 }
 
+/** A built-in type's wiki switch on its own; its fields and kinds stay. */
+export class UpdateSheetOnWikiDto {
+  @ApiProperty({
+    description:
+      "Whether the public wiki shows the type's sheet fields and calculated values.",
+    example: true,
+  })
+  @IsBoolean()
+  showSheetOnWiki!: boolean;
+}
+
 export class UpdateKindsDto {
   @ApiProperty({ example: ["Droid", "Clone"] })
   @IsArray()

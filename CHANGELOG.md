@@ -15,13 +15,15 @@
 - Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
 - Each section of a sheet has its own Edit button and saves only its own values.
 - Tables on a sheet show one card per row on a phone.
-- Each type has a switch that hides its sheet from the public wiki and from players, except on their own characters, and keeps its summary fields.
+- Each type has a switch that hides its sheet from the public wiki and keeps its summary fields.
 - New 5e campaign worlds get sheets with hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception.
 - The history names table rows that were added, removed, changed, or moved, and where a moved row went.
 - AI apps can add, change, or remove single table rows without resending the whole table.
 
 ### Members and players
 
+- A setup page gathers what your players see and can do: character sheets, the public wiki, the story cutoff, and each player's rights.
+- GMs choose whether players see each other's character sheets, and whether they see NPC sheets.
 - Worlds can have players or readers who join through invite links, with a Members page to manage their characters and rights; other GMs and Authors arrive with the Team plan.
 - Invites go to one email address: Loreum emails the link, and only the account with that verified address can accept it.
 - A player sees that they are a player in the sidebar, and which character is theirs.

@@ -14,7 +14,11 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { EntityFieldSchemasService } from "./entity-field-schemas.service";
 import { EntityType } from "../../generated/prisma/client";
 import { auditContextFromUser } from "../audit/audit.types";
-import { UpsertFieldSchemaDto, UpdateKindsDto } from "./field-schema";
+import {
+  UpsertFieldSchemaDto,
+  UpdateKindsDto,
+  UpdateSheetOnWikiDto,
+} from "./field-schema";
 import { parseBuiltInEntityType } from "../common/utils/built-in-entity-type";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
@@ -86,6 +90,26 @@ export class EntityFieldSchemasController {
         validateEntityType(entityTypeParam),
       ),
     };
+  }
+
+  @WorldAccess("author")
+  @Put(":entityType/wiki")
+  @ApiOperation({
+    summary: "Set whether the public wiki shows a built-in type's sheet",
+  })
+  async setSheetOnWiki(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Param("entityType") entityTypeParam: string,
+    @Body() body: UpdateSheetOnWikiDto,
+  ): Promise<SheetOnWikiSetting> {
+    const { showSheetOnWiki } = await this.entityFieldSchemasService.saveSchema(
+      viewer.project.id,
+      validateEntityType(entityTypeParam),
+      { showSheetOnWiki: body.showSheetOnWiki },
+      auditContextFromUser(user),
+    );
+    return { showSheetOnWiki };
   }
 
   @WorldAccess("read")

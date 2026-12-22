@@ -1,16 +1,22 @@
 import type { LinkedRecord } from "@loreum/references";
+import type { EntityType } from "../../generated/prisma/client";
 import type { Visibility } from "../world-access/visibility";
 import type { FieldDefinition } from "./field-schema";
 
 /*
- * The one rule for how much of a record's sheet a reader sees. Each type has
- * a "Show sheets on the public wiki" switch (showSheetOnWiki). With it off,
- * restricted readers (the public wiki, players, and an author viewing the
- * world as a player) see only the type's summary fields: no sheet fields, no
- * calculated values, and no values kept from removed fields. Authors see the
- * whole sheet, and so does a player on the characters assigned to them,
- * whose sheets they edit. The wiki's article, a record's page and MCP reads
- * for players, and records read through a formula's link all apply it here.
+ * The one rule for how much of a record's sheet a reader sees. Authors see
+ * the whole sheet, and so does a player on the characters assigned to them,
+ * whose sheets they edit. Other restricted readers (the public wiki, players,
+ * and an author viewing the world as a player) see the whole sheet or only
+ * the type's summary fields: no sheet fields, no calculated values, and no
+ * values kept from removed fields.
+ *
+ * In a game, the GM decides which characters' sheets players see with two
+ * world settings: one for the party's characters and one for NPCs. For every
+ * other type, for a story's readers, and for the public wiki, the type's
+ * "Show the sheet on the public wiki" switch (showSheetOnWiki) decides. The
+ * wiki's article, a record's page and MCP reads for players, and records
+ * read through a formula's link all apply the rule here.
  */
 
 /**
@@ -43,7 +49,30 @@ export interface SheetSeen extends Sheet {
 }
 
 /** What sheetSeenBy needs to know of the reader. */
-export type SheetReader = Pick<Visibility, "restricted" | "ownCharacters">;
+export type SheetReader = Pick<
+  Visibility,
+  "restricted" | "ownCharacters" | "playerSheets"
+>;
+
+/** The record a sheet belongs to. */
+export interface SheetOwner {
+  id: string;
+  type: EntityType;
+}
+
+/** Whether `reader` sees the whole sheet; see the rule at the top. */
+function seesWholeSheet(
+  reader: SheetReader,
+  record: SheetOwner,
+  sheetShown: boolean,
+): boolean {
+  if (!reader.restricted || reader.ownCharacters.has(record.id)) return true;
+  if (record.type === "CHARACTER" && reader.playerSheets) {
+    const { partyCharacterIds, party, npcs } = reader.playerSheets;
+    return partyCharacterIds.has(record.id) ? party : npcs;
+  }
+  return sheetShown;
+}
 
 /**
  * The part of a record's sheet `reader` sees. `sheetShown` is the record's
@@ -54,11 +83,10 @@ export type SheetReader = Pick<Visibility, "restricted" | "ownCharacters">;
 export function sheetSeenBy(
   sheet: Sheet,
   reader: SheetReader,
-  entityId: string,
+  record: SheetOwner,
   sheetShown: boolean,
 ): SheetSeen {
-  const whole =
-    sheetShown || !reader.restricted || reader.ownCharacters.has(entityId);
+  const whole = seesWholeSheet(reader, record, sheetShown);
   if (whole) return { ...sheet, whole };
   const fields = sheet.fields.filter(isSummaryField);
   const keys = new Set(fields.map((field) => field.key));
@@ -79,7 +107,7 @@ export function sheetSeenBy(
 export function linkedRecordSeenBy(
   record: LinkedRecord,
   reader: SheetReader,
-  entityId: string,
+  owner: SheetOwner,
   sheetShown: boolean,
 ): LinkedRecord {
   const seen = sheetSeenBy(
@@ -88,7 +116,7 @@ export function linkedRecordSeenBy(
       values: record.values as Record<string, unknown>,
     },
     reader,
-    entityId,
+    owner,
     sheetShown,
   );
   if (seen.whole) return record;
