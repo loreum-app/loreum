@@ -8,6 +8,7 @@ import {
   afterEach,
   vi,
 } from "vitest";
+import { createHash } from "crypto";
 import request from "supertest";
 import sharp from "sharp";
 import { INestApplication } from "@nestjs/common";
@@ -501,6 +502,26 @@ describe("Resized image variants (integration)", () => {
       expect(put).not.toHaveBeenCalled();
       expect(storage.objects).toEqual(afterFirst);
       expect(await prisma.imageVariant.count()).toBe(3 + 2);
+    });
+
+    it("stores the fingerprint of each variant it writes", async () => {
+      const image = await legacyImage(await png(2000, 1000), 2000, 1000);
+
+      await backfillImageVariants(prisma, storage);
+
+      const rows = await prisma.imageVariant.findMany({
+        where: { imageId: image.id },
+        orderBy: { width: "asc" },
+      });
+      expect(rows.map((row) => [row.width, row.sha256])).toEqual(
+        rows.map((row) => [
+          row.width,
+          createHash("sha256")
+            .update(storage.objects.get(row.storageKey)!.body)
+            .digest("hex"),
+        ]),
+      );
+      expect(rows.map((row) => row.width)).toEqual([160, 640, 1600]);
     });
 
     it("reports an image whose original is missing and retries it on the next run", async () => {

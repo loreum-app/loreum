@@ -65,10 +65,17 @@
 
 - The documentation has guides to sheets, to members and players, and to maps and journeys.
 - The Features section has a page for maps and journeys.
+- The API reference explains how the export format may change within a version, and that renewing image links changes nothing in the world.
 
 ### Admin
 
 - The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
+
+### API
+
+- Refused exports and rate-limited requests carry a code that says why, so backup jobs need not read the message.
+- Backup jobs can check whether a full export is allowed, and when the next one is, without using it.
+- Exports give each image file a fingerprint of its contents, so backup jobs can skip files they already have under another image.
 
 ### Fixes
 

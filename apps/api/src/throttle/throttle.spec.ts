@@ -204,6 +204,7 @@ describe("Rate limiting (integration)", () => {
           .then((res) => ({
             status: res.status,
             retryAfter: res.headers["retry-after"],
+            body: res.body as unknown,
           })),
       ),
     );
@@ -221,6 +222,13 @@ describe("Rate limiting (integration)", () => {
     expect(allowed).toBeLessThanOrEqual(20);
     expect(refused.length).toBe(30 - allowed);
     expect(refused.every((r) => Number(r.retryAfter) >= 1)).toBe(true);
+    expect(refused.map((r) => r.body)).toEqual(
+      refused.map(() => ({
+        statusCode: 429,
+        error: "rate_limited",
+        message: "ThrottlerException: Too Many Requests",
+      })),
+    );
 
     const throttled = await app.get(MetricsService).throttled.get();
     const counted = throttled.values.find((v) => {

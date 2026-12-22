@@ -242,7 +242,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Export",
         description:
-          "Full and incremental JSON export through the API for backups, with download links for every image; Markdown export and a download button are planned",
+          "Full and incremental JSON export through the API for backups, with download links and content fingerprints for every image file and a check of when the next full export is allowed; Markdown export and a download button are planned",
         status: "in-progress",
       },
       {

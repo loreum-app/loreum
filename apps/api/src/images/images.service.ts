@@ -14,7 +14,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { Tx } from "../audit/record-snapshot";
-import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
+import { detectImage, fileSha256, MAX_IMAGE_BYTES } from "./image-files";
 import { looksLikeSvg, rasterizeSvg } from "./svg-raster";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 import {
@@ -248,6 +248,7 @@ export class ImagesService {
               storageKey,
               contentType: detected.contentType,
               byteSize,
+              sha256: fileSha256(file.buffer),
               width: detected.width,
               height: detected.height,
               uploadedById,
