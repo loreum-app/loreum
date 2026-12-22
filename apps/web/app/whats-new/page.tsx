@@ -11,7 +11,9 @@ const releases = [
     date: "December 2026",
     title: "Players, readers, secrets, and a sheet designer",
     highlights: [
+      "Make a world a story, a tabletop game, or a video game, each with its own names for the people in it",
       "Invite players or readers to a world by email, and manage their characters and rights on the Members page",
+      "Choose what your players see and can do on one setup page, including NPC sheets and each other's sheets",
       "Mark characters, places, events, lore, and relationships secret, and view the world as one of your players to check what they see",
       "Players read everything that isn't secret and edit their own characters' text, fields, and pictures",
       "Comment on records and wiki pages, and keep private notes, notes for the GM or the party, and shared session notes",

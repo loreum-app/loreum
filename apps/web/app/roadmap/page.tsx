@@ -470,12 +470,6 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
-        title: "Quick play controls",
-        description:
-          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
-        status: "planned",
-      },
-      {
         title: "Comments and session notes",
         description:
           "Discuss any page to the table or to the GM only, keep private and party notes, and write notes for each game session linked to the timeline",
@@ -498,11 +492,6 @@ const phases: RoadmapPhase[] = [
         description:
           "Invite people by email address; only someone who receives mail there can accept",
         status: "done",
-      },
-      {
-        title: "Email notifications",
-        description: "Comments and changes to shared worlds",
-        status: "planned",
       },
     ],
   },
@@ -527,6 +516,17 @@ const phases: RoadmapPhase[] = [
         title: "Dialogue editor",
         description:
           "Conversation trees with speakers, conditions, and branching",
+        status: "planned",
+      },
+      {
+        title: "Quick play controls",
+        description:
+          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+        status: "planned",
+      },
+      {
+        title: "Email notifications",
+        description: "Comments and changes to shared worlds",
         status: "planned",
       },
       {
