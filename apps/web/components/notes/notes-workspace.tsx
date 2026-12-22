@@ -11,6 +11,7 @@ import { Button } from "@loreum/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { api } from "@/lib/api";
 import { noteAudienceLabel } from "@/lib/comments";
+import { playedAtTable } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { NoteEditor } from "./note-editor";
 import { formatSessionDate } from "./notes-list-section";
@@ -125,7 +126,7 @@ export function NotesWorkspace({
             }}
           >
             <ToggleGroupItem value="all">All</ToggleGroupItem>
-            {kind === "GAME" && (
+            {playedAtTable(kind) && (
               <ToggleGroupItem value="session">Sessions</ToggleGroupItem>
             )}
             <ToggleGroupItem value="mine">Mine</ToggleGroupItem>

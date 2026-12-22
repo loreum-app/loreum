@@ -25,32 +25,37 @@ export default function MembersDocsPage() {
         lede="Invite people into a world to play its characters or read it, and decide what each of them sees."
       />
 
-      <H2 id="story-or-game">Stories and games</H2>
+      <H2 id="world-types">World types</H2>
       <P>
         When you create a world, the new-world page asks{" "}
-        <Ui>Is this a story or a game?</Ui> A template chooses its own answer,
-        and you can change it. The answer decides what the app calls the people
-        you invite:
+        <Ui>What are you making?</Ui> A template chooses its own answer, and you
+        can change it. The answer decides what the app calls the people you
+        invite:
       </P>
       <List
         items={[
           <>
-            In <Ui>A story</Ui>, such as a novel series or a screenplay, you are
-            the Author, and you invite Readers, who read the world and comment.
-            Readers usually play no characters.
+            In a <Ui>Story</Ui>, such as a novel series, a film, or a TV series,
+            you are the Author, and you invite Readers, who read the world and
+            comment. Readers usually play no characters.
           </>,
           <>
-            In <Ui>A game</Ui>, such as a tabletop campaign, you are the GM, and
-            you invite Players, who each play the characters you give them.
+            In a <Ui>Tabletop game</Ui>, you are the GM, and you invite Players,
+            who each play the characters you give them.
+          </>,
+          <>
+            In a <Ui>Video game</Ui>, you are the Designer, and you invite
+            Readers, who read the world and comment, like a story&apos;s.
           </>,
         ]}
       />
       <P>
-        The roles work the same way in both. This guide says GMs and players; in
-        a story, read Authors and Readers. Inviting other GMs or Authors to run
-        the world with you arrives with the Team plan. The owner and GMs with
-        admin rights can change the answer later from the menu at the top of the{" "}
-        <Ui>Members</Ui> page.
+        The roles work the same way in all three. This guide says GMs and
+        players; in a story or a video game, read Authors or Designers, and
+        Readers. Inviting other GMs, Authors, or Designers to run the world with
+        you arrives with the Team plan. The owner and GMs with admin rights can
+        change the type later on the world&apos;s setup page. Changing it keeps
+        everything in the world.
       </P>
 
       <H2 id="roles">Roles and admin rights</H2>
@@ -86,15 +91,15 @@ export default function MembersDocsPage() {
         Worlds shared with you are listed under <Ui>Shared with you</Ui> on your
         worlds page. A player who opens a world sees a home page with{" "}
         <Ui>My characters</Ui>, <Ui>My notes</Ui>, and <Ui>Recent comments</Ui>,
-        and in a game, <Ui>Session notes</Ui>.
+        and in a tabletop game, <Ui>Session notes</Ui>.
       </P>
 
       <H2 id="invite">Invite people</H2>
       <P>
         You invite each person by their email address. Loreum emails them a link
-        that only the Loreum account using that address can accept. The owner
-        and GMs with admin rights can invite players. Inviting other GMs arrives
-        with the Team plan.
+        that only someone who receives mail at that address can accept. The
+        owner and GMs with admin rights can invite players. Inviting other GMs
+        arrives with the Team plan.
       </P>
       <Steps
         items={[
@@ -106,8 +111,9 @@ export default function MembersDocsPage() {
             <Ui>Arrives with the Team plan</Ui>.
           </>,
           <>
-            Type their address under <Ui>Email</Ui>. In a game you can choose
-            the player&apos;s <Ui>Character</Ui> now, or <Ui>Assign later</Ui>.
+            Type their address under <Ui>Email</Ui>. In a tabletop game you can
+            choose the player&apos;s <Ui>Character</Ui> now, or{" "}
+            <Ui>Assign later</Ui>.
           </>,
           <>
             Choose when the link expires under <Ui>Link expires</Ui> (1, 7, or
@@ -123,15 +129,19 @@ export default function MembersDocsPage() {
       </P>
       <P>
         Someone who opens the link sees <Ui>Join</Ui>, the world&apos;s name,
-        and the address the invite is for, partly hidden. They need a Loreum
-        account with that address, and they can choose{" "}
+        and the address the invite is for, partly hidden. They can choose{" "}
         <Ui>Create a free account</Ui> there, or <Ui>Sign in to accept</Ui>. If
-        Loreum asks them to verify the address, they return to the invite
-        afterwards. To use the invited address, they can choose a Google account
-        with that address, or, where Discord or LinkedIn sign-in is on, sign up
-        with it and change the address on the page that asks for a code. Someone
-        signed in with another account sees which address the invite is for and
-        can sign out. Joining as a player is free for them.
+        Loreum asks them to verify their account&apos;s address, they return to
+        the invite afterwards. Joining as a player is free for them.
+      </P>
+      <P>
+        Their account can use another address. If you invite a work address and
+        they sign in with a personal Google account, they choose{" "}
+        <Ui>Email a code to the invited address</Ui>, type the 6-digit code from
+        that email, and join with the account they are signed in to. A code
+        works for 15 minutes. The Members page then shows the address of the
+        account that joined. If the server that runs Loreum doesn&apos;t send
+        email, only an account with the invited address can accept.
       </P>
       <P>
         Pending invites appear on the Members page by address, as{" "}
@@ -148,7 +158,8 @@ export default function MembersDocsPage() {
       </P>
       <P>
         To keep invite emails from being misused, an account can send 30 a day
-        and an address can receive 3 a day.
+        and an address can receive 3 a day, and 10 invite codes. One account can
+        ask for 10 codes a day, 5 of them to the same address.
       </P>
 
       <H2 id="members-page">The Members page</H2>
@@ -188,15 +199,15 @@ export default function MembersDocsPage() {
       <H2 id="setup">Game setup</H2>
       <P>
         <Ui>Game setup</Ui> in the world sidebar (<Ui>Reader setup</Ui> in a
-        story) has everything that decides what players see and can do. Changes
-        save as you make them, and everything except the wiki&apos;s sheets
-        needs admin rights.
+        story or a video game) has everything that decides what players see and
+        can do. Changes save as you make them, and everything except the
+        wiki&apos;s sheets needs admin rights.
       </P>
       <List
         items={[
-          <>Whether the world is a game or a story.</>,
+          <>The world&apos;s type.</>,
           <>
-            In a game, whether players see{" "}
+            In a tabletop game, whether players see{" "}
             <Ui>Each other&apos;s character sheets</Ui> (on at first) and{" "}
             <Ui>NPC sheets</Ui> (off at first). An NPC is any character with no
             player. With NPC sheets off, players see an NPC&apos;s page and
@@ -240,8 +251,8 @@ export default function MembersDocsPage() {
           "Secret other names, secret status changes, and every record's Secrets field are left out.",
           "What the story cutoff hides is left out.",
           "The storyboard, the style guide, and the world's settings are left out, so players see no plotlines, works, chapters, or scenes.",
-          "In a game, players see each other's character sheets, and not NPCs' sheets, unless the GM changes that in Game setup. Where a sheet is hidden, its summary fields still show.",
-          "Other types' sheets, and every sheet in a story, follow the type's Show the sheet on the public wiki switch.",
+          "In a tabletop game, players see each other's character sheets, and not NPCs' sheets, unless the GM changes that in Game setup. Where a sheet is hidden, its summary fields still show.",
+          "Other types' sheets, and every sheet in other worlds, follow the type's Show the sheet on the public wiki switch.",
         ]}
       />
       <P>
@@ -311,13 +322,14 @@ export default function MembersDocsPage() {
       <List
         items={[
           <>
-            <Ui>To the table</Ui> (<Ui>To everyone</Ui> in a story): everyone
-            who can read the record.
+            <Ui>To the table</Ui> (<Ui>To everyone</Ui> in a story or a video
+            game): everyone who can read the record.
           </>,
           <>
-            <Ui>To the GM only</Ui> (<Ui>To the authors only</Ui> in a story):
-            the owner and GMs, the writer, and the writer of the comment it
-            answers, so a player sees the GM&apos;s reply to their question.
+            <Ui>To the GM only</Ui> (<Ui>To the authors only</Ui> in a story,{" "}
+            <Ui>To the designers only</Ui> in a video game): the owner and GMs,
+            the writer, and the writer of the comment it answers, so a player
+            sees the GM&apos;s reply to their question.
           </>,
         ]}
       />
@@ -343,19 +355,20 @@ export default function MembersDocsPage() {
             the owner and the GMs.
           </>,
           <>
-            <Ui>You and the GMs</Ui> (<Ui>You and the authors</Ui> in a story).
+            <Ui>You and the GMs</Ui> (<Ui>You and the authors</Ui> in a story,{" "}
+            <Ui>You and the designers</Ui> in a video game).
           </>,
           <>
-            <Ui>The party</Ui> (<Ui>Everyone in the world</Ui> in a story):
-            everyone in the world reads it. Admins can turn a player&apos;s
-            party notes off with the <Ui>Party notes</Ui> switch.
+            <Ui>The party</Ui> (<Ui>Everyone in the world</Ui> in a story or a
+            video game): everyone in the world reads it. Admins can turn a
+            player&apos;s party notes off with the <Ui>Party notes</Ui> switch.
           </>,
         ]}
       />
       <P>
         Notes stay out of the world&apos;s history and never change its records.
-        The list can show <Ui>All</Ui> notes or <Ui>Mine</Ui>, and in a game,{" "}
-        <Ui>Sessions</Ui>.
+        The list can show <Ui>All</Ui> notes or <Ui>Mine</Ui>, and in a tabletop
+        game, <Ui>Sessions</Ui>.
       </P>
 
       <H3 id="session-notes">Session notes</H3>

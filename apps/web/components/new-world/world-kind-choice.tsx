@@ -1,25 +1,18 @@
 "use client";
 
 import type { WorldKind } from "@loreum/types";
+import { WORLD_KINDS } from "@/lib/members";
 import { cn } from "@/lib/utils";
 
-const KINDS: { value: WorldKind; name: string; roles: string }[] = [
-  {
-    value: "STORY",
-    name: "A story",
-    roles: "You're the author, and you invite Readers.",
-  },
-  {
-    value: "GAME",
-    name: "A game",
-    roles: "You're the GM, and you invite Players.",
-  },
-];
+const ROLES: Record<WorldKind, string> = {
+  STORY: "You're the author, and you invite Readers.",
+  TABLETOP: "You're the GM, and you invite Players.",
+  VIDEO_GAME: "You're the designer, and you invite Readers.",
+};
 
 /**
- * Asks whether a new world is a story or a game, which decides what the
- * people the owner invites are called and whether those who aren't
- * Authors/GMs play characters. The owner and Authors/GMs with admin rights
+ * Asks what a new world is for, which decides what the people the owner
+ * invites are called and whether they play characters. The owner and Authors/GMs with admin rights
  * can change it later on the world's setup page.
  */
 export function WorldKindChoice({
@@ -34,10 +27,10 @@ export function WorldKindChoice({
   return (
     <fieldset className="space-y-2" disabled={disabled}>
       <legend className="text-sm font-medium leading-none">
-        Is this a story or a game?
+        What are you making?
       </legend>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {KINDS.map((kind) => {
+      <div className="grid gap-2 sm:grid-cols-3">
+        {WORLD_KINDS.map((kind) => {
           const id = `world-kind-${kind.value.toLowerCase()}`;
           return (
             <label
@@ -63,7 +56,7 @@ export function WorldKindChoice({
                   id={`${id}-roles`}
                   className="mt-0.5 block text-xs text-muted-foreground"
                 >
-                  {kind.roles}
+                  {ROLES[kind.value]}
                 </span>
               </span>
             </label>
@@ -71,12 +64,10 @@ export function WorldKindChoice({
         })}
       </div>
       <p className="text-xs text-muted-foreground">
-        A novel series or a screenplay is a story; a tabletop campaign is a
-        game. Readers in a story read and comment but don&apos;t play
-        characters; in a game, each Player plays the characters you give them.
-        For example, a friend reading your draft is a Reader, and someone
-        playing Kael at your table is a Player. You, and anyone you give admin
-        rights, can change this later on the world&apos;s setup page.
+        Novels, films, and TV series are stories. Readers read the world and
+        comment on it. In a tabletop game, each Player plays the characters you
+        give them. You, and anyone you give admin rights, can change this later
+        on the world&apos;s setup page.
       </p>
     </fieldset>
   );

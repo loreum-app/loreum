@@ -452,6 +452,12 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "World types",
+        description:
+          "Make a story, a tabletop game, or a video game, each with its own names for the people in it and the settings it needs",
+        status: "done",
+      },
+      {
         title: "Players and their characters",
         description:
           "Players read the world without its secrets and edit their own characters and nothing else",
@@ -490,7 +496,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Email invitations",
         description:
-          "Invite people by email address; only the account with that address can accept",
+          "Invite people by email address; only someone who receives mail there can accept",
         status: "done",
       },
       {
@@ -504,8 +510,14 @@ const phases: RoadmapPhase[] = [
     version: "v0.14",
     name: "Maps and game design",
     description:
-      "Maps, knowledge, and tools for RPG designers and game masters.",
+      "Maps, knowledge, and tools for game designers, game masters, and screenwriters.",
     items: [
+      {
+        title: "Work formats",
+        description:
+          "Mark a work as a novel, film, TV season, or game, and its parts are named to match, such as episodes or missions",
+        status: "planned",
+      },
       {
         title: "Quest flowchart",
         description: "A branching narrative editor built on a node graph",

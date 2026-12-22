@@ -25,7 +25,12 @@ import { Switch } from "@loreum/ui/switch";
 import { startViewingAs } from "@/lib/view-as-actions";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
-import { roleLabel, setupLabel, withArticle } from "@/lib/members";
+import {
+  playedAtTable,
+  roleLabel,
+  setupLabel,
+  withArticle,
+} from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
@@ -516,7 +521,7 @@ export function MembersPanel() {
 
       <p className="text-xs text-muted-foreground">
         {author}s can edit everything in the world.{" "}
-        {world.kind === "GAME"
+        {playedAtTable(world.kind)
           ? `${player}s will edit only the characters assigned to them.`
           : `${player}s will read the world and comment.`}{" "}
         {isOwner

@@ -15,7 +15,7 @@ import type {
 import { PROJECT_THEMES } from "./project-theme";
 
 const VISIBILITY = ["PRIVATE", "PUBLIC", "UNLISTED"] as const;
-export const WORLD_KINDS = ["STORY", "GAME"] as const;
+export const WORLD_KINDS = ["STORY", "TABLETOP", "VIDEO_GAME"] as const;
 
 export class UpdateProjectDto implements UpdateProjectRequest {
   @ApiPropertyOptional({ example: "Echo Chronicles" })
@@ -57,7 +57,7 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @ApiPropertyOptional({
     enum: WORLD_KINDS,
     description:
-      "A story or a game; decides what members are called (Authors and Readers, or GMs and Players). A plain setting: no history entry, no undo.",
+      "The world's type: STORY (Authors and Readers), TABLETOP (GMs and Players), or VIDEO_GAME (Designers and Readers). A plain setting: no history entry, no undo.",
   })
   @IsOptional()
   @IsEnum(WORLD_KINDS)
@@ -65,7 +65,7 @@ export class UpdateProjectDto implements UpdateProjectRequest {
 
   @ApiPropertyOptional({
     description:
-      "Games only: whether players see the whole sheet of each other's characters. A plain setting: no history entry, no undo.",
+      "Tabletop games only: whether players see the whole sheet of each other's characters. A plain setting: no history entry, no undo.",
   })
   @IsOptional()
   @IsBoolean()
@@ -73,7 +73,7 @@ export class UpdateProjectDto implements UpdateProjectRequest {
 
   @ApiPropertyOptional({
     description:
-      "Games only: whether players see the whole sheet of characters no player has (NPCs). A plain setting: no history entry, no undo.",
+      "Tabletop games only: whether players see the whole sheet of characters no player has (NPCs). A plain setting: no history entry, no undo.",
   })
   @IsOptional()
   @IsBoolean()

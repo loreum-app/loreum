@@ -184,6 +184,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: who plays which character.",
   "DELETE projects/:projectSlug/members/:memberId":
     "Membership, session-only: removing a member.",
+  "POST invites/:token/code":
+    "Account-level: the code that accepts an invite in the browser.",
   "POST invites/:token/accept":
     "Account-level: joining a world in the browser.",
 };

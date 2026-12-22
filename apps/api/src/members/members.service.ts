@@ -7,9 +7,9 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { createHash } from "node:crypto";
 import type {
   AcceptedInvite,
   CreatedInvite,
@@ -50,9 +50,9 @@ import type {
 import {
   enabledOAuthProviders,
   OAUTH_PROVIDER_NAMES,
-  trustsEmailVerification,
 } from "../auth/oauth/providers";
-import { inviteEmail, inviteSendKey } from "./invite-email";
+import { addressLimitKey, InviteCodes } from "./invite-codes";
+import { inviteCodeEmail, inviteEmail, inviteSendKey } from "./invite-email";
 import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
 
@@ -120,6 +120,7 @@ export class MembersService {
     private clock: Clock,
     private events: EventEmitter2,
     private limits: RedisThrottlerStorage,
+    private codes: InviteCodes,
   ) {}
 
   /** The members page: everyone in the world, live invites, and the plan's limits. */
@@ -521,6 +522,10 @@ export class MembersService {
         ? {
             hint: maskEmail(invite.email),
             matchesYou: viewer ? sameEmail(viewer.email, invite.email) : null,
+            canEmailCode: this.config.mail.userEmailEnabled,
+            codeSent:
+              viewer !== null &&
+              (await this.codes.pending(invite.id, viewer.id)),
           }
         : null,
       yourWorldSlug: belongs ? slug : null,
@@ -530,18 +535,29 @@ export class MembersService {
   /**
    * Joins the signed-in user to the invite's world. A member who was removed
    * comes back with the invite's role. Refused, without using up the link,
-   * when the link no longer works, it is for another address or the
-   * account's address isn't verified, the user already belongs to the world,
-   * or the owner's plan has no seat or place for them.
+   * when the link no longer works, the account's address isn't verified, it
+   * isn't the invited one and `code` isn't the code emailed there
+   * (sendInviteCode), the user already belongs to the world, or the owner's
+   * plan has no seat or place for them.
    */
-  async accept(token: string, userId: string): Promise<AcceptedInvite> {
+  async accept(
+    token: string,
+    userId: string,
+    code?: string,
+  ): Promise<AcceptedInvite> {
     const tokenHash = hashSecret(token);
     const found = await this.prisma.worldInvite.findUnique({
       where: { tokenHash },
-      select: { project: { select: { ownerId: true } } },
+      include: { project: { select: { ownerId: true } } },
     });
     if (!found) throw new NotFoundException("This invite link doesn't exist.");
     const ownerId = found.project.ownerId;
+    let codeHash: string | null = null;
+    if (code !== undefined) {
+      // Before the code, so a closed invite is named as the reason.
+      this.assertOpen(found);
+      codeHash = await this.codes.check(found.id, userId, code);
+    }
 
     const { accepted, opened } = await this.prisma.$transaction(async (tx) => {
       await lockAccount(tx, ownerId);
@@ -562,8 +578,7 @@ export class MembersService {
         },
       });
       const { project } = invite;
-      const state = this.inviteState(invite);
-      if (state !== "open") throw new GoneException(GONE_MESSAGES[state]);
+      this.assertOpen(invite);
       if (project.ownerId === userId) {
         throw new ConflictException(`You own ${project.name}.`);
       }
@@ -572,14 +587,16 @@ export class MembersService {
         where: { id: userId },
         select: { email: true, emailVerified: true },
       });
-      if (!sameEmail(user.email, invite.email!)) {
-        throw new ForbiddenException(
-          `This invite is for ${maskEmail(invite.email!)}. Sign in with the Loreum account that uses that address.`,
-        );
-      }
       if (!user.emailVerified) {
         throw new ForbiddenException(
           "Verify your email address, then accept the invite.",
+        );
+      }
+      if (codeHash !== null) {
+        await this.codes.consume(tx, invite.id, userId, codeHash);
+      } else if (!sameEmail(user.email, invite.email)) {
+        throw new ForbiddenException(
+          `This invite is for ${maskEmail(invite.email)}. Enter the code emailed to that address, or sign in with the Loreum account that uses it.`,
         );
       }
       const existing = await this.lockMembership(tx, project.id, userId);
@@ -667,6 +684,75 @@ export class MembersService {
     });
     await this.notifyIfOpened(ownerId, opened);
     return accepted;
+  }
+
+  /**
+   * Emails a code to the invited address that lets the signed-in account,
+   * whose own address is another one, accept the invite. Whoever enters it
+   * reads the invited address's mail, so a forwarded link alone still
+   * admits nobody. The account's own address doesn't change.
+   */
+  async sendInviteCode(token: string, userId: string): Promise<void> {
+    if (!this.config.mail.userEmailEnabled) {
+      throw new ServiceUnavailableException(
+        "This server doesn't send email. Sign in with the account that uses the invited address.",
+      );
+    }
+    const tokenHash = hashSecret(token);
+    const found = await this.prisma.worldInvite.findUnique({
+      where: { tokenHash },
+      select: { project: { select: { ownerId: true } } },
+    });
+    if (!found) throw new NotFoundException("This invite link doesn't exist.");
+
+    const message = await this.prisma.$transaction(async (tx) => {
+      // Under the lock revoking and accepting take, so no code is made for
+      // an invite that has just closed, and sends are counted one by one.
+      await lockAccount(tx, found.project.ownerId);
+      const invite = await tx.worldInvite.findUnique({
+        where: { tokenHash },
+        include: {
+          project: { select: { id: true, name: true, ownerId: true } },
+        },
+      });
+      if (!invite) {
+        throw new NotFoundException("This invite link doesn't exist.");
+      }
+      const { project } = invite;
+      this.assertOpen(invite);
+      if (project.ownerId === userId) {
+        throw new ConflictException(`You own ${project.name}.`);
+      }
+      const existing = await this.lockMembership(tx, project.id, userId);
+      if (existing && existing.status !== "REMOVED") {
+        throw new ConflictException(
+          `You're already a member of ${project.name}.`,
+        );
+      }
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { email: true, emailVerified: true },
+      });
+      if (!user.emailVerified) {
+        throw new ForbiddenException(
+          "Verify your email address, then accept the invite.",
+        );
+      }
+      if (sameEmail(user.email, invite.email)) {
+        throw new ConflictException(
+          "This invite is for your address, so you can join without a code.",
+        );
+      }
+      const { code, sentAt } = await this.codes.create(tx, invite, userId);
+      return inviteCodeEmail({
+        // One email per code, however often the job is tried.
+        sendKey: `${invite.id}:${userId}:${sentAt.toISOString()}`,
+        to: invite.email,
+        worldName: project.name,
+        code,
+      });
+    });
+    this.events.emit("email.send", message);
   }
 
   /**
@@ -879,6 +965,14 @@ export class MembersService {
     return "open";
   }
 
+  /** Refuses an invite that no longer works. An open invite names an address. */
+  private assertOpen<T extends Parameters<MembersService["inviteState"]>[0]>(
+    invite: T,
+  ): asserts invite is T & { email: string } {
+    const state = this.inviteState(invite);
+    if (state !== "open") throw new GoneException(GONE_MESSAGES[state]);
+  }
+
   private liveInvites(projectId: string): Promise<InviteRow[]> {
     return this.prisma.worldInvite
       .findMany({
@@ -891,19 +985,6 @@ export class MembersService {
         orderBy: { createdAt: "asc" },
       })
       .then((rows) => rows.filter((row) => row.uses < row.maxUses));
-  }
-
-  /** The sign-in providers that are on, by name, for the invite email. */
-  private signInProviders(): { direct: string[]; byCode: string[] } {
-    const providers = enabledOAuthProviders(this.config);
-    return {
-      direct: providers
-        .filter(trustsEmailVerification)
-        .map((p) => OAUTH_PROVIDER_NAMES[p]),
-      byCode: providers
-        .filter((p) => !trustsEmailVerification(p))
-        .map((p) => OAUTH_PROVIDER_NAMES[p]),
-    };
   }
 
   private inviteUrl(token: string): string {
@@ -936,7 +1017,9 @@ export class MembersService {
           role: invite.role,
           url,
           expiresAt: invite.expiresAt,
-          signIn: this.signInProviders(),
+          signInProviders: enabledOAuthProviders(this.config).map(
+            (provider) => OAUTH_PROVIDER_NAMES[provider],
+          ),
         }),
       );
     }
@@ -947,9 +1030,7 @@ export class MembersService {
    * Counts one invite email against the sender's and the address's daily
    * limits, in one atomic step each in the rate limiter's storage, so
    * parallel invites can't pass them together. Like the request limits, the
-   * count allows everything while Redis is unavailable. The address is
-   * counted by its hash, so the storage holds no address, and without any
-   * +tag, so sam+1@ and sam+2@ share sam@'s limit.
+   * count allows everything while Redis is unavailable.
    */
   private async reserveInviteEmail(
     senderId: string,
@@ -969,7 +1050,7 @@ export class MembersService {
       );
     }
     const address = await this.limits.reserve(
-      `address:${createHash("sha256").update(withoutTag(email)).digest("hex")}`,
+      addressLimitKey(email),
       1,
       DAY_MS,
       INVITE_EMAILS_PER_ADDRESS_PER_DAY,
@@ -1168,17 +1249,6 @@ function assertPlayerPlace(
         : `${worldName} has all the ${players} its plan allows (${limit}).`,
     );
   }
-}
-
-/**
- * An address with any +tag removed from its name: "sam+1@example.com" is
- * "sam@example.com". Only for counting toward limits; acceptance compares
- * the whole address.
- */
-function withoutTag(email: string): string {
-  const at = email.lastIndexOf("@");
-  const plus = email.indexOf("+");
-  return plus > 0 && plus < at ? email.slice(0, plus) + email.slice(at) : email;
 }
 
 /** Addresses compare without regard to case; invites store them lowercased. */

@@ -1,4 +1,13 @@
-import { Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { User } from "../auth/decorators/user.decorator";
 import {
@@ -7,6 +16,7 @@ import {
 } from "../auth/guards/jwt-auth.guard";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { CollaborationEnabledGuard } from "./collaboration.guard";
+import { AcceptInviteDto } from "./dto/accept-invite.dto";
 import { MembersService } from "./members.service";
 
 /**
@@ -27,12 +37,32 @@ export class InvitesController {
     return this.members.preview(token, user ?? null);
   }
 
+  @Post("code")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      "Email a code to the invited address, for an account with another address",
+  })
+  async sendCode(
+    @Param("token") token: string,
+    @User() user: AuthUser,
+  ): Promise<void> {
+    await this.members.sendInviteCode(token, user.id);
+  }
+
   @Post("accept")
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Join the world an invite link is for" })
-  accept(@Param("token") token: string, @User() user: AuthUser) {
-    return this.members.accept(token, user.id);
+  accept(
+    @Param("token") token: string,
+    @User() user: AuthUser,
+    // Undefined when the request has no body.
+    @Body() dto?: AcceptInviteDto,
+  ) {
+    return this.members.accept(token, user.id, dto?.code);
   }
 }
 

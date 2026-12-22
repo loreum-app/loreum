@@ -76,7 +76,7 @@ function renderPanel() {
   return render(
     <CommentPanel
       projectSlug="saltmere"
-      kind="GAME"
+      kind="TABLETOP"
       targetModel="Entity"
       targetId="kael"
       place="workspace"

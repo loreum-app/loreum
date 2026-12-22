@@ -11,9 +11,9 @@ import type { FieldDefinition } from "./field-schema";
  * the type's summary fields: no sheet fields, no calculated values, and no
  * values kept from removed fields.
  *
- * In a game, the GM decides which characters' sheets players see with two
+ * In a tabletop game, the GM decides which characters' sheets players see with two
  * world settings: one for the party's characters and one for NPCs. For every
- * other type, for a story's readers, and for the public wiki, the type's
+ * other type, for readers, and for the public wiki, the type's
  * "Show the sheet on the public wiki" switch (showSheetOnWiki) decides. The
  * wiki's article, a record's page and MCP reads for players, and records
  * read through a formula's link all apply the rule here.

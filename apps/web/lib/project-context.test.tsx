@@ -59,7 +59,7 @@ function member(overrides: Partial<MyWorldMembership> = {}): MyWorldMembership {
       slug: "ember-coast",
       name: "Ember Coast",
       description: null,
-      kind: "GAME",
+      kind: "TABLETOP",
       theme: "loreum",
       ownerName: "Dana",
     },

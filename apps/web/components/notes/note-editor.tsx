@@ -26,7 +26,7 @@ import { CommentMarkdown } from "@/components/comments/comment-markdown";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { noteAudienceLabel, recordHref } from "@/lib/comments";
-import { roleLabel } from "@/lib/members";
+import { playedAtTable, roleLabel } from "@/lib/members";
 import { formatSessionDate } from "./notes-list-section";
 
 const AUDIENCES: NoteAudience[] = ["PRIVATE", "GM", "PARTY"];
@@ -79,6 +79,8 @@ export function NoteEditor({
   // A note about an event the viewer can't read keeps it: they can't see it
   // to change it, and the API refuses to clear it for them.
   const eventHidden = note !== null && note.isSessionNote && !note.event;
+  // A note keeps its session when the world stops being a tabletop game.
+  const showSession = playedAtTable(kind) || note?.isSessionNote === true;
   const initialEventId = note?.event?.id ?? null;
   const initialSessionDate = note?.sessionDate ?? "";
 
@@ -309,43 +311,49 @@ export function NoteEditor({
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1.5">
-          <Label>Session about</Label>
-          {events && canEditSession && !eventHidden ? (
-            <Select
-              items={Object.fromEntries(events.map((e) => [e.id, e.name]))}
-              value={eventId}
-              onValueChange={(v) => setEventId(v ?? null)}
-            >
-              <SelectTrigger aria-label="Session about">
-                <SelectValue placeholder="Not a session note" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={null}>Not a session note</SelectItem>
-                {events.map((e) => (
-                  <SelectItem key={e.id} value={e.id}>
-                    {e.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <p className="py-2 text-sm text-muted-foreground">
-              {note?.event?.name ??
-                (eventHidden ? "An event you can't see" : "Not a session note")}
-            </p>
-          )}
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="note-session-date">Played on</Label>
-          <Input
-            id="note-session-date"
-            type="date"
-            value={sessionDate}
-            disabled={!canEditSession}
-            onChange={(e) => setSessionDate(e.target.value)}
-          />
-        </div>
+        {showSession && (
+          <>
+            <div className="space-y-1.5">
+              <Label>Session about</Label>
+              {events && canEditSession && !eventHidden ? (
+                <Select
+                  items={Object.fromEntries(events.map((e) => [e.id, e.name]))}
+                  value={eventId}
+                  onValueChange={(v) => setEventId(v ?? null)}
+                >
+                  <SelectTrigger aria-label="Session about">
+                    <SelectValue placeholder="Not a session note" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={null}>Not a session note</SelectItem>
+                    {events.map((e) => (
+                      <SelectItem key={e.id} value={e.id}>
+                        {e.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <p className="py-2 text-sm text-muted-foreground">
+                  {note?.event?.name ??
+                    (eventHidden
+                      ? "An event you can't see"
+                      : "Not a session note")}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="note-session-date">Played on</Label>
+              <Input
+                id="note-session-date"
+                type="date"
+                value={sessionDate}
+                disabled={!canEditSession}
+                onChange={(e) => setSessionDate(e.target.value)}
+              />
+            </div>
+          </>
+        )}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="note-body">Note</Label>

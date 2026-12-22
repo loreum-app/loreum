@@ -44,7 +44,7 @@ describe("Comments", () => {
     owner = await fixture.signIn("Dana");
     const project = await module
       .get(ProjectsService)
-      .create(owner.userId, { name: "Saltmere", kind: "GAME" });
+      .create(owner.userId, { name: "Saltmere", kind: "TABLETOP" });
     slug = project.slug;
     gm = await fixture.join(owner, slug, "AUTHOR", "Ravi");
     mira = await fixture.join(owner, slug, "PLAYER", "Mira");

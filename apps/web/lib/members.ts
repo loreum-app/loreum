@@ -7,22 +7,34 @@ import {
   playerCharacterIds,
   useMembership,
 } from "@/lib/membership-context";
-import type { WorldKind, WorldRole } from "@loreum/types";
+import {
+  WORLD_KIND_RULES,
+  type WorldKind,
+  type WorldRole,
+} from "@loreum/types";
 
-/**
- * What a role is called in a world: an Author/GM is a GM in a game and an
- * Author in a story; a player is a Player in a game and a Reader in a story.
- * Matches the API's roleLabel.
- */
+/** What a role is called in a world of this type. */
 export function roleLabel(kind: WorldKind, role: WorldRole): string {
   if (role === "OWNER") return "Owner";
-  if (role === "AUTHOR") return kind === "GAME" ? "GM" : "Author";
-  return kind === "GAME" ? "Player" : "Reader";
+  const rules = WORLD_KIND_RULES[kind];
+  return role === "AUTHOR" ? rules.author : rules.player;
 }
 
-/** What the page that sets up players (a story's readers) is called. */
+/** The world types, in the order pickers list them. */
+export const WORLD_KINDS: { value: WorldKind; name: string }[] = [
+  { value: "STORY", name: "Story" },
+  { value: "TABLETOP", name: "Tabletop game" },
+  { value: "VIDEO_GAME", name: "Video game" },
+];
+
+/** Whether people play this world at a table; see WorldKindRules. */
+export function playedAtTable(kind: WorldKind): boolean {
+  return WORLD_KIND_RULES[kind].playedAtTable;
+}
+
+/** What the page that sets up players (or readers) is called. */
 export function setupLabel(kind: WorldKind): string {
-  return kind === "GAME" ? "Game setup" : "Reader setup";
+  return playedAtTable(kind) ? "Game setup" : "Reader setup";
 }
 
 /** "a GM", "an Author", "a Player", "a Reader". */

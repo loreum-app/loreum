@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { inviteEmail } from "./invite-email";
+import { inviteCodeEmail, inviteEmail } from "./invite-email";
 
 const invite = {
   sendKey: "inv_1:3f9a0c",
   to: "sam@example.com",
   inviterName: "Dana Whitlock",
   worldName: "Saltmere",
-  worldKind: "GAME" as const,
+  worldKind: "TABLETOP" as const,
   role: "PLAYER" as const,
   url: "https://loreum.app/invite/lrmi_abc",
   expiresAt: new Date("2026-12-28T12:00:00.000Z"),
-  signIn: { direct: ["Google"], byCode: ["Discord", "LinkedIn"] },
+  signInProviders: ["Google", "Discord", "LinkedIn"],
 };
 
 describe("inviteEmail", () => {
-  it("names the inviter, world, role, link, expiry, and the address that can accept, and how to use it", () => {
+  it("names the inviter, world, role, link, expiry, and invited address, and how to accept with another address", () => {
     expect(inviteEmail(invite)).toEqual({
       kind: "WORLD_INVITE",
       periodKey: "inv_1:3f9a0c",
@@ -23,14 +23,14 @@ describe("inviteEmail", () => {
       text: [
         "Dana Whitlock invited you to join Saltmere on Loreum as a Player.",
         "Accept the invite: https://loreum.app/invite/lrmi_abc",
-        "The link works only for the Loreum account that uses sam@example.com. It expires on December 28, 2026 (UTC).",
+        "The invite is for sam@example.com and expires on December 28, 2026 (UTC).",
         [
           "To accept:",
           "1. Open the link.",
-          "2. Sign in, or create a free account, with sam@example.com.",
+          "2. Sign in, or create a free account, with Google, Discord, or LinkedIn.",
           "3. Choose Join Saltmere.",
         ].join("\n"),
-        "To use sam@example.com, choose a Google account with that address. You can also sign up with Discord or LinkedIn and change the address to sam@example.com on the page that asks for a code.",
+        "If your Loreum account uses another address, the invite page can email a code to sam@example.com. Enter it there to join.",
         "If you weren't expecting this invite, you can ignore this email.",
       ].join("\n\n"),
     });
@@ -39,11 +39,11 @@ describe("inviteEmail", () => {
   it("names only the sign-in providers that are on", () => {
     const email = inviteEmail({
       ...invite,
-      signIn: { direct: ["Google"], byCode: [] },
+      signInProviders: ["Google"],
     });
 
     expect(email.text).toContain(
-      "\n\nTo use sam@example.com, choose a Google account with that address.\n\n",
+      "\n2. Sign in, or create a free account, with Google.\n",
     );
     expect(email.text).not.toMatch(/Discord|LinkedIn/);
   });
@@ -114,5 +114,41 @@ describe("inviteEmail", () => {
 
     expect(subject).not.toContain("lrmi_abc");
     expect(subject).not.toContain("sam@example.com");
+  });
+});
+
+describe("inviteCodeEmail", () => {
+  it("carries the code in the text only, with no link", () => {
+    expect(
+      inviteCodeEmail({
+        sendKey: "inv_1:mira:2026-12-21T10:00:00.000Z",
+        to: "sam@example.com",
+        worldName: "Saltmere",
+        code: "042917",
+      }),
+    ).toEqual({
+      kind: "INVITE_CODE",
+      periodKey: "inv_1:mira:2026-12-21T10:00:00.000Z",
+      to: ["sam@example.com"],
+      subject: "Your Loreum invite code",
+      text: [
+        "Your code to join Saltmere on Loreum is 042917.",
+        "Enter it on the invite page to join with the account you're signed in to. It works for 15 minutes.",
+        "If you didn't ask for this code, don't share it. Someone else may have your invite link, and they can't join without the code.",
+      ].join("\n\n"),
+    });
+  });
+
+  it("uses neutral words for a world name a mail client would link", () => {
+    const email = inviteCodeEmail({
+      sendKey: "key",
+      to: "sam@example.com",
+      worldName: "Claim it at evil-prizes.com",
+      code: "042917",
+    });
+
+    expect(email.text.split("\n")[0]).toBe(
+      "Your code to join a world on Loreum is 042917.",
+    );
   });
 });

@@ -22,12 +22,8 @@ export interface InviteEmail {
   /** The invite link, with its token. */
   url: string;
   expiresAt: Date;
-  /**
-   * The sign-in providers that are on, by name: `direct` ones whose
-   * verification Loreum trusts, and `byCode` ones whose accounts prove
-   * their address with a code and can change it first.
-   */
-  signIn: { direct: string[]; byCode: string[] };
+  /** The sign-in providers that are on, by name. */
+  signInProviders: string[];
 }
 
 /**
@@ -60,34 +56,52 @@ export function inviteEmail(invite: InviteEmail): OutgoingMessage {
     text: [
       `${inviter} invited you to join ${world} on Loreum as ${withArticle(role)}.`,
       `Accept the invite: ${invite.url}`,
-      `The link works only for the Loreum account that uses ${invite.to}. It expires on ${expires} (UTC).`,
+      `The invite is for ${invite.to} and expires on ${expires} (UTC).`,
       [
         "To accept:",
         "1. Open the link.",
-        `2. Sign in, or create a free account, with ${invite.to}.`,
+        invite.signInProviders.length > 0
+          ? `2. Sign in, or create a free account, with ${oneOf(invite.signInProviders)}.`
+          : "2. Sign in, or create a free account.",
         worldName ? `3. Choose Join ${worldName}.` : "3. Choose Join.",
       ].join("\n"),
-      addressHelp(invite.to, invite.signIn),
+      `If your Loreum account uses another address, the invite page can email a code to ${invite.to}. Enter it there to join.`,
       "If you weren't expecting this invite, you can ignore this email.",
-    ]
-      .filter((paragraph) => paragraph !== "")
-      .join("\n\n"),
+    ].join("\n\n"),
   };
 }
 
-/** How to use the invited address, naming only providers that are on. The invite page says the same. */
-function addressHelp(
-  address: string,
-  { direct, byCode }: InviteEmail["signIn"],
-): string {
-  return [
-    direct.length > 0 &&
-      `To use ${address}, choose a ${direct.join(" or ")} account with that address.`,
-    byCode.length > 0 &&
-      `You can also sign up with ${byCode.join(" or ")} and change the address to ${address} on the page that asks for a code.`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+/** "Google", "Google or Discord", or "Google, Discord, or LinkedIn". */
+function oneOf(names: string[]): string {
+  if (names.length < 3) return names.join(" or ");
+  return `${names.slice(0, -1).join(", ")}, or ${names.at(-1)}`;
+}
+
+/**
+ * The email that carries the code letting an account with another address
+ * accept an invite. It holds no link, and the subject, which is recorded in
+ * outbound_emails, doesn't hold the code.
+ */
+export function inviteCodeEmail(message: {
+  /** Names this email in outbound_emails; one per code. */
+  sendKey: string;
+  /** The invited address. */
+  to: string;
+  worldName: string;
+  code: string;
+}): OutgoingMessage {
+  const world = safeName(message.worldName, MAX_WORLD_NAME_LENGTH) ?? "a world";
+  return {
+    kind: "INVITE_CODE",
+    periodKey: message.sendKey,
+    to: [message.to],
+    subject: "Your Loreum invite code",
+    text: [
+      `Your code to join ${world} on Loreum is ${message.code}.`,
+      "Enter it on the invite page to join with the account you're signed in to. It works for 15 minutes.",
+      "If you didn't ask for this code, don't share it. Someone else may have your invite link, and they can't join without the code.",
+    ].join("\n\n"),
+  };
 }
 
 /**

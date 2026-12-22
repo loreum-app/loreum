@@ -1,6 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MemberNoteView } from "@loreum/types";
+import type { MemberNoteView, WorldKind } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { NoteEditor } from "./note-editor";
 
@@ -59,11 +65,12 @@ function renderEditor(
   onSaved = vi.fn(),
   note: MemberNoteView = SESSION_NOTE,
   isAuthor = true,
+  kind: WorldKind = "TABLETOP",
 ) {
   render(
     <NoteEditor
       projectSlug="saltmere"
-      kind="GAME"
+      kind={kind}
       note={note}
       canWriteParty
       isAuthor={isAuthor}
@@ -77,6 +84,20 @@ function renderEditor(
 describe("NoteEditor", () => {
   beforeEach(() => {
     mockedApi.mockReset();
+  });
+
+  it("asks about a session only in a tabletop game, or on a note that has one", () => {
+    mockedApi.mockResolvedValue([]);
+    const plain = { ...SESSION_NOTE, event: null, isSessionNote: false };
+
+    renderEditor(vi.fn(), plain, true, "TABLETOP");
+    expect(screen.getByLabelText("Played on")).toBeInTheDocument();
+    cleanup();
+    renderEditor(vi.fn(), plain, true, "VIDEO_GAME");
+    expect(screen.queryByLabelText("Played on")).toBeNull();
+    cleanup();
+    renderEditor(vi.fn(), SESSION_NOTE, true, "VIDEO_GAME");
+    expect(screen.getByLabelText("Played on")).toBeInTheDocument();
   });
 
   it("says someone else saved the note when the API refuses an edit of an older copy", async () => {
@@ -167,7 +188,7 @@ describe("NoteEditor", () => {
     render(
       <NoteEditor
         projectSlug="saltmere"
-        kind="GAME"
+        kind="TABLETOP"
         note={{
           ...SESSION_NOTE,
           event: null,

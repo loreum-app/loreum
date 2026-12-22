@@ -1,15 +1,33 @@
 import type { ProjectTheme } from "../projects";
 
-/**
- * Whether a world is a story or a game. It decides what members are called:
- * Authors and Readers in a story, GMs and Players in a game.
- */
-export type WorldKind = "STORY" | "GAME";
+/** What a world is made for. Its rules are in WORLD_KIND_RULES. */
+export type WorldKind = "STORY" | "TABLETOP" | "VIDEO_GAME";
+
+export interface WorldKindRules {
+  /** What an AUTHOR member is called, and the owner's part in the world. */
+  author: string;
+  /** What a PLAYER member is called. */
+  player: string;
+  /**
+   * Whether people play the world at a table: members are assigned
+   * characters, write session notes, and see character sheets by the GM's
+   * party and NPC switches. Elsewhere they read the world, and sheets follow
+   * each type's public wiki switch.
+   */
+  playedAtTable: boolean;
+}
+
+/** Everything that differs between world types; the API and web app both read it. */
+export const WORLD_KIND_RULES: Record<WorldKind, WorldKindRules> = {
+  STORY: { author: "Author", player: "Reader", playedAtTable: false },
+  TABLETOP: { author: "GM", player: "Player", playedAtTable: true },
+  VIDEO_GAME: { author: "Designer", player: "Reader", playedAtTable: false },
+};
 
 /** A person's role in a world. The owner has no member row. */
 export type WorldRole = "OWNER" | "AUTHOR" | "PLAYER";
 
-/** AUTHOR is an Author/GM; PLAYER is a Player, or a Reader in a story. */
+/** AUTHOR is an Author/GM; PLAYER is a Player, or a Reader outside a tabletop game. */
 export type MemberRole = "AUTHOR" | "PLAYER";
 
 /** READ_ONLY: over the owner's plan limits; reads, edits nothing. */
@@ -250,14 +268,28 @@ export interface InvitePreview {
   /**
    * The address the invite is for, masked, such as "s•••@gmail.com", and
    * whether the signed-in, verified account has it (null when signed out).
+   * An account with another address accepts with a code emailed to this one:
+   * `canEmailCode` is false on a server that sends no email, and `codeSent`
+   * says the signed-in account has a code that still works.
    * Null for an outdated invite.
    */
-  emailLock: { hint: string; matchesYou: boolean | null } | null;
+  emailLock: {
+    hint: string;
+    matchesYou: boolean | null;
+    canEmailCode: boolean;
+    codeSent: boolean;
+  } | null;
   /**
    * The world's slug when the signed-in account already belongs to it, as
    * when someone opens their invite again after joining; otherwise null.
    */
   yourWorldSlug: string | null;
+}
+
+/** POST /invites/:token/accept */
+export interface AcceptInviteRequest {
+  /** From POST /invites/:token/code, for an account with another address. */
+  code?: string;
 }
 
 /** POST /invites/:token/accept */

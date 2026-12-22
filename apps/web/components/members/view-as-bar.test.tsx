@@ -29,7 +29,7 @@ function previewOf(
       slug: "saltmere",
       name: "Saltmere",
       description: null,
-      kind: "GAME",
+      kind: "TABLETOP",
       theme: "loreum",
       ownerName: "Dana",
     },

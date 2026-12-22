@@ -260,9 +260,9 @@ describe("BillingPanel", () => {
             authors: {
               limit: 1,
               count: 2,
-              kinds: ["GAME"],
+              kinds: ["TABLETOP"],
               worlds: [
-                { id: "w2", slug: "brine", name: "Brine", kind: "GAME" },
+                { id: "w2", slug: "brine", name: "Brine", kind: "TABLETOP" },
               ],
             },
             worlds: [

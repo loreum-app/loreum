@@ -25,10 +25,10 @@
 - A setup page gathers what your players see and can do: character sheets, the public wiki, the story cutoff, and each player's rights.
 - GMs choose whether players see each other's character sheets, and whether they see NPC sheets; new 5e campaign worlds also start with monsters' stat blocks hidden.
 - Worlds can have players or readers who join through invite links, with a Members page to manage their characters and rights; other GMs and Authors arrive with the Team plan.
-- Invites go to one email address: Loreum emails the link, and only the account with that verified address can accept it.
+- Invites go to one email address: Loreum emails the link, and an account with another address joins with a code sent to the invited one.
 - A player sees that they are a player in the sidebar, and which character is theirs.
-- A world is a story or a game, which decides whether its members are called Authors and Readers or GMs and Players.
-- The new-world page asks whether the world is a story or a game, with the template's answer chosen for you.
+- A world is a story, a tabletop game, or a video game, which decides what its members are called and which player settings it has.
+- The new-world page asks which type of world you are making, with the template's answer chosen for you.
 - Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.
 - Players can read everything in the world that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
 - Players can edit their own characters' text, other names, custom fields, and pictures, and see and undo their own changes in the history.

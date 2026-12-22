@@ -257,11 +257,11 @@ Create a new project.
 | `description` | string | no       | max 2000 chars                                   |
 | `visibility`  | enum   | no       | `PRIVATE` (default), `PUBLIC`, `UNLISTED`        |
 | `theme`       | enum   | no       | `loreum` (default), `flat`, `fantasy`, `console` |
-| `kind`        | enum   | no       | `STORY` (default) or `GAME`                      |
+| `kind`        | enum   | no       | `STORY` (default), `TABLETOP`, or `VIDEO_GAME`   |
 
 **Response:** 201, project object (slug auto-generated from name).
 
-`kind` says whether the world is a story or a game, which decides what members are called: Authors and Readers in a story, GMs and Players in a game. A world made from a template takes the template's kind unless the request sends one.
+`kind` is the world's type, which decides what members are called: Authors and Readers in a story, GMs and Players in a tabletop game, Designers and Readers in a video game. A world made from a template takes the template's kind unless the request sends one.
 
 #### `GET /projects` - Built
 
@@ -339,16 +339,16 @@ Whether the project may have a full export now, without starting one. The same p
 
 Update a project. Needs [admin rights](#world-access).
 
-| Field                   | Type    | Required | Validation                                                                                                              |
-| ----------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `name`                  | string  | no       | 1-100 chars                                                                                                             |
-| `description`           | string  | no       | max 2000 chars                                                                                                          |
-| `visibility`            | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                                                         |
-| `usePronouns`           | boolean | no       | The "Use pronouns" setting                                                                                              |
-| `theme`                 | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history.                                                        |
-| `kind`                  | enum    | no       | `STORY` or `GAME`. Not recorded in history.                                                                             |
-| `playersSeePartySheets` | boolean | no       | Games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
-| `playersSeeNpcSheets`   | boolean | no       | Games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
+| Field                   | Type    | Required | Validation                                                                                                                       |
+| ----------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                  | string  | no       | 1-100 chars                                                                                                                      |
+| `description`           | string  | no       | max 2000 chars                                                                                                                   |
+| `visibility`            | enum    | no       | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                                                                  |
+| `usePronouns`           | boolean | no       | The "Use pronouns" setting                                                                                                       |
+| `theme`                 | enum    | no       | `loreum`, `flat`, `fantasy`, `console`. Not recorded in history.                                                                 |
+| `kind`                  | enum    | no       | `STORY`, `TABLETOP`, or `VIDEO_GAME`. Not recorded in history.                                                                   |
+| `playersSeePartySheets` | boolean | no       | Tabletop games only: whether players see the whole sheet of each other's characters. True by default. Not recorded in history.   |
+| `playersSeeNpcSheets`   | boolean | no       | Tabletop games only: whether players see the whole sheet of characters no player has. False by default. Not recorded in history. |
 
 Project responses include `usePronouns`, which is false by default. While it is off, characters' `pronouns` read as null everywhere (REST, the public wiki, and MCP, which leaves the key out), and a create or update that sends `pronouns`, even null, is refused with 400. Turning it off keeps saved pronouns, and turning it on shows them again. The setting is saved without a history entry, so it can't be undone from History.
 
@@ -1260,7 +1260,7 @@ Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an 
 
 ### Members and invites
 
-These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed-in session: API keys and AI connections can't manage who belongs to a world, so none of these routes has an MCP tool. The levels are those of [World access](#world-access). Role names in messages follow the world's `kind`: Authors and Readers in a story, GMs and Players in a game.
+These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed-in session: API keys and AI connections can't manage who belongs to a world, so none of these routes has an MCP tool. The levels are those of [World access](#world-access). Role names in messages follow the world's `kind`: Authors and Readers in a story, GMs and Players in a tabletop game, Designers and Readers in a video game.
 
 #### `GET /projects/:projectSlug/members` - Built
 
@@ -1288,7 +1288,7 @@ Admin rights. Invites one email address, for one use.
 | `isAdmin`       | boolean | no       | Author/GM invites: join with admin rights. True by default            |
 | `characterId`   | string  | no       | Player invites: a character of this world, by id, assigned on joining |
 
-**Response:** `{ invite, url, emailSent }`. `url` is the link; it is returned only here, and the API keeps only its hash. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Only an account whose verified address is `email` can accept it.
+**Response:** `{ invite, url, emailSent }`. `url` is the link; it is returned only here, and the API keeps only its hash. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Accepting it takes an account whose verified address is `email`, or a code emailed there (`POST /invites/:token/code`).
 
 A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or its link replaced is not sent.
 
@@ -1306,11 +1306,15 @@ Admin rights; only the owner revokes an Author/GM invite. An invite that was alr
 
 #### `GET /invites/:token` - Built
 
-No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock, yourWorldSlug }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. `yourWorldSlug` is the world's slug when the signed-in caller already belongs to it, otherwise null. 404 for a token that doesn't exist.
+No authentication needed. What the invite page shows: `{ world: { name, kind }, role, isAdmin, invitedBy, character, state, emailLock, yourWorldSlug }`, where `state` is `open`, `expired`, `revoked`, `used_up`, or `outdated` (made before invites named an address). `emailLock` is `{ hint, matchesYou, canEmailCode, codeSent }`: `hint` is the invited address masked, such as `s•••@gmail.com`, and `matchesYou` says whether the signed-in, verified caller has that address, or is null for a caller who is signed out. `canEmailCode` is false on a server without `USER_EMAIL_ENABLED`, and `codeSent` says whether the caller has an invite code that still works. `yourWorldSlug` is the world's slug when the signed-in caller already belongs to it, otherwise null. 404 for a token that doesn't exist.
+
+#### `POST /invites/:token/code` - Built
+
+Signed-in session. Emails a 6-digit code to the invited address, for a caller whose own verified address is another one (204). The code works for 15 minutes and 5 tries, only for this invite and this caller, and replaces the caller's earlier code. `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code or past 5 an hour, and `429` past 10 codes a day to one address, 10 for one caller, or 5 for one caller to one address. 410 for an invite that no longer works; 409 when the caller owns the world, belongs to it, or has the invited address; 503 on a server without `USER_EMAIL_ENABLED`.
 
 #### `POST /invites/:token/accept` - Built
 
-Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't the invited one, compared without regard to case, or isn't verified; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or for an Author/GM invite before the Team plan. Someone who is already an Author/GM in another of the owner's worlds needs no new seat.
+Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A caller whose address isn't the invited one sends `{ "code": "042917" }` from the route above; 400 with `error: "code_wrong"`, or `"code_expired"` when the code expired, ran out of tries, was replaced, or was never sent. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't verified, or isn't the invited one, compared without regard to case, and no code is given; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or for an Author/GM invite before the Team plan. Someone who is already an Author/GM in another of the owner's worlds needs no new seat.
 
 #### `GET /memberships` - Built
 

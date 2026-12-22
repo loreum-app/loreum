@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Users } from "lucide-react";
 import type { MyWorldMembership } from "@loreum/types";
-import { roleLabel, withArticle } from "@/lib/members";
+import { playedAtTable, roleLabel, withArticle } from "@/lib/members";
 import { useOptionalBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import { RecentCommentsSection } from "@/components/comments/recent-comments-section";
 import { MyNotesSection } from "@/components/notes/my-notes-section";
@@ -20,7 +20,7 @@ export function PlayerHome({ membership }: { membership: MyWorldMembership }) {
     <div className="mx-auto max-w-3xl space-y-8 p-4 md:p-6">
       <WorldIntro membership={membership} />
       <MyCharacters membership={membership} />
-      {membership.world.kind === "GAME" && (
+      {playedAtTable(membership.world.kind) && (
         <SessionNotesSection
           projectSlug={membership.world.slug}
           kind={membership.world.kind}
@@ -57,13 +57,13 @@ function WorldIntro({ membership }: { membership: MyWorldMembership }) {
 }
 
 /**
- * The player's assigned characters, which they can edit. A story's Readers
+ * The player's assigned characters, which they can edit. Readers
  * usually have none, so the section shows for them only when they do.
  */
 function MyCharacters({ membership }: { membership: MyWorldMembership }) {
   const { world, characters } = membership;
   const iconColor = useOptionalBuiltInTypeColors()?.colors?.CHARACTER ?? null;
-  if (world.kind !== "GAME" && characters.length === 0) return null;
+  if (!playedAtTable(world.kind) && characters.length === 0) return null;
   return (
     <section aria-labelledby="my-characters">
       <h2 id="my-characters" className="eyebrow mb-3 text-muted-foreground">

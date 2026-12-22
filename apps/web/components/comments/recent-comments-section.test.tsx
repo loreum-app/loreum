@@ -40,7 +40,7 @@ describe("RecentCommentsSection", () => {
 
   it("shows a GM-only comment as plain words with its badge and a link to the record", async () => {
     mockedApi.mockResolvedValue([QUESTION]);
-    render(<RecentCommentsSection projectSlug="saltmere" kind="GAME" />);
+    render(<RecentCommentsSection projectSlug="saltmere" kind="TABLETOP" />);
 
     expect(
       await screen.findByText("Does Kael know the duke?"),
@@ -55,16 +55,22 @@ describe("RecentCommentsSection", () => {
     );
   });
 
-  it("calls a GM-only comment in a story world one for the authors", async () => {
-    mockedApi.mockResolvedValue([QUESTION]);
-    render(<RecentCommentsSection projectSlug="saltmere" kind="STORY" />);
+  it.each([
+    ["STORY", "To the authors only"],
+    ["VIDEO_GAME", "To the designers only"],
+  ] as const)(
+    "names who reads a private comment in a %s world",
+    async (kind, label) => {
+      mockedApi.mockResolvedValue([QUESTION]);
+      render(<RecentCommentsSection projectSlug="saltmere" kind={kind} />);
 
-    expect(await screen.findByText("To the authors only")).toBeInTheDocument();
-  });
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    },
+  );
 
   it("says when nobody has commented", async () => {
     mockedApi.mockResolvedValue([]);
-    render(<RecentCommentsSection projectSlug="saltmere" kind="GAME" />);
+    render(<RecentCommentsSection projectSlug="saltmere" kind="TABLETOP" />);
 
     expect(
       await screen.findByText("Nobody has commented yet."),

@@ -7,6 +7,7 @@ import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { AuthShell } from "@/components/auth-shell";
+import { CodeInput } from "@/components/code-input";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { safeReturnTo } from "@/lib/return-to";
@@ -204,17 +205,7 @@ export default function VerifyEmailPage() {
           </form>
         ) : (
           <form onSubmit={verify} className="space-y-3">
-            <Label htmlFor="verification-code">Code</Label>
-            <Input
-              id="verification-code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(event) =>
-                setCode(event.target.value.replace(/\D/g, ""))
-              }
-            />
+            <CodeInput id="verification-code" value={code} onChange={setCode} />
             <Button
               type="submit"
               size="lg"

@@ -6,7 +6,7 @@ import type { Visibility } from "./visibility";
 /**
  * A person's role in a world. The owner (Project.ownerId) is the world's
  * admin. An AUTHOR is an Author/GM, with or without admin rights; a PLAYER
- * is a player (a Reader in a story world). See
+ * is a player (a Reader outside tabletop games). See
  * docs/superpowers/specs/2026-12-15-collaboration-and-knowledge.md.
  */
 export type WorldRole = "OWNER" | "AUTHOR" | "PLAYER";

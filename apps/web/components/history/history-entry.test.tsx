@@ -194,7 +194,7 @@ describe("HistoryEntryItem", () => {
       visibility: "PRIVATE",
       ownerId: "u1",
       usePronouns: false,
-      kind: "GAME",
+      kind: "TABLETOP",
       playersSeePartySheets: true,
       playersSeeNpcSheets: false,
       theme: "loreum",

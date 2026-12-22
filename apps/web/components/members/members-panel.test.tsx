@@ -36,7 +36,7 @@ const SALTMERE: Project = {
   visibility: "PRIVATE",
   ownerId: "dana",
   usePronouns: false,
-  kind: "GAME",
+  kind: "TABLETOP",
   playersSeePartySheets: true,
   playersSeeNpcSheets: false,
   theme: "loreum",
@@ -88,7 +88,7 @@ function membersResponse(
   overrides: Partial<WorldMembersResponse> = {},
 ): WorldMembersResponse {
   return {
-    world: { slug: "saltmere", name: "Saltmere", kind: "GAME" },
+    world: { slug: "saltmere", name: "Saltmere", kind: "TABLETOP" },
     viewer,
     members: [DANA, RAVI, PRIYA, MIRA],
     invites: [],
@@ -419,7 +419,7 @@ describe("MembersPanel", () => {
     );
     expect(
       screen.getByText(
-        /The link works only for the Loreum account that uses sam@example\.com\./,
+        /This invite is for sam@example\.com\. To join with an account that uses another address, they need a code/,
       ),
     ).toBeInTheDocument();
     expect(mockedApi).toHaveBeenCalledWith(
