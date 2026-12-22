@@ -8,9 +8,12 @@ import { SiteFooter } from "./site-footer";
  * A project workspace is an app shell: full height, its own scroll area, and a
  * fixed sidebar. The marketing footer does not belong there — it sits in page
  * flow below the viewport, where the fixed sidebar overlaps it.
+ *
+ * "/projects/new" is an ordinary page; "new" is a reserved world slug
+ * (RESERVED_PROJECT_SLUGS in the API), so no workspace can have that path.
  */
 function isWorkspace(pathname: string): boolean {
-  return /^\/projects\/[^/]+(\/|$)/.test(pathname);
+  return /^\/projects\/(?!new(\/|$))[^/]+(\/|$)/.test(pathname);
 }
 
 export function SiteChrome() {

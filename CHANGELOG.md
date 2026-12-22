@@ -72,6 +72,7 @@
 - The public wiki no longer gives away a record that the story cutoff hides when a custom field links to it.
 - The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
 - Editing a journey's travelers, leaving date, or starting place now checks that everyone is at the starting place when it leaves, as recording one does.
+- The new world page scrolls again.
 
 ## [0.12.1] - 2026-12-17
 
