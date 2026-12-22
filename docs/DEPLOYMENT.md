@@ -452,6 +452,11 @@ note and needs a maintenance window.
   the signed format show without their sign, and 0.12.1 drops the format if
   it saves the type's fields.
 
+  Don't edit values of the new field types while rolled back, and tell
+  anyone who edits worlds with them. 0.12.1 accepts any text for a type it
+  doesn't know, so text saved into a pool or table field replaces the
+  stored pool or every row of the table, and 0.13.0 can't read it back.
+
   Before rolling back to a release older than 0.13.0:
   1. Set `COLLABORATION_ENABLED=false` and restart the 0.13.0 slot's API,
      so that slot, which keeps running after the switch, gives members no
