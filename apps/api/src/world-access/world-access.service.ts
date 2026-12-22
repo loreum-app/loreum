@@ -6,7 +6,7 @@ import {
 import type { Project, WorldMember } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
-import { Visibility } from "./visibility";
+import { Visibility, type PlayerSheetSettings } from "./visibility";
 import {
   canConnectMcp,
   grantAllows,
@@ -107,12 +107,47 @@ export class WorldAccessService {
     grant: WorldAccessGrant,
   ): Promise<Visibility> {
     if (grant.role !== "PLAYER") return Visibility.all();
+    const [ownCharacterIds, playerSheets] = await Promise.all([
+      grant.member ? this.characterIdsOf(grant.member.id) : [],
+      this.playerSheetsOf(projectId),
+    ]);
     return Visibility.load(this.prisma, projectId, {
       audience: "player",
-      ownCharacterIds: grant.member
-        ? await this.characterIdsOf(grant.member.id)
-        : [],
+      ownCharacterIds,
+      playerSheets,
     });
+  }
+
+  /**
+   * Which characters' sheets a game's players see, or null in a story,
+   * whose readers follow each type's wiki switch. Read on every request and
+   * never cached with the world's hidden records: assigning a character and
+   * changing these settings don't move the world's version.
+   */
+  private async playerSheetsOf(
+    projectId: string,
+  ): Promise<PlayerSheetSettings | null> {
+    const project = await this.prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: {
+        kind: true,
+        playersSeePartySheets: true,
+        playersSeeNpcSheets: true,
+      },
+    });
+    if (project.kind !== "GAME") return null;
+    const assigned = await this.prisma.characterAssignment.findMany({
+      where: {
+        projectId,
+        member: { role: "PLAYER", status: { not: "REMOVED" } },
+      },
+      select: { entityId: true },
+    });
+    return {
+      partyCharacterIds: new Set(assigned.map((row) => row.entityId)),
+      party: project.playersSeePartySheets,
+      npcs: project.playersSeeNpcSheets,
+    };
   }
 
   /**

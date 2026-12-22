@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { MoreHorizontal, Plus, SlidersHorizontal } from "lucide-react";
 import type {
   CreatedInvite,
   Entity,
@@ -13,7 +13,7 @@ import type {
   WorldMembersResponse,
   WorldMemberView,
 } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,19 +21,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@loreum/ui/select";
 import { Switch } from "@loreum/ui/switch";
 import { startViewingAs } from "@/lib/view-as-actions";
 import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
-import { usePlainProjectSetting } from "@/lib/use-plain-project-setting";
-import { roleLabel, withArticle } from "@/lib/members";
+import { roleLabel, setupLabel, withArticle } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
@@ -75,9 +67,7 @@ export function MembersPanel() {
     made: "resent" | "replaced";
   } | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
-  const [abilityError, setAbilityError] = useState<string | null>(null);
   const [keepError, setKeepError] = useState<string | null>(null);
-  const kind = usePlainProjectSetting("kind");
 
   const load = useCallback(
     () =>
@@ -292,67 +282,20 @@ export function MembersPanel() {
       </DropdownMenu>
     ) : null;
 
-  /** Turns one of a player's abilities on or off, then shows the saved row. */
-  const setAbility = async (
-    m: WorldMemberView,
-    ability: keyof WorldMemberView["abilities"],
-    on: boolean,
-  ) => {
-    setAbilityError(null);
-    try {
-      const saved = await api<WorldMemberView>(memberUrl(m, "/abilities"), {
-        method: "PATCH",
-        body: JSON.stringify({ [ability]: on }),
-      });
-      setData((current) =>
-        current
-          ? {
-              ...current,
-              members: current.members.map((x) =>
-                x.userId === saved.userId ? saved : x,
-              ),
-            }
-          : current,
-      );
-    } catch (err) {
-      setAbilityError(
-        err instanceof ApiError
-          ? err.message
-          : `Couldn't change ${firstName(m.name)}'s rights.`,
-      );
-    }
-  };
-
-  const playerRights = (m: WorldMemberView) => {
-    const abilities = [
-      { key: "comment", label: "Comment" },
-      { key: "partyNotes", label: "Party notes" },
-      { key: "connectAi", label: "AI apps" },
-    ] as const;
-    if (!viewer.isAdmin) {
-      return (
-        <span className="text-xs">
-          {abilities
-            .map((a) => `${a.label} ${m.abilities[a.key] ? "on" : "off"}`)
-            .join(" · ")}
-        </span>
-      );
-    }
-    return (
-      <div className="flex flex-col gap-1.5">
-        {abilities.map((a) => (
-          <div key={a.key} className="flex items-center gap-2 text-xs">
-            <Switch
-              checked={m.abilities[a.key]}
-              aria-label={`${a.label} for ${m.name}`}
-              onCheckedChange={(on) => void setAbility(m, a.key, on)}
-            />
-            <span aria-hidden>{a.label}</span>
-          </div>
-        ))}
-      </div>
-    );
-  };
+  /** A player's switches in words; they are changed on the setup page. */
+  const playerRights = (m: WorldMemberView) => (
+    <span className="text-xs">
+      {(
+        [
+          ["Comment", m.abilities.comment],
+          ["Party notes", m.abilities.partyNotes],
+          ["AI apps", m.abilities.connectAi],
+        ] as const
+      )
+        .map(([label, on]) => `${label} ${on ? "on" : "off"}`)
+        .join(" · ")}
+    </span>
+  );
 
   const adminCell = (m: WorldMemberView) => {
     if (m.role === "OWNER") {
@@ -423,30 +366,14 @@ export function MembersPanel() {
           {allowance && <UsageLine allowance={allowance} kind={world.kind} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {viewer.isAdmin && (
-            <Select
-              value={world.kind}
-              disabled={kind.saving}
-              onValueChange={(v) => {
-                if (v === "STORY" || v === "GAME") void kind.save(v);
-              }}
+          {viewer.role !== "PLAYER" && (
+            <Link
+              href={`/projects/${world.slug}/setup`}
+              className={buttonVariants({ variant: "outline" })}
             >
-              <SelectTrigger aria-label="What this world is" className="w-auto">
-                <SelectValue>
-                  {(v: string) =>
-                    v === "GAME"
-                      ? "A game: GMs and Players"
-                      : "A story: Authors and Readers"
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="STORY">
-                  A story: Authors and Readers
-                </SelectItem>
-                <SelectItem value="GAME">A game: GMs and Players</SelectItem>
-              </SelectContent>
-            </Select>
+              <SlidersHorizontal className="size-4" />
+              {setupLabel(world.kind)}
+            </Link>
           )}
           {viewer.isAdmin && (
             <Button onClick={() => setInviteOpen(true)}>
@@ -456,11 +383,6 @@ export function MembersPanel() {
           )}
         </div>
       </div>
-      {kind.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {kind.error}
-        </p>
-      )}
 
       {limitNotice && (
         <LimitNoticeBanner
@@ -480,12 +402,6 @@ export function MembersPanel() {
           {adminNames} can invite people and change roles. Ask one of them if
           something here needs to change.
         </div>
-      )}
-
-      {abilityError && (
-        <p role="alert" className="text-sm text-destructive">
-          {abilityError}
-        </p>
       )}
 
       <SignalPanel

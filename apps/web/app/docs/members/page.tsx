@@ -181,11 +181,41 @@ export default function MembersDocsPage() {
         ]}
       />
       <P>
-        The <Ui>Rights</Ui> column has a player&apos;s <Ui>Comment</Ui>,{" "}
-        <Ui>Party notes</Ui>, and <Ui>AI apps</Ui> switches, which admins can
-        turn off and on, and a GM&apos;s <Ui>Admin rights</Ui> switch, which
-        only the owner changes. A new player starts with <Ui>AI apps</Ui> off.
+        The <Ui>Rights</Ui> column lists what each player can do and has a
+        GM&apos;s <Ui>Admin rights</Ui> switch, which only the owner changes.
       </P>
+
+      <H2 id="setup">Game setup</H2>
+      <P>
+        <Ui>Game setup</Ui> in the world sidebar (<Ui>Reader setup</Ui> in a
+        story) has everything that decides what players see and can do. Changes
+        save as you make them, and everything except the wiki&apos;s sheets
+        needs admin rights.
+      </P>
+      <List
+        items={[
+          <>Whether the world is a game or a story.</>,
+          <>
+            In a game, whether players see{" "}
+            <Ui>Each other&apos;s character sheets</Ui> (on at first) and{" "}
+            <Ui>NPC sheets</Ui> (off at first). An NPC is any character with no
+            player. To hide an NPC until the party meets them, mark them secret.
+            While NPC sheets are off, a formula on a player&apos;s own sheet
+            that reads an NPC is blank for them.
+          </>,
+          <>
+            Which other types&apos; sheets, such as creatures, players and the
+            public wiki see. If the world is published, players can also read
+            whatever its wiki shows.
+          </>,
+          <>Where the story cutoff is.</>,
+          <>
+            Each player&apos;s <Ui>Comment</Ui>, <Ui>Party notes</Ui>, and{" "}
+            <Ui>AI apps</Ui> switches, and a <Ui>View as</Ui> button to check
+            what they see. A new player starts with <Ui>AI apps</Ui> off.
+          </>,
+        ]}
+      />
 
       <H2 id="characters">Assign characters</H2>
       <P>
@@ -208,7 +238,8 @@ export default function MembersDocsPage() {
           "Secret other names, secret status changes, and every record's Secrets field are left out.",
           "What the story cutoff hides is left out.",
           "The storyboard, the style guide, and the world's settings are left out, so players see no plotlines, works, chapters, or scenes.",
-          "While a type's Show sheets on the public wiki switch is off, its records show players only their summary fields, without sheet fields or calculated values.",
+          "In a game, players see each other's character sheets, and not NPCs' sheets, unless the GM changes that in Game setup. Where a sheet is hidden, its summary fields still show.",
+          "Other types' sheets, and every sheet in a story, follow the type's Show the sheet on the public wiki switch.",
         ]}
       />
       <P>
@@ -293,8 +324,8 @@ export default function MembersDocsPage() {
         <Ui>Edit</Ui> or <Ui>Delete</Ui> their comment. The writer and the GMs
         can <Ui>Resolve</Ui> a thread and <Ui>Reopen</Ui> it. Admins can delete
         anyone&apos;s comment or shared note, and can turn commenting off for a
-        player with the <Ui>Comment</Ui> switch on the Members page; the player
-        can still read the comments.
+        player with the <Ui>Comment</Ui> switch in Game setup; the player can
+        still read the comments.
       </P>
 
       <H2 id="notes">Notes</H2>
@@ -360,12 +391,12 @@ export default function MembersDocsPage() {
         GMs can connect an AI app to the world over{" "}
         <DocLink href="/docs/mcp">MCP</DocLink> and make{" "}
         <DocLink href="/docs/api-keys">API keys</DocLink> the same way the owner
-        does. A player can too while their <Ui>AI apps</Ui> switch on the
-        Members page is on, and their AI app reads the world as they do and
-        edits only their characters. When an admin turns the switch off, the
-        player&apos;s API keys and AI apps stop working in that world at once.
-        The page for connecting an AI app lists the worlds you belong to where
-        you can connect one. The world&apos;s{" "}
+        does. A player can too while their <Ui>AI apps</Ui> switch in Game setup
+        is on, and their AI app reads the world as they do and edits only their
+        characters. When an admin turns the switch off, the player&apos;s API
+        keys and AI apps stop working in that world at once. The page for
+        connecting an AI app lists the worlds you belong to where you can
+        connect one. The world&apos;s{" "}
         <DocLink href="/docs/change-history">history</DocLink> names the person
         behind each change, including changes made with their API keys and AI
         apps. A member who is read-only because of the owner&apos;s plan can

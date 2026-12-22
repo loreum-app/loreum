@@ -23,6 +23,8 @@ const SALTMERE: Project = {
   ownerId: "dana",
   usePronouns: false,
   kind: "GAME",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,

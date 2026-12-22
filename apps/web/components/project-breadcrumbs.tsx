@@ -13,6 +13,8 @@ import {
 import { cn } from "@/lib/utils";
 import { useBreadcrumbLabels } from "@/lib/breadcrumb-labels";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { setupLabel } from "@/lib/members";
+import { useProject } from "@/lib/project-context";
 import { useDocumentTitle } from "@/lib/use-document-title";
 
 const labelMap: Record<string, string> = {
@@ -72,6 +74,7 @@ export function ProjectBreadcrumbs({
   const pathname = useDecodedPathname();
   const labels = useBreadcrumbLabels();
   const { types } = useCustomTypes();
+  const { project } = useProject();
   const basePath = `/projects/${projectSlug}`;
 
   // Get path segments after /projects/[slug]/
@@ -81,6 +84,7 @@ export function ProjectBreadcrumbs({
   const labelFor = (segment: string, index: number, href: string) => {
     if (labels[href]) return labels[href];
     if (labelMap[segment]) return labelMap[segment];
+    if (index === 0 && segment === "setup") return setupLabel(project.kind);
     if (
       index === 1 &&
       (segments[0] === "entities" || segments[0] === "fields")

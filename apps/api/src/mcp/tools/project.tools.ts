@@ -399,6 +399,18 @@ export function registerProjectWriteTools(
           .describe(
             "STORY (the default) or GAME. Decides what the world's members are called: Authors and Readers in a story, GMs and Players in a game. A plain setting with no history entry.",
           ),
+        playersSeePartySheets: z
+          .boolean()
+          .optional()
+          .describe(
+            "In a GAME, whether players see the whole sheet of each other's characters. On by default. A player always sees their own characters' sheets. A plain setting with no history entry.",
+          ),
+        playersSeeNpcSheets: z
+          .boolean()
+          .optional()
+          .describe(
+            "In a GAME, whether players see the whole sheet of characters no player has (NPCs). Off by default; while off they see only the summary fields. To hide an NPC altogether, mark it secret. A plain setting with no history entry.",
+          ),
       }),
     },
     async (input) =>

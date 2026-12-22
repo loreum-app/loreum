@@ -103,7 +103,7 @@ describe("Sheet on the public wiki (integration)", () => {
   });
 
   function call(
-    method: "get" | "post" | "patch" | "put",
+    method: "get" | "post" | "patch" | "put" | "delete",
     path: string,
     body?: object,
   ) {
@@ -280,6 +280,52 @@ describe("Sheet on the public wiki (integration)", () => {
     const res = await call("get", "/entity-schemas/LOCATION/wiki").expect(200);
 
     expect(res.body).toEqual({ showSheetOnWiki: true });
+  });
+
+  it("turns a built-in type's sheet off on its own, keeping its fields", async () => {
+    await call("put", "/entity-schemas/CHARACTER", {
+      fieldSchema: creatureFields,
+    }).expect(200);
+
+    const saved = await call("put", "/entity-schemas/CHARACTER/wiki", {
+      showSheetOnWiki: false,
+    }).expect(200);
+
+    expect(saved.body).toEqual({ showSheetOnWiki: false });
+    const fields = await call("get", "/entity-schemas/CHARACTER").expect(200);
+    expect(fields.body.map((f: FieldDefinition) => f.key)).toEqual(
+      creatureFields.map((f) => f.key),
+    );
+  });
+
+  it("turns a sheet off while one of its formulas reads a deleted type", async () => {
+    const weapons = await call("post", "/entity-types", {
+      name: "Sidearms",
+      fieldSchema: [{ key: "dps", label: "DPS", type: "number" }],
+    }).expect(201);
+    await call("put", "/entity-schemas/CHARACTER", {
+      fieldSchema: [
+        {
+          key: "sidearm",
+          label: "Sidearm",
+          type: "entity_ref",
+          entityTypeId: weapons.body.id,
+        },
+        {
+          key: "double",
+          label: "Double",
+          type: "calculated",
+          formula: "sidearm.dps * 2",
+        },
+      ],
+    }).expect(200);
+    await call("delete", `/entity-types/${weapons.body.slug}`).expect(204);
+
+    const saved = await call("put", "/entity-schemas/CHARACTER/wiki", {
+      showSheetOnWiki: false,
+    }).expect(200);
+
+    expect(saved.body).toEqual({ showSheetOnWiki: false });
   });
 
   it("records the switch in the history, and undo turns it back on", async () => {

@@ -21,10 +21,12 @@ import { TestMcpClient } from "../test/mcp-client";
 import type { FieldDefinition } from "./field-schema";
 
 /**
- * Players read a record by the public wiki's rules: while its type's "Show
- * sheets on the public wiki" switch is off, they get its summary fields and
- * nothing from its sheet, except on the characters assigned to them, whose
- * sheets they edit. Authors read every sheet whole.
+ * How much of a sheet players read. In a game, two world settings decide for
+ * characters: one for the party's, one for NPCs. For every other type, and in
+ * a story, the type's "Show the sheet on the public wiki" switch decides.
+ * With a sheet hidden, players get the summary fields and nothing else.
+ * Players always read their own characters' sheets whole, and authors every
+ * sheet.
  */
 
 const creatureFields: FieldDefinition[] = [
@@ -257,6 +259,161 @@ describe("Sheets a player reads (integration)", () => {
     });
     expect(other.body.character.customFields).toEqual(summaryValues);
     expect(other.body.calculated).toEqual({});
+  });
+
+  describe("the sheets of characters", () => {
+    /**
+     * Kael is the reading player's, Vela is another player's, and Orsk is an
+     * NPC. All three have the same stored values.
+     */
+    async function party({
+      kind,
+      showSheetOnWiki = true,
+    }: {
+      kind: "GAME" | "STORY";
+      showSheetOnWiki?: boolean;
+    }) {
+      await as(owner, "patch", "").send({ kind }).expect(200);
+      await as(owner, "put", "/entity-schemas/CHARACTER")
+        .send({ fieldSchema: creatureFields, showSheetOnWiki })
+        .expect(200);
+      const create = async (name: string) =>
+        (
+          await as(owner, "post", "/entities")
+            .send({
+              type: "CHARACTER",
+              name,
+              character: { customFields: creatureValues },
+            })
+            .expect(201)
+        ).body.id as string;
+      const kael = await create("Kael");
+      const vela = await create("Vela");
+      await create("Orsk");
+      const { user } = await createAuthenticatedUser(prisma, module, {
+        email: "teagan@example.com",
+      });
+      const teagan = await prisma.worldMember.create({
+        data: { projectId, userId: user.id, role: "PLAYER" },
+      });
+      await prisma.characterAssignment.createMany({
+        data: [
+          { projectId, entityId: kael, memberId },
+          { projectId, entityId: vela, memberId: teagan.id },
+        ],
+      });
+      return { teaganMemberId: teagan.id };
+    }
+
+    /** What the player reads of each character's stored values. */
+    async function valuesRead() {
+      const read = async (slug: string) =>
+        (await as(player, "get", `/entities/${slug}`).expect(200)).body
+          .character.customFields as unknown;
+      return {
+        kael: await read("kael"),
+        vela: await read("vela"),
+        orsk: await read("orsk"),
+      };
+    }
+
+    it("shows a game's players the party's sheets and not NPCs' until the GM changes it", async () => {
+      await party({ kind: "GAME" });
+
+      expect(await valuesRead()).toEqual({
+        kael: creatureValues,
+        vela: creatureValues,
+        orsk: summaryValues,
+      });
+    });
+
+    it("shows NPCs' sheets when the GM turns them on", async () => {
+      await party({ kind: "GAME" });
+
+      await as(owner, "patch", "")
+        .send({ playersSeeNpcSheets: true })
+        .expect(200);
+
+      expect(await valuesRead()).toEqual({
+        kael: creatureValues,
+        vela: creatureValues,
+        orsk: creatureValues,
+      });
+    });
+
+    it("hides the party's sheets from each other when the GM turns them off, and keeps a player's own", async () => {
+      await party({ kind: "GAME" });
+
+      await as(owner, "patch", "")
+        .send({ playersSeePartySheets: false, playersSeeNpcSheets: true })
+        .expect(200);
+
+      expect(await valuesRead()).toEqual({
+        kael: creatureValues,
+        vela: summaryValues,
+        orsk: creatureValues,
+      });
+    });
+
+    it("follows the GM's settings and not the wiki switch in a game", async () => {
+      await party({ kind: "GAME", showSheetOnWiki: false });
+
+      expect(await valuesRead()).toEqual({
+        kael: creatureValues,
+        vela: creatureValues,
+        orsk: summaryValues,
+      });
+    });
+
+    it("counts a character as an NPC once its player leaves the world", async () => {
+      const { teaganMemberId } = await party({ kind: "GAME" });
+
+      await prisma.worldMember.update({
+        where: { id: teaganMemberId },
+        data: { status: "REMOVED", removedAt: new Date() },
+      });
+
+      expect((await valuesRead()).vela).toEqual(summaryValues);
+    });
+
+    it("follows the type's wiki switch for a story's readers", async () => {
+      await party({ kind: "STORY" });
+
+      expect(await valuesRead()).toEqual({
+        kael: creatureValues,
+        vela: creatureValues,
+        orsk: creatureValues,
+      });
+    });
+
+    it("lists characters for a player with only the values they may read", async () => {
+      await party({ kind: "GAME" });
+
+      const res = await as(player, "get", "/entities?type=CHARACTER").expect(
+        200,
+      );
+
+      expect(
+        Object.fromEntries(
+          res.body.map(
+            (row: { slug: string; character: { customFields: unknown } }) => [
+              row.slug,
+              row.character.customFields,
+            ],
+          ),
+        ),
+      ).toEqual({
+        kael: creatureValues,
+        vela: creatureValues,
+        orsk: summaryValues,
+      });
+    });
+
+    it("refuses to let a player change which sheets players see", async () => {
+      await as(player, "patch", "")
+        .send({ playersSeeNpcSheets: true })
+        .expect(403);
+    });
   });
 
   /** Gives the player a character named Kael with the given fields and values. */

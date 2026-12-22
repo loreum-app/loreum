@@ -581,7 +581,7 @@ export class PublicWikiService {
         ),
       },
       reader,
-      entity.id,
+      entity,
       sheetShown,
     );
     const { fields: fieldSchema, values: fieldValues } = sheet;

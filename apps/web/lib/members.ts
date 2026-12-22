@@ -20,6 +20,11 @@ export function roleLabel(kind: WorldKind, role: WorldRole): string {
   return kind === "GAME" ? "Player" : "Reader";
 }
 
+/** What the page that sets up players (a story's readers) is called. */
+export function setupLabel(kind: WorldKind): string {
+  return kind === "GAME" ? "Game setup" : "Reader setup";
+}
+
 /** "a GM", "an Author", "a Player", "a Reader". */
 export function withArticle(label: string): string {
   return /^[AEIOU]/.test(label) ? `an ${label}` : `a ${label}`;

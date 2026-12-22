@@ -91,7 +91,9 @@ export class EntityFieldSchemasService {
    * them, as one change with one history entry. The result is checked as a
    * whole: every field's kind is one of the final kinds, and a kind that is
    * removed is not still used by an entity or a field. Nothing is saved when
-   * a check fails.
+   * a check fails. A change of the wiki switch alone leaves the stored fields
+   * and kinds as they are, unchecked: a formula that a deleted type broke
+   * must not stop a GM from hiding the sheet.
    */
   async saveSchema(
     projectId: string,
@@ -141,19 +143,16 @@ export class EntityFieldSchemasService {
           );
         }
       }
-      const prepared = await prepareFieldSchema(
-        tx,
-        projectId,
-        fields,
-        storedFields,
-        kinds,
-        {
-          entityTypeId: entityType,
-          name:
-            BUILT_IN_TYPE_PLURALS[entityType as BuiltInEntityType] ??
-            entityType,
-        },
-      );
+      const switchOnly =
+        change.fieldSchema === undefined && change.kinds === undefined;
+      const prepared = switchOnly
+        ? storedFields
+        : await prepareFieldSchema(tx, projectId, fields, storedFields, kinds, {
+            entityTypeId: entityType,
+            name:
+              BUILT_IN_TYPE_PLURALS[entityType as BuiltInEntityType] ??
+              entityType,
+          });
       const value = fieldSchemaJson(prepared);
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
@@ -165,8 +164,7 @@ export class EntityFieldSchemasService {
           showSheetOnWiki: change.showSheetOnWiki,
         },
         update: {
-          fieldSchema: value,
-          kinds,
+          ...(switchOnly ? {} : { fieldSchema: value, kinds }),
           showSheetOnWiki: change.showSheetOnWiki,
         },
       });

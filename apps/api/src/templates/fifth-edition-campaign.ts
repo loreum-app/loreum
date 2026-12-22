@@ -758,6 +758,8 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
       icon: "skull",
       color: "#dc2626",
       fields: CREATURE_FIELDS,
+      // Stat blocks stay with the GM until they choose otherwise, as NPCs' do.
+      showSheetOnWiki: false,
     },
     {
       key: "quests",

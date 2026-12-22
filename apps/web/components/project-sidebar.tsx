@@ -36,10 +36,10 @@ import {
 } from "@loreum/ui/dropdown-menu";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
-import { roleLabel, useMembership } from "@/lib/members";
+import { roleLabel, setupLabel, useMembership } from "@/lib/members";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -63,6 +63,7 @@ import {
   MoreHorizontal,
   PackageOpen,
   Pencil,
+  SlidersHorizontal,
   Trash2,
   NotebookPen,
   type LucideIcon,
@@ -135,6 +136,7 @@ export function ProjectSidebar({
   const router = useRouter();
   const readOnly = useWorldReadOnly();
   const membership = useMembership();
+  const { project } = useProject();
   // A player, or an author viewing the world as one, sees only the sections
   // the API lets players read.
   const playerView = membership?.role === "PLAYER";
@@ -514,6 +516,19 @@ export function ProjectSidebar({
               >
                 <Users className="h-4 w-4" />
                 Members
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+          {membership && !playerView && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("setup")}
+                render={
+                  <Link href={`${basePath}/setup`} onClick={handleNavClick} />
+                }
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                {setupLabel(project.kind)}
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}

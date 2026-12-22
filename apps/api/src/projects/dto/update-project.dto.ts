@@ -62,4 +62,20 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @IsOptional()
   @IsEnum(WORLD_KINDS)
   kind?: WorldKind;
+
+  @ApiPropertyOptional({
+    description:
+      "Games only: whether players see the whole sheet of each other's characters. A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  playersSeePartySheets?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Games only: whether players see the whole sheet of characters no player has (NPCs). A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  playersSeeNpcSheets?: boolean;
 }

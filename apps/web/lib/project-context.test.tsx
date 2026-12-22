@@ -19,6 +19,8 @@ const project: Project = {
   ownerId: "u1",
   usePronouns: false,
   kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
