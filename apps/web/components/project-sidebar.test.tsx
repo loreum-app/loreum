@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MyWorldMembership, Project } from "@loreum/types";
 import { SidebarProvider } from "@loreum/ui/sidebar";
@@ -143,7 +143,7 @@ describe("ProjectSidebar", () => {
     renderSidebar(membership("PLAYER"));
 
     expect(navigation()).toEqual([
-      "WorldSaltmere",
+      "WorldSaltmerePlayer",
       "Characters",
       "Locations",
       "Organizations",
@@ -155,6 +155,14 @@ describe("ProjectSidebar", () => {
       "Notes",
       "Members",
     ]);
+  });
+
+  it("says that a player is a player, and nothing to the owner", () => {
+    renderSidebar(membership("PLAYER"));
+    expect(screen.getByText("Player")).toBeInTheDocument();
+    cleanup();
+    renderSidebar(membership("OWNER"));
+    expect(screen.queryByText("Player")).not.toBeInTheDocument();
   });
 
   it("shows an author viewing the world as a player what the player sees", () => {
