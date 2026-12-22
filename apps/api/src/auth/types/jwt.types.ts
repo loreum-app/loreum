@@ -48,15 +48,15 @@ export interface OAuthUserData {
 
 export type OAuthLoginResult =
   | { kind: "signed-in"; user: AuthUser; token: string }
-  /**
-   * A first sign-in whose address another account gives: the user confirms
-   * a new account first (see PendingSignup). Nothing was created.
-   */
-  | { kind: "confirm-signup"; email: string }
-  | { kind: "refused"; reason: OAuthSignInRefusal };
+  | ({ kind: "refused" } & OAuthSignInRefusal);
 
 /**
- * Why a sign-in was refused. Every account needs an address, and a new
- * account's address comes from the provider.
+ * Why a sign-in was refused, with what the sign-in page needs to explain it.
+ * Every account needs an address, and a new account's address comes from
+ * the provider. `account_exists`: a verified account already has the
+ * address; `existingProviders` names how it signs in, or is empty when the
+ * provider did not verify the address (see AuthService.handleOAuthLogin).
  */
-export type OAuthSignInRefusal = "email_missing";
+export type OAuthSignInRefusal =
+  | { reason: "email_missing" }
+  | { reason: "account_exists"; existingProviders: OAuthProvider[] };

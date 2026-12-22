@@ -1,5 +1,4 @@
 import {
-  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -18,7 +17,11 @@ import {
   OAuthLoginResult,
   OAuthSignInRefusal,
 } from "../types/jwt.types";
-import { isOAuthProvider, trustsEmailVerification } from "../oauth/providers";
+import {
+  isOAuthProvider,
+  OAUTH_PROVIDERS,
+  trustsEmailVerification,
+} from "../oauth/providers";
 import { EmailVerificationService } from "./email-verification.service";
 import { generateUniqueUsername } from "../../common/utils/slug";
 
@@ -47,11 +50,17 @@ export class AuthService {
   /**
    * Signs in with a provider account. Each provider account is its own
    * Loreum account: a provider account seen before signs in its account,
-   * and one never seen creates a new account, whatever its email. Nothing
-   * is ever linked or joined by email. When other accounts give the same
-   * address, the user first confirms that they want a new account
-   * (`confirm-signup`, see PendingSignup); `confirmedNewAccount` is set once
-   * they have.
+   * and nothing is ever linked or joined by email.
+   *
+   * A provider account never seen before creates a new account, unless an
+   * account that signs in with a provider has verified the same address (in
+   * any case). Then the sign-in is refused and nothing is created, so a user
+   * who picks another provider by mistake is sent back to the one they used.
+   * The refusal names the existing account's providers only when the
+   * signing-in provider says it verified the address: a provider account
+   * carrying someone else's address must not learn how that person signs
+   * in. Accounts that never verified the address do not block, or anyone
+   * could claim an address first and lock its owner out.
    *
    * A new account's address counts as verified only when Google verified
    * it. Any other new account is sent a code (EmailVerificationService) and
@@ -61,11 +70,9 @@ export class AuthService {
     profile: OAuthUserData,
     ipAddress?: string,
     userAgent?: string,
-    confirmedNewAccount = false,
   ): Promise<OAuthLoginResult> {
-    const user = await this.resolveSignIn(profile, confirmedNewAccount);
-    if (typeof user === "string") return { kind: "refused", reason: user };
-    if ("kind" in user) return user;
+    const user = await this.resolveSignIn(profile);
+    if ("reason" in user) return { kind: "refused", ...user };
 
     const session = await this.createSession(user.id, ipAddress, userAgent);
     const token = this.signSessionToken(user, session);
@@ -88,56 +95,37 @@ export class AuthService {
   }
 
   /**
-   * Creates the account of a pending signup the user confirmed. Refused
-   * when the provider account has an account by now: the confirmation was
-   * already used, or the user signed up in another tab.
+   * The providers that accounts with a verified `email`, in any case, sign
+   * in with, in OAUTH_PROVIDERS order; empty when there are none.
    */
-  async confirmSignup(
-    profile: OAuthUserData,
-    ipAddress?: string,
-    userAgent?: string,
-  ): Promise<OAuthLoginResult & { kind: "signed-in" }> {
-    if (await this.findIdentity(profile)) throw alreadyCreated();
-    const result = await this.handleOAuthLogin(
-      profile,
-      ipAddress,
-      userAgent,
-      true,
-    );
-    if (result.kind !== "signed-in") throw alreadyCreated();
-    return result;
-  }
-
-  /** Whether an account that signs in with a provider gives `email`, in any case. */
-  private async accountExistsWithEmail(email: string): Promise<boolean> {
-    const rows = await this.prisma.$queryRaw<{ exists: boolean }[]>`
-      SELECT EXISTS (
-        SELECT 1 FROM "accounts" a
-        JOIN "users" u ON u."id" = a."userId"
-        WHERE lower(u."email") = lower(${email})
-      ) AS "exists"
+  private async providersOfVerifiedAccounts(
+    email: string,
+  ): Promise<OAuthProvider[]> {
+    const rows = await this.prisma.$queryRaw<{ provider: string }[]>`
+      SELECT DISTINCT a."provider" FROM "accounts" a
+      JOIN "users" u ON u."id" = a."userId"
+      WHERE lower(u."email") = lower(${email}) AND u."emailVerified" = true
     `;
-    return rows[0]?.exists === true;
+    const found = new Set(rows.map((row) => row.provider));
+    return OAUTH_PROVIDERS.filter((provider) => found.has(provider));
   }
 
+  /** See handleOAuthLogin for the rules. */
   private async resolveSignIn(
     profile: OAuthUserData,
-    confirmedNewAccount: boolean,
-  ): Promise<
-    User | { kind: "confirm-signup"; email: string } | OAuthSignInRefusal
-  > {
+  ): Promise<User | OAuthSignInRefusal> {
     const linked = await this.findIdentity(profile);
-    if (linked) {
-      if (confirmedNewAccount) return linked.user;
-      return this.markVerifiedByProvider(linked.user, profile);
-    }
+    if (linked) return this.markVerifiedByProvider(linked.user, profile);
 
-    if (!profile.email) return "email_missing";
-    if (
-      !confirmedNewAccount &&
-      (await this.accountExistsWithEmail(profile.email))
-    ) {
-      return { kind: "confirm-signup", email: profile.email };
+    if (!profile.email) return { reason: "email_missing" };
+    const existingProviders = await this.providersOfVerifiedAccounts(
+      profile.email,
+    );
+    if (existingProviders.length > 0) {
+      return {
+        reason: "account_exists",
+        existingProviders: profile.emailVerified ? existingProviders : [],
+      };
     }
 
     const username = await generateUniqueUsername(
@@ -166,10 +154,9 @@ export class AuthService {
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // Two first sign-ins with the same provider account at once (a double
-      // click): the loser finds the account the winner just created. A
-      // confirmation that loses is refused by confirmSignup's caller.
+      // click): the loser finds the account the winner just created.
       const created = await this.findIdentity(profile);
-      if (!created || confirmedNewAccount) throw alreadyCreated();
+      if (!created) throw error;
       return created.user;
     }
     this.logger.log(
@@ -545,11 +532,5 @@ function verifiedByProvider(profile: OAuthUserData): boolean {
     trustsEmailVerification(profile.provider) &&
     profile.emailVerified &&
     profile.email !== null
-  );
-}
-
-function alreadyCreated(): ConflictException {
-  return new ConflictException(
-    "This account was already created. Sign in to use it.",
   );
 }
