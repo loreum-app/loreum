@@ -199,9 +199,11 @@ export default function MembersDocsPage() {
             In a game, whether players see{" "}
             <Ui>Each other&apos;s character sheets</Ui> (on at first) and{" "}
             <Ui>NPC sheets</Ui> (off at first). An NPC is any character with no
-            player. To hide an NPC until the party meets them, mark them secret.
-            While NPC sheets are off, a formula on a player&apos;s own sheet
-            that reads an NPC is blank for them.
+            player. With NPC sheets off, players see an NPC&apos;s page and
+            summary but not their stats. To hide an NPC completely until the
+            party meets them, mark them secret. If a value on a player&apos;s
+            own sheet is calculated from an NPC&apos;s stats, the player sees it
+            blank while NPC sheets are off.
           </>,
           <>
             Which other types&apos; sheets, such as creatures, players and the

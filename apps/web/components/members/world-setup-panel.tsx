@@ -124,7 +124,7 @@ export function WorldSetupPanel() {
             <SettingSwitch
               setting="playersSeeNpcSheets"
               label="NPC sheets"
-              hint="Characters with no player. While this is off, players still see an NPC's page and summary, and a formula on their own sheet that reads an NPC is blank. To hide an NPC until the party meets them, mark them secret on their page."
+              hint="When this is off, players see an NPC's page and summary but not their stats. When it's on, they see the stats too. To hide an NPC completely until the party meets them, mark them secret on their page."
               disabled={!canAdminister}
             />
           </div>

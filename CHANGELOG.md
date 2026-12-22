@@ -88,6 +88,7 @@
 - The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
 - Editing a journey's travelers, leaving date, or starting place now checks that everyone is at the starting place when it leaves, as recording one does.
 - The new world page scrolls again.
+- The world sidebar scrolls as one, with a scroll bar when it doesn't fit.
 - Browser tabs and the back button's history name the page you were on.
 - The windows for creating records are wider on a computer.
 - Signing in with a different provider than your account uses now tells you which one to use, instead of offering a second account.
