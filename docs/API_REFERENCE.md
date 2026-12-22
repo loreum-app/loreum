@@ -198,27 +198,9 @@ Starts a sign-in with `google`, `discord`, or `linkedin` (404 when that provider
 
 The provider's redirect back to the API. The state must match the signed `oauth_state_<provider>` cookie set when the flow started, and the flow must have started at most 10 minutes earlier.
 
-Each provider account is its own Loreum account; nothing is linked or joined by email. A provider account seen before signs in its account with a new session. A new one creates an account and signs in to it. When other accounts already give the same address, the API creates nothing: it sets the `pending_signup` cookie (HttpOnly, SameSite=Strict, 10 minutes) and redirects to `/auth/confirm-signup`. Signing in sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, where the code is `email_missing` or `oauth_failed`.
+Each provider account is its own Loreum account; nothing is linked or joined by email. A provider account seen before signs in its account with a new session. A new one creates an account and signs in to it, unless an account with a verified address already gives the same address (in any case): then the API creates nothing and refuses with `account_exists`. Accounts that never verified the address do not block a new account. Signing in sets `auth_token` and `csrf_token` and redirects to `return_to` or `/projects`. A refusal redirects to `/auth/signin?error=<code>&provider=<provider>`, keeping `return_to`, where the code is `email_missing`, `account_exists`, or `oauth_failed`. For `account_exists`, `existing` lists the providers the existing accounts sign in with, comma-separated, but only when the provider signing in says it verified the address; otherwise it is left out.
 
 A new account's address is verified when Google verified it. Any other new account is emailed a 6-digit code and must enter it (see the email verification routes below).
-
-#### `GET /auth/pending-signup` - Built
-
-The sign-in waiting in the `pending_signup` cookie. 404 with `error: "signup_expired"` when there is none, it is older than 10 minutes, or it was confirmed or cancelled.
-
-**Response:** `{ "provider": "google", "email": string }`. It does not say how the accounts that already give the address sign in.
-
-#### `POST /auth/pending-signup` - Built
-
-Creates the account, signs in to it, and clears the cookie. Works once; 404 as above, and 409 when the provider account already has an account.
-
-**Response:** `{ "redirectTo": "/projects" }`
-
-#### `DELETE /auth/pending-signup` - Built
-
-Cancels the sign-in and clears the cookie; nothing is created.
-
-**Response:** 204 No Content
 
 #### Email verification - Built
 

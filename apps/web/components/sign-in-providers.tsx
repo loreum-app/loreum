@@ -62,21 +62,39 @@ export function useSignInProviders(): {
 }
 
 /**
- * The user declined to create a new account for an address another account
- * uses. It is not a failure, and the note names no provider, so the sign-in
- * page reveals nothing about the existing account.
+ * The providers in a comma-separated `existing` value the API redirected
+ * with, in the order the API sent them. Unknown names are left out, since
+ * anyone can write the URL.
  */
-const SIGNUP_CANCELLED = "signup_cancelled";
+export function providersFromParam(value: string | null): OAuthProvider[] {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map(providerFromParam)
+    .filter((provider): provider is OAuthProvider => provider !== null);
+}
 
-/** Explains a refused or failed sign-in the API redirected back with. */
+/**
+ * Explains a refused or failed sign-in the API redirected back with.
+ * `existingProviders` are how an account that already has the email signs
+ * in, for `account_exists`; the API leaves them out when naming them would
+ * tell a stranger how someone signs in.
+ */
 export function signInErrorMessage(
   error: string,
   provider: OAuthProvider | null,
+  existingProviders: OAuthProvider[],
 ): string {
   const name = provider ? PROVIDER_NAMES[provider] : "that provider";
   switch (error) {
     case "email_missing":
       return `Your ${name} account has no email address. Add one in ${name} and try again, or continue another way.`;
+    case "account_exists":
+      return existingProviders.length > 0
+        ? `This email already has a Loreum account. Sign in with ${existingProviders
+            .map((existing) => PROVIDER_NAMES[existing])
+            .join(" or ")}, which you used to create it.`
+        : "This email already has a Loreum account. Sign in the way you created it.";
     default:
       return `Signing in with ${name} didn't finish. Try again.`;
   }
@@ -90,24 +108,25 @@ export function SignInOptions({
   returnTo,
   error,
   errorProvider,
+  existingProviders,
 }: {
   returnTo: string | null;
   error: string | null;
   errorProvider: string | null;
+  /** The `existing` query parameter, unchecked. */
+  existingProviders: string | null;
 }) {
   const { providers, failed } = useSignInProviders();
   return (
     <div className="space-y-3">
-      {error === SIGNUP_CANCELLED ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          No new account was created. Sign in the way you usually do.
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {signInErrorMessage(
+            error,
+            providerFromParam(errorProvider),
+            providersFromParam(existingProviders),
+          )}
         </p>
-      ) : (
-        error && (
-          <p role="alert" className="text-sm text-destructive">
-            {signInErrorMessage(error, providerFromParam(errorProvider))}
-          </p>
-        )
       )}
       {failed && (
         <p role="alert" className="text-sm text-destructive">

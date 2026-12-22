@@ -73,6 +73,7 @@
 - The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
 - Editing a journey's travelers, leaving date, or starting place now checks that everyone is at the starting place when it leaves, as recording one does.
 - The new world page scrolls again.
+- Signing in with a different provider than your account uses now tells you which one to use, instead of offering a second account.
 
 ## [0.12.1] - 2026-12-17
 

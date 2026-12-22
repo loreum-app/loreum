@@ -28,6 +28,7 @@ function SignUpInner() {
         returnTo={returnTo}
         error={searchParams.get("error")}
         errorProvider={searchParams.get("provider")}
+        existingProviders={searchParams.get("existing")}
       />
       <p className="mt-8 border-t pt-6 text-sm text-muted-foreground">
         Already have an account?{" "}
