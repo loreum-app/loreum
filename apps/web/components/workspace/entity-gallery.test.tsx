@@ -436,7 +436,8 @@ describe("EntityGallery", () => {
 
     await screen.findByText("Down");
     expect(label).toHaveValue("Season 7");
-    expect(unload()).toBe(true);
+    // The error shows just before the field counts as unsaved again.
+    await waitFor(() => expect(unload()).toBe(true));
   });
 
   it("draws a repositioned image cropped where the user placed it", () => {
