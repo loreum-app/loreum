@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
+import { EntitlementsService } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
 import { shownName } from "../projects/story-cutoff";
@@ -28,18 +29,20 @@ export const PLAYER_NAMES_TESTED_PER_HOUR = 30;
  * (see assertNamesFree). Before a write runs, every name it would test (a
  * name the character doesn't already have) is counted against the
  * player's limit in that world, in one atomic step in the rate limiter's
- * storage, so parallel writes can't pass the limit together. Ownership is
- * checked before anything is counted. A write that
- * would pass it is refused with the same answer as a taken name, without
- * looking at the names. Each refused name is written as a note for the
- * world's Authors/GMs, which the player can't read. Like the request
- * limits, the count allows everything while Redis is unavailable.
+ * storage, so parallel writes can't pass the limit together. Before anything
+ * is counted, a character the player doesn't play and a world its owner's
+ * plan made read-only are refused. A write that would pass the limit is
+ * refused with the same answer as a taken name, without looking at the names.
+ * Each refused name is written as a note for the world's Authors/GMs, which
+ * the player can't read. Like the request limits, the count allows
+ * everything while Redis is unavailable.
  */
 @Injectable()
 export class PlayerRenames {
   constructor(
     private prisma: PrismaService,
     private limits: RedisThrottlerStorage,
+    private entitlements: EntitlementsService,
   ) {}
 
   /** Runs a player's change to their character under the limit. */
@@ -56,6 +59,12 @@ export class PlayerRenames {
       this.prisma,
       viewer,
       characterSlug,
+    );
+    // The write itself checks this too, but only after the names are tested,
+    // which would count them and write the authors a note.
+    await this.entitlements.assertProjectWritable(
+      this.prisma,
+      viewer.project.id,
     );
     const tested = await this.namesTested(viewer, entityId, changes);
     if (
