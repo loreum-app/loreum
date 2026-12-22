@@ -7,12 +7,12 @@ const KINDS: { value: WorldKind; name: string; roles: string }[] = [
   {
     value: "STORY",
     name: "A story",
-    roles: "You invite Authors and Readers.",
+    roles: "You're the author, and you invite Readers.",
   },
   {
     value: "GAME",
     name: "A game",
-    roles: "You invite GMs and Players.",
+    roles: "You're the GM, and you invite Players.",
   },
 ];
 
