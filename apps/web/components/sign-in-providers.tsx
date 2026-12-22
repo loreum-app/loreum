@@ -78,7 +78,8 @@ export function providersFromParam(value: string | null): OAuthProvider[] {
  * Explains a refused or failed sign-in the API redirected back with.
  * `existingProviders` are how an account that already has the email signs
  * in, for `account_exists`; the API leaves them out when naming them would
- * tell a stranger how someone signs in.
+ * tell a stranger how someone signs in. When they include only the provider
+ * just used, the account belongs to a different account at that provider.
  */
 export function signInErrorMessage(
   error: string,
@@ -89,12 +90,17 @@ export function signInErrorMessage(
   switch (error) {
     case "email_missing":
       return `Your ${name} account has no email address. Add one in ${name} and try again, or continue another way.`;
-    case "account_exists":
-      return existingProviders.length > 0
-        ? `This email already has a Loreum account. Sign in with ${existingProviders
-            .map((existing) => PROVIDER_NAMES[existing])
+    case "account_exists": {
+      if (existingProviders.length === 0) {
+        return "This email already has a Loreum account. Sign in the way you created it.";
+      }
+      const others = existingProviders.filter((other) => other !== provider);
+      return others.length > 0
+        ? `This email already has a Loreum account. Sign in with ${others
+            .map((other) => PROVIDER_NAMES[other])
             .join(" or ")}, which you used to create it.`
-        : "This email already has a Loreum account. Sign in the way you created it.";
+        : `This email already has a Loreum account, created with a different ${name} account. Sign in with that ${name} account.`;
+    }
     default:
       return `Signing in with ${name} didn't finish. Try again.`;
   }

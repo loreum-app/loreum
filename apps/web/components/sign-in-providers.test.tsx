@@ -58,6 +58,11 @@ describe("SignInOptions", () => {
         "This email already has a Loreum account. Sign in the way you created it.",
     },
     {
+      existing: "google",
+      message:
+        "This email already has a Loreum account, created with a different Google account. Sign in with that Google account.",
+    },
+    {
       existing: "myspace",
       message:
         "This email already has a Loreum account. Sign in the way you created it.",

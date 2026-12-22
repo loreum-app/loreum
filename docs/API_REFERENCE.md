@@ -208,7 +208,7 @@ Until an account verifies its address, every route answers it `403` with `error:
 
 - `GET /auth/email-verification`: `{ "email": string, "verified": boolean, "codeSentAt": ISO date | null }`.
 - `POST /auth/email-verification/code`: emails a new code to the account's address (204). `429` with `error: "code_rate_limited"` and `retryAfterSeconds` within a minute of the last code to that address or after 5 codes in an hour; `409` once verified.
-- `POST /auth/email-verification/verify` with `{ "code": "042917" }`: 204 when the code is right. `400` with `error: "code_wrong"`, or `"code_expired"` when the code is older than 15 minutes, was sent to another address, or had 5 wrong tries.
+- `POST /auth/email-verification/verify` with `{ "code": "042917" }`: 204 when the code is right. `400` with `error: "code_wrong"`, or `"code_expired"` when the code is older than 15 minutes, was sent to another address, or had 5 wrong tries. `409` with `error: "account_exists"` when the code is right but another account has already verified the address; the message names its providers.
 - `PUT /auth/email-verification/email` with `{ "email": string }`: changes the address of an unverified account and emails a code to it (204); `409` once verified.
 
 #### `GET /auth/me` - Built

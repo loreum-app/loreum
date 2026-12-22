@@ -71,7 +71,7 @@ The person using Loreum. One user owns many projects.
 **Relations:** Account (one), Session[], EmailVerification?, UserProfile?, UserPreferences?, Project[]
 **Indexes:** `email`, `lastActiveAt`
 
-**Design rationale:** Each provider account is its own Loreum account, and nothing is linked or joined by email, so `email` is not unique: someone who signs in with Discord and later with Google, confirming the question the web app asks, has two accounts with one address. Matching accounts by email would let whoever first claims an address through a provider that does not check it take over or block the real owner. `emailVerified` is set when Google verified the address at sign-up, or when the user enters the code emailed to the address (Discord's `verified` flag has been abused to claim addresses). Until it is set the API refuses the account everything but verifying, so mail, Stripe, and operator alerts only ever see verified addresses.
+**Design rationale:** Each provider account is its own Loreum account, and nothing is linked or joined by email, so `email` is not unique: accounts that never verified an address can share it. Only one account can verify an address from 0.13.0 on; a second is refused and told which provider the first one uses. Matching accounts by email would let whoever first claims an address through a provider that does not check it take over or block the real owner. `emailVerified` is set when Google verified the address at sign-up, or when the user enters the code emailed to the address (Discord's `verified` flag has been abused to claim addresses). Until it is set the API refuses the account everything but verifying, so mail, Stripe, and operator alerts only ever see verified addresses.
 
 ---
 

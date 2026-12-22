@@ -17,12 +17,9 @@ import {
   OAuthLoginResult,
   OAuthSignInRefusal,
 } from "../types/jwt.types";
-import {
-  isOAuthProvider,
-  OAUTH_PROVIDERS,
-  trustsEmailVerification,
-} from "../oauth/providers";
+import { isOAuthProvider, trustsEmailVerification } from "../oauth/providers";
 import { EmailVerificationService } from "./email-verification.service";
+import { lockEmail, providersOfVerifiedAccounts } from "./verified-email";
 import { generateUniqueUsername } from "../../common/utils/slug";
 
 /**
@@ -94,22 +91,6 @@ export class AuthService {
     };
   }
 
-  /**
-   * The providers that accounts with a verified `email`, in any case, sign
-   * in with, in OAUTH_PROVIDERS order; empty when there are none.
-   */
-  private async providersOfVerifiedAccounts(
-    email: string,
-  ): Promise<OAuthProvider[]> {
-    const rows = await this.prisma.$queryRaw<{ provider: string }[]>`
-      SELECT DISTINCT a."provider" FROM "accounts" a
-      JOIN "users" u ON u."id" = a."userId"
-      WHERE lower(u."email") = lower(${email}) AND u."emailVerified" = true
-    `;
-    const found = new Set(rows.map((row) => row.provider));
-    return OAUTH_PROVIDERS.filter((provider) => found.has(provider));
-  }
-
   /** See handleOAuthLogin for the rules. */
   private async resolveSignIn(
     profile: OAuthUserData,
@@ -118,39 +99,47 @@ export class AuthService {
     if (linked) return this.markVerifiedByProvider(linked.user, profile);
 
     if (!profile.email) return { reason: "email_missing" };
-    const existingProviders = await this.providersOfVerifiedAccounts(
-      profile.email,
-    );
-    if (existingProviders.length > 0) {
-      return {
-        reason: "account_exists",
-        existingProviders: profile.emailVerified ? existingProviders : [],
-      };
-    }
-
+    const email = profile.email;
     const username = await generateUniqueUsername(
       this.prisma,
-      profile.name || profile.email.split("@")[0] || "user",
+      profile.name || email.split("@")[0] || "user",
     );
     let user: User;
     try {
-      user = await this.prisma.user.create({
-        data: {
-          email: profile.email,
-          emailVerified: verifiedByProvider(profile),
-          name: profile.name,
-          username,
-          avatarUrl: profile.avatarUrl,
-          profile: { create: {} },
-          preferences: { create: {} },
-          accounts: {
-            create: {
-              provider: profile.provider,
-              providerAccountId: profile.providerId,
+      const created = await this.prisma.$transaction(async (tx) => {
+        await lockEmail(tx, email);
+        const existingProviders = await providersOfVerifiedAccounts(tx, email);
+        if (existingProviders.length > 0) {
+          return {
+            reason: "account_exists" as const,
+            existingProviders: profile.emailVerified ? existingProviders : [],
+          };
+        }
+        return tx.user.create({
+          data: {
+            email,
+            emailVerified: verifiedByProvider(profile),
+            name: profile.name,
+            username,
+            avatarUrl: profile.avatarUrl,
+            profile: { create: {} },
+            preferences: { create: {} },
+            accounts: {
+              create: {
+                provider: profile.provider,
+                providerAccountId: profile.providerId,
+              },
             },
           },
-        },
+        });
       });
+      if ("reason" in created) {
+        // The other of two first sign-ins with this provider account (a
+        // double click) may have just created the account that is in the way.
+        const own = await this.findIdentity(profile);
+        return own ? own.user : created;
+      }
+      user = created;
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       // Two first sign-ins with the same provider account at once (a double
