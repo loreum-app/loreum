@@ -250,14 +250,28 @@ export interface InvitePreview {
   /**
    * The address the invite is for, masked, such as "s•••@gmail.com", and
    * whether the signed-in, verified account has it (null when signed out).
+   * An account with another address accepts with a code emailed to this one:
+   * `canEmailCode` is false on a server that sends no email, and `codeSent`
+   * says the signed-in account has a code that still works.
    * Null for an outdated invite.
    */
-  emailLock: { hint: string; matchesYou: boolean | null } | null;
+  emailLock: {
+    hint: string;
+    matchesYou: boolean | null;
+    canEmailCode: boolean;
+    codeSent: boolean;
+  } | null;
   /**
    * The world's slug when the signed-in account already belongs to it, as
    * when someone opens their invite again after joining; otherwise null.
    */
   yourWorldSlug: string | null;
+}
+
+/** POST /invites/:token/accept */
+export interface AcceptInviteRequest {
+  /** From POST /invites/:token/code, for an account with another address. */
+  code?: string;
 }
 
 /** POST /invites/:token/accept */

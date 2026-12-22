@@ -1,29 +1,24 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
-  HttpStatus,
   Injectable,
   Logger,
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import * as crypto from "crypto";
 import type { EmailVerificationStatus } from "@loreum/types";
 import { AppConfig } from "../../config/app.config";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { OutgoingMessage } from "../../mail/outbound-mail";
 import { OAUTH_PROVIDER_NAMES } from "../oauth/providers";
+import {
+  CODE_TTL_MS,
+  countSend,
+  hashCode,
+  MAX_CODE_ATTEMPTS,
+  newCode,
+  sameCodeHash,
+} from "./emailed-code";
 import { lockEmail, providersOfVerifiedAccounts } from "./verified-email";
-
-/** How long a code works after it is sent. */
-export const CODE_TTL_MS = 15 * 60 * 1000;
-/** Wrong codes an account may enter before the code stops working. */
-export const MAX_CODE_ATTEMPTS = 5;
-/** The wait before another code can be sent to the same address. */
-export const RESEND_WAIT_MS = 60 * 1000;
-/** Codes one account may have sent in an hour, to any addresses. */
-export const MAX_SENDS_PER_HOUR = 5;
-const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * Proves that an account receives mail at its address with a 6-digit code
@@ -82,32 +77,16 @@ export class EmailVerificationService {
       throw new ConflictException("Your email address is already verified.");
     }
     const previous = user.emailVerification;
-    let sendsInWindow = 1;
-    let windowStartedAt = now;
-    if (previous) {
-      const sinceLast = now.getTime() - previous.sentAt.getTime();
-      if (previous.email === user.email && sinceLast < RESEND_WAIT_MS) {
-        throw tooSoon(RESEND_WAIT_MS - sinceLast);
-      }
-      const windowAge = now.getTime() - previous.windowStartedAt.getTime();
-      if (windowAge < HOUR_MS) {
-        if (previous.sendsInWindow >= MAX_SENDS_PER_HOUR) {
-          throw tooSoon(HOUR_MS - windowAge);
-        }
-        sendsInWindow = previous.sendsInWindow + 1;
-        windowStartedAt = previous.windowStartedAt;
-      }
-    }
+    const window = countSend(previous, previous?.email === user.email, now);
 
-    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+    const code = newCode();
     const row = {
       email: user.email,
       codeHash: this.hash(userId, user.email, code),
       expiresAt: new Date(now.getTime() + CODE_TTL_MS),
       attempts: 0,
       sentAt: now,
-      sendsInWindow,
-      windowStartedAt,
+      ...window,
     };
     await this.prisma.emailVerification.upsert({
       where: { userId },
@@ -183,7 +162,7 @@ export class EmailVerificationService {
         message: "That code no longer works. Send a new one.",
       });
     }
-    if (!safeEqual(pending.codeHash, this.hash(userId, user.email, code))) {
+    if (!sameCodeHash(pending.codeHash, this.hash(userId, user.email, code))) {
       const left = MAX_CODE_ATTEMPTS - pending.attempts - 1;
       throw new BadRequestException({
         statusCode: 400,
@@ -240,28 +219,10 @@ export class EmailVerificationService {
   }
 
   private hash(userId: string, email: string, code: string): string {
-    return crypto
-      .createHmac("sha256", this.config.jwt.secret)
-      .update(`email-verification:${userId}:${email}:${code}`)
-      .digest("base64url");
+    return hashCode(
+      this.config.jwt.secret,
+      `email-verification:${userId}:${email}`,
+      code,
+    );
   }
-}
-
-function tooSoon(waitMs: number): HttpException {
-  const seconds = Math.ceil(waitMs / 1000);
-  return new HttpException(
-    {
-      statusCode: HttpStatus.TOO_MANY_REQUESTS,
-      error: "code_rate_limited",
-      message: `Wait ${seconds} seconds before sending another code.`,
-      retryAfterSeconds: seconds,
-    },
-    HttpStatus.TOO_MANY_REQUESTS,
-  );
-}
-
-function safeEqual(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && crypto.timingSafeEqual(left, right);
 }

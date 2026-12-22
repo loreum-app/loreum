@@ -368,6 +368,7 @@ note and needs a maintenance window.
      - `20261231001100_player_sheet_settings` adds
        `playersSeePartySheets` (true by default) and `playersSeeNpcSheets`
        (false by default) to `projects`.
+     - `20261231001300_invite_codes` adds the `invite_codes` table.
   4. Wait until the deploy has finished and the previous slot is drained:
      its traffic has moved and its workers have paused. Until then, the
      previous release's public wiki ignores `secret` and the sheet switch,
@@ -431,10 +432,12 @@ note and needs a maintenance window.
 
   Invites are emailed to the invited address only while
   `USER_EMAIL_ENABLED=true`. Without it, inviting still works, and the
-  inviter copies the link and sends it. Invite emails and verification
-  codes come from "Loreum" at `MAIL_FROM`'s address; operator alerts keep
+  inviter copies the link and sends it, but only an account with the
+  invited address can accept, since the code for other accounts can't be
+  emailed. Invite emails and codes come from "Loreum" at `MAIL_FROM`'s address; operator alerts keep
   `MAIL_FROM` as set. The daily invite email limits (30 per account, 3 per
-  address, with any +tag removed) are counted in Redis like the request
+  address, with any +tag removed) and invite code limit (10 per address)
+  are counted in Redis like the request
   limits, and allow everything while Redis is unavailable. A queued invite
   email whose invite was revoked or whose link was replaced is skipped on
   its next try. Sent email jobs are removed from

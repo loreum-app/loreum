@@ -10,14 +10,16 @@ import { MetricsService } from "../observability/metrics.service";
  * all their members (PlanLimitsService);
  * EMAIL_VERIFICATION_CODE carries the code an account enters to prove its
  * address (EmailVerificationService); WORLD_INVITE carries an invite link to
- * the invited address (MembersService).
+ * the invited address, and INVITE_CODE the code that lets an account with
+ * another address accept it (MembersService).
  */
 export type OutboundEmailKind =
   | "OPS_ALERT"
   | "PLAN_LIMIT_NOTICE"
   | "MEMBER_LIMIT_NOTICE"
   | "EMAIL_VERIFICATION_CODE"
-  | "WORLD_INVITE";
+  | "WORLD_INVITE"
+  | "INVITE_CODE";
 
 export interface OutgoingMessage {
   kind: OutboundEmailKind;
