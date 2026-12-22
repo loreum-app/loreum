@@ -41,6 +41,7 @@ import { Switch } from "@loreum/ui/switch";
 import { api, ApiError } from "@/lib/api";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { fieldValuesOf, type FieldValues } from "@/lib/field-values";
+import { roleLabel, useMembership } from "@/lib/members";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -267,6 +268,7 @@ export function SheetDesigner({
   backHref: string;
 }) {
   const readOnly = useWorldReadOnly();
+  const membership = useMembership();
   const mobile = useIsMobile();
   const { types, upsert } = useCustomTypes();
   const customTypes: ItemType[] = useMemo(() => types ?? [], [types]);
@@ -1066,6 +1068,15 @@ export function SheetDesigner({
             <Label htmlFor="show-sheet-on-wiki" className="text-sm font-normal">
               Show the sheet on the public wiki
             </Label>
+            {membership && (
+              <Link
+                href={`/projects/${projectSlug}/setup`}
+                className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+              >
+                What {roleLabel(membership.world.kind, "PLAYER").toLowerCase()}s
+                see
+              </Link>
+            )}
           </div>
           {savedNote && !dirty && (
             <span role="status" className="text-sm text-muted-foreground">

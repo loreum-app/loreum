@@ -37,6 +37,8 @@ const SALTMERE: Project = {
   ownerId: "dana",
   usePronouns: false,
   kind: "GAME",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -219,73 +221,18 @@ describe("MembersPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lets an admin turn off a player's commenting and shows the saved switch", async () => {
-    serve(membersResponse({ userId: "ravi", role: "AUTHOR", isAdmin: true }));
-    const saved: WorldMemberView = {
-      ...MIRA,
-      abilities: { comment: false, partyNotes: true, connectAi: false },
-    };
-    const serveList = mockedApi.getMockImplementation()!;
-    mockedApi.mockImplementation(async (path, init) =>
-      path === "/projects/saltmere/members/m-mira/abilities"
-        ? saved
-        : serveList(path, init),
-    );
+  it("links people who run the world to its setup, and not a player", async () => {
+    serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
+    const { unmount } = renderPanel();
+    expect(
+      await screen.findByRole("link", { name: "Game setup" }),
+    ).toHaveAttribute("href", "/projects/saltmere/setup");
+    unmount();
+
+    serve(membersResponse({ userId: "mira", role: "PLAYER", isAdmin: false }));
     renderPanel();
-
-    fireEvent.click(
-      await screen.findByRole("switch", { name: "Comment for Mira Okafor" }),
-    );
-
-    expect(mockedApi).toHaveBeenCalledWith(
-      "/projects/saltmere/members/m-mira/abilities",
-      { method: "PATCH", body: JSON.stringify({ comment: false }) },
-    );
-    expect(
-      await screen.findByRole("switch", {
-        name: "Comment for Mira Okafor",
-        checked: false,
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", {
-        name: "Party notes for Mira Okafor",
-        checked: true,
-      }),
-    ).toBeInTheDocument();
-  });
-
-  it("lets an admin turn on a player's AI apps and shows the saved switch", async () => {
-    serve(membersResponse({ userId: "ravi", role: "AUTHOR", isAdmin: true }));
-    const saved: WorldMemberView = {
-      ...MIRA,
-      abilities: { comment: true, partyNotes: true, connectAi: true },
-    };
-    const serveList = mockedApi.getMockImplementation()!;
-    mockedApi.mockImplementation(async (path, init) =>
-      path === "/projects/saltmere/members/m-mira/abilities"
-        ? saved
-        : serveList(path, init),
-    );
-    renderPanel();
-
-    fireEvent.click(
-      await screen.findByRole("switch", {
-        name: "AI apps for Mira Okafor",
-        checked: false,
-      }),
-    );
-
-    expect(mockedApi).toHaveBeenCalledWith(
-      "/projects/saltmere/members/m-mira/abilities",
-      { method: "PATCH", body: JSON.stringify({ connectAi: true }) },
-    );
-    expect(
-      await screen.findByRole("switch", {
-        name: "AI apps for Mira Okafor",
-        checked: true,
-      }),
-    ).toBeInTheDocument();
+    await screen.findByRole("table");
+    expect(screen.queryByRole("link", { name: "Game setup" })).toBeNull();
   });
 
   it("shows a GM without admin rights a player's rights as words", async () => {

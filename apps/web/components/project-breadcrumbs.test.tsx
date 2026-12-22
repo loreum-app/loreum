@@ -14,6 +14,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/custom-types-context", () => ({
   useCustomTypes: () => ({ types: [{ slug: "creatures", name: "Beasts" }] }),
 }));
+let kind = "GAME";
+vi.mock("@/lib/project-context", () => ({
+  useProject: () => ({ project: { kind } }),
+}));
 
 function Page({ name, path }: { name?: string; path?: string }) {
   useBreadcrumbLabel(name, path);
@@ -34,6 +38,7 @@ function show(path: string, ...names: { name?: string; path?: string }[]) {
 
 beforeEach(() => {
   document.title = "Loreum";
+  kind = "GAME";
 });
 
 describe("the browser title in the workspace", () => {
@@ -45,6 +50,15 @@ describe("the browser title in the workspace", () => {
   it("names a type's list by the type's own name", () => {
     show("/projects/saltmere/entities/creatures");
     expect(document.title).toBe("Beasts · Saltmere");
+  });
+
+  it("names the setup page for a game or a story", () => {
+    const { unmount } = show("/projects/saltmere/setup");
+    expect(document.title).toBe("Game setup · Saltmere");
+    unmount();
+    kind = "STORY";
+    show("/projects/saltmere/setup");
+    expect(document.title).toBe("Reader setup · Saltmere");
   });
 
   it("names a record, its list, and the world", () => {

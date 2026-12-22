@@ -6,7 +6,12 @@ import { api, ApiError } from "@/lib/api";
 import { useProject } from "@/lib/project-context";
 
 /** Project settings that save on change, with no history entry and no undo. */
-export type PlainProjectSetting = "usePronouns" | "theme" | "kind";
+export type PlainProjectSetting =
+  | "usePronouns"
+  | "theme"
+  | "kind"
+  | "playersSeePartySheets"
+  | "playersSeeNpcSheets";
 
 /**
  * Saves one plain project setting as soon as it changes. `save` sends only
