@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { AdminMetrics } from "@loreum/types";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { AdminDashboard } from "@/components/admin/admin-dashboard";
@@ -41,9 +42,11 @@ export default function AdminPage() {
 
   if (loading) {
     return (
-      <p className="mx-auto max-w-7xl px-4 py-24 text-sm text-muted-foreground sm:px-6">
-        Loading...
-      </p>
+      <SessionLoading>
+        <p className="mx-auto max-w-7xl px-4 py-24 text-sm text-muted-foreground sm:px-6">
+          Loading...
+        </p>
+      </SessionLoading>
     );
   }
 

@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Globe, Laptop, ShieldCheck } from "lucide-react";
 import { AuthShell } from "@/components/auth-shell";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
@@ -125,7 +126,12 @@ function AuthorizeInner() {
     }
   };
 
-  if (authLoading || !user) return <Centered>Loading...</Centered>;
+  if (authLoading || !user)
+    return (
+      <Centered>
+        <SessionLoading>Loading...</SessionLoading>
+      </Centered>
+    );
 
   if (error && !ctx) {
     return (

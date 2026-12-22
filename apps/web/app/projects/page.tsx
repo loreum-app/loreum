@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { api } from "@/lib/api";
+import { SessionLoading } from "@/components/session-loading";
+import { LoadFailure } from "@/components/load-failure";
+import { api, ApiError } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
 import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
 import { roleLabel } from "@/lib/members";
@@ -14,7 +16,7 @@ import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
 import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, refresh } = useAuth();
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
@@ -22,6 +24,9 @@ export default function ProjectsPage() {
   // while collaboration is off.
   const [shared, setShared] = useState<SharedWorld[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  // Counts the presses of Retry, each of which loads the lists again.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (authLoading) return;
@@ -31,10 +36,13 @@ export default function ProjectsPage() {
     }
 
     Promise.all([
-      api<Project[]>("/projects").catch(() => [] as Project[]),
+      api<Project[]>("/projects"),
       // The notice is informational; if the summary fails, show nothing.
       api<BillingSummary>("/billing/me").catch(() => null),
-      api<SharedWorld[]>("/memberships").catch(() => [] as SharedWorld[]),
+      api<SharedWorld[]>("/memberships").catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) return [];
+        throw error;
+      }),
     ])
       .then(([projectList, summary, sharedList]) => {
         setProjects(projectList);
@@ -47,9 +55,15 @@ export default function ProjectsPage() {
           })),
         );
         setBilling(summary);
+        setFailed(false);
+      })
+      .catch((error: unknown) => {
+        setFailed(true);
+        // The session has ended, so the check sends them to sign in.
+        if (error instanceof ApiError && error.status === 401) void refresh();
       })
       .finally(() => setLoading(false));
-  }, [user, authLoading, router]);
+  }, [user, authLoading, router, refresh, attempt]);
 
   // Number of projects the Free plan will allow once billing is enabled, or
   // null when there is nothing to warn about.
@@ -63,9 +77,23 @@ export default function ProjectsPage() {
 
   if (authLoading || loading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <p className="text-muted-foreground">Loading...</p>
-      </div>
+      <SessionLoading>
+        <div className="flex items-center justify-center py-24">
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      </SessionLoading>
+    );
+  }
+
+  if (failed) {
+    return (
+      <LoadFailure
+        message="Couldn't load your worlds."
+        onRetry={() => {
+          setLoading(true);
+          setAttempt((count) => count + 1);
+        }}
+      />
     );
   }
 

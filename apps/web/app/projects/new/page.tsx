@@ -19,6 +19,7 @@ import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import {
   clearDraft,
   restoreDraft,
@@ -136,7 +137,12 @@ function NewWorld() {
       .finally(() => setLoaded(true));
   }, [user, authLoading, router, requestedTemplate]);
 
-  if (authLoading || !user || !loaded || templates === null) return <Loading />;
+  if (authLoading || !user || !loaded || templates === null)
+    return (
+      <SessionLoading>
+        <Loading />
+      </SessionLoading>
+    );
   return (
     <NewWorldForm
       templates={templates}

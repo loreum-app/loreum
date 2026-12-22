@@ -10,6 +10,7 @@ import { AuthShell } from "@/components/auth-shell";
 import { CodeInput } from "@/components/code-input";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import { safeReturnTo } from "@/lib/return-to";
 
 /** The message an API refusal carries, or a fallback. */
@@ -43,7 +44,7 @@ function nextPage(): string {
  */
 export default function VerifyEmailPage() {
   const router = useRouter();
-  const { user, loading, refresh, logout } = useAuth();
+  const { user, loading, failed, refresh, logout } = useAuth();
   const [status, setStatus] = useState<EmailVerificationStatus | null>(null);
   const [code, setCode] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -141,6 +142,8 @@ export default function VerifyEmailPage() {
       setNotice("We sent a code to your new address.");
     }, "Couldn't change your address. Try again.");
   };
+
+  if (loading && failed) return <SessionLoading>{null}</SessionLoading>;
 
   return (
     <AuthShell

@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { OAuthProvider } from "@loreum/types";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { clearAllDrafts, countDrafts } from "./drafts";
 import { forgetGalaxyLayouts } from "./galaxy/layout-cache";
 import { forgetProjectThemes } from "./themes/runtime";
@@ -33,8 +33,20 @@ interface AuthUser {
 
 interface AuthContextValue {
   user: AuthUser | null;
+  /**
+   * True until the API answers whether anyone is signed in. A null user means
+   * signed out only once this is false.
+   */
   loading: boolean;
-  /** Reads the signed-in user again, for example after verifying. */
+  /**
+   * True while the last check got no answer, such as when the API can't be
+   * reached. The check repeats on its own for a while; refresh repeats it now.
+   */
+  failed: boolean;
+  /**
+   * Reads the signed-in user again, for example after verifying. A check that
+   * gets no answer keeps the user as it was, and sets failed.
+   */
   refresh: () => Promise<void>;
   /**
    * Signs out and removes this browser's drafts, remembered world themes
@@ -48,26 +60,48 @@ interface AuthContextValue {
   answerSignOut: (confirmed: boolean) => Promise<void>;
 }
 
+/** Waits before each repeat of a check that got no answer, in milliseconds. */
+const RETRY_DELAYS = [1000, 2000, 4000, 8000, 16000];
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    try {
-      setUser(await api<AuthUser>("/auth/me"));
-    } catch {
-      setUser(null);
-    }
-  }, []);
+  // Checks in a row that got no answer.
+  const [failures, setFailures] = useState(0);
+
+  const refresh = useCallback(
+    () =>
+      api<AuthUser>("/auth/me")
+        .catch((error: unknown) => {
+          // Only a 401 says that nobody is signed in. An outage or a rate
+          // limit says nothing about the session.
+          if (error instanceof ApiError && error.status === 401) return null;
+          throw error;
+        })
+        .then(
+          (answer) => {
+            setUser(answer);
+            setFailures(0);
+            setLoading(false);
+          },
+          () => setFailures((count) => count + 1),
+        ),
+    [],
+  );
 
   useEffect(() => {
-    api<AuthUser>("/auth/me")
-      .then(setUser)
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
-  }, []);
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const delay = failures === 0 ? undefined : RETRY_DELAYS[failures - 1];
+    if (delay === undefined) return;
+    const timer = setTimeout(() => void refresh(), delay);
+    return () => clearTimeout(timer);
+  }, [failures, refresh]);
 
   const [signOutQuestion, setSignOutQuestion] = useState<{
     draftCount: number;
@@ -103,7 +137,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, refresh, logout, signOutQuestion, answerSignOut }}
+      value={{
+        user,
+        loading,
+        failed: failures > 0,
+        refresh,
+        logout,
+        signOutQuestion,
+        answerSignOut,
+      }}
     >
       {children}
     </AuthContext.Provider>

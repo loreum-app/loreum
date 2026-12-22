@@ -13,6 +13,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@loreum/ui/avatar";
 import { Button } from "@loreum/ui/button";
 import { Laptop, LogOut } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import { api, ApiError } from "@/lib/api";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
@@ -117,9 +118,11 @@ export default function AccountPage() {
 
   if (authLoading || !user) {
     return (
-      <p className="mx-auto max-w-7xl px-4 py-24 text-sm text-muted-foreground sm:px-6">
-        Loading...
-      </p>
+      <SessionLoading>
+        <p className="mx-auto max-w-7xl px-4 py-24 text-sm text-muted-foreground sm:px-6">
+          Loading...
+        </p>
+      </SessionLoading>
     );
   }
 

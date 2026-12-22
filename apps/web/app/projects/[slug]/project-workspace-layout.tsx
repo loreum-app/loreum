@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useAuth } from "@/lib/auth-context";
-import { api } from "@/lib/api";
+import { SessionLoading } from "@/components/session-loading";
+import { LoadFailure } from "@/components/load-failure";
+import { api, ApiError } from "@/lib/api";
 import type { MyWorldMembership, Project } from "@loreum/types";
 import {
   SidebarProvider,
@@ -32,6 +34,13 @@ import { ViewAsBar } from "@/components/members/view-as-bar";
 import { viewAsMemberId } from "@/lib/view-as";
 import { stopViewingAs } from "@/lib/view-as-actions";
 
+/** Whether the API answered that this account has no such record. */
+function isMissing(error: unknown): boolean {
+  return (
+    error instanceof ApiError && (error.status === 404 || error.status === 403)
+  );
+}
+
 /**
  * The workspace shell. It loads the project on the client and applies the
  * project's theme while mounted; layout.tsx renders it.
@@ -43,7 +52,12 @@ export function ProjectWorkspaceLayout({
 }) {
   const params = useRouteParams<{ slug: string }>();
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    failed: sessionFailed,
+    refresh,
+  } = useAuth();
   const [project, setLoadedProject] = useState<Project | null>(null);
   // The context only exists once the project has loaded, so an updater always
   // receives a project.
@@ -59,6 +73,9 @@ export function ProjectWorkspaceLayout({
     [],
   );
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  // Counts the presses of Retry, each of which loads the world again.
+  const [attempt, setAttempt] = useState(0);
   // Null while collaboration is off, when the API hides the members routes.
   const [membership, setMembership] = useState<MyWorldMembership | null>(null);
 
@@ -73,6 +90,19 @@ export function ProjectWorkspaceLayout({
       api<Project>(`/projects/${params.slug}`),
       api<MyWorldMembership>(`/projects/${params.slug}/members/me`),
     ]).then(([loaded, member]) => {
+      // Without an answer about the member's role, the workspace would treat a
+      // player as an author, so both requests need one.
+      const unanswered = [loaded, member].find(
+        (result) => result.status === "rejected" && !isMissing(result.reason),
+      );
+      if (unanswered?.status === "rejected") {
+        setFailed(true);
+        const error: unknown = unanswered.reason;
+        // The session has ended, so the check sends them to sign in.
+        if (error instanceof ApiError && error.status === 401) void refresh();
+        return;
+      }
+      setFailed(false);
       const mine = member.status === "fulfilled" ? member.value : null;
       // A preview that the API no longer answers, such as one of a player who
       // has since left the world, ends; the world loads again as the author
@@ -92,22 +122,37 @@ export function ProjectWorkspaceLayout({
       setLoadedProject(loaded.value);
       setLoading(false);
     });
-  }, [params.slug, user, authLoading, router]);
+  }, [params.slug, user, authLoading, router, refresh, attempt]);
 
   // Rendered first in a fragment in both branches, so React keeps the same
-  // scope from the loading state to the loaded workspace. A failed fetch
-  // redirects away, which unmounts it and clears the theme.
+  // scope from the loading state to the loaded workspace. A world that doesn't
+  // exist redirects away, which unmounts it and clears the theme.
   const themeScope = (
     <ProjectThemeScope slug={params.slug} theme={project?.theme ?? null} />
   );
 
   if (authLoading || loading || !project) {
+    // The scope hides the page while a world's theme is unknown, which would
+    // hide the message too.
+    const showsFailure = failed || (authLoading && sessionFailed);
     return (
       <>
-        {themeScope}
-        <div className="flex items-center justify-center py-24">
-          <p className="text-muted-foreground">Loading...</p>
-        </div>
+        {!showsFailure && themeScope}
+        {failed ? (
+          <LoadFailure
+            message="Couldn't load this world."
+            onRetry={() => {
+              setFailed(false);
+              setAttempt((count) => count + 1);
+            }}
+          />
+        ) : (
+          <SessionLoading>
+            <div className="flex items-center justify-center py-24">
+              <p className="text-muted-foreground">Loading...</p>
+            </div>
+          </SessionLoading>
+        )}
       </>
     );
   }

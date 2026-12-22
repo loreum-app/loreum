@@ -11,6 +11,7 @@ import type {
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import { playedAtTable, roleLabel, withArticle } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { signUpPath } from "@/lib/return-to";
@@ -98,9 +99,11 @@ export function InvitePage({ token }: { token: string }) {
   }
   if (!preview || authLoading) {
     return (
-      <p className="py-24 text-center text-sm text-muted-foreground">
-        Loading...
-      </p>
+      <SessionLoading>
+        <p className="py-24 text-center text-sm text-muted-foreground">
+          Loading...
+        </p>
+      </SessionLoading>
     );
   }
 
