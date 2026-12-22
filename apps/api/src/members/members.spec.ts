@@ -34,6 +34,7 @@ import {
   INVITE_EMAILS_PER_ADDRESS_PER_DAY,
   MembersService,
 } from "./members.service";
+import { INVITE_CODES_PER_ADDRESS_PER_DAY } from "./invite-codes";
 
 // Authors/GMs besides the owner wait for the Team plan. Tests of how Team
 // seats work once it is available switch it on.
@@ -248,7 +249,12 @@ describe("World members", () => {
         invitedBy: "Dana",
         character: { name: "Kael" },
         state: "open",
-        emailLock: { hint: "s•••@example.com", matchesYou: null },
+        emailLock: {
+          hint: "s•••@example.com",
+          matchesYou: null,
+          canEmailCode: false,
+          codeSent: false,
+        },
         yourWorldSlug: null,
       });
       expect(JSON.stringify(res.body)).not.toContain("sam.rivers");
@@ -506,7 +512,7 @@ describe("World members", () => {
       );
 
       expect(res.body.message).toBe(
-        "This invite is for s•••@example.com. Sign in with the Loreum account that uses that address.",
+        "This invite is for s•••@example.com. Enter the code emailed to that address, or sign in with the Loreum account that uses it.",
       );
       expect(await membership(mira.userId)).toBeNull();
       const stored = await prisma.worldInvite.findFirstOrThrow({
@@ -540,8 +546,18 @@ describe("World members", () => {
       ]);
 
       expect([forSam.body.emailLock, forMira.body.emailLock]).toEqual([
-        { hint: "s•••@example.com", matchesYou: true },
-        { hint: "s•••@example.com", matchesYou: false },
+        {
+          hint: "s•••@example.com",
+          matchesYou: true,
+          canEmailCode: false,
+          codeSent: false,
+        },
+        {
+          hint: "s•••@example.com",
+          matchesYou: false,
+          canEmailCode: false,
+          codeSent: false,
+        },
       ]);
       expect(JSON.stringify(forMira.body)).not.toContain("sam@");
     });
@@ -619,15 +635,15 @@ describe("World members", () => {
           text: [
             "Dana invited you to join Saltmere on Loreum as a Player.",
             `Accept the invite: ${res.body.url}`,
-            `The link works only for the Loreum account that uses ${email}. It expires on ${expires} (UTC).`,
+            `The invite is for ${email} and expires on ${expires} (UTC).`,
+            // The test setup turns on Discord and LinkedIn sign-in.
             [
               "To accept:",
               "1. Open the link.",
-              `2. Sign in, or create a free account, with ${email}.`,
+              "2. Sign in, or create a free account, with Google, Discord, or LinkedIn.",
               "3. Choose Join Saltmere.",
             ].join("\n"),
-            // The test setup turns on Discord and LinkedIn sign-in.
-            `To use ${email}, choose a Google account with that address. You can also sign up with Discord or LinkedIn and change the address to ${email} on the page that asks for a code.`,
+            `If your Loreum account uses another address, the invite page can email a code to ${email}. Enter it there to join.`,
             "If you weren't expecting this invite, you can ignore this email.",
           ].join("\n\n"),
         },
@@ -860,6 +876,370 @@ describe("World members", () => {
       );
       expect(sent).toHaveLength(INVITE_EMAILS_PER_ACCOUNT_PER_DAY);
     }, 60_000);
+  });
+
+  describe("accepting with a code emailed to the invited address", () => {
+    let sent: OutgoingMessage[];
+    let sam: Session;
+    let mira: Session;
+    let token: string;
+    const record = (message: OutgoingMessage) => {
+      if (message.kind === "INVITE_CODE") sent.push(message);
+    };
+
+    beforeAll(() => {
+      module.get(EventEmitter2).on("email.send", record);
+    });
+    afterAll(() => {
+      module.get(EventEmitter2).off("email.send", record);
+    });
+    beforeEach(async () => {
+      sent = [];
+      // New on every run: Redis counts the codes each address receives.
+      sam = await signIn("Sam", { email: `sam-${randomUUID()}@example.com` });
+      mira = await signIn("Mira");
+      token = await invite(owner, { for: sam, characterId: kaelId });
+      process.env.USER_EMAIL_ENABLED = "true";
+    });
+
+    const sendCode = (who: Session, link = token) =>
+      as(who, "post", `/v1/invites/${link}/code`);
+    const accept = (who: Session, code: string, link = token) =>
+      as(who, "post", `/v1/invites/${link}/accept`).send({ code });
+    const lastCode = () => /is (\d{6})\./.exec(sent.at(-1)!.text)![1]!;
+    const wrong = (code: string) => (code === "111111" ? "222222" : "111111");
+    /** Moves the codes' times back, as if they were sent that long ago. */
+    const age = async (ms: number) => {
+      for (const row of await prisma.inviteCode.findMany()) {
+        await prisma.inviteCode.update({
+          where: {
+            inviteId_userId: { inviteId: row.inviteId, userId: row.userId },
+          },
+          data: {
+            sentAt: new Date(row.sentAt.getTime() - ms),
+            expiresAt: new Date(row.expiresAt.getTime() - ms),
+            windowStartedAt: new Date(row.windowStartedAt.getTime() - ms),
+          },
+        });
+      }
+    };
+    const uses = async () =>
+      (await prisma.worldInvite.findFirstOrThrow({ where: { projectId } }))
+        .uses;
+
+    it("joins an account with another address, with the invite's character, and leaves its own address alone", async () => {
+      await sendCode(mira).expect(204);
+      expect(sent.map((message) => message.to)).toEqual([[sam.email]]);
+
+      const res = await accept(mira, lastCode()).expect(201);
+
+      expect(res.body).toEqual({ projectSlug: slug, role: "PLAYER" });
+      expect(await membership(mira.userId)).toEqual({
+        role: "PLAYER",
+        status: "ACTIVE",
+        isAdmin: false,
+      });
+      expect(
+        await prisma.characterAssignment.count({
+          where: { entityId: kaelId, member: { userId: mira.userId } },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.user.findUniqueOrThrow({
+          where: { id: mira.userId },
+          select: { email: true },
+        }),
+      ).toEqual({ email: mira.email });
+      expect(await uses()).toBe(1);
+      expect(await prisma.inviteCode.count()).toBe(0);
+      // The invite is used, so the invited account can't join with it too.
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(410);
+    });
+
+    it("tells the invite page whether a code is waiting, and never the full address", async () => {
+      const lockSeenBy = async (who: Session) =>
+        (await as(who, "get", `/v1/invites/${token}`).expect(200)).body
+          .emailLock;
+      const hint = "s•••@example.com";
+      expect(await lockSeenBy(mira)).toEqual({
+        hint,
+        matchesYou: false,
+        canEmailCode: true,
+        codeSent: false,
+      });
+
+      const res = await sendCode(mira).expect(204);
+
+      expect(res.text).toBe("");
+      expect((await lockSeenBy(mira)).codeSent).toBe(true);
+      expect((await lockSeenBy(sam)).codeSent).toBe(false);
+      await age(15 * 60_000);
+      expect((await lockSeenBy(mira)).codeSent).toBe(false);
+    });
+
+    it("refuses a code to anyone but the account that asked for it", async () => {
+      const jo = await signIn("Jo");
+      await sendCode(mira).expect(204);
+      const code = lastCode();
+
+      const withoutOne = await accept(jo, code).expect(400);
+      await sendCode(jo).expect(204);
+      const ofMira = await accept(
+        jo,
+        code === lastCode() ? wrong(code) : code,
+      ).expect(400);
+
+      expect([withoutOne.body.error, ofMira.body.error]).toEqual([
+        "code_expired",
+        "code_wrong",
+      ]);
+      expect(await membership(jo.userId)).toBeNull();
+      expect(await uses()).toBe(0);
+    });
+
+    it("refuses a code sent for another invite to the same address", async () => {
+      const other = await module
+        .get(ProjectsService)
+        .create(owner.userId, { name: "Thornwick", kind: "GAME" });
+      process.env.USER_EMAIL_ENABLED = "false";
+      const made = await as(
+        owner,
+        "post",
+        `/v1/projects/${other.slug}/members/invites`,
+      )
+        .send({ role: "PLAYER", email: sam.email, expiresInDays: 7 })
+        .expect(201);
+      process.env.USER_EMAIL_ENABLED = "true";
+      await sendCode(mira).expect(204);
+
+      const res = await accept(
+        mira,
+        lastCode(),
+        new URL(made.body.url).pathname.split("/").pop()!,
+      ).expect(400);
+
+      expect(res.body.error).toBe("code_expired");
+    });
+
+    it("stops a code after five wrong tries, however many arrive at once", async () => {
+      await sendCode(mira).expect(204);
+      const code = lastCode();
+
+      const tries = await Promise.all(
+        Array.from({ length: 8 }, () => accept(mira, wrong(code))),
+      );
+
+      expect(tries.map((res) => res.body.error).sort()).toEqual([
+        "code_expired",
+        "code_expired",
+        "code_expired",
+        "code_expired",
+        "code_wrong",
+        "code_wrong",
+        "code_wrong",
+        "code_wrong",
+      ]);
+      const res = await accept(mira, code).expect(400);
+      expect(res.body.error).toBe("code_expired");
+      expect(await membership(mira.userId)).toBeNull();
+    });
+
+    it("refuses a code after 15 minutes, and an earlier code once a new one is sent", async () => {
+      await sendCode(mira).expect(204);
+      const first = lastCode();
+      await age(15 * 60_000);
+      const late = await accept(mira, first).expect(400);
+      await sendCode(mira).expect(204);
+      const second = lastCode();
+
+      if (first !== second) await accept(mira, first).expect(400);
+      await accept(mira, second).expect(201);
+
+      expect(late.body.error).toBe("code_expired");
+    });
+
+    it("joins once when the right code arrives twice at the same moment", async () => {
+      await sendCode(mira).expect(204);
+      const code = lastCode();
+
+      const answers = await Promise.all([
+        accept(mira, code),
+        accept(mira, code),
+      ]);
+
+      const statuses = answers.map((res) => res.status).sort();
+      expect(statuses[0]).toBe(201);
+      // The later one finds the code or the invite used, by when it arrived.
+      expect([400, 410]).toContain(statuses[1]);
+      expect(await uses()).toBe(1);
+      expect(await prisma.worldMember.count({ where: { projectId } })).toBe(1);
+    });
+
+    it("lets one of two accounts with their own codes join", async () => {
+      const jo = await signIn("Jo");
+      await sendCode(mira).expect(204);
+      const forMira = lastCode();
+      await sendCode(jo).expect(204);
+      const forJo = lastCode();
+
+      const answers = await Promise.all([
+        accept(mira, forMira),
+        accept(jo, forJo),
+      ]);
+
+      expect(answers.map((res) => res.status).sort()).toEqual([201, 410]);
+      expect(await uses()).toBe(1);
+    });
+
+    it("waits a minute between codes and sends five an hour, counting requests made at once", async () => {
+      const both = await Promise.all([sendCode(mira), sendCode(mira)]);
+      expect(both.map((res) => res.status).sort()).toEqual([204, 429]);
+      for (let i = 0; i < 4; i++) {
+        await age(60_000);
+        await sendCode(mira).expect(204);
+      }
+      await age(60_000);
+
+      const res = await sendCode(mira).expect(429);
+
+      expect(res.body.error).toBe("code_rate_limited");
+      expect(sent).toHaveLength(5);
+    });
+
+    it("limits the codes one address receives in a day, whoever asks", async () => {
+      for (let i = 0; i < INVITE_CODES_PER_ADDRESS_PER_DAY; i++) {
+        await sendCode(await signIn(`Guest${i}`)).expect(204);
+      }
+
+      const res = await sendCode(mira).expect(429);
+
+      expect(res.body.message).toBe(
+        "This address has had as many codes as Loreum sends in a day. Try again tomorrow.",
+      );
+      expect(sent).toHaveLength(INVITE_CODES_PER_ADDRESS_PER_DAY);
+    });
+
+    it("refuses a revoked or expired invite, before and after its code was sent", async () => {
+      await sendCode(mira).expect(204);
+      const code = lastCode();
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      const close = (data: { revokedAt?: Date | null; expiresAt?: Date }) =>
+        prisma.worldInvite.update({ where: { id }, data });
+
+      await close({ revokedAt: new Date() });
+      const revoked = [await accept(mira, code), await sendCode(mira)];
+      await close({ revokedAt: null, expiresAt: new Date(Date.now() - 1000) });
+      const expired = [await accept(mira, code), await sendCode(mira)];
+
+      expect(
+        [...revoked, ...expired].map((res) => [res.status, res.body.message]),
+      ).toEqual([
+        [410, "This invite link was revoked. Ask for a new one."],
+        [410, "This invite link was revoked. Ask for a new one."],
+        [410, "This invite link has expired. Ask for a new one."],
+        [410, "This invite link has expired. Ask for a new one."],
+      ]);
+      expect(await membership(mira.userId)).toBeNull();
+    });
+
+    it("sends no code to the owner, a member, or the invited account", async () => {
+      const kit = await signIn("Kit");
+      await prisma.worldMember.create({
+        data: {
+          projectId,
+          userId: kit.userId,
+          role: "PLAYER",
+          isAdmin: false,
+          invitedById: owner.userId,
+        },
+      });
+
+      const answers = [
+        await sendCode(owner),
+        await sendCode(kit),
+        await sendCode(sam),
+      ];
+
+      expect(answers.map((res) => [res.status, res.body.message])).toEqual([
+        [409, "You own Saltmere."],
+        [409, "You're already a member of Saltmere."],
+        [
+          409,
+          "This invite is for your address, so you can join without a code.",
+        ],
+      ]);
+      expect(sent).toEqual([]);
+    });
+
+    it("refuses the right code when the world has no free place, and accepts it once there is one", async () => {
+      process.env.BILLING_ENABLED = "true";
+      const players = await Promise.all(
+        ["Ana", "Ben", "Cal"].map((name) => signIn(name)),
+      );
+      await prisma.worldMember.createMany({
+        data: players.map((player) => ({
+          projectId,
+          userId: player.userId,
+          role: "PLAYER" as const,
+          isAdmin: false,
+          invitedById: owner.userId,
+        })),
+      });
+      await sendCode(mira).expect(204);
+      const code = lastCode();
+
+      const full = await accept(mira, code).expect(403);
+      expect(await uses()).toBe(0);
+      await prisma.worldMember.updateMany({
+        where: { userId: players[0]!.userId },
+        data: { status: "REMOVED", removedAt: new Date() },
+      });
+      await accept(mira, code).expect(201);
+
+      expect(full.body.message).toBe(
+        "Saltmere has all the players its plan allows (3).",
+      );
+    });
+
+    it("refuses an account whose own address isn't verified", async () => {
+      const jo = await signIn("Jo", { emailVerified: false });
+
+      await sendCode(jo).expect(403);
+      await expect(
+        module.get(MembersService).sendInviteCode(token, jo.userId),
+      ).rejects.toThrow("Verify your email address, then accept the invite.");
+
+      expect(sent).toEqual([]);
+    });
+
+    it("offers no code on a server that sends no email", async () => {
+      process.env.USER_EMAIL_ENABLED = "false";
+
+      await sendCode(mira).expect(503);
+      const page = await as(mira, "get", `/v1/invites/${token}`).expect(200);
+
+      expect(page.body.emailLock.canEmailCode).toBe(false);
+    });
+
+    it("keeps the code out of the logs, the stored row, and the email's record", async () => {
+      const lines: string[] = [];
+      const spies = (["log", "warn", "error", "debug"] as const).map((level) =>
+        vi.spyOn(Logger.prototype, level).mockImplementation((...args) => {
+          lines.push(JSON.stringify(args));
+        }),
+      );
+      await sendCode(mira).expect(204);
+      const code = lastCode();
+      await accept(mira, wrong(code)).expect(400);
+      const row = await prisma.inviteCode.findFirstOrThrow();
+      spies.forEach((spy) => spy.mockRestore());
+
+      expect(lines.join("\n")).not.toContain(code);
+      expect(row.codeHash).not.toContain(code);
+      expect(sent[0]!.subject).toBe("Your Loreum invite code");
+    });
   });
 
   describe("making invites", () => {

@@ -52,6 +52,7 @@ model User {
   accounts             Account[]
   removedSignInMethods RemovedSignInMethod[]
   emailVerification    EmailVerification?
+  inviteCodes          InviteCode[]
   sessions             Session[]
 
   profile     UserProfile?
@@ -1975,7 +1976,8 @@ model WorldInvite {
   tokenHash   String     @unique
   /// Player invites may assign a character on acceptance.
   characterId String?
-  /// The only address whose verified account can accept, lowercased.
+  /// The invited address, lowercased. An account with another address
+  /// accepts with a code emailed to this one (InviteCode).
   /// Required for new invites; null only on invites made before that,
   /// which acceptance refuses.
   email       String?
@@ -1991,9 +1993,34 @@ model WorldInvite {
   character Entity?       @relation(fields: [characterId], references: [id], onDelete: SetNull)
   createdBy User          @relation(fields: [createdById], references: [id], onDelete: Cascade)
   members   WorldMember[]
+  codes     InviteCode[]
 
   @@index([projectId, revokedAt])
   @@map("world_invites")
+}
+
+/// A code emailed to an invite's address, which lets the account that asked
+/// for it accept the invite with another address. One per invite and
+/// account, replaced by each new code and deleted when it is used.
+model InviteCode {
+  inviteId        String
+  userId          String
+  codeHash        String
+  expiresAt       DateTime
+  /// Codes entered; at the limit the code stops working.
+  attempts        Int      @default(0)
+  /// When the last code was sent, for the wait between sends.
+  sentAt          DateTime
+  /// Codes sent since windowStartedAt, for the hourly limit.
+  sendsInWindow   Int      @default(1)
+  windowStartedAt DateTime
+
+  invite WorldInvite @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([inviteId, userId])
+  @@index([userId])
+  @@map("invite_codes")
 }
 
 /// A character played by a member. A character may have several players and

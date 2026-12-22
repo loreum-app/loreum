@@ -110,6 +110,26 @@ The code an account enters to prove its address. One row per account, replaced b
 
 ---
 
+### InviteCode `invite_codes` - Built
+
+A code emailed to an invite's address, which lets the account that asked accept the invite with another address. One row per invite and account, replaced by each new code and deleted when used.
+
+| Field             | Type     | Notes                                             |
+| ----------------- | -------- | ------------------------------------------------- |
+| `inviteId`        | String   | FK -> WorldInvite, deleted with it                |
+| `userId`          | String   | FK -> User, deleted with it                       |
+| `codeHash`        | String   | HMAC-SHA256 of the code, for this invite and user |
+| `expiresAt`       | DateTime | 15 minutes after sending                          |
+| `attempts`        | Int      | Codes entered; the code stops working at 5        |
+| `sentAt`          | DateTime | For the minute between codes                      |
+| `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)    |
+| `windowStartedAt` | DateTime |                                                   |
+
+**Primary key:** `[inviteId, userId]`
+**Indexes:** `userId`
+
+---
+
 ### RemovedSignInMethod `removed_sign_in_methods` - Unused
 
 Created for removing sign-in methods, which 0.12.0 dropped before release. Nothing reads or writes it; a later release drops it.

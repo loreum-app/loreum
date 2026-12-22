@@ -97,9 +97,9 @@ export default function MembersDocsPage() {
       <H2 id="invite">Invite people</H2>
       <P>
         You invite each person by their email address. Loreum emails them a link
-        that only the Loreum account using that address can accept. The owner
-        and GMs with admin rights can invite players. Inviting other GMs arrives
-        with the Team plan.
+        that only someone who receives mail at that address can accept. The
+        owner and GMs with admin rights can invite players. Inviting other GMs
+        arrives with the Team plan.
       </P>
       <Steps
         items={[
@@ -129,15 +129,19 @@ export default function MembersDocsPage() {
       </P>
       <P>
         Someone who opens the link sees <Ui>Join</Ui>, the world&apos;s name,
-        and the address the invite is for, partly hidden. They need a Loreum
-        account with that address, and they can choose{" "}
+        and the address the invite is for, partly hidden. They can choose{" "}
         <Ui>Create a free account</Ui> there, or <Ui>Sign in to accept</Ui>. If
-        Loreum asks them to verify the address, they return to the invite
-        afterwards. To use the invited address, they can choose a Google account
-        with that address, or, where Discord or LinkedIn sign-in is on, sign up
-        with it and change the address on the page that asks for a code. Someone
-        signed in with another account sees which address the invite is for and
-        can sign out. Joining as a player is free for them.
+        Loreum asks them to verify their account&apos;s address, they return to
+        the invite afterwards. Joining as a player is free for them.
+      </P>
+      <P>
+        Their account can use another address. If you invite a work address and
+        they sign in with a personal Google account, they choose{" "}
+        <Ui>Email a code to the invited address</Ui>, type the 6-digit code from
+        that email, and join with the account they are signed in to. A code
+        works for 15 minutes. The Members page then shows the address of the
+        account that joined. If the server that runs Loreum doesn&apos;t send
+        email, only an account with the invited address can accept.
       </P>
       <P>
         Pending invites appear on the Members page by address, as{" "}
@@ -154,7 +158,7 @@ export default function MembersDocsPage() {
       </P>
       <P>
         To keep invite emails from being misused, an account can send 30 a day
-        and an address can receive 3 a day.
+        and an address can receive 3 a day, and 10 invite codes.
       </P>
 
       <H2 id="members-page">The Members page</H2>
