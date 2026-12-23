@@ -5,7 +5,12 @@ import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import Link from "next/link";
 import { ageText, countWords } from "@loreum/references";
-import type { SceneCastSuggestion, SceneDraftStatus } from "@loreum/types";
+import {
+  WORK_FORMAT_RULES,
+  type SceneCastSuggestion,
+  type SceneDraftStatus,
+  type WorkFormat,
+} from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -45,7 +50,7 @@ interface SceneDetail extends OutlineScene {
     id: string;
     title: string;
     sequenceNumber: number;
-    work: { id: string; title: string; slug: string };
+    work: { id: string; title: string; slug: string; format: WorkFormat };
   };
   previousScene: { id: string; title: string | null } | null;
   nextScene: { id: string; title: string | null } | null;
@@ -366,7 +371,8 @@ export default function WriteScenePage() {
             </Link>
             <p className="eyebrow mt-1 flex items-center gap-2 text-muted-foreground">
               <SignalDot />
-              Chapter {scene.chapter.sequenceNumber} · {scene.chapter.title}
+              {WORK_FORMAT_RULES[work.format].part}{" "}
+              {scene.chapter.sequenceNumber} · {scene.chapter.title}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

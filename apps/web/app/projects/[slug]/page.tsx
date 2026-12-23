@@ -62,7 +62,7 @@ const sections = [
   {
     icon: Map,
     title: "Storyboard",
-    description: "Plotlines, works, chapters, scenes",
+    description: "Plotlines, works, and scenes",
     href: "storyboard",
   },
 ];

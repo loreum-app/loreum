@@ -4,9 +4,11 @@ import {
   IsInt,
   IsEnum,
   MinLength,
+  ValidateIf,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import type { CreateWorkRequest } from "@loreum/types";
+import type { CreateWorkRequest, WorkFormat } from "@loreum/types";
+import { WORK_FORMATS } from "./work-format";
 
 const WORK_STATUS = [
   "concept",
@@ -39,4 +41,13 @@ export class CreateWorkDto implements CreateWorkRequest {
   @IsOptional()
   @IsEnum(WORK_STATUS)
   status?: "concept" | "outlining" | "drafting" | "revision" | "complete";
+
+  @ApiPropertyOptional({
+    enum: WORK_FORMATS,
+    description:
+      "What the work is, which names its parts: a novel has chapters, a film acts, a TV season episodes, a game missions, a campaign adventures. Default NOVEL.",
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(WORK_FORMATS)
+  format?: WorkFormat;
 }

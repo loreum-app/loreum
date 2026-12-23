@@ -224,6 +224,7 @@ describe("Project export (integration)", () => {
         projectId,
         title: "A New Hope",
         slug: "a-new-hope",
+        format: "FILM",
         chronologicalOrder: 1,
         releaseOrder: 1,
       },
@@ -309,7 +310,9 @@ describe("Project export (integration)", () => {
     ]);
     expect(res.body.loreArticles).toMatchObject([{ slug: "the-force" }]);
     expect(res.body.tags).toMatchObject([{ name: "jedi" }]);
-    expect(res.body.works).toMatchObject([{ slug: "a-new-hope" }]);
+    expect(res.body.works).toMatchObject([
+      { slug: "a-new-hope", format: "FILM" },
+    ]);
     // Exported as stored, with the world copy that API responses leave out.
     expect(res.body.chapters).toMatchObject([{ projectId, title: "Tatooine" }]);
     expect(res.body.scenes).toMatchObject([{ projectId, title: "Droids" }]);

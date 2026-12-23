@@ -289,7 +289,7 @@ describe("creating from a dialog", () => {
     function WorkPage() {
       const [open, setOpen] = useState(true);
       return (
-        <>
+        <ProjectProvider value={{ project: REACH, setProject: vi.fn() }}>
           <CreateWorkDialog
             open={open}
             onOpenChange={setOpen}
@@ -297,7 +297,7 @@ describe("creating from a dialog", () => {
             onCreated={() => setOpen(false)}
           />
           <UnsavedChangesDialog />
-        </>
+        </ProjectProvider>
       );
     }
     render(<WorkPage />);

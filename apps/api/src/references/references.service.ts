@@ -497,7 +497,9 @@ export class ReferencesService {
           select: {
             id: true,
             title: true,
-            work: { select: { id: true, title: true, slug: true } },
+            work: {
+              select: { id: true, title: true, slug: true, format: true },
+            },
           },
         }),
         this.prisma.scene.findMany({
@@ -508,7 +510,9 @@ export class ReferencesService {
             sequenceNumber: true,
             chapter: {
               select: {
-                work: { select: { id: true, title: true, slug: true } },
+                work: {
+                  select: { id: true, title: true, slug: true, format: true },
+                },
               },
             },
           },
@@ -571,6 +575,7 @@ export class ReferencesService {
           id: c.work.id,
           title: c.work.title,
           slug: c.work.slug,
+          format: c.work.format,
         },
       });
     }
@@ -586,6 +591,7 @@ export class ReferencesService {
           id: work.id,
           title: work.title,
           slug: work.slug,
+          format: work.format,
         },
       });
     }

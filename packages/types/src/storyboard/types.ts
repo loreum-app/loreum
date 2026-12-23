@@ -21,6 +21,12 @@ export const WORK_FORMAT_RULES: Record<WorkFormat, WorkFormatRules> = {
   CAMPAIGN: { label: "Campaign", part: "Adventure", parts: "Adventures" },
 };
 
+/** One part and several, as written inside a sentence: "episode", "episodes". */
+export function partNouns(format: WorkFormat): { one: string; many: string } {
+  const { part, parts } = WORK_FORMAT_RULES[format];
+  return { one: part.toLowerCase(), many: parts.toLowerCase() };
+}
+
 /** How far a scene's manuscript has come. */
 export type SceneDraftStatus = "outline" | "drafting" | "revising" | "final";
 

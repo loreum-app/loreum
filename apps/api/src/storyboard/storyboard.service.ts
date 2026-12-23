@@ -45,7 +45,11 @@ import { UpdateSceneDto } from "./dto/update-scene.dto";
 import type { SceneDraftStatus } from "./dto/scene-draft-status";
 import { assertCompleteOrder } from "./reorder";
 import { resolveTargets } from "../references/reference-index";
-import type { SceneCastSuggestion } from "@loreum/types";
+import {
+  partNouns,
+  WORK_FORMAT_RULES,
+  type SceneCastSuggestion,
+} from "@loreum/types";
 
 /** Hex SHA-256 of a scene's content, as clients send it in baseContentHash. */
 export function contentHash(content: string | null): string {
@@ -743,6 +747,7 @@ export class StoryboardService {
           releaseOrder: dto.releaseOrder,
           synopsis: dto.synopsis,
           status: dto.status ?? "concept",
+          format: dto.format,
         },
         include: { chapters: { orderBy: { sequenceNumber: "asc" } } },
       });
@@ -799,6 +804,7 @@ export class StoryboardService {
         title: true,
         slug: true,
         status: true,
+        format: true,
         chapters: {
           ...(chapterId ? { where: { id: chapterId } } : {}),
           orderBy: { sequenceNumber: "asc" },
@@ -823,7 +829,9 @@ export class StoryboardService {
     });
     if (!work) throw new NotFoundException("Work not found");
     if (chapterId && !work.chapters.length) {
-      throw new NotFoundException("Chapter not found");
+      throw new NotFoundException(
+        `${WORK_FORMAT_RULES[work.format].part} not found`,
+      );
     }
     const chapters = work.chapters.map((chapter) => ({
       ...chapter,
@@ -857,6 +865,7 @@ export class StoryboardService {
           ...(dto.title !== undefined && { title: dto.title, slug: newSlug }),
           ...(dto.synopsis !== undefined && { synopsis: dto.synopsis }),
           ...(dto.status !== undefined && { status: dto.status }),
+          ...(dto.format !== undefined && { format: dto.format }),
           ...(dto.publishManuscript !== undefined && {
             publishManuscript: dto.publishManuscript,
           }),
@@ -1003,7 +1012,7 @@ export class StoryboardService {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
       const work = await tx.work.findUnique({
         where: { projectId_slug: { projectId, slug: workSlug } },
-        select: { id: true },
+        select: { id: true, format: true },
       });
       if (!work) throw new NotFoundException("Work not found");
       const before = await ledger.capture(
@@ -1018,8 +1027,7 @@ export class StoryboardService {
       });
       const ids = new Set(chapters.map((c) => c.id));
       assertCompleteOrder(chapterIds, ids, ids, {
-        one: "chapter",
-        many: "chapters",
+        ...partNouns(work.format),
         parent: "work",
       });
 
@@ -1068,13 +1076,22 @@ export class StoryboardService {
         select: { id: true, chapterId: true, sequenceNumber: true },
         orderBy: [{ sequenceNumber: "asc" }, { id: "asc" }],
       });
+      const { format } = await tx.work.findUniqueOrThrow({
+        where: { id: chapter.workId },
+        select: { format: true },
+      });
       assertCompleteOrder(
         sceneIds,
         new Set(scenes.map((s) => s.id)),
         new Set(
           scenes.filter((s) => s.chapterId === chapterId).map((s) => s.id),
         ),
-        { one: "scene", many: "scenes", parent: "chapter", scope: "work" },
+        {
+          one: "scene",
+          many: "scenes",
+          parent: partNouns(format).one,
+          scope: "work",
+        },
       );
 
       const listed = new Set(sceneIds);
@@ -1229,7 +1246,9 @@ export class StoryboardService {
             id: true,
             title: true,
             sequenceNumber: true,
-            work: { select: { id: true, title: true, slug: true } },
+            work: {
+              select: { id: true, title: true, slug: true, format: true },
+            },
           },
         },
       },

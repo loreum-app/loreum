@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ConflictException } from "@nestjs/common";
+import { partNouns, type WorkFormat } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
@@ -1402,8 +1403,30 @@ function outlineView(snapshot: RecordSnapshot): Row {
 
 // ── Reversal ──────────────────────────────────────────────────────────────
 
-function countPhrase(table: Table, count: number): string {
-  return `${count} ${NOUN[table][count === 1 ? 0 : 1]}`;
+type Nouns = typeof NOUN;
+
+/**
+ * What a snapshot's tables are called in a message about it: a work and a
+ * chapter name the work's parts by its format.
+ */
+async function nounsFor(tx: Tx, snapshot: RecordSnapshot): Promise<Nouns> {
+  let format: WorkFormat | undefined;
+  if (snapshot.model === "Work") {
+    format = mainRowOf(snapshot).format as WorkFormat | undefined;
+  } else if (snapshot.model === "Chapter") {
+    const work = await tx.work.findUnique({
+      where: { id: String(mainRowOf(snapshot).workId) },
+      select: { format: true },
+    });
+    format = work?.format;
+  }
+  if (!format) return NOUN;
+  const { one, many } = partNouns(format);
+  return { ...NOUN, chapter: [one, many] };
+}
+
+function countPhrase(nouns: Nouns, table: Table, count: number): string {
+  return `${count} ${nouns[table][count === 1 ? 0 : 1]}`;
 }
 
 function listPhrase(items: string[]): string {
@@ -1892,8 +1915,9 @@ export async function restoreDeleted(
     where: keyWhere(main, mainRow),
   });
   if (existing.length) {
+    const nouns = await nounsFor(tx, snapshot);
     throw new ConflictException(
-      `This change can't be undone: the ${NOUN[main][0]} already exists again.`,
+      `This change can't be undone: the ${nouns[main][0]} already exists again.`,
     );
   }
 
@@ -2033,8 +2057,9 @@ export async function restoreUpdated(
       }
       if (updated.count === 0) {
         if (table === main) {
+          const nouns = await nounsFor(tx, snapshot);
           throw new ConflictException(
-            `This change can't be undone: the ${NOUN[main][0]} no longer exists.`,
+            `This change can't be undone: the ${nouns[main][0]} no longer exists.`,
           );
         }
         await insertRows(tx, projectId, { [table]: [row] });
@@ -2111,20 +2136,21 @@ export async function deleteCreated(
   }
   const main = MAIN_TABLE[current.model];
 
+  const nouns = await nounsFor(tx, current);
   const blockers: string[] = [];
   for (const [table, rows] of eachTable(current.cascade)) {
     // Old addresses only lead to the record; they go with it.
     if (table === "entityFormerSlug") continue;
-    blockers.push(countPhrase(table, rows.length));
+    blockers.push(countPhrase(nouns, table, rows.length));
   }
   for (const pointer of current.pointers) {
     blockers.push(
-      `${countPhrase(pointer.table, pointer.keys.length)} that ${pointer.keys.length === 1 ? "refers" : "refer"} to it`,
+      `${countPhrase(nouns, pointer.table, pointer.keys.length)} that ${pointer.keys.length === 1 ? "refers" : "refer"} to it`,
     );
   }
   if (blockers.length) {
     throw new ConflictException(
-      `This change can't be undone: the ${NOUN[main][0]} is now used by ${listPhrase(blockers)}. Remove those first.`,
+      `This change can't be undone: the ${nouns[main][0]} is now used by ${listPhrase(blockers)}. Remove those first.`,
     );
   }
 

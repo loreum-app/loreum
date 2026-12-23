@@ -61,6 +61,8 @@ export interface ReferenceSource {
     id: string;
     title: string;
     slug: string | null;
+    /** The work's format; set only when the parent is a work. */
+    format?: import("../storyboard").WorkFormat;
   } | null;
 }
 

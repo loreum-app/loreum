@@ -43,7 +43,7 @@ export default function WorksPage() {
       <ListHeader
         eyebrow="Storyboard"
         title="Works"
-        description="Books, screenplays, and other works, with their chapters, scenes, and manuscript."
+        description="Novels, films, TV seasons, games, and campaigns, with their scenes and manuscript."
         count={lists.works.length}
         actions={readOnly ? undefined : newWork}
       />
@@ -54,7 +54,7 @@ export default function WorksPage() {
           <EmptyList
             icon={BookOpen}
             title="No works yet"
-            hint="Create a work to organize chapters and scenes and write them here."
+            hint="Create a work to outline its scenes and write them here."
             action={newWork}
           />
         )}

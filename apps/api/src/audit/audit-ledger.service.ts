@@ -50,6 +50,7 @@ import {
   DescribableEntry,
   DescribeContext,
   describeEntry,
+  formatSources,
   EntryDescription,
   entityRefValues,
 } from "./describe-entry";
@@ -833,15 +834,44 @@ export class AuditLedgerService {
     for (const entry of entries) {
       for (const id of entityRefValues(entry, fieldSchemas)) referenced.add(id);
     }
-    const entities = referenced.size
-      ? await this.prisma.entity.findMany({
-          where: { projectId, id: { in: [...referenced] } },
-          select: { id: true, name: true },
-        })
-      : [];
+    const { workIds, chapterIds } = formatSources(entries);
+    const [entities, works] = await Promise.all([
+      referenced.size
+        ? this.prisma.entity.findMany({
+            where: { projectId, id: { in: [...referenced] } },
+            select: { id: true, name: true },
+          })
+        : [],
+      workIds.length || chapterIds.length
+        ? this.prisma.work.findMany({
+            where: {
+              projectId,
+              OR: [
+                { id: { in: workIds } },
+                { chapters: { some: { id: { in: chapterIds } } } },
+              ],
+            },
+            select: {
+              id: true,
+              format: true,
+              chapters: {
+                where: { id: { in: chapterIds } },
+                select: { id: true },
+              },
+            },
+          })
+        : [],
+    ]);
     const context: DescribeContext = {
       fieldSchemas,
       entityNames: new Map(entities.map((e) => [e.id, e.name])),
+      formats: new Map(
+        works.flatMap(({ id, format, chapters }) =>
+          [id, ...chapters.map((c) => c.id)].map(
+            (key) => [key, format] as const,
+          ),
+        ),
+      ),
       usePronouns: project.usePronouns,
     };
     return entries.map((entry) => ({

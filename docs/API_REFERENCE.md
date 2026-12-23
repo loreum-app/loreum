@@ -1162,6 +1162,9 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 | `releaseOrder`       | number | yes      | Publication order                                                    |
 | `synopsis`           | string | no       |                                                                      |
 | `status`             | enum   | no       | `concept` (default), `outlining`, `drafting`, `revision`, `complete` |
+| `format`             | enum   | no       | `NOVEL` (default), `FILM`, `TV_SEASON`, `GAME`, `CAMPAIGN`           |
+
+`format` says what the work is and names its parts in the app and on the wiki: a novel has chapters, a film acts, a TV season episodes, a game missions, and a campaign adventures. Routes and field names say `chapter` for every format. Work responses include `format`, and so do the storyboard, the manuscript, a scene's `chapter.work`, the public wiki, and the project export.
 
 ##### `GET /projects/:projectSlug/storyboard/works` - Built
 
@@ -1171,11 +1174,12 @@ Returns work with chapters array.
 
 ##### `PATCH /projects/:projectSlug/storyboard/works/:slug` - Built
 
-| Field      | Type   | Notes                                                      |
-| ---------- | ------ | ---------------------------------------------------------- |
-| `title`    | string | 1-200 chars                                                |
-| `synopsis` | string |                                                            |
-| `status`   | enum   | `concept`, `outlining`, `drafting`, `revision`, `complete` |
+| Field      | Type   | Notes                                                                              |
+| ---------- | ------ | ---------------------------------------------------------------------------------- |
+| `title`    | string | 1-200 chars                                                                        |
+| `synopsis` | string |                                                                                    |
+| `status`   | enum   | `concept`, `outlining`, `drafting`, `revision`, `complete`                         |
+| `format`   | enum   | `NOVEL`, `FILM`, `TV_SEASON`, `GAME`, `CAMPAIGN`; the outline and writing are kept |
 
 ##### `DELETE /projects/:projectSlug/storyboard/works/:slug` - Built
 

@@ -3,11 +3,12 @@ import { referenceWords } from "@/lib/article-outline";
 import { ageText } from "@loreum/references";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import type {
-  WikiEntityArticle,
-  WikiEntityRef,
-  WikiOverview,
-  WikiSceneRef,
+import {
+  partNouns,
+  type WikiEntityArticle,
+  type WikiEntityRef,
+  type WikiOverview,
+  type WikiSceneRef,
 } from "@loreum/types";
 import {
   plotPointPath,
@@ -536,8 +537,8 @@ export default async function EntityArticlePage({ params }: Props) {
                     >
                       {scene.chapter.work.title}
                     </Link>
-                    , chapter {scene.chapter.sequenceNumber}:{" "}
-                    {scene.chapter.title}
+                    , {partNouns(scene.chapter.work.format).one}{" "}
+                    {scene.chapter.sequenceNumber}: {scene.chapter.title}
                   </span>
                   {pov && (
                     <span className="rounded-full border border-signal/60 px-2 py-px text-[10px] font-medium uppercase tracking-wider">

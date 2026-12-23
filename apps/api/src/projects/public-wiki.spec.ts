@@ -665,6 +665,37 @@ describe("Public wiki (integration)", () => {
     });
   });
 
+  describe("work formats", () => {
+    it("gives a work's format wherever the wiki names its parts", async () => {
+      await seedWorld("PUBLIC");
+      await prisma.work.updateMany({ data: { format: "FILM" } });
+      const scene = await prisma.scene.findFirstOrThrow();
+      await prisma.plotPoint.updateMany({ data: { sceneId: scene.id } });
+      const world = "/worlds/ashen-reach";
+
+      const work = await get(
+        `${world}/works/the-cartographers-daughter`,
+      ).expect(200);
+      expect(work.body.format).toBe("FILM");
+      const storyboard = await get(`${world}/storyboard`).expect(200);
+      expect(storyboard.body.works).toMatchObject([{ format: "FILM" }]);
+      const plotline = await get(`${world}/plotlines/the-unmapped-sea`).expect(
+        200,
+      );
+      expect(plotline.body.plotPoints[0].scene.chapter.work.format).toBe(
+        "FILM",
+      );
+      const entity = await get(`${world}/entities/ilsa-vane`).expect(200);
+      expect(entity.body.sceneCharacters[0].scene.chapter.work.format).toBe(
+        "FILM",
+      );
+      const index = await get(`${world}/search-index`).expect(200);
+      expect(
+        index.body.find((e: { kind: string }) => e.kind === "scene").label,
+      ).toBe("The Cartographer's Daughter, act 1");
+    });
+  });
+
   describe("GET /worlds/:slug/search-index", () => {
     it("indexes every readable kind with an excerpt instead of a body", async () => {
       await seedWorld("PUBLIC");
@@ -810,6 +841,7 @@ describe("Public wiki (integration)", () => {
               work: {
                 title: "The Cartographer's Daughter",
                 slug: "the-cartographers-daughter",
+                format: "NOVEL",
               },
             },
           },
