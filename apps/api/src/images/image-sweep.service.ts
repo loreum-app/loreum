@@ -154,6 +154,10 @@ async function isMentioned(
       OR EXISTS (SELECT 1 FROM "works" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "chapters" t JOIN "works" w ON w."id" = t."workId" WHERE w."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "scenes" t JOIN "chapters" c ON c."id" = t."chapterId" JOIN "works" w ON w."id" = c."workId" WHERE w."projectId" = ${projectId} AND t::text LIKE ${pattern})
+      OR EXISTS (SELECT 1 FROM "quests" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
+      OR EXISTS (SELECT 1 FROM "quest_nodes" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
+      OR EXISTS (SELECT 1 FROM "conversations" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
+      OR EXISTS (SELECT 1 FROM "conversation_lines" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
     ) AS "mentioned"
   `);
   return rows[0]?.mentioned ?? true;

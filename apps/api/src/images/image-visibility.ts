@@ -66,6 +66,7 @@ export async function visiblePictureIds(
     scenes,
     plots,
     points,
+    quests,
   ] = await Promise.all([
     db.entityImage.findMany({
       where: { imageId: { in: ids }, entity: { projectId, ...entity } },
@@ -152,6 +153,18 @@ export async function visiblePictureIds(
           select: { description: true },
         })
       : [],
+    // Players read the summary of a quest shown to them; the public wiki
+    // has no quests.
+    isPublic
+      ? []
+      : db.quest.findMany({
+          where: {
+            projectId,
+            ...reader.where.quest(),
+            ...anyMention("summary"),
+          },
+          select: { summary: true },
+        }),
   ]);
 
   const visible = new Set<string>([
@@ -170,6 +183,7 @@ export async function visiblePictureIds(
     ]),
     ...plots.flatMap((row) => [row.description, row.thematicStatement]),
     ...points.map((row) => row.description),
+    ...quests.map((row) => row.summary),
   ];
   for (const text of texts) {
     if (!text) continue;

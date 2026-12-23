@@ -11,6 +11,7 @@ import type { Tx } from "../audit/record-snapshot";
  */
 export const HIDDEN_SET_READS = {
   Chapter: ["id", "projectId", "work"],
+  Conversation: ["id", "projectId"],
   Entity: ["id", "projectId", "secret"],
   EntityName: [
     "endDate",
@@ -59,6 +60,7 @@ export const HIDDEN_SET_READS = {
     "timelineMode",
     "timelineZeroSide",
   ],
+  Quest: ["id", "projectId", "shownToPlayers"],
   Relationship: [
     "description",
     "endDate",

@@ -89,7 +89,12 @@ type FieldSpec =
   | { type: "switch"; label: string; on: string; off: string }
   /** A reference stored as `<key>Id`, shown by the name stored under `<key>`. */
   | { type: "ref"; label: string; noun: string }
-  | { type: "list"; label: string; noun: [string, string] }
+  | {
+      type: "list";
+      label: string;
+      noun: [string, string];
+      hiddenWith?: string[];
+    }
   /** A change fully described by `summary`, with no values worth showing. */
   | { type: "other"; label: string; summary: string; hiddenWith?: string[] }
   | { type: "hidden" }
@@ -182,6 +187,13 @@ const RELATIONSHIP_KIND: Options = {
   general: "General",
   membership: "Membership",
 };
+const QUEST_STATUS: Options = {
+  PLANNED: "Planned",
+  ACTIVE: "Active",
+  COMPLETED: "Completed",
+  FAILED: "Failed",
+  ABANDONED: "Abandoned",
+};
 const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
 
 const short = (
@@ -195,11 +207,22 @@ const ref = (label: string, noun: string): FieldSpec => ({
   label,
   noun,
 });
-const list = (label: string, one: string, many: string): FieldSpec => ({
+const list = (
+  label: string,
+  one: string,
+  many: string,
+  hiddenWith?: string[],
+): FieldSpec => ({
   type: "list",
   label,
   noun: [one, many],
+  hiddenWith,
 });
+const other = (
+  label: string,
+  summary: string,
+  hiddenWith?: string[],
+): FieldSpec => ({ type: "other", label, summary, hiddenWith });
 const POSITION_LABEL = "Position";
 const position: FieldSpec = {
   type: "other",
@@ -395,6 +418,45 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     imageUrl: hidden,
     gridSize: hidden,
   },
+  Quest: {
+    name: short("Name"),
+    status: short("Status", QUEST_STATUS),
+    shownToPlayers: {
+      type: "boolean",
+      label: "Shown to players",
+      summaries: { on: "Showed it to players", off: "Hid it from players" },
+    },
+    giver: ref("Quest giver", "quest giver"),
+    location: ref("Location", "location"),
+    reward: short("Reward"),
+    recommendedLevel: short("Recommended level"),
+    chapter: ref("Part", "part"),
+    summary: long("Summary"),
+    notes: long("Notes"),
+    cards: list("Cards", "card", "cards"),
+    // A new, renamed, or deleted card changes its paths' text and every
+    // digest too, so those are reported only while the cards are the same.
+    paths: list("Paths", "path", "paths", ["cards"]),
+    cardDescriptions: other(
+      "Card description",
+      "Changed a card's description",
+      ["cards"],
+    ),
+    cardLinks: other("Card links", "Changed what a card links to", ["cards"]),
+    cardLayout: other("Layout", "Moved cards", ["cards"]),
+    pathOrder: other("Option order", "Reordered options", ["cards", "paths"]),
+    conditions: other("Conditions", "Changed conditions", ["cards", "paths"]),
+  },
+  Conversation: {
+    name: short("Name"),
+    notes: long("Notes"),
+    lines: list("Lines", "line", "lines"),
+    lineDirections: other("Directions", "Changed how a line is said", [
+      "lines",
+    ]),
+    lineOrder: other("Line order", "Moved lines", ["lines"]),
+    conditions: other("Conditions", "Changed conditions", ["lines"]),
+  },
   StyleGuide: {
     pov: short("Point of view", POV),
     tense: short("Tense", TENSE),
@@ -461,6 +523,8 @@ const MODEL_NOUN: Record<string, string> = {
   ItemType: "entity type",
   Tag: "tag",
   Map: "map",
+  Quest: "quest",
+  Conversation: "conversation",
   StyleGuide: "style guide",
   Project: "project",
   WorkOutline: "work",

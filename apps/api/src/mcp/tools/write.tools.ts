@@ -32,7 +32,9 @@ type RenamedKind =
   | "lore_category"
   | "tag"
   | "entity_type"
-  | "map";
+  | "map"
+  | "quest"
+  | "conversation";
 
 const RENAMED_LABEL: Record<RenamedKind, string> = {
   entity: "Entity",
@@ -44,6 +46,8 @@ const RENAMED_LABEL: Record<RenamedKind, string> = {
   tag: "Tag",
   entity_type: "Entity type",
   map: "Map",
+  quest: "Quest",
+  conversation: "Conversation",
 };
 
 /** Lore categories match ignoring case; slugs and tag names match exactly. */
@@ -60,8 +64,8 @@ interface Step {
   single?: boolean;
   /**
    * The item field that renames a record whose references are rewritten
-   * (Entity, LoreArticle, TimelineEvent, ItemType). A call with one takes
-   * the world's rename lock.
+   * (Entity, LoreArticle, TimelineEvent, ItemType, Quest). A call with one
+   * takes the world's rename lock.
    */
   renameField?: string;
   /** The item renames a record: its old slug or name, and the new one. */
@@ -348,6 +352,51 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     ],
   },
   {
+    name: "conversations",
+    title: "Create and edit conversations",
+    description:
+      "Create and edit written conversations: trees of lines said by characters and replies of the party or player, with named endings. Quests use them as cards on their flowcharts, so create a conversation before the quest card that shows it. To remove one, use the delete tool.",
+    steps: [
+      { key: "create", operation: "create_conversation" },
+      {
+        key: "update",
+        operation: "update_conversation",
+        renames: {
+          kind: "conversation",
+          from: "conversationSlug",
+          to: { result: "slug" },
+        },
+        refers: [{ kind: "conversation", fields: ["conversationSlug"] }],
+      },
+      {
+        key: "edit_lines",
+        operation: "edit_conversation_lines",
+        refers: [{ kind: "conversation", fields: ["conversationSlug"] }],
+      },
+    ],
+  },
+  {
+    name: "quests",
+    title: "Create and edit quests",
+    description:
+      "Create and edit quests: what they are about, who gives them, and the flowchart of steps, choices, conversations, and endings that the GM or designer prepares. Players see only the name, summary, status, giver, and reward, and only once shownToPlayers is on. To remove a quest, use the delete tool.",
+    steps: [
+      { key: "create", operation: "create_quest" },
+      {
+        key: "update",
+        operation: "update_quest",
+        renameField: "name",
+        renames: { kind: "quest", from: "questSlug", to: { result: "slug" } },
+        refers: [{ kind: "quest", fields: ["questSlug"] }],
+      },
+      {
+        key: "edit_flow",
+        operation: "edit_quest_flow",
+        refers: [{ kind: "quest", fields: ["questSlug"] }],
+      },
+    ],
+  },
+  {
     name: "world",
     title: "Edit world settings",
     description:
@@ -483,6 +532,16 @@ export const DELETE_KINDS: Record<string, DeleteKind> = {
     needs: ["slug", "id"],
     args: (i) => ({ mapSlug: i.slug, routeId: i.id }),
   },
+  quest: {
+    operation: "delete_quest",
+    needs: ["slug"],
+    args: (i) => ({ questSlug: i.slug }),
+  },
+  conversation: {
+    operation: "delete_conversation",
+    needs: ["slug"],
+    args: (i) => ({ conversationSlug: i.slug }),
+  },
 };
 
 const ITEM_FIELDS: (keyof DeleteItem)[] = [
@@ -500,7 +559,9 @@ const RUN_NOTE = `Everything in one call is one change: either all of it is save
 const ERROR_NOTE =
   'A refused call returns {error, failed}. error reads "<where> failed, so nothing was saved: <reason>". For one item, <where> is "<list>[<index>]" and failed is {list, index}, with index from 0. For a whole list (such as one with too many items) or a single object, <where> is the list\'s name and failed is {list}. For the call as a whole, <where> is the tool\'s name and failed is left out.';
 
-const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one call. Confirm with the user before deleting. Each item names its kind and the record:
+const deleteDescription = (
+  withQuests: boolean,
+) => `Delete records of any kind, 1 to ${MAX_ITEMS} in one call. Confirm with the user before deleting. Each item names its kind and the record:
 - entity (slug): also removes its relationships, tag links, gallery, other names, memberships, and links to events, lore, plot points, and scenes; child organizations become top-level.
 - entity_type (slug): a custom type. If it still holds entities, set entities to "move" with moveTo (another type's slug), or to "delete" to delete them too; check get_entity_type_deletion_impact first.
 - tag (name): removed from every entity and article that has it.
@@ -518,7 +579,13 @@ const DELETE_DESCRIPTION = `Delete records of any kind, 1 to ${MAX_ITEMS} in one
 - scene (id): with its prose.
 - map (slug): with its pins and routes; the locations stay.
 - map_pin (slug of the map, locationSlug): takes the location's pin off the map, with the routes that end there.
-- map_route (slug of the map, id of the route from get_map): takes the route off the map; its pins stay.
+- map_route (slug of the map, id of the route from get_map): takes the route off the map; its pins stay.${
+  withQuests
+    ? `
+- quest (slug): with its flowchart; its conversations stay.
+- conversation (slug): with its lines. Refused while a quest uses it.`
+    : ""
+}
 ${SLUG_SOURCES} Either every item is deleted or, when one fails, nothing is. The call is one entry in the world's history, so undo_change with the returned historyEntryId restores everything it deleted, with its links. Returns {historyEntryId, results}. ${ERROR_NOTE}`;
 
 /** Why a call was refused; nothing has been saved when it's thrown. */
@@ -935,7 +1002,11 @@ export function registerWriteTools(
     );
   }
 
-  const kinds = Object.keys(DELETE_KINDS) as [string, ...string[]];
+  // Quests and conversations are registered only while quests are on.
+  const kinds = Object.keys(DELETE_KINDS).filter((kind) =>
+    reg.hasOperation(DELETE_KINDS[kind]!.operation),
+  ) as [string, ...string[]];
+  const withQuests = kinds.includes("quest");
   const deleteItem = strictWithKeys(
     {
       kind: z.enum(kinds).describe("What kind of record to delete"),
@@ -945,7 +1016,7 @@ export function registerWriteTools(
         .max(200)
         .optional()
         .describe(
-          "Slug, for entity, entity_type, era, lore_article, plotline, work, and map; the entity's slug for gallery_image, the organization's for org_member, and the map's for map_pin and map_route",
+          `Slug, for entity, entity_type, era, lore_article, plotline, work, ${withQuests ? "map, quest, and conversation" : "and map"}; the entity's slug for gallery_image, the organization's for org_member, and the map's for map_pin and map_route`,
         ),
       id: z
         .string()
@@ -995,7 +1066,7 @@ export function registerWriteTools(
     "delete",
     {
       title: "Delete records",
-      description: DELETE_DESCRIPTION,
+      description: deleteDescription(withQuests),
       access: "write",
       destructive: true,
       checksInput: true,

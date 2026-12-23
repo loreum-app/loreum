@@ -53,6 +53,11 @@ export async function nameOf(
           })
         )?.name ?? null
       );
+    case "Quest":
+      return (
+        (await db.quest.findUnique({ where: { id }, select: { name: true } }))
+          ?.name ?? null
+      );
   }
 }
 
@@ -93,6 +98,8 @@ function ownPrefix(target: TargetInfo): string {
       return "Lore";
     case "EVENT":
       return "Event";
+    case "QUEST":
+      return "Quest";
   }
 }
 

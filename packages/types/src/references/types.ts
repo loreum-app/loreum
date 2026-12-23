@@ -1,5 +1,6 @@
 /** Records a [[...]] reference can point at, by name. */
-export type ReferenceTargetModel = "Entity" | "LoreArticle" | "TimelineEvent";
+export type ReferenceTargetModel =
+  "Entity" | "LoreArticle" | "TimelineEvent" | "Quest";
 
 /** Records whose body text can hold [[...]] references. */
 export type ReferenceSourceModel =
@@ -10,10 +11,18 @@ export type ReferenceSourceModel =
   | "PlotPoint"
   | "Work"
   | "Chapter"
-  | "Scene";
+  | "Scene"
+  | "Quest"
+  | "Conversation";
 
 export type ReferenceTargetKind =
-  "CHARACTER" | "LOCATION" | "ORGANIZATION" | "ITEM" | "LORE" | "EVENT";
+  | "CHARACTER"
+  | "LOCATION"
+  | "ORGANIZATION"
+  | "ITEM"
+  | "LORE"
+  | "EVENT"
+  | "QUEST";
 
 /** What a reference points at. */
 export interface ReferenceTarget {
@@ -67,6 +76,11 @@ export interface ReferenceSource {
 }
 
 export interface ReferenceMention {
+  /**
+   * The text field. One of several texts in a record has its own field:
+   * "infobox.<index>" in an article, "card.<id>" in a quest, and "line.<id>"
+   * in a conversation.
+   */
   field: string;
   snippet: string;
 }

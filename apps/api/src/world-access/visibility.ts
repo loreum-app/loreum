@@ -11,7 +11,8 @@ import { loadStoryCutoff, type StoryCutoff } from "../projects/story-cutoff";
  * hides are left out. A relationship is hidden while either end is, and
  * every reference to a hidden record reads as nothing. A player also sees
  * the characters assigned to them, `secrets` field included, and nothing of
- * the storyboard, which is the GM's preparation. Authors see everything.
+ * the storyboard, which is the GM's preparation. A player sees a quest once
+ * it is shown to them, and the public sees none. Authors see everything.
  *
  * The rules are kept as sets of hidden record ids, as the story cutoff
  * already did, so one projection (Visibility.redact) applies them to any
@@ -124,6 +125,11 @@ interface WorldHiding {
     /** Works, chapters, and plotlines. */
     other: ReadonlySet<string>;
   };
+  quests: {
+    shown: ReadonlySet<string>;
+    /** Quests not shown to players, and every conversation. */
+    unshown: ReadonlySet<string>;
+  };
 }
 
 const ids = (rows: { id: string }[]) => new Set(rows.map((row) => row.id));
@@ -186,26 +192,39 @@ async function loadWorldHiding(
       ])
     : [[], [], []];
   const hiddenEntityList = [...union(cutoff?.entities ?? [], ids(entities))];
-  const [ends, works, chapters, scenes, plotlines, plotPoints] =
-    await Promise.all([
-      hiddenEntityList.length
-        ? db.relationship.findMany({
-            where: {
-              projectId,
-              OR: [
-                { sourceEntityId: { in: hiddenEntityList } },
-                { targetEntityId: { in: hiddenEntityList } },
-              ],
-            },
-            select: { id: true, sourceEntityId: true, targetEntityId: true },
-          })
-        : [],
-      db.work.findMany({ where: { projectId }, select: { id: true } }),
-      db.chapter.findMany({ where: { projectId }, select: { id: true } }),
-      db.scene.findMany({ where: { projectId }, select: { id: true } }),
-      db.plotline.findMany({ where: { projectId }, select: { id: true } }),
-      db.plotPoint.findMany({ where: { projectId }, select: { id: true } }),
-    ]);
+  const [
+    ends,
+    works,
+    chapters,
+    scenes,
+    plotlines,
+    plotPoints,
+    quests,
+    conversations,
+  ] = await Promise.all([
+    hiddenEntityList.length
+      ? db.relationship.findMany({
+          where: {
+            projectId,
+            OR: [
+              { sourceEntityId: { in: hiddenEntityList } },
+              { targetEntityId: { in: hiddenEntityList } },
+            ],
+          },
+          select: { id: true, sourceEntityId: true, targetEntityId: true },
+        })
+      : [],
+    db.work.findMany({ where: { projectId }, select: { id: true } }),
+    db.chapter.findMany({ where: { projectId }, select: { id: true } }),
+    db.scene.findMany({ where: { projectId }, select: { id: true } }),
+    db.plotline.findMany({ where: { projectId }, select: { id: true } }),
+    db.plotPoint.findMany({ where: { projectId }, select: { id: true } }),
+    db.quest.findMany({
+      where: { projectId },
+      select: { id: true, shownToPlayers: true },
+    }),
+    db.conversation.findMany({ where: { projectId }, select: { id: true } }),
+  ]);
   return {
     cutoff,
     secret: {
@@ -229,6 +248,13 @@ async function loadWorldHiding(
       scenes: ids(scenes),
       plotPoints: ids(plotPoints),
       other: union(ids(works), ids(chapters), ids(plotlines)),
+    },
+    quests: {
+      shown: ids(quests.filter((quest) => quest.shownToPlayers)),
+      unshown: union(
+        ids(quests.filter((quest) => !quest.shownToPlayers)),
+        ids(conversations),
+      ),
     },
   };
 }
@@ -270,6 +296,10 @@ function hiddenFor(
       endsHidden,
       bounded.relationships,
     ),
+    // Quests aren't on the public wiki, so the public sees none.
+    quests: player
+      ? new Set(world.quests.unshown)
+      : union(world.quests.unshown, world.quests.shown),
     openNames: new Set(cutoff?.openNames ?? []),
     openRelationships: new Set(cutoff?.openRelationships ?? []),
     openEvents: new Set(cutoff?.openEvents ?? []),
@@ -398,6 +428,7 @@ export class Visibility {
         hidden.names,
         hidden.statuses,
         hidden.relationships,
+        hidden.quests,
       ]) {
         for (const id of set) all.add(id);
       }
@@ -514,6 +545,7 @@ export class Visibility {
     scene: (): Prisma.SceneWhereInput => this.notIn(this.hidden?.scenes),
     plotPoint: (): Prisma.PlotPointWhereInput =>
       this.notIn(this.hidden?.plotPoints),
+    quest: (): Prisma.QuestWhereInput => this.notIn(this.hidden?.quests),
     /**
      * Conditions, any of which matches an entity with a name the reader
      * sees that matches `text`: for a

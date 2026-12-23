@@ -22,7 +22,7 @@ import type { WorldViewer } from "../world-access/world-viewer";
 function targetModelOf(value: string | undefined): TargetModel {
   if (!value || !isTargetModel(value)) {
     throw new BadRequestException(
-      "targetModel must be one of Entity, LoreArticle, or TimelineEvent.",
+      "targetModel must be one of Entity, LoreArticle, TimelineEvent, or Quest.",
     );
   }
   return value;
@@ -48,7 +48,8 @@ export class ReferencesController {
   @WorldAccess("read")
   @Get("backlinks")
   @ApiOperation({
-    summary: "Records whose text links to an entity, lore article, or event",
+    summary:
+      "Records whose text links to an entity, lore article, event, or quest",
   })
   async backlinks(
     @Viewer() viewer: WorldViewer,

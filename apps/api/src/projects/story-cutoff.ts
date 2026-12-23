@@ -47,6 +47,11 @@ export interface StoryCutoff {
   names: Set<string>;
   statuses: Set<string>;
   relationships: Set<string>;
+  /**
+   * Quests and conversations the reader may not see. The cutoff itself hides
+   * none, since they have no date (see hiddenFor in visibility.ts).
+   */
+  quests: Set<string>;
   /** Shown names whose period ends after the cutoff; their end is hidden. */
   openNames: Set<string>;
   /** Shown relationships that end after the cutoff; their end is hidden. */
@@ -223,6 +228,7 @@ export async function loadStoryCutoff(
     names: new Set(),
     statuses: new Set(),
     relationships: new Set(),
+    quests: new Set(),
     openNames: new Set(),
     openRelationships: new Set(),
     openEvents: new Set(),

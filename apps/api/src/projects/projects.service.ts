@@ -172,29 +172,41 @@ export class ProjectsService {
     });
     // A player sees none of the storyboard.
     const storyboardShown = reader.audience !== "player";
-    const [byType, lore, events, eras, relationships, plotlines, works, tags] =
-      await Promise.all([
-        this.prisma.entity.groupBy({
-          by: ["type"],
-          where: { projectId, ...reader.where.entity() },
-          _count: { _all: true },
-        }),
-        this.prisma.loreArticle.count({
-          where: { projectId, ...reader.where.lore() },
-        }),
-        this.prisma.timelineEvent.count({
-          where: { projectId, ...reader.where.event() },
-        }),
-        this.prisma.era.count({ where: { projectId, ...reader.where.era() } }),
-        this.prisma.relationship.count({
-          where: { projectId, ...reader.where.relationship() },
-        }),
-        storyboardShown
-          ? this.prisma.plotline.count({ where: { projectId } })
-          : 0,
-        storyboardShown ? this.prisma.work.count({ where: { projectId } }) : 0,
-        this.prisma.tag.count({ where: { projectId } }),
-      ]);
+    const [
+      byType,
+      lore,
+      events,
+      eras,
+      relationships,
+      plotlines,
+      works,
+      tags,
+      quests,
+    ] = await Promise.all([
+      this.prisma.entity.groupBy({
+        by: ["type"],
+        where: { projectId, ...reader.where.entity() },
+        _count: { _all: true },
+      }),
+      this.prisma.loreArticle.count({
+        where: { projectId, ...reader.where.lore() },
+      }),
+      this.prisma.timelineEvent.count({
+        where: { projectId, ...reader.where.event() },
+      }),
+      this.prisma.era.count({ where: { projectId, ...reader.where.era() } }),
+      this.prisma.relationship.count({
+        where: { projectId, ...reader.where.relationship() },
+      }),
+      storyboardShown
+        ? this.prisma.plotline.count({ where: { projectId } })
+        : 0,
+      storyboardShown ? this.prisma.work.count({ where: { projectId } }) : 0,
+      this.prisma.tag.count({ where: { projectId } }),
+      this.prisma.quest.count({
+        where: { projectId, ...reader.where.quest() },
+      }),
+    ]);
     const entities: Record<string, number> = {};
     for (const row of byType) entities[row.type] = row._count._all;
 
@@ -227,6 +239,7 @@ export class ProjectsService {
         plotlines,
         works,
         tags,
+        quests,
       },
     };
   }

@@ -1,10 +1,17 @@
 import { NotFoundException } from "@nestjs/common";
 import { z } from "zod";
-import { SearchService, SearchResult } from "../../search/search.service";
+import {
+  SEARCH_KINDS,
+  SearchService,
+  SearchResult,
+} from "../../search/search.service";
 import { EntitiesService } from "../../entities/entities.service";
 import { LoreService } from "../../lore/lore.service";
 import { TimelineService } from "../../timeline/timeline.service";
 import { StoryboardService } from "../../storyboard/storyboard.service";
+import { ConversationsService } from "../../quests/conversations.service";
+import { QuestsService } from "../../quests/quests.service";
+import { conversationText, questText } from "./quest-text";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { ToolRegistrar, structuredResult } from "../tool-utils";
 import { relationshipFromSide, relationshipLine } from "./entity-relationships";
@@ -20,8 +27,7 @@ import { relationshipFromSide, relationshipLine } from "./entity-relationships";
  * to the app.
  */
 
-type Kind = "entity" | "lore" | "timeline" | "scene";
-const KINDS: Kind[] = ["entity", "lore", "timeline", "scene"];
+type Kind = SearchResult["kind"];
 
 const TYPE_SLUGS: Record<string, string> = {
   CHARACTER: "characters",
@@ -33,9 +39,9 @@ function parseDocId(id: string): { kind: Kind; key: string } {
   const idx = id.indexOf(":");
   const kind = idx === -1 ? "" : id.slice(0, idx);
   const key = idx === -1 ? "" : id.slice(idx + 1);
-  if (!KINDS.includes(kind as Kind) || !key) {
+  if (!(SEARCH_KINDS as readonly string[]).includes(kind) || !key) {
     throw new NotFoundException(
-      `Unknown document id "${id}". Use an id returned by search (e.g. entity:gandalf, lore:the-istari, timeline:<id>, scene:<id>).`,
+      `Unknown document id "${id}". Use an id returned by search (e.g. entity:gandalf, lore:the-istari, timeline:<id>, scene:<id>, quest:<slug>, conversation:<slug>).`,
     );
   }
   return { kind: kind as Kind, key };
@@ -54,6 +60,8 @@ export function registerChatGptTools(
     lore: LoreService;
     timeline: TimelineService;
     storyboard: StoryboardService;
+    quests: QuestsService;
+    conversations: ConversationsService;
     webUrl: string;
   },
 ) {
@@ -73,19 +81,34 @@ export function registerChatGptTools(
       isPublic || !workSlug
         ? `${base}/${worldPath}/storyboard`
         : `${base}/${worldPath}/storyboard/works/${encodeURIComponent(workSlug)}`,
+    // Quests have no wiki pages, so these lead to the workspace.
+    quest: (slug: string) =>
+      `${base}/projects/${encodeURIComponent(ctx.projectSlug)}/quests/${encodeURIComponent(slug)}`,
+    conversation: (slug: string) =>
+      `${base}/projects/${encodeURIComponent(ctx.projectSlug)}/quests/conversations/${encodeURIComponent(slug)}`,
+  };
+
+  const hitUrl = (r: SearchResult): string => {
+    switch (r.kind) {
+      case "entity":
+        return urls.entity(r.slug!, r.detail ?? "");
+      case "lore":
+        return urls.lore(r.slug!);
+      case "timeline":
+        return urls.timeline();
+      case "scene":
+        return urls.scene();
+      case "quest":
+        return urls.quest(r.slug!);
+      case "conversation":
+        return urls.conversation(r.slug!);
+    }
   };
 
   const toHit = (r: SearchResult) => ({
     id: `${r.kind}:${r.slug ?? r.id}`,
     title: r.detail ? `${r.name} (${r.detail})` : r.name,
-    url:
-      r.kind === "entity"
-        ? urls.entity(r.slug!, r.detail ?? "")
-        : r.kind === "lore"
-          ? urls.lore(r.slug!)
-          : r.kind === "timeline"
-            ? urls.timeline()
-            : urls.scene(),
+    url: hitUrl(r),
   });
 
   reg.tool(
@@ -93,7 +116,7 @@ export function registerChatGptTools(
     {
       title: "Search the world (ChatGPT connector)",
       description:
-        "Search entities, lore articles, timeline events, and scenes. Returns ids for fetch. Same index as search_project, in the result shape ChatGPT connectors require.",
+        "Search entities, lore articles, timeline events, scenes, quests, and conversations. Returns ids for fetch. Same index as search_project, in the result shape ChatGPT connectors require.",
       access: "read",
       input: z.object({
         query: z.string().min(1).max(200).describe("Text to search for"),
@@ -114,7 +137,7 @@ export function registerChatGptTools(
     {
       title: "Fetch a document (ChatGPT connector)",
       description:
-        "Retrieve the full content of one search result by id (entity:<slug>, lore:<slug>, timeline:<id>, scene:<id>) as text with a citation URL.",
+        "Retrieve the full content of one search result by id (entity:<slug>, lore:<slug>, timeline:<id>, scene:<id>, quest:<slug>, conversation:<slug>) as text with a citation URL.",
       access: "read",
       input: z.object({
         id: z.string().min(1).max(300).describe("An id returned by search"),
@@ -232,6 +255,43 @@ export function registerChatGptTools(
           text,
           url: urls.timeline(),
           metadata: { kind, date: ev.date, significance: ev.significance },
+        });
+      }
+
+      if (kind === "quest") {
+        const quest = await deps.quests.findBySlug(
+          ctx.projectId,
+          key,
+          visibility,
+        );
+        return structuredResult({
+          id,
+          title: quest.name,
+          text: questText(quest),
+          url: urls.quest(quest.slug),
+          metadata: { kind, status: quest.status },
+        });
+      }
+
+      if (kind === "conversation") {
+        // Conversations are the authors' preparation; to a player they are
+        // all missing.
+        if (visibility.restricted) {
+          throw new NotFoundException("Conversation not found");
+        }
+        const conversation = await deps.conversations.findBySlug(
+          ctx.projectId,
+          key,
+        );
+        return structuredResult({
+          id,
+          title: conversation.name,
+          text: conversationText(conversation),
+          url: urls.conversation(conversation.slug),
+          metadata: {
+            kind,
+            quests: conversation.quests.map((quest) => quest.name),
+          },
         });
       }
 

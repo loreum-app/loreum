@@ -1,0 +1,349 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { INestApplication } from "@nestjs/common";
+import type { TestingModule } from "@nestjs/testing";
+import { PrismaService } from "../prisma/prisma.service";
+import { cleanDatabase, createTestApp } from "../test/helpers";
+import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
+
+const ARRIVE = clientId("cardarrive");
+const DECIDE = clientId("carddecide");
+const TALK = clientId("cardtalk");
+const PEACE = clientId("cardpeace");
+const HELLO = clientId("linehello");
+const AGREE = clientId("lineagree");
+const AGREED = clientId("lineagreed");
+const AGAIN = clientId("lineagain");
+const REPEAT = clientId("linerepeat");
+
+/**
+ * Undo of quests and conversations, whose rows refer to each other: paths
+ * join cards, a line comes under another, and a jump continues at one.
+ */
+describe("Undoing changes to quests and conversations (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let world: QuestWorld;
+  let ids: {
+    mira: string;
+    harbor: string;
+    event: string;
+    chapter: string;
+    work: string;
+  };
+
+  beforeAll(async () => {
+    process.env.QUESTS_ENABLED = "true";
+    process.env.COLLABORATION_ENABLED = "true";
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    delete process.env.QUESTS_ENABLED;
+    delete process.env.COLLABORATION_ENABLED;
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  /** A quest and a conversation that link to one record of each kind. */
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    world = await questWorld(app, prisma, module);
+    const mira = await world.entity("CHARACTER", "Mira");
+    const harbor = await world.entity("LOCATION", "Harbor");
+    const event = await world
+      .call("post", "/timeline", { name: "Landing", date: "1200" })
+      .expect(201);
+    const work = await world
+      .call("post", "/storyboard/works", {
+        title: "Season One",
+        chronologicalOrder: 1,
+        releaseOrder: 1,
+      })
+      .expect(201);
+    const chapter = await world
+      .call("post", `/storyboard/works/${work.body.slug}/chapters`, {
+        title: "Landfall",
+        sequenceNumber: 1,
+      })
+      .expect(201);
+    ids = {
+      mira: mira.id,
+      harbor: harbor.id,
+      event: event.body.id,
+      chapter: chapter.body.id,
+      work: work.body.slug,
+    };
+
+    const conversation = await world
+      .call("post", "/conversations", { name: "The Keeper" })
+      .expect(201);
+    await world
+      .call("patch", "/conversations/the-keeper/lines", {
+        lines: [
+          { id: HELLO, kind: "LINE", text: "Hello.", speakerId: mira.id },
+          { id: AGREE, kind: "REPLY", parentId: HELLO, text: "Agreed." },
+          { id: AGREED, kind: "ENDING", parentId: AGREE, text: "Agrees" },
+          { id: AGAIN, kind: "REPLY", parentId: HELLO, text: "Say it again." },
+          { id: REPEAT, kind: "JUMP", parentId: AGAIN, goesToId: HELLO },
+        ],
+      })
+      .expect(200);
+    await world
+      .call("post", "/quests", {
+        name: "Relay",
+        giverId: mira.id,
+        locationId: harbor.id,
+        chapterId: ids.chapter,
+      })
+      .expect(201);
+    await world
+      .call("patch", "/quests/relay/flow", {
+        nodes: [
+          {
+            id: ARRIVE,
+            kind: "STEP",
+            title: "Arrive",
+            locationId: harbor.id,
+            timelineEventId: ids.event,
+            characterIds: [mira.id],
+            makesTrue: ["At the harbor"],
+          },
+          { id: DECIDE, kind: "CHOICE", title: "Decide", y: 200 },
+          {
+            id: TALK,
+            kind: "CONVERSATION",
+            conversationId: conversation.body.id,
+            y: 400,
+          },
+          { id: PEACE, kind: "ENDING", title: "Peace", y: 600 },
+        ],
+        paths: [
+          { id: clientId("pathon"), fromNodeId: ARRIVE, toNodeId: DECIDE },
+          {
+            id: clientId("pathback"),
+            fromNodeId: DECIDE,
+            toNodeId: ARRIVE,
+            label: "Go back",
+          },
+          {
+            id: clientId("pathtalk"),
+            fromNodeId: DECIDE,
+            toNodeId: TALK,
+            label: "Talk",
+            onlyIf: ["At the harbor"],
+          },
+          {
+            id: clientId("pathpeace"),
+            fromNodeId: TALK,
+            toNodeId: PEACE,
+            endingLineId: AGREED,
+          },
+        ],
+      })
+      .expect(200);
+  });
+
+  /** A record as its page reads it; a restore may change when it was edited. */
+  async function read(path: string) {
+    const res = await world.call("get", path).expect(200);
+    const { updatedAt: _, ...record } = res.body;
+    return record as Record<string, unknown>;
+  }
+
+  async function latestSummary() {
+    const res = await world.call("get", "/history").expect(200);
+    return res.body.entries[0].summary as string;
+  }
+
+  const both = async () => [
+    await read("/quests/relay"),
+    await read("/conversations/the-keeper"),
+  ];
+
+  it("restores a deleted quest with its whole flowchart", async () => {
+    const before = await read("/quests/relay");
+    const deleted = await world.call("delete", "/quests/relay").expect(204);
+
+    await world.undo(deleted).expect(200);
+
+    expect(await read("/quests/relay")).toEqual(before);
+  });
+
+  it("restores a deleted conversation with its replies and jumps", async () => {
+    await world
+      .call("patch", "/quests/relay/flow", { deleteNodeIds: [TALK] })
+      .expect(200);
+    const before = await read("/conversations/the-keeper");
+    const deleted = await world
+      .call("delete", "/conversations/the-keeper")
+      .expect(204);
+
+    await world.undo(deleted).expect(200);
+
+    expect(await read("/conversations/the-keeper")).toEqual(before);
+  });
+
+  it.each([
+    ["deleting a card that paths lead to", { deleteNodeIds: [DECIDE] }],
+    [
+      "adding a card and leading an earlier path to it",
+      {
+        nodes: [{ id: clientId("cardnew"), kind: "STEP", title: "New" }],
+        paths: [
+          { id: clientId("pathon"), toNodeId: clientId("cardnew") },
+          {
+            id: clientId("pathnew"),
+            fromNodeId: clientId("cardnew"),
+            toNodeId: DECIDE,
+          },
+        ],
+      },
+    ],
+    [
+      "moving cards and changing what they link to",
+      {
+        nodes: [
+          { id: ARRIVE, x: 500, characterIds: [], locationId: null },
+          { id: PEACE, x: 500 },
+        ],
+      },
+    ],
+  ])(
+    "restores the flowchart exactly after %s, and again after the change is made and undone a second time",
+    async (_what, change) => {
+      const before = await read("/quests/relay");
+
+      for (const _round of [1, 2]) {
+        const changed = await world
+          .call("patch", "/quests/relay/flow", change)
+          .expect(200);
+        await world.undo(changed).expect(200);
+
+        expect(await read("/quests/relay")).toEqual(before);
+      }
+    },
+  );
+
+  it("restores deleted lines with everything under them and the jumps to them", async () => {
+    const before = await both();
+    const changed = await world
+      .call("patch", "/conversations/the-keeper/lines", {
+        lines: [{ id: clientId("linenew"), kind: "LINE", text: "Go away." }],
+        deleteLineIds: [HELLO],
+      })
+      .expect(200);
+    expect(changed.body.lineCount).toBe(1);
+
+    await world.undo(changed).expect(200);
+
+    expect(await both()).toEqual(before);
+  });
+
+  it.each([
+    ["the character", () => "/entities/mira"],
+    ["the place", () => "/entities/harbor"],
+    ["the event", () => `/timeline/${ids.event}`],
+    ["the part of a work", () => `/storyboard/chapters/${ids.chapter}`],
+    ["the whole work", () => `/storyboard/works/${ids.work}`],
+  ])(
+    "links quests and lines to %s again when its deletion is undone",
+    async (_what, path) => {
+      const before = await both();
+      const deleted = await world.call("delete", path()).expect(204);
+      expect(await both()).not.toEqual(before);
+
+      const entry =
+        deleted.headers["loreum-history-entry"] ??
+        (
+          await prisma.ledgerEntry.findFirstOrThrow({
+            where: { projectId: world.projectId, operation: "DELETE" },
+          })
+        ).id;
+      await world.call("post", `/history/${entry}/undo`).expect(200);
+
+      expect(await both()).toEqual(before);
+    },
+  );
+
+  it("puts back a quest's earlier name and the links to it", async () => {
+    await world.entity("CHARACTER", "Orrin", {
+      description: "Knows of [[Relay]].",
+    });
+    const renamed = await world
+      .call("patch", "/quests/relay", { name: "The Quiet Relay" })
+      .expect(200);
+    expect((await read("/entities/orrin")).description).toBe(
+      "Knows of [[The Quiet Relay]].",
+    );
+
+    await world.undo(renamed).expect(200);
+
+    expect((await read("/entities/orrin")).description).toBe(
+      "Knows of [[Relay]].",
+    );
+    expect((await read("/quests/relay")).name).toBe("Relay");
+  });
+
+  it("refuses to undo a conversation's creation while a quest uses it", async () => {
+    const created = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetModel: "Conversation", operation: "CREATE" },
+    });
+
+    await world.call("post", `/history/${created.id}/undo`).expect(409);
+
+    expect((await read("/conversations/the-keeper")).lineCount).toBe(5);
+  });
+
+  describe("in the history", () => {
+    it.each<[string, string, object, string]>([
+      [
+        "showing a quest",
+        "/quests/relay",
+        { shownToPlayers: true },
+        "Showed it to players",
+      ],
+      [
+        "moving a card",
+        "/quests/relay/flow",
+        { nodes: [{ id: ARRIVE, x: 40 }] },
+        "Moved cards",
+      ],
+      [
+        "changing a card's characters",
+        "/quests/relay/flow",
+        { nodes: [{ id: ARRIVE, characterIds: [] }] },
+        "Changed what a card links to",
+      ],
+      [
+        "changing an option's conditions",
+        "/quests/relay/flow",
+        { paths: [{ id: clientId("pathtalk"), onlyIf: [] }] },
+        "Changed conditions",
+      ],
+      [
+        "changing how a line is said",
+        "/conversations/the-keeper/lines",
+        { lines: [{ id: HELLO, direction: "softly" }] },
+        "Changed how a line is said",
+      ],
+    ])("describes %s", async (_what, path, body, summary) => {
+      await world.call("patch", path, body).expect(200);
+
+      expect(await latestSummary()).toBe(summary);
+    });
+
+    it("names the card that was added and the quest that was deleted", async () => {
+      await world
+        .call("patch", "/quests/relay/flow", {
+          nodes: [{ id: clientId("cardnew"), kind: "STEP", title: "Rest" }],
+        })
+        .expect(200);
+      const added = await latestSummary();
+      await world.call("delete", "/quests/relay").expect(204);
+
+      expect(added).toContain("Rest (Step)");
+      expect(await latestSummary()).toBe("Deleted quest Relay");
+    });
+  });
+});
