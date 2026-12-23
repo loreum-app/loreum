@@ -102,7 +102,16 @@ export function ProjectBreadcrumbs({
     })
     // A work's scenes are listed on the work's own page, so
     // /works/<work>/scenes has no page to link to.
-    .filter((_, i) => !(segments[1] === "works" && i === 3 && segments[4]));
+    .filter((_, i) => !(segments[1] === "works" && i === 3 && segments[4]))
+    // Conversations are listed on the quests page.
+    .filter(
+      (_, i) =>
+        !(
+          segments[0] === "quests" &&
+          segments[1] === "conversations" &&
+          i === 1
+        ),
+    );
 
   useDocumentTitle(pageTitle(crumbs, projectName));
 
