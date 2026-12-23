@@ -4,6 +4,7 @@ import type { Quest, QuestPhrase } from "@loreum/types";
 import { api } from "@/lib/api";
 import {
   conversationFixture,
+  lineFixture,
   questFixture,
 } from "@/lib/quests/conversations-test-fixtures";
 import { TryConversation } from "./try-conversation";
@@ -103,6 +104,40 @@ describe("trying a conversation", () => {
     expect(log()).toHaveTextContent("Sable Orr happened.");
     choose("Restart");
     expect(transcript()).toEqual(start);
+  });
+
+  it("asks whether a check passed, and goes back to other replies", () => {
+    render(
+      <TryConversation
+        projectSlug="reach"
+        conversation={conversationFixture({
+          lines: [
+            lineFixture("LINE", "a", null, "I need help."),
+            lineFixture("REPLY", "what", "a", "What happened?"),
+            lineFixture("REPLY", "truth", "a", "The truth.", { sortOrder: 1 }),
+            lineFixture("CHECK", "roll", "truth", "Charisma", {
+              difficulty: "13",
+            }),
+            lineFixture("LINE", "no", "roll", "I told you.", {
+              outcome: "FAIL",
+            }),
+          ],
+        })}
+        phrases={[]}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    choose("The truth.");
+    expect(screen.getByText("Roll Charisma 13")).toBeVisible();
+    choose("They fail");
+    expect(transcript().slice(-2)).toEqual([
+      "Failed: Charisma 13",
+      expect.stringContaining("I told you."),
+    ]);
+    expect(
+      screen.getByRole("button", { name: "What happened?" }),
+    ).toBeVisible();
   });
 
   it("closes from the header", () => {

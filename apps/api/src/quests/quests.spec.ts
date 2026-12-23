@@ -488,6 +488,41 @@ describe("Quests (integration)", () => {
       ]);
     });
 
+    it("gives a conversation without endings one path of its own, which can be connected", async () => {
+      const conversation = await world
+        .call("post", "/conversations", { name: "Small talk" })
+        .expect(201);
+      const quest = await createQuest("Relay");
+      const added = await changeFlow(quest.slug, {
+        nodes: [
+          {
+            id: TALK,
+            kind: "CONVERSATION",
+            conversationId: conversation.body.id,
+          },
+          { id: PEACE, kind: "ENDING", title: "Peace", y: 200 },
+        ],
+      }).expect(200);
+      const otherwise = {
+        id: null,
+        fromNodeId: TALK,
+        toNodeId: null,
+        label: "",
+        onlyIf: [],
+        makesTrue: [],
+        sortOrder: 0,
+        endingLineId: null,
+      };
+      expect(added.body.paths).toEqual([otherwise]);
+
+      const connected = await changeFlow(quest.slug, {
+        paths: [{ id: ON, fromNodeId: TALK, toNodeId: PEACE }],
+      }).expect(200);
+      expect(connected.body.paths).toEqual([
+        { ...otherwise, id: ON, toNodeId: PEACE },
+      ]);
+    });
+
     it("connects an ending's path again when the ending's deletion is undone", async () => {
       const conversation = await createConversation();
       const quest = await createQuest("Relay");

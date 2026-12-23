@@ -20,12 +20,14 @@ export interface PlayLine {
   id: string;
   parentId: string | null;
   sortOrder: number;
-  kind: "LINE" | "REPLY" | "ENDING" | "JUMP";
+  kind: "LINE" | "REPLY" | "ENDING" | "JUMP" | "CHECK" | "SECTION";
   text: string;
   onlyIf: readonly string[];
   makesTrue: readonly string[];
-  /** The LINE a JUMP continues at. */
+  /** The LINE or SECTION a JUMP continues at. */
   goesToId: string | null;
+  /** Whether a line that follows a CHECK follows a pass or a fail. */
+  outcome: "PASS" | "FAIL" | null;
 }
 
 export interface PlayConversation {
@@ -108,6 +110,7 @@ export type PlayEntry =
       text: string;
     }
   | { kind: "choice"; nodeId: string; text: string }
+  | { kind: "check"; lineId: string; outcome: "PASS" | "FAIL" }
   /** A phrase that became true. */
   | { kind: "fact"; text: string };
 
@@ -139,6 +142,13 @@ export type PlayPosition =
       conversationId: string;
       lineId: string | null;
     }
+  /** Saying whether a skill check passed. */
+  | {
+      kind: "check";
+      nodeId: string | null;
+      conversationId: string;
+      lineId: string;
+    }
   | { kind: "finished"; result: PlayResult };
 
 export interface PlayState {
@@ -159,8 +169,18 @@ export interface PlayCondition {
 export interface PlayOption {
   /** Identifies the option to choosePlayOption. */
   key: string;
-  kind: "start" | "continue" | "choice" | "reply";
-  /** Empty for "continue". */
+  kind:
+    | "start"
+    | "continue"
+    | "choice"
+    | "reply"
+    /** Whether a check passed; the key is the outcome. */
+    | "outcome"
+    /** Back to the replies above these. */
+    | "back"
+    /** Out of a conversation, to where its card leads. */
+    | "leave";
+  /** Empty for every kind but "start", "choice", and "reply". */
   label: string;
   /** Conditions that don't hold, notes included. */
   unmet: readonly PlayCondition[];
@@ -270,6 +290,39 @@ const trackedTexts = (conditions: readonly PlayCondition[]) =>
 const noteTexts = (conditions: readonly PlayCondition[]) =>
   conditions.filter((c) => !c.tracked).map((c) => c.text);
 
+/** The nearest line above a line that offers replies. */
+function repliesAbove(
+  conversation: IndexedConversation,
+  lineId: string | null,
+): string | null {
+  const seen = new Set<string>();
+  let id = conversation.lines.get(lineId ?? "")?.parentId ?? null;
+  while (id !== null && !seen.has(id)) {
+    if (offersReplies(conversation, id)) return id;
+    seen.add(id);
+    id = conversation.lines.get(id)?.parentId ?? null;
+  }
+  return null;
+}
+
+const offersReplies = (conversation: IndexedConversation, lineId: string) =>
+  (conversation.children.get(lineId) ?? []).some((c) => c.kind === "REPLY");
+
+/**
+ * Where a conversation starts: null for the lines without a parent, or its
+ * first section when there are none.
+ */
+function startOf(conversation: IndexedConversation): string | null {
+  const top = conversation.children.get(null) ?? [];
+  if (top.some((line) => line.kind !== "SECTION")) return null;
+  return top[0]?.id ?? null;
+}
+
+/** Where a card leads when its conversation ends in no way it names. */
+const leadsOtherwise = (script: PlayScript, nodeId: string | null) =>
+  script.paths.get(nodeId ?? "")?.find((path) => path.endingLineId === null)
+    ?.toNodeId ?? null;
+
 /** Whether `ancestorId` is on the way from the line up to its opening line. */
 function isAbove(
   lines: ReadonlyMap<string, PlayLine>,
@@ -294,7 +347,7 @@ function jumpsBackToReplies(
   return (
     goesToId !== null &&
     isAbove(conversation.lines, jump, goesToId) &&
-    (conversation.children.get(goesToId) ?? []).some((c) => c.kind === "REPLY")
+    offersReplies(conversation, goesToId)
   );
 }
 
@@ -407,22 +460,27 @@ class Run {
   }
 
   /**
-   * Plays what follows a line, or the opening lines after null, until a
-   * reply is needed or the conversation stops. In a quest, an ending that
-   * leads to a card returns that card.
+   * Plays what follows a line, or the start after null, until a choice is
+   * needed or the conversation stops. After a check, `outcome` says which way
+   * it went. In a quest, an ending that leads to a card returns that card.
    */
   follow(
     conversationId: string,
     afterId: string | null,
     nodeId: string | null,
+    outcome: "PASS" | "FAIL" | null = null,
   ): Followed {
     const conversation = this.script.conversations.get(conversationId) ?? {
       lines: new Map<string, PlayLine>(),
       children: new Map<string | null, PlayLine[]>(),
     };
-    let parentId = afterId;
+    let parentId = afterId ?? startOf(conversation);
     for (;;) {
-      const children = conversation.children.get(parentId) ?? [];
+      const children = (conversation.children.get(parentId) ?? []).filter(
+        (child) =>
+          child.kind !== "SECTION" &&
+          (child.outcome === null || child.outcome === outcome),
+      );
       if (children.some((child) => child.kind === "REPLY")) {
         return {
           state: this.stopAt({
@@ -435,7 +493,32 @@ class Run {
       }
       const next = children.find((line) => this.missing([line]).length === 0);
       if (!next) {
-        return { state: this.finish(this.whyNone(children, parentId, nodeId)) };
+        const lineId = this.repliesToReturnTo(conversation, parentId, nodeId);
+        if (children.length === 0 && lineId !== null) {
+          return {
+            state: this.stopAt({
+              kind: "replies",
+              nodeId,
+              conversationId,
+              lineId,
+            }),
+          };
+        }
+        const toNodeId = leadsOtherwise(this.script, nodeId);
+        return children.length === 0 && toNodeId !== null
+          ? { toNodeId }
+          : { state: this.finish(this.whyNone(children, parentId, nodeId)) };
+      }
+      if (next.kind === "CHECK") {
+        this.makeTrue(next.makesTrue);
+        return {
+          state: this.stopAt({
+            kind: "check",
+            nodeId,
+            conversationId,
+            lineId: next.id,
+          }),
+        };
       }
       if (next.kind === "ENDING") {
         return this.leave(conversationId, next, nodeId);
@@ -457,6 +540,19 @@ class Run {
           parentId = target.id;
           continue;
         }
+        if (target.kind === "SECTION") {
+          if (this.comesRound(`${nodeId ?? ""}/${target.id}`)) {
+            return {
+              state: this.finish({
+                kind: "circle",
+                lineId: target.id,
+                nodeId,
+              }),
+            };
+          }
+          parentId = target.id;
+          continue;
+        }
         line = target;
       }
       if (this.comesRound(`${nodeId ?? ""}/${line.id}`)) {
@@ -467,6 +563,25 @@ class Run {
       this.say("line", conversationId, line);
       parentId = line.id;
     }
+  }
+
+  /**
+   * The replies to offer again after a line that nothing follows: those the
+   * person last chose from in this conversation.
+   */
+  private repliesToReturnTo(
+    conversation: IndexedConversation,
+    lineId: string | null,
+    nodeId: string | null,
+  ): string | null {
+    if (conversation.lines.get(lineId ?? "")?.kind !== "LINE") return null;
+    for (let state = this.from; state; state = state.previous) {
+      const { position } = state;
+      if (position.kind !== "replies" && position.kind !== "check") return null;
+      if (position.nodeId !== nodeId) return null;
+      if (position.kind === "replies") return position.lineId;
+    }
+    return null;
   }
 
   /** Records a line or a reply, and makes its phrases true. */
@@ -523,8 +638,9 @@ class Run {
     const toNodeId = this.script.paths
       .get(nodeId)
       ?.find((path) => path.endingLineId === ending.id)?.toNodeId;
-    return toNodeId
-      ? { toNodeId }
+    const next = toNodeId ?? leadsOtherwise(this.script, nodeId);
+    return next
+      ? { toNodeId: next }
       : {
           state: this.finish({
             kind: "unconnected-ending",
@@ -625,8 +741,8 @@ export function playOptions(
       );
     }
     case "replies": {
-      const conversation = script.conversations.get(position.conversationId);
-      return (conversation?.children.get(position.lineId) ?? [])
+      const conversation = script.conversations.get(position.conversationId)!;
+      const replies = (conversation.children.get(position.lineId) ?? [])
         .filter((line) => line.kind === "REPLY")
         .map((line) =>
           option(
@@ -639,7 +755,22 @@ export function playOptions(
             ),
           ),
         );
+      // Offered once a reply here has been tried, so a first question can
+      // still insist on an answer.
+      const canGoBack =
+        replies.some((reply) => reply.chosenBefore) &&
+        repliesAbove(conversation, position.lineId) !== null;
+      const canLeave = leadsOtherwise(script, position.nodeId) !== null;
+      return [
+        ...replies,
+        ...(canGoBack ? [option("back", "back", "", [], false)] : []),
+        ...(canLeave ? [option("leave", "leave", "", [], false)] : []),
+      ];
     }
+    case "check":
+      return ["PASS", "FAIL"].map((outcome) =>
+        option("outcome", outcome, "", [], false),
+      );
   }
 }
 
@@ -673,12 +804,29 @@ export function choosePlayOption(
     return run.enterNode(path.toNodeId, position.nodeId);
   }
   const { conversationId, nodeId } = position;
+  const goOn = (followed: Followed) =>
+    "state" in followed
+      ? followed.state
+      : run.enterNode(followed.toNodeId, nodeId);
+  if (position.kind === "check") {
+    const { lineId } = position;
+    const outcome = key === "PASS" ? "PASS" : "FAIL";
+    run.record({ kind: "check", lineId, outcome });
+    return goOn(run.follow(conversationId, lineId, nodeId, outcome));
+  }
+  if (option.kind === "back") {
+    const conversation = script.conversations.get(conversationId)!;
+    return run.stopAt({
+      ...position,
+      lineId: repliesAbove(conversation, position.lineId),
+    });
+  }
+  if (option.kind === "leave") {
+    return run.enterNode(leadsOtherwise(script, nodeId), nodeId);
+  }
   const reply = script.conversations.get(conversationId)!.lines.get(key)!;
   run.say("reply", conversationId, reply);
-  const followed = run.follow(conversationId, reply.id, nodeId);
-  return "state" in followed
-    ? followed.state
-    : run.enterNode(followed.toNodeId, nodeId);
+  return goOn(run.follow(conversationId, reply.id, nodeId));
 }
 
 /** The state before the latest choice, or the same state at the start. */

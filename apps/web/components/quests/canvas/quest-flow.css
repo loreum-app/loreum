@@ -58,11 +58,11 @@
 }
 
 .quest-flow .quest-path-end {
-  width: 1px;
-  height: 1px;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 50%;
+  background: var(--background);
 }
 
 .quest-flow .react-flow__edge:focus-visible .react-flow__edge-path {

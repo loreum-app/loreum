@@ -12,7 +12,7 @@ const releases = [
     title: "Quests, conversations, and works of every format",
     highlights: [
       "Draw a quest as a flowchart of steps, choices, conversations, and endings in tabletop and video game worlds",
-      "Write conversations like a script, with replies that branch and lines that depend on what happened earlier",
+      "Write conversations as an outline or a flowchart, with branching replies, skill checks that pass or fail, and named sections",
       "Try a quest or a conversation and pick replies to test each path",
       "Show a quest when your players hear of it; they see its summary, giver, status, and reward, never the flowchart",
       "Make a work a novel, film, TV season, game, or campaign, with chapters, acts, episodes, missions, or adventures",

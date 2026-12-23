@@ -8,6 +8,7 @@ import {
   type Quest,
 } from "@loreum/types";
 import {
+  CheckOutcome,
   ConversationLineKind,
   QuestNodeKind,
   QuestStatus,
@@ -222,7 +223,7 @@ export function registerQuestTools(
     {
       title: "Get conversation",
       description:
-        "One conversation with its notes and lines, parents before children. A LINE is said by a character, or by a narrator when it has no speaker; a REPLY is said by the party or player; an ENDING names a way the conversation ends; a JUMP continues at the LINE goesToId. Several lines without a parentId are alternatives: the first whose onlyIf phrases hold is said.",
+        "One conversation with its notes and lines, parents before children. A LINE is said by a character, or by a narrator when it has no speaker; a REPLY is said by the party or player; an ENDING names a way the conversation ends; a JUMP continues at the LINE or SECTION goesToId; a CHECK is a skill check, and the lines after it have the outcome PASS or FAIL; a SECTION names a part of the conversation. Several lines without a parentId are alternatives: the first whose onlyIf phrases hold is said.",
       access: "read",
       roles: "authors",
       input: z.object({ conversationSlug: slugArg("conversation") }),
@@ -291,7 +292,7 @@ export function registerQuestTools(
   reg.operation(
     "edit_quest_flow",
     {
-      description: `Add, change, and delete cards (nodes) and paths of a quest's flowchart together. Sent fields are changed and the rest stay. A STEP has at most one path; a CHOICE has a path per option, each with a label; an ENDING has none; a CONVERSATION card has conversationSlug and one path per ENDING line of that conversation (endingLineId), whose text and conditions are edited on the line. Paths may lead back to an earlier card. Deleting a card deletes the paths that leave it, and paths that led to it lead nowhere. Place cards so they don't overlap: about 320 pixels apart across and 200 down. ${NEW_ROWS_NOTE}`,
+      description: `Add, change, and delete cards (nodes) and paths of a quest's flowchart together. Sent fields are changed and the rest stay. A STEP has at most one path; a CHOICE has a path per option, each with a label; an ENDING has none; a CONVERSATION card has conversationSlug and one path per ENDING line of that conversation (endingLineId), whose text and conditions are edited on the line, and may have one path without endingLineId for when it ends any other way. Paths may lead back to an earlier card. Deleting a card deletes the paths that leave it, and paths that led to it lead nowhere. Place cards so they don't overlap: about 320 pixels apart across and 200 down. ${NEW_ROWS_NOTE}`,
       references: "Quest",
       input: z.object({
         questSlug: slugArg("quest"),
@@ -476,7 +477,7 @@ export function registerQuestTools(
   reg.operation(
     "edit_conversation_lines",
     {
-      description: `Add, change, and delete a conversation's lines together. Sent fields are changed and the rest stay. The first line is a LINE without a parentId; several are alternatives, tried in order. A LINE is followed by any number of REPLY lines, or by one LINE, ENDING, or JUMP. A REPLY is followed by one LINE, ENDING, or JUMP. Nothing follows an ENDING or a JUMP. Deleting a line deletes everything under it and every jump to it. ${NEW_ROWS_NOTE}`,
+      description: `Add, change, and delete a conversation's lines together. Sent fields are changed and the rest stay. The first line is a LINE without a parentId; several are alternatives, tried in order. A LINE is followed by any number of REPLY lines, or by one LINE, ENDING, JUMP, or CHECK. A REPLY is followed by one LINE, ENDING, JUMP, or CHECK. A CHECK is a skill check, with one line for a pass and one for a fail, told apart by their outcome. A SECTION has no parentId and names a part of the conversation that JUMPs go to; LINEs follow it. A conversation starts at its LINEs without a parentId, or at its first SECTION when it has none. After a LINE that nothing follows, the conversation goes back to the replies above it. Nothing follows an ENDING or a JUMP. Deleting a line deletes everything under it and every jump to it. ${NEW_ROWS_NOTE}`,
       references: "Conversation",
       input: z.object({
         conversationSlug: slugArg("conversation"),
@@ -502,7 +503,9 @@ export function registerQuestTools(
                 .string()
                 .max(PROSE_MAX)
                 .optional()
-                .describe("What is said, or an ENDING's name; none for a JUMP"),
+                .describe(
+                  "What is said, the name of an ENDING or a SECTION, or what a CHECK tests, such as Charisma; none for a JUMP",
+                ),
               speakerSlug: slugArg("character who says a LINE")
                 .nullable()
                 .optional(),
@@ -520,7 +523,18 @@ export function registerQuestTools(
                 .max(64)
                 .nullable()
                 .optional()
-                .describe("The LINE a JUMP continues at"),
+                .describe("The LINE or SECTION a JUMP continues at"),
+              difficulty: z
+                .string()
+                .max(QUEST_FIELD_LIMITS.difficulty)
+                .nullable()
+                .optional()
+                .describe("What a CHECK has to reach, such as 13"),
+              outcome: z
+                .enum(CheckOutcome)
+                .nullable()
+                .optional()
+                .describe("PASS or FAIL, for a line that follows a CHECK"),
             }),
           )
           .max(QUEST_LIMITS.lines)

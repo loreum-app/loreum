@@ -121,7 +121,7 @@ export function LinePanel({
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Goes to</p>
           <p className="text-sm text-muted-foreground">
-            {target?.text ?? "A line that is gone"}
+            {target ? target.text || "Unnamed section" : "A line that is gone"}
           </p>
           <Button
             variant="outline"
@@ -133,7 +133,13 @@ export function LinePanel({
       ) : (
         <Field
           id={`${id}-text`}
-          label={line.kind === "ENDING" ? "Name of the ending" : name}
+          label={
+            line.kind === "ENDING"
+              ? "Name of the ending"
+              : line.kind === "CHECK"
+                ? "What they roll"
+                : name
+          }
         >
           <Textarea
             id={`${id}-text`}
@@ -143,6 +149,21 @@ export function LinePanel({
             }
             onBlur={editor.flush}
             className={line.kind === "LINE" ? "min-h-24" : "min-h-10"}
+          />
+        </Field>
+      )}
+
+      {line.kind === "CHECK" && (
+        <Field id={`${id}-difficulty`} label="What it has to reach">
+          <Input
+            id={`${id}-difficulty`}
+            value={typed?.difficulty ?? line.difficulty ?? ""}
+            placeholder="Such as 13"
+            maxLength={CONVERSATION_TEXT_LIMITS.difficulty}
+            onChange={(event) =>
+              editor.type(line.id, { difficulty: event.target.value })
+            }
+            onBlur={editor.flush}
           />
         </Field>
       )}

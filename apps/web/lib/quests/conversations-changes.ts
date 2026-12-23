@@ -66,7 +66,11 @@ export function typedInConversation(change: ConversationChange): string[] {
   const texts =
     "details" in change
       ? [change.details.name, change.details.notes]
-      : (change.lines ?? []).flatMap((line) => [line.text, line.direction]);
+      : (change.lines ?? []).flatMap((line) => [
+          line.text,
+          line.direction,
+          line.difficulty,
+        ]);
   return texts.filter((text) => !!text) as string[];
 }
 

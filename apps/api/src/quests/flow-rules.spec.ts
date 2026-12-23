@@ -138,6 +138,34 @@ describe("changing a quest's flowchart", () => {
     expect(flow.paths).toEqual([FLOW.paths[0], FLOW.paths[1]]);
   });
 
+  it("keeps where a card leads when it ends any other way, whatever its conversation", () => {
+    const otherwise = {
+      ...path,
+      id: NEW_ID,
+      fromNodeId: TALK,
+      toNodeId: PEACE,
+      sortOrder: 1,
+    };
+    const flow = applyFlowChange(
+      { ...FLOW, paths: [...FLOW.paths, otherwise] },
+      { nodes: [{ id: TALK, conversationId: SMUGGLER }] },
+      ENDINGS,
+    );
+
+    expect(flow.paths).toEqual([FLOW.paths[0], FLOW.paths[1], otherwise]);
+  });
+
+  it("refuses a second path for when a conversation ends any other way", () => {
+    expect(() =>
+      apply({
+        paths: [
+          { id: NEW_ID, fromNodeId: TALK },
+          { id: OTHER_NEW_ID, fromNodeId: TALK },
+        ],
+      }),
+    ).toThrow("already has a path for when it ends any other way.");
+  });
+
   it("keeps a path whose ending was deleted from its conversation", () => {
     const flow = applyFlowChange(
       FLOW,
@@ -177,7 +205,7 @@ describe("changing a quest's flowchart", () => {
     [
       "a path that continues another conversation's ending",
       { paths: [{ id: NEW_ID, fromNodeId: TALK, endingLineId: SELLS }] },
-      `The path "${NEW_ID}" leaves a conversation card, so its endingLineId must be an ending of that conversation.`,
+      `The path "${NEW_ID}" leaves a conversation card, so an endingLineId must be an ending of that conversation.`,
     ],
     [
       "a second path for the same ending",

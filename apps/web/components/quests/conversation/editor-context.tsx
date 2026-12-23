@@ -16,6 +16,8 @@ export type SpeakingCharacter = QuestEntityRef & { voiceNotes: string | null };
 export type JumpPick =
   { kind: "new"; place: LinePlace } | { kind: "change"; jumpId: string };
 
+export type ConversationView = "outline" | "flowchart";
+
 export interface ConversationContextValue {
   projectSlug: string;
   editor: ConversationEditor;
@@ -40,15 +42,35 @@ export interface ConversationContextValue {
   openDetails: () => void;
 
   collapsed: ReadonlySet<string>;
-  toggleCollapsed: (replyId: string) => void;
+  /** Collapses or shows what is under a reply or in a section. */
+  toggleCollapsed: (lineId: string) => void;
 
   pick: JumpPick | null;
   startPick: (pick: JumpPick) => void;
   finishPick: (lineId: string) => void;
 
+  /** How the lines are laid out. */
+  view: ConversationView;
+
   add: (kind: "LINE" | "REPLY" | "ENDING", place: LinePlace) => void;
-  /** Moves a reply or an opening line up or down among its siblings. */
+  addCheck: (place: LinePlace) => void;
+  /** Adds an empty section, and gives its name focus. */
+  addSection: () => void;
+  /** Adds a jump back to the replies the place belongs to. */
+  goBackAt: (place: LinePlace) => void;
+  /** Adds or changes a jump, to a line, a section, or a new section. */
+  goTo: (jump: JumpPick, target: { lineId: string } | "new-section") => void;
+  /** Moves a line and what follows it into a section of its own. */
+  makeSection: (lineId: string) => void;
+  /** Names the lines that are outside any section. */
+  nameStart: (name: string) => void;
+  /** Moves a reply, an alternative, or a section up or down. */
   move: (lineId: string, by: -1 | 1) => void;
+  moveBeside: (
+    lineId: string,
+    besideId: string,
+    side: "before" | "after",
+  ) => void;
   /** Deletes a line, after asking when more than it goes. */
   requestDelete: (lineId: string) => void;
 }

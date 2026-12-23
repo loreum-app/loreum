@@ -28,26 +28,28 @@ Every part is a `Chapter` row and holds scenes. Changing the format changes name
 
 ## Tables
 
-| Table                   | Holds                                                          |
-| ----------------------- | -------------------------------------------------------------- |
-| `quests`                | One row per quest                                              |
-| `quest_nodes`           | The flowchart's cards: STEP, CHOICE, CONVERSATION, ENDING      |
-| `quest_node_characters` | Characters linked to a card                                    |
-| `quest_paths`           | What leaves a card, and the card it leads to                   |
-| `conversations`         | One row per conversation                                       |
-| `conversation_lines`    | Lines, replies, endings, and jumps, as a tree through parentId |
+| Table                   | Holds                                                     |
+| ----------------------- | --------------------------------------------------------- |
+| `quests`                | One row per quest                                         |
+| `quest_nodes`           | The flowchart's cards: STEP, CHOICE, CONVERSATION, ENDING |
+| `quest_node_characters` | Characters linked to a card                               |
+| `quest_paths`           | What leaves a card, and the card it leads to              |
+| `conversations`         | One row per conversation                                  |
+| `conversation_lines`    | Every line of a conversation, as a tree through parentId  |
 
 Child rows carry `projectId` in composite foreign keys, so every link stays in one world.
 
 ### Rules
 
 - A step has at most one path. A choice has one path per option, each with a label. An ending has none.
-- A conversation card has one path per ENDING line of its conversation. The path's `endingLineId` names the line; its label and conditions are read from the line and never copied. A new ending has no path row until the author connects it, and the API still returns it with `toNodeId: null`.
+- A conversation card has one path per ENDING line of its conversation. The path's `endingLineId` names the line; its label and conditions are read from the line and never copied. A new ending has no path row until the author connects it, and the API still returns it with `toNodeId: null`. One more path, without an `endingLineId`, is for a conversation that ends any other way. It is always returned while the conversation has no endings, so the card can lead on before anyone writes them.
 - `toNodeId` may be null: the path leads nowhere yet.
 - Paths may loop back to an earlier card. Try it has no step limit because the person drives it.
-- A LINE is spoken by a character (`speakerId`). A REPLY belongs to the party or player and has no speaker. An ENDING names a way the conversation ends. A JUMP continues at `goesToId`, a LINE of the same conversation.
-- A LINE's children are its replies, or one LINE, ENDING, or JUMP that follows it. A REPLY's child is one LINE, ENDING, or JUMP. ENDING and JUMP have no children. The API rejects anything else.
-- The first line has no parent. Several lines with no parent are alternatives, tried in order: the first whose conditions hold is spoken.
+- A LINE is spoken by a character (`speakerId`). A REPLY belongs to the party or player and has no speaker. An ENDING names a way the conversation ends. A JUMP continues at `goesToId`, a LINE or SECTION of the same conversation. A CHECK is a skill check, with `difficulty` for what it has to reach. A SECTION names a part of the conversation.
+- A LINE's children are its replies, or one LINE, ENDING, JUMP, or CHECK that follows it. A REPLY's child is one LINE, ENDING, JUMP, or CHECK. A CHECK has at most one child for each `outcome`, PASS and FAIL. A SECTION has no parent, and its children are LINEs. ENDING and JUMP have no children. The API rejects anything else.
+- The first line has no parent. Several lines with no parent are alternatives, tried in order: the first whose conditions hold is spoken. The same goes for the lines of a SECTION.
+- A conversation starts at its lines with no parent, or at its first SECTION when it has none.
+- After a LINE that nothing follows, the conversation goes back to the replies the person last chose from.
 
 ### Conditions
 
@@ -109,7 +111,7 @@ A moved quest is shown to players unless its record was secret, which keeps what
 
 - `app/projects/[slug]/quests` lists quests by status, with a Conversations tab.
 - `quests/[questSlug]` is the flowchart. Below 768px it is a list of cards.
-- `quests/conversations/[conversationSlug]` is the conversation editor.
+- `quests/conversations/[conversationSlug]` is the conversation editor. It shows the same lines as an outline or as a top-down flowchart, and both can be edited.
 - The flowchart uses `@xyflow/react`. Panning, zooming, touch, keyboard focus, and drawing connections are what it provides; the timeline chart's code handles one axis and has no connections.
 - Try it is one pure module in `packages/references`, tested without a browser.
 

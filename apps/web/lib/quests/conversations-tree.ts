@@ -1,4 +1,5 @@
 import type {
+  CheckOutcome,
   ConversationLine,
   ConversationLineChange,
   ConversationLineInput,
@@ -12,7 +13,8 @@ import type {
  * ConversationLineChange that does it, and applyLineChange shows the result
  * before the API answers. The rules are in
  * docs/superpowers/specs/2026-12-23-quests-and-dialogue.md: replies follow a
- * LINE, and otherwise one LINE, ENDING, or JUMP follows a LINE or REPLY.
+ * LINE, and otherwise one line of another kind follows a LINE or REPLY, or each
+ * outcome of a CHECK. SECTIONs hold LINEs.
  */
 
 export interface LineTree {
@@ -96,8 +98,12 @@ function changedLine(
   speakerOf: SpeakerLookup,
 ): ConversationLine {
   const { speakerId, ...fields } = input;
+  const moved =
+    input.parentId !== undefined && input.parentId !== line.parentId;
   return {
     ...line,
+    // A line moved away from a check no longer follows its pass or fail.
+    ...(moved && { outcome: null }),
     ...fields,
     ...(speakerId !== undefined && {
       speaker: speakerId === null ? null : speakerOf(speakerId),
@@ -133,6 +139,8 @@ export function applyLineChange(
         onlyIf: [],
         makesTrue: [],
         goesToId: null,
+        difficulty: null,
+        outcome: null,
       };
       byId.set(input.id, changedLine(empty, input, speakerOf));
     }
@@ -156,43 +164,56 @@ export interface LinePlace {
   parentId: string | null;
   /** The sibling it comes after; without one it comes last. */
   afterId?: string;
+  /** Which outcome it follows, when the parent is a CHECK. */
+  outcome?: CheckOutcome;
 }
 
-/**
- * The kinds that can be added after a line. Adding a LINE where something
- * already follows puts it in between.
- */
-export function kindsAllowedAfter(
+/** What follows a line or, after a CHECK, one of its outcomes. */
+export function followersAt(
   tree: LineTree,
-  parentId: string | null,
+  { parentId, outcome }: LinePlace,
+): readonly ConversationLine[] {
+  const children = childrenOf(tree, parentId);
+  return outcome
+    ? children.filter((line) => line.outcome === outcome)
+    : children;
+}
+
+/** The parts of a conversation: its sections, or lines outside any. */
+export function sectionsOf(tree: LineTree): {
+  openings: readonly ConversationLine[];
+  sections: readonly ConversationLine[];
+} {
+  const top = childrenOf(tree, null);
+  return {
+    openings: top.filter((line) => line.kind !== "SECTION"),
+    sections: top.filter((line) => line.kind === "SECTION"),
+  };
+}
+
+/** Whether lines beside each other here are alternatives, tried in order. */
+export const holdsAlternatives = (tree: LineTree, parentId: string | null) =>
+  parentId === null || tree.byId.get(parentId)?.kind === "SECTION";
+
+/**
+ * The kinds that can be added at a place. Adding a LINE or a CHECK where
+ * something already follows puts it in between.
+ */
+export function kindsAllowedAt(
+  tree: LineTree,
+  place: LinePlace,
 ): ConversationLineKind[] {
-  if (parentId === null) return ["LINE"];
-  const parent = tree.byId.get(parentId);
+  const { parentId, outcome } = place;
+  if (holdsAlternatives(tree, parentId)) return ["LINE"];
+  const parent = tree.byId.get(parentId ?? "");
   if (!parent || parent.kind === "ENDING" || parent.kind === "JUMP") return [];
-  const [follower] = childrenOf(tree, parentId);
-  if (parent.kind === "REPLY") {
-    return follower ? ["LINE"] : ["LINE", "ENDING", "JUMP"];
-  }
-  if (!follower) return ["REPLY", "LINE", "ENDING", "JUMP"];
-  return follower.kind === "REPLY" ? ["REPLY", "LINE"] : ["LINE"];
-}
-
-/**
- * The kinds a line already in the tree could be instead, for a new line that
- * is still empty: what its place allows, given what is beside and under it.
- */
-export function kindsInPlaceOf(
-  tree: LineTree,
-  line: ConversationLine,
-): ConversationLineKind[] {
-  const alone = childrenOf(tree, line.parentId).length === 1;
-  if (!alone || childrenOf(tree, line.id).length > 0) return [line.kind];
-  const without = new Map(tree.children);
-  without.delete(line.parentId);
-  return kindsAllowedAfter(
-    { byId: tree.byId, children: without },
-    line.parentId,
-  );
+  if (parent.kind === "CHECK" && !outcome) return [];
+  const [follower] = followersAt(tree, place);
+  if (follower?.kind === "REPLY") return ["REPLY", "LINE"];
+  if (follower) return ["LINE", "CHECK"];
+  return parent.kind === "LINE"
+    ? ["REPLY", "LINE", "CHECK", "JUMP", "ENDING"]
+    : ["LINE", "CHECK", "JUMP", "ENDING"];
 }
 
 /** Numbers siblings by their place, for those whose number changes. */
@@ -212,8 +233,8 @@ export function addLineChange(
   },
   place: LinePlace,
 ): ConversationLineChange {
-  const siblings = childrenOf(tree, place.parentId);
-  if (line.kind === "REPLY" || place.parentId === null) {
+  const siblings = followersAt(tree, place);
+  if (line.kind === "REPLY" || holdsAlternatives(tree, place.parentId)) {
     const after = siblings.findIndex((s) => s.id === place.afterId);
     const index = after === -1 ? siblings.length : after + 1;
     const others = [
@@ -228,11 +249,106 @@ export function addLineChange(
       ],
     };
   }
-  // What followed the parent now follows the new line.
+  // What followed the parent now follows the new line, or its pass.
   return {
     lines: [
-      { ...line, parentId: place.parentId, sortOrder: 0 },
-      ...siblings.map(({ id }) => ({ id, parentId: line.id })),
+      {
+        ...line,
+        parentId: place.parentId,
+        sortOrder: place.outcome === "FAIL" ? 1 : 0,
+        ...(place.outcome && { outcome: place.outcome }),
+      },
+      ...siblings.map(({ id }) => ({
+        id,
+        parentId: line.id,
+        ...(line.kind === "CHECK" && { outcome: "PASS" as const }),
+      })),
+    ],
+  };
+}
+
+/**
+ * The change that puts a reply before or after any other reply, taking what
+ * follows it along, or null when it can't go there or stays where it is.
+ * Lines that are alternatives move only among each other.
+ */
+export function moveBesideChange(
+  tree: LineTree,
+  id: string,
+  besideId: string,
+  side: "before" | "after",
+): ConversationLineChange | null {
+  const line = tree.byId.get(id);
+  const beside = tree.byId.get(besideId);
+  if (!line || !beside || line.kind !== beside.kind) return null;
+  if (branchOf(tree, id).some((under) => under.id === besideId)) return null;
+  const { parentId } = beside;
+  const stays = parentId === line.parentId;
+  if (!stays && line.kind !== "REPLY") return null;
+  const siblings = childrenOf(tree, parentId).filter((s) => s.id !== id);
+  const at = siblings.indexOf(beside) + (side === "after" ? 1 : 0);
+  if (stays) return moveLineChange(tree, id, at);
+  const placed = [
+    ...siblings.slice(0, at),
+    { id, sortOrder: at },
+    ...siblings.slice(at),
+  ];
+  return { lines: [{ id, parentId, sortOrder: at }, ...ordered(placed)] };
+}
+
+/** Puts the lines outside any section into a section, which gives them a name. */
+export function nameStartChange(
+  tree: LineTree,
+  sectionId: string,
+  text: string,
+): ConversationLineChange {
+  const { openings, sections } = sectionsOf(tree);
+  const first = Math.min(0, ...sections.map((section) => section.sortOrder));
+  return {
+    lines: [
+      {
+        id: sectionId,
+        kind: "SECTION",
+        text,
+        parentId: null,
+        sortOrder: first - 1,
+      },
+      ...openings.map(({ id }) => ({ id, parentId: sectionId })),
+    ],
+  };
+}
+
+/**
+ * Moves a line and everything under it into a section of its own, and goes to
+ * that section from where the line was.
+ */
+export function makeSectionChange(
+  tree: LineTree,
+  lineId: string,
+  { sectionId, jumpId }: { sectionId: string; jumpId: string },
+): ConversationLineChange | null {
+  const line = tree.byId.get(lineId);
+  if (line?.kind !== "LINE" || holdsAlternatives(tree, line.parentId)) {
+    return null;
+  }
+  const last = Math.max(...childrenOf(tree, null).map((l) => l.sortOrder));
+  return {
+    lines: [
+      {
+        id: sectionId,
+        kind: "SECTION",
+        parentId: null,
+        sortOrder: last + 1,
+      },
+      { id: lineId, parentId: sectionId, sortOrder: 0 },
+      {
+        id: jumpId,
+        kind: "JUMP",
+        parentId: line.parentId,
+        sortOrder: line.sortOrder,
+        goesToId: sectionId,
+        ...(line.outcome && { outcome: line.outcome }),
+      },
     ],
   };
 }
@@ -255,60 +371,90 @@ export function moveLineChange(
   return { lines: ordered(siblings) };
 }
 
+/**
+ * The change that moves a line up or down past the next one beside it.
+ * Sections pass sections, and lines outside any section pass each other.
+ */
+export function stepLineChange(
+  tree: LineTree,
+  id: string,
+  by: -1 | 1,
+): ConversationLineChange | null {
+  const line = tree.byId.get(id);
+  if (!line) return null;
+  const group = besideLine(tree, line);
+  const next = group[group.indexOf(line) + by];
+  if (!next) return null;
+  return moveBesideChange(tree, id, next.id, by === 1 ? "after" : "before");
+}
+
+/** The lines a line can change places with, itself included. */
+export function besideLine(
+  tree: LineTree,
+  line: ConversationLine,
+): readonly ConversationLine[] {
+  return childrenOf(tree, line.parentId).filter(
+    (other) => other.kind === line.kind,
+  );
+}
+
+/** The nearest line above that offers replies, which play returns to. */
+export function repliesAbove(
+  tree: LineTree,
+  id: string,
+): ConversationLine | null {
+  return (
+    ancestorsOf(tree, id).find(
+      (line) =>
+        line.kind === "LINE" && childrenOf(tree, line.id)[0]?.kind === "REPLY",
+    ) ?? null
+  );
+}
+
 /** What Enter or Ctrl+Enter does next: write a new line, or go to one. */
 export type NextStep =
   | { kind: "add"; line: "LINE" | "REPLY"; place: LinePlace }
   | { kind: "go"; lineId: string };
 
-/** The reply a line belongs to: itself, or the nearest one above it. */
-function enclosingReply(
-  tree: LineTree,
-  id: string,
-): ConversationLine | undefined {
-  const line = tree.byId.get(id);
-  if (line?.kind === "REPLY") return line;
-  return ancestorsOf(tree, id).find((above) => above.kind === "REPLY");
-}
-
 /**
- * Where Enter goes from a finished line: to what follows it, or to a new line
- * of the natural kind. A reply comes after a line and an answer after a
- * reply. After an ending, the next reply beside the one that led to it.
+ * Where Ctrl+Enter goes from a finished line: to what follows it, or to a new
+ * line of the natural kind. A reply comes after a line and an answer after a
+ * reply.
  */
 export function stepAfter(tree: LineTree, id: string): NextStep | null {
   const line = tree.byId.get(id);
-  if (!line || line.kind === "JUMP") return null;
-  if (line.kind === "ENDING") {
-    const reply = enclosingReply(tree, id);
-    if (!reply) return null;
-    const siblings = childrenOf(tree, reply.parentId);
-    const next = siblings[siblings.indexOf(reply) + 1];
-    return next ? { kind: "go", lineId: next.id } : anotherReply(tree, id);
-  }
+  if (!line) return null;
   const [follower] = childrenOf(tree, id);
   if (follower) return { kind: "go", lineId: follower.id };
-  return {
-    kind: "add",
-    line: line.kind === "REPLY" ? "LINE" : "REPLY",
-    place: { parentId: id },
-  };
+  if (line.kind === "LINE") return anotherReply(tree, id);
+  if (line.kind === "REPLY" || line.kind === "SECTION") {
+    return { kind: "add", line: "LINE", place: { parentId: id } };
+  }
+  return null;
 }
 
 /**
- * Where Ctrl+Enter goes: a new reply beside the one the line belongs to, or
- * a reply to the line itself when it is not under a reply.
+ * Where Enter goes: a new reply to a line, or one beside the reply a line of
+ * another kind belongs to.
  */
 export function anotherReply(tree: LineTree, id: string): NextStep | null {
-  const reply = enclosingReply(tree, id);
-  if (reply) {
-    return {
-      kind: "add",
-      line: "REPLY",
-      place: { parentId: reply.parentId, afterId: reply.id },
-    };
+  const line = tree.byId.get(id);
+  if (
+    line?.kind === "LINE" &&
+    kindsAllowedAt(tree, { parentId: id }).includes("REPLY")
+  ) {
+    return { kind: "add", line: "REPLY", place: { parentId: id } };
   }
-  return kindsAllowedAfter(tree, id).includes("REPLY")
-    ? { kind: "add", line: "REPLY", place: { parentId: id } }
+  const reply =
+    line?.kind === "REPLY"
+      ? line
+      : ancestorsOf(tree, id).find((above) => above.kind === "REPLY");
+  return reply
+    ? {
+        kind: "add",
+        line: "REPLY",
+        place: { parentId: reply.parentId, afterId: reply.id },
+      }
     : null;
 }
 
@@ -321,7 +467,9 @@ export function likelySpeaker(
   tree: LineTree,
   parentId: string | null,
 ): QuestEntityRef | null {
-  if (parentId === null) return childrenOf(tree, null)[0]?.speaker ?? null;
+  if (parentId === null || holdsAlternatives(tree, parentId)) {
+    return speakersIn(tree)[0] ?? null;
+  }
   const parent = tree.byId.get(parentId);
   const before = ancestorsOf(tree, parentId).filter((l) => l.kind === "LINE");
   if (parent?.kind !== "LINE") return before[0]?.speaker ?? null;
@@ -344,7 +492,14 @@ export interface Deletion {
 export function deletionOf(tree: LineTree, id: string): Deletion {
   const branch = branchOf(tree, id);
   const ids = new Set(branch.map((line) => line.id));
-  const under = { LINE: 0, REPLY: 0, ENDING: 0, JUMP: 0 };
+  const under = {
+    LINE: 0,
+    REPLY: 0,
+    ENDING: 0,
+    JUMP: 0,
+    CHECK: 0,
+    SECTION: 0,
+  };
   for (const line of branch.slice(1)) under[line.kind] += 1;
   const jumps = [...tree.byId.values()].filter(
     (line) =>
@@ -359,13 +514,15 @@ const COUNT_WORDS: Record<ConversationLineKind, [one: string, many: string]> = {
   LINE: ["line", "lines"],
   ENDING: ["ending", "endings"],
   JUMP: ["jump", "jumps"],
+  CHECK: ["check", "checks"],
+  SECTION: ["section", "sections"],
 };
 
 /** "1 reply, 2 lines, and 1 ending"; empty when nothing goes. */
 export function countLines(
   counts: Record<ConversationLineKind, number>,
 ): string {
-  const parts = (["REPLY", "LINE", "ENDING", "JUMP"] as const)
+  const parts = (["REPLY", "LINE", "CHECK", "ENDING", "JUMP"] as const)
     .filter((kind) => counts[kind] > 0)
     .map((kind) => {
       const [one, many] = COUNT_WORDS[kind];

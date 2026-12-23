@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils";
 import {
   anotherReply,
   childrenOf,
-  kindsInPlaceOf,
   stepAfter,
 } from "@/lib/quests/conversations-tree";
 import { useConversation, useTypedText } from "./editor-context";
@@ -17,12 +16,15 @@ export const LINE_KINDS = {
   REPLY: { name: "Reply", placeholder: "What can be answered?" },
   ENDING: { name: "Ending", placeholder: "Name this ending" },
   JUMP: { name: "Jump", placeholder: "" },
+  CHECK: { name: "Check", placeholder: "" },
+  SECTION: { name: "Section", placeholder: "Name this section" },
 } as const;
 
 /**
- * The text of the selected line, edited in place. Enter goes on to the next
- * line, Ctrl+Enter starts another reply, and Shift+Enter breaks the line. On
- * an empty new line, Enter changes its kind and Backspace removes it.
+ * The text of the selected line, edited in place. Enter adds a reply, to a
+ * line or after the reply being written; Ctrl+Enter goes to what follows, or
+ * writes it; and Shift+Enter breaks the line. Backspace removes an empty new
+ * line.
  */
 export function LineTextField({
   line,
@@ -46,23 +48,13 @@ export function LineTextField({
     field.setSelectionRange(field.value.length, field.value.length);
   }, [focusRequest]);
 
-  const changeKind = () => {
-    const kinds = kindsInPlaceOf(snapshot.tree, line).filter(
-      (kind) => kind !== "JUMP",
-    );
-    const next = kinds[(kinds.indexOf(line.kind as never) + 1) % kinds.length];
-    if (next && next !== line.kind) editor.setNewLineKind(next);
-  };
-
-  const goOn = (toAnotherReply: boolean) => {
+  const goOn = (toWhatFollows: boolean) => {
     editor.leave();
     const { tree } = editor.getSnapshot();
-    // A new line left without text is gone, so go on from the one above it.
-    const from = tree.byId.has(line.id) ? line.id : line.parentId;
-    if (from === null) return;
-    const step = toAnotherReply
-      ? anotherReply(tree, from)
-      : stepAfter(tree, from);
+    const follows = stepAfter(tree, line.id);
+    const step = toWhatFollows
+      ? follows
+      : (anotherReply(tree, line.id) ?? follows);
     if (step?.kind === "go") select(step.lineId, { focus: true });
     else if (step) add(step.line, step.place);
   };
@@ -73,9 +65,8 @@ export function LineTextField({
     const emptyNewLine = snapshot.newLineId === line.id && text.trim() === "";
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      const modifier = event.ctrlKey || event.metaKey;
-      if (emptyNewLine && !modifier) changeKind();
-      else goOn(modifier);
+      // Going on would drop a new line that has no text.
+      if (!emptyNewLine) goOn(event.ctrlKey || event.metaKey);
     } else if (event.key === "Backspace" && emptyNewLine) {
       event.preventDefault();
       const siblings = childrenOf(snapshot.tree, line.parentId);

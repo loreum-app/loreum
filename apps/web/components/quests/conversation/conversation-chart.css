@@ -1,0 +1,66 @@
+/*
+ * A conversation drawn from the top down. Each list of followers is a row of
+ * cards, joined to the card above by lines drawn with borders, so the chart
+ * stays plain nested lists for the keyboard and screen readers.
+ */
+.conversation-chart,
+.conversation-chart ol {
+  display: flex;
+  justify-content: center;
+}
+
+.conversation-chart {
+  width: max-content;
+  min-width: 100%;
+}
+
+.conversation-chart ol {
+  position: relative;
+  padding-top: 18px;
+}
+
+.conversation-chart ol::before {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 1px);
+  height: 18px;
+  border-left: 2px solid var(--border);
+  content: "";
+}
+
+.conversation-chart li {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 10px 0;
+}
+
+.conversation-chart > li {
+  padding-top: 0;
+}
+
+.conversation-chart ol > li::before,
+.conversation-chart ol > li::after {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 18px;
+  border-top: 2px solid var(--border);
+  content: "";
+}
+
+.conversation-chart ol > li::before {
+  right: 50%;
+}
+
+.conversation-chart ol > li::after {
+  left: calc(50% - 1px);
+  border-left: 2px solid var(--border);
+}
+
+.conversation-chart ol > li:first-child::before,
+.conversation-chart ol > li:last-child::after {
+  border-top: 0;
+}

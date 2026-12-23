@@ -10,6 +10,7 @@ import {
   moveCards,
   newClientId,
   nextDeadEnd,
+  onlyPath,
   pathRows,
   reorderOptions,
   type FlowLookups,
@@ -88,6 +89,39 @@ describe("the paths a card shows", () => {
       "Right",
       "Left",
     ]);
+  });
+
+  it("gives a conversation without endings one path, which can be connected", () => {
+    const quest = questOf(
+      [card("a", "CONVERSATION", "Small talk"), card("b", "STEP", "Leave")],
+      [path(null, "a", null)],
+    );
+    const [row, ...others] = pathRows(quest, "a");
+    expect(others).toEqual([]);
+    expect(onlyPath([row!])).toBe(row);
+    expect(row).toMatchObject({ key: "next", label: "", toNodeId: null });
+
+    const connected = apply(quest, connect(row!, "b"));
+    expect(pathRows(connected, "a").map((r) => [r.key, r.toNodeId])).toEqual([
+      ["next", "b"],
+    ]);
+    expect(connected.paths).toHaveLength(1);
+  });
+
+  it("shows where a conversation leads any other way after its endings, once it leads somewhere", () => {
+    const ending = path(null, "a", null, {
+      label: "Agrees",
+      endingLineId: "agrees",
+    });
+    const labels = (toNodeId: string | null) => {
+      const quest = questOf(
+        [card("a", "CONVERSATION", "Talk"), card("b", "STEP", "Leave")],
+        [ending, path("other", "a", toNodeId, { sortOrder: 1 })],
+      );
+      return pathRows(quest, "a").map((row) => row.label);
+    };
+    expect(labels("b")).toEqual(["Agrees", "Any other way"]);
+    expect(labels(null)).toEqual(["Agrees"]);
   });
 
   it("gives an ending none", () => {

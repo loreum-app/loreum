@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Dices,
   Flag,
   Lock,
   MessageSquare,
@@ -32,6 +33,26 @@ import { referenceWords } from "@/lib/article-outline";
 import { cn } from "@/lib/utils";
 import { PhraseChip } from "../phrase-chip";
 import { PersonAvatar } from "../person-avatar";
+
+/** What the options that have no text of their own say. */
+function optionText(option: PlayOption): string {
+  switch (option.kind) {
+    case "continue":
+      return "Continue";
+    case "outcome":
+      return option.key === "PASS" ? "They pass" : "They fail";
+    case "back":
+      return "Ask about something else";
+    case "leave":
+      return "Leave the conversation";
+    default:
+      // A button can't hold links, so references show as their words.
+      return referenceWords(option.label);
+  }
+}
+
+const checkText = (line: ConversationLine | undefined) =>
+  [line?.text || "a check", line?.difficulty].filter(Boolean).join(" ");
 
 /** What is played, with the records its steps name. */
 export interface PlayMaterial {
@@ -212,6 +233,11 @@ function Player({
             Nothing leads to these cards. Choose where to start.
           </p>
         )}
+        {position.kind === "check" && (
+          <p className="text-muted-foreground">
+            Roll {checkText(material.lines.get(position.lineId))}
+          </p>
+        )}
         {listed.map((option) => (
           <Choice
             key={option.key}
@@ -263,14 +289,9 @@ function Choice({
         chosenBefore && "text-muted-foreground",
       )}
     >
-      {option.kind === "continue" ? (
-        "Continue"
-      ) : (
-        <span className="max-w-full break-words whitespace-pre-wrap">
-          {/* A button can't hold links, so references show as their words. */}
-          {referenceWords(option.label)}
-        </span>
-      )}
+      <span className="max-w-full break-words whitespace-pre-wrap">
+        {optionText(option)}
+      </span>
       {missing.length > 0 && (
         <ConditionNote>
           Closed until: {missing.map(({ text }) => text).join(", ")}
@@ -349,6 +370,16 @@ function Entry({
           <InlineReferences projectSlug={projectSlug} text={entry.text} />
         </div>
       );
+    case "check": {
+      const passed = entry.outcome === "PASS";
+      return (
+        <p className="flex items-center gap-1.5 self-center text-center text-[13px] text-muted-foreground">
+          <Dices aria-hidden className="size-3.5 shrink-0" />
+          {passed ? "Passed" : "Failed"}:{" "}
+          {checkText(material.lines.get(entry.lineId))}
+        </p>
+      );
+    }
     case "fact":
       return (
         <PhraseChip

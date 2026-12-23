@@ -30,6 +30,7 @@ import { conversationHref } from "@/lib/quests/api";
 import {
   addOption,
   cardTitle,
+  onlyPath,
   pathLabel,
   pathRows,
   reorderOptions,
@@ -57,22 +58,25 @@ export interface CardPathsProps {
 export function CardPaths(props: CardPathsProps) {
   const { quest, node, readOnly } = props;
   const rows = pathRows(quest, node.id);
+  const next = onlyPath(rows);
   if (node.kind === "ENDING") return null;
-  if (node.kind === "STEP") {
-    return (
-      <LeadsTo
-        quest={quest}
-        row={rows[0]!}
-        onConnect={props.onConnect}
-        onAddCard={props.onAddCard}
-        readOnly={readOnly}
-      />
-    );
-  }
+  const leadsTo = next && (
+    <LeadsTo
+      quest={quest}
+      row={next}
+      onConnect={props.onConnect}
+      onAddCard={props.onAddCard}
+      readOnly={readOnly}
+    />
+  );
+  if (node.kind === "STEP") return leadsTo;
   return node.kind === "CHOICE" ? (
     <Options {...props} rows={rows} />
   ) : (
-    <Endings {...props} rows={rows} />
+    <>
+      {leadsTo}
+      <Endings {...props} rows={next ? [] : rows} />
+    </>
   );
 }
 
@@ -327,7 +331,8 @@ function Endings({
       </ul>
       {node.conversation && (
         <p className="text-[13px] text-muted-foreground">
-          {rows.length === 0 && "This conversation has no endings yet. "}
+          {rows.length === 0 &&
+            "Each ending you add to the conversation gets its own path here. "}
           <Link
             href={conversationHref(phrases.projectSlug, node.conversation.slug)}
             className="text-link underline underline-offset-2"

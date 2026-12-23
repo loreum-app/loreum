@@ -12,15 +12,19 @@ import {
   countLines,
   deletionOf,
   joinWords,
-  kindsAllowedAfter,
-  kindsInPlaceOf,
+  kindsAllowedAt,
   likelySpeaker,
   lineTree,
+  makeSectionChange,
+  moveBesideChange,
   moveLineChange,
+  nameStartChange,
   newLineId,
+  repliesAbove,
   quoted,
   speakersIn,
   stepAfter,
+  stepLineChange,
 } from "./conversations-tree";
 import {
   FENN,
@@ -102,30 +106,16 @@ describe("adding a line", () => {
       lineFixture("REPLY", "open-reply", "relay", "", { sortOrder: 4 }),
       lineFixture("LINE", "last", null, "", { sortOrder: 1 }),
     ];
-    const rules = (id: string | null) => kindsAllowedAfter(lineTree(lines), id);
+    const rules = (parentId: string | null) =>
+      kindsAllowedAt(lineTree(lines), { parentId });
     expect(rules(null)).toEqual(["LINE"]);
     expect(rules("relay")).toEqual(["REPLY", "LINE"]);
-    expect(rules("last")).toEqual(["REPLY", "LINE", "ENDING", "JUMP"]);
-    expect(rules("half")).toEqual(["LINE"]);
-    expect(rules("open-reply")).toEqual(["LINE", "ENDING", "JUMP"]);
-    expect(rules("ask")).toEqual(["LINE"]);
+    expect(rules("last")).toEqual(["REPLY", "LINE", "CHECK", "JUMP", "ENDING"]);
+    expect(rules("half")).toEqual(["LINE", "CHECK"]);
+    expect(rules("open-reply")).toEqual(["LINE", "CHECK", "JUMP", "ENDING"]);
+    expect(rules("ask")).toEqual(["LINE", "CHECK"]);
     expect(rules("takes")).toEqual([]);
     expect(rules("back")).toEqual([]);
-  });
-
-  it("lets an empty new line become what its place allows", () => {
-    const kinds = (lines: ConversationLine[], id: string) => {
-      const result = lineTree(lines);
-      return kindsInPlaceOf(result, result.byId.get(id)!);
-    };
-    const only = [
-      lineFixture("LINE", "a", null, "Hello"),
-      lineFixture("REPLY", "new", "a"),
-    ];
-    expect(kinds(only, "new")).toEqual(["REPLY", "LINE", "ENDING", "JUMP"]);
-    expect(kinds(FENN_LINES, "go")).toEqual(["REPLY"]);
-    expect(kinds(FENN_LINES, "sable-line")).toEqual(["LINE"]);
-    expect(kinds(FENN_LINES, "relay")).toEqual(["LINE"]);
   });
 
   it("makes ids the API accepts", () => {
@@ -195,6 +185,172 @@ describe("reordering replies", () => {
   });
 });
 
+describe("moving a reply beside another", () => {
+  it("takes what follows it to the replies of another line", () => {
+    const lines = [
+      ...FENN_LINES,
+      lineFixture("REPLY", "when", "dock", "When?"),
+    ].filter((line) => line.id !== "takes");
+    const change = moveBesideChange(lineTree(lines), "ask", "when", "before");
+    expect(change).toEqual({
+      lines: [
+        { id: "ask", parentId: "dock", sortOrder: 0 },
+        { id: "when", sortOrder: 1 },
+      ],
+    });
+    expect(outline(apply(change!, lines)).slice(-8)).toEqual([
+      "relay>go",
+      "go>dock",
+      "dock>ask",
+      "ask>sable-line",
+      "sable-line>back",
+      "dock>when",
+      "relay>refuse",
+      "refuse>walks",
+    ]);
+  });
+
+  it("moves it within its own list from either side", () => {
+    expect(moveBesideChange(tree, "refuse", "ask", "after")).toEqual({
+      lines: [
+        { id: "refuse", sortOrder: 1 },
+        { id: "double", sortOrder: 2 },
+        { id: "go", sortOrder: 3 },
+      ],
+    });
+    expect(moveBesideChange(tree, "ask", "double", "before")).toBeNull();
+  });
+
+  it("refuses to put a reply under itself or beside a line", () => {
+    const lines = [
+      ...FENN_LINES,
+      lineFixture("REPLY", "why", "half", "Why?"),
+    ].filter((line) => line.id !== "asks-double");
+    expect(
+      moveBesideChange(lineTree(lines), "double", "why", "after"),
+    ).toBeNull();
+    expect(moveBesideChange(tree, "ask", "relay", "after")).toBeNull();
+  });
+});
+
+describe("checks", () => {
+  const rolled = [
+    lineFixture("LINE", "a", null, "I need help."),
+    lineFixture("REPLY", "truth", "a", "Tell me the truth."),
+    lineFixture("CHECK", "roll", "truth", "Charisma", { difficulty: "13" }),
+    lineFixture("LINE", "fine", "roll", "Fine.", { outcome: "PASS" }),
+  ];
+
+  it("gives each outcome a line of its own", () => {
+    const at = (outcome: "PASS" | "FAIL") =>
+      kindsAllowedAt(lineTree(rolled), { parentId: "roll", outcome });
+    expect(at("PASS")).toEqual(["LINE", "CHECK"]);
+    expect(at("FAIL")).toEqual(["LINE", "CHECK", "JUMP", "ENDING"]);
+    expect(
+      addLineChange(
+        lineTree(rolled),
+        { id: "new", kind: "LINE" },
+        { parentId: "roll", outcome: "FAIL" },
+      ),
+    ).toEqual({
+      lines: [
+        {
+          id: "new",
+          kind: "LINE",
+          parentId: "roll",
+          sortOrder: 1,
+          outcome: "FAIL",
+        },
+      ],
+    });
+  });
+
+  it("puts what already followed a reply under the pass", () => {
+    const lines = apply(
+      addLineChange(tree, { id: "new", kind: "CHECK" }, { parentId: "go" }),
+    );
+    expect(lines.find((line) => line.id === "dock")).toMatchObject({
+      parentId: "new",
+      outcome: "PASS",
+    });
+  });
+
+  it("puts a line in between without leaving an outcome on what follows it", () => {
+    const lines = apply(
+      addLineChange(
+        lineTree(rolled),
+        { id: "new", kind: "LINE" },
+        { parentId: "roll", outcome: "PASS" },
+      ),
+      rolled,
+    );
+    const placed = (id: string) => {
+      const { parentId, outcome } = lines.find((line) => line.id === id)!;
+      return { parentId, outcome };
+    };
+    expect(placed("new")).toEqual({ parentId: "roll", outcome: "PASS" });
+    expect(placed("fine")).toEqual({ parentId: "new", outcome: null });
+  });
+
+  it("goes back from either outcome to the replies above the check", () => {
+    expect(repliesAbove(lineTree(rolled), "roll")?.id).toBe("a");
+    expect(repliesAbove(lineTree(rolled), "a")).toBeNull();
+  });
+});
+
+describe("sections", () => {
+  it("puts the lines outside any section first, into one with a name", () => {
+    const lines = [
+      ...FENN_LINES,
+      lineFixture("SECTION", "station", null, "The station", { sortOrder: 1 }),
+      lineFixture("LINE", "dark", "station", "It went dark."),
+    ];
+    const named = apply(
+      nameStartChange(lineTree(lines), "meeting", "First meeting"),
+      lines,
+    );
+    const result = lineTree(named);
+    expect(result.children.get(null)?.map((line) => line.text)).toEqual([
+      "First meeting",
+      "The station",
+    ]);
+    expect(result.children.get("meeting")?.map((l) => l.id)).toEqual(["relay"]);
+  });
+
+  it("moves an answer into its own section and goes there from its reply", () => {
+    const lines = apply(
+      makeSectionChange(tree, "half", { sectionId: "pay", jumpId: "to-pay" })!,
+    );
+    const branch = outline(lines);
+    expect(branch).toContain("double>to-pay");
+    expect(branch.slice(-3)).toEqual([">pay", "pay>half", "half>asks-double"]);
+    expect(lines.find((line) => line.id === "to-pay")?.goesToId).toBe("pay");
+  });
+
+  it("can't make a section from a line that already starts one", () => {
+    const ids = { sectionId: "s", jumpId: "j" };
+    expect(makeSectionChange(tree, "relay", ids)).toBeNull();
+    expect(makeSectionChange(tree, "ask", ids)).toBeNull();
+  });
+
+  it("pass each other when moved, whatever lines come between them", () => {
+    const lines = lineTree([
+      lineFixture("SECTION", "one", null, "One"),
+      lineFixture("LINE", "open", null, "Hello", { sortOrder: 1 }),
+      lineFixture("SECTION", "two", null, "Two", { sortOrder: 2 }),
+    ]);
+    const moved = apply(stepLineChange(lines, "two", -1)!, [
+      ...lines.byId.values(),
+    ]);
+    expect(
+      lineTree(moved)
+        .children.get(null)
+        ?.map((l) => l.id),
+    ).toEqual(["two", "one", "open"]);
+    expect(stepLineChange(lines, "one", -1)).toBeNull();
+  });
+});
+
 describe("where typing goes next", () => {
   it("goes to what already follows a line", () => {
     expect(stepAfter(tree, "relay")).toEqual({ kind: "go", lineId: "ask" });
@@ -204,44 +360,39 @@ describe("where typing goes next", () => {
     });
   });
 
-  it("starts a reply after a line and an answer after a reply", () => {
-    const lines = [
+  it("starts a reply after a line and an answer after a reply or in a section", () => {
+    const lines = lineTree([
       lineFixture("LINE", "a", null, "Hello"),
-      lineFixture("LINE", "b", null, "Hi", { sortOrder: 1 }),
-      lineFixture("REPLY", "r", "b", "Hm"),
-    ];
-    expect(stepAfter(lineTree(lines), "a")).toEqual({
+      lineFixture("REPLY", "r", "a", "Hm"),
+      lineFixture("LINE", "b", "r", "Hi"),
+      lineFixture("SECTION", "s", null, "Later", { sortOrder: 1 }),
+      lineFixture("REPLY", "open", "a", "Well?", { sortOrder: 1 }),
+    ]);
+    const adds = (line: "LINE" | "REPLY", parentId: string) => ({
       kind: "add",
-      line: "REPLY",
-      place: { parentId: "a" },
+      line,
+      place: { parentId },
     });
-    expect(stepAfter(lineTree(lines), "r")).toEqual({
-      kind: "add",
-      line: "LINE",
-      place: { parentId: "r" },
-    });
+    expect(stepAfter(lines, "b")).toEqual(adds("REPLY", "b"));
+    expect(stepAfter(lines, "open")).toEqual(adds("LINE", "open"));
+    expect(stepAfter(lines, "s")).toEqual(adds("LINE", "s"));
   });
 
-  it("goes from an ending to the next reply, and starts one after the last", () => {
-    expect(stepAfter(tree, "takes")).toEqual({ kind: "go", lineId: "refuse" });
-    expect(stepAfter(tree, "walks")).toEqual({
+  it("adds a reply to a line that can have one, and otherwise beside the reply it belongs to", () => {
+    const beside = (afterId: string) => ({
       kind: "add",
       line: "REPLY",
-      place: { parentId: "relay", afterId: "refuse" },
-    });
-  });
-
-  it("starts another reply beside the one a line belongs to", () => {
-    expect(anotherReply(tree, "dock")).toEqual({
-      kind: "add",
-      line: "REPLY",
-      place: { parentId: "relay", afterId: "go" },
+      place: { parentId: "relay", afterId },
     });
     expect(anotherReply(tree, "relay")).toEqual({
       kind: "add",
       line: "REPLY",
       place: { parentId: "relay" },
     });
+    expect(anotherReply(tree, "go")).toEqual(beside("go"));
+    // "dock" is followed by an ending, so it can't have replies.
+    expect(anotherReply(tree, "dock")).toEqual(beside("go"));
+    expect(anotherReply(tree, "takes")).toEqual(beside("go"));
   });
 
   it("gives an answer to whoever spoke before the reply", () => {
@@ -272,7 +423,14 @@ describe("what a deletion takes with it", () => {
       "half",
       "to-half",
     ]);
-    expect(deletion.under).toEqual({ LINE: 1, REPLY: 0, ENDING: 1, JUMP: 0 });
+    expect(deletion.under).toEqual({
+      LINE: 1,
+      REPLY: 0,
+      ENDING: 1,
+      JUMP: 0,
+      CHECK: 0,
+      SECTION: 0,
+    });
     expect(deletion.jumpsHere).toBe(1);
   });
 
@@ -281,9 +439,16 @@ describe("what a deletion takes with it", () => {
   });
 
   it("names the counts in a sentence", () => {
-    expect(countLines({ LINE: 2, REPLY: 1, ENDING: 1, JUMP: 0 })).toBe(
-      "1 reply, 2 lines, and 1 ending",
-    );
+    expect(
+      countLines({
+        LINE: 2,
+        REPLY: 1,
+        ENDING: 1,
+        JUMP: 0,
+        CHECK: 1,
+        SECTION: 0,
+      }),
+    ).toBe("1 reply, 2 lines, 1 check, and 1 ending");
     expect(joinWords(["a", "b"])).toBe("a and b");
   });
 });

@@ -19,6 +19,7 @@ import { referenceWords } from "@/lib/article-outline";
 import {
   CARD_WIDTH,
   cardTitle,
+  onlyPath,
   pathLabel,
   type PathKey,
   type PathRow,
@@ -101,7 +102,7 @@ export const CardNode = memo(function CardNode({
   const { openPath } = useContext(CardActions);
   const { icon: Icon, label } = cardKind(node.kind);
   const ending = node.kind === "ENDING";
-  const step = node.kind === "STEP" ? rows[0] : undefined;
+  const next = onlyPath(rows);
 
   // The library measures connection points when a card first shows, so it is
   // told when a row is added, moved, or changes height after that. Telling it
@@ -144,9 +145,9 @@ export const CardNode = memo(function CardNode({
         >
           <Icon aria-hidden className="size-[13px]" />
           {label}
-          {step?.toNodeId === null && !readOnly && (
+          {next?.toNodeId === null && !readOnly && (
             <span className="ml-auto">
-              <NextButton row={step} />
+              <NextButton row={next} />
             </span>
           )}
         </div>
@@ -163,33 +164,34 @@ export const CardNode = memo(function CardNode({
             <People people={node.conversation.speakers} />
           </div>
         )}
-        {step && (node.location || node.characters.length > 0) && (
-          <div className="mt-2 flex gap-1.5">
-            {node.location && (
-              <QuestChip className="min-w-0 shrink">
-                <MapPin aria-hidden className="shrink-0" />
-                <span className="truncate">{node.location.name}</span>
-              </QuestChip>
-            )}
-            {node.characters.length > 0 && (
-              <QuestChip>
-                <Users aria-hidden />
-                {node.characters.length}
-                <span className="sr-only"> characters</span>
-              </QuestChip>
-            )}
-          </div>
-        )}
+        {node.kind === "STEP" &&
+          (node.location || node.characters.length > 0) && (
+            <div className="mt-2 flex gap-1.5">
+              {node.location && (
+                <QuestChip className="min-w-0 shrink">
+                  <MapPin aria-hidden className="shrink-0" />
+                  <span className="truncate">{node.location.name}</span>
+                </QuestChip>
+              )}
+              {node.characters.length > 0 && (
+                <QuestChip>
+                  <Users aria-hidden />
+                  {node.characters.length}
+                  <span className="sr-only"> characters</span>
+                </QuestChip>
+              )}
+            </div>
+          )}
       </div>
-      {step && (
+      {next && (
         <PathStart
-          row={step}
-          open={openKey === step.key}
+          row={next}
+          open={openKey === next.key}
           readOnly={readOnly}
           top={TITLE_LINE}
         />
       )}
-      {!step &&
+      {!next &&
         rows.map((row) => (
           <div
             key={row.key}

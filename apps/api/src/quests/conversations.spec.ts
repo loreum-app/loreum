@@ -89,6 +89,8 @@ describe("Conversations (integration)", () => {
       onlyIf: [],
       makesTrue: [],
       goesToId: null,
+      difficulty: null,
+      outcome: null,
     };
     const speaker = {
       id: keeper.id,
@@ -247,6 +249,116 @@ describe("Conversations (integration)", () => {
       [LEAVE, HELLO],
       [GONE, LEAVE],
     ]);
+  });
+
+  it("keeps a check's branches and a section's lines, and restores them when a deletion is undone", async () => {
+    const [ROLL, TRUTH, LIE, BELL, CALLED] = [
+      "lineroll",
+      "linetruth",
+      "linelie",
+      "linebell",
+      "linecalled",
+    ].map(clientId);
+    await writeLines();
+    await changeLines({ deleteLineIds: [AGAIN] }).expect(200);
+    const written = await changeLines({
+      lines: [
+        { id: BELL, kind: "SECTION", text: "The bell" },
+        { id: CALLED, kind: "LINE", parentId: BELL, text: "It called." },
+        {
+          id: ROLL,
+          kind: "CHECK",
+          parentId: STAY,
+          text: "Charisma",
+          difficulty: "13",
+        },
+        {
+          id: TRUTH,
+          kind: "JUMP",
+          parentId: ROLL,
+          outcome: "PASS",
+          goesToId: BELL,
+        },
+        {
+          id: LIE,
+          kind: "LINE",
+          parentId: ROLL,
+          outcome: "FAIL",
+          text: "No idea.",
+        },
+      ],
+    }).expect(200);
+
+    expect(
+      (written.body.lines as Record<string, unknown>[])
+        .filter((line) =>
+          [ROLL, TRUTH, LIE, BELL, CALLED].includes(line.id as string),
+        )
+        .map(({ id, kind, parentId, text, difficulty, outcome, goesToId }) => ({
+          id,
+          kind,
+          parentId,
+          text,
+          difficulty,
+          outcome,
+          goesToId,
+        })),
+    ).toEqual([
+      {
+        id: ROLL,
+        kind: "CHECK",
+        parentId: STAY,
+        text: "Charisma",
+        difficulty: "13",
+        outcome: null,
+        goesToId: null,
+      },
+      {
+        id: TRUTH,
+        kind: "JUMP",
+        parentId: ROLL,
+        text: "",
+        difficulty: null,
+        outcome: "PASS",
+        goesToId: BELL,
+      },
+      {
+        id: LIE,
+        kind: "LINE",
+        parentId: ROLL,
+        text: "No idea.",
+        difficulty: null,
+        outcome: "FAIL",
+        goesToId: null,
+      },
+      {
+        id: BELL,
+        kind: "SECTION",
+        parentId: null,
+        text: "The bell",
+        difficulty: null,
+        outcome: null,
+        goesToId: null,
+      },
+      {
+        id: CALLED,
+        kind: "LINE",
+        parentId: BELL,
+        text: "It called.",
+        difficulty: null,
+        outcome: null,
+        goesToId: null,
+      },
+    ]);
+
+    const deleted = await changeLines({ deleteLineIds: [ROLL, BELL] }).expect(
+      200,
+    );
+    await world.undo(deleted).expect(200);
+    const restored = await world
+      .call("get", "/conversations/meeting-the-keeper")
+      .expect(200);
+    expect(restored.body.lines).toEqual(written.body.lines);
   });
 
   it("refuses a speaker who is not a character, and saves nothing", async () => {

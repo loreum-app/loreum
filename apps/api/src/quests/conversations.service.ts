@@ -304,6 +304,8 @@ export class ConversationsService {
             onlyIf: true,
             makesTrue: true,
             goesToId: true,
+            difficulty: true,
+            outcome: true,
             speaker: { select: entityRefSelect },
           },
         },

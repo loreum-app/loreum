@@ -3,7 +3,11 @@ export type QuestStatus =
 
 export type QuestNodeKind = "STEP" | "CHOICE" | "CONVERSATION" | "ENDING";
 
-export type ConversationLineKind = "LINE" | "REPLY" | "ENDING" | "JUMP";
+export type ConversationLineKind =
+  "LINE" | "REPLY" | "ENDING" | "JUMP" | "CHECK" | "SECTION";
+
+/** Which way a CHECK went. */
+export type CheckOutcome = "PASS" | "FAIL";
 
 /** Limits the API enforces and the editors respect. */
 export const QUEST_LIMITS = {
@@ -147,7 +151,10 @@ export interface QuestPathInput {
   onlyIf?: string[];
   makesTrue?: string[];
   sortOrder?: number;
-  /** Required for a new path from a CONVERSATION card. */
+  /**
+   * The ending a new path from a CONVERSATION card continues. Without one, the
+   * path is where the conversation leads when it ends any other way.
+   */
   endingLineId?: string | null;
 }
 
@@ -179,7 +186,10 @@ export interface ConversationLine {
   parentId: string | null;
   sortOrder: number;
   kind: ConversationLineKind;
-  /** What is said, or the name of an ENDING. Empty for a JUMP. */
+  /**
+   * What is said, the name of an ENDING or a SECTION, or what a CHECK tests,
+   * such as "Charisma". Empty for a JUMP.
+   */
   text: string;
   /** Who says a LINE; null for a narrator and for every other kind. */
   speaker: QuestEntityRef | null;
@@ -187,8 +197,12 @@ export interface ConversationLine {
   direction: string | null;
   onlyIf: string[];
   makesTrue: string[];
-  /** The LINE a JUMP continues at. */
+  /** The LINE or SECTION a JUMP continues at. */
   goesToId: string | null;
+  /** What a CHECK has to reach, such as "13". */
+  difficulty: string | null;
+  /** For a line that follows a CHECK: whether it follows a pass or a fail. */
+  outcome: CheckOutcome | null;
 }
 
 export interface Conversation extends ConversationSummary {
@@ -217,6 +231,9 @@ export interface ConversationLineInput {
   onlyIf?: string[];
   makesTrue?: string[];
   goesToId?: string | null;
+  difficulty?: string | null;
+  /** Required for a line that follows a CHECK. */
+  outcome?: CheckOutcome | null;
 }
 
 /**

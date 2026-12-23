@@ -98,7 +98,9 @@ export function applyFlowChange(
     if (newConversation.has(path.fromNodeId)) {
       const { conversationId } = nodes.get(path.fromNodeId)!;
       const endings = endingsOf.get(conversationId!);
-      if (!endings?.has(path.endingLineId!)) continue;
+      if (path.endingLineId !== null && !endings?.has(path.endingLineId)) {
+        continue;
+      }
     }
     const leadsNowhere =
       path.toNodeId !== null && deletedNodes.has(path.toNodeId);
@@ -270,10 +272,11 @@ function assertPathFits(
     const endings = endingsOf.get(from.conversationId!);
     if (
       isNew &&
-      (path.endingLineId === null || !endings?.has(path.endingLineId))
+      path.endingLineId !== null &&
+      !endings?.has(path.endingLineId)
     ) {
       throw new BadRequestException(
-        `The path "${path.id}" leaves a conversation card, so its endingLineId must be an ending of that conversation.`,
+        `The path "${path.id}" leaves a conversation card, so an endingLineId must be an ending of that conversation.`,
       );
     }
   } else if (path.endingLineId !== null) {
@@ -311,7 +314,9 @@ function assertPathCounts({ nodes, paths }: Flow): void {
             `${cardName(from)} can have only one path. Use a choice for several.`,
           )
         : new ConflictException(
-            `The ending "${path.endingLineId}" already has a path from this card. Change that path.`,
+            path.endingLineId === null
+              ? `${cardName(from)} already has a path for when it ends any other way. Change that path.`
+              : `The ending "${path.endingLineId}" already has a path from this card. Change that path.`,
           );
     }
     taken.add(slot);
