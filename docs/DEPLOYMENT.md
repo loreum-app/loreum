@@ -322,6 +322,30 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.14.0:** Expand-only migrations and no maintenance window.
+
+  1. Leave `QUESTS_ENABLED` unset and deploy. The migrations, in order:
+     - `20270101000000_quests_and_conversations` adds the tables for quests
+       and conversations, `works.format` with a constant default, and two
+       nullable columns on `content_references`.
+     - `20270101000100_content_references_quest_index` and
+       `20270101000200_content_references_conversation_index` build their
+       indexes with `CREATE INDEX CONCURRENTLY`. If one fails, drop the
+       invalid index before running the migrations again.
+     - `20270101000300_content_references_quest_keys` validates the two
+       foreign keys, without blocking reads or writes.
+  2. When the previous slot has drained, set `QUESTS_ENABLED=true` in
+     `/opt/loreum-shared/env/api.env` and restart the live slot's API
+     (`pm2 restart loreum-api-<slot> --update-env`), which drops requests
+     for up to a minute. Until then the API answers 404 for quests and
+     conversations, and the app doesn't show the section.
+
+  Before rolling back to 0.13.0, set `QUESTS_ENABLED=false` and restart the
+  0.14.0 slot's API. Quests stay stored, but 0.13.0 leaves them out of
+  exports and can't undo changes to them. Undoing the deletion of a
+  character, place, or event there doesn't reconnect the quests that named
+  it.
+
 - **0.13.0:** Expand-only migrations and no maintenance window.
   Do these in order.
 

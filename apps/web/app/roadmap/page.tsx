@@ -498,19 +498,20 @@ const phases: RoadmapPhase[] = [
       {
         title: "Work formats",
         description:
-          "Mark a work as a novel, film, TV season, or game, and its parts are named to match, such as episodes or missions",
-        status: "planned",
+          "Mark a work as a novel, film, TV season, game, or campaign, and its parts are named to match, such as episodes or missions",
+        status: "done",
       },
       {
         title: "Quest flowchart",
-        description: "A branching narrative editor built on a node graph",
-        status: "planned",
+        description:
+          "Draw a quest as steps, choices, conversations, and endings, and try every path",
+        status: "done",
       },
       {
         title: "Dialogue editor",
         description:
           "Conversation trees with speakers, conditions, and branching",
-        status: "planned",
+        status: "done",
       },
     ],
   },

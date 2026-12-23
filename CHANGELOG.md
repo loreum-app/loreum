@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+Quests as flowcharts, conversations with branching replies, and works named for what they are.
+
+### Quests
+
+- Tabletop and video game worlds have a Quests section, with each quest's giver, place, reward, and status.
+- A quest is a flowchart of steps, choices, conversations, and endings that you draw, connect, and rearrange.
+- Choices can depend on what happened earlier, or on a note such as a skill check, and the flowchart shows which paths lead nowhere yet.
+- On a phone, a quest is a list of its cards with the same editing.
+- Quests start hidden; when you show one, players see its summary, giver, status, and reward, and never the flowchart.
+- Quests can be linked from text, found in search, and undone from the history.
+- A quest can belong to a part of a work, such as a mission.
+
+### Conversations
+
+- Conversations are written like a script, with replies indented under each line and the speaker's voice notes beside them.
+- Lines and replies can depend on what happened earlier, and can make something true for later.
+- The ways a conversation ends are its exits in every quest that uses it.
+- You can try a quest or a conversation and pick replies to test each path.
+
+### Works
+
+- A work is a novel, film, TV season, game, or campaign, and its parts are called chapters, acts, episodes, missions, or adventures.
+
+### D&D template
+
+- New 5e campaign worlds use the Quests section, and existing ones can move their quests into it.
+- A custom field can refer to a quest.
+
+### AI apps
+
+- AI apps can read and write quests and conversations, and set a work's format.
+
 ## [0.13.0] - 2026-12-22
 
 Invited players and readers, secrets, comments and notes, world types, and a sheet designer with tables and formulas.
