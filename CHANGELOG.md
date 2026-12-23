@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.13.0] - 2026-12-22
+
+Invited players and readers, secrets, comments and notes, world types, and a sheet designer with tables and formulas.
+
 ### Sheets
 
 - A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.

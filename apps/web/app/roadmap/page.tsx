@@ -482,12 +482,6 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
-        title: "Team plan",
-        description:
-          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
-        status: "planned",
-      },
-      {
         title: "Email invitations",
         description:
           "Invite people by email address; only someone who receives mail there can accept",
@@ -527,6 +521,12 @@ const phases: RoadmapPhase[] = [
       {
         title: "Email notifications",
         description: "Comments and changes to shared worlds",
+        status: "planned",
+      },
+      {
+        title: "Team plan",
+        description:
+          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
         status: "planned",
       },
       {

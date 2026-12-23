@@ -322,7 +322,7 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **0.13.0 (unreleased):** Expand-only migrations and no maintenance window.
+- **0.13.0:** Expand-only migrations and no maintenance window.
   Do these in order.
 
   1. Before deploying, check Postgres `max_connections`. Each API process
