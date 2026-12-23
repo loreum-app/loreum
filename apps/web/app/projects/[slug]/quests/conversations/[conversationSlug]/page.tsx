@@ -78,7 +78,7 @@ async function loadConversation(
 /** One conversation of the world's quests, for its authors to write. */
 export default function ConversationPage() {
   const { slug } = useRouteParams<{ slug: string }>();
-  const { slug: conversationSlug, follow } = useRecordAddress();
+  const { slug: conversationSlug, visit, follow } = useRecordAddress();
   const membership = useMembership();
   // Players and readers never see a conversation, nor does an author who
   // views the world as one. A read-only author can look at it.
@@ -120,7 +120,7 @@ export default function ConversationPage() {
     return () => {
       stale = true;
     };
-  }, [slug, conversationSlug, mayRead, attempt]);
+  }, [slug, conversationSlug, visit, mayRead, attempt]);
 
   const createCharacter = useCallback(
     (
