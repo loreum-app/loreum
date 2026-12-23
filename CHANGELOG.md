@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.14.0] - 2026-12-23
 
 Quests as flowcharts, conversations with branching replies, and works named for what they are.
 

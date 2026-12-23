@@ -7,6 +7,19 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.14.0",
+    date: "December 2026",
+    title: "Quests, conversations, and works of every format",
+    highlights: [
+      "Draw a quest as a flowchart of steps, choices, conversations, and endings in tabletop and video game worlds",
+      "Write conversations like a script, with replies that branch and lines that depend on what happened earlier",
+      "Try a quest or a conversation and pick replies to test each path",
+      "Show a quest when your players hear of it; they see its summary, giver, status, and reward, never the flowchart",
+      "Make a work a novel, film, TV season, game, or campaign, with chapters, acts, episodes, missions, or adventures",
+      "5e campaign worlds use the new Quests section, and existing ones can move their quests into it",
+    ],
+  },
+  {
     version: "0.13.0",
     date: "December 2026",
     title: "Players, readers, secrets, and a sheet designer",
