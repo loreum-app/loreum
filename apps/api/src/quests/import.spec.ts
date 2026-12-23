@@ -7,10 +7,12 @@ import type {
   Quest,
   QuestImportResult,
 } from "@loreum/types";
+import { lockRecord } from "../audit/record-snapshot";
 import { PrismaService } from "../prisma/prisma.service";
 import { FIFTH_EDITION_CAMPAIGN_WITHOUT_QUESTS } from "../templates/fifth-edition-campaign";
 import { TemplatesService } from "../templates/templates.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { questWorld, type QuestWorld } from "../test/quest-world";
 import { WorldAccessService } from "../world-access/world-access.service";
 
@@ -480,6 +482,85 @@ describe("Moving old quest records to quests (integration)", () => {
     expect((await quest("relay")).name).toBe("Relay");
   });
 
+  it("points fields at quests and deletes the type when it has no records left", async () => {
+    const before = await worldState();
+    const report = {
+      type: { name: "Quests", slug: "quests" },
+      quests: [],
+      fields: ["Sessions: Quest"],
+      changedRecords: 0,
+      lostReferences: [],
+      brokenFormulas: [],
+    };
+
+    const preview = await importQuests({ dryRun: true });
+    expect(preview.result).toEqual({ dryRun: true, ...report });
+    const { res, result } = await importQuests();
+    expect(result).toEqual({ dryRun: false, ...report });
+
+    const after = await worldState();
+    expect(after.types.map((type) => type.slug)).not.toContain("quests");
+    const sessions = after.types.find((type) => type.slug === "sessions")!;
+    expect(
+      (sessions.fieldSchema as unknown as FieldDefinition[]).find(
+        (field) => field.key === "quest",
+      ),
+    ).toMatchObject({ type: "entity_ref", entityTypeId: "QUEST" });
+    await world.undo(res).expect(200);
+    expect(await worldState()).toEqual(before);
+  });
+
+  describe("while someone else is writing", () => {
+    it("moves an edit of a record that is saved during the move", async () => {
+      const relay = await record("quests", "Relay");
+      const editing = await heldTransaction(prisma, async (tx) => {
+        await lockRecord(tx, {
+          projectId: world.projectId,
+          model: "Entity",
+          targetId: relay.id,
+        });
+        await tx.entity.update({
+          where: { id: relay.id },
+          data: { summary: "The relay is silent." },
+        });
+      });
+
+      const moving = importQuests();
+      await sessionsWait(prisma);
+      await editing.commit();
+      await moving;
+
+      expect((await quest("relay")).summary).toBe("The relay is silent.");
+    });
+
+    it("moves a record that is created during the move", async () => {
+      await record("quests", "Relay");
+      const creating = await heldTransaction(prisma, (tx) =>
+        tx.entity.create({
+          data: {
+            projectId: world.projectId,
+            type: "ITEM",
+            name: "Storm",
+            slug: "storm",
+            item: { create: { itemTypeId: types.quests! } },
+          },
+        }),
+      );
+
+      const moving = importQuests();
+      await sessionsWait(prisma);
+      await creating.commit();
+      const { result } = await moving;
+
+      expect(result.quests.map((item) => item.name)).toEqual([
+        "Relay",
+        "Storm",
+      ]);
+      expect((await quest("storm")).name).toBe("Storm");
+      expect(await prisma.entity.count({ where: { type: "ITEM" } })).toBe(0);
+    });
+  });
+
   it("leaves a type alone that is only called Quests", async () => {
     await world.call("delete", "/entity-types/quests").expect(204);
     await world
@@ -502,7 +583,7 @@ describe("Moving old quest records to quests (integration)", () => {
 
     const real = await world.call("post", "/quests/import").expect(409);
     expect(real.body.message).toBe(
-      "This world has no old quest records to move.",
+      "This world has no old Quests type to move.",
     );
   });
 

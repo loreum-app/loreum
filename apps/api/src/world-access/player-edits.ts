@@ -338,6 +338,7 @@ async function assertNamesFree(
   if (!keys.length) return;
   const targets = await targetsByKeys(db, projectId, keys, {
     includeSecretNames: true,
+    includeQuests: true,
   });
   const taken = [...targets.values()].some((list) =>
     list.some((target) => target.model !== "Entity" || target.id !== entityId),

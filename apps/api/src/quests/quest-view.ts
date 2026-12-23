@@ -1,14 +1,16 @@
 import type {
   PlayerQuest,
   Quest,
-  QuestEntityRef,
   QuestNode,
   QuestPath,
   QuestSummary,
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import { inReadingOrder } from "./line-rules";
+import {
+  conversationOutlines,
+  type ConversationOutline,
+} from "./conversation-outlines";
 import { entityRef, entityRefSelect } from "./linked-records";
 
 /** Everything about a quest that its players may read. */
@@ -95,25 +97,7 @@ export const questSelect = {
         orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
         select: { entity: { select: entityRefSelect } },
       },
-      conversation: {
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          lines: {
-            select: {
-              id: true,
-              parentId: true,
-              sortOrder: true,
-              kind: true,
-              text: true,
-              onlyIf: true,
-              makesTrue: true,
-              speaker: { select: entityRefSelect },
-            },
-          },
-        },
-      },
+      conversation: { select: { id: true, name: true, slug: true } },
     },
   },
   paths: {
@@ -133,20 +117,12 @@ export const questSelect = {
 
 type QuestRow = Prisma.QuestGetPayload<{ select: typeof questSelect }>;
 
-/** Who speaks in lines given in reading order, each once, by first line. */
-export function speakersOf(
-  lines: readonly { speaker: Parameters<typeof entityRef>[0] }[],
-): QuestEntityRef[] {
-  const speakers = new Map<string, QuestEntityRef>();
-  for (const { speaker } of lines) {
-    if (speaker && !speakers.has(speaker.id)) {
-      speakers.set(speaker.id, entityRef(speaker));
-    }
-  }
-  return [...speakers.values()];
-}
+type Outlines = ReadonlyMap<string, ConversationOutline>;
 
-function questNode(row: QuestRow["nodes"][number]): QuestNode {
+function questNode(
+  row: QuestRow["nodes"][number],
+  outlines: Outlines,
+): QuestNode {
   const { conversation, location, characters, ...node } = row;
   return {
     ...node,
@@ -154,10 +130,8 @@ function questNode(row: QuestRow["nodes"][number]): QuestNode {
     location: entityRef(location),
     characters: characters.map(({ entity }) => entityRef(entity)),
     conversation: conversation && {
-      id: conversation.id,
-      name: conversation.name,
-      slug: conversation.slug,
-      speakers: speakersOf(inReadingOrder(conversation.lines)),
+      ...conversation,
+      speakers: outlines.get(conversation.id)?.speakers ?? [],
     },
   };
 }
@@ -171,12 +145,12 @@ function questNode(row: QuestRow["nodes"][number]): QuestNode {
 function pathsFrom(
   node: QuestRow["nodes"][number],
   rows: QuestRow["paths"],
+  outlines: Outlines,
 ): QuestPath[] {
   const stored = rows.filter((path) => path.fromNodeId === node.id);
   if (!node.conversation) return stored;
-  return inReadingOrder(node.conversation.lines)
-    .filter((line) => line.kind === "ENDING")
-    .map((ending, index) => {
+  return (outlines.get(node.conversation.id)?.endings ?? []).map(
+    (ending, index) => {
       const row = stored.find((path) => path.endingLineId === ending.id);
       return {
         id: row?.id ?? null,
@@ -188,16 +162,22 @@ function pathsFrom(
         sortOrder: index,
         endingLineId: ending.id,
       };
-    });
+    },
+  );
 }
 
 export async function questView(db: Tx, row: QuestRow): Promise<Quest> {
   const { notes, nodes, paths, ...summaryRow } = row;
   const [summary] = await questSummaries(db, [summaryRow]);
+  const outlines = await conversationOutlines(
+    db,
+    nodes.flatMap((node) => node.conversation?.id ?? []),
+    { endings: true },
+  );
   return {
     ...summary!,
     notes,
-    nodes: nodes.map(questNode),
-    paths: nodes.flatMap((node) => pathsFrom(node, paths)),
+    nodes: nodes.map((node) => questNode(node, outlines)),
+    paths: nodes.flatMap((node) => pathsFrom(node, paths, outlines)),
   };
 }

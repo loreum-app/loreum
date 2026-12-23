@@ -1,7 +1,7 @@
 import { NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import {
-  SEARCH_KINDS,
+  searchKinds,
   SearchService,
   SearchResult,
 } from "../../search/search.service";
@@ -35,13 +35,26 @@ const TYPE_SLUGS: Record<string, string> = {
   ORGANIZATION: "organizations",
 };
 
-function parseDocId(id: string): { kind: Kind; key: string } {
+/** How each kind of document is named in an id. */
+const DOC_IDS: Record<Kind, string> = {
+  entity: "entity:<slug>",
+  lore: "lore:<slug>",
+  timeline: "timeline:<id>",
+  scene: "scene:<id>",
+  quest: "quest:<slug>",
+  conversation: "conversation:<slug>",
+};
+
+function parseDocId(
+  id: string,
+  kinds: readonly Kind[],
+): { kind: Kind; key: string } {
   const idx = id.indexOf(":");
   const kind = idx === -1 ? "" : id.slice(0, idx);
   const key = idx === -1 ? "" : id.slice(idx + 1);
-  if (!(SEARCH_KINDS as readonly string[]).includes(kind) || !key) {
+  if (!(kinds as readonly string[]).includes(kind) || !key) {
     throw new NotFoundException(
-      `Unknown document id "${id}". Use an id returned by search (e.g. entity:gandalf, lore:the-istari, timeline:<id>, scene:<id>, quest:<slug>, conversation:<slug>).`,
+      `Unknown document id "${id}". Use an id returned by search (${kinds.map((k) => DOC_IDS[k]).join(", ")}).`,
     );
   }
   return { kind: kind as Kind, key };
@@ -63,8 +76,10 @@ export function registerChatGptTools(
     quests: QuestsService;
     conversations: ConversationsService;
     webUrl: string;
+    questsEnabled: boolean;
   },
 ) {
+  const kinds = searchKinds(deps.questsEnabled);
   const isPublic = ctx.projectVisibility !== "PRIVATE";
   const base = deps.webUrl.replace(/\/+$/, "");
   // Citation URLs are percent-encoded, since slugs can be in any script.
@@ -115,8 +130,7 @@ export function registerChatGptTools(
     "search",
     {
       title: "Search the world (ChatGPT connector)",
-      description:
-        "Search entities, lore articles, timeline events, scenes, quests, and conversations. Returns ids for fetch. Same index as search_project, in the result shape ChatGPT connectors require.",
+      description: `Search entities, lore articles, timeline events, ${deps.questsEnabled ? "scenes, quests, and conversations" : "and scenes"}. Returns ids for fetch. Same index as search_project, in the result shape ChatGPT connectors require.`,
       access: "read",
       input: z.object({
         query: z.string().min(1).max(200).describe("Text to search for"),
@@ -136,15 +150,14 @@ export function registerChatGptTools(
     "fetch",
     {
       title: "Fetch a document (ChatGPT connector)",
-      description:
-        "Retrieve the full content of one search result by id (entity:<slug>, lore:<slug>, timeline:<id>, scene:<id>, quest:<slug>, conversation:<slug>) as text with a citation URL.",
+      description: `Retrieve the full content of one search result by id (${kinds.map((kind) => DOC_IDS[kind]).join(", ")}) as text with a citation URL.`,
       access: "read",
       input: z.object({
         id: z.string().min(1).max(300).describe("An id returned by search"),
       }),
     },
     async ({ id }) => {
-      const { kind, key } = parseDocId(id);
+      const { kind, key } = parseDocId(id, kinds);
       // Each record is redacted before its text is written, so the text
       // holds only what the reader may see.
       const visibility = await reg.visibility();

@@ -29,6 +29,16 @@ export function rowChanges<T extends { id: string }>(
   };
 }
 
+/** Whether writing these values to a stored row would change it. */
+export function changesRow<T extends object>(
+  stored: T,
+  wanted: Partial<T>,
+): boolean {
+  return (Object.keys(wanted) as (keyof T)[]).some(
+    (key) => wanted[key] !== stored[key],
+  );
+}
+
 export function hasChanges(changes: RowChanges<unknown>): boolean {
   return (
     changes.created.length + changes.updated.length > 0 ||

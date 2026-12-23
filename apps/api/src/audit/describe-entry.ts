@@ -452,6 +452,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     name: short("Name"),
     notes: long("Notes"),
     lines: list("Lines", "line", "lines"),
+    lineTexts: other("Line text", "Changed a line", ["lines"]),
     lineDirections: other("Directions", "Changed how a line is said", [
       "lines",
     ]),

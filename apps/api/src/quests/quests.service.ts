@@ -13,12 +13,13 @@ import type {
   QuestSummary,
   UpdateQuestRequest,
 } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
 import {
   AuditLedgerService,
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
 import type { AuditContext } from "../audit/audit.types";
-import type { Tx } from "../audit/record-snapshot";
+import { lockRecord, type Tx } from "../audit/record-snapshot";
 import {
   assertChapterInProject,
   assertTimelineEventInProject,
@@ -40,6 +41,7 @@ import {
 } from "./quest-view";
 import {
   assertIdsUnused,
+  changesRow,
   hasChanges,
   rowChanges,
   type RowChanges,
@@ -140,6 +142,7 @@ export class QuestsService {
     });
   }
 
+  /** Changes a quest's details; a change that alters none writes nothing. */
   async update(
     projectId: string,
     slug: string,
@@ -148,7 +151,7 @@ export class QuestsService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const quest = await this.idAndName(tx, projectId, slug);
+      const quest = await this.idOf(tx, projectId, slug);
       const before = await ledger.capture(
         projectId,
         "Quest",
@@ -157,31 +160,41 @@ export class QuestsService {
         { newName: request.name },
       );
       await assertLinksInWorld(tx, projectId, request);
-      const renamed = request.name !== undefined && request.name !== quest.name;
-      await tx.quest.update({
+      const current = await tx.quest.findUniqueOrThrow({
         where: { id: quest.id },
-        data: {
-          ...(renamed && {
-            name: request.name,
-            slug: await generateUniqueSlug(
-              tx,
-              "quest",
-              request.name!,
-              projectId,
-              quest.id,
-              RESERVED_QUEST_SLUGS,
-            ),
-          }),
-          ...detailsOf(request),
-        },
+        select: detailSelect,
       });
-      await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "Quest",
-        targetId: quest.id,
-        before,
-      });
+      const wanted = {
+        ...(request.name !== undefined && { name: request.name }),
+        ...detailsOf(request),
+      };
+      if (changesRow(current, wanted)) {
+        const renamed =
+          wanted.name !== undefined && wanted.name !== current.name;
+        await tx.quest.update({
+          where: { id: quest.id },
+          data: {
+            ...wanted,
+            ...(renamed && {
+              slug: await generateUniqueSlug(
+                tx,
+                "quest",
+                wanted.name!,
+                projectId,
+                quest.id,
+                RESERVED_QUEST_SLUGS,
+              ),
+            }),
+          },
+        });
+        await ledger.record({
+          projectId,
+          operation: "UPDATE",
+          model: "Quest",
+          targetId: quest.id,
+          before,
+        });
+      }
       return this.written(tx, ledger, projectId, quest.id);
     });
   }
@@ -190,7 +203,7 @@ export class QuestsService {
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const quest = await this.idAndName(tx, projectId, slug);
+      const quest = await this.idOf(tx, projectId, slug);
       const before = await ledger.capture(
         projectId,
         "Quest",
@@ -221,7 +234,8 @@ export class QuestsService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const quest = await this.idAndName(tx, projectId, slug);
+      const quest = await this.idOf(tx, projectId, slug);
+      await lockConversations(tx, projectId, change);
       // Locks the quest, so the flowchart read next can't change under it.
       const before = await ledger.capture(
         projectId,
@@ -360,10 +374,10 @@ export class QuestsService {
       .map(([, phrase]) => phrase);
   }
 
-  private async idAndName(db: Tx, projectId: string, slug: string) {
+  private async idOf(db: Tx, projectId: string, slug: string) {
     const quest = await db.quest.findUnique({
       where: { projectId_slug: { projectId, slug } },
-      select: { id: true, name: true },
+      select: { id: true },
     });
     if (!quest) throw new NotFoundException("Quest not found");
     return quest;
@@ -394,6 +408,20 @@ export class QuestsService {
     };
   }
 }
+
+/** The fields a quest's own update writes. */
+const detailSelect = {
+  name: true,
+  summary: true,
+  notes: true,
+  status: true,
+  giverId: true,
+  locationId: true,
+  reward: true,
+  recommendedLevel: true,
+  chapterId: true,
+  shownToPlayers: true,
+} satisfies Prisma.QuestSelect;
 
 /** The fields of a request besides the name, which also sets the slug. */
 function detailsOf(request: UpdateQuestRequest) {
@@ -480,6 +508,23 @@ async function flowOf(tx: Tx, questId: string): Promise<Flow> {
     })),
     paths,
   };
+}
+
+/**
+ * Locks the conversations a change gives cards, so one that is being deleted
+ * is gone before the change looks for it, and one that a card is about to use
+ * is not deleted. Taken before the quest's lock and by id, the order in which
+ * every write that locks several records takes them (see compareLockOrder).
+ */
+async function lockConversations(
+  tx: Tx,
+  projectId: string,
+  { nodes = [] }: QuestFlowChange,
+): Promise<void> {
+  const ids = new Set(nodes.flatMap((node) => node.conversationId ?? []));
+  for (const targetId of [...ids].sort()) {
+    await lockRecord(tx, { projectId, model: "Conversation", targetId });
+  }
 }
 
 /**

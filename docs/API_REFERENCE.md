@@ -977,7 +977,7 @@ The view is `{ map, calendar, range, eras, pins, routes, events, scenes, visits,
 
 **Prefixes:** `/projects/:projectSlug/quests` and `/projects/:projectSlug/conversations`
 
-These routes answer 404 while `QUESTS_ENABLED` is off. Quests belong to tabletop and video game worlds: in a world whose `kind` is `STORY` every write answers 400, and quests written before the world became a story can still be read. Shapes are in `packages/types/src/quests`. Writes carry a `Loreum-History-Entry` header; a flowchart is part of its quest in the history, and lines are part of their conversation, so one request is one entry.
+These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and backlinks leave quests and conversations out. Quests belong to tabletop and video game worlds: in a world whose `kind` is `STORY` every write answers 400, and quests written before the world became a story can still be read. Shapes are in `packages/types/src/quests`. Writes carry a `Loreum-History-Entry` header, and a request that changes nothing writes no entry and has none; a flowchart is part of its quest in the history, and lines are part of their conversation, so one request is one entry.
 
 | Method and path                    | Level      | Body or result                                                                                                        |
 | ---------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -1016,7 +1016,7 @@ A quest starts hidden. Once `shownToPlayers` is true, players get its `id`, `nam
 - The record's summary, description, and backstory become the quest's `summary`, and its secrets and notes become `notes`. Rumored becomes `PLANNED`, Active `ACTIVE`, Completed `COMPLETED`, Failed `FAILED`, and Abandoned `ABANDONED`; any other status becomes `PLANNED`. A quest is shown to players unless its record was secret.
 - `leftBehind` lists what a quest has no place for: images, tags, relationships, other names, status changes, comments, the events, articles, scenes, plot points, and maps that list the record, and values of fields the author added.
 - `lostReferences` lists values of fields for any record that name a moved one, and `brokenFormulas` the calculated fields that read the old type's fields. Neither can follow a record to its quest.
-- With `dryRun: true` it reports the same and changes nothing. In a world with no such records a dry run answers `type: null`, and a move answers 409.
+- With `dryRun: true` it reports the same and changes nothing. In a world without that type a dry run answers `type: null`, and a move answers 409. When the type has no records left, `quests` is empty and `type` is set: a move points the `fields` at quests and deletes the type.
 
 ---
 
@@ -1295,7 +1295,7 @@ Same fields, all optional. Nullable fields accept `null` to clear.
 
 The world's history, newest first, as `{ entries, total }`. Optional `targetModel` and `targetId` filter to one record (such as `Entity` and an entity's id); `limit` (50 by default, at most 200) and `offset` page. Each entry has `id`, `createdAt`, `operation`, `targetModel`, `targetId`, `operationId`, `batch`, `undoneByEntryId`, `undoOfEntryId`, `reversible`, `actorType`, `actorId`, `actorLabel`, `person`, `beforeData`, `afterData`, `record`, `summary`, and `changes`.
 
-`person` is `{ id, name }`, the person who made the change: the signed-in user, or the user who created the API key or AI connection that made it. It is null for an entry written before 0.13.0 whose user, key, or connection was deleted before the operator's backfill ran (see docs/DEPLOYMENT.md). Changes to a table name its rows in `summary` and `changes`: rows added, removed, changed, or moved, and where a moved row went.
+`person` is `{ id, name }`, the person who made the change: the signed-in user, or the user who created the API key or AI connection that made it. It is null for an entry written before 0.13.0 whose user, key, or connection was deleted before the operator's backfill ran (see docs/DEPLOYMENT.md). For a change to a quest or conversation, `beforeData` and `afterData` list only the cards, paths, and lines that changed, with digests of their texts. Changes to a table name its rows in `summary` and `changes`: rows added, removed, changed, or moved, and where a moved row went.
 
 A player sees only the entries they made themselves, on records they can still see, with only the fields a player may change.
 

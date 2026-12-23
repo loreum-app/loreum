@@ -205,6 +205,20 @@ describe("Conversations (integration)", () => {
     });
   });
 
+  it("writes no history entry when a request changes neither name nor notes", async () => {
+    const entries = await prisma.ledgerEntry.count();
+
+    const res = await world
+      .call("patch", "/conversations/meeting-the-keeper", {
+        name: "Meeting the keeper",
+        notes: "Keep it short. ",
+      })
+      .expect(200);
+
+    expect(res.headers).not.toHaveProperty("loreum-history-entry");
+    expect(await prisma.ledgerEntry.count()).toBe(entries);
+  });
+
   it("deletes a conversation that no quest uses, with its lines", async () => {
     await writeLines();
 

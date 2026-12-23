@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PROJECT_THEMES } from "../../projects/dto/project-theme";
 import { WORLD_KINDS } from "../../projects/dto/update-project.dto";
 import { ProjectsService } from "../../projects/projects.service";
-import { SEARCH_KINDS, SearchService } from "../../search/search.service";
+import { searchKinds, SearchService } from "../../search/search.service";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
 import { BuiltInTypesService } from "../../built-in-types/built-in-types.service";
 import { BUILT_IN_ENTITY_TYPES } from "../../common/utils/built-in-entity-type";
@@ -38,8 +38,10 @@ export function registerProjectTools(
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
     tags: TagsService;
+    questsEnabled: boolean;
   },
 ) {
+  const kinds = searchKinds(deps.questsEnabled);
   reg.tool(
     "get_project",
     {
@@ -56,8 +58,7 @@ export function registerProjectTools(
     "search_project",
     {
       title: "Search the world",
-      description:
-        "Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, story scenes, quests, and conversations. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.",
+      description: `Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, ${deps.questsEnabled ? "story scenes, quests, and conversations" : "and story scenes"}. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.`,
       access: "read",
       input: z.object({
         query: z
@@ -66,10 +67,10 @@ export function registerProjectTools(
           .max(200)
           .describe("Text to search for (case-insensitive)"),
         types: z
-          .array(z.enum(SEARCH_KINDS))
+          .array(z.enum(kinds))
           .optional()
           .describe(
-            "Restrict to content kinds. Default: all of entity, lore, timeline, scene, quest, conversation",
+            `Restrict to content kinds. Default: all of ${kinds.join(", ")}`,
           ),
         limit: limitArg(25, 100),
       }),

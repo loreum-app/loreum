@@ -27,9 +27,14 @@ import {
   entityRef,
   entityRefSelect,
 } from "./linked-records";
-import { speakersOf } from "./quest-view";
+import {
+  conversationOutlines,
+  speakersOf,
+  type ConversationOutline,
+} from "./conversation-outlines";
 import {
   assertIdsUnused,
+  changesRow,
   hasChanges,
   rowChanges,
   type RowChanges,
@@ -45,28 +50,20 @@ const summarySelect = {
     orderBy: [{ quest: { name: "asc" } }, { questId: "asc" }],
     select: { quest: { select: { id: true, name: true, slug: true } } },
   },
-  lines: {
-    select: {
-      id: true,
-      parentId: true,
-      sortOrder: true,
-      speaker: { select: entityRefSelect },
-    },
-  },
 } satisfies Prisma.ConversationSelect;
 
-function summary({
-  nodes,
-  lines,
-  updatedAt,
-  ...conversation
-}: Prisma.ConversationGetPayload<{
-  select: typeof summarySelect;
-}>): ConversationSummary {
+function summary(
+  {
+    nodes,
+    updatedAt,
+    ...conversation
+  }: Prisma.ConversationGetPayload<{ select: typeof summarySelect }>,
+  { speakers, lineCount }: Pick<ConversationOutline, "speakers" | "lineCount">,
+): ConversationSummary {
   return {
     ...conversation,
-    speakers: speakersOf(inReadingOrder(lines)),
-    lineCount: lines.length,
+    speakers,
+    lineCount,
     quests: nodes.map(({ quest }) => quest),
     updatedAt: updatedAt.toISOString(),
   };
@@ -91,7 +88,13 @@ export class ConversationsService {
       orderBy: [{ name: "asc" }, { id: "asc" }],
       select: summarySelect,
     });
-    return this.imageUrls.resolve(rows.map(summary));
+    const outlines = await conversationOutlines(
+      this.prisma,
+      rows.map((row) => row.id),
+    );
+    return this.imageUrls.resolve(
+      rows.map((row) => summary(row, outlines.get(row.id)!)),
+    );
   }
 
   async findBySlug(projectId: string, slug: string): Promise<Conversation> {
@@ -129,6 +132,7 @@ export class ConversationsService {
     });
   }
 
+  /** Changes the name or notes; one that changes neither writes nothing. */
   async update(
     projectId: string,
     slug: string,
@@ -137,41 +141,49 @@ export class ConversationsService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const conversation = await this.idAndName(tx, projectId, slug);
-      const { id } = conversation;
+      const { id } = await this.idOf(tx, projectId, slug);
       const before = await ledger.capture(
         projectId,
         "Conversation",
         id,
         "update",
       );
-      const renamed =
-        request.name !== undefined && request.name !== conversation.name;
-      await tx.conversation.update({
+      const current = await tx.conversation.findUniqueOrThrow({
         where: { id },
-        data: {
-          ...(renamed && {
-            name: request.name,
-            slug: await generateUniqueSlug(
-              tx,
-              "conversation",
-              request.name!,
-              projectId,
-              id,
-            ),
-          }),
-          ...(request.notes !== undefined && {
-            notes: request.notes?.trim() || null,
-          }),
-        },
+        select: { name: true, notes: true },
       });
-      await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "Conversation",
-        targetId: id,
-        before,
-      });
+      const wanted = {
+        ...(request.name !== undefined && { name: request.name }),
+        ...(request.notes !== undefined && {
+          notes: request.notes?.trim() || null,
+        }),
+      };
+      if (changesRow(current, wanted)) {
+        const renamed =
+          wanted.name !== undefined && wanted.name !== current.name;
+        await tx.conversation.update({
+          where: { id },
+          data: {
+            ...wanted,
+            ...(renamed && {
+              slug: await generateUniqueSlug(
+                tx,
+                "conversation",
+                wanted.name!,
+                projectId,
+                id,
+              ),
+            }),
+          },
+        });
+        await ledger.record({
+          projectId,
+          operation: "UPDATE",
+          model: "Conversation",
+          targetId: id,
+          before,
+        });
+      }
       return this.written(tx, ledger, projectId, id);
     });
   }
@@ -180,7 +192,7 @@ export class ConversationsService {
   async delete(projectId: string, slug: string, audit?: AuditContext) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const { id } = await this.idAndName(tx, projectId, slug);
+      const { id } = await this.idOf(tx, projectId, slug);
       // Locks the conversation: a quest can't start using it after the check.
       const before = await ledger.capture(
         projectId,
@@ -223,7 +235,7 @@ export class ConversationsService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const { id } = await this.idAndName(tx, projectId, slug);
+      const { id } = await this.idOf(tx, projectId, slug);
       // Locks the conversation, so the lines read next can't change under it.
       const before = await ledger.capture(
         projectId,
@@ -262,10 +274,10 @@ export class ConversationsService {
     });
   }
 
-  private async idAndName(db: Tx, projectId: string, slug: string) {
+  private async idOf(db: Tx, projectId: string, slug: string) {
     const conversation = await db.conversation.findUnique({
       where: { projectId_slug: { projectId, slug } },
-      select: { id: true, name: true },
+      select: { id: true },
     });
     if (!conversation) throw new NotFoundException("Conversation not found");
     return conversation;
@@ -298,12 +310,16 @@ export class ConversationsService {
       },
     });
     if (!row) throw new NotFoundException("Conversation not found");
-    const { notes, ...rest } = row;
+    const { notes, lines: rows, ...rest } = row;
+    const lines = inReadingOrder(rows);
     return this.imageUrls.resolve(
       {
-        ...summary(rest),
+        ...summary(rest, {
+          speakers: speakersOf(lines),
+          lineCount: lines.length,
+        }),
         notes,
-        lines: inReadingOrder(row.lines).map((line) => ({
+        lines: lines.map((line) => ({
           ...line,
           speaker: entityRef(line.speaker),
         })),

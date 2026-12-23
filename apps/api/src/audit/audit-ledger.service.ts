@@ -94,8 +94,10 @@ import {
   Table,
   tryLockRenames,
   Tx,
+  updateViews,
   viewOf,
 } from "./record-snapshot";
+import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
@@ -580,7 +582,7 @@ export class AuditLedgerService {
               { dependents: false },
             );
     const before = input.before ?? null;
-    const beforeView = viewOf(before);
+    const [beforeView, afterView] = updateViews(before, after);
     const reversible =
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null);
@@ -593,7 +595,7 @@ export class AuditLedgerService {
         targetModel: input.model,
         targetId: input.targetId,
         beforeData: json(beforeView),
-        afterData: json(viewOf(after)),
+        afterData: json(afterView),
         restoreData: restoreDataFor(input.operation, before, beforeView, after),
         reversible,
         actorType: actor.type,
@@ -1579,6 +1581,7 @@ function restoreDataFor(
   return compactForStorage(
     restore,
     beforeView,
+    operation === "UPDATE" ? after : null,
   ) as unknown as Prisma.InputJsonValue;
 }
 
@@ -1749,9 +1752,6 @@ function nameOfView(data: unknown): string | null {
   return typeof view?.name === "string" ? view.name : null;
 }
 
-/** A [[link]], with its target and its optional shown text. */
-const LINK = /\[\[([^\]|]+)(\|[^\]]*)?\]\]/g;
-
 /**
  * Whether an entry is only a rewrite of links that a rename from `from` to
  * `to` made (see planRenameRewrites): it updates a record that holds links,
@@ -1873,13 +1873,13 @@ async function reverseEntry(
     await reindexRestored(tx, entry.projectId, restore);
   }
 
+  const [beforeView, afterView] = updateViews(
+    current,
+    await captureRecord(tx, ref, { dependents: false }),
+  );
   return tx.ledgerEntry.update({
     where: { id: undoEntry.id },
-    data: {
-      afterData: json(
-        viewOf(await captureRecord(tx, ref, { dependents: false })),
-      ),
-    },
+    data: { beforeData: json(beforeView), afterData: json(afterView) },
     omit: { restoreData: true },
   });
 }

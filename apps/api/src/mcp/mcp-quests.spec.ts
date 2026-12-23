@@ -262,6 +262,32 @@ describe("MCP quest tools (integration)", () => {
     ]);
   });
 
+  it("finds and fetches no quest or conversation while quests are off", async () => {
+    await world.call("post", "/quests", { name: "Lamp" }).expect(201);
+    await world.call("post", "/conversations", { name: "Lamp" }).expect(201);
+    process.env.QUESTS_ENABLED = "false";
+    try {
+      const tools = await ai.listToolsFull();
+      expect(
+        JSON.stringify(
+          tools.filter((tool) =>
+            ["search", "fetch", "search_project"].includes(tool.name),
+          ),
+        ),
+      ).not.toMatch(/quest|conversation/i);
+      expect(await call("search_project", { query: "Lamp" })).toMatchObject({
+        results: [],
+      });
+      for (const id of ["quest:lamp", "conversation:lamp"]) {
+        const res = await ai.call("fetch", { id });
+        expect(res.ok).toBe(false);
+        expect(res.text).toContain("Unknown document id");
+      }
+    } finally {
+      process.env.QUESTS_ENABLED = "true";
+    }
+  });
+
   it("offers no quest tool or delete kind while quests are off", async () => {
     process.env.QUESTS_ENABLED = "false";
     try {

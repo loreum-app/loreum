@@ -295,6 +295,215 @@ describe("Undoing changes to quests and conversations (integration)", () => {
     expect((await read("/conversations/the-keeper")).lineCount).toBe(5);
   });
 
+  describe("an id that another record has used since", () => {
+    const REUSED = clientId("reused");
+    const flow = (slug: string, change: object) =>
+      world.call("patch", `/quests/${slug}/flow`, change).expect(200);
+    const lines = (slug: string, change: object) =>
+      world.call("patch", `/conversations/${slug}/lines`, change).expect(200);
+
+    async function refusesUndoOf(
+      deleted: { headers: Record<string, string> },
+      what: string,
+      otherPath: string,
+    ) {
+      const other = await read(otherPath);
+      const res = await world.undo(deleted).expect(409);
+      expect(res.body.message).toBe(
+        `This change can't be undone: another ${what} now has the same id. Delete it first.`,
+      );
+      expect(await read(otherPath)).toEqual(other);
+    }
+
+    it("refuses to bring a deleted card back over another quest's card", async () => {
+      await world.call("post", "/quests", { name: "Market" }).expect(201);
+      const card = { id: REUSED, kind: "STEP", title: "Rest" };
+      await flow("relay", { nodes: [card] });
+      const deleted = await flow("relay", { deleteNodeIds: [REUSED] });
+      await flow("market", { nodes: [{ ...card, title: "Haggle" }] });
+
+      await refusesUndoOf(deleted, "quest card", "/quests/market");
+    });
+
+    it("refuses to bring a deleted path back over another quest's path", async () => {
+      await world.call("post", "/quests", { name: "Market" }).expect(201);
+      await flow("relay", {
+        paths: [{ id: REUSED, fromNodeId: DECIDE, label: "Wait" }],
+      });
+      const deleted = await flow("relay", { deletePathIds: [REUSED] });
+      const stall = clientId("cardstall");
+      await flow("market", {
+        nodes: [{ id: stall, kind: "CHOICE", title: "Stall" }],
+        paths: [{ id: REUSED, fromNodeId: stall, label: "Buy" }],
+      });
+
+      await refusesUndoOf(deleted, "quest path", "/quests/market");
+    });
+
+    it("refuses to bring a deleted line back over another conversation's line", async () => {
+      await world.call("post", "/conversations", { name: "Stall" }).expect(201);
+      const line = { id: REUSED, kind: "LINE", text: "Wait." };
+      await lines("the-keeper", { lines: [line] });
+      const deleted = await lines("the-keeper", { deleteLineIds: [REUSED] });
+      await lines("stall", { lines: [{ ...line, text: "Buy!" }] });
+
+      await refusesUndoOf(deleted, "conversation line", "/conversations/stall");
+    });
+  });
+
+  it("restores a line that was moved under a new one, with what follows it", async () => {
+    const before = await both();
+    const NEW = clientId("linenew");
+    const changed = await world
+      .call("patch", "/conversations/the-keeper/lines", {
+        lines: [
+          { id: NEW, kind: "LINE", text: "Wait." },
+          { id: HELLO, parentId: NEW, text: "Hello again." },
+        ],
+      })
+      .expect(200);
+
+    await world.undo(changed).expect(200);
+
+    expect(await both()).toEqual(before);
+  });
+
+  it("restores a path that another took the place of", async () => {
+    const before = await read("/quests/relay");
+    const changed = await world
+      .call("patch", "/quests/relay/flow", {
+        deletePathIds: [clientId("pathpeace")],
+        paths: [
+          {
+            id: clientId("pathother"),
+            fromNodeId: TALK,
+            toNodeId: ARRIVE,
+            endingLineId: AGREED,
+          },
+        ],
+      })
+      .expect(200);
+
+    await world.undo(changed).expect(200);
+
+    expect(await read("/quests/relay")).toEqual(before);
+  });
+
+  describe("what an entry stores", () => {
+    const LONG = `${"The lamp is out. ".repeat(20)}[[Mira]] knows why.`;
+
+    async function stored(res: { headers: Record<string, string> }) {
+      return prisma.ledgerEntry.findUniqueOrThrow({
+        where: { id: res.headers["loreum-history-entry"] },
+      });
+    }
+
+    it("keeps only the changed card of a quest, and no description in the views", async () => {
+      await world
+        .call("patch", "/quests/relay/flow", {
+          nodes: [
+            { id: ARRIVE, description: LONG },
+            { id: PEACE, description: LONG },
+          ],
+        })
+        .expect(200);
+      const entry = await stored(
+        await world
+          .call("patch", "/quests/relay/flow", {
+            nodes: [{ id: ARRIVE, description: `${LONG} Ask.` }],
+          })
+          .expect(200),
+      );
+
+      const views = [entry.beforeData, entry.afterData] as {
+        cards: string[];
+        cardDescriptions: string[];
+      }[];
+      expect(views.map((view) => view.cards)).toEqual([
+        ["Arrive (Step)"],
+        ["Arrive (Step)"],
+      ]);
+      expect(views[0]!.cardDescriptions).toEqual([
+        expect.stringMatching(/^[\w-]{16}\[\[Mira\]\]$/),
+      ]);
+      const restore = entry.restoreData as { rows: Record<string, unknown[]> };
+      expect(restore.rows.questNode).toEqual([
+        expect.objectContaining({ id: ARRIVE, description: LONG }),
+      ]);
+      expect(restore.rows).not.toHaveProperty("questPath");
+    });
+
+    it("keeps only the changed line of a conversation, and only its start in the views", async () => {
+      const entry = await stored(
+        await world
+          .call("patch", "/conversations/the-keeper/lines", {
+            lines: [{ id: AGREE, text: LONG }],
+          })
+          .expect(200),
+      );
+
+      expect(entry.beforeData).toMatchObject({ lines: ["Reply: Agreed."] });
+      expect(entry.afterData).toMatchObject({
+        lines: [`Reply: ${LONG.slice(0, 100)}…`],
+      });
+      const restore = entry.restoreData as { rows: Record<string, unknown[]> };
+      expect(restore.rows.conversationLine).toEqual([
+        expect.objectContaining({ id: AGREE, text: "Agreed." }),
+      ]);
+    });
+
+    it("keeps what a deleted character was to quests apart from what 0.13 restores", async () => {
+      await world.call("delete", "/entities/mira").expect(204);
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { targetId: ids.mira, operation: "DELETE" },
+      });
+
+      const restore = entry.restoreData as {
+        cascade: object;
+        pointers: { table: string }[];
+        questLinks: { cascade: object; pointers: { table: string }[] };
+      };
+      expect(Object.keys(restore.cascade)).not.toContain("questNodeCharacter");
+      expect(restore.pointers.map(({ table }) => table)).toEqual([]);
+      expect(restore.questLinks).toEqual({
+        cascade: {
+          questNodeCharacter: [expect.objectContaining({ nodeId: ARRIVE })],
+        },
+        pointers: [
+          expect.objectContaining({ table: "quest", field: "giverId" }),
+          expect.objectContaining({ table: "conversationLine", keys: [HELLO] }),
+        ],
+      });
+    });
+
+    it.each([
+      ["an update that keeps the format", { synopsis: "A storm." }, false],
+      ["an update that changes the format", { format: "CAMPAIGN" }, true],
+    ])(
+      "stores a work's format for %s only if the undo needs it",
+      async (_what, body, storesFormat) => {
+        await world
+          .call("patch", `/storyboard/works/${ids.work}`, body)
+          .expect(200);
+        const entry = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { targetModel: "Work", operation: "UPDATE" },
+        });
+
+        const { fromView, rows } = entry.restoreData as {
+          fromView: { work: string[] };
+          rows: { work: object[] };
+        };
+        expect(
+          fromView.work.includes("format") || "format" in rows.work[0]!,
+        ).toBe(storesFormat);
+
+        await world.call("post", `/history/${entry.id}/undo`).expect(200);
+        const work = await prisma.work.findFirstOrThrow();
+        expect([work.format, work.synopsis]).toEqual(["NOVEL", null]);
+      },
+    );
+  });
+
   describe("in the history", () => {
     it.each<[string, string, object, string]>([
       [
@@ -327,10 +536,41 @@ describe("Undoing changes to quests and conversations (integration)", () => {
         { lines: [{ id: HELLO, direction: "softly" }] },
         "Changed how a line is said",
       ],
+      [
+        "changing a card's description",
+        "/quests/relay/flow",
+        { nodes: [{ id: ARRIVE, description: "Wet and cold." }] },
+        "Changed a card's description",
+      ],
+      [
+        "deleting an option",
+        "/quests/relay/flow",
+        { deletePathIds: [clientId("pathtalk")] },
+        "Removed path Talk (Decide to The Keeper)",
+      ],
+      [
+        "rewriting a line that a jump continues at",
+        "/conversations/the-keeper/lines",
+        { lines: [{ id: HELLO, text: "Halt." }] },
+        "Added line Mira: Halt. and removed line Mira: Hello.",
+      ],
     ])("describes %s", async (_what, path, body, summary) => {
       await world.call("patch", path, body).expect(200);
 
       expect(await latestSummary()).toBe(summary);
+    });
+
+    it("describes a change past the start of a long line", async () => {
+      const text = "The lamp is out. ".repeat(20);
+      for (const end of ["", "Ask."]) {
+        await world
+          .call("patch", "/conversations/the-keeper/lines", {
+            lines: [{ id: HELLO, text: text + end }],
+          })
+          .expect(200);
+      }
+
+      expect(await latestSummary()).toBe("Changed a line");
     });
 
     it("names the card that was added and the quest that was deleted", async () => {
