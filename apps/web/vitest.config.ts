@@ -37,6 +37,10 @@ export default defineConfig({
         webRoot,
         "../../packages/references/src/index.ts",
       ),
+      "@loreum/types": path.resolve(
+        webRoot,
+        "../../packages/types/src/index.ts",
+      ),
     },
   },
 });

@@ -21,6 +21,10 @@ export default defineConfig({
         __dirname,
         "../../packages/references/src/index.ts",
       ),
+      "@loreum/types": path.resolve(
+        __dirname,
+        "../../packages/types/src/index.ts",
+      ),
     },
   },
   esbuild: false,
