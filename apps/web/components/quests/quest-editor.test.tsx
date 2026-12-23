@@ -13,8 +13,9 @@ import { applyChange } from "@/lib/quests/changes";
 import { quietRelay } from "@/lib/quests/test-fixtures";
 import { QuestEditor } from "./quest-editor";
 
+const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push }),
   usePathname: () => "/projects/reach/quests/the-quiet-relay",
 }));
 
@@ -38,6 +39,7 @@ let refusal: ApiError | null;
 
 beforeEach(() => {
   localStorage.clear();
+  push.mockClear();
   // A phone, which shows the cards as a list.
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("max-width"),
@@ -337,5 +339,88 @@ describe("a quest on a phone", () => {
       "Cut the powerBoard in the dark",
       "Answer the signal",
     ]);
+  });
+});
+
+describe("a quest's flowchart", () => {
+  const TALK = "/projects/reach/quests/conversations/fenn-asks-for-help";
+
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("min-width"),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  /** Renders the quest and waits for the canvas, which loads by itself. */
+  async function renderFlowchart(options?: { readOnly?: boolean }) {
+    await renderEditor(options);
+    await waitFor(() => expect(cardOf("Fly to Relay Nine")).not.toBeNull());
+  }
+  /** The card on the canvas; its layout is not measured in a test. */
+  const card = (id: string) =>
+    document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!;
+  const cardOf = (title: string) =>
+    card(quietRelay().nodes.find((node) => node.title === title)!.id);
+  const menuItems = async () =>
+    (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+
+  it("opens a conversation when its card is double-clicked", async () => {
+    await renderFlowchart();
+    fireEvent.doubleClick(cardOf("Fly to Relay Nine"));
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.doubleClick(cardOf("Fenn asks for help"));
+    expect(push.mock.calls).toEqual([[TALK]]);
+  });
+
+  it("deletes the card that was right-clicked", async () => {
+    await renderFlowchart();
+    fireEvent.contextMenu(cardOf("Fly to Relay Nine"));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete card" }),
+    );
+    await waitFor(() => expect(sent).toEqual([{ deleteNodeIds: ["fly"] }]));
+  });
+
+  it("opens the same menu from the card's button", async () => {
+    await renderFlowchart();
+    fireEvent.click(
+      within(cardOf("Fenn asks for help")).getByLabelText(
+        "Actions for Fenn asks for help",
+      ),
+    );
+    expect(await menuItems()).toEqual(["Open conversation", "Delete card"]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open conversation" }),
+    );
+    expect(push.mock.calls).toEqual([[TALK]]);
+  });
+
+  it("offers the kinds of card to add on a right click of empty space", async () => {
+    await renderFlowchart();
+    fireEvent.contextMenu(document.querySelector(".react-flow__pane")!);
+    expect(await menuItems()).toEqual([
+      "Step",
+      "Choice",
+      "Conversation",
+      "Ending",
+    ]);
+  });
+
+  it("has no menu for a reader on a card without a conversation", async () => {
+    await renderFlowchart({ readOnly: true });
+    const step = cardOf("Fly to Relay Nine");
+    // True when nothing took the browser's own menu away.
+    expect(fireEvent.contextMenu(step)).toBe(true);
+    expect(within(step).queryByLabelText(/^Actions for/)).toBeNull();
   });
 });

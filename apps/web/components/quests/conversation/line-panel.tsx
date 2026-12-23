@@ -46,7 +46,7 @@ function VoiceNotes({ line }: { line: ConversationLine }) {
   const notes = known?.voiceNotes?.trim();
   return (
     <div className="space-y-2 border-t pt-4">
-      {!type && (
+      {known && !type && (
         <>
           <h3 className="font-sans text-sm font-medium tracking-normal">
             How {speaker.name} talks

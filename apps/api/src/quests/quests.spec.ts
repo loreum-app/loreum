@@ -267,6 +267,42 @@ describe("Quests (integration)", () => {
       expect(res.body.giver.name).toBe("K-7");
     });
 
+    it("keeps a droid as the giver, but takes no other, once droids stop being characters", async () => {
+      const type = await world
+        .call("post", "/entity-types", {
+          name: "Droids",
+          actsAsCharacter: true,
+        })
+        .expect(201);
+      const item = { itemTypeId: type.body.id };
+      const droid = await world.entity("ITEM", "K-7", { item });
+      const other = await world.entity("ITEM", "R-1", { item });
+      await world
+        .call("post", "/quests", { name: "Relay", giverId: droid.id })
+        .expect(201);
+      await world
+        .call("patch", "/entity-types/droids", { actsAsCharacter: false })
+        .expect(200);
+
+      const kept = await world
+        .call("patch", "/quests/relay", {
+          status: "ACTIVE",
+          giverId: droid.id,
+        })
+        .expect(200);
+      const refused = await world
+        .call("patch", "/quests/relay", { giverId: other.id })
+        .expect(400);
+
+      expect(kept.body).toMatchObject({
+        status: "ACTIVE",
+        giver: { name: "K-7" },
+      });
+      expect(refused.body.message).toBe(
+        `giverId "${other.id}" is not a character or an organization in this world.`,
+      );
+    });
+
     it.each([
       ["a name with link syntax", { name: "The [[Relay]]" }],
       ["an unknown status", { name: "Relay", status: "RUMORED" }],

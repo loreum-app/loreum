@@ -87,4 +87,12 @@ describe("a card's menu", () => {
     const { names } = await openMenu("Fenn asks for help", { readOnly: true });
     expect(names).toEqual(["Open conversation"]);
   });
+
+  it("opens the card's conversation for a reader who selected several cards", async () => {
+    const { names } = await openMenu("Fenn asks for help", {
+      readOnly: true,
+      count: 2,
+    });
+    expect(names).toEqual(["Open conversation"]);
+  });
 });

@@ -163,11 +163,11 @@ export class QuestsService {
         "update",
         { newName: request.name },
       );
-      await assertLinksInWorld(tx, projectId, request);
       const current = await tx.quest.findUniqueOrThrow({
         where: { id: quest.id },
         select: detailSelect,
       });
+      await assertLinksInWorld(tx, projectId, request, current.giverId);
       const wanted = {
         ...(request.name !== undefined && { name: request.name }),
         ...detailsOf(request),
@@ -454,9 +454,11 @@ async function assertLinksInWorld(
   tx: Tx,
   projectId: string,
   { giverId, locationId, chapterId }: UpdateQuestRequest,
+  currentGiverId: string | null = null,
 ): Promise<void> {
   await assertCharacters(tx, projectId, [giverId], "giverId", {
     orOrganization: true,
+    linked: [currentGiverId],
   });
   await assertEntitiesOfType(
     tx,

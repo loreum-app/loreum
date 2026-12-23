@@ -376,6 +376,32 @@ describe("Conversations (integration)", () => {
     expect(res.body.lines[0].speaker.name).toBe("K-7");
   });
 
+  it("keeps a droid who speaks, but takes no other, once droids stop being characters", async () => {
+    const type = await world
+      .call("post", "/entity-types", { name: "Droids", actsAsCharacter: true })
+      .expect(201);
+    const item = { itemTypeId: type.body.id };
+    const droid = await world.entity("ITEM", "K-7", { item });
+    const other = await world.entity("ITEM", "R-1", { item });
+    const say = (text: string, speakerId: string) =>
+      changeLines({ lines: [{ id: HELLO, kind: "LINE", text, speakerId }] });
+    await say("Halt.", droid.id).expect(200);
+    await world
+      .call("patch", "/entity-types/droids", { actsAsCharacter: false })
+      .expect(200);
+
+    const kept = await say("Stop.", droid.id).expect(200);
+    const refused = await say("Stop.", other.id).expect(400);
+
+    expect(kept.body.lines[0]).toMatchObject({
+      text: "Stop.",
+      speaker: { name: "K-7" },
+    });
+    expect(refused.body.message).toBe(
+      `speakerId "${other.id}" is not a character in this world.`,
+    );
+  });
+
   it("refuses a speaker who is not a character, and saves nothing", async () => {
     const harbor = await world.entity("LOCATION", "Harbor");
 

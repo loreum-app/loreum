@@ -255,6 +255,7 @@ export class ConversationsService {
           projectId,
           (change.lines ?? []).map((line) => line.speakerId),
           "speakerId",
+          { linked: current.map((line) => line.speakerId) },
         );
         await writeLines(tx, { projectId, conversationId: id }, lines);
         await tx.conversation.update({

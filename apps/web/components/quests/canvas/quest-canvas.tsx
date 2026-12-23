@@ -513,7 +513,8 @@ function Canvas({
         point={menu.point}
         node={menuCard?.node}
         rows={menuCard?.rows ?? []}
-        count={selectedIds?.length ?? 1}
+        // An undo can remove a card that is still selected.
+        count={selectedIds?.filter((id) => cards.has(id)).length ?? 1}
         readOnly={readOnly}
         full={full}
         onClose={() => setMenu((now) => ({ ...now, open: false }))}

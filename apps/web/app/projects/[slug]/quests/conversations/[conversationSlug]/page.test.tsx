@@ -603,6 +603,19 @@ describe("the side panel", () => {
     ).toHaveAttribute("href", "/projects/reach/entities/characters/odo-fenn");
   });
 
+  it("offers no voice notes for a speaker who is no longer a character", async () => {
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path: string, init) =>
+      path === "/projects/reach/entities" ? [] : answer(path, init),
+    );
+    await openReady();
+    fireEvent.focus(field(/^Line by Odo Fenn: Sable Orr/));
+    expect(
+      within(panel()).getByRole("link", { name: "Open Odo Fenn" }),
+    ).toBeVisible();
+    expect(within(panel()).queryByText(/voice notes/i)).toBeNull();
+  });
+
   it("edits the same text as the line itself", async () => {
     await openReady();
     fireEvent.focus(field(/^Line by Odo Fenn: Dock four/));

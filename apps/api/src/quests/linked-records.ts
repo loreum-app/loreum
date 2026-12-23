@@ -75,7 +75,7 @@ export async function assertCharacters(
   }: {
     orOrganization?: boolean;
     /** Linked already, so they stay when their type stops being characters. */
-    linked?: readonly string[];
+    linked?: readonly (string | null)[];
   } = {},
 ): Promise<void> {
   const added = [...new Set(ids.filter((id) => id != null))].filter(

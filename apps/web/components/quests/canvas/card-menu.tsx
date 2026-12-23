@@ -55,7 +55,8 @@ export function CardMenuAt({
   onDelete: () => void;
 }) {
   const conversation = node?.conversation ?? null;
-  const single = count <= 1;
+  // A reader can only open the card they point at, whatever is selected.
+  const single = readOnly || count <= 1;
   const next = onlyPath(rows);
   const opens = single && conversation !== null;
   const adds =

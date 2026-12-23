@@ -118,6 +118,47 @@ describe("MCP quest tools (integration)", () => {
     return { lineIds, quest };
   }
 
+  it("takes a droid as giver and speaker only once droids are marked as characters", async () => {
+    const type = await world
+      .call("post", "/entity-types", { name: "Droids" })
+      .expect(201);
+    await world.entity("ITEM", "K-7", { item: { itemTypeId: type.body.id } });
+    const quest = { create: [{ name: "Relay", giverSlug: "k-7" }] };
+    const talk = {
+      create: [{ name: "Meeting" }],
+      edit_lines: [
+        {
+          conversationSlug: "meeting",
+          lines: [
+            { id: "hello", kind: "LINE", text: "Halt.", speakerSlug: "k-7" },
+          ],
+        },
+      ],
+    };
+    const early = [
+      await ai.call("quests", quest),
+      await ai.call("conversations", talk),
+    ];
+    expect(early.map((res) => res.ok)).toEqual([false, false]);
+    expect(early.map((res) => res.text)).toEqual([
+      expect.stringContaining("is not a character or an organization"),
+      expect.stringContaining("is not a character in this world"),
+    ]);
+
+    await world
+      .call("patch", "/entity-types/droids", { actsAsCharacter: true })
+      .expect(200);
+    await call("quests", quest);
+    await call("conversations", talk);
+
+    const read = await call<Quest>("get_quest", { questSlug: "relay" });
+    const said = await call<Conversation>("get_conversation", {
+      conversationSlug: "meeting",
+    });
+    expect(read.giver?.name).toBe("K-7");
+    expect(said.lines.map((line) => line.speaker?.name)).toEqual(["K-7"]);
+  });
+
   it("connects new cards and lines by the names one call gives them", async () => {
     const { lineIds, quest } = await writeQuest();
     const ids = quest.results.edit_flow[0]!.ids;
