@@ -8,6 +8,7 @@ import { BookOpen, ChevronRight, Milestone } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { formatWords } from "@/lib/storyboard";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { countParts, WorkFormatIcon } from "./work-format";
 
 export type WorkListItem = Work & {
   _count: { chapters: number };
@@ -79,13 +80,13 @@ export function useStoryboardLists(projectSlug: string) {
 
 function Row({
   href,
-  icon: Icon,
+  icon,
   title,
   summary,
   facts,
 }: {
   href: string;
-  icon: typeof BookOpen;
+  icon: React.ReactNode;
   title: string;
   summary: string | null;
   facts: string[];
@@ -96,7 +97,7 @@ function Row({
         href={href}
         className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
       >
-        <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        {icon}
         <div className="min-w-0 flex-1">
           <p className="font-medium">{title}</p>
           {summary && (
@@ -138,12 +139,17 @@ export function WorkRows({
         <Row
           key={work.id}
           href={`/projects/${projectSlug}/storyboard/works/${work.slug}`}
-          icon={BookOpen}
+          icon={
+            <WorkFormatIcon
+              format={work.format}
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+          }
           title={work.title}
           summary={work.synopsis}
           facts={[
             WORK_STATUS_LABEL[work.status] ?? work.status,
-            plural(work._count?.chapters ?? 0, "chapter", "chapters"),
+            countParts(work.format, work._count?.chapters ?? 0),
             formatWords(work.wordCount ?? 0),
           ]}
         />
@@ -165,7 +171,12 @@ export function PlotlineRows({
         <Row
           key={plotline.id}
           href={`/projects/${projectSlug}/storyboard/plotlines/${plotline.slug}`}
-          icon={Milestone}
+          icon={
+            <Milestone
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+          }
           title={plotline.name}
           summary={plotline.description}
           facts={[

@@ -57,7 +57,7 @@ export default function StoryboardPage() {
       <ListHeader
         eyebrow="Storyboard"
         title="Storyboard"
-        description={`Works, chapters, and scenes, and the plotlines that run through them. ${formatWords(words)} written so far.`}
+        description={`Works and their scenes, and the plotlines that run through them. ${formatWords(words)} written so far.`}
         count={lists.works.length + lists.plotlines.length}
         actions={
           readOnly ? undefined : (
@@ -89,7 +89,7 @@ export default function StoryboardPage() {
             <EmptyList
               icon={BookOpen}
               title="No works yet"
-              hint="A work is a book, screenplay, or campaign. It holds chapters, scenes, and their manuscript."
+              hint="A work is a novel, film, TV season, game, or campaign. It holds your scenes and their manuscript."
               action={newWork}
             />
           )}

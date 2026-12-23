@@ -3,7 +3,11 @@ import { referenceWords } from "@/lib/article-outline";
 import { RichText } from "@/components/wiki/rich-text";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { WikiOverview, WikiPlotlineArticle } from "@loreum/types";
+import {
+  partNouns,
+  type WikiOverview,
+  type WikiPlotlineArticle,
+} from "@loreum/types";
 import { plotlinePath, scenePath, wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
@@ -153,7 +157,8 @@ export default async function PlotlinePage({ params }: Props) {
                             </Link>
                             <span className="text-muted-foreground">
                               {" "}
-                              in {point.scene.chapter.work.title}, chapter{" "}
+                              in {point.scene.chapter.work.title},{" "}
+                              {partNouns(point.scene.chapter.work.format).one}{" "}
                               {point.scene.chapter.sequenceNumber}
                             </span>
                           </dd>

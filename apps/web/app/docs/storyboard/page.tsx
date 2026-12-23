@@ -1,3 +1,4 @@
+import { WORK_FORMAT_RULES } from "@loreum/types";
 import { PageHeader } from "@/components/page-header";
 import {
   Code,
@@ -40,6 +41,19 @@ export default function StoryboardDocsPage() {
         status, and two orders, so a prequel can come later in release order but
         first in chronological order.
       </P>
+      <P>
+        Each work has a format, which decides what its parts are called. You can
+        change the format at any time in the work&apos;s Details panel, and the
+        outline and writing stay as they are. These pages say chapter for a part
+        of any work.
+      </P>
+      <DefinitionTable
+        head={["Format", "Parts"]}
+        rows={Object.values(WORK_FORMAT_RULES).map(({ label, parts }) => [
+          label,
+          parts,
+        ])}
+      />
       <DefinitionTable
         mono
         head={["Status", "Meaning"]}

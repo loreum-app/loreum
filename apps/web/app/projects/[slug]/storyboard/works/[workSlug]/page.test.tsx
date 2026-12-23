@@ -43,6 +43,7 @@ const work = {
   slug: "the-drowned-bell",
   synopsis: "A bell rings under the bay.",
   status: "drafting",
+  format: "NOVEL",
   chronologicalOrder: 1,
   releaseOrder: 1,
   publishManuscript: false,
@@ -241,6 +242,33 @@ describe("work page", () => {
     expect(screen.getByText("Revision")).toBeInTheDocument();
   });
 
+  it("saves the format from the Details panel alone and renames the work's parts", async () => {
+    await renderPage();
+    expect(
+      screen.getByRole("heading", { name: /^Chapters/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    const format = screen.getByRole("combobox", { name: "Format" });
+    expect(format).toHaveTextContent("Novel");
+    fireEvent.click(format);
+    const season = await screen.findByRole("option", { name: "TV season" });
+    fireEvent.pointerDown(season);
+    fireEvent.click(season);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([[WORK_URL, { format: "TV_SEASON" }]]);
+    expect(screen.getByText("TV season")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /^Episodes/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Actions for Episode 1: Low Water" }),
+    ).toBeInTheDocument();
+  });
+
   it("publishes the manuscript as soon as the button is pressed", async () => {
     await renderPage();
 
@@ -252,6 +280,78 @@ describe("work page", () => {
 
     expect(patches()).toEqual([[WORK_URL, { publishManuscript: true }]]);
     expect(screen.getByText("Manuscript published")).toBeInTheDocument();
+  });
+});
+
+describe("a game's outline", () => {
+  const serveGame = (chapters: typeof work.chapters) =>
+    vi
+      .mocked(api)
+      .mockImplementation(((url: string, init?: RequestInit) =>
+        url === WORK_URL && !init?.method
+          ? Promise.resolve({ ...work, format: "GAME", chapters })
+          : serve(url, init)) as typeof api);
+
+  it("calls the parts missions, and never chapters", async () => {
+    serveGame([
+      ...work.chapters,
+      { id: "chapter-2", title: "High Tide", sequenceNumber: 2, notes: null },
+    ]);
+    await renderPage();
+
+    expect(screen.getByRole("list", { name: "Missions" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Reorder Mission 1: Low Water" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add mission" }));
+    expect(
+      screen.getByRole("textbox", { name: "New mission title" }),
+    ).toHaveAttribute("placeholder", "Mission title");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Mission 2: High Tide" }),
+    );
+    expect(
+      (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
+    ).toEqual([
+      "Move up",
+      "Move down",
+      "Read mission",
+      "Edit mission",
+      "Delete mission",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete mission" }));
+    expect(
+      await screen.findByText(
+        "This removes the empty mission. You can restore it from the project history.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/chapter/i);
+  });
+
+  it("announces a mission picked up from the keyboard by its name", async () => {
+    serveGame(work.chapters);
+    await renderPage();
+
+    const handle = screen.getByRole("button", {
+      name: "Reorder Mission 1: Low Water",
+    });
+    await act(async () => {
+      fireEvent.keyDown(handle, { key: " ", code: "Space" });
+    });
+
+    expect(await screen.findByText(/mission 1, Low Water/)).toBeInTheDocument();
+  });
+
+  it("asks for the first mission when there are none", async () => {
+    serveGame([]);
+    await renderPage();
+
+    expect(screen.getByText("No missions yet")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Add the first mission, then add scenes to it and write them here.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 

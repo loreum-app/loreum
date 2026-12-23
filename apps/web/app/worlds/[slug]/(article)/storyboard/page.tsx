@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import { RichText } from "@/components/wiki/rich-text";
 import { notFound } from "next/navigation";
-import type { WikiOverview, WikiStoryboard } from "@loreum/types";
+import {
+  WORK_FORMAT_RULES,
+  type WikiOverview,
+  type WikiStoryboard,
+} from "@loreum/types";
 import Link from "next/link";
 import {
   chapterPath,
@@ -195,7 +199,8 @@ export default async function StoryboardPage({ params }: Props) {
                             className="hover:underline"
                           >
                             <span className="mr-2 font-mono text-xs text-muted-foreground">
-                              Chapter {chapter.sequenceNumber}
+                              {WORK_FORMAT_RULES[work.format].part}{" "}
+                              {chapter.sequenceNumber}
                             </span>
                             {chapter.title}
                           </Link>
