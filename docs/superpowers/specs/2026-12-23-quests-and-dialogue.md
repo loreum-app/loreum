@@ -1,7 +1,5 @@
 # Quests, conversations, and work formats (0.14.0)
 
-Status: approved by the owner on 2026-12-23. The approved screens are at https://claude.ai/artifact/NutMV3ZKKnC7isTi5tRVW3.
-
 ## Scope
 
 - **Work formats.** A work is a novel, film, TV season, game, or campaign, and its parts are named to match.
