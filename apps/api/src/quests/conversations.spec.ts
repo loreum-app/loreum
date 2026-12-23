@@ -1,0 +1,265 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { INestApplication } from "@nestjs/common";
+import type { TestingModule } from "@nestjs/testing";
+import { PrismaService } from "../prisma/prisma.service";
+import { cleanDatabase, createTestApp } from "../test/helpers";
+import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
+
+const HELLO = clientId("linehello");
+const STAY = clientId("linestay");
+const LEAVE = clientId("lineleave");
+const AGAIN = clientId("lineagain");
+const GONE = clientId("linegone");
+const WARNING = clientId("linewarning");
+
+describe("Conversations (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let world: QuestWorld;
+
+  beforeAll(async () => {
+    process.env.QUESTS_ENABLED = "true";
+    process.env.COLLABORATION_ENABLED = "true";
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    delete process.env.QUESTS_ENABLED;
+    delete process.env.COLLABORATION_ENABLED;
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    world = await questWorld(app, prisma, module);
+    await world
+      .call("post", "/conversations", {
+        name: "Meeting the keeper",
+        notes: "Keep it short.",
+      })
+      .expect(201);
+  });
+
+  const changeLines = (change: object) =>
+    world.call("patch", "/conversations/meeting-the-keeper/lines", change);
+
+  /** Two first lines; the second has a reply that loops and one that ends it. */
+  async function writeLines() {
+    const keeper = await world.entity("CHARACTER", "The Keeper");
+    const res = await changeLines({
+      lines: [
+        {
+          id: WARNING,
+          kind: "LINE",
+          text: "You again?",
+          onlyIf: ["Met the keeper"],
+        },
+        {
+          id: HELLO,
+          kind: "LINE",
+          text: "Who are you?",
+          speakerId: keeper.id,
+          direction: "lowering their voice",
+        },
+        { id: STAY, kind: "REPLY", parentId: HELLO, text: "Ask me again." },
+        { id: LEAVE, kind: "REPLY", parentId: HELLO, text: "Nobody." },
+        { id: AGAIN, kind: "JUMP", parentId: STAY, goesToId: HELLO },
+        {
+          id: GONE,
+          kind: "ENDING",
+          parentId: LEAVE,
+          text: "Leaves",
+          makesTrue: ["Met the keeper"],
+        },
+      ],
+    }).expect(200);
+    return { keeper, res };
+  }
+
+  it("returns lines with parents before children and siblings in order", async () => {
+    const { keeper, res } = await writeLines();
+
+    const line = {
+      parentId: null,
+      sortOrder: 0,
+      speaker: null,
+      direction: null,
+      onlyIf: [],
+      makesTrue: [],
+      goesToId: null,
+    };
+    const speaker = {
+      id: keeper.id,
+      name: "The Keeper",
+      slug: "the-keeper",
+      imageUrl: null,
+      imageCrop: null,
+    };
+    expect(res.body).toEqual({
+      id: expect.any(String),
+      name: "Meeting the keeper",
+      slug: "meeting-the-keeper",
+      notes: "Keep it short.",
+      speakers: [speaker],
+      lineCount: 6,
+      quests: [],
+      updatedAt: expect.any(String),
+      lines: [
+        {
+          ...line,
+          id: WARNING,
+          kind: "LINE",
+          text: "You again?",
+          onlyIf: ["Met the keeper"],
+        },
+        {
+          ...line,
+          id: HELLO,
+          kind: "LINE",
+          sortOrder: 1,
+          text: "Who are you?",
+          speaker,
+          direction: "lowering their voice",
+        },
+        {
+          ...line,
+          id: STAY,
+          kind: "REPLY",
+          parentId: HELLO,
+          text: "Ask me again.",
+        },
+        {
+          ...line,
+          id: AGAIN,
+          kind: "JUMP",
+          parentId: STAY,
+          text: "",
+          goesToId: HELLO,
+        },
+        {
+          ...line,
+          id: LEAVE,
+          kind: "REPLY",
+          parentId: HELLO,
+          sortOrder: 1,
+          text: "Nobody.",
+        },
+        {
+          ...line,
+          id: GONE,
+          kind: "ENDING",
+          parentId: LEAVE,
+          text: "Leaves",
+          makesTrue: ["Met the keeper"],
+        },
+      ],
+    });
+  });
+
+  it("lists each conversation once with every quest that uses it", async () => {
+    const conversation = await world
+      .call("get", "/conversations/meeting-the-keeper")
+      .expect(200);
+    const quest = await world
+      .call("post", "/quests", { name: "Relay" })
+      .expect(201);
+    await world
+      .call("patch", "/quests/relay/flow", {
+        nodes: ["cardfirst", "cardsecond"].map((name) => ({
+          id: clientId(name),
+          kind: "CONVERSATION",
+          conversationId: conversation.body.id,
+        })),
+      })
+      .expect(200);
+
+    const res = await world.call("get", "/conversations").expect(200);
+
+    expect(res.body).toEqual([
+      {
+        id: conversation.body.id,
+        name: "Meeting the keeper",
+        slug: "meeting-the-keeper",
+        speakers: [],
+        lineCount: 0,
+        quests: [{ id: quest.body.id, name: "Relay", slug: "relay" }],
+        updatedAt: expect.any(String),
+      },
+    ]);
+  });
+
+  it("changes a conversation's name and notes", async () => {
+    const res = await world
+      .call("patch", "/conversations/meeting-the-keeper", {
+        name: "The lamp",
+        notes: null,
+      })
+      .expect(200);
+
+    expect(res.body).toMatchObject({
+      name: "The lamp",
+      slug: "the-lamp",
+      notes: null,
+    });
+  });
+
+  it("deletes a conversation that no quest uses, with its lines", async () => {
+    await writeLines();
+
+    await world.call("delete", "/conversations/meeting-the-keeper").expect(204);
+
+    expect(await prisma.conversation.count()).toBe(0);
+    expect(await prisma.conversationLine.count()).toBe(0);
+  });
+
+  it("moves a line under another and keeps what follows it", async () => {
+    await writeLines();
+
+    const res = await changeLines({
+      lines: [{ id: HELLO, parentId: WARNING }],
+    }).expect(200);
+
+    expect(
+      (res.body.lines as { id: string; parentId: string | null }[]).map(
+        ({ id, parentId }) => [id, parentId],
+      ),
+    ).toEqual([
+      [WARNING, null],
+      [HELLO, WARNING],
+      [STAY, HELLO],
+      [AGAIN, STAY],
+      [LEAVE, HELLO],
+      [GONE, LEAVE],
+    ]);
+  });
+
+  it("refuses a speaker who is not a character, and saves nothing", async () => {
+    const harbor = await world.entity("LOCATION", "Harbor");
+
+    const res = await changeLines({
+      lines: [{ id: HELLO, kind: "LINE", speakerId: harbor.id }],
+    }).expect(400);
+
+    expect(res.body.message).toBe(
+      `speakerId "${harbor.id}" is not a character in this world.`,
+    );
+    expect(await prisma.conversationLine.count()).toBe(0);
+  });
+
+  it("refuses a line id that another conversation uses", async () => {
+    await writeLines();
+    await world.call("post", "/conversations", { name: "Other" }).expect(201);
+
+    const res = await world
+      .call("patch", "/conversations/other/lines", {
+        lines: [{ id: HELLO, kind: "LINE" }],
+      })
+      .expect(409);
+
+    expect(res.body.message).toBe(
+      `The id "${HELLO}" is already used by a line in another record. Use a new id.`,
+    );
+  });
+});

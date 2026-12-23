@@ -275,6 +275,8 @@ describe("Project export (integration)", () => {
         "works",
         "chapters",
         "scenes",
+        "quests",
+        "conversations",
         "maps",
         "comments",
         "memberNotes",
@@ -505,6 +507,8 @@ describe("Project export (integration)", () => {
         "works",
         "chapters",
         "scenes",
+        "quests",
+        "conversations",
       ];
       const WHOLE = [
         "project",
@@ -737,6 +741,137 @@ describe("Project export (integration)", () => {
 
         expect(applied).toEqual(content(now));
         expect(now.relationships).toHaveLength(1);
+      });
+
+      describe("in a world with a quest and a conversation", () => {
+        let luke: { id: string };
+        let leia: { id: string };
+
+        /** Luke gives the quest and speaks; Leia is only on a card. */
+        beforeEach(async () => {
+          const bySlug = (slug: string) =>
+            prisma.entity.findUniqueOrThrow({
+              where: { projectId_slug: { projectId, slug } },
+            });
+          luke = await bySlug("luke-skywalker");
+          leia = await bySlug("leia-organa");
+          const chapter = await prisma.chapter.findFirstOrThrow({
+            where: { projectId },
+          });
+          const event = await prisma.timelineEvent.findFirstOrThrow({
+            where: { projectId },
+          });
+          const conversation = await prisma.conversation.create({
+            data: { projectId, name: "Briefing", slug: "briefing" },
+          });
+          await prisma.conversationLine.create({
+            data: {
+              id: "linebriefing00000000",
+              projectId,
+              conversationId: conversation.id,
+              kind: "LINE",
+              text: "Ready?",
+              speakerId: luke.id,
+            },
+          });
+          const quest = await prisma.quest.create({
+            data: {
+              projectId,
+              name: "Trench Run",
+              slug: "trench-run",
+              giverId: luke.id,
+              chapterId: chapter.id,
+            },
+          });
+          await prisma.questNode.createMany({
+            data: [
+              {
+                id: "cardlaunch0000000000",
+                projectId,
+                questId: quest.id,
+                kind: "STEP",
+                title: "Launch",
+                x: 0,
+                y: 0,
+                timelineEventId: event.id,
+              },
+              {
+                id: "cardbriefing00000000",
+                projectId,
+                questId: quest.id,
+                kind: "CONVERSATION",
+                conversationId: conversation.id,
+                x: 0,
+                y: 200,
+              },
+            ],
+          });
+          await prisma.questNodeCharacter.create({
+            data: {
+              projectId,
+              nodeId: "cardlaunch0000000000",
+              entityId: leia.id,
+            },
+          });
+          await prisma.questPath.create({
+            data: {
+              id: "pathlaunch0000000000",
+              projectId,
+              questId: quest.id,
+              fromNodeId: "cardlaunch0000000000",
+              toNodeId: "cardbriefing00000000",
+            },
+          });
+        });
+
+        it("exports the quest with its flowchart and the conversation with its lines", async () => {
+          const res = await exportOf("yavin-world").expect(200);
+
+          expect(res.body.quests).toMatchObject([
+            {
+              projectId,
+              slug: "trench-run",
+              giverId: luke.id,
+              nodes: [
+                { kind: "CONVERSATION" },
+                { title: "Launch", characters: [{ entityId: leia.id }] },
+              ],
+              paths: [{ id: "pathlaunch0000000000" }],
+            },
+          ]);
+          expect(res.body.conversations).toMatchObject([
+            { slug: "briefing", lines: [{ text: "Ready?" }] },
+          ]);
+        });
+
+        it.each([
+          ["a quest giver and speaker", "/entities/luke-skywalker"],
+          ["a character on a card", "/entities/leia-organa"],
+          ["the work a quest is a part of", "/storyboard/works/a-new-hope"],
+        ])(
+          "matches a fresh export after %s is deleted, and after the delete is undone",
+          async (_what, path) => {
+            const deleted = await syncAfter(async () => {
+              await send("delete", `/v1/projects/yavin-world${path}`).expect(
+                204,
+              );
+            });
+            expect(deleted.applied).toEqual(content(deleted.now));
+            await nextDay();
+            const entry = await prisma.ledgerEntry.findFirstOrThrow({
+              where: { projectId, operation: "DELETE" },
+            });
+
+            const undone = await syncAfter(async () => {
+              await send(
+                "post",
+                `/v1/projects/yavin-world/history/${entry.id}/undo`,
+              ).expect(200);
+            });
+
+            expect(undone.applied).toEqual(content(undone.now));
+          },
+        );
       });
 
       const tagNames = (body: Body) =>

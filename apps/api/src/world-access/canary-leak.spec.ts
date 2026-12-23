@@ -172,6 +172,7 @@ describe("Canary leak test (integration)", () => {
 
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
+    process.env.QUESTS_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
     await cleanDatabase(prisma);
     const signIn = async (email: string): Promise<Session> => {
@@ -539,6 +540,86 @@ describe("Canary leak test (integration)", () => {
       secret: true,
       tags: ["zqxcanary-tag"],
     });
+    // A quest players see, whose giver, place, notes, and flowchart they
+    // don't; a hidden quest; and a conversation. A Story world refuses to
+    // write them, so the world is a tabletop game meanwhile.
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { kind: "TABLETOP" },
+    });
+    const conversation = await post("/conversations", {
+      name: "Zqxcanary Talk",
+      notes: `${CANARY} obsidian conversation notes`,
+    });
+    const patch = (path: string, body: object) =>
+      as(owner, "patch", `${world}${path}`).send(body).expect(200);
+    const row = (name: string) => name.padEnd(20, "0");
+    await patch("/conversations/zqxcanary-talk/lines", {
+      lines: [
+        {
+          id: row("canaryline"),
+          kind: "LINE",
+          text: `${CANARY} obsidian line about [[Kael]]`,
+          direction: `${CANARY} direction`,
+          speakerId: vela.id,
+          makesTrue: [`${CANARY} phrase`],
+        },
+        {
+          id: row("canaryending"),
+          kind: "ENDING",
+          parentId: row("canaryline"),
+          text: `${CANARY} obsidian line ending`,
+        },
+      ],
+    });
+    await post("/quests", {
+      name: "Zqxcanary Betrayal",
+      summary: `${CANARY} obsidian hidden quest about [[Kael]]`,
+      giverId: vela.id,
+    });
+    await post("/quests", {
+      name: "Light the Harbor",
+      summary: "Bring oil to [[Kael]].",
+      notes: `${CANARY} obsidian quest notes about [[Kael]]`,
+      giverId: secretOne.id,
+      locationId: hideout.id,
+      recommendedLevel: `${CANARY} level`,
+      reward: "A lamp",
+      chapterId: chapter.id,
+      shownToPlayers: true,
+    });
+    await patch("/quests/light-the-harbor/flow", {
+      nodes: [
+        {
+          id: row("canarychoice"),
+          kind: "CHOICE",
+          title: `${CANARY} obsidian card`,
+          description: `${CANARY} obsidian card about [[Kael]]`,
+          characterIds: [kael.id],
+          locationId: hideout.id,
+          timelineEventId: feast.id,
+          makesTrue: [`${CANARY} phrase`],
+        },
+        {
+          id: row("canarytalk"),
+          kind: "CONVERSATION",
+          conversationId: conversation.body.id,
+        },
+      ],
+      paths: [
+        {
+          id: row("canarypath"),
+          fromNodeId: row("canarychoice"),
+          toNodeId: row("canarytalk"),
+          label: `${CANARY} obsidian option`,
+          onlyIf: [`${CANARY} phrase`],
+        },
+      ],
+    });
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { kind: "STORY" },
+    });
     // The player renames their character, which rewrites the link to it in
     // Vela's secrets.
     await as(player, "patch", `${world}/entities/kael`)
@@ -581,6 +662,14 @@ describe("Canary leak test (integration)", () => {
           where: { entity: { projectId } },
           select: { id: true, slug: true },
         }),
+        prisma.quest.findMany({
+          where: { projectId },
+          select: { id: true, slug: true },
+        }),
+        prisma.conversation.findMany({
+          where: { projectId },
+          select: { id: true, slug: true },
+        }),
       ]);
       return rows
         .flat()
@@ -594,6 +683,7 @@ describe("Canary leak test (integration)", () => {
 
   afterAll(async () => {
     delete process.env.COLLABORATION_ENABLED;
+    delete process.env.QUESTS_ENABLED;
     await app.close();
   });
 
@@ -626,7 +716,7 @@ describe("Canary leak test (integration)", () => {
     ];
   }
 
-  const QUERY = `?q=${HIDDEN_WORD}&target=Hidden%20Ally&target=Early%20Name&target=${HIDDEN_WORD}&entity=elder-name&targetModel=Entity`;
+  const QUERY = `?q=${HIDDEN_WORD}&target=Hidden%20Ally&target=Early%20Name&target=Zqxcanary%20Betrayal&target=${HIDDEN_WORD}&entity=elder-name&targetModel=Entity`;
 
   beforeEach(() => {
     leaks.length = 0;
@@ -746,7 +836,13 @@ describe("Canary leak test (integration)", () => {
     }
     // ChatGPT's fetch takes kinds of documents besides entities.
     for (const value of addresses) {
-      for (const kind of ["lore", "timeline", "scene"]) {
+      for (const kind of [
+        "lore",
+        "timeline",
+        "scene",
+        "quest",
+        "conversation",
+      ]) {
         const { text } = await client.rpc("tools/call", {
           name: "fetch",
           arguments: { id: `${kind}:${value}` },
@@ -891,6 +987,24 @@ describe("Canary leak test (integration)", () => {
     });
   });
 
+  it("shows the player the open part of a shown quest without its secret giver", async () => {
+    const quest = await as(
+      player,
+      "get",
+      `/v1/projects/${slug}/quests/light-the-harbor`,
+    ).expect(200);
+
+    expect(quest.body).toEqual({
+      id: expect.any(String),
+      name: "Light the Harbor",
+      slug: "light-the-harbor",
+      summary: "Bring oil to [[Kael Storm]].",
+      status: "PLANNED",
+      giver: null,
+      reward: "A lamp",
+    });
+  });
+
   it("doesn't pass a secret linked record's values to the player's calculated sheet", async () => {
     const res = await as(player, "get", `/v1/projects/${slug}/entities/vela`);
 
@@ -902,6 +1016,7 @@ describe("Canary leak test (integration)", () => {
     const pairs: [string, string, string][] = [
       ["entity", "/entities/zqxcanary-secret-one", "/entities/no-one-here"],
       ["lore article", "/lore/zqxcanary-lore", "/lore/no-lore-here"],
+      ["quest", "/quests/zqxcanary-betrayal", "/quests/no-quest-here"],
       ["future other name", "/entities/zqxcanary-vader", "/entities/no-vader"],
       [
         "secret former name",

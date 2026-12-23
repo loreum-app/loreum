@@ -38,6 +38,19 @@ export async function assertSceneInProject(
   if (!row) reject("sceneId");
 }
 
+export async function assertChapterInProject(
+  prisma: Prisma.TransactionClient,
+  projectId: string,
+  id: string | null | undefined,
+): Promise<void> {
+  if (!id) return;
+  const row = await prisma.chapter.findFirst({
+    where: { id, work: { projectId } },
+    select: { id: true },
+  });
+  if (!row) reject("chapterId");
+}
+
 export async function assertItemTypeInProject(
   prisma: Prisma.TransactionClient,
   projectId: string,
