@@ -7,8 +7,8 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
-import type { Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import type { Project, WorldKind } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import WorkDetailPage from "./page";
@@ -73,11 +73,19 @@ const project: Project = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+/** Only a game's world has quests. */
+let worldKind: WorldKind = "STORY";
+
 /** Renders inside the project layout, which provides the project. */
 function render(ui: React.ReactElement) {
   return renderInDocument(ui, {
     wrapper: ({ children }) => (
-      <ProjectProvider value={{ project, setProject: () => {} }}>
+      <ProjectProvider
+        value={{
+          project: { ...project, kind: worldKind },
+          setProject: () => {},
+        }}
+      >
         {children}
       </ProjectProvider>
     ),
@@ -147,10 +155,73 @@ async function renderPage() {
 beforeEach(() => {
   window.localStorage.clear();
   route.workSlug = "the-drowned-bell";
+  worldKind = "STORY";
   router.replace.mockReset();
   router.push.mockReset();
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(serve as typeof api);
+});
+
+describe("quests in the outline", () => {
+  const part = (chapterId: string) => ({
+    chapterId,
+    title: "A part",
+    workTitle: "A work",
+    workSlug: "a-work",
+  });
+  const quests = [
+    {
+      id: "q1",
+      name: "First Berth",
+      slug: "first-berth",
+      part: part("chapter-1"),
+    },
+    { id: "q2", name: "Elsewhere", slug: "elsewhere", part: part("chapter-9") },
+    { id: "q3", name: "Unplaced", slug: "unplaced", part: null },
+  ];
+
+  /** Serves the page with `answer` for the world's quests. */
+  function serveQuests(answer: () => Promise<unknown>) {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === "/projects/reach/quests"
+        ? answer()
+        : serve(url, init)) as typeof api);
+  }
+
+  const questLinks = () =>
+    screen
+      .queryAllByRole("link")
+      .filter((link) => link.getAttribute("href")?.includes("/quests/"))
+      .map((link) => [link.textContent, link.getAttribute("href")]);
+
+  it("shows each part's quests as links to them", async () => {
+    worldKind = "VIDEO_GAME";
+    serveQuests(async () => quests);
+    await renderPage();
+
+    await screen.findByRole("link", { name: "First Berth" });
+    expect(questLinks()).toEqual([
+      ["First Berth", "/projects/reach/quests/first-berth"],
+    ]);
+  });
+
+  it("shows none, and no error, while quests are turned off", async () => {
+    worldKind = "VIDEO_GAME";
+    serveQuests(() => Promise.reject(new ApiError(404, null, "Not found")));
+    await renderPage();
+
+    expect(questLinks()).toEqual([]);
+    expect(screen.queryByText("Quests")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("asks for no quests in a story world", async () => {
+    await renderPage();
+
+    expect(
+      vi.mocked(api).mock.calls.filter(([url]) => url.endsWith("/quests")),
+    ).toEqual([]);
+  });
 });
 
 describe("work page", () => {
