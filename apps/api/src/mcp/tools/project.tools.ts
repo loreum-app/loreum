@@ -57,7 +57,7 @@ export function registerProjectTools(
     {
       title: "Search the world",
       description:
-        "Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, and story scenes. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.",
+        "Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, story scenes, quests, and conversations. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.",
       access: "read",
       input: z.object({
         query: z
@@ -69,7 +69,7 @@ export function registerProjectTools(
           .array(z.enum(SEARCH_KINDS))
           .optional()
           .describe(
-            "Restrict to content kinds. Default: all of entity, lore, timeline, scene",
+            "Restrict to content kinds. Default: all of entity, lore, timeline, scene, quest, conversation",
           ),
         limit: limitArg(25, 100),
       }),

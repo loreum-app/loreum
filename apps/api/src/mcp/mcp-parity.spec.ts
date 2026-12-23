@@ -100,6 +100,17 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "maps.set_routes",
   "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":
     "delete.map_route",
+  "POST projects/:projectSlug/quests": "quests.create",
+  "PATCH projects/:projectSlug/quests/:questSlug": "quests.update",
+  "PATCH projects/:projectSlug/quests/:questSlug/flow": "quests.edit_flow",
+  "DELETE projects/:projectSlug/quests/:questSlug": "delete.quest",
+  "POST projects/:projectSlug/conversations": "conversations.create",
+  "PATCH projects/:projectSlug/conversations/:conversationSlug":
+    "conversations.update",
+  "PATCH projects/:projectSlug/conversations/:conversationSlug/lines":
+    "conversations.edit_lines",
+  "DELETE projects/:projectSlug/conversations/:conversationSlug":
+    "delete.conversation",
   "PUT projects/:projectSlug/style-guide": "world.style_guide",
   "POST projects/:projectSlug/tags": "tags.create",
   "PATCH projects/:projectSlug/tags/:name": "tags.update",
@@ -220,6 +231,7 @@ describe("MCP covers every REST world write (integration)", () => {
   beforeAll(async () => {
     // Comment and note tools come with collaboration.
     process.env.COLLABORATION_ENABLED = "true";
+    process.env.QUESTS_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
     await cleanDatabase(prisma);
 
@@ -277,6 +289,7 @@ describe("MCP covers every REST world write (integration)", () => {
 
   afterAll(async () => {
     delete process.env.COLLABORATION_ENABLED;
+    delete process.env.QUESTS_ENABLED;
     await cleanDatabase(prisma);
     await app.close();
   });
