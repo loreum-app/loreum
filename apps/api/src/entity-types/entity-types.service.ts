@@ -19,6 +19,7 @@ import {
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
+import { AppConfig } from "../config/app.config";
 import { slugify } from "../common/utils/slug";
 import {
   fieldSchemaJson,
@@ -31,6 +32,7 @@ export class EntityTypesService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
 
   async create(
@@ -51,7 +53,15 @@ export class EntityTypesService {
           color: dto.color,
           showSheetOnWiki: dto.showSheetOnWiki,
           fieldSchema: fieldSchemaJson(
-            await prepareFieldSchema(tx, projectId, dto.fieldSchema ?? [], []),
+            await prepareFieldSchema(
+              tx,
+              projectId,
+              dto.fieldSchema ?? [],
+              [],
+              [],
+              undefined,
+              this.config.quests.enabled,
+            ),
           ),
         },
       });
@@ -134,6 +144,7 @@ export class EntityTypesService {
             readFieldSchema(itemType.fieldSchema),
             [],
             { entityTypeId: itemType.id, name: dto.name ?? itemType.name },
+            this.config.quests.enabled,
           ),
         );
       }

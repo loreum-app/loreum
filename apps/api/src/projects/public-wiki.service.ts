@@ -26,7 +26,7 @@ import { ProjectsService } from "./projects.service";
 import {
   fieldsForKind,
   readFieldSchema,
-  referencedEntityIds,
+  linkedIds,
 } from "../entity-field-schemas/field-schema";
 import { sheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
@@ -594,7 +594,7 @@ export class PublicWikiService {
       this.prisma,
       project.id,
       fieldSchema,
-      referencedEntityIds(fieldSchema, fieldValues),
+      linkedIds(fieldSchema, fieldValues),
       reader,
     );
     const fieldEntities = [...linkedEntities.values()];

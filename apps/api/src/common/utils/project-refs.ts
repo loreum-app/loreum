@@ -109,10 +109,36 @@ export async function resolveEntityRefs(
     },
     select: { id: true, slug: true },
   });
+  return idsByRef(wanted, found);
+}
+
+/** Maps quest references, each an id or a current slug, as resolveEntityRefs does. */
+export async function resolveQuestRefs(
+  prisma: Prisma.TransactionClient,
+  projectId: string,
+  refs: string[],
+): Promise<Map<string, string>> {
+  const wanted = [...new Set(refs)];
+  if (!wanted.length) return new Map();
+  const found = await prisma.quest.findMany({
+    where: {
+      projectId,
+      OR: [{ id: { in: wanted } }, { slug: { in: wanted } }],
+    },
+    select: { id: true, slug: true },
+  });
+  return idsByRef(wanted, found);
+}
+
+/** Each reference that is a found record's id or slug, with that record's id. */
+function idsByRef(
+  refs: readonly string[],
+  found: readonly { id: string; slug: string }[],
+): Map<string, string> {
   const ids = new Set(found.map((e) => e.id));
   const bySlug = new Map(found.map((e) => [e.slug, e.id]));
   const resolved = new Map<string, string>();
-  for (const ref of wanted) {
+  for (const ref of refs) {
     const id = ids.has(ref) ? ref : bySlug.get(ref);
     if (id) resolved.set(ref, id);
   }
@@ -149,11 +175,36 @@ export async function assertEntitiesInProject(
     where: { id: { in: ids }, projectId },
     select: { id: true },
   });
+  assertAllFound("entity", ids, found, hidden);
+}
+
+/** Every id must name a quest in the project; used for entity_ref values. */
+export async function assertQuestsInProject(
+  prisma: Prisma.TransactionClient,
+  projectId: string,
+  ids: string[],
+  /** Quests the writer may not see, which count as missing. */
+  hidden: (id: string) => boolean = () => false,
+): Promise<void> {
+  if (!ids.length) return;
+  const found = await prisma.quest.findMany({
+    where: { id: { in: ids }, projectId },
+    select: { id: true },
+  });
+  assertAllFound("quest", ids, found, hidden);
+}
+
+function assertAllFound(
+  noun: "entity" | "quest",
+  ids: readonly string[],
+  found: readonly { id: string }[],
+  hidden: (id: string) => boolean,
+): void {
   const known = new Set(found.map((e) => e.id).filter((id) => !hidden(id)));
   const missing = ids.filter((id) => !known.has(id));
   if (missing.length) {
     throw new BadRequestException(
-      `Invalid custom fields: no entity in this world has the id or slug ${missing.map((id) => `"${id}"`).join(", ")}.`,
+      `Invalid custom fields: no ${noun} in this world has the id or slug ${missing.map((id) => `"${id}"`).join(", ")}.`,
     );
   }
 }

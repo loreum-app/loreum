@@ -1,6 +1,7 @@
 import { formatFieldValue, isTableRows } from "@loreum/references";
 import {
   partNouns,
+  QUEST_REF_TARGET,
   WORK_FORMAT_RULES,
   type FieldDefinition,
   type TableRow,
@@ -34,7 +35,7 @@ export interface DescribeContext {
    * that type, a custom entity type's keyed by its id.
    */
   fieldSchemas: ReadonlyMap<string, FieldDefinition[]>;
-  /** Entity names by id, for entity_ref custom field values. */
+  /** Entity and quest names by id, for entity_ref custom field values. */
   entityNames: ReadonlyMap<string, string>;
   /**
    * Formats of works, by the work's id and by the ids of its chapters, for
@@ -1170,7 +1171,7 @@ function schemaKeyOf(key: string, view: View): string | null {
 }
 
 /**
- * The entity ids an Entity entry's entity_ref custom values point at, so the
+ * The entity and quest ids an Entity entry's entity_ref custom values point at, so the
  * caller can look up their names for the context.
  */
 export function entityRefValues(
@@ -1205,6 +1206,11 @@ export function entityRefValues(
   return ids;
 }
 
+/** How a link to a record that is gone reads, by what the field refers to. */
+function deletedLink(target: string | undefined): string {
+  return target === QUEST_REF_TARGET ? "a deleted quest" : "a deleted entity";
+}
+
 function diffCustomFields(
   key: string,
   before: View,
@@ -1232,14 +1238,14 @@ function diffCustomFields(
     const field = byKey.get(fieldKey);
     const id = `customFields.${fieldKey}`;
     const label = field?.label ?? humanize(fieldKey);
-    const entity = (value: unknown) =>
+    const linked = (value: unknown) =>
       typeof value === "string" && value
-        ? (context.entityNames.get(value) ?? "a deleted entity")
+        ? (context.entityNames.get(value) ?? deletedLink(field?.entityTypeId))
         : null;
     switch (field?.type) {
       case "entity_ref":
         found.push(
-          valueChange(id, label, entity(from[fieldKey]), entity(to[fieldKey])),
+          valueChange(id, label, linked(from[fieldKey]), linked(to[fieldKey])),
         );
         break;
       case "table":
@@ -1294,7 +1300,7 @@ function diffTable(
     const column = columns.find((c) => c.key === key);
     if (column?.type === "entity_ref") {
       return typeof value === "string"
-        ? (context.entityNames.get(value) ?? "a deleted entity")
+        ? (context.entityNames.get(value) ?? deletedLink(column.entityTypeId))
         : null;
     }
     if (column) return formatFieldValue(column, value) || null;

@@ -36,6 +36,12 @@ export type TableColumnType =
   | "calculated";
 
 /**
+ * The entityTypeId of an entity_ref field or column that refers to the
+ * world's quests. Its values are quest ids. No entity type has this id.
+ */
+export const QUEST_REF_TARGET = "QUEST";
+
+/**
  * One column of a table field. Cells are stored by `key`, as field values
  * are: numbers as numbers, multi_select as a list, entity_ref as the linked
  * entity's id, dice and text as strings; calculated columns store nothing.
@@ -49,8 +55,9 @@ export type TableColumn = {
   options?: string[];
   /**
    * entity_ref columns: the type of record a cell links to, a built-in type
-   * ("CHARACTER", "LOCATION", "ORGANIZATION") or a custom type's id. Formulas
-   * read the linked record's fields only when it is set.
+   * ("CHARACTER", "LOCATION", "ORGANIZATION"), a custom type's id, or
+   * QUEST_REF_TARGET. Formulas read the linked record's fields only when it
+   * is set, and a quest has none to read.
    */
   entityTypeId?: string;
   /** number and calculated columns: the unit shown after the value. */
@@ -110,7 +117,8 @@ export interface FieldDefinition {
   options?: string[];
   /**
    * For entity_ref fields, the kind of entity the picker offers: a built-in
-   * type ("CHARACTER", "LOCATION", or "ORGANIZATION") or a custom type's id.
+   * type ("CHARACTER", "LOCATION", or "ORGANIZATION") or a custom type's id,
+   * or QUEST_REF_TARGET for a field that refers to a quest.
    * Any entity when absent, or when the custom type was since deleted.
    */
   entityTypeId?: string;
