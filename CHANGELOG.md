@@ -13,6 +13,7 @@
 - Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
 - A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
 - Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
+- A sheet shows its fields in the order you set, both when you read it and when you edit it.
 - Each section of a sheet has its own Edit button and saves only its own values.
 - Tables on a sheet show one card per row on a phone.
 - Each type has a switch that hides its sheet from the public wiki and keeps its summary fields.

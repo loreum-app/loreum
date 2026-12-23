@@ -12,6 +12,7 @@ import {
   sheetCellKind,
   sheetSections,
   type FieldValues,
+  type SheetRun,
   type SheetSection,
 } from "@/lib/field-values";
 import {
@@ -26,8 +27,8 @@ import { cn } from "@/lib/utils";
 
 /*
  * The read view of a record's sheet fields, shared by the workspace and the
- * public wiki. Each section shows its score boxes, then its pools, its other
- * short values as a grid of cells, its tables, and its long text as blocks.
+ * public wiki. Each section keeps the order of its fields, and neighboring
+ * score boxes, pools, or other short values share a grid.
  * It has no hooks, so server components render it too.
  */
 
@@ -393,27 +394,28 @@ export function TableRowCard({
   );
 }
 
-/** One section's fields laid out by type, without its heading. */
-export function FieldSheetSection({
-  section,
+/** Neighboring fields of a section that share one layout. */
+function SheetRunFields({
+  run,
   rendering,
 }: {
-  section: SheetSection;
+  run: SheetRun;
   rendering: SheetRendering;
 }) {
   const { values, calculated, showErrors } = rendering;
-  return (
-    <div className="space-y-2">
-      {section.boxes.length > 0 && (
+  switch (run.layout) {
+    case "boxes":
+      return (
         <dl className="grid grid-cols-2 gap-2 @xs:grid-cols-3 @2xl:grid-cols-6">
-          {section.boxes.map((field) => (
+          {run.fields.map((field) => (
             <ScoreBox key={field.key} field={field} rendering={rendering} />
           ))}
         </dl>
-      )}
-      {section.pools.length > 0 && (
+      );
+    case "pools":
+      return (
         <dl className="grid gap-2 @2xl:grid-cols-2">
-          {section.pools.map((field) => (
+          {run.fields.map((field) => (
             <div
               key={field.key}
               className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-card px-3 py-2"
@@ -431,10 +433,11 @@ export function FieldSheetSection({
             </div>
           ))}
         </dl>
-      )}
-      {section.cells.length > 0 && (
+      );
+    case "cells":
+      return (
         <dl className="grid grid-cols-2 gap-2 @lg:grid-cols-3 @3xl:grid-cols-4">
-          {section.cells.map((field) => {
+          {run.fields.map((field) => {
             const value =
               field.type === "calculated"
                 ? calculatedField(calculated, field.key)
@@ -464,13 +467,15 @@ export function FieldSheetSection({
             );
           })}
         </dl>
-      )}
-      {section.tables.map((field) => (
+      );
+    case "table":
+      return run.fields.map((field) => (
         <SheetTable key={field.key} field={field} rendering={rendering} />
-      ))}
-      {section.blocks.length > 0 && (
+      ));
+    case "block":
+      return (
         <dl className="space-y-2">
-          {section.blocks.map((field) => (
+          {run.fields.map((field) => (
             <div
               key={field.key}
               className="rounded-lg border bg-card px-4 py-3"
@@ -482,13 +487,33 @@ export function FieldSheetSection({
             </div>
           ))}
         </dl>
-      )}
+      );
+  }
+}
+
+/** One section's fields in schema order, without its heading. */
+export function FieldSheetSection({
+  section,
+  rendering,
+}: {
+  section: SheetSection;
+  rendering: SheetRendering;
+}) {
+  return (
+    <div className="space-y-2">
+      {section.runs.map((run) => (
+        <SheetRunFields
+          key={run.fields[0]!.key}
+          run={run}
+          rendering={rendering}
+        />
+      ))}
     </div>
   );
 }
 
 /**
- * Sheet fields laid out by type under their section names. The caller
+ * Sheet fields in schema order under their section names. The caller
  * decides which fields to pass: the workspace passes every sheet field, the
  * wiki only filled ones.
  */

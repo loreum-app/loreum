@@ -693,6 +693,60 @@ describe("SheetDesigner formula editor", () => {
 
     expect(formula).toHaveValue("damage * hits");
   });
+
+  /** What the Insert row offers, in order. */
+  function insertButtons(): (string | null)[] {
+    return screen
+      .getAllByRole("button", { name: /^Insert / })
+      .map((button) => button.textContent);
+  }
+
+  it("shows the table's own columns first, and the few other fields after them", async () => {
+    await openDps();
+
+    expect(insertButtons()).toEqual([
+      "Name",
+      "Damage",
+      "Hits",
+      "Cooldown",
+      "Shields",
+      "Shields maximum",
+      "Armor",
+      "Role",
+    ]);
+  });
+
+  it("keeps only the table's own columns as buttons on a large sheet, and finds the rest by search", async () => {
+    const traits = Array.from({ length: 10 }, (_, i) => ({
+      key: `trait_${i + 1}`,
+      label: `Trait ${i + 1}`,
+      type: "text" as const,
+    }));
+    serve([...traits, ...UNIT]);
+    await renderDesigner();
+    selectField("Attacks");
+    fireEvent.click(screen.getByRole("button", { name: /^DPS/ }));
+    const formula = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Formula",
+    });
+    fireEvent.change(formula, { target: { value: "damage * " } });
+    formula.setSelectionRange(9, 9);
+
+    expect(insertButtons()).toEqual(["Name", "Damage", "Hits", "Cooldown"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Other fields" }));
+    const search = await screen.findByRole("textbox", {
+      name: "Search fields...",
+    });
+    fireEvent.change(search, { target: { value: "arm" } });
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^Armor/,
+      }),
+    );
+
+    expect(formula).toHaveValue("damage * armor");
+  });
 });
 
 describe("SheetDesigner preview", () => {

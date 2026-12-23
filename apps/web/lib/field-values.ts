@@ -114,48 +114,52 @@ export function sheetCellKind(
   return "cell";
 }
 
-/**
- * One section of a sheet: its score boxes, pools, cells, tables, and blocks,
- * each in schema order.
- */
+/** How a run of fields is arranged: tables and long text are full width. */
+export type SheetRunLayout = "boxes" | "pools" | "cells" | "table" | "block";
+
+const RUN_LAYOUTS: Record<SheetCellKind, SheetRunLayout> = {
+  box: "boxes",
+  pool: "pools",
+  cell: "cells",
+  wide: "cells",
+  table: "table",
+  block: "block",
+};
+
+/** Neighboring fields of a section that share one layout. */
+export interface SheetRun {
+  layout: SheetRunLayout;
+  fields: FieldDefinition[];
+}
+
 export interface SheetSection {
   /** Null for fields that belong to no section. */
   name: string | null;
-  /** Every field of the section, in schema order. */
-  fields: FieldDefinition[];
-  boxes: FieldDefinition[];
-  pools: FieldDefinition[];
-  /** Cells and wide cells. */
-  cells: FieldDefinition[];
-  tables: FieldDefinition[];
-  blocks: FieldDefinition[];
+  /** The section's fields in schema order, split where the layout changes. */
+  runs: SheetRun[];
 }
 
 /**
- * Fields grouped as groupFieldsBySection does, each group split by layout.
- * A calculated field that a score box shows as its note is left out of the
- * cells, since the box shows it.
+ * Fields grouped as groupFieldsBySection does, in the order the form and the
+ * designer show them. A calculated field that a score box shows as its note
+ * is left out, since the box shows it.
  */
 export function sheetSections(schema: FieldDefinition[]): SheetSection[] {
-  const keys = new Set(schema.map((f) => f.key));
   const notes = new Set(
     schema
       .filter((f) => sheetCellKind(f) === "box" && f.boxNote)
-      .map((f) => f.boxNote)
-      .filter((key): key is string => !!key && keys.has(key)),
+      .map((f) => f.boxNote),
   );
   return groupFieldsBySection(schema).map(({ name, fields }) => {
-    const of = (...kinds: SheetCellKind[]) =>
-      fields.filter((f) => kinds.includes(sheetCellKind(f)));
-    return {
-      name,
-      fields,
-      boxes: of("box"),
-      pools: of("pool"),
-      cells: of("cell", "wide").filter((f) => !notes.has(f.key)),
-      tables: of("table"),
-      blocks: of("block"),
-    };
+    const runs: SheetRun[] = [];
+    for (const field of fields) {
+      const layout = RUN_LAYOUTS[sheetCellKind(field)];
+      if (layout === "cells" && notes.has(field.key)) continue;
+      const last = runs.at(-1);
+      if (last?.layout === layout) last.fields.push(field);
+      else runs.push({ layout, fields: [field] });
+    }
+    return { name, runs };
   });
 }
 

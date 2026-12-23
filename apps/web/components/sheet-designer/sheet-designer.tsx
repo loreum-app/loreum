@@ -84,6 +84,8 @@ import {
   toDefinition,
   type DesignerGroup,
   type FieldDraft,
+  isNumeric,
+  typeLabel,
 } from "./model";
 
 /** Whose fields the designer edits. */
@@ -1237,7 +1239,7 @@ function formulaOf(
 }
 
 /**
- * The names a node's formula can read, as insert buttons: the record's
+ * The names a node's formula can read, for inserting: the record's
  * fields of its kind, a table's columns as table.column for aggregates, the
  * fields of a linked type as link.field, and in a table's column, the
  * row's other columns.
@@ -1251,6 +1253,14 @@ function formulaNames(
   const owner = fields.find((f) => f.key === key);
   if (!owner) return [];
   const names: FormulaName[] = [];
+  const add = (key: string, label: string, type: string, sameRow = false) =>
+    names.push({
+      key,
+      label,
+      typeLabel: typeLabel(type),
+      numeric: isNumeric(type) || type === "pool" || type === "dice",
+      sameRow,
+    });
   const linkedFields = (link: {
     key: string;
     label: string;
@@ -1260,17 +1270,16 @@ function formulaNames(
     const linked = options.linkedType?.(link.entityTypeId);
     for (const f of linked?.fields ?? []) {
       if (f.type === "table" || f.type === "entity_ref") continue;
-      names.push({
-        key: `${link.key}.${f.key}`,
-        label: `${link.label} › ${f.label}`,
-      });
+      add(`${link.key}.${f.key}`, `${link.label} › ${f.label}`, f.type);
     }
   };
   if (owner.type === "table" && member) {
     for (const column of owner.columns ?? []) {
       if (column.key === member) continue;
+      // A linked record can have many fields of its own, so they are listed
+      // with the other fields.
       if (column.type === "entity_ref") linkedFields(column);
-      else names.push({ key: column.key, label: column.label });
+      else add(column.key, column.label, column.type, true);
     }
   }
   for (const field of fields) {
@@ -1280,18 +1289,19 @@ function formulaNames(
     if (field.type === "table") {
       for (const column of field.columns ?? []) {
         if (column.type === "entity_ref") continue;
-        names.push({
-          key: `${field.key}.${column.key}`,
-          label: `${field.label} › ${column.label}`,
-        });
+        add(
+          `${field.key}.${column.key}`,
+          `${field.label} › ${column.label}`,
+          column.type,
+        );
       }
     } else if (field.type === "entity_ref") {
       linkedFields(field);
     } else if (field.type === "pool") {
-      names.push({ key: field.key, label: field.label });
-      names.push({ key: `${field.key}.max`, label: `${field.label} maximum` });
+      add(field.key, field.label, field.type);
+      add(`${field.key}.max`, `${field.label} maximum`, field.type);
     } else {
-      names.push({ key: field.key, label: field.label });
+      add(field.key, field.label, field.type);
     }
   }
   return names;

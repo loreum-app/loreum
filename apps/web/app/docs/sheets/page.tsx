@@ -210,13 +210,14 @@ export default function SheetsDocsPage() {
         values update as you type.
       </P>
       <P>
-        A formula reads other fields by their keys. Under the formula box, the
-        designer has a button for each field the formula can read, which inserts
-        its key, and a <Ui>Functions</Ui> menu. The designer checks the formula
-        as you type, shows its result for the record in the preview, and lists
-        anything wrong under <Ui>Problems</Ui>. A type with problems can&apos;t
-        be saved, so a formula that names a missing field, or two formulas that
-        read each other, are caught before anyone sees them.
+        A formula reads other fields by their keys. Under the formula box you
+        can insert the fields it can read, and pick from a <Ui>Functions</Ui>{" "}
+        menu. A table column shows the other columns of its table as buttons,
+        and a longer list of fields opens as a search. The designer checks the
+        formula as you type, shows its result for the record in the preview, and
+        lists anything wrong under <Ui>Problems</Ui>. A type with problems
+        can&apos;t be saved, so a formula that names a missing field, or two
+        formulas that read each other, are caught before anyone sees them.
       </P>
 
       <H3 id="modifier">Example: a modifier from a score</H3>

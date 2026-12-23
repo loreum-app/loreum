@@ -243,10 +243,17 @@ describe("fieldPlacement", () => {
 });
 
 describe("sheetSections", () => {
-  it("lays out each section as boxes, pools, cells, tables, and long text, from field types and display options", () => {
+  it("keeps each section's field order and groups only neighbors that share a layout", () => {
     const schema: FieldDefinition[] = [
       { key: "notes", label: "Notes", type: "textarea" },
       { key: "luck", label: "Luck", type: "number" },
+      {
+        key: "shields",
+        label: "Shields",
+        type: "table",
+        columns: [{ key: "name", label: "Name", type: "text" }],
+        section: "Scores",
+      },
       {
         key: "might",
         label: "Might",
@@ -260,6 +267,13 @@ describe("sheetSections", () => {
         label: "Might modifier",
         type: "calculated",
         formula: "floor((might - 10) / 2)",
+        section: "Scores",
+      },
+      {
+        key: "grace",
+        label: "Grace",
+        type: "number",
+        display: "box",
         section: "Scores",
       },
       {
@@ -288,41 +302,41 @@ describe("sheetSections", () => {
       },
     ];
 
-    const keys = (fields: FieldDefinition[]) => fields.map((f) => f.key);
     expect(
       sheetSections(schema).map((section) => ({
         name: section.name,
-        boxes: keys(section.boxes),
-        pools: keys(section.pools),
-        cells: keys(section.cells),
-        tables: keys(section.tables),
-        blocks: keys(section.blocks),
+        runs: section.runs.map((run) => [
+          run.layout,
+          ...run.fields.map((f) => f.key),
+        ]),
       })),
     ).toEqual([
       {
         name: null,
-        boxes: [],
-        pools: [],
-        cells: ["luck"],
-        tables: [],
-        blocks: ["notes"],
+        runs: [
+          ["block", "notes"],
+          ["cells", "luck"],
+        ],
       },
       {
         name: "Scores",
-        boxes: ["might"],
-        pools: [],
-        // The modifier shows inside Might's box; the 0.12 option reads as a cell.
-        cells: ["wit"],
-        tables: [],
-        blocks: [],
+        runs: [
+          ["table", "shields"],
+          // The modifier shows inside Might's box, so the boxes stay together.
+          ["boxes", "might", "grace"],
+          // The 0.12 ability score option reads as a cell.
+          ["cells", "wit"],
+        ],
       },
       {
         name: "Combat",
-        boxes: [],
-        pools: ["health"],
-        cells: ["armor", "skills"],
-        tables: ["attacks"],
-        blocks: ["tactics"],
+        runs: [
+          ["cells", "armor"],
+          ["block", "tactics"],
+          ["table", "attacks"],
+          ["pools", "health"],
+          ["cells", "skills"],
+        ],
       },
     ]);
   });

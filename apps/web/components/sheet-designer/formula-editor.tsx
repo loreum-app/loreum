@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@loreum/ui/button";
+import { Combobox } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
 import {
@@ -19,7 +20,16 @@ export interface FormulaName {
   key: string;
   /** What the author reads: "Cooldown", "Attacks › DPS". */
   label: string;
+  /** The field's type, as the picker shows it: "Number". */
+  typeLabel: string;
+  /** Holds a number, dice, or a pool, so a formula can calculate with it. */
+  numeric: boolean;
+  /** A column of the row the formula is in. */
+  sameRow: boolean;
 }
+
+/** The most other fields shown as buttons; more go in a searchable list. */
+const MAX_FIELD_BUTTONS = 8;
 
 const FUNCTIONS: { name: string; hint: string }[] = [
   { name: "floor", hint: "Round down" },
@@ -53,7 +63,7 @@ const OPERATOR_WORDS: Record<string, string> = {
  */
 export function readableFormula(
   formula: string,
-  names: readonly FormulaName[],
+  names: readonly Pick<FormulaName, "key" | "label">[],
 ): string {
   const labels = new Map(names.map((n) => [n.key, n.label]));
   return formula.replace(
@@ -69,8 +79,9 @@ export function readableFormula(
 
 /**
  * A formula box with the names it reads, its live result for the record
- * the preview shows, buttons that insert fields and functions at the
- * cursor, and the checker's problem under it as the author types.
+ * the preview shows, controls that insert fields and functions at the
+ * cursor, and the checker's problem under it as the author types. The
+ * columns of the formula's own row come first, as buttons.
  */
 export function FormulaEditor({
   id,
@@ -86,7 +97,7 @@ export function FormulaEditor({
   label: string;
   value: string;
   onChange: (formula: string) => void;
-  /** The fields the formula can read, offered as insert buttons. */
+  /** The fields the formula can read, offered for inserting. */
   names: readonly FormulaName[];
   /** The checker's sentence about this formula, or null. */
   problem: string | null;
@@ -116,6 +127,12 @@ export function FormulaEditor({
 
   const problemId = `${id}-problem`;
   const readable = value.trim() ? readableFormula(value, names) : "";
+  const rowColumns = names.filter((name) => name.sameRow);
+  const otherFields = names
+    .filter((name) => !name.sameRow)
+    .sort((a, b) => Number(b.numeric) - Number(a.numeric));
+  const searchable = otherFields.length > MAX_FIELD_BUTTONS;
+  const buttons = searchable ? rowColumns : [...rowColumns, ...otherFields];
   return (
     <div className="space-y-2">
       <div className="space-y-1">
@@ -149,7 +166,7 @@ export function FormulaEditor({
       {!disabled && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Insert</span>
-          {names.map((name) => (
+          {buttons.map((name) => (
             <Button
               key={name.key}
               type="button"
@@ -161,6 +178,22 @@ export function FormulaEditor({
               {name.label}
             </Button>
           ))}
+          {searchable && (
+            <Combobox
+              options={otherFields.map((name) => ({
+                value: name.key,
+                label: name.label,
+                sublabel: name.typeLabel,
+              }))}
+              value=""
+              onValueChange={insert}
+              placeholder={rowColumns.length > 0 ? "Other fields" : "Fields"}
+              searchPlaceholder="Search fields..."
+              emptyMessage="No fields match."
+              finalFocus={box}
+              className="h-6 w-auto px-2 text-xs"
+            />
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button type="button" variant="ghost" size="xs" />}
