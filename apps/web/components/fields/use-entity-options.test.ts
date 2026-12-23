@@ -52,6 +52,13 @@ const ilsa = toEntityOption(
   "ashen-reach",
   entity({ id: "e3", name: "Ilsa Vane", type: "CHARACTER" }),
 );
+const relay = {
+  id: "q1",
+  name: "The Quiet Relay",
+  kind: "Quest",
+  entityTypeId: "QUEST",
+  href: "/projects/ashen-reach/quests/the-quiet-relay",
+};
 const all = [lance, tern, ilsa];
 
 describe("toEntityOption", () => {
@@ -77,6 +84,14 @@ describe("referenceCandidates", () => {
     expect(
       referenceCandidates({ entityTypeId: "CHARACTER" }, all, true),
     ).toEqual([ilsa]);
+  });
+
+  it("offers quests only to a field that refers to quests", () => {
+    const records = [...all, relay];
+    expect(
+      referenceCandidates({ entityTypeId: "QUEST" }, records, true),
+    ).toEqual([relay]);
+    expect(referenceCandidates({}, records, false)).toEqual(all);
   });
 
   it("offers every entity when the field has no target or its type was deleted", () => {

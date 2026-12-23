@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import type {
-  CalculatedValues,
-  FieldDefinition,
-  TableColumn,
-  TableRow,
+import {
+  QUEST_REF_TARGET,
+  type CalculatedValues,
+  type FieldDefinition,
+  type TableColumn,
+  type TableRow,
 } from "@loreum/types";
 import { DICE_PATTERN } from "@loreum/references";
 import {
@@ -51,7 +52,12 @@ import { referenceCandidates, type EntityOption } from "./use-entity-options";
  * never typed), and tables of rows.
  */
 
-const BUILT_IN_TARGETS = new Set(["CHARACTER", "LOCATION", "ORGANIZATION"]);
+const BUILT_IN_TARGETS = new Set<string>([
+  "CHARACTER",
+  "LOCATION",
+  "ORGANIZATION",
+  QUEST_REF_TARGET,
+]);
 
 /**
  * Creates a record from a link picker and selects it. Called with the
@@ -371,13 +377,15 @@ function CellInput({
             emptyMessage="No matching records."
             clearLabel={`Clear ${column.label.toLowerCase()}`}
             onCreate={
-              onCreateEntity &&
-              ((name) =>
-                onCreateEntity(
-                  targetExists ? target : undefined,
-                  name,
-                  onChange,
-                ))
+              // A quest is written on the Quests page.
+              onCreateEntity && target !== QUEST_REF_TARGET
+                ? (name) =>
+                    onCreateEntity(
+                      targetExists ? target : undefined,
+                      name,
+                      onChange,
+                    )
+                : undefined
             }
             createLabel="New record"
             disabled={entities === null}
