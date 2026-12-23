@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
+import { digestOf, excerptOf, textDigest } from "./view-text";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -136,6 +136,12 @@ export interface RecordSnapshot {
    * `rows` only while the stored order still matches this exactly.
    */
   expectedRows?: TableRows;
+  /**
+   * Updates of quests and conversations only: the keys of the rows the change
+   * added, by owned set. For a set listed here, `rows` holds only the rows the
+   * change altered or removed, and an undo leaves the set's other rows alone.
+   */
+  addedKeys?: TableRows;
 }
 
 export interface RecordRef {
@@ -1396,11 +1402,76 @@ function statusEntryView(snapshot: RecordSnapshot, row: Row): string {
 }
 
 /**
+ * The views of a record before and after an update. A quest's or
+ * conversation's views name only the cards, paths, and lines that differ,
+ * because one entry is stored for each small change to what can be hundreds
+ * of them.
+ */
+export function updateViews(
+  before: RecordSnapshot | null,
+  after: RecordSnapshot | null,
+): [Row | null, Row | null] {
+  if (!before || !after || !PART_TABLES[before.model]) {
+    return [viewOf(before), viewOf(after)];
+  }
+  const parts = changedParts(before, after);
+  return [viewOf(before, parts), viewOf(after, parts)];
+}
+
+/** The owned sets of the models whose rows have ids and texts of their own. */
+const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
+  Quest: ["questNode", "questNodeCharacter", "questPath"],
+  Conversation: ["conversationLine"],
+};
+
+/** The ids of the cards, paths, and lines that two snapshots don't share. */
+function changedParts(
+  before: RecordSnapshot,
+  after: RecordSnapshot,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const table of PART_TABLES[before.model] ?? []) {
+    const { changed, added } = rowDifference(
+      table,
+      before.rows[table] ?? [],
+      after.rows[table] ?? [],
+    );
+    // A card also changes with the characters that appear on it.
+    const key = table === "questNodeCharacter" ? "nodeId" : "id";
+    for (const row of [...changed, ...added]) ids.add(String(row[key]));
+  }
+  return ids;
+}
+
+/** The earlier rows that were altered or removed, and the rows that are new. */
+function rowDifference(
+  table: Table,
+  before: Row[],
+  after: Row[],
+): { changed: Row[]; added: Row[] } {
+  const keyOf = (row: Row) => JSON.stringify(keyWhere(table, row));
+  const content = (row: Row) => canonicalRows({ [table]: [row] });
+  const now = new Map(after.map((row) => [keyOf(row), row]));
+  const then = new Set(before.map(keyOf));
+  return {
+    changed: before.filter((row) => {
+      const current = now.get(keyOf(row));
+      return !current || content(current) !== content(row);
+    }),
+    added: after.filter((row) => !then.has(keyOf(row))),
+  };
+}
+
+/**
  * A flat, human-readable view of a snapshot for the history UI: the record's
  * own fields, its extension fields, referenced records by name, and its owned
- * links as name lists.
+ * links as name lists. With `parts`, only the cards, paths, and lines with
+ * those ids are listed.
  */
-export function viewOf(snapshot: RecordSnapshot | null): Row | null {
+export function viewOf(
+  snapshot: RecordSnapshot | null,
+  parts?: ReadonlySet<string>,
+): Row | null {
   if (!snapshot) return null;
   if (isOutlineModel(snapshot.model)) return outlineView(snapshot);
   const view: Row = {};
@@ -1442,19 +1513,15 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
     view.routeShapes = Object.fromEntries(
       [...snapshot.rows.mapRoute]
         .sort((a, b) => String(a.id).localeCompare(String(b.id)))
-        .map((row) => [
-          String(row.id),
-          createHash("sha256")
-            .update(JSON.stringify(row.waypoints))
-            .digest("base64url")
-            .slice(0, 16),
-        ]),
+        .map((row) => [String(row.id), digestOf(row.waypoints)]),
     );
   }
 
-  if (snapshot.model === "Quest") Object.assign(view, flowchartView(snapshot));
+  if (snapshot.model === "Quest") {
+    Object.assign(view, flowchartView(snapshot, parts));
+  }
   if (snapshot.model === "Conversation") {
-    Object.assign(view, linesView(snapshot));
+    Object.assign(view, linesView(snapshot, parts));
   }
 
   // A relationship's period reads as one phrase, like an other name's, in
@@ -1473,13 +1540,6 @@ function byRowId(a: Row, b: Row): number {
   return String(a.id).localeCompare(String(b.id));
 }
 
-function digestOf(value: unknown): string {
-  return createHash("sha256")
-    .update(JSON.stringify(value))
-    .digest("base64url")
-    .slice(0, 16);
-}
-
 const NODE_KIND: Record<string, string> = {
   STEP: "Step",
   CHOICE: "Choice",
@@ -1491,25 +1551,31 @@ const NODE_KIND: Record<string, string> = {
  * A quest's flowchart for the history view: its cards and paths by name,
  * ordered by id so that a rename in the text doesn't reorder them, and
  * digests that show a move or a change to what a card links to or makes
- * true. Descriptions are kept as text, because an undo by a player compares
- * the links in them (see isLinkRewrite in audit-ledger.service.ts).
+ * true. With `parts`, only the cards and paths with those ids are listed.
  */
-function flowchartView(snapshot: RecordSnapshot): Row {
-  // An UPDATE's stored restore data can lack the sets it didn't change, but
-  // a view is always made from a whole capture.
-  const nodes = [...(snapshot.rows.questNode ?? [])].sort(byRowId);
-  const paths = [...(snapshot.rows.questPath ?? [])].sort(byRowId);
+function flowchartView(
+  snapshot: RecordSnapshot,
+  parts?: ReadonlySet<string>,
+): Row {
+  const listed = (row: Row) => !parts || parts.has(String(row.id));
+  // An UPDATE's stored restore data lacks the rows it didn't change, but a
+  // view is always made from a whole capture.
+  const allNodes = snapshot.rows.questNode ?? [];
+  const nodes = allNodes.filter(listed).sort(byRowId);
+  const paths = (snapshot.rows.questPath ?? []).filter(listed).sort(byRowId);
   const characters = snapshot.rows.questNodeCharacter ?? [];
   const cardName = (node: Row) =>
     node.kind === "CONVERSATION"
       ? labelOf(snapshot, node.conversationId)
       : String(node.title || "Untitled card");
-  const names = new Map(nodes.map((node) => [node.id, cardName(node)]));
+  const names = new Map(allNodes.map((node) => [node.id, cardName(node)]));
   return {
     cards: nodes.map(
       (node) => `${cardName(node)} (${NODE_KIND[String(node.kind)]})`,
     ),
-    cardDescriptions: nodes.map((node) => node.description ?? ""),
+    cardDescriptions: nodes.map((node) =>
+      textDigest(String(node.description ?? "")),
+    ),
     cardLinks: digestOf(
       nodes.map((node) => [
         node.id,
@@ -1536,18 +1602,23 @@ function flowchartView(snapshot: RecordSnapshot): Row {
 }
 
 /** A conversation's lines for the history view; see flowchartView. */
-function linesView(snapshot: RecordSnapshot): Row {
-  const lines = [...(snapshot.rows.conversationLine ?? [])].sort(byRowId);
-  const byId = new Map(lines.map((line) => [line.id, line]));
+function linesView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
+  const allLines = snapshot.rows.conversationLine ?? [];
+  const lines = allLines
+    .filter((line) => !parts || parts.has(String(line.id)))
+    .sort(byRowId);
+  const byId = new Map(allLines.map((line) => [line.id, line]));
+  const textOf = (line: Row | undefined) =>
+    excerptOf(String(line?.text || "(no text yet)"));
   const phrase = (line: Row) => {
-    const text = String(line.text || "(no text yet)");
+    const text = textOf(line);
     switch (line.kind) {
       case "REPLY":
         return `Reply: ${text}`;
       case "ENDING":
         return `Ending: ${text}`;
       case "JUMP":
-        return `Jump to: ${String(byId.get(line.goesToId)?.text || "(no text yet)")}`;
+        return `Jump to: ${textOf(byId.get(line.goesToId))}`;
       default:
         return line.speakerId
           ? `${labelOf(snapshot, line.speakerId)}: ${text}`
@@ -1556,6 +1627,8 @@ function linesView(snapshot: RecordSnapshot): Row {
   };
   return {
     lines: lines.map(phrase),
+    // A change past the end of a line's excerpt shows only here.
+    lineTexts: lines.map((line) => textDigest(String(line.text))),
     lineDirections: digestOf(lines.map((line) => [line.id, line.direction])),
     lineOrder: digestOf(
       lines.map((line) => [line.id, line.parentId, line.sortOrder]),
@@ -2217,9 +2290,14 @@ async function relinkDetached(
  * its cards. Reversing an UPDATE keeps the rows of these sets that the
  * earlier state also has and writes them back in place, because deleting and
  * re-inserting them would delete their dependents too, such as the routes of
- * a map when only a pin was moved.
+ * a map when only a pin was moved. A conversation's lines refer to each other
+ * the same way.
  */
-const RESTORED_IN_PLACE = new Set<Table>(["mapPlacement", "questNode"]);
+const RESTORED_IN_PLACE = new Set<Table>([
+  "mapPlacement",
+  "questNode",
+  "conversationLine",
+]);
 
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
@@ -2239,9 +2317,14 @@ export async function restoreUpdated(
   // be deleted while no path leads to it.
   for (const table of INSERT_ORDER) {
     const scope = sets[table];
-    if (scope && toWrite[table] && !RESTORED_IN_PLACE.has(table)) {
-      await db(tx, table).deleteMany({ where: scope });
-    }
+    const rows = toWrite[table];
+    if (!scope || !rows || RESTORED_IN_PLACE.has(table)) continue;
+    const added = snapshot.addedKeys?.[table];
+    await db(tx, table).deleteMany({
+      where: added
+        ? { AND: [scope, anyOf(table, [...added, ...rows])] }
+        : scope,
+    });
   }
 
   for (const table of INSERT_ORDER) {
@@ -2254,26 +2337,16 @@ export async function restoreUpdated(
       continue;
     }
     if (scope) {
-      // Only rows the earlier state lacks are deleted; the rest are written
-      // back below.
-      await db(tx, table).deleteMany({
-        where: rows.length
-          ? {
-              AND: [
-                scope,
-                { NOT: { OR: rows.map((row) => keyWhere(table, row)) } },
-              ],
-            }
-          : scope,
+      await restoreInPlace(tx, projectId, table, scope, {
+        rows,
+        addedKeys: snapshot.addedKeys?.[table],
       });
+      continue;
     }
 
     for (const row of rows) {
       const where = keyWhere(table, row);
-      const data = writable(table, row);
-      for (const field of [...TABLE_KEY[table], "createdAt", "updatedAt"]) {
-        delete data[field];
-      }
+      const data = updateData(table, row);
       let updated: { count: number };
       try {
         updated = await db(tx, table).updateMany({ where, data });
@@ -2299,6 +2372,65 @@ export async function restoreUpdated(
       }
     }
   }
+}
+
+/** What an update writes to put a row back: all but its key and timestamps. */
+function updateData(table: Table, row: Row): Row {
+  const data = writable(table, row);
+  for (const field of [...TABLE_KEY[table], "createdAt", "updatedAt"]) {
+    delete data[field];
+  }
+  return data;
+}
+
+/** A filter for the rows with these keys; it matches none for no keys. */
+function anyOf(table: Table, keys: Row[]): Row {
+  const [key, ...others] = TABLE_KEY[table];
+  return others.length
+    ? { OR: keys.map((row) => keyWhere(table, row)) }
+    : { [key!]: { in: keys.map((row) => row[key!]) } };
+}
+
+/**
+ * Puts an owned set of RESTORED_IN_PLACE back to its earlier rows. The rows
+ * that were deleted come back first, because a changed row can refer to one,
+ * and the rows the change added go last, because deleting one also deletes
+ * the rows that still refer to it. Only the record's own rows are changed: an
+ * id that another record has used since is refused by insertRows.
+ */
+async function restoreInPlace(
+  tx: Tx,
+  projectId: string,
+  table: Table,
+  scope: Row,
+  { rows, addedKeys }: { rows: Row[]; addedKeys: Row[] | undefined },
+): Promise<void> {
+  const keyOf = (row: Row) => JSON.stringify(keyWhere(table, row));
+  const stored = new Set(
+    (
+      await db(tx, table).findMany({
+        where: { AND: [scope, anyOf(table, rows)] },
+        select: Object.fromEntries(TABLE_KEY[table].map((key) => [key, true])),
+      })
+    ).map(keyOf),
+  );
+  await insertRows(tx, projectId, {
+    [table]: rows.filter((row) => !stored.has(keyOf(row))),
+  });
+  for (const row of rows.filter((row) => stored.has(keyOf(row)))) {
+    await db(tx, table).updateMany({
+      where: { AND: [scope, keyWhere(table, row)] },
+      data: updateData(table, row),
+    });
+  }
+  await db(tx, table).deleteMany({
+    where: {
+      AND: [
+        scope,
+        addedKeys ? anyOf(table, addedKeys) : { NOT: anyOf(table, rows) },
+      ],
+    },
+  });
 }
 
 /** Rows keyed by id, in a form that compares equal for the same content. */
@@ -2401,14 +2533,77 @@ export async function deleteCreated(
  */
 export interface StoredRestore extends RecordSnapshot {
   fromView?: Partial<Record<Table, string[]>>;
+  /**
+   * What a delete took from quests and conversations. Kept apart from
+   * `cascade` and `pointers` because 0.13, which can run on this database
+   * after a rollback, has no such tables: it ignores this and restores the
+   * rest, where one unknown table would fail its whole undo.
+   */
+  questLinks?: Pick<RecordSnapshot, "cascade" | "pointers">;
 }
+
+const QUEST_TABLES: ReadonlySet<Table> = new Set([
+  "conversation",
+  "conversationLine",
+  "quest",
+  "questNode",
+  "questNodeCharacter",
+  "questPath",
+]);
+
+/** Moves what 0.13 can't read out of `cascade` and `pointers`. */
+function separateQuestLinks(snapshot: RecordSnapshot): StoredRestore {
+  const tables = Object.entries(snapshot.cascade) as [Table, Row[]][];
+  const cascade = (ofQuests: boolean): TableRows =>
+    Object.fromEntries(
+      tables.filter(
+        ([table, rows]) =>
+          QUEST_TABLES.has(table) === ofQuests && (!ofQuests || rows.length),
+      ),
+    );
+  const pointers = (ofQuests: boolean) =>
+    snapshot.pointers.filter(
+      ({ table }) => QUEST_TABLES.has(table) === ofQuests,
+    );
+  const questLinks = { cascade: cascade(true), pointers: pointers(true) };
+  const hasQuestLinks =
+    Object.keys(questLinks.cascade).length + questLinks.pointers.length > 0;
+  return {
+    ...snapshot,
+    cascade: cascade(false),
+    pointers: pointers(false),
+    ...(hasQuestLinks && { questLinks }),
+  };
+}
+
+/**
+ * Leaves out a work's format where an undo doesn't need it, because 0.13 has
+ * no such column and can't write a row that names it: an update that kept the
+ * format, and the deletion of a work with the default format, which the
+ * database fills in. Undoing any other change to a work needs 0.14.
+ */
+function withoutUnneededFormat(
+  snapshot: RecordSnapshot,
+  after: RecordSnapshot | null,
+): RecordSnapshot {
+  const work = snapshot.rows.work?.[0];
+  if (snapshot.model !== "Work" || !work) return snapshot;
+  const format = after ? after.rows.work?.[0]?.format : DEFAULT_WORK_FORMAT;
+  if (work.format !== format) return snapshot;
+  const { format: _, ...row } = work;
+  return { ...snapshot, rows: { ...snapshot.rows, work: [row] } };
+}
+
+/** The default of works.format in schema.prisma. */
+const DEFAULT_WORK_FORMAT: WorkFormat = "NOVEL";
 
 /**
  * The earlier state an UPDATE's undo writes back: the record's own rows, and
  * only those owned sets (tags, names, status changes, and so on) the change
  * altered. An undo then restores only what the change changed, so a set it
  * did not touch can't block it, for example a status change whose event was
- * deleted since.
+ * deleted since. Of a quest's cards and paths and a conversation's lines, it
+ * is only the rows the change altered (see RecordSnapshot.addedKeys).
  */
 export function changedRowsOnly(
   before: RecordSnapshot,
@@ -2416,24 +2611,43 @@ export function changedRowsOnly(
 ): RecordSnapshot {
   if (!after) return before;
   const sets = ownedSets(before.model, before.targetId);
+  const partTables = PART_TABLES[before.model];
   const rows: TableRows = {};
+  const addedKeys: TableRows = {};
   for (const [name, list] of Object.entries(before.rows)) {
     const table = name as Table;
+    if (partTables?.includes(table)) {
+      const { changed, added } = rowDifference(
+        table,
+        list,
+        after.rows[table] ?? [],
+      );
+      if (changed.length + added.length === 0) continue;
+      rows[table] = changed;
+      addedKeys[table] = added.map((row) => keyWhere(table, row));
+      continue;
+    }
     const unchanged =
       table in sets &&
       canonicalRows({ [table]: list }) ===
         canonicalRows({ [table]: after.rows[table] ?? [] });
     if (!unchanged) rows[table] = list;
   }
-  return { ...before, rows };
+  return { ...before, rows, ...(partTables && { addedKeys }) };
 }
 
+/**
+ * Restore data in its stored form; expandStored reverses it. `after` is the
+ * record as an update left it, and null for a delete.
+ */
 export function compactForStorage(
-  snapshot: RecordSnapshot,
+  full: RecordSnapshot,
   view: Row | null,
+  after: RecordSnapshot | null,
 ): StoredRestore {
   // Outline rows are lists of ids and positions; the view holds only names.
-  if (!view || isOutlineModel(snapshot.model)) return snapshot;
+  if (!view || isOutlineModel(full.model)) return full;
+  const snapshot = separateQuestLinks(withoutUnneededFormat(full, after));
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const rows: TableRows = {};
   const fromView: Partial<Record<Table, string[]>> = {};
@@ -2463,9 +2677,9 @@ export function expandStored(
   stored: StoredRestore,
   view: Row | null,
 ): RecordSnapshot {
-  if (!stored.fromView) return stored;
+  const { fromView = {}, questLinks, ...snapshot } = stored;
   const rows: TableRows = { ...stored.rows };
-  for (const [name, fields] of Object.entries(stored.fromView)) {
+  for (const [name, fields] of Object.entries(fromView)) {
     const table = name as Table;
     const row = { ...rows[table]![0] };
     for (const field of fields ?? []) {
@@ -2476,7 +2690,12 @@ export function expandStored(
     }
     rows[table] = [row];
   }
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- fromView is storage-only
-  const { fromView, ...snapshot } = stored;
-  return { ...snapshot, rows };
+  return {
+    ...snapshot,
+    rows,
+    ...(questLinks && {
+      cascade: { ...snapshot.cascade, ...questLinks.cascade },
+      pointers: [...snapshot.pointers, ...questLinks.pointers],
+    }),
+  };
 }

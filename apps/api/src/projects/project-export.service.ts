@@ -450,7 +450,8 @@ type SnapshotRow = Record<string, unknown>;
 
 /**
  * The rows and cleared pointers in a stored snapshot (see RecordSnapshot):
- * its own rows and cascade, and its pointers. Anything unexpected is read as
+ * its own rows and cascade, and its pointers, with those of quests and
+ * conversations (see StoredRestore.questLinks). Anything unexpected is read as
  * empty rather than trusted.
  */
 function snapshotRows(stored: unknown): {
@@ -461,9 +462,12 @@ function snapshotRows(stored: unknown): {
   const pointers: { table: Table; keys: string[] }[] = [];
   if (!stored || typeof stored !== "object") return { rows, pointers };
   const snapshot = stored as Partial<
-    Record<"rows" | "cascade" | "pointers", unknown>
+    Record<"rows" | "cascade" | "pointers" | "questLinks", unknown>
   >;
-  for (const group of [snapshot.rows, snapshot.cascade]) {
+  const questLinks = (snapshot.questLinks ?? {}) as Partial<
+    Record<"cascade" | "pointers", unknown>
+  >;
+  for (const group of [snapshot.rows, snapshot.cascade, questLinks.cascade]) {
     if (!group || typeof group !== "object") continue;
     for (const [table, list] of Object.entries(group)) {
       if (table in ROW_HOLDER && Array.isArray(list)) {
@@ -471,8 +475,9 @@ function snapshotRows(stored: unknown): {
       }
     }
   }
-  if (Array.isArray(snapshot.pointers)) {
-    for (const pointer of snapshot.pointers as Partial<PointerRestore>[]) {
+  for (const list of [snapshot.pointers, questLinks.pointers]) {
+    if (!Array.isArray(list)) continue;
+    for (const pointer of list as Partial<PointerRestore>[]) {
       if (
         pointer.table &&
         pointer.table in ROW_HOLDER &&

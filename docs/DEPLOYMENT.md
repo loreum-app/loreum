@@ -343,8 +343,10 @@ note and needs a maintenance window.
   Before rolling back to 0.13.0, set `QUESTS_ENABLED=false` and restart the
   0.14.0 slot's API. Quests stay stored, but 0.13.0 leaves them out of
   exports and can't undo changes to them. Undoing the deletion of a
-  character, place, or event there doesn't reconnect the quests that named
-  it.
+  character, place, event, work, or part of a work there doesn't reconnect
+  the quests that named it. 0.13.0 also can't undo two changes to works made
+  under 0.14.0, and answers 500: a change of a work's format, and the
+  deletion of a work in a format other than novel.
 
 - **0.13.0:** Expand-only migrations and no maintenance window.
   Do these in order.
