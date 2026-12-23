@@ -83,6 +83,7 @@ import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { PersonAvatar } from "../person-avatar";
 import { TryConversation } from "../try-it/try-conversation";
+import { SaveStatus } from "../save-status";
 import { UnsavedChanges } from "../unsaved-changes";
 import { ConversationDetailsDialog } from "./conversation-details-dialog";
 import { ConversationTree } from "./conversation-tree";
@@ -561,8 +562,8 @@ function Header({
         {conversation.name}
       </h1>
       <Speakers />
-      {snapshot.saving && (
-        <span className="text-xs text-muted-foreground">Saving...</span>
+      {!readOnly && snapshot.failed.length === 0 && (
+        <SaveStatus saving={snapshot.saving} />
       )}
       <div className="flex flex-wrap items-center gap-1 max-sm:w-full sm:ml-auto sm:gap-1.5">
         {!readOnly && (

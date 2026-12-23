@@ -114,7 +114,7 @@ export function PhraseList({
       {chosen.length < QUEST_LIMITS.phrases && (
         <Combobox
           id={pickerId}
-          className="w-auto border-transparent bg-transparent px-0 font-medium before:mr-0.5 before:text-base before:leading-none before:content-['+'] hover:text-foreground dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden"
+          className="-ml-2 w-auto border-transparent bg-transparent px-2 font-medium before:mr-0.5 before:text-base before:leading-none before:content-['+'] hover:text-foreground dark:bg-transparent [&>svg]:hidden"
           options={phrases
             .filter(({ text }) => !chosen.some((c) => samePhrase(c, text)))
             .map(({ text }) => ({ value: text, label: text }))}

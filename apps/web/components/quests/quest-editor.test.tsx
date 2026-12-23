@@ -186,6 +186,39 @@ describe("a quest on a phone", () => {
     expect(title).toHaveValue("Fly out ");
   });
 
+  it("shows the quest to players only once that is confirmed, and hides it at once", async () => {
+    stored = { ...stored, shownToPlayers: false };
+    await renderEditor();
+    fireEvent.click(button("Quest details"));
+    const shown = await screen.findByRole("switch");
+
+    fireEvent.click(shown);
+    const dialog = await screen.findByRole("dialog", {
+      name: /^Show "The Quiet Relay" to your/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: /^Show "The Quiet Relay"/ }),
+      ).toBeNull(),
+    );
+    expect(sent).toEqual([]);
+    expect(shown).not.toBeChecked();
+
+    fireEvent.click(shown);
+    fireEvent.click(await screen.findByRole("button", { name: /^Show to / }));
+    await waitFor(() => expect(sent).toEqual([{ shownToPlayers: true }]));
+
+    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { shownToPlayers: true },
+        { shownToPlayers: false },
+      ]),
+    );
+  });
+
   it("says that the world has no works to be part of", async () => {
     await renderEditor();
     fireEvent.click(button("Quest details"));

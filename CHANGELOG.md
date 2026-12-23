@@ -11,6 +11,8 @@ Quests as flowcharts, conversations with branching replies, and works named for 
 - Choices can depend on what happened earlier, or on a note such as a skill check, and the flowchart shows which paths lead nowhere yet.
 - On a phone, a quest is a list of its cards with the same editing.
 - Quests start hidden; when you show one, players see its summary, giver, status, and reward, and never the flowchart.
+- Loreum asks you to confirm before players can see a quest.
+- Dragging a path from a card and letting go over empty space adds the next card there.
 - Quests can be linked from text, found in search, and undone from the history.
 - A quest can belong to a part of a work, such as a mission.
 

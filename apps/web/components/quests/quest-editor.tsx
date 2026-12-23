@@ -128,7 +128,9 @@ function Notice({ editor }: { editor: QuestEditing }) {
 }
 
 /** A card waiting for its conversation to be picked. */
-type PendingCard = { from: PathRow } | { at: { x: number; y: number } };
+type PendingCard =
+  | { from: PathRow; at?: { x: number; y: number } }
+  | { from?: undefined; at: { x: number; y: number } };
 
 /** Edits one quest: its flowchart, or the same cards as a list, and a panel. */
 export function QuestEditor({
@@ -187,12 +189,12 @@ export function QuestEditor({
     where: PendingCard,
     conversationId?: string,
   ) => {
-    const from = "from" in where ? where.from : undefined;
+    const { from } = where;
     const source = quest.nodes.find((node) => node.id === from?.nodeId);
-    const at =
-      "at" in where
-        ? where.at
-        : { x: (source?.x ?? 0) + COLUMN_STEP, y: source?.y ?? 0 };
+    const at = where.at ?? {
+      x: (source?.x ?? 0) + COLUMN_STEP,
+      y: source?.y ?? 0,
+    };
     const added = addCard({
       kind,
       ...freePosition(quest, at),
@@ -206,7 +208,11 @@ export function QuestEditor({
   };
   const add = (kind: QuestNodeKind, where: PendingCard) =>
     kind === "CONVERSATION" ? setPending(where) : place(kind, where);
-  const addNext = (kind: QuestNodeKind, from: PathRow) => add(kind, { from });
+  const addNext = (
+    kind: QuestNodeKind,
+    from: PathRow,
+    at?: { x: number; y: number },
+  ) => add(kind, { from, at });
   /** From the list, where no place on the flowchart is in view. */
   const addAtEnd = (kind: QuestNodeKind) =>
     add(kind, {
@@ -455,7 +461,7 @@ export function QuestEditor({
                         }
                         onAdd={addAtEnd}
                       />
-                      <div className="ml-auto flex">
+                      <div className="ml-auto flex items-center">
                         <UndoButtons editor={editor} />
                       </div>
                     </>

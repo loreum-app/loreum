@@ -37,9 +37,12 @@ export function PanelRow({
   );
 }
 
-/** Classes that show a Combobox as plain text at the end of a panel line. */
+/**
+ * Classes that show a Combobox as plain text at the end of a panel line. The
+ * negative margin keeps the text at the line's edge, with its padding outside.
+ */
 export const inlinePickerClass =
-  "h-8 w-auto max-w-full border-transparent px-0 hover:underline dark:bg-transparent [&>svg]:hidden";
+  "-mr-2 h-8 w-auto max-w-[calc(100%+0.5rem)] border-transparent px-2 dark:bg-transparent [&>svg]:hidden";
 
 /**
  * A panel line whose value is one record, picked from a list. `selected`

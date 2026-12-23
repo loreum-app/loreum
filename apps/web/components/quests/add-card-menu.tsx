@@ -22,13 +22,45 @@ export function AddCardMenu({
     <DropdownMenu>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent align="end" className="w-44">
-        {CARD_KINDS.map(({ kind, label, icon: Icon }) => (
-          <DropdownMenuItem key={kind} onClick={() => onAdd(kind)}>
-            <Icon />
-            {label}
-          </DropdownMenuItem>
-        ))}
+        <CardKindItems onAdd={onAdd} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** The same menu, opened at a point on the screen. Closed without a point. */
+export function AddCardMenuAt({
+  point,
+  onAdd,
+  onClose,
+}: {
+  point: { x: number; y: number } | null;
+  onAdd: (kind: QuestNodeKind) => void;
+  onClose: () => void;
+}) {
+  return (
+    <DropdownMenu
+      open={point !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
+      <DropdownMenuContent
+        aria-label="Add a card"
+        anchor={{
+          getBoundingClientRect: () => new DOMRect(point?.x, point?.y, 0, 0),
+        }}
+        className="w-44"
+      >
+        <CardKindItems onAdd={onAdd} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CardKindItems({ onAdd }: { onAdd: (kind: QuestNodeKind) => void }) {
+  return CARD_KINDS.map(({ kind, label, icon: Icon }) => (
+    <DropdownMenuItem key={kind} onClick={() => onAdd(kind)}>
+      <Icon />
+      {label}
+    </DropdownMenuItem>
+  ));
 }

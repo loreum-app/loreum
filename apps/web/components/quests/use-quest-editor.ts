@@ -42,6 +42,8 @@ export interface QuestEditing {
   canRedo: boolean;
   /** Deletes the quest once waiting changes are saved. */
   remove: () => Promise<void>;
+  /** Whether a change is on its way to the server. */
+  saving: boolean;
   /** Changes that couldn't be saved and no longer show. */
   failed: readonly UnsavedGroup<QuestChange>[];
   retry: (groupId: number) => void;
@@ -153,5 +155,5 @@ export function useQuestEditor({
     }),
     [queue, projectSlug],
   );
-  return { quest, ...state, ...actions };
+  return { quest, saving, ...state, ...actions };
 }

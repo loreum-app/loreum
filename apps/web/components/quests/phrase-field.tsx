@@ -175,7 +175,7 @@ export function PhraseField({
           createNeedsQuery
           createOnEnter
           maxLength={QUEST_LIMITS.phraseLength}
-          className="h-7 w-auto border-transparent px-0 dark:bg-transparent [&>svg]:hidden"
+          className="-ml-2 h-7 w-auto border-transparent px-2 dark:bg-transparent [&>svg]:hidden"
         />
       )}
     </div>

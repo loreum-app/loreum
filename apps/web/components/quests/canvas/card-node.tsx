@@ -26,7 +26,7 @@ import {
 import { cn } from "@/lib/utils";
 
 /** How far below a card's top its own connection points are. */
-const TITLE_LINE = 38;
+export const TITLE_LINE = 38;
 
 export type CardNodeType = Node<
   {

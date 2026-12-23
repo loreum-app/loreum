@@ -38,6 +38,7 @@ import {
 import { SideField } from "@/components/quests/path-fields";
 import { PersonAvatar } from "@/components/quests/person-avatar";
 import { PhraseField } from "@/components/quests/phrase-field";
+import { ShowQuestDialog } from "@/components/quests/show-quest-dialog";
 import { audienceLabel, roleLabel } from "@/lib/members";
 import { QUEST_STATUS_LABELS, QUEST_STATUSES } from "@/lib/quests/list";
 import type { QuestChoices } from "@/lib/quests/use-quest-choices";
@@ -321,6 +322,7 @@ export function QuestDetailsPanel({
   readOnly: boolean;
 }) {
   const [deleting, setDeleting] = useState(false);
+  const [showing, setShowing] = useState(false);
   const audience = audienceLabel(worldKind);
   const author = roleLabel(worldKind, "AUTHOR");
   return (
@@ -409,7 +411,9 @@ export function QuestDetailsPanel({
             <Switch
               id="quest-details-shown"
               checked={quest.shownToPlayers}
-              onCheckedChange={(shownToPlayers) => onChange({ shownToPlayers })}
+              onCheckedChange={(shown) =>
+                shown ? setShowing(true) : onChange({ shownToPlayers: false })
+              }
             />
           )}
         </PanelRow>
@@ -474,6 +478,13 @@ export function QuestDetailsPanel({
         onSave={(level) => onChange({ recommendedLevel: level || null })}
       />
       <ChoicesError choices={choices} />
+      <ShowQuestDialog
+        open={showing}
+        onOpenChange={setShowing}
+        questName={quest.name}
+        audience={audience}
+        onConfirm={() => onChange({ shownToPlayers: true })}
+      />
       <ConfirmDeleteDialog
         open={deleting}
         onOpenChange={setDeleting}

@@ -2,6 +2,7 @@
 
 import { Redo2, TriangleAlert, Undo2 } from "lucide-react";
 import { Button } from "@loreum/ui/button";
+import { SaveStatus } from "@/components/quests/save-status";
 import type { QuestEditing } from "@/components/quests/use-quest-editor";
 import { cn } from "@/lib/utils";
 
@@ -9,11 +10,13 @@ import { cn } from "@/lib/utils";
 export const toolbarClass =
   "pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card p-1";
 
-export function UndoButtons({
-  editor,
-}: {
-  editor: Pick<QuestEditing, "undo" | "redo" | "canUndo" | "canRedo">;
-}) {
+export type UndoableEditor = Pick<
+  QuestEditing,
+  "undo" | "redo" | "canUndo" | "canRedo" | "saving" | "failed"
+>;
+
+/** Undo and redo, and whether the changes are saved. */
+export function UndoButtons({ editor }: { editor: UndoableEditor }) {
   return (
     <>
       <Button
@@ -34,6 +37,7 @@ export function UndoButtons({
       >
         <Redo2 />
       </Button>
+      {editor.failed.length === 0 && <SaveStatus saving={editor.saving} />}
     </>
   );
 }

@@ -30,9 +30,11 @@ import {
   type QuestNodeKind,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
+import { AddCardMenuAt } from "@/components/quests/add-card-menu";
 import {
   CardActions,
   CardNode,
+  TITLE_LINE,
   type CardNodeType,
 } from "@/components/quests/canvas/card-node";
 import {
@@ -42,10 +44,10 @@ import {
 import {
   DeadEndButton,
   toolbarClass,
+  type UndoableEditor,
   UndoButtons,
 } from "@/components/quests/edit-buttons";
 import { CARD_KINDS } from "@/components/quests/icons";
-import type { QuestEditing } from "@/components/quests/use-quest-editor";
 import {
   CARD_WIDTH,
   cardHeight,
@@ -68,6 +70,11 @@ const FIT = {
   padding: { top: "84px", right: "36px", bottom: "84px", left: "36px" },
 } as const;
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 /** What the browser knows about a card and the quest doesn't. */
 interface LocalCard {
   measured?: { width?: number; height?: number };
@@ -81,7 +88,7 @@ export interface QuestCanvasProps {
   quest: Quest;
   selection: Selection;
   readOnly: boolean;
-  editor: Pick<QuestEditing, "undo" | "redo" | "canUndo" | "canRedo">;
+  editor: UndoableEditor;
   /** Reports single cards that became selected or unselected. */
   onToggleCards: (changes: { id: string; selected: boolean }[]) => void;
   onSelectPath: (path: PathKey) => void;
@@ -90,9 +97,9 @@ export interface QuestCanvasProps {
   onDelete: () => void;
   onChange: (change: QuestFlowChange, done?: string) => void;
   onConnect: (row: PathRow, toNodeId: string | null) => void;
-  /** Adds a card at a point, or after a path. */
-  onAddAt: (kind: QuestNodeKind, at: { x: number; y: number }) => void;
-  onAddNext: (kind: QuestNodeKind, from: PathRow) => void;
+  /** Adds a card at a point, or after a path, beside its card or at a point. */
+  onAddAt: (kind: QuestNodeKind, at: Point) => void;
+  onAddNext: (kind: QuestNodeKind, from: PathRow, at?: Point) => void;
   deadEndCount: number;
   onShowDeadEnd: () => void;
   /** A card to bring into view. A new object asks again for the same card. */
@@ -142,7 +149,10 @@ function Canvas({
   const flow = useReactFlow<CardNodeType, PathEdgeType>();
   const container = useRef<HTMLDivElement>(null);
   const [locals, setLocals] = useState<LocalCards>(new Map());
+  /** A path let go over empty space, and where on the screen. */
+  const [dropped, setDropped] = useState<{ row: PathRow; point: Point }>();
 
+  const full = quest.nodes.length >= QUEST_LIMITS.nodes;
   const open = openPathOf(selection);
   const selectedIds = selection.kind === "cards" ? selection.ids : null;
   const cards = useMemo(
@@ -275,19 +285,21 @@ function Canvas({
   };
 
   // The library connects near a connection point. A path dropped anywhere
-  // else on a card connects to that card too.
+  // else on a card connects to that card too, and one dropped on empty space
+  // offers to add the card it leads to.
   const handleConnectEnd: OnConnectEnd = (event, connection) => {
     if (connection.isValid || !connection.fromHandle) return;
     const point = "changedTouches" in event ? event.changedTouches[0] : event;
     if (!point) return;
-    const target = document
-      .elementFromPoint(point.clientX, point.clientY)
-      ?.closest(".react-flow__node")
-      ?.getAttribute("data-id");
+    const under = document.elementFromPoint(point.clientX, point.clientY);
+    const target = under?.closest(".react-flow__node")?.getAttribute("data-id");
     const { nodeId, id } = connection.fromHandle;
     const row = rowAt(nodeId, id);
-    if (row && target && target !== nodeId && target !== row.toNodeId) {
-      onConnect(row, target);
+    if (!row) return;
+    if (target) {
+      if (target !== nodeId && target !== row.toNodeId) onConnect(row, target);
+    } else if (under?.closest(".quest-flow") && !full) {
+      setDropped({ row, point: { x: point.clientX, y: point.clientY } });
     }
   };
 
@@ -392,7 +404,6 @@ function Canvas({
     () => ({ openPath: onOpenPath, addNext: onAddNext }),
     [onOpenPath, onAddNext],
   );
-  const full = quest.nodes.length >= QUEST_LIMITS.nodes;
 
   return (
     <div ref={container} className="relative size-full overflow-hidden">
@@ -429,6 +440,15 @@ function Canvas({
           />
         </ReactFlow>
       </CardActions.Provider>
+      <AddCardMenuAt
+        point={dropped?.point ?? null}
+        onClose={() => setDropped(undefined)}
+        onAdd={(kind) => {
+          if (!dropped) return;
+          const { x, y } = flow.screenToFlowPosition(dropped.point);
+          onAddNext(kind, dropped.row, { x, y: y - TITLE_LINE });
+        }}
+      />
       {!readOnly && (
         <div className="pointer-events-none absolute inset-x-4 top-4 flex xl:left-9 xl:top-5">
           <div
