@@ -177,6 +177,25 @@ describe("ImportQuests", () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
+  it("offers to remove an old type that has no records", async () => {
+    serve({ ...PREVIEW, quests: [], changedRecords: 0 });
+    const { container, onImported } = renderBanner();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove the old type" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+
+    expect(dialog).toHaveTextContent(
+      "These fields will refer to quests: Sessions: Quest.",
+    );
+    expect(dialog).not.toHaveTextContent("These become quests");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+    expect(requests()).toEqual(["dry run", "move"]);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
   it("keeps the dialog open with the reason when the move is refused", async () => {
     serve(PREVIEW, async () => {
       throw new ApiError(409, null, "Another change is in progress.");
