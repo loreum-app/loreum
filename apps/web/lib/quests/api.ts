@@ -122,6 +122,29 @@ export function isMissing(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
+/**
+ * Reads a quest or conversation again. After a rename by someone else, or one
+ * whose answer was lost, its slug leads nowhere or to another record, so it
+ * is found in the list by its id.
+ */
+export async function findAgain<T extends { id: string }>(
+  { id, slug }: { id: string; slug: string },
+  read: (slug: string) => Promise<T>,
+  list: () => Promise<{ id: string; slug: string }[]>,
+): Promise<T> {
+  let missing: unknown;
+  try {
+    const record = await read(slug);
+    if (record.id === id) return record;
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    missing = error;
+  }
+  const renamed = (await list()).find((record) => record.id === id);
+  if (!renamed) throw missing ?? new Error("The record no longer exists.");
+  return read(renamed.slug);
+}
+
 /** "Couldn't <action>." with the API's reason when it gave one. */
 export function failureMessage(error: unknown, action: string): string {
   return error instanceof ApiError && error.message

@@ -2,17 +2,18 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Quest } from "@loreum/types";
-import { clearDraft, draftKey, readDraft, writeDraft } from "@/lib/drafts";
+import { clearRecordDrafts, draftKey } from "@/lib/drafts";
 import {
   changeFlow,
   deleteQuest,
+  findAgain,
   getQuest,
+  listQuests,
   undoHistoryEntry,
   updateQuest,
 } from "@/lib/quests/api";
 import {
   createChangeQueue,
-  isUnsavedChanges,
   type QueueNotice,
   type UnsavedGroup,
 } from "@/lib/quests/change-queue";
@@ -25,6 +26,7 @@ import {
   type QuestLookups,
 } from "@/lib/quests/changes";
 import { isAuthorQuest } from "@/lib/quests/list";
+import { NO_DRAFT, openUnsavedDraft } from "@/lib/quests/unsaved-draft";
 
 export interface QuestEditing {
   /** The quest with every change made so far, saved or not. */
@@ -58,29 +60,34 @@ function openQuest(
   startingLookups: QuestLookups,
 ) {
   let lookups = startingLookups;
-  const key = draftKey(projectId, initial.id, "quest");
-  const draft = readOnly ? undefined : readDraft(key);
+  const draft = readOnly
+    ? NO_DRAFT
+    : openUnsavedDraft(draftKey(projectId, initial.id, "quest"), isQuestChange);
   const queue = createChangeQueue<Quest, QuestChange>({
     saved: initial,
     rows: QUEST_ROWS,
     apply: (quest, change) => applyChange(quest, change, lookups),
     refuse: pastQuestLimit,
-    draft: isUnsavedChanges(draft, isQuestChange) ? draft : [],
+    draft: draft.found,
     storage: {
       save: (slug, change) =>
         change.kind === "flow"
           ? changeFlow(projectSlug, slug, change.flow)
           : updateQuest(projectSlug, slug, change.details),
       undo: (entryId) => undoHistoryEntry(projectSlug, entryId),
-      reload: async (slug) => {
-        const quest = await getQuest(projectSlug, slug);
+      reload: async (record) => {
+        const quest = await findAgain(
+          record,
+          (slug) => getQuest(projectSlug, slug),
+          () => listQuests(projectSlug),
+        );
         if (!isAuthorQuest(quest)) {
           throw new Error("The quest came back without its flowchart.");
         }
         return quest;
       },
-      writeDraft: (changes) => writeDraft(key, changes),
-      clearDraft: () => clearDraft(key),
+      writeDraft: draft.write,
+      clearDraft: () => clearRecordDrafts([initial.id]),
     },
   });
   return {

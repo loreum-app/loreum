@@ -1,3 +1,5 @@
+import { phraseKey } from "@loreum/references";
+
 /*
  * What a change to a quest or a conversation does to its rows (cards, paths,
  * lines, and the record's own details). It answers what a change that wasn't
@@ -64,11 +66,24 @@ function withoutFields(
   return kept.length > 0 ? { ...Object.fromEntries(kept), id: input.id } : null;
 }
 
-/** Lists hold ids or phrases, whose order means nothing. */
+/**
+ * A value as the API stores it: text trimmed, with empty text as none, and a
+ * list of ids or phrases without empty or repeated ones. The order of a list
+ * means nothing.
+ */
+function asStored(value: unknown): unknown {
+  if (typeof value === "string") return value.trim() || null;
+  if (!Array.isArray(value)) return value ?? null;
+  const byKey = new Map<string, string>();
+  for (const text of value as string[]) {
+    const key = phraseKey(text);
+    if (key && !byKey.has(key)) byKey.set(key, text.trim());
+  }
+  return [...byKey.values()].sort();
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
-  const comparable = (value: unknown) =>
-    JSON.stringify(Array.isArray(value) ? [...value].sort() : (value ?? null));
-  return comparable(a) === comparable(b);
+  return JSON.stringify(asStored(a)) === JSON.stringify(asStored(b));
 }
 
 /** Lists what a change does, without changing it. */
@@ -151,7 +166,8 @@ export function withoutSuperseded<Saved, Change>(
   return rows.rewrite(
     change,
     (input) => {
-      if (deleted.has(input.id)) return null;
+      const uses = [input.id, ...rows.refersTo(input)];
+      if (uses.some((id) => id != null && deleted.has(id))) return null;
       // A row's creation stays whole; its other fields are still needed.
       if (rows.creates(input)) return input;
       const replaced = fields.get(input.id);

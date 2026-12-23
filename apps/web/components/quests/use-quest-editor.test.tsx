@@ -59,7 +59,7 @@ beforeEach(() => {
   });
 });
 
-function renderEditor() {
+function renderEditor(readOnly = false) {
   const initial = stored;
   return renderHook(() =>
     useQuestEditor({
@@ -67,7 +67,7 @@ function renderEditor() {
       projectSlug: "reach",
       initial,
       lookups,
-      readOnly: false,
+      readOnly,
     }),
   );
 }
@@ -175,6 +175,106 @@ describe("editing a quest", () => {
     first.unmount();
     stored = { ...stored, reward: "A ship", giver: null };
     expect(renderEditor().result.current.failed).toEqual([]);
+  });
+
+  it("forgets a stored change that was saved, even when nothing is edited", async () => {
+    refusal = new ApiError(500, null, "");
+    const reward = { kind: "details" as const, details: { reward: "A ship" } };
+    const first = renderEditor();
+    act(() => void first.result.current.change(reward));
+    await waitFor(() => expect(first.result.current.failed).toHaveLength(1));
+    first.unmount();
+    stored = { ...stored, reward: "A ship" };
+    renderEditor().unmount();
+    // Someone else changes it later.
+    stored = { ...stored, reward: "Two ships" };
+    expect(renderEditor().result.current.failed).toEqual([]);
+  });
+
+  it("keeps unsaved changes for later while the world is read-only", async () => {
+    refusal = new ApiError(403, null, "This world is read-only.");
+    const first = renderEditor();
+    act(() => void first.result.current.change(rename("fly", "Fly out")));
+    await waitFor(() => expect(first.result.current.failed).toHaveLength(1));
+    first.unmount();
+    const reader = renderEditor(true);
+    expect(reader.result.current.failed).toEqual([]);
+    reader.unmount();
+    expect(renderEditor().result.current.failed).toHaveLength(1);
+  });
+
+  it("keeps what another tab couldn't save when this one saves", async () => {
+    const other = renderEditor();
+    const { result } = renderEditor();
+    refusal = new ApiError(500, null, "");
+    act(() => void other.result.current.change(rename("fly", "Fly out")));
+    await waitFor(() => expect(other.result.current.failed).toHaveLength(1));
+    act(() => void result.current.change(rename("board", "Kept")));
+    await waitFor(() => expect(titleOf(stored, "board")).toBe("Kept"));
+    await waitFor(() =>
+      expect(titleOf(result.current.quest, "board")).toBe("Kept"),
+    );
+    expect(renderEditor().result.current.failed).toMatchObject([
+      { changes: [{ change: rename("fly", "Fly out") }] },
+    ]);
+  });
+
+  it("forgets a path that couldn't be saved once its card is deleted", async () => {
+    const { result } = renderEditor();
+    const deal = pathRows(result.current.quest, "sable").find(
+      (row) => row.label === "Offers a deal",
+    )!;
+    refusal = new ApiError(400, null, "No.");
+    act(
+      () =>
+        void result.current.change({
+          kind: "flow",
+          flow: connect(deal, "board"),
+        }),
+    );
+    await waitFor(() => expect(result.current.failed).toHaveLength(1));
+    act(
+      () =>
+        void result.current.change({
+          kind: "flow",
+          flow: { deleteNodeIds: ["board"] },
+        }),
+    );
+    expect(result.current.failed).toEqual([]);
+  });
+
+  it("finds a quest whose rename was saved without an answer", async () => {
+    const { result } = renderEditor();
+    vi.mocked(apiWithHistoryEntry).mockImplementationOnce(async () => {
+      stored = { ...stored, name: "The Loud Relay", slug: "the-loud-relay" };
+      throw new TypeError("Failed to fetch");
+    });
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/projects/reach/quests") return [stored] as never;
+      if (path === `/projects/reach/quests/${stored.slug}`)
+        return stored as never;
+      throw new ApiError(404, null, "Quest not found");
+    });
+    act(
+      () =>
+        void result.current.change({
+          kind: "details",
+          details: { name: "The Loud Relay" },
+        }),
+    );
+    await waitFor(() =>
+      expect(result.current.quest.slug).toBe("the-loud-relay"),
+    );
+    expect(result.current.failed).toEqual([]);
+    act(() => void result.current.change(rename("fly", "Fly out")));
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          path: "/projects/reach/quests/the-loud-relay/flow",
+          body: { nodes: [{ id: "fly", title: "Fly out" }] },
+        },
+      ]),
+    );
   });
 
   it("refuses a card past the limit without sending it", async () => {
@@ -300,6 +400,11 @@ describe("undo and redo", () => {
 
   it("loads a renamed quest from its old address after undoing the rename", async () => {
     const { result } = renderEditor();
+    // The API gives a renamed quest a new address.
+    vi.mocked(apiWithHistoryEntry).mockResolvedValueOnce({
+      data: { ...stored, name: "The Loud Relay", slug: "the-loud-relay" },
+      historyEntryId: "entry-1",
+    });
     act(
       () =>
         void result.current.change({
@@ -307,26 +412,17 @@ describe("undo and redo", () => {
           details: { name: "The Loud Relay" },
         }),
     );
-    await waitFor(() => expect(stored.name).toBe("The Loud Relay"));
-    // The API gives a renamed quest a new address.
-    vi.mocked(apiWithHistoryEntry).mockResolvedValueOnce({
-      data: { ...stored, slug: "the-loud-relay" },
-      historyEntryId: "entry-2",
-    });
-    act(
-      () =>
-        void result.current.change({
-          kind: "details",
-          details: { name: "Loud" },
-        }),
-    );
     await waitFor(() =>
       expect(result.current.quest.slug).toBe("the-loud-relay"),
     );
-    sent = [];
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/projects/reach/quests") return [stored] as never;
+      if (path === QUEST) return stored as never;
+      if (path.endsWith("/undo")) return {} as never;
+      throw new ApiError(404, null, "Quest not found");
+    });
     act(() => result.current.undo());
-    await waitFor(() =>
-      expect(sent.at(-1)).toEqual({ path: QUEST, body: "GET" }),
-    );
+    await waitFor(() => expect(result.current.quest).toEqual(stored));
+    expect(result.current.notice?.message).toBe("Undone.");
   });
 });

@@ -1,6 +1,5 @@
 import { ApiError } from "@/lib/api";
 import {
-  dropLatestDone,
   dropLatestUndone,
   markRedone,
   markUndone,
@@ -54,23 +53,32 @@ export interface QueueNotice {
   canUndo: boolean;
 }
 
+/** What the queue reads of a record it saves. */
+export interface QueuedRecord {
+  id: string;
+  /** Its address, which a rename changes. */
+  slug: string;
+  /** Another value after every change to the record. */
+  updatedAt: string;
+}
+
 export interface QueueStorage<Saved, Change> {
   save: (
     slug: string,
     change: Change,
   ) => Promise<{ data: Saved; historyEntryId: string | null }>;
   undo: (historyEntryId: string) => Promise<unknown>;
-  reload: (slug: string) => Promise<Saved>;
-  /** Keeps unsaved changes in this browser until they are saved. */
+  /** Reads the record, also when it no longer has this slug. */
+  reload: (record: { id: string; slug: string }) => Promise<Saved>;
+  /** Keeps these unsaved changes in this browser, in place of earlier ones. */
   writeDraft: (changes: UnsavedChange<Change>[]) => void;
+  /** Removes everything this browser keeps of the deleted record. */
   clearDraft: () => void;
 }
 
 interface SavedChange<Change> {
   change: Change;
   historyEntryId: string;
-  /** The record's address before, when the change gave it another. */
-  slugBefore: string | null;
 }
 
 export interface QueueSnapshot<Saved, Change> {
@@ -120,11 +128,11 @@ function isRefusal(error: unknown): boolean {
   );
 }
 
-export type ChangeQueue<Saved extends { slug: string }, Change> = ReturnType<
+export type ChangeQueue<Saved extends QueuedRecord, Change> = ReturnType<
   typeof createChangeQueue<Saved, Change>
 >;
 
-export function createChangeQueue<Saved extends { slug: string }, Change>({
+export function createChangeQueue<Saved extends QueuedRecord, Change>({
   saved: initial,
   rows,
   apply,
@@ -146,7 +154,8 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
   let notice: QueueNotice | null = null;
   let lastId = 0;
   let queue: Promise<void> = Promise.resolve();
-  let draftStored = draft.length > 0;
+  /** False once the record couldn't be read after a failure. */
+  let known = true;
   /** The record was deleted: nothing more is saved or kept. */
   let closed = false;
   const listeners = new Set<() => void>();
@@ -163,22 +172,15 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
     canRedo: pending.length === 0 && stacks.undone.length > 0,
   });
 
-  /** Keeps everything unsaved in the browser, or removes what is saved. */
+  /** Keeps everything unsaved in the browser, and nothing that is saved. */
   const store = () => {
     if (closed) return;
     const change = written();
-    const unsaved: Unsaved[] = [
+    storage.writeDraft([
       ...failed.flatMap((group) => group.changes),
       ...pending.map(({ change, sent }) => ({ change, sent })),
       ...(change ? [{ change, sent: false }] : []),
-    ];
-    if (unsaved.length > 0) {
-      storage.writeDraft(unsaved);
-      draftStored = true;
-    } else if (draftStored) {
-      storage.clearDraft();
-      draftStored = false;
-    }
+    ]);
   };
 
   const notify = (
@@ -274,6 +276,9 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
   };
 
   offerDraft();
+  // Drops what was saved since. Left stored, it would be offered again after
+  // someone changes it, and saving it would undo their change.
+  store();
   let snapshot = build();
 
   const emit = () => {
@@ -292,36 +297,61 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
 
   const replace = (record: Saved) => {
     saved = record;
+    known = true;
+    failed = failed.flatMap((group) => {
+      const changes = notSaved(group.changes);
+      return changes.length > 0 ? [{ ...group, changes }] : [];
+    });
     onReplaced();
   };
 
-  /** Reads the record after a failure or an undo leaves it unknown. */
-  const reload = async (slug = saved.slug): Promise<unknown> => {
+  /**
+   * Reads the record after a request failed. When the record changed, the
+   * request was made and its answer lost, or someone else made a change. The
+   * history then refuses to undo the changes before it.
+   */
+  const recover = async () => {
     try {
-      replace(await storage.reload(slug));
-      return null;
-    } catch (error) {
-      return error;
+      const record = await storage.reload(saved);
+      if (record.updatedAt !== saved.updatedAt)
+        stacks = { ...stacks, done: [] };
+      replace(record);
+    } catch {
+      known = false;
     }
   };
 
-  const recordSaved = (
-    change: Change,
-    before: string,
-    historyEntryId: string | null,
-  ) => {
-    if (!historyEntryId) return;
-    stacks = recordChange(stacks, {
-      change,
-      historyEntryId,
-      slugBefore: before === saved.slug ? null : before,
+  const readAfterUndo = async () => {
+    try {
+      replace(await storage.reload(saved));
+    } catch (error) {
+      known = false;
+      notify(failureMessage(error, "load the latest version"), "error");
+    }
+  };
+
+  /**
+   * Queues a request, which needs the record's address and undo stack to be
+   * right, so a record that couldn't be read is read first.
+   */
+  const request = (task: () => Promise<void>): Promise<void> =>
+    enqueue(async () => {
+      if (closed) return;
+      if (!known) await recover();
+      await task();
     });
+
+  const recordSaved = (change: Change, historyEntryId: string | null) => {
+    if (historyEntryId) {
+      stacks = recordChange(stacks, { change, historyEntryId });
+    }
   };
 
   const handleFailure = async (entry: Pending, error: unknown) => {
-    const known = (await reload()) === null;
+    await recover();
     const message = failureMessage(error, "save your latest changes");
-    if (isRefusal(error)) {
+    // Without the record, the changes after it would be refused as well.
+    if (isRefusal(error) && known) {
       const [lost, left] = withDependents(pending, (other) => other === entry);
       pending = left;
       // Changes made since go on, so the refused ones give way to them.
@@ -344,9 +374,9 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
   const send = (change: Change, done?: string) => {
     const entry: Pending = { change, sent: false, done };
     pending = [...pending, entry];
-    void enqueue(async () => {
-      // Kept back with a change before it, or the record was deleted.
-      if (closed || !pending.includes(entry)) return;
+    void request(async () => {
+      // Kept back with a change before it.
+      if (!pending.includes(entry)) return;
       // Deleting something that is already gone needs no request.
       const wanted = rows.rewrite(
         change,
@@ -374,12 +404,11 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
       }
       entry.sent = true;
       store();
-      const { slug } = saved;
       try {
-        const { data, historyEntryId } = await storage.save(slug, change);
+        const { data, historyEntryId } = await storage.save(saved.slug, change);
         pending = pending.filter((other) => other !== entry);
         replace(data);
-        recordSaved(change, slug, historyEntryId);
+        recordSaved(change, historyEntryId);
         if (done) notify(done, "info", historyEntryId !== null);
       } catch (error) {
         await handleFailure(entry, error);
@@ -442,59 +471,62 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
      * failure. Rejects when it isn't saved.
      */
     saveNow: (change: Change): Promise<void> =>
-      enqueue(async () => {
-        const { slug } = saved;
-        const { data, historyEntryId } = await storage.save(slug, change);
-        replace(data);
-        recordSaved(change, slug, historyEntryId);
-        emit();
+      request(async () => {
+        try {
+          const { data, historyEntryId } = await storage.save(
+            saved.slug,
+            change,
+          );
+          replace(data);
+          recordSaved(change, historyEntryId);
+        } catch (error) {
+          await recover();
+          // Only the answer was lost when the record has the change.
+          if (!known || remaining(rows, change, saved)) throw error;
+        } finally {
+          emit();
+        }
       }),
 
     undo: () => {
-      void enqueue(async () => {
+      void request(async () => {
         const latest = stacks.done.at(-1);
-        if (closed || !latest) return;
-        let slug = saved.slug;
-        try {
-          await storage.undo(latest.historyEntryId);
-          slug = latest.slugBefore ?? slug;
-          stacks = markUndone(stacks);
-          notify("Undone.", "info");
-        } catch (error) {
-          stacks = dropLatestDone(stacks);
-          notify(failureMessage(error, "undo that change"), "error");
-        }
-        const error = await reload(slug);
-        if (error) {
-          notify(failureMessage(error, "load the latest version"), "error");
+        if (latest) {
+          try {
+            await storage.undo(latest.historyEntryId);
+            stacks = markUndone(stacks);
+            notify("Undone.", "info");
+            await readAfterUndo();
+          } catch (error) {
+            // The changes before a refused one can't be undone either.
+            if (isRefusal(error)) stacks = { ...stacks, done: [] };
+            notify(failureMessage(error, "undo that change"), "error");
+            await recover();
+          }
         }
         emit();
       });
     },
 
     redo: () => {
-      void enqueue(async () => {
+      void request(async () => {
         const undone = stacks.undone.at(-1);
-        if (closed || !undone) return;
-        const { slug } = saved;
-        try {
-          const { data, historyEntryId } = await storage.save(
-            slug,
-            undone.change,
-          );
-          replace(data);
-          stacks = historyEntryId
-            ? markRedone(stacks, {
-                ...undone,
-                historyEntryId,
-                slugBefore: slug === data.slug ? null : slug,
-              })
-            : dropLatestUndone(stacks);
-          notify("Redone.", "info");
-        } catch (error) {
-          stacks = dropLatestUndone(stacks);
-          notify(failureMessage(error, "redo that change"), "error");
-          await reload();
+        if (undone) {
+          try {
+            const { data, historyEntryId } = await storage.save(
+              saved.slug,
+              undone.change,
+            );
+            replace(data);
+            stacks = historyEntryId
+              ? markRedone(stacks, { ...undone, historyEntryId })
+              : dropLatestUndone(stacks);
+            notify("Redone.", "info");
+          } catch (error) {
+            if (isRefusal(error)) stacks = dropLatestUndone(stacks);
+            notify(failureMessage(error, "redo that change"), "error");
+            await recover();
+          }
         }
         emit();
       });
@@ -525,9 +557,9 @@ export function createChangeQueue<Saved extends { slug: string }, Change>({
      * Deletes the record once the changes before are saved. After that,
      * nothing is saved, and nothing of it is kept in this browser.
      */
-    remove: (request: (slug: string) => Promise<void>): Promise<void> =>
-      enqueue(async () => {
-        await request(saved.slug);
+    remove: (send: (slug: string) => Promise<void>): Promise<void> =>
+      request(async () => {
+        await send(saved.slug);
         closed = true;
         storage.clearDraft();
       }),

@@ -38,9 +38,12 @@ function fakeServer(start: Conversation = conversationFixture()) {
       }
       const historyEntryId = `entry-${sent.length}`;
       before.set(historyEntryId, conversation);
-      conversation = applyConversationChange(conversation, change, (id) =>
-        id === SABLE.id ? SABLE : FENN,
-      );
+      conversation = {
+        ...applyConversationChange(conversation, change, (id) =>
+          id === SABLE.id ? SABLE : FENN,
+        ),
+        updatedAt: `after ${historyEntryId}`,
+      };
       return { data: conversation, historyEntryId };
     },
     undo: async (entryId) => {
@@ -62,6 +65,15 @@ function fakeServer(start: Conversation = conversationFixture()) {
     },
     failNext: (error: Error) => {
       failNext = error;
+    },
+    /** Makes the next change, and loses the answer that says so. */
+    loseNextAnswer: () => {
+      const { save } = storage;
+      storage.save = async (slug, change) => {
+        storage.save = save;
+        await save(slug, change);
+        throw new TypeError("Failed to fetch");
+      };
     },
     /** Holds answers until the returned function runs. */
     hold: () => {
@@ -370,14 +382,78 @@ describe("saving", () => {
 
   it("doesn't call a change unsaved when it was saved and only the answer was lost", async () => {
     const { editor, server, textOf } = setup();
-    const save = server.storage.save;
-    server.storage.save = async (slug, change) => {
-      await save(slug, change);
-      throw new TypeError("Failed to fetch");
-    };
+    server.loseNextAnswer();
     editor.change({ lines: [{ id: "go", text: "One" }] });
     await editor.idle();
     expect(textOf("go")).toBe("One");
+    expect(editor.getSnapshot().failed).toEqual([]);
+  });
+
+  it("doesn't call text and conditions unsaved when the API stored them trimmed", async () => {
+    const { editor, server } = setup();
+    server.storage.save = async () => {
+      server.setSaved({
+        ...server.saved(),
+        lines: server
+          .saved()
+          .lines.map((line) =>
+            line.id === "dock"
+              ? { ...line, direction: "quietly", makesTrue: ["Paid"] }
+              : line,
+          ),
+      });
+      throw new TypeError("Failed to fetch");
+    };
+    editor.change({
+      lines: [
+        { id: "dock", direction: " quietly ", makesTrue: ["Paid ", "paid"] },
+      ],
+    });
+    await editor.idle();
+    expect(editor.getSnapshot().failed).toEqual([]);
+  });
+
+  it("keeps back everything together when the conversation is gone", async () => {
+    const { editor, server } = setup();
+    const gone = () =>
+      Promise.reject(new ApiError(404, null, "Conversation not found"));
+    server.storage.save = gone;
+    server.storage.reload = gone;
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    editor.change({ lines: [{ id: "dock", text: "Two" }] });
+    await editor.idle();
+    editor.change({ lines: [{ id: "refuse", text: "Three" }] });
+    await editor.idle();
+    expect(
+      editor.getSnapshot().failed.map(({ message, changes }) => ({
+        message,
+        texts: changes.flatMap(({ change }) => typedInConversation(change)),
+      })),
+    ).toEqual([
+      {
+        message: "Couldn't save your latest changes. Conversation not found",
+        texts: ["One", "Two", "Three"],
+      },
+    ]);
+  });
+
+  it("stops offering a failed change once the conversation has it", async () => {
+    const { editor, server } = setup();
+    server.failNext(new TypeError("Failed to fetch"));
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    await editor.idle();
+    expect(editor.getSnapshot().failed).toHaveLength(1);
+    // The same author saved it in another tab.
+    server.setSaved({
+      ...server.saved(),
+      lines: server
+        .saved()
+        .lines.map((line) =>
+          line.id === "go" ? { ...line, text: "One" } : line,
+        ),
+    });
+    editor.change({ lines: [{ id: "dock", text: "Two" }] });
+    await editor.idle();
     expect(editor.getSnapshot().failed).toEqual([]);
   });
 
@@ -423,6 +499,26 @@ describe("the name and notes", () => {
   });
 });
 
+describe("a rename whose answer is lost", () => {
+  it("counts as saved, and later changes go to the new address", async () => {
+    const { editor, server } = setup();
+    const { save } = server.storage;
+    const slugs: string[] = [];
+    server.storage.save = async (slug, change) => {
+      slugs.push(slug);
+      await save(slug, change);
+      server.setSaved({ ...server.saved(), slug: "fenn-begs" });
+      if (slugs.length === 1) throw new TypeError("Failed to fetch");
+      return { data: server.saved(), historyEntryId: "entry-2" };
+    };
+    await editor.saveDetails({ name: "Fenn begs" });
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    await editor.idle();
+    expect(slugs).toEqual(["fenn-asks-for-help", "fenn-begs"]);
+    expect(editor.getSnapshot().failed).toEqual([]);
+  });
+});
+
 describe("deleting the conversation", () => {
   it("waits for the changes before it, and keeps nothing in the browser after", async () => {
     const { editor, server } = setup();
@@ -459,17 +555,18 @@ describe("unsaved work kept in the browser", () => {
 
   it("is stored until it is saved, and then removed", async () => {
     const { editor, server } = setup();
+    vi.mocked(server.storage.writeDraft).mockClear();
     editor.type("go", { text: "One" });
     expect(server.storage.writeDraft).toHaveBeenLastCalledWith([
       unsent({ lines: [{ id: "go", text: "One" }] }),
     ]);
     editor.flush();
-    expect(server.storage.clearDraft).not.toHaveBeenCalled();
+    expect(server.storage.writeDraft).not.toHaveBeenCalledWith([]);
     await editor.idle();
-    expect(server.storage.writeDraft).toHaveBeenLastCalledWith([
-      { change: { lines: [{ id: "go", text: "One" }] }, sent: true },
+    expect(vi.mocked(server.storage.writeDraft).mock.calls.slice(-2)).toEqual([
+      [[{ change: { lines: [{ id: "go", text: "One" }] }, sent: true }]],
+      [[]],
     ]);
-    expect(server.storage.clearDraft).toHaveBeenCalled();
   });
 
   it("is offered again on the next visit without being saved by itself", async () => {
@@ -543,7 +640,7 @@ describe("unsaved work kept in the browser", () => {
     ]);
     editor.discardAll();
     expect(editor.getSnapshot().failed).toEqual([]);
-    expect(server.storage.clearDraft).toHaveBeenCalled();
+    expect(server.storage.writeDraft).toHaveBeenLastCalledWith([]);
   });
 });
 
@@ -633,6 +730,45 @@ describe("undo and redo", () => {
     await editor.idle();
     expect(editor.getSnapshot().lines).toEqual(server.saved().lines);
     expect(editor.getSnapshot().lines).toHaveLength(12);
+  });
+
+  it("undoes nothing older once a later change was saved without an answer", async () => {
+    const { editor, server, textOf } = setup();
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    await editor.idle();
+    server.loseNextAnswer();
+    editor.change({ lines: [{ id: "go", text: "Two" }] });
+    await editor.idle();
+    expect(textOf("go")).toBe("Two");
+    expect(editor.getSnapshot().canUndo).toBe(false);
+    editor.undo();
+    await editor.idle();
+    expect(server.undone).toEqual([]);
+  });
+
+  it("can undo and redo again after the connection failed", async () => {
+    const { editor, server, textOf } = setup();
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    await editor.idle();
+    const { undo } = server.storage;
+    server.storage.undo = () =>
+      Promise.reject(new TypeError("Failed to fetch"));
+    editor.undo();
+    await editor.idle();
+    expect(editor.getSnapshot().notice?.message).toBe(
+      "Couldn't undo that change. Check your connection and try again.",
+    );
+    server.storage.undo = undo;
+    editor.undo();
+    await editor.idle();
+    expect(textOf("go")).toBe("We’ll go.");
+    server.failNext(new TypeError("Failed to fetch"));
+    editor.redo();
+    await editor.idle();
+    expect(textOf("go")).toBe("We’ll go.");
+    editor.redo();
+    await editor.idle();
+    expect(textOf("go")).toBe("One");
   });
 
   it("says so when the history refuses an undo", async () => {
