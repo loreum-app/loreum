@@ -14,7 +14,7 @@ import {
   TABLE_COLUMN_TYPES,
   readFieldSchema,
 } from "../../entity-field-schemas/field-schema";
-import { WORLD_TEMPLATES } from "../../templates/world-templates";
+import { worldTemplates } from "../../templates/world-templates";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
 import { UpdateEntityDto } from "../../entities/dto/update-entity.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
@@ -39,7 +39,7 @@ import {
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
 const FIELD_VALUE_RULES =
-  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the slug or id of an entity in this world (stored as its id, so it survives renames), dice a dice expression such as "2d6+1", "D6", or "3", others text. A number field with format "percent" stores a fraction: send 0.253 for 25.3%. A pool takes { "current": 31, "max": 45 } and merges over the stored pool, so { "current": 20 } changes only the current value; current must be between 0 and the maximum, and a pool with a maxFormula takes only current. A table takes a full list of rows, which replaces it, such as [{ "cells": { "hardpoint": "Nose", "weapon": "mass-driver-s3" } }], each cell keyed by column key and checked like a field of the column\'s type (a link cell takes an entity\'s slug or id, of the column\'s type), at most 200 rows and 1000 characters per text cell; rows keep their id, and a row without one gets a new id. To change some rows without resending the rest, send row changes instead: { "add": [{ "cells": {...} }], "update": [{ "id": "r8k2x0qa", "cells": { "range": 30 } }], "remove": ["r9x1b7c2"] }, where updated cells merge by column key and null clears a cell; get_entity lists row ids. Calculated fields and calculated columns are computed from other values and can\'t be written. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
+  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the slug or id of an entity in this world, or of a quest when the field\'s entityTypeId is "QUEST" (stored as its id, so it survives renames), dice a dice expression such as "2d6+1", "D6", or "3", others text. A number field with format "percent" stores a fraction: send 0.253 for 25.3%. A pool takes { "current": 31, "max": 45 } and merges over the stored pool, so { "current": 20 } changes only the current value; current must be between 0 and the maximum, and a pool with a maxFormula takes only current. A table takes a full list of rows, which replaces it, such as [{ "cells": { "hardpoint": "Nose", "weapon": "mass-driver-s3" } }], each cell keyed by column key and checked like a field of the column\'s type (a link cell takes an entity\'s slug or id, of the column\'s type), at most 200 rows and 1000 characters per text cell; rows keep their id, and a row without one gets a new id. To change some rows without resending the rest, send row changes instead: { "add": [{ "cells": {...} }], "update": [{ "id": "r8k2x0qa", "cells": { "range": 30 } }], "remove": ["r9x1b7c2"] }, where updated cells merge by column key and null clears a cell; get_entity lists row ids. Calculated fields and calculated columns are computed from other values and can\'t be written. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
 
 const FORMULA_RULES =
   'A formula is an expression over field keys of the same type: numbers, "text" in double quotes, + - * / ( ), comparisons = != < <= > >=, and the functions floor, ceil, round(x, digits), min, max, abs, if(condition, then, else), and, or, not, has(multi_select, "Option"), ifempty(x, fallback), and expected(dice) (the average roll: 2d6+1 is 8). A pool reads as its current value and pool.max as its maximum; a percentage reads as its fraction. A table column is read with sum, count, average, min, or max, such as sum(attacks.dps); a calculated column reads the columns of its own row by key. link.field reads a field of the record an entity_ref field or link column points at, such as weapon.dps, when the link has an entityTypeId; formulas reach one link away, and a link to a missing or hidden record reads as empty. Arithmetic with an empty value is empty. A formula can read fields of its own kind or of no kind, can\'t use itself through other formulas, and has at most 500 characters. Examples: "damage * hits / cooldown" for damage per second, "floor((strength - 10) / 2)" for a fifth edition ability modifier, and "sum(hardpoints.dps)" for a ship\'s total.';
@@ -67,7 +67,7 @@ const tableColumnSchema = z.object({
     .max(100)
     .optional()
     .describe(
-      'entity_ref columns: the type cells link to, "CHARACTER", "LOCATION", "ORGANIZATION", or the slug or id of a custom type. Cells must then link to records of that type, and formulas can read their fields, such as weapon.dps.',
+      'entity_ref columns: the type cells link to, "CHARACTER", "LOCATION", "ORGANIZATION", "QUEST" (tabletop and video game worlds), or the slug or id of a custom type. Cells must then link to records of that type, and formulas can read their fields, such as weapon.dps; a quest has none to read.',
     ),
   unit: z
     .string()
@@ -139,7 +139,7 @@ export const fieldDefinitionSchema = z.object({
     .max(100)
     .optional()
     .describe(
-      'entity_ref only: which entities the web picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or the slug or id of a custom type from get_entity_types. It is stored as the type id, so it keeps working when the type is renamed. Omit for any entity.',
+      'entity_ref only: which records the web picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", "QUEST" for the quests of a tabletop or video game world (values are then quest slugs or ids), or the slug or id of a custom type from get_entity_types. It is stored as the type id, so it keeps working when the type is renamed. Omit for any entity.',
     ),
   required: z.boolean().optional(),
   description: z.string().max(500).optional(),
@@ -557,7 +557,10 @@ export function registerEntityTools(
   ctx: McpAuthContext,
   entities: EntitiesService,
   entityFieldSchemas?: EntityFieldSchemasService,
+  /** Whether quests are on (QUESTS_ENABLED), which changes the templates. */
+  questsEnabled = false,
 ) {
+  const templates = worldTemplates(questsEnabled);
   reg.tool(
     "list_entities",
     {
@@ -803,17 +806,17 @@ export function registerEntityTools(
       {
         title: "Describe the world templates",
         description:
-          "The templates the web app offers when a world is created, such as a 5e campaign: each one's custom types and fields, the kinds and fields it gives the built-in types, tags, calendar, and the relationship labels its descriptions ask for (inventory as Carries / Carried by, for example). Use it to fill a templated world's fields the way the template means them; the connected world's own fields, which its owner may have changed since, are in get_entity_field_schema and get_entity_types. In a refersTo, customType names another type of the same template by its key. A template with an attribution must show it wherever its content is reproduced.",
+          "The templates the web app offers when a world is created, such as a 5e campaign: each one's custom types and fields, the kinds and fields it gives the built-in types, tags, calendar, and the relationship labels its descriptions ask for (inventory as Carries / Carried by, for example). Use it to fill a templated world's fields the way the template means them; the connected world's own fields, which its owner may have changed since, are in get_entity_field_schema and get_entity_types. In a refersTo, customType names another type of the same template by its key, and QUEST the world's quests. A template with an attribution must show it wherever its content is reproduced.",
         access: "read",
         input: z.object({
           key: z
-            .enum(WORLD_TEMPLATES.map((t) => t.key) as [string, ...string[]])
+            .enum(templates.map((t) => t.key) as [string, ...string[]])
             .optional()
             .describe("One template's key; leave out for all of them"),
         }),
       },
       async ({ key }) =>
-        WORLD_TEMPLATES.filter((t) => key === undefined || t.key === key),
+        templates.filter((t) => key === undefined || t.key === key),
     );
 
     reg.operation(

@@ -12,12 +12,13 @@ import type {
 import { Button } from "@loreum/ui/button";
 import { LoadFailure } from "@/components/load-failure";
 import { QuestIcon } from "@/components/quests/icons";
+import { ImportQuests } from "@/components/quests/import-quests";
 import { NewConversationDialog } from "@/components/quests/new-conversation-dialog";
 import { NewQuestDialog } from "@/components/quests/new-quest-dialog";
 import { ConversationRows, QuestGroups } from "@/components/quests/quest-rows";
 import { EmptyList } from "@/components/storyboard/rows";
 import { ListHeader } from "@/components/workspace/entity-list";
-import { audienceLabel, useMembership } from "@/lib/members";
+import { audienceLabel, playedAtTable, useMembership } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {
   conversationHref,
@@ -80,6 +81,7 @@ export function QuestsSection({ tab }: { tab: Tab }) {
   const readOnly = useWorldReadOnly();
   const playerView = useMembership()?.role === "PLAYER";
   const audience = audienceLabel(project.kind);
+  const atTable = playedAtTable(project.kind);
   const projectSlug = project.slug;
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [creating, setCreating] = useState(false);
@@ -155,14 +157,20 @@ export function QuestsSection({ tab }: { tab: Tab }) {
         title="Quests"
         description={
           playerView
-            ? "What your party has been asked to do."
-            : "What the party can be asked to do, and every way it can go."
+            ? `What ${atTable ? "your party" : "the player"} has been asked to do.`
+            : `What ${atTable ? "the party" : "the player"} can be asked to do, and every way it can go.`
         }
         count={count}
         actions={readOnly || count === 0 ? undefined : create}
       />
       {!playerView && <Tabs projectSlug={projectSlug} tab={tab} />}
-      <div className="mt-7">
+      <div className="mt-7 space-y-7">
+        {load.status === "quests" && (
+          <ImportQuests
+            projectSlug={projectSlug}
+            onImported={() => void reload().then(setLoad)}
+          />
+        )}
         {load.status === "quests" ? (
           load.quests.length > 0 ? (
             <QuestGroups
@@ -187,7 +195,7 @@ export function QuestsSection({ tab }: { tab: Tab }) {
           <EmptyList
             icon={MessageSquare}
             title="No conversations yet"
-            hint="A conversation is what characters say and how the party can reply. Quests can share one."
+            hint={`A conversation is what characters say and how ${atTable ? "the party" : "the player"} can reply. Quests can share one.`}
             action={create}
           />
         )}

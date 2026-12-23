@@ -1,4 +1,9 @@
-import type { TemplateField, WorldTemplate } from "@loreum/types";
+import type {
+  TemplateCustomType,
+  TemplateField,
+  TemplateRefTarget,
+  WorldTemplate,
+} from "@loreum/types";
 
 // Names and rules terms below come from the System Reference Document 5.2.1,
 // which Wizards of the Coast licenses under CC-BY-4.0. The licence asks for
@@ -702,9 +707,46 @@ const CREATURE_FIELDS: TemplateField[] = [
   ]),
 ];
 
+/** The session log, whose Quest field refers to `refersTo`. */
+function sessionsType(refersTo: TemplateRefTarget): TemplateCustomType {
+  return {
+    key: "sessions",
+    name: "Sessions",
+    description:
+      "A log of the sessions played: what happened goes in the description, and what only the GM knows in secrets.",
+    icon: "dices",
+    color: "#64748b",
+    fields: [
+      {
+        key: "session_number",
+        label: "Session number",
+        type: "number",
+        min: 1,
+        step: 1,
+      },
+      { key: "played_on", label: "Played on", type: "date" },
+      {
+        key: "experience_awarded",
+        label: "Experience awarded",
+        type: "number",
+        unit: "XP",
+        min: 0,
+        step: 1,
+      },
+      {
+        key: "quest",
+        label: "Quest",
+        type: "entity_ref",
+        refersTo,
+      },
+      { key: "loot", label: "Loot", type: "textarea" },
+    ],
+  };
+}
+
 export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
   key: "5e-campaign",
-  version: 2,
+  version: 3,
   name: "5e campaign",
   summary:
     "A tabletop campaign compatible with fifth edition and the 5e SRD: character sheets, spells, equipment, creatures, quests, and sessions.",
@@ -761,73 +803,7 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
       // Stat blocks stay with the GM until they choose otherwise, as NPCs' do.
       showSheetOnWiki: false,
     },
-    {
-      key: "quests",
-      name: "Quests",
-      description: "Quests the party can take on, and how they ended.",
-      icon: "scroll",
-      color: "#059669",
-      fields: [
-        {
-          key: "status",
-          label: "Status",
-          type: "select",
-          options: ["Rumored", "Active", "Completed", "Failed", "Abandoned"],
-        },
-        {
-          key: "quest_giver",
-          label: "Quest giver",
-          type: "entity_ref",
-          refersTo: "CHARACTER",
-        },
-        {
-          key: "location",
-          label: "Location",
-          type: "entity_ref",
-          refersTo: "LOCATION",
-        },
-        { key: "reward", label: "Reward", type: "text" },
-        {
-          key: "recommended_level",
-          label: "Recommended level",
-          type: "text",
-          description: 'e.g. "3-5".',
-        },
-      ],
-    },
-    {
-      key: "sessions",
-      name: "Sessions",
-      description:
-        "A log of the sessions played: what happened goes in the description, and what only the GM knows in secrets.",
-      icon: "dices",
-      color: "#64748b",
-      fields: [
-        {
-          key: "session_number",
-          label: "Session number",
-          type: "number",
-          min: 1,
-          step: 1,
-        },
-        { key: "played_on", label: "Played on", type: "date" },
-        {
-          key: "experience_awarded",
-          label: "Experience awarded",
-          type: "number",
-          unit: "XP",
-          min: 0,
-          step: 1,
-        },
-        {
-          key: "quest",
-          label: "Quest",
-          type: "entity_ref",
-          refersTo: { customType: "quests" },
-        },
-        { key: "loot", label: "Loot", type: "textarea" },
-      ],
-    },
+    sessionsType("QUEST"),
   ],
   tags: [
     { name: "Party", color: "#2563eb" },
@@ -886,4 +862,55 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
       placeholder: "Type a faction, then press Enter",
     },
   ],
+};
+
+/** Quests as a custom type, for worlds without quests of their own. */
+const QUESTS_TYPE: TemplateCustomType = {
+  key: "quests",
+  name: "Quests",
+  description: "Quests the party can take on, and how they ended.",
+  icon: "scroll",
+  color: "#059669",
+  fields: [
+    {
+      key: "status",
+      label: "Status",
+      type: "select",
+      options: ["Rumored", "Active", "Completed", "Failed", "Abandoned"],
+    },
+    {
+      key: "quest_giver",
+      label: "Quest giver",
+      type: "entity_ref",
+      refersTo: "CHARACTER",
+    },
+    {
+      key: "location",
+      label: "Location",
+      type: "entity_ref",
+      refersTo: "LOCATION",
+    },
+    { key: "reward", label: "Reward", type: "text" },
+    {
+      key: "recommended_level",
+      label: "Recommended level",
+      type: "text",
+      description: 'e.g. "3-5".',
+    },
+  ],
+};
+
+/**
+ * The template for worlds that can't have quests: stories, and every world
+ * while quests are turned off. Its quests are records of a custom type.
+ * POST /quests/import recognises the type by these field keys.
+ */
+export const FIFTH_EDITION_CAMPAIGN_WITHOUT_QUESTS: WorldTemplate = {
+  ...FIFTH_EDITION_CAMPAIGN,
+  version: 2,
+  customTypes: FIFTH_EDITION_CAMPAIGN.customTypes.flatMap((type) =>
+    type.key === "sessions"
+      ? [QUESTS_TYPE, sessionsType({ customType: "quests" })]
+      : [type],
+  ),
 };

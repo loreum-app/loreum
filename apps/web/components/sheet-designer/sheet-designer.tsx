@@ -17,16 +17,18 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import type {
-  BuiltInEntityType,
-  CalculatedValues,
-  Entity,
-  EntityHub,
-  FieldDefinition,
-  FieldPlacement,
-  ItemType,
-  ItemTypeWithCount,
-  SheetOnWikiSetting,
+import {
+  QUEST_REF_TARGET,
+  WORLD_KIND_RULES,
+  type BuiltInEntityType,
+  type CalculatedValues,
+  type Entity,
+  type EntityHub,
+  type FieldDefinition,
+  type FieldPlacement,
+  type ItemType,
+  type ItemTypeWithCount,
+  type SheetOnWikiSetting,
 } from "@loreum/types";
 import {
   checkFormulas,
@@ -53,6 +55,10 @@ import {
   tableRows,
 } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
+import {
+  loadQuestOptions,
+  type EntityOption,
+} from "@/components/fields/use-entity-options";
 import {
   DragHandle,
   reorderAnnouncements,
@@ -290,6 +296,8 @@ export function SheetDesigner({
     Partial<Record<BuiltInEntityType, FieldDefinition[]>>
   >({});
   const [entities, setEntities] = useState<Entity[]>([]);
+  // Null until they load, and in a world without quests.
+  const [quests, setQuests] = useState<EntityOption[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -412,6 +420,20 @@ export function SheetDesigner({
     };
   }, [projectSlug, schemaPath, target.kind, attempt]);
 
+  const { hasQuests } = WORLD_KIND_RULES[project.kind];
+  useEffect(() => {
+    if (!hasQuests) return;
+    let stale = false;
+    loadQuestOptions(projectSlug).then(
+      (options) => !stale && setQuests(options),
+      // Only their names in the preview are missing then.
+      () => !stale && setQuests([]),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [projectSlug, hasQuests]);
+
   // The type's own records, which the preview can show.
   const records = entities.filter((e) =>
     target.kind === "builtIn"
@@ -513,6 +535,10 @@ export function SheetDesigner({
           fields: builtInSchemas[builtIn] ?? [],
         };
       }
+      // Quests have no custom fields for a formula to read.
+      if (entityTypeId === QUEST_REF_TARGET) {
+        return { name: "Quests", fields: [] };
+      }
       const custom = customTypes.find((t) => t.id === entityTypeId);
       return custom && { name: custom.name, fields: custom.fieldSchema };
     };
@@ -538,7 +564,7 @@ export function SheetDesigner({
   );
   const previewName = preview?.name ?? "Sample values";
   const linkName = (id: string) =>
-    entities.find((e) => e.id === id)?.name ?? null;
+    [...entities, ...(quests ?? [])].find((e) => e.id === id)?.name ?? null;
 
   const formulas: FormulaContext = {
     names: (node) => formulaNames(fields, node, checkOptions),
@@ -600,6 +626,10 @@ export function SheetDesigner({
   const linkTargets: LinkTarget[] = [
     ...BUILT_IN_TYPES.map((t) => ({ value: t, label: BUILT_IN_NAMES[t] })),
     ...customTypes.map((t) => ({ value: t.id, label: t.name })),
+    // A world changed to a story keeps the fields that refer to quests.
+    ...((hasQuests && quests) || refersToQuests(fields)
+      ? [{ value: QUEST_REF_TARGET, label: "Quests" }]
+      : []),
   ];
 
   const update = (uid: number, change: (draft: FieldDraft) => FieldDraft) => {
@@ -1305,4 +1335,13 @@ function formulaNames(
     }
   }
   return names;
+}
+
+/** Whether a field or a table's column refers to quests. */
+function refersToQuests(fields: readonly FieldDefinition[]): boolean {
+  return fields.some((field) =>
+    [field, ...(field.columns ?? [])].some(
+      (link) => link.entityTypeId === QUEST_REF_TARGET,
+    ),
+  );
 }

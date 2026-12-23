@@ -835,13 +835,13 @@ export class AuditLedgerService {
       for (const id of entityRefValues(entry, fieldSchemas)) referenced.add(id);
     }
     const { workIds, chapterIds } = formatSources(entries);
-    const [entities, works] = await Promise.all([
-      referenced.size
-        ? this.prisma.entity.findMany({
-            where: { projectId, id: { in: [...referenced] } },
-            select: { id: true, name: true },
-          })
-        : [],
+    const linked = {
+      where: { projectId, id: { in: [...referenced] } },
+      select: { id: true, name: true },
+    };
+    const [entities, quests, works] = await Promise.all([
+      referenced.size ? this.prisma.entity.findMany(linked) : [],
+      referenced.size ? this.prisma.quest.findMany(linked) : [],
       workIds.length || chapterIds.length
         ? this.prisma.work.findMany({
             where: {
@@ -864,7 +864,9 @@ export class AuditLedgerService {
     ]);
     const context: DescribeContext = {
       fieldSchemas,
-      entityNames: new Map(entities.map((e) => [e.id, e.name])),
+      entityNames: new Map(
+        [...entities, ...quests].map((record) => [record.id, record.name]),
+      ),
       formats: new Map(
         works.flatMap(({ id, format, chapters }) =>
           [id, ...chapters.map((c) => c.id)].map(

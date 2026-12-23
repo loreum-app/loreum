@@ -92,6 +92,10 @@ import {
   useSectionEdit,
 } from "@/components/workspace/section-edit";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
+import {
+  PartQuests,
+  useQuestsByPart,
+} from "@/components/storyboard/part-quests";
 import { RecordHeader } from "@/components/storyboard/record-header";
 import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
@@ -357,6 +361,7 @@ export default function WorkDetailPage() {
     (active, target) => kindOf(active) === kindOf(target),
   );
   const { pickers, dialog: pickerDialog } = useScenePickers(params.slug);
+  const questsByPart = useQuestsByPart(params.slug, project.kind);
 
   const fetchWork = useCallback(async () => {
     const loaded = await api<Work>(`${base}/works/${params.workSlug}`);
@@ -1254,6 +1259,11 @@ export default function WorkDetailPage() {
                                   Add scene
                                 </Button>
                               )}
+                              <PartQuests
+                                projectSlug={params.slug}
+                                partTitle={title}
+                                quests={questsByPart.get(chapter.id)}
+                              />
                             </div>
                           )}
                         </div>

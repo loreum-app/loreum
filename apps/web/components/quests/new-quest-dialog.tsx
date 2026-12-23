@@ -101,7 +101,7 @@ export function NewQuestDialog({
                 id="quest-summary"
                 value={summary}
                 onValueChange={setSummary}
-                placeholder="What the party is asked to do..."
+                placeholder="What has to be done, and why..."
                 rows={3}
               />
             </div>

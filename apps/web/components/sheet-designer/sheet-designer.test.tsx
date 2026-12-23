@@ -7,8 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FieldDefinition, Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import type { FieldDefinition, Project, WorldKind } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { ProjectProvider } from "@/lib/project-context";
 import { SheetDesigner } from "./sheet-designer";
@@ -26,7 +26,10 @@ const noTypes = {
   remove: () => {},
 };
 
-function world(readOnlySince: string | null): Project {
+function world(
+  readOnlySince: string | null,
+  kind: WorldKind = "STORY",
+): Project {
   return {
     id: "project-1",
     name: "Reach",
@@ -36,7 +39,7 @@ function world(readOnlySince: string | null): Project {
     theme: "loreum",
     ownerId: "user-1",
     usePronouns: false,
-    kind: "STORY",
+    kind,
     playersSeePartySheets: true,
     playersSeeNpcSheets: false,
     creditKind: "NONE",
@@ -109,7 +112,10 @@ const ZEALOT_VALUES = {
 function serve(
   schema: FieldDefinition[],
   records: "zealot" | "none" = "zealot",
-  { showSheetOnWiki = true } = {},
+  {
+    showSheetOnWiki = true,
+    questsOn = true,
+  }: { showSheetOnWiki?: boolean; questsOn?: boolean } = {},
 ) {
   vi.mocked(api).mockImplementation((async (
     path: string,
@@ -122,6 +128,10 @@ function serve(
     }
     if (path === "/projects/reach/entity-schemas/CHARACTER") return schema;
     if (path.startsWith("/projects/reach/entity-schemas/")) return [];
+    if (path === "/projects/reach/quests") {
+      if (!questsOn) throw new ApiError(404, null, "Not found");
+      return [{ id: "q1", name: "The Relay", slug: "the-relay" }];
+    }
     if (path === "/projects/reach/entities") {
       return records === "zealot"
         ? [
@@ -150,11 +160,14 @@ function serve(
   }) as typeof api);
 }
 
-async function renderDesigner({ readOnly = false } = {}) {
+async function renderDesigner({
+  readOnly = false,
+  kind,
+}: { readOnly?: boolean; kind?: WorldKind } = {}) {
   render(
     <ProjectProvider
       value={{
-        project: world(readOnly ? "2026-12-01T00:00:00.000Z" : null),
+        project: world(readOnly ? "2026-12-01T00:00:00.000Z" : null, kind),
         setProject: () => {},
       }}
     >
@@ -217,6 +230,65 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
+});
+
+describe("a field that links to quests", () => {
+  const VOW: FieldDefinition[] = [
+    { key: "vow", label: "Vow", type: "entity_ref" },
+  ];
+
+  /** The types and lists the selected field's "Links to" offers. */
+  async function offered() {
+    const trigger = screen.getByRole("combobox", { name: "Links to" });
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(trigger).toHaveAttribute("aria-expanded", "true"),
+    );
+    const listbox = document.getElementById(
+      trigger.getAttribute("aria-controls")!,
+    )!;
+    return within(listbox)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+  }
+
+  it("can be made in a tabletop world", async () => {
+    serve(VOW);
+    await renderDesigner({ kind: "TABLETOP" });
+    await waitFor(() =>
+      expect(vi.mocked(api)).toHaveBeenCalledWith("/projects/reach/quests"),
+    );
+
+    await choose(screen.getByRole("combobox", { name: "Links to" }), "Quests");
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(savedSchema()).toEqual([{ ...VOW[0], entityTypeId: "QUEST" }]);
+  });
+
+  it.each([
+    ["a story", "STORY", true],
+    ["a world whose server has quests turned off", "TABLETOP", false],
+  ] as const)("isn't offered in %s", async (_, kind, questsOn) => {
+    serve(VOW, "zealot", { questsOn });
+    await renderDesigner({ kind });
+
+    expect(await offered()).toEqual([
+      "Any record",
+      "Characters",
+      "Locations",
+      "Organizations",
+    ]);
+  });
+
+  it("still reads as linking to quests after the world became a story", async () => {
+    serve([{ ...VOW[0]!, entityTypeId: "QUEST" }]);
+    await renderDesigner();
+
+    expect(
+      screen.getByRole("combobox", { name: "Links to" }),
+    ).toHaveTextContent("Quests");
+  });
 });
 
 describe("SheetDesigner field list", () => {

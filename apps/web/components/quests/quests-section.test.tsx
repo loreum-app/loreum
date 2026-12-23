@@ -129,6 +129,74 @@ describe("the Quests section", () => {
     ).toBeInTheDocument();
   });
 
+  it("moves old quest records and then lists them as quests", async () => {
+    let moved = false;
+    vi.mocked(api).mockImplementation((async (
+      path: string,
+      init?: RequestInit,
+    ) => {
+      if (!path.endsWith("/quests/import"))
+        return moved ? [quest("Cold harbor", "ACTIVE")] : [];
+      const { dryRun = false } = JSON.parse(String(init?.body));
+      if (!dryRun) moved = true;
+      return {
+        dryRun,
+        type: { name: "Quests", slug: "quests" },
+        quests: [
+          {
+            entityId: "e1",
+            name: "Cold harbor",
+            questSlug: null,
+            status: "ACTIVE",
+            shownToPlayers: true,
+            leftBehind: {
+              images: 0,
+              tags: [],
+              relationships: [],
+              otherNames: [],
+              statusChanges: [],
+              listedIn: [],
+              comments: 0,
+              fields: [],
+            },
+          },
+        ],
+        fields: [],
+        changedRecords: 0,
+        lostReferences: [],
+        brokenFormulas: [],
+      };
+    }) as typeof api);
+    section();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Move 1 quest here" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: /^Move/,
+      }),
+    );
+
+    expect(
+      await screen.findByRole("link", { name: /Cold harbor/ }),
+    ).toHaveAttribute("href", "/projects/reach/quests/cold-harbor");
+    expect(
+      screen.queryByRole("button", { name: "Move 1 quest here" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("speaks of the player, not a party, in a video game world", async () => {
+    vi.mocked(api).mockResolvedValue([]);
+    section({ kind: "VIDEO_GAME" });
+
+    expect(
+      await screen.findByText(
+        "What the player can be asked to do, and every way it can go.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("lists conversations with who speaks and the quests that use them", async () => {
     const conversation: ConversationSummary = {
       id: "talk",
