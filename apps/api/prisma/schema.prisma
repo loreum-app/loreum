@@ -1966,7 +1966,8 @@ model WorldMember {
 }
 
 /// A link that lets a signed-in person join a world. Only the SHA-256 hash
-/// of the token is stored; the link is shown once, when it is made.
+/// of the token is stored. The token is worked out from the id and the
+/// server's secret, so the link stays the same (see invite-token.ts).
 model WorldInvite {
   id          String     @id @default(cuid())
   projectId   String

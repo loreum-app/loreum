@@ -471,7 +471,7 @@ A "canary world" test seeds a unique string in every restricted place: a secret 
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The invite dialog asks for role, the person's email address, expiry, and, for a player, an optional character. Loreum emails the link (the `WORLD_INVITE` email, sent through the `send-email` job once the invite is saved), and the dialog shows it once as a fallback. Inviting an address that already has a pending invite replaces it; an address already in the world is refused. Each account can send 30 invite emails a day and each address can receive 3, counted in the rate limiter's Redis storage. The invite page (`/invite/<token>`) shows the world's name, the role, and the invited address masked, and asks the person to sign in or create a free account, then accept; an account with another address accepts with a 6-digit code that Loreum emails to the invited address. Pending invites on the Members page show the address and offer Resend, Copy link, and Revoke; since only a hash is stored, Resend and Copy link replace the link. Other Authors/GMs wait for the Team plan (`TEAM_PLAN_AVAILABLE`).
+The invite dialog asks for role, the person's email address, expiry, and, for a player, an optional character. Loreum emails the link (the `WORLD_INVITE` email, sent through the `send-email` job once the invite is saved), and the dialog also shows it to copy. Inviting an address that already has a pending invite replaces it; an address already in the world is refused. Each account can send 30 invite emails a day and each address can receive 3, counted in the rate limiter's Redis storage. The invite page (`/invite/<token>`) shows the world's name, the role, and the invited address masked, and asks the person to sign in or create a free account, then accept; an account with another address accepts with a 6-digit code that Loreum emails to the invited address. Pending invites on the Members page show the address and offer Resend, Copy link, and Revoke. The link stays the same: it is worked out from the invite's id and the server's secret, and only its hash is stored. Other Authors/GMs wait for the Team plan (`TEAM_PLAN_AVAILABLE`).
 
 ### "Who knows this?" control
 
@@ -503,7 +503,7 @@ In the editor the toolbar gets a "Make secret section" button that wraps the sel
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-The whole workspace renders through that player's viewer. Edits are disabled, and the API refuses writes while the preview header is set. "View as Kael at the Feast" uses the same bar with a character and an event.
+The whole workspace renders through that player's viewer. It shows the player's own controls and forms, and the API refuses every write while the preview header is set. "View as Kael at the Feast" uses the same bar with a character and an event.
 
 ### What a player sees
 

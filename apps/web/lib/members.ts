@@ -114,7 +114,8 @@ export function useWorldAccess(): WorldAccess {
 /**
  * Whether the signed-in person may edit a character: an author may edit any,
  * and a player their assigned characters, in the parts the API accepts from
- * them (see the character page). Nobody may while viewing as a player.
+ * them (see the character page). An author viewing as a player gets that
+ * player's answer, and the API refuses the save.
  */
 export function canEditCharacter(
   access: WorldAccess,

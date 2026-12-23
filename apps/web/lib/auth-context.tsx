@@ -40,7 +40,7 @@ interface AuthContextValue {
   loading: boolean;
   /**
    * True while the last check got no answer, such as when the API can't be
-   * reached. The check repeats on its own for a while; refresh repeats it now.
+   * reached. The check repeats on its own; refresh repeats it now.
    */
   failed: boolean;
   /**
@@ -60,8 +60,11 @@ interface AuthContextValue {
   answerSignOut: (confirmed: boolean) => Promise<void>;
 }
 
-/** Waits before each repeat of a check that got no answer, in milliseconds. */
-const RETRY_DELAYS = [1000, 2000, 4000, 8000, 16000];
+/**
+ * Waits before each repeat of a check that got no answer, in milliseconds.
+ * The last one is used from then on.
+ */
+const RETRY_DELAYS = [1000, 2000, 4000, 8000, 16000, 60_000];
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -97,8 +100,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   useEffect(() => {
-    const delay = failures === 0 ? undefined : RETRY_DELAYS[failures - 1];
-    if (delay === undefined) return;
+    if (failures === 0) return;
+    const delay = RETRY_DELAYS[Math.min(failures, RETRY_DELAYS.length) - 1];
     const timer = setTimeout(() => void refresh(), delay);
     return () => clearTimeout(timer);
   }, [failures, refresh]);

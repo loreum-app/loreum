@@ -634,7 +634,9 @@ describe("World members", () => {
       expect(sent).toEqual([
         {
           kind: "WORLD_INVITE",
-          periodKey: `${stored.id}:${stored.tokenHash.slice(0, 16)}`,
+          periodKey: expect.stringMatching(
+            new RegExp(`^${stored.id}:${stored.tokenHash.slice(0, 16)}:`),
+          ),
           to: [email],
           subject: "Dana invited you to Saltmere on Loreum",
           text: [
@@ -702,7 +704,62 @@ describe("World members", () => {
       await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
     });
 
-    it("lists a pending invite with its link, for everyone who can manage the invite", async () => {
+    it("sends a resent invite although the first email went out", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      await invite(owner, { email: fresh("sam") });
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      const [first] = sent;
+      await prisma.outboundEmail.create({
+        data: {
+          kind: "WORLD_INVITE",
+          periodKey: first!.periodKey,
+          recipientCount: 1,
+          subject: first!.subject,
+          status: "SENT",
+          idempotencyKey: randomUUID(),
+        },
+      });
+      await as(owner, "post", members(`/invites/${id}/resend`)).expect(201);
+
+      // The test server has no SMTP, so an email that would go is LOGGED.
+      const mail = module.get(OutboundMail);
+      expect([await mail.send(first!), await mail.send(sent[1]!)]).toEqual([
+        { status: "ALREADY_SENT" },
+        { status: "LOGGED" },
+      ]);
+    });
+
+    it("shows a player invite's link to an admin GM, a GM invite's link only to the owner, and neither to a player", async () => {
+      teamPlan.available = true;
+      const ravi = await join("AUTHOR", "Ravi");
+      const mira = await join("PLAYER", "Mira");
+      const playerLink = await invite(owner, { email: fresh("sam") });
+      const authorLink = await invite(owner, {
+        role: "AUTHOR",
+        email: fresh("priya"),
+      });
+      const linksFor = async (viewer: Session) =>
+        (await as(viewer, "get", members()).expect(200)).body.invites
+          .filter((i: { email: string }) => i.email !== mira.email)
+          .map((i: { role: string; url: string | null }) => [
+            i.role,
+            i.url && tokenOf(i.url),
+          ]);
+
+      expect(await linksFor(owner)).toEqual([
+        ["PLAYER", playerLink],
+        ["AUTHOR", authorLink],
+      ]);
+      expect(await linksFor(ravi)).toEqual([
+        ["PLAYER", playerLink],
+        ["AUTHOR", null],
+      ]);
+      expect(await linksFor(mira)).toEqual([]);
+    });
+
+    it("lists a pending invite with the link its answer gave", async () => {
       const { body } = await as(owner, "post", members("/invites"))
         .send({ role: "PLAYER", email: fresh("sam"), expiresInDays: 7 })
         .expect(201);
@@ -838,6 +895,33 @@ describe("World members", () => {
         failed.body.invites[0].sendFailed,
         sentLater.body.invites[0].sendFailed,
       ]).toEqual([true, false]);
+    });
+
+    it("clears the note of a failed send once a resend goes out", async () => {
+      process.env.USER_EMAIL_ENABLED = "true";
+      await invite(owner, { email: fresh("sam") });
+      const { id } = await prisma.worldInvite.findFirstOrThrow({
+        where: { projectId },
+      });
+      await as(owner, "post", members(`/invites/${id}/resend`)).expect(201);
+      const store = (message: OutgoingMessage, status: string, at: string) =>
+        prisma.outboundEmail.create({
+          data: {
+            kind: "WORLD_INVITE",
+            periodKey: message.periodKey,
+            recipientCount: 1,
+            subject: message.subject,
+            status,
+            idempotencyKey: randomUUID(),
+            createdAt: new Date(at),
+          },
+        });
+      await store(sent[0]!, "FAILED", "2026-12-20T10:00:00Z");
+      await store(sent[1]!, "SENT", "2026-12-20T11:00:00Z");
+
+      const list = await as(owner, "get", members()).expect(200);
+
+      expect(list.body.invites[0].sendFailed).toBe(false);
     });
 
     it("refuses to revoke an invite that was accepted", async () => {

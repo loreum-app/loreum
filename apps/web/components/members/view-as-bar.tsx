@@ -3,6 +3,7 @@
 import { Eye } from "lucide-react";
 import type { MyWorldMembership } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
+import { confirmNavigation } from "@/lib/unsaved-changes";
 import { stopViewingAs } from "@/lib/view-as-actions";
 
 /**
@@ -31,7 +32,7 @@ export function ViewAsBar({
       <Button
         size="sm"
         variant="outline"
-        onClick={() => void stopViewingAs(projectSlug)}
+        onClick={() => confirmNavigation(() => void stopViewingAs(projectSlug))}
       >
         Stop
       </Button>

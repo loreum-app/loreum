@@ -32,14 +32,14 @@ export class NotificationProcessor extends WorkerHost {
         // (see OutboundMail). Jobs queued by a release before keys existed
         // have none; they send without that check, as one try per row.
         const message = job.data as OutgoingMessage;
-        // An invite email whose link was replaced or revoked since it was
-        // queued would arrive with a dead link, so every try checks first.
+        // An invite replaced, revoked, or used since its email was queued
+        // has a dead link, so every try checks first.
         if (
           message.kind === "WORLD_INVITE" &&
           !(await this.invites.isCurrent(message.periodKey))
         ) {
           this.logger.log(
-            "Skipped an invite email whose link was replaced or revoked",
+            "Skipped an invite email whose invite is no longer open",
           );
           break;
         }

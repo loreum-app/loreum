@@ -282,14 +282,27 @@ describe("finding out who is signed in", () => {
     },
   );
 
-  it("stops asking on its own after five retries, and asks again on request", async () => {
+  it("asks once a minute through a long outage, and signs in when the API is back", async () => {
     const answer = answerWith(unreachable);
     renderState();
     // Each retry is scheduled by a render, so time passes in steps.
+    for (const wait of [0, 1000, 2000, 4000, 8000, 16_000])
+      await act(() => vi.advanceTimersByTimeAsync(wait));
+    expect(answer).toHaveBeenCalledTimes(6);
     for (let minute = 0; minute < 10; minute++)
       await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(answer).toHaveBeenCalledTimes(6);
+    expect(answer).toHaveBeenCalledTimes(16);
     expect(screen.getByText("failed, loading")).toBeInTheDocument();
+
+    answerWith(async () => Response.json(account));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText("signed in as a@b.c")).toBeInTheDocument();
+  });
+
+  it("asks again at once on request", async () => {
+    answerWith(unreachable);
+    renderState();
+    await act(() => vi.advanceTimersByTimeAsync(0));
 
     answerWith(async () => Response.json(account));
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));

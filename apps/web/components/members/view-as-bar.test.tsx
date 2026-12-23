@@ -6,14 +6,22 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(async () => undefined),
 }));
-import type { MyWorldMembership } from "@loreum/types";
+import { VIEW_AS_HEADER, type MyWorldMembership } from "@loreum/types";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { ViewAsBar } from "./view-as-bar";
 
 const assign = vi.fn();
 
+function UnsavedText() {
+  useUnsavedChangesGuard(true);
+  return null;
+}
+
 afterEach(() => {
   sessionStorage.clear();
   assign.mockReset();
+  vi.mocked(api).mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -71,9 +79,63 @@ describe("ViewAsBar", () => {
     await waitFor(() => expect(assign).toHaveBeenCalled());
     expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBeNull();
     expect(vi.mocked(api).mock.calls).toEqual([
-      ["/projects/saltmere/members/preview", { method: "DELETE" }],
+      [
+        "/projects/saltmere/members/preview",
+        {
+          method: "DELETE",
+          // Without the preview, or the API would refuse it.
+          headers: { [VIEW_AS_HEADER]: "" },
+          signal: expect.any(AbortSignal),
+        },
+      ],
     ]);
     expect(assign.mock.calls).toEqual([["/projects/saltmere"]]);
+  });
+
+  it("keeps the preview on until the page is left, so nothing saves as the author", async () => {
+    vi.stubGlobal("location", { ...window.location, assign });
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+    let answer = () => {};
+    vi.mocked(api).mockImplementationOnce(
+      () =>
+        new Promise<undefined>(
+          (resolve) => (answer = () => resolve(undefined)),
+        ),
+    );
+    render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe(
+      "member-mira",
+    );
+
+    answer();
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBeNull();
+  });
+
+  it("asks before Stop discards typed text, and keeps the preview on Stay", async () => {
+    vi.stubGlobal("location", { ...window.location, assign });
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+    render(
+      <>
+        <UnsavedText />
+        <ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />
+        <UnsavedChangesDialog />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe(
+      "member-mira",
+    );
+    expect(api).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("shows nothing for a member's own view of the world", () => {

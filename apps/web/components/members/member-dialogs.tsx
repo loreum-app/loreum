@@ -60,8 +60,7 @@ export function freeAuthorSeats(allowance: MemberAllowance): number | null {
 
 /**
  * Invites one email address. Loreum emails the link when the server sends
- * email to users; the link is also shown once, after it is made, and only
- * that address's account can use it. Once the Team plan is available the
+ * email to users, and the link is shown to copy after it is made. Once the Team plan is available the
  * owner can invite Authors/GMs as well as players.
  */
 export function InviteDialog({

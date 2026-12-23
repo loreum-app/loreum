@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { Injectable } from "@nestjs/common";
 import type { MemberRole, WorldKind } from "../../generated/prisma/client";
 import { Clock } from "../common/clock";
@@ -11,7 +12,7 @@ export const MAX_INVITER_NAME_LENGTH = 60;
 export const MAX_WORLD_NAME_LENGTH = 80;
 
 export interface InviteEmail {
-  /** Names this email in outbound_emails; one per invite link (see inviteSendKey). */
+  /** Names this email in outbound_emails; one per send (see newInviteSendKey). */
   sendKey: string;
   /** The invited address, lowercased. */
   to: string;
@@ -105,14 +106,20 @@ export function inviteCodeEmail(message: {
 }
 
 /**
- * Names the email that carries an invite's current link in outbound_emails
- * (its periodKey). Holds part of the link's hash, never the link.
+ * A new name for one email of an invite's link, kept in outbound_emails as
+ * its periodKey. OutboundMail sends at most one email per name, so each
+ * resend needs its own. Holds part of the link's hash, never the link.
  */
-export function inviteSendKey(invite: {
+export function newInviteSendKey(invite: {
   id: string;
   tokenHash: string;
 }): string {
-  return `${invite.id}:${invite.tokenHash.slice(0, 16)}`;
+  return `${inviteSendKeyPrefix(invite.id)}${invite.tokenHash.slice(0, 16)}:${randomUUID()}`;
+}
+
+/** What the names of an invite's emails start with. */
+export function inviteSendKeyPrefix(inviteId: string): string {
+  return `${inviteId}:`;
 }
 
 /**

@@ -53,7 +53,12 @@ import {
   OAUTH_PROVIDER_NAMES,
 } from "../auth/oauth/providers";
 import { addressLimitKey, InviteCodes } from "./invite-codes";
-import { inviteCodeEmail, inviteEmail, inviteSendKey } from "./invite-email";
+import {
+  inviteCodeEmail,
+  inviteEmail,
+  inviteSendKeyPrefix,
+  newInviteSendKey,
+} from "./invite-email";
 import { inviteToken } from "./invite-token";
 import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
@@ -1017,7 +1022,7 @@ export class MembersService {
       this.events.emit(
         "email.send",
         inviteEmail({
-          sendKey: inviteSendKey(invite),
+          sendKey: newInviteSendKey(invite),
           to: invite.email!,
           inviterName: displayName(invite.createdBy),
           worldName: project.name,
@@ -1108,22 +1113,27 @@ export class MembersService {
     invites: InviteRow[],
   ): Promise<WorldInviteView[]> {
     if (invites.length === 0) return [];
-    const failed = await this.prisma.outboundEmail.findMany({
+    const emails = await this.prisma.outboundEmail.findMany({
       where: {
         kind: "WORLD_INVITE",
-        status: "FAILED",
-        periodKey: { in: invites.map(inviteSendKey) },
+        OR: invites.map((invite) => ({
+          periodKey: { startsWith: inviteSendKeyPrefix(invite.id) },
+        })),
       },
-      select: { periodKey: true },
+      orderBy: { createdAt: "desc" },
+      select: { periodKey: true, status: true },
     });
-    const keys = new Set(failed.map((row) => row.periodKey));
-    return invites.map((invite) =>
-      inviteView(
+    return invites.map((invite) => {
+      const prefix = inviteSendKeyPrefix(invite.id);
+      const latest = emails.find((email) =>
+        email.periodKey?.startsWith(prefix),
+      );
+      return inviteView(
         invite,
         this.linkFor(viewer, invite),
-        keys.has(inviteSendKey(invite)),
-      ),
-    );
+        latest?.status === "FAILED",
+      );
+    });
   }
 
   /** Whether the user is already an active Author/GM in one of the owner's worlds. */
