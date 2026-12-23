@@ -569,6 +569,10 @@ function PlayerSwitches({
           </div>
           <div className="border-t px-4 py-3 text-xs text-muted-foreground">
             <SaveError message={error} />
+            <p className="mb-1">
+              AI apps lets a {player.toLowerCase()} connect an assistant such as
+              Claude. It sees only what they see.
+            </p>
             Assign characters and invite people from{" "}
             <Link href={membersPath} className="underline underline-offset-4">
               Members
