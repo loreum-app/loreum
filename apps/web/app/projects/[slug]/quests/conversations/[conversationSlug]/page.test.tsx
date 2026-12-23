@@ -12,6 +12,7 @@ import type {
   MyWorldMembership,
   Project,
   QuestPhrase,
+  UpdateConversationRequest,
 } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { MembershipProvider } from "@/lib/membership-context";
@@ -106,9 +107,15 @@ function serve(conversation: Conversation) {
     }
     return {};
   });
-  vi.mocked(apiWithHistoryEntry).mockImplementation(async (_path, init) => {
-    const change = JSON.parse(String(init!.body)) as ConversationLineChange;
+  vi.mocked(apiWithHistoryEntry).mockImplementation(async (path, init) => {
+    const body = String(init!.body);
+    const change = JSON.parse(body) as ConversationLineChange;
     sent.push(change);
+    if (path === CONVERSATION_PATH) {
+      const details = JSON.parse(body) as UpdateConversationRequest;
+      saved = { ...saved, ...details, slug: "fenn-begs-for-help" };
+      return { data: saved, historyEntryId: `entry-${sent.length}` };
+    }
     saved = {
       ...saved,
       lines: applyLineChange(saved.lines, change, (id) =>
@@ -154,6 +161,12 @@ function write(text: string, key: Partial<KeyboardEvent> = { key: "Enter" }) {
 beforeEach(() => {
   localStorage.clear();
   push.mockReset();
+  replace.mockReset();
+  window.history.replaceState(
+    null,
+    "",
+    "/projects/reach/quests/conversations/fenn-asks-for-help",
+  );
   window.matchMedia = ((query: string) => ({
     matches: query.includes("min-width"),
     addEventListener: () => {},
@@ -194,14 +207,8 @@ describe("reading a conversation", () => {
     ).toEqual(["The Quiet Relay", "Old Debts"]);
   });
 
-  it("renames the conversation", async () => {
+  it("renames the conversation in place, sending only its name", async () => {
     await openReady();
-    const serveSaved = vi.mocked(api).getMockImplementation()!;
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (init?.method !== "PATCH") return serveSaved(path, init);
-      const change = JSON.parse(String(init.body)) as Partial<Conversation>;
-      return { ...saved, ...change };
-    });
     fireEvent.click(
       screen.getByRole("button", { name: "Conversation actions" }),
     );
@@ -212,10 +219,33 @@ describe("reading a conversation", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
       target: { value: "Fenn begs for help" },
     });
+    vi.mocked(api).mockClear();
     fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
     expect(
       await screen.findByRole("heading", { name: "Fenn begs for help" }),
     ).toBeInTheDocument();
+    expect(sent).toEqual([{ name: "Fenn begs for help" }]);
+    expect(window.location.pathname).toBe(
+      "/projects/reach/quests/conversations/fenn-begs-for-help",
+    );
+    // The page doesn't load again, so the rename can still be undone.
+    expect(replace).not.toHaveBeenCalled();
+    expect(api).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
+  it("sends nothing when the name and notes stay the same", async () => {
+    await openReady();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Conversation actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Name and notes" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([]);
   });
 
   it("collapses a reply and says how many lines it hides", async () => {
@@ -469,7 +499,7 @@ describe("a save that fails", () => {
     fireEvent.focus(field(/^Reply: We’ll go/));
     write("We’ll go now.", { key: "Escape" });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't save your latest changes: Too long.",
+      "Couldn't save your latest changes. Too long.",
     );
     expect(saved.lines.find((line) => line.id === "go")?.text).toBe(
       "We’ll go.",

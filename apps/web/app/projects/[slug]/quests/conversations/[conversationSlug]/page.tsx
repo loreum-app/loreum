@@ -8,16 +8,13 @@ import { LoadFailure } from "@/components/load-failure";
 import { ConversationEditor } from "@/components/quests/conversation/conversation-editor";
 import type { SpeakingCharacter } from "@/components/quests/conversation/editor-context";
 import { api, ApiError } from "@/lib/api";
-import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
-import { clearRecordDrafts } from "@/lib/drafts";
 import { useMembership } from "@/lib/members";
 import {
-  conversationHref,
-  deleteConversation,
   fetchConversation,
   fetchPhrases,
   fetchQuest,
 } from "@/lib/quests/conversations-api";
+import { useRecordAddress } from "@/lib/use-record-address";
 import { useRouteParams } from "@/lib/use-route-params";
 
 /** The API sends a character's voice notes to authors only. */
@@ -80,10 +77,8 @@ async function loadConversation(
 
 /** One conversation of the world's quests, for its authors to write. */
 export default function ConversationPage() {
-  const { slug, conversationSlug } = useRouteParams<{
-    slug: string;
-    conversationSlug: string;
-  }>();
+  const { slug } = useRouteParams<{ slug: string }>();
+  const { slug: conversationSlug, follow } = useRecordAddress();
   const membership = useMembership();
   // Players and readers never see a conversation, nor does an author who
   // views the world as one. A read-only author can look at it.
@@ -93,10 +88,8 @@ export default function ConversationPage() {
   const router = useRouter();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [characters, setCharacters] = useState<SpeakingCharacter[]>([]);
-  const [name, setName] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const { openCreate, dialog } = usePickerCreate(slug);
-  useBreadcrumbLabel(name);
 
   useEffect(() => {
     if (!mayRead) return;
@@ -106,7 +99,6 @@ export default function ConversationPage() {
         if (stale) return;
         setLoad(loaded.load);
         setCharacters(loaded.characters);
-        setName(loaded.load.conversation.name);
       })
       .catch((error: unknown) => {
         if (stale) return;
@@ -185,17 +177,10 @@ export default function ConversationPage() {
         phrases={phrases}
         characters={characters}
         createCharacter={createCharacter}
-        onRenamed={(renamed) => {
-          setName(renamed.name);
-          if (renamed.slug !== conversationSlug) {
-            router.replace(conversationHref(slug, renamed.slug));
-          }
-        }}
-        onDelete={async () => {
-          await deleteConversation(slug, conversationSlug);
-          clearRecordDrafts([conversation.id]);
-          router.push(`/projects/${encodeURIComponent(slug)}/quests`);
-        }}
+        followAddress={follow}
+        onDeleted={() =>
+          router.push(`/projects/${encodeURIComponent(slug)}/quests`)
+        }
       />
       {dialog}
     </>

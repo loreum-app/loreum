@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import type { Conversation } from "@loreum/types";
+import type { Conversation, UpdateConversationRequest } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -31,7 +31,8 @@ export function ConversationDetailsDialog({
   projectSlug: string;
   conversation: Conversation;
   onClose: () => void;
-  onSave: (change: { name: string; notes: string | null }) => Promise<void>;
+  /** Receives only what changed. */
+  onSave: (change: UpdateConversationRequest) => Promise<void>;
 }) {
   const id = useId();
   const [name, setName] = useState(conversation.name);
@@ -48,10 +49,20 @@ export function ConversationDetailsDialog({
       setError("Give the conversation a name.");
       return;
     }
+    const change: UpdateConversationRequest = {
+      ...(name.trim() !== conversation.name && { name: name.trim() }),
+      ...(notes.trim() !== (conversation.notes ?? "") && {
+        notes: notes.trim() || null,
+      }),
+    };
+    if (Object.keys(change).length === 0) {
+      onClose();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await onSave({ name: name.trim(), notes: notes.trim() || null });
+      await onSave(change);
       onClose();
     } catch (err) {
       setError(
