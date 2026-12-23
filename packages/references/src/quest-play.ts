@@ -442,6 +442,7 @@ class Run {
       }
       let line = next;
       if (next.kind === "JUMP") {
+        this.makeTrue(next.makesTrue);
         const target = conversation.lines.get(next.goesToId ?? "");
         if (!target) {
           return {

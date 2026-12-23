@@ -214,6 +214,15 @@ describe("trying a conversation", () => {
     assert.equal(state.transcript.filter((e) => e.kind === "fact").length, 1);
   });
 
+  it("records what a jump makes true", () => {
+    const script = talk([
+      line("a", null, "Hello."),
+      reply("r", "a", "Again"),
+      { ...jump("j", "r", "a"), makesTrue: ["Greeted twice"] },
+    ]);
+    assert.deepEqual(play(script, "Again").facts, ["Greeted twice"]);
+  });
+
   it("finishes at an ending and names it", () => {
     const state = play(script, "We'll go.");
     assert.deepEqual(state.position, {
