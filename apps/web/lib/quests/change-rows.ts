@@ -48,7 +48,8 @@ export function rewriteDetails<T extends object>(
 ): T | null {
   const next = onInput({ ...details, id: DETAILS_ROW });
   if (!next) return null;
-  const { id: _, ...fields } = next;
+  const fields: Partial<RowInput> = { ...next };
+  delete fields.id;
   return fields as T;
 }
 

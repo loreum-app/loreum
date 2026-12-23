@@ -26,13 +26,16 @@ export function useRecordAddress(): {
     setAddress({ slug: shown, known: [shown] });
   }
 
-  const follow = useCallback((slug: string, href: string) => {
-    if (window.location.pathname === href) return;
-    setAddress((current) => ({
-      ...current,
-      known: [...current.known, slug],
-    }));
-    window.history.replaceState(null, "", href);
-  }, []);
+  const follow = useCallback(
+    (slug: string, href: string) => {
+      if (window.location.pathname === href) return;
+      setAddress((current) => ({
+        ...current,
+        known: [...current.known, slug],
+      }));
+      window.history.replaceState(null, "", href);
+    },
+    [setAddress],
+  );
   return { slug: address.slug, follow };
 }
