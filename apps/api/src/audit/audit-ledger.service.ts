@@ -1013,7 +1013,12 @@ export class AuditLedgerService {
           projectId,
           ...(retained && { AND: [retained] }),
         },
-        select: { targetModel: true, targetId: true, operationId: true },
+        select: {
+          targetModel: true,
+          targetId: true,
+          operationId: true,
+          restoreData: true,
+        },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
       // Undoing a rename changes names and rewrites text like a rename does,
@@ -1030,10 +1035,14 @@ export class AuditLedgerService {
         found.operationId === entryId
           ? await tx.ledgerEntry.findMany({
               where: { projectId, operationId: entryId, id: { not: entryId } },
-              select: { targetModel: true, targetId: true },
+              select: { targetModel: true, targetId: true, restoreData: true },
             })
           : [];
-      for (const ref of [found, ...members].sort(compareLockOrder)) {
+      const locked = [found, ...members].flatMap((ref) => [
+        ref,
+        ...conversationsOfCards(ref),
+      ]);
+      for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
@@ -1646,6 +1655,24 @@ export function compareLockOrder(
     (LOCK_RANK[a.targetModel] ?? 0) - (LOCK_RANK[b.targetModel] ?? 0) ||
     a.targetModel.localeCompare(b.targetModel) ||
     (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0)
+  );
+}
+
+/**
+ * The conversations of the cards an undo puts back. An undo locks them as a
+ * flowchart change does, so that deleting one at the same time is either
+ * seen by the undo's checks or refused because the card uses it.
+ */
+function conversationsOfCards(entry: {
+  targetModel: string;
+  restoreData: Prisma.JsonValue;
+}): { targetModel: string; targetId: string }[] {
+  if (entry.targetModel !== "Quest") return [];
+  const restore = entry.restoreData as unknown as StoredRestore | null;
+  return (restore?.rows.questNode ?? []).flatMap(({ conversationId }) =>
+    conversationId
+      ? [{ targetModel: "Conversation", targetId: String(conversationId) }]
+      : [],
   );
 }
 

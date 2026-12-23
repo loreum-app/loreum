@@ -602,6 +602,33 @@ describe("Quests (integration)", () => {
         ]);
       });
 
+      it("refuses to bring back a card for it once it is gone", async () => {
+        const { id } = await createConversation();
+        const quest = await createQuest("Relay");
+        await addCard(quest.slug, id);
+        const removed = await changeFlow(quest.slug, {
+          deleteNodeIds: [TALK],
+        }).expect(200);
+        const deleting = await heldTransaction(prisma, async (tx) => {
+          await lockRecord(tx, {
+            projectId: world.projectId,
+            model: "Conversation",
+            targetId: id,
+          });
+          await tx.conversation.delete({ where: { id } });
+        });
+
+        const undoing = world.undo(removed).then((res) => res);
+        await sessionsWait(prisma);
+        await deleting.commit();
+
+        const res = await undoing;
+        expect([res.status, res.body.message]).toEqual([
+          409,
+          expect.stringContaining("Meeting"),
+        ]);
+      });
+
       it("keeps it when a card for it was being added first", async () => {
         const conversation = await createConversation();
         const quest = await createQuest("Relay");
