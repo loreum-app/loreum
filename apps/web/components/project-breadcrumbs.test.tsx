@@ -68,6 +68,23 @@ describe("the browser title in the workspace", () => {
     expect(document.title).toBe("Tide-Wyrm of Saltmere · Beasts · Saltmere");
   });
 
+  it("lists a conversation directly under the quests", () => {
+    show("/projects/saltmere/quests/conversations/the-bell-tolls", {
+      name: "The bell tolls",
+    });
+    expect(document.title).toBe("The bell tolls · Quests · Saltmere");
+    // The page itself is the last crumb, without an address.
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Saltmere", "/projects/saltmere"],
+      ["Quests", "/projects/saltmere/quests"],
+      ["The bell tolls", null],
+    ]);
+  });
+
   it("names a scene and the work it belongs to", () => {
     const work = "/projects/saltmere/storyboard/works/low-water";
     show(

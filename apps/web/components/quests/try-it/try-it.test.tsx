@@ -1,0 +1,163 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Quest, QuestPhrase } from "@loreum/types";
+import { api } from "@/lib/api";
+import {
+  conversationFixture,
+  questFixture,
+} from "@/lib/quests/conversations-test-fixtures";
+import { TryConversation } from "./try-conversation";
+import { TryQuest } from "./try-quest";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+beforeEach(() => {
+  Element.prototype.scrollIntoView = () => {};
+  vi.mocked(api).mockImplementation(async (path: string) => {
+    if (path === "/projects/reach/conversations/fenn-asks-for-help") {
+      return conversationFixture();
+    }
+    if (path === "/projects/reach/quests/phrases") return [];
+    return {};
+  });
+});
+
+const log = () => screen.getByRole("log");
+const choose = (name: string | RegExp) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const transcript = () =>
+  [...log().children].map((entry) => entry.textContent).filter(Boolean);
+
+function tryConversation(phrases: QuestPhrase[] = []) {
+  const onOpenChange = vi.fn();
+  render(
+    <TryConversation
+      projectSlug="reach"
+      conversation={conversationFixture()}
+      phrases={phrases}
+      open
+      onOpenChange={onOpenChange}
+    />,
+  );
+  return onOpenChange;
+}
+
+async function tryQuest(quest: Quest = questFixture()) {
+  render(
+    <TryQuest projectSlug="reach" quest={quest} open onOpenChange={() => {}} />,
+  );
+  await screen.findByRole("log");
+}
+
+describe("trying a conversation", () => {
+  it("shows a note on a reply and lets it be chosen", () => {
+    tryConversation();
+    choose(/^Double the pay and we leave tonight\.\s*Persuasion 14 or higher$/);
+    expect(log()).toHaveTextContent(
+      "Half now. Half when I hear the relay tone.",
+    );
+    expect(log()).toHaveTextContent("Fenn owes double pay");
+    expect(log()).toHaveTextContent("The conversation ends here.");
+  });
+
+  it("closes a reply whose condition something else makes true, and says what is missing", () => {
+    tryConversation([
+      {
+        text: "persuasion 14 or higher",
+        madeTrueBy: [
+          {
+            kind: "quest",
+            id: "other",
+            name: "Other",
+            slug: "other",
+            part: { id: "x", text: "" },
+          },
+        ],
+        neededBy: [],
+      },
+    ]);
+    const closed = screen.getByRole("button", { name: /^Double the pay/ });
+    expect(closed).toHaveAttribute("aria-disabled", "true");
+    expect(closed).toHaveTextContent("Closed until: Persuasion 14 or higher");
+    const before = transcript();
+    fireEvent.click(closed);
+    expect(transcript()).toEqual(before);
+  });
+
+  it("goes back one step, and starts again", () => {
+    tryConversation();
+    const start = transcript();
+    expect(
+      screen.getByRole("button", { name: "Go back one step" }),
+    ).toBeDisabled();
+    choose("What do you think happened?");
+    expect(
+      screen.getByRole("button", { name: /^What do you think happened\?/ }),
+    ).toHaveTextContent("Chosen before");
+    choose("We’ll go.");
+    choose("Go back one step");
+    expect(log()).not.toHaveTextContent("Dock four");
+    expect(log()).toHaveTextContent("Sable Orr happened.");
+    choose("Restart");
+    expect(transcript()).toEqual(start);
+  });
+
+  it("closes from the header", () => {
+    const onOpenChange = tryConversation();
+    choose("Stop trying");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("trying a quest", () => {
+  it("plays through a conversation, a step, and a choice to an ending", async () => {
+    await tryQuest();
+    choose("What do you think happened?");
+    choose("We’ll go.");
+    expect(log()).toHaveTextContent("Fly to Relay Nine");
+    choose("Continue");
+    expect(log()).toHaveTextContent("The airlock is sealed");
+    choose("Answer the signal");
+    expect(log()).toHaveTextContent("Relay restored");
+    expect(log()).toHaveTextContent("The quest ends here.");
+  });
+
+  it("keeps a choice closed until the party has what it needs", async () => {
+    await tryQuest();
+    choose("We’ll go.");
+    choose("Continue");
+    expect(
+      screen.getByRole("button", { name: /^Answer the signal/ }),
+    ).toHaveTextContent("Closed until: The party has Sable’s cipher");
+  });
+
+  it("says which ending the quest doesn't connect yet", async () => {
+    const quest = questFixture();
+    await tryQuest({
+      ...quest,
+      paths: quest.paths.filter((path) => path.id !== "p-walks"),
+    });
+    choose("Find someone else.");
+    expect(log()).toHaveTextContent(
+      "The quest doesn't say what follows “Walks away” yet.",
+    );
+  });
+
+  it("offers to load again when its conversations don't load", async () => {
+    vi.mocked(api).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    render(
+      <TryQuest
+        projectSlug="reach"
+        quest={questFixture()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    const alert = await screen.findByRole("alert");
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("log")).toHaveTextContent("Relay Nine");
+  });
+});

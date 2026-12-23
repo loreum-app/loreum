@@ -2,6 +2,7 @@ import type { QuestEntityRef } from "@loreum/types";
 import { cropStyle } from "@/lib/image-crop";
 import { responsiveImage } from "@/lib/images";
 import { initialsFor } from "@/lib/profile";
+import { cn } from "@/lib/utils";
 
 const TINTS = [1, 2, 3, 4, 5].map((n) => `var(--chart-${n})`);
 
@@ -11,20 +12,36 @@ function tintOf(id: string): string {
   return TINTS[sum % TINTS.length]!;
 }
 
-/** A character's round picture, or their initials when they have none. */
-export function PersonAvatar({ person }: { person: QuestEntityRef }) {
+/**
+ * A character's round picture, or their initials when they have none; an
+ * empty circle for nobody. Decorative, since the name is written beside it.
+ */
+export function PersonAvatar({
+  person,
+  className,
+}: {
+  person: QuestEntityRef | null;
+  className?: string;
+}) {
   return (
     <span
       aria-hidden
-      className="relative grid size-6 shrink-0 place-items-center overflow-hidden rounded-full text-[10px] font-semibold text-foreground"
-      style={{
-        background: `color-mix(in oklab, ${tintOf(person.id)} 30%, var(--card))`,
-      }}
+      className={cn(
+        "relative grid size-6 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-[10px] font-semibold text-foreground",
+        className,
+      )}
+      style={
+        person
+          ? {
+              background: `color-mix(in oklab, ${tintOf(person.id)} 30%, var(--card))`,
+            }
+          : undefined
+      }
     >
-      {person.imageUrl ? (
+      {person?.imageUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- the API serves stored sizes; see responsiveImage
         <img
-          {...responsiveImage(person.imageUrl, 160, "24px")}
+          {...responsiveImage(person.imageUrl, 160, "32px")}
           alt=""
           loading="lazy"
           decoding="async"
@@ -33,7 +50,7 @@ export function PersonAvatar({ person }: { person: QuestEntityRef }) {
           style={cropStyle(person.imageCrop)}
         />
       ) : (
-        initialsFor(person.name)
+        person && initialsFor(person.name)
       )}
     </span>
   );

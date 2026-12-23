@@ -25,6 +25,8 @@ const FIELD_LABEL: Record<string, string> = {
   synopsis: "Synopsis",
   styleNotes: "Style notes",
   infobox: "Infobox",
+  card: "Card",
+  line: "Line",
 };
 
 const MODEL_LABEL: Record<string, string> = {
@@ -35,6 +37,8 @@ const MODEL_LABEL: Record<string, string> = {
   PlotPoint: "Plot point",
   Work: "Work",
   Scene: "Scene",
+  Quest: "Quest",
+  Conversation: "Conversation",
 };
 
 /** What a source is; a work's format names its chapters. */
@@ -113,7 +117,7 @@ export function LinkedFromSection({
               {mentions.map((mention, i) => (
                 <p key={i} className="mt-1 text-sm text-muted-foreground">
                   <span className="mr-1.5 text-xs font-medium text-foreground/70">
-                    {/* Infobox values are indexed as "infobox.<index>". */}
+                    {/* One of several texts is indexed as "card.<id>". */}
                     {FIELD_LABEL[mention.field.split(".")[0]!] ?? mention.field}
                     :
                   </span>
