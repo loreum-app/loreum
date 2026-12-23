@@ -39,7 +39,8 @@ interface Loaded {
   events: TimelineEvent[];
   conversations: ConversationRef[];
   phrases: QuestPhrase[] | null;
-  works: StoryboardOverview["works"];
+  /** Null until they load. */
+  works: StoryboardOverview["works"] | null;
 }
 
 const NOTHING: Loaded = {
@@ -47,7 +48,7 @@ const NOTHING: Loaded = {
   events: [],
   conversations: [],
   phrases: null,
-  works: [],
+  works: null,
 };
 
 /** The world's records that an author can link a quest to. */
@@ -56,6 +57,8 @@ export interface QuestChoices {
   characters: Choice[];
   events: TimelineEvent[];
   parts: Choice[];
+  /** How many works the world has; null until they load. */
+  workCount: number | null;
   conversations: ConversationRef[];
   /** Null until they load. */
   phrases: QuestPhrase[] | null;
@@ -108,7 +111,8 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
         events: value(events, []),
         conversations: value(conversations, []),
         phrases: value<QuestPhrase[] | null>(phrases, null),
-        works: value(storyboard, { works: [] }).works,
+        works:
+          storyboard.status === "fulfilled" ? storyboard.value.works : null,
       });
       const failed = results.find((result) => result.status === "rejected");
       setError(
@@ -133,7 +137,8 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
   );
 
   return useMemo(() => {
-    const { entities, events, conversations, phrases, works } = loaded;
+    const { entities, events, conversations, phrases } = loaded;
+    const works = loaded.works ?? [];
     return {
       places: choicesOf(entities, "LOCATION"),
       characters: choicesOf(entities, "CHARACTER"),
@@ -145,6 +150,7 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
           sublabel: `${WORK_FORMAT_RULES[work.format]?.part ?? "Part"} in ${work.title}`,
         })),
       ),
+      workCount: loaded.works?.length ?? null,
       conversations,
       phrases,
       lookups: {

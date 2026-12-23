@@ -186,6 +186,15 @@ describe("a quest on a phone", () => {
     expect(title).toHaveValue("Fly out ");
   });
 
+  it("says that the world has no works to be part of", async () => {
+    await renderEditor();
+    fireEvent.click(button("Quest details"));
+    fireEvent.click(await screen.findByLabelText("Part of"));
+    expect(
+      await screen.findByText("This world has no works yet."),
+    ).toBeInTheDocument();
+  });
+
   it("says where a condition becomes true", async () => {
     await renderEditor();
     fireEvent.click(button(/^Answer the signal/));
