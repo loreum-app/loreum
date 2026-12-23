@@ -264,6 +264,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       ctx,
       this.entitiesService,
       this.entityFieldSchemasService,
+      this.config.quests.enabled,
     );
     registerImageTools(reg, ctx, {
       images: this.imagesService,
