@@ -1171,8 +1171,8 @@ function schemaKeyOf(key: string, view: View): string | null {
 }
 
 /**
- * The entity and quest ids an Entity entry's entity_ref custom values point at, so the
- * caller can look up their names for the context.
+ * The entity and quest ids an Entity entry's entity_ref custom values point
+ * at, so the caller can look up their names for the context.
  */
 export function entityRefValues(
   entry: DescribableEntry,

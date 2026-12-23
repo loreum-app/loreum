@@ -30,8 +30,8 @@ export interface LoadedLinks {
  * The records that a sheet's link fields and table link cells point at (see
  * linkedIds for the ids of a record's values), in at most three queries
  * whatever the number of links: one for the linked entities, one for the
- * linked quests, and, when a formula of `schema` reads through a link, one for the schemas of
- * the built-in types among them. Fields and values are loaded only when a
+ * linked quests, and, when a formula of `schema` reads through a link, one
+ * for the schemas of the built-in types among them. Fields and values are loaded only when a
  * formula reads through a link. A deleted record is simply absent.
  *
  * Every caller states its reader, so calculated values can't read past the

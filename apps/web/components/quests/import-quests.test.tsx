@@ -154,7 +154,7 @@ describe("ImportQuests", () => {
         .getAllByRole("listitem")
         .map((row) => row.textContent),
     ).toEqual([
-      "The RelayActive, hidden from players",
+      "The RelayActive, hidden",
       "StormActive",
       "The Relay2 images1 commentTags: Main questRelationships: Offered by: MiraOther names: Dead AirStatus changes: ClosedListed in: Landing (event)Patron god: Umberlee",
       "Mira: Obsession",

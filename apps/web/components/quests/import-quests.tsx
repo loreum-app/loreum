@@ -258,10 +258,10 @@ function Part({
   );
 }
 
-/** "Active", or "Active, hidden from players". */
+/** "Active", or "Active, hidden" for a quest only authors will see. */
 function questState({ status, shownToPlayers }: QuestImportItem): string {
   const label = status.charAt(0) + status.slice(1).toLowerCase();
-  return shownToPlayers ? label : `${label}, hidden from players`;
+  return shownToPlayers ? label : `${label}, hidden`;
 }
 
 function leftBehindLines(left: QuestImportLeftBehind): string[] {
