@@ -290,6 +290,7 @@ export interface QuestImportResult {
   dryRun: boolean;
   /** The custom type that is moved and then deleted; null when there is none. */
   type: { name: string; slug: string } | null;
+  /** Empty with a `type` when no record is left of it: only `fields` change. */
   quests: QuestImportItem[];
   /** Fields of other types that will refer to quests, such as "Sessions: Quest". */
   fields: string[];

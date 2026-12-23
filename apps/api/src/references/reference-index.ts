@@ -454,6 +454,11 @@ export function referenceKeySql(column: Prisma.Sql): Prisma.Sql {
 /** Who is resolving: the world's owner sees secret names, the public does not. */
 export interface NameVisibility {
   includeSecretNames: boolean;
+  /**
+   * False where the answer is shown to someone while QUESTS_ENABLED is off:
+   * a link to a quest would lead to a page that answers 404.
+   */
+  includeQuests: boolean;
 }
 
 interface EntityTargetRow {
@@ -529,7 +534,7 @@ async function targetsMatching(
   db: Db,
   projectId: string,
   keys: string[],
-  { includeSecretNames }: NameVisibility,
+  { includeSecretNames, includeQuests }: NameVisibility,
   match: NameMatch,
 ): Promise<Map<string, TargetInfo[]>> {
   const byKey = new Map<string, TargetInfo[]>();
@@ -566,11 +571,13 @@ async function targetsMatching(
       WHERE "projectId" = ${projectId}
         AND ${match.sql(Prisma.sql`"name"`, unique)}
     `,
-    db.$queryRaw<QuestTargetRow[]>`
+    includeQuests
+      ? db.$queryRaw<QuestTargetRow[]>`
       SELECT "id", "name", "slug", "summary" FROM "quests"
       WHERE "projectId" = ${projectId}
         AND ${match.sql(Prisma.sql`"name"`, unique)}
-    `,
+    `
+      : [],
   ]);
 
   const add = (matchedName: string, info: TargetInfo) => {
@@ -718,7 +725,7 @@ async function suggestTargets(
   db: Db,
   projectId: string,
   readings: Interpretation[],
-  { includeSecretNames }: NameVisibility,
+  { includeSecretNames, includeQuests }: NameVisibility,
 ): Promise<Map<string, TargetInfo[]>> {
   const chosen = new Map<string, Interpretation>();
   for (const reading of readings) {
@@ -807,7 +814,8 @@ async function suggestTargets(
         LIMIT ${MAX_SUGGESTIONS}
       ) s
     `,
-    db.$queryRaw<(QuestTargetRow & SuggestionRow)[]>`
+    includeQuests
+      ? db.$queryRaw<(QuestTargetRow & SuggestionRow)[]>`
       SELECT k."id" AS "readingId", s.* FROM ${input}
       CROSS JOIN LATERAL (
         SELECT "id", "name", "slug", "summary", ${distance(Prisma.sql`"name"`)} AS "distance"
@@ -818,7 +826,8 @@ async function suggestTargets(
         ORDER BY "distance", "name", "id"
         LIMIT ${MAX_SUGGESTIONS}
       ) s
-    `,
+    `
+      : [],
   ]);
 
   const found = new Map<string, { info: TargetInfo; distance: number }[]>();

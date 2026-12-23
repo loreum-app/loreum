@@ -22,7 +22,11 @@ import {
   compareLockOrder,
 } from "../audit/audit-ledger.service";
 import type { AuditContext } from "../audit/audit.types";
-import type { RecordSnapshot, Tx } from "../audit/record-snapshot";
+import {
+  lockRecord,
+  type RecordSnapshot,
+  type Tx,
+} from "../audit/record-snapshot";
 import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
 import {
   describeFields,
@@ -215,35 +219,57 @@ export class QuestImportService {
   ): Promise<QuestImportResult> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      const found = await planImport(tx, projectId);
-      if (!found) {
+      const planned = async () => {
+        const plan = await planImport(tx, projectId);
+        if (plan) return plan;
         throw new ConflictException(
-          "This world has no old quest records to move.",
+          "This world has no old Quests type to move.",
         );
-      }
+      };
 
-      // Locked in the order every multi-record write uses, then planned
-      // again, so an edit that committed in between is seen.
+      // Every record the plan reads is locked, in the order every
+      // multi-record write uses, and then planned again, so an edit that
+      // committed in between is part of the move. A new plan can name more
+      // records, so this repeats until all of a plan's records are locked.
       const before = new Map<string, RecordSnapshot | null>();
-      const lock = async (records: LedgerTarget[]) => {
-        const waiting = records
-          .filter((record) => !before.has(keyOf(record)))
+      const locked = new Set<string>();
+      const lock = async (plan: ImportPlan): Promise<boolean> => {
+        const changing = new Set([...plan.owners, ...plan.changed].map(keyOf));
+        const waiting = [
+          ...plan.owners,
+          ...plan.changed,
+          ...plan.records.map(({ id }) => ({ model: "Entity" as const, id })),
+          { model: "ItemType" as const, id: plan.type.id },
+        ]
+          .filter((record) => {
+            const key = keyOf(record);
+            return !locked.has(key) || (changing.has(key) && !before.has(key));
+          })
           .sort((a, b) =>
             compareLockOrder(
               { targetModel: a.model, targetId: a.id },
               { targetModel: b.model, targetId: b.id },
             ),
           );
-        for (const { model, id } of waiting) {
-          before.set(
-            keyOf({ model, id }),
-            await ledger.capture(projectId, model, id, "update"),
-          );
+        for (const record of waiting) {
+          const { model, id } = record;
+          if (changing.has(keyOf(record))) {
+            before.set(
+              keyOf(record),
+              await ledger.capture(projectId, model, id, "update"),
+            );
+          } else {
+            await lockRecord(tx, { projectId, model, targetId: id });
+          }
+          locked.add(keyOf(record));
         }
+        // No record can be given the old type from here on: that writes a
+        // foreign key to this row.
+        await tx.$queryRaw`SELECT 1 FROM "item_types" WHERE "id" = ${plan.type.id} FOR UPDATE`;
+        return waiting.length > 0;
       };
-      await lock([...found.owners, ...found.changed]);
-      const plan = (await planImport(tx, projectId)) ?? found;
-      await lock([...plan.owners, ...plan.changed]);
+      let plan = await planned();
+      while (await lock(plan)) plan = await planned();
       const updated = (record: LedgerTarget) =>
         ledger.record({
           projectId,
@@ -311,7 +337,7 @@ function report(
 
 // ── Planning ─────────────────────────────────────────────────────────────
 
-/** What a move does; null when the world has no old records to move. */
+/** What a move does; null when the world has no old Quests type. */
 async function planImport(
   db: Tx,
   projectId: string,
@@ -327,11 +353,12 @@ async function planImport(
       _count: { select: { items: true } },
     },
   });
-  const old = types.find(
-    (type) =>
-      type._count.items > 0 &&
-      isTemplateQuestsType(type.slug, readFieldSchema(type.fieldSchema)),
+  const recognised = types.filter((type) =>
+    isTemplateQuestsType(type.slug, readFieldSchema(type.fieldSchema)),
   );
+  // An empty type is moved too: its fields and those that refer to it would
+  // otherwise keep pointing away from the Quests page.
+  const old = recognised.find((type) => type._count.items > 0) ?? recognised[0];
   if (!old) return null;
   const type: OldType = {
     id: old.id,
@@ -799,7 +826,7 @@ async function linkRewrites(
     db,
     projectId,
     written.map(({ target }) => target),
-    { includeSecretNames: true },
+    { includeSecretNames: true, includeQuests: true },
   );
   const rewrites = new Map<string, LinkRewrite>();
   for (const [target, resolution] of resolved) {

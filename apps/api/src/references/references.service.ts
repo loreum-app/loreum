@@ -17,6 +17,7 @@ import type {
   ReferenceSource,
   UnresolvedReferenceSource,
 } from "@loreum/types";
+import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   PLAYER_REFERENCE_WHERE,
@@ -49,7 +50,13 @@ export class ReferencesService {
   constructor(
     private prisma: PrismaService,
     private imageUrls: EntityImageUrls,
+    private config: AppConfig,
   ) {}
+
+  /** Quests and conversations have no pages while QUESTS_ENABLED is off. */
+  private nameVisibility(includeSecretNames: boolean): NameVisibility {
+    return { includeSecretNames, includeQuests: this.config.quests.enabled };
+  }
 
   /**
    * What a list of written targets refers to in this project, right now, as
@@ -62,9 +69,7 @@ export class ReferencesService {
     reader: Visibility,
     options: { suggest?: boolean } = {},
   ): Promise<Record<string, Resolution>> {
-    const visibility: NameVisibility = {
-      includeSecretNames: !reader.restricted,
-    };
+    const visibility = this.nameVisibility(!reader.restricted);
     const unique = [...new Set(targets.map((t) => t.trim()).filter(Boolean))];
     if (unique.length > MAX_RESOLVE) {
       throw new BadRequestException(
@@ -189,7 +194,7 @@ export class ReferencesService {
   ): Promise<Backlink[]> {
     const includePrivate = !reader.restricted;
     if (reader.hides(targetId)) return [];
-    const visibility = { includeSecretNames: includePrivate };
+    const visibility = this.nameVisibility(includePrivate);
     const names = await this.targetNames(
       projectId,
       targetModel,
@@ -259,7 +264,7 @@ export class ReferencesService {
       this.prisma,
       projectId,
       refs.map((r) => r.target),
-      { includeSecretNames: true },
+      this.nameVisibility(true),
       { suggest: true },
     );
     const broken = refs.filter(
@@ -322,7 +327,7 @@ export class ReferencesService {
       this.prisma,
       projectId,
       refs.map((r) => r.target),
-      { includeSecretNames: true },
+      this.nameVisibility(true),
       { suggest: true },
     );
     const brief = (c: ReferenceTarget) => ({
@@ -395,6 +400,9 @@ export class ReferencesService {
       if (!entity) throw new NotFoundException("Target not found");
       return [entity.name, ...entity.names.map((n) => n.name)];
     }
+    if (model === "Quest" && !this.config.quests.enabled) {
+      throw new NotFoundException("Target not found");
+    }
     const name = await this.onlyNameOf(projectId, model, id);
     if (name === undefined) throw new NotFoundException("Target not found");
     return [name];
@@ -465,13 +473,22 @@ export class ReferencesService {
     );
   }
 
-  /** Display and link data for the records the references were written in. */
+  /**
+   * Display and link data for the records the references were written in.
+   * While quests are off, theirs are left out, and so are quests and
+   * conversations from every list built from it.
+   */
   private async loadSources(
     refs: { sourceModel: string; sourceId: string }[],
   ): Promise<Map<string, SourceInfo>> {
+    const shown = (model: SourceModel) =>
+      this.config.quests.enabled ||
+      (model !== "Quest" && model !== "Conversation");
     const ids = (model: SourceModel) => [
       ...new Set(
-        refs.filter((r) => r.sourceModel === model).map((r) => r.sourceId),
+        refs
+          .filter((r) => r.sourceModel === model && shown(model))
+          .map((r) => r.sourceId),
       ),
     ];
     const out = new Map<string, SourceInfo>();

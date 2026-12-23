@@ -44,6 +44,7 @@ import { UpdateChapterDto } from "./dto/update-chapter.dto";
 import { UpdateSceneDto } from "./dto/update-scene.dto";
 import type { SceneDraftStatus } from "./dto/scene-draft-status";
 import { assertCompleteOrder } from "./reorder";
+import { AppConfig } from "../config/app.config";
 import { resolveTargets } from "../references/reference-index";
 import {
   partNouns,
@@ -164,6 +165,7 @@ export class StoryboardService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
 
   // ── Overview ──
@@ -1310,6 +1312,7 @@ export class StoryboardService {
     const targets = [...new Set(references.map((r) => r.target))];
     const resolved = await resolveTargets(this.prisma, projectId, targets, {
       includeSecretNames: true,
+      includeQuests: this.config.quests.enabled,
     });
     const skip = new Set(cast.map((c) => c.entityId));
     const suggestions: SceneCastSuggestion[] = [];

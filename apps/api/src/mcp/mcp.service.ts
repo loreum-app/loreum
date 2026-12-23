@@ -237,6 +237,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
+      questsEnabled: this.config.quests.enabled,
     });
     // ChatGPT's connector contract (`search` / `fetch`) sits right after the
     // orientation tools so every client sees the same stable order.
@@ -249,6 +250,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       quests: this.questsService,
       conversations: this.conversationsService,
       webUrl: this.config.webUrl,
+      questsEnabled: this.config.quests.enabled,
     });
     registerProjectWriteTools(reg, ctx, {
       projects: this.projectsService,

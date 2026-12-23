@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
+import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 
@@ -12,6 +13,16 @@ export const SEARCH_KINDS = [
   "conversation",
 ] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
+
+/**
+ * The kinds a search finds. While quests are off (QUESTS_ENABLED), a result
+ * for a quest or conversation would lead to a page that answers 404.
+ */
+export function searchKinds(questsEnabled: boolean): SearchKind[] {
+  return SEARCH_KINDS.filter(
+    (kind) => questsEnabled || (kind !== "quest" && kind !== "conversation"),
+  );
+}
 
 /** An item's custom type, as search results describe it. */
 export interface SearchItemType {
@@ -106,7 +117,10 @@ function entityFilterOf(opts: SearchOptions): Prisma.EntityWhereInput | null {
  */
 @Injectable()
 export class SearchService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private config: AppConfig,
+  ) {}
 
   /**
    * Records matching the query that the reader may see. For a restricted
@@ -127,8 +141,9 @@ export class SearchService {
     const q = opts.q.trim();
     const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
+    const available = searchKinds(this.config.quests.enabled);
     const wants = (k: SearchKind) =>
-      !opts.types?.length || opts.types.includes(k);
+      available.includes(k) && (!opts.types?.length || opts.types.includes(k));
     const entityFilter = entityFilterOf(opts);
     if (entityFilter && !wants("entity")) {
       throw new BadRequestException(

@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
@@ -208,16 +216,75 @@ describe("Quests in links and search (integration)", () => {
     );
   });
 
-  describe("search", () => {
-    async function found(reader: Reader, text: string) {
-      const res = await world
-        .as(reader, "get", `/search?q=${text}`)
-        .expect(200);
-      return (res.body.results as { kind: string; name: string }[])
-        .map(({ kind, name }) => `${kind}: ${name}`)
-        .sort();
-    }
+  async function found(reader: Reader, text: string) {
+    const res = await world.as(reader, "get", `/search?q=${text}`).expect(200);
+    return (res.body.results as { kind: string; name: string }[])
+      .map(({ kind, name }) => `${kind}: ${name}`)
+      .sort();
+  }
 
+  describe("while quests are off", () => {
+    beforeEach(() => {
+      process.env.QUESTS_ENABLED = "false";
+    });
+    afterEach(() => {
+      process.env.QUESTS_ENABLED = "true";
+    });
+
+    it("finds no quest or conversation by search", async () => {
+      await world.entity("LOCATION", "Old lighthouse");
+
+      expect(await found(world.owner, "lighthouse")).toEqual([
+        "entity: Old lighthouse",
+      ]);
+      expect(await found(world.owner, "lighthouse&types=quest")).toEqual([]);
+    });
+
+    it("reads a link to a quest as a link to nothing, without suggesting quests", async () => {
+      expect(await resolved(world.owner, "The Quiet Relay")).toEqual({
+        "The Quiet Relay": { status: "unresolved", suggestions: [] },
+      });
+      await world
+        .call("patch", "/entities/mira", { summary: "Knows [[The Quiet]]." })
+        .expect(200);
+      const res = await world.call("get", "/references/unresolved").expect(200);
+      expect(res.body).toEqual([
+        {
+          source: expect.objectContaining({ model: "Entity", title: "Mira" }),
+          references: [
+            expect.objectContaining({ target: "The Quiet", suggestions: [] }),
+          ],
+        },
+      ]);
+    });
+
+    it("lists no mention in a quest or conversation, and no mentions of a quest", async () => {
+      const quest = await prisma.quest.findFirstOrThrow();
+
+      expect(await mentions(world.owner)).toEqual([]);
+      await world
+        .call(
+          "get",
+          `/references/backlinks?targetModel=Quest&targetId=${quest.id}`,
+        )
+        .expect(404);
+    });
+
+    it("still rewrites the links in quests when a record is renamed", async () => {
+      await world
+        .call("patch", "/entities/mira", { name: "Mira Vale" })
+        .expect(200);
+
+      process.env.QUESTS_ENABLED = "true";
+      const quest = await world
+        .call("get", "/quests/the-quiet-relay")
+        .expect(200);
+      expect(quest.body.summary).toBe("Find [[Mira Vale]] at the lighthouse.");
+      expect(await mentions(world.owner)).toHaveLength(3);
+    });
+  });
+
+  describe("search", () => {
     it("finds quests and conversations by any of their text for an author", async () => {
       expect(await found(world.owner, "lighthouse")).toEqual([
         "conversation: Meeting",
