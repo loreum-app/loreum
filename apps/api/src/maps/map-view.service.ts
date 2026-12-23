@@ -15,9 +15,9 @@ import { PUBLIC_READER, Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   entityStatusesInclude,
-  publicEntityStatusesInclude,
   statusPosition,
 } from "../entities/entity-statuses";
+import { secretRowsWhere } from "../entities/shown-secrets";
 import { hides, inShownNameOrder, shownName } from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
 import {
@@ -105,8 +105,6 @@ export class MapViewService {
     mapSlug: string,
     reader: Visibility,
   ): Promise<MapView> {
-    // Players and the public read under the same rules (see visibility.ts).
-    const isPublic = reader.restricted;
     const projectId = project.id;
     const mode = timelineMode(project.timelineMode);
     const cutoff = reader.hidden;
@@ -308,9 +306,10 @@ export class MapViewService {
           slug: true,
           name: true,
           type: true,
-          statuses: isPublic
-            ? publicEntityStatusesInclude
-            : entityStatusesInclude,
+          statuses: {
+            ...entityStatusesInclude,
+            where: secretRowsWhere(reader.shownSecrets),
+          },
         },
       }),
       this.prisma.entity.findMany({

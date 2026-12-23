@@ -72,12 +72,16 @@ function assertNoIds(noun: string, added: readonly { id?: string }[]) {
 function untouchedIds(
   rows: readonly { id: string }[],
   removed: ReadonlySet<string>,
-  changes: ReadonlyMap<string, unknown>,
+  changes: ReadonlyMap<string, object>,
 ): Set<string> {
+  // A change to who knows an entry leaves the entry itself as it is.
+  const changed = (id: string) =>
+    Object.entries(changes.get(id) ?? {}).some(
+      ([key, value]) =>
+        key !== "id" && key !== "knowledge" && value !== undefined,
+    );
   return new Set(
-    rows
-      .map((row) => row.id)
-      .filter((id) => !removed.has(id) && !changes.has(id)),
+    rows.map((row) => row.id).filter((id) => !removed.has(id) && !changed(id)),
   );
 }
 
@@ -133,6 +137,7 @@ export function namesFromPatch(
           change?.end !== undefined
             ? change.end
             : storedBound(row.endEventId, row.endDate, row.endDateValue),
+        knowledge: change?.knowledge,
       };
     });
   return {
@@ -166,6 +171,7 @@ export function statusesFromPatch(
         // A change whose event was deleted has none; sending the id alone
         // keeps it where it is.
         eventId: change?.eventId ?? row.eventId,
+        knowledge: change?.knowledge,
       };
     });
   return {

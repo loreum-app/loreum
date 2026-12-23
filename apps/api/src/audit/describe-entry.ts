@@ -236,6 +236,8 @@ const secret: FieldSpec = {
   label: "Secret",
   summaries: { on: "Marked as secret", off: "Unmarked as secret" },
 };
+/** The grants about the record and its parts; see grantEntryView. */
+const KNOWN_BY = list("Who knows this", "reveal", "reveals");
 const sheetOnWiki: FieldSpec = {
   type: "switch",
   label: "Sheet on the public wiki",
@@ -251,6 +253,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   Entity: {
     name: short("Name"),
     secret,
+    knownBy: KNOWN_BY,
     names: list("Other names", "other name", "other names"),
     statuses: list("Status changes", "status change", "status changes"),
     itemType: ref("Type", "entity type"),
@@ -276,6 +279,10 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     voiceNotes: long("Voice notes"),
     secrets: long("Secrets"),
     notes: long("Notes"),
+    sections: list("Secret sections", "secret section", "secret sections"),
+    sectionTexts: other("Secret section text", "Changed a secret section", [
+      "sections",
+    ]),
     members: list("Members", "member", "members"),
     tags: list("Tags", "tag", "tags"),
     images: { type: "gallery" },
@@ -293,6 +300,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     label: short("Label"),
     targetEntity: ref("To", "entity"),
     secret,
+    knownBy: KNOWN_BY,
     kind: short("Kind", RELATIONSHIP_KIND),
     targetLabel: short("Label (other side)"),
     period: short("Period"),
@@ -308,9 +316,14 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   LoreArticle: {
     title: short("Title"),
     secret,
+    knownBy: KNOWN_BY,
     category: ref("Category", "lore category"),
     parentArticle: ref("Sub-article of", "lore article"),
     content: long("Content"),
+    sections: list("Secret sections", "secret section", "secret sections"),
+    sectionTexts: other("Secret section text", "Changed a secret section", [
+      "sections",
+    ]),
     infobox: { type: "infobox" },
     entities: list("Related entities", "related entity", "related entities"),
     tags: list("Tags", "tag", "tags"),
@@ -319,6 +332,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
   TimelineEvent: {
     name: short("Name"),
     secret,
+    knownBy: KNOWN_BY,
     date: short("Date"),
     dateValue: short("Start value", undefined, ["date"]),
     endDate: short("End date"),
@@ -329,12 +343,17 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     era: ref("Era", "era"),
     location: ref("Location", "location"),
     description: long("Description"),
+    sections: list("Secret sections", "secret section", "secret sections"),
+    sectionTexts: other("Secret section text", "Changed a secret section", [
+      "sections",
+    ]),
     entities: list("Entities", "entity", "entities"),
     sortOrder: position,
   },
   Era: {
     name: short("Name"),
     secret,
+    knownBy: KNOWN_BY,
     startDate: short("Start"),
     endDate: short("End"),
     color: short("Color"),
@@ -427,6 +446,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       label: "Shown to players",
       summaries: { on: "Showed it to players", off: "Hid it from players" },
     },
+    knownBy: KNOWN_BY,
     giver: ref("Quest giver", "quest giver"),
     location: ref("Location", "location"),
     reward: short("Reward"),
@@ -489,6 +509,18 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       before: "Before zero",
       after: "After zero",
     }),
+    playersNowEvent: ref("Players' present", "event"),
+    playersNowDate: short("Players' present", undefined, ["playersNowEventId"]),
+    playersNowValue: short("Players' present", undefined, [
+      "playersNowEventId",
+      "playersNowDate",
+    ]),
+    // Changes on its own only when the event was lost.
+    playersNowSet: short(
+      "Players' present",
+      { true: "A deleted event", false: "None" },
+      ["playersNowEventId", "playersNowDate", "playersNowValue"],
+    ),
     creditKind: short("Credit", CREDIT_KIND),
     creditName: short("Credit name"),
     creditUrl: short("Credit link"),
@@ -1063,7 +1095,9 @@ function diffUnknown(
  */
 function display(value: unknown, options?: Options): string | null | undefined {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "boolean") {
+    return options?.[String(value)] ?? (value ? "Yes" : "No");
+  }
   if (typeof value === "number") return String(value);
   if (typeof value === "string") return options?.[value] ?? value;
   if (isStringList(value)) return value.length ? value.join(", ") : null;

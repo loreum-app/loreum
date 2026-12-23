@@ -1011,9 +1011,40 @@ Audit log / activity feed. Records who did what and when.
 
 ---
 
+### NotificationSetting `notification_settings` - Built
+
+One person's emails about one world. A row exists once the person chose a level or was emailed.
+
+| Field           | Type                      | Notes                                                                              |
+| --------------- | ------------------------- | ---------------------------------------------------------------------------------- |
+| `userId`        | String                    | FK -> User, deleted with it                                                        |
+| `projectId`     | String                    | FK -> Project, deleted with it                                                     |
+| `level`         | Enum `NotificationLevel`? | `ALL`, `REPLIES`, or `NONE`. Null until chosen; the person's role decides then     |
+| `lastEmailedAt` | DateTime?                 | Last try to email them about the world, set before sending to claim the hour's one |
+
+**Primary key:** `[userId, projectId]`
+**Indexes:** `projectId`
+
+---
+
+### WorldVisit `world_visits` - Built
+
+When a person last had a world open in the app, signed in. Written in batches every 30 seconds.
+
+| Field       | Type     | Notes                          |
+| ----------- | -------- | ------------------------------ |
+| `userId`    | String   | FK -> User, deleted with it    |
+| `projectId` | String   | FK -> Project, deleted with it |
+| `openedAt`  | DateTime | Never moves back               |
+
+**Primary key:** `[userId, projectId]`
+**Indexes:** `projectId`
+
+---
+
 ### Notification `notifications` - Built
 
-In-app notification for a user.
+In-app notification for a user. Rows of type `record_revealed` hold the ids of records shared with the user until they are counted in an email, and are deleted after 30 days.
 
 | Field       | Type          | Notes                                                                                    |
 | ----------- | ------------- | ---------------------------------------------------------------------------------------- |

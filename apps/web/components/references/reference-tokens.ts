@@ -1,4 +1,8 @@
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { parseReferences, type ParsedReference } from "@loreum/references";
+import { markerId } from "@/lib/text-sections";
 
 /*
  * Markdown with [[...]] references rendered as links. References are swapped
@@ -21,9 +25,14 @@ interface MdNode {
   value?: string;
   url?: string;
   children?: MdNode[];
+  data?: { hName?: string; hProperties?: Record<string, unknown> };
 }
 
-export function tokenize(text: string): {
+/** `firstIndex` numbers the placeholders after those of another text. */
+export function tokenize(
+  text: string,
+  firstIndex = 0,
+): {
   text: string;
   refs: ParsedReference[];
   raw: string[];
@@ -36,7 +45,7 @@ export function tokenize(text: string): {
   let out = "";
   let cursor = 0;
   refs.forEach((ref, i) => {
-    out += text.slice(cursor, ref.start) + `${OPEN}${i}${CLOSE}`;
+    out += text.slice(cursor, ref.start) + `${OPEN}${firstIndex + i}${CLOSE}`;
     cursor = ref.end;
   });
   return { text: out + text.slice(cursor), refs, raw };
@@ -78,4 +87,54 @@ export function remarkReferences(raw: string[]) {
     node.children = next;
   };
   return () => (tree: MdNode) => walk(tree);
+}
+
+/** The hast attribute that carries a secret section's id to the renderer. */
+export const SECTION_PROPERTY = "dataSecretSection";
+
+/**
+ * Swaps the references of a text and of its secret sections for
+ * placeholders, numbered as one list.
+ */
+export function tokenizeSections(
+  text: string,
+  sections: readonly { id: string; body: string }[] = [],
+) {
+  const base = tokenize(text);
+  const refs = [...base.refs];
+  const raw = [...base.raw];
+  const bodies = new Map<string, string>();
+  for (const { id, body } of sections) {
+    const tokens = tokenize(body, refs.length);
+    bodies.set(id, tokens.text);
+    refs.push(...tokens.refs);
+    raw.push(...tokens.raw);
+  }
+  return { text: base.text, refs, raw, bodies };
+}
+
+const sectionParser = unified().use(remarkParse).use(remarkGfm);
+
+/**
+ * Puts each secret section's blocks where its marker is. Run it before the
+ * reference step. Without `bodies`, for a reader who gets no sections,
+ * markers are dropped, since the renderer would show them as text.
+ */
+export function remarkSections(bodies: ReadonlyMap<string, string> | null) {
+  return () => (tree: MdNode) => {
+    tree.children = tree.children?.flatMap((node) => {
+      const id = node.type === "html" ? markerId(node.value ?? "") : null;
+      if (id === null) return node;
+      if (bodies === null) return [];
+      const body = bodies.get(id);
+      return {
+        type: "loreumSection",
+        data: { hName: "section", hProperties: { [SECTION_PROPERTY]: id } },
+        children:
+          body === undefined
+            ? []
+            : (sectionParser.parse(body).children as MdNode[]),
+      };
+    });
+  };
 }

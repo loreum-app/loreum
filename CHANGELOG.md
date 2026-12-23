@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.15.0] - 2026-12-23
+
+Who knows each secret and since when, secret sections inside a text, and email notifications.
+
+### Who knows what
+
+- You can say which characters know a secret, and from which event they know it.
+- A secret can be shared with all players or with one player.
+- A character's page lists everything that character knows.
+- You can prepare reveals that start when your players reach an event.
+- You can view your world as a player at any point in the story.
+- You can choose who knows a secret while you write it.
+
+### Secret sections
+
+- Part of a text can be a secret section that only the people you choose can read.
+- Players can edit their character's text without losing or seeing its secret sections.
+
+### Email notifications
+
+- Loreum can email you about comments, replies, shared records, and changes in your worlds.
+- You choose what each world emails you about, and can turn emails off from any email.
+
+### AI apps
+
+- AI apps can read and write who knows what, and secret sections.
+
+### Fixes
+
+- A player's history no longer lists changes to records that aren't theirs.
+- A player's edit no longer overwrites a text that changed while they were writing.
+- Long texts near the size limit save again.
+- Error reports no longer include invite links.
+
 ## [0.14.0] - 2026-12-23
 
 Quests as flowcharts, conversations with branching replies, and works named for what they are.

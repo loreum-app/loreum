@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, onWorldWrite } from "@/lib/api";
+import { isKnowledgePath } from "@/lib/knowledge";
 import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { History } from "lucide-react";
@@ -66,6 +67,18 @@ export function HistorySection({
       stale = true;
     };
   }, [projectSlug, targetModel, targetId, page, refreshKey, reloadKey]);
+
+  // Who knows a section is saved apart from the page's own saves, which bump
+  // reloadKey.
+  useEffect(
+    () =>
+      onWorldWrite((slug, path) => {
+        if (slug === projectSlug && isKnowledgePath(path)) {
+          setRefreshKey((k) => k + 1);
+        }
+      }),
+    [projectSlug],
+  );
 
   const openPreview = (entry: HistoryEntry) => {
     setUndoError(null);

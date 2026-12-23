@@ -5,6 +5,11 @@ import {
 } from "../images/edge-cache-purger";
 import type { StoryCutoff } from "../projects/story-cutoff";
 import { changesWhatIsHidden } from "../world-access/hidden-set-reads";
+import { findReveals, type WrittenEntry } from "../world-access/reveals";
+import {
+  WORLD_RECORD_REVEALED_EVENT,
+  type WorldRecordRevealed,
+} from "../notifications/world-activity";
 import { visiblePictureIds } from "../images/image-visibility";
 import { picturesWithChangedUses } from "../images/picture-uses";
 import {
@@ -28,6 +33,10 @@ import {
 } from "@nestjs/common";
 import { Prisma, type LedgerEntry } from "../../generated/prisma/client";
 import type { WorldViewer } from "../world-access/world-viewer";
+import {
+  WORLD_ACTIVITY_EVENT,
+  type WorldActivity,
+} from "../notifications/world-activity";
 import { PrismaService } from "../prisma/prisma.service";
 import { CommittedReads } from "../prisma/committed-reads";
 import { shouldRerunTransaction } from "../common/database-conflicts";
@@ -276,6 +285,7 @@ export class AuditLedgerService {
       let madePrivate: string[] = [];
       let xactId: bigint | null = null;
       let hiding: HidingFound = { pictures: [], changed: new Set() };
+      let reveals: WorldRecordRevealed[] = [];
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
@@ -283,10 +293,18 @@ export class AuditLedgerService {
         );
         madePrivate = await projectsMadePrivate(tx, changedProjects);
         xactId = await currentTransactionId(tx);
-        hiding = await this.picturesItHides(tx, xactId);
+        const written = await entriesWrittenIn(tx, xactId);
+        hiding = await this.picturesItHides(tx, written);
+        reveals = await this.recordsItReveals(tx, written, hiding, audit);
         return done;
       }, TRANSACTION_OPTIONS);
-      await this.afterCommit(touchedProjects, madePrivate, xactId, hiding);
+      await this.afterCommit(
+        touchedProjects,
+        madePrivate,
+        xactId,
+        hiding,
+        reveals,
+      );
       return result;
     });
   }
@@ -346,6 +364,7 @@ export class AuditLedgerService {
       let madePrivate: string[] = [];
       let xactId: bigint | null = null;
       let hiding: HidingFound = { pictures: [], changed: new Set() };
+      let reveals: WorldRecordRevealed[] = [];
       const operation: BatchOperation = {
         id: undefined,
         renameLocked: lockRenames,
@@ -367,10 +386,18 @@ export class AuditLedgerService {
           await this.assertFitsHistory(tx, projectId, operation.entries);
           madePrivate = await projectsMadePrivate(tx, changedProjects);
           xactId = await currentTransactionId(tx);
-          hiding = await this.picturesItHides(tx, xactId);
+          const written = await entriesWrittenIn(tx, xactId);
+          hiding = await this.picturesItHides(tx, written);
+          reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
         }, BATCH_TRANSACTION_OPTIONS);
-        await this.afterCommit(touchedProjects, madePrivate, xactId, hiding);
+        await this.afterCommit(
+          touchedProjects,
+          madePrivate,
+          xactId,
+          hiding,
+          reveals,
+        );
         return { result, historyEntryId: operation.id ?? null };
       } catch (err) {
         if (!(err instanceof RenameLockBusy)) throw err;
@@ -706,14 +733,10 @@ export class AuditLedgerService {
     if (options?.targetModel) where.targetModel = options.targetModel;
     if (options?.targetId) where.targetId = options.targetId;
     if (options?.player) {
-      where.actorUserId = options.player.userId;
-      Object.assign(where, options.player.visibility.where.ledgerEntry());
-      if (
-        options.targetId &&
-        options.player.visibility.hides(options.targetId)
-      ) {
-        return { entries: [], total: 0 };
-      }
+      where.AND = [
+        ...(retained ? [retained] : []),
+        await this.playerEntries(projectId, options.player),
+      ];
     }
 
     const [entries, total] = await Promise.all([
@@ -730,9 +753,75 @@ export class AuditLedgerService {
     return {
       entries: await this.describe(
         projectId,
-        asSeenBy(entries, options?.player?.visibility),
+        await asSeenBy(entries, options?.player?.visibility),
       ),
       total,
+    };
+  }
+
+  /**
+   * The entries a player's history lists: those they made, about records they
+   * can see. Of an operation, such as a rename and the links it rewrote, they
+   * get its first entry and the ones that changed something they can see on
+   * their own characters. An entry for a rewritten link in a secret section,
+   * or in another record, would tell them that something they can't see
+   * there links to their character.
+   */
+  private async playerEntries(
+    projectId: string,
+    { userId, visibility }: NonNullable<FindOptions["player"]>,
+  ): Promise<Prisma.LedgerEntryWhereInput> {
+    const own = [...visibility.ownCharacters];
+    const opensOperation = {
+      operationId: { equals: this.prisma.ledgerEntry.fields.id },
+    };
+    const parts = own.length
+      ? await this.prisma.ledgerEntry.findMany({
+          where: {
+            projectId,
+            actorUserId: userId,
+            targetModel: "Entity",
+            targetId: { in: own },
+            operation: "UPDATE",
+            operationId: { not: null },
+            NOT: opensOperation,
+          },
+          select: {
+            id: true,
+            targetModel: true,
+            targetId: true,
+            beforeData: true,
+            afterData: true,
+          },
+        })
+      : [];
+    const same = (a: unknown, b: unknown) =>
+      JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const namesOf = (data: unknown) =>
+      (data as Record<string, unknown> | null)?.names;
+    const unseen = (await asSeenBy(parts, visibility))
+      .filter(
+        (entry, index) =>
+          same(entry.beforeData, entry.afterData) &&
+          // Left out of what they see, though they can change other names.
+          same(
+            namesOf(parts[index]!.beforeData),
+            namesOf(parts[index]!.afterData),
+          ),
+      )
+      .map((entry) => entry.id);
+    return {
+      actorUserId: userId,
+      AND: [
+        visibility.where.ledgerEntry(),
+        {
+          OR: [
+            { operationId: null },
+            opensOperation,
+            { targetId: { in: own }, id: { notIn: unseen } },
+          ],
+        },
+      ],
     };
   }
 
@@ -746,18 +835,17 @@ export class AuditLedgerService {
       where: {
         id,
         projectId,
-        ...(retained && { AND: [retained] }),
-        ...(player && {
-          actorUserId: player.userId,
-          ...player.visibility.where.ledgerEntry(),
-        }),
+        AND: [
+          ...(retained ? [retained] : []),
+          ...(player ? [await this.playerEntries(projectId, player)] : []),
+        ],
       },
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
     const [described] = await this.describe(
       projectId,
-      asSeenBy([entry], player?.visibility),
+      await asSeenBy([entry], player?.visibility),
     );
     return described!;
   }
@@ -1166,6 +1254,7 @@ export class AuditLedgerService {
     madePrivate: string[],
     xactId: bigint | null,
     hiding: HidingFound,
+    reveals: readonly WorldRecordRevealed[],
   ) {
     this.announcePrivate(madePrivate);
     // What readers may see can change with any write, an undo included.
@@ -1198,9 +1287,17 @@ export class AuditLedgerService {
         } satisfies PurgeImageCache);
       }
     }
+    // After the versions moved, so a listener that reads for a recipient
+    // sees what they see now.
+    for (const reveal of reveals) {
+      this.events.emit(WORLD_RECORD_REVEALED_EVENT, reveal);
+    }
     for (const projectId of changed) {
       this.schedulePrune(projectId);
       this.wikiRevalidation.projectChanged(projectId);
+      this.events.emit(WORLD_ACTIVITY_EVENT, {
+        projectId,
+      } satisfies WorldActivity);
       // The count changes only with what is hidden.
       if (hiding.changed.has(projectId)) {
         await this.refreshHiddenRecordCount(projectId);
@@ -1243,16 +1340,10 @@ export class AuditLedgerService {
    * Fails closed: if a read fails, every picture of the world is purged,
    * and the failure is logged.
    */
-  private async picturesItHides(tx: Tx, xactId: bigint): Promise<HidingFound> {
-    const written = await tx.ledgerEntry.findMany({
-      where: { xactId },
-      select: {
-        projectId: true,
-        targetModel: true,
-        targetId: true,
-        operation: true,
-      },
-    });
+  private async picturesItHides(
+    tx: Tx,
+    written: readonly WrittenEntry[],
+  ): Promise<HidingFound> {
     const pictures: string[] = [];
     const changed = new Set<string>();
     for (const projectId of new Set(written.map((entry) => entry.projectId))) {
@@ -1335,6 +1426,56 @@ export class AuditLedgerService {
       }
     }
     return { pictures, changed };
+  }
+
+  /**
+   * What a transaction makes readable to players who couldn't read it before
+   * (see findReveals), found before it commits and announced after. The
+   * person who made the change isn't told about it. A failed read of the
+   * committed state is logged and announces nothing: it must not refuse the
+   * change.
+   */
+  private async recordsItReveals(
+    tx: Tx,
+    written: readonly WrittenEntry[],
+    hiding: HidingFound,
+    audit: AuditContext | undefined,
+  ): Promise<WorldRecordRevealed[]> {
+    const actor = audit ? actorUserId(audit) : null;
+    const reveals: WorldRecordRevealed[] = [];
+    for (const projectId of new Set(written.map((entry) => entry.projectId))) {
+      try {
+        const found = await findReveals(
+          tx,
+          this.committed,
+          projectId,
+          written.filter((entry) => entry.projectId === projectId),
+          hiding.changed.has(projectId),
+        );
+        for (const { recipientUserIds, recordIds, revealedIds } of found) {
+          const recipients = recipientUserIds.filter((id) => id !== actor);
+          if (!recipients.length) continue;
+          reveals.push({
+            projectId,
+            recipientUserIds: recipients,
+            actorUserId: actor,
+            recordIds,
+            revealedIds,
+          });
+        }
+      } catch (err) {
+        // A failure in the transaction itself, such as a deadlock, has
+        // aborted it, so nothing would be saved: the caller must know.
+        await tx.$queryRaw`SELECT 1`.catch(() => {
+          throw err;
+        });
+        this.logger.error(
+          `Couldn't tell what a change revealed to players in world ${projectId}`,
+          err instanceof Error ? err.stack : String(err),
+        );
+      }
+    }
+    return reveals;
   }
 
   /**
@@ -1879,12 +2020,12 @@ async function reverseEntry(
         if (isLegacyMembershipEdit(entry, restore)) {
           await assertLegacyMembershipsUnchanged(tx, entry, restore!);
         }
-        await restoreUpdated(tx, entry.projectId, restore!);
+        await restoreUpdated(tx, entry, restore!);
         await recordUndoneRename(tx, entry, current);
       }
       break;
     case "DELETE":
-      await restoreDeleted(tx, entry.projectId, restore!);
+      await restoreDeleted(tx, entry, restore!);
       break;
   }
   await assertRestoredMembershipsDontOverlap(
@@ -2205,12 +2346,12 @@ async function assertKindsStillDefined(
 }
 
 /**
- * World fields any Author/GM may change, and so may undo: the calendar and
- * the story cutoff (see the project routes' access levels). Every other
+ * World fields any Author/GM may change, and so may undo: the calendar, the
+ * players' present, and the story cutoff (see the project routes' access levels). Every other
  * Project field, such as the name and address, visibility, description, or
  * credit, needs admin rights to change and therefore to undo.
  */
-const AUTHOR_PROJECT_FIELD = /^(timeline|publicUntil|mapRange)/;
+const AUTHOR_PROJECT_FIELD = /^(timeline|publicUntil|mapRange|playersNow)/;
 const BOOKKEEPING_PROJECT_FIELDS = new Set(["updatedAt", "hiddenRecordCount"]);
 
 /**
@@ -2262,20 +2403,28 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * field, value, or record the reader may not see. Authors (no visibility)
  * get the entries unchanged.
  */
-function asSeenBy<
+async function asSeenBy<
   E extends {
     targetModel: string;
     targetId: string;
     beforeData: unknown;
     afterData: unknown;
   },
->(entries: E[], visibility: Visibility | undefined): E[] {
+>(entries: E[], visibility: Visibility | undefined): Promise<E[]> {
   if (!visibility?.restricted) return entries;
+  const isOwn = (entry: E) =>
+    entry.targetModel === "Entity" &&
+    visibility.ownCharacters.has(entry.targetId);
+  const redact = await visibility.redactor(
+    entries
+      .filter(isOwn)
+      .flatMap(({ beforeData, afterData }) => [beforeData, afterData]),
+  );
   const shown = (data: unknown) => {
     if (data === null || typeof data !== "object") return null;
     let seen: unknown;
     try {
-      seen = visibility.redact(data);
+      seen = redact(data);
     } catch {
       return null;
     }
@@ -2286,9 +2435,7 @@ function asSeenBy<
     );
   };
   return entries.map((entry) => {
-    const own =
-      entry.targetModel === "Entity" &&
-      visibility.ownCharacters.has(entry.targetId);
+    const own = isOwn(entry);
     return {
       ...entry,
       beforeData: own ? shown(entry.beforeData) : null,
@@ -2311,6 +2458,19 @@ async function currentTransactionId(tx: Tx): Promise<bigint> {
 interface HidingFound {
   pictures: string[];
   changed: Set<string>;
+}
+
+/** The history entries a transaction has written so far. */
+function entriesWrittenIn(tx: Tx, xactId: bigint) {
+  return tx.ledgerEntry.findMany({
+    where: { xactId },
+    select: {
+      projectId: true,
+      targetModel: true,
+      targetId: true,
+      operation: true,
+    },
+  });
 }
 
 /** The ids of records hidden in `after` that `before` showed. */

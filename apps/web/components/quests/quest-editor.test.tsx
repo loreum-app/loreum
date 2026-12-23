@@ -51,6 +51,10 @@ beforeEach(() => {
     if (options?.method === "POST") return undefined as never;
     if (path.endsWith("/the-quiet-relay")) return stored as never;
     if (path.endsWith("/storyboard")) return { works: [] } as never;
+    if (path.endsWith("/members")) return { members: [] } as never;
+    if (path.includes("/knowledge/")) {
+      return { secret: true, grants: [] } as never;
+    }
     if (path.endsWith("/phrases")) {
       return [
         {
@@ -186,13 +190,20 @@ describe("a quest on a phone", () => {
     expect(title).toHaveValue("Fly out ");
   });
 
-  it("shows the quest to players only once that is confirmed, and hides it at once", async () => {
+  it("shows the quest to everyone only once that is confirmed, and hides it at once", async () => {
     stored = { ...stored, shownToPlayers: false };
     await renderEditor();
     fireEvent.click(button("Quest details"));
-    const shown = await screen.findByRole("switch");
+    const choose = async (current: string, next: string) => {
+      const knows = await screen.findByRole("button", {
+        name: `Who knows this? ${current}`,
+      });
+      if (knows.getAttribute("aria-expanded") !== "true")
+        fireEvent.click(knows);
+      fireEvent.click(await screen.findByRole("radio", { name: next }));
+    };
 
-    fireEvent.click(shown);
+    await choose("Secret", "Everyone");
     const dialog = await screen.findByRole("dialog", {
       name: /^Show "The Quiet Relay" to your/,
     });
@@ -203,14 +214,12 @@ describe("a quest on a phone", () => {
       ).toBeNull(),
     );
     expect(sent).toEqual([]);
-    expect(shown).not.toBeChecked();
 
-    fireEvent.click(shown);
+    await choose("Secret", "Everyone");
     fireEvent.click(await screen.findByRole("button", { name: /^Show to / }));
     await waitFor(() => expect(sent).toEqual([{ shownToPlayers: true }]));
 
-    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
-    fireEvent.click(screen.getByRole("switch"));
+    await choose("Everyone", "Secret");
     await waitFor(() =>
       expect(sent).toEqual([
         { shownToPlayers: true },

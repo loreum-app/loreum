@@ -28,6 +28,14 @@ export interface Project {
    * has (NPCs). A plain setting.
    */
   playersSeeNpcSheets: boolean;
+  /**
+   * How far the players have got in the story: reveals that hold from a later
+   * moment are not active yet. Only authors receive these; see PlayersNow.
+   */
+  playersNowSet?: boolean;
+  playersNowEventId?: string | null;
+  playersNowDate?: string | null;
+  playersNowValue?: number | null;
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;
@@ -35,6 +43,11 @@ export interface Project {
   grandfathered: boolean;
   /** Set while the owner's plan doesn't cover this world; writes are refused. ISO date. */
   readOnlySince: string | null;
+  /**
+   * Whether authors can create secret sections. Only on a single project's
+   * GET and PATCH responses, and only for authors.
+   */
+  secretSectionsEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }

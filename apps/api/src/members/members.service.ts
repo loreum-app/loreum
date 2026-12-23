@@ -39,6 +39,7 @@ import { AppConfig } from "../config/app.config";
 import { hashSecret } from "../oauth/tokens";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
+import { VisibilityVersions } from "../world-access/visibility-versions";
 import {
   memberStatusInEffect,
   type WorldViewer,
@@ -125,6 +126,7 @@ export class MembersService {
     private events: EventEmitter2,
     private limits: RedisThrottlerStorage,
     private codes: InviteCodes,
+    private visibilityVersions: VisibilityVersions,
   ) {}
 
   /** The members page: everyone in the world, live invites, and the plan's limits. */
@@ -638,7 +640,9 @@ export class MembersService {
       const member = existing
         ? await tx.worldMember.update({
             where: { id: existing.id },
-            data: joined,
+            // Undoing a change from before this doesn't bring back what
+            // they knew then; see restorableGrants.
+            data: { ...joined, rejoinedAt: this.clock.now() },
           })
         : await tx.worldMember.create({
             data: { projectId: project.id, userId, ...joined },
@@ -869,7 +873,8 @@ export class MembersService {
    * Removes a member. Admins remove players; only the owner removes an
    * Author/GM, including one with admin rights. Their characters stay in
    * the world with no player, and their history stays theirs. The row is
-   * kept as REMOVED so an invite can bring them back.
+   * kept as REMOVED so an invite can bring them back; what they knew
+   * themselves, rather than through a character, is forgotten.
    */
   async remove(viewer: WorldViewer, memberId: string): Promise<void> {
     const { project } = viewer;
@@ -884,6 +889,7 @@ export class MembersService {
       await tx.characterAssignment.deleteMany({
         where: { memberId: member.id },
       });
+      await tx.knowledgeGrant.deleteMany({ where: { memberId: member.id } });
       await tx.worldMember.update({
         where: { id: member.id },
         data: {
@@ -896,6 +902,7 @@ export class MembersService {
       // The freed seat or place goes to a member the plan made read-only.
       return this.planLimits.settleMembers(tx, project.ownerId);
     });
+    await this.visibilityVersions.changed(project.id);
     await this.notifyIfOpened(project.ownerId, opened);
   }
 

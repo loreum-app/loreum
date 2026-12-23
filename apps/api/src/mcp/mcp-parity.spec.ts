@@ -100,6 +100,8 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "maps.set_routes",
   "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":
     "delete.map_route",
+  "PATCH projects/:projectSlug/knowledge/:kind/:id": "knowledge.change",
+  "PATCH projects/:projectSlug/players-now": "knowledge.players_now",
   "POST projects/:projectSlug/quests": "quests.create",
   "PATCH projects/:projectSlug/quests/:questSlug": "quests.update",
   "PATCH projects/:projectSlug/quests/:questSlug/flow": "quests.edit_flow",
@@ -195,6 +197,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Membership, session-only: who plays which character.",
   "DELETE projects/:projectSlug/members/:memberId":
     "Membership, session-only: removing a member.",
+  "PUT notification-settings/:projectId":
+    "Account-level: which emails a person gets about a world.",
+  "POST unsubscribe/:token":
+    "Account-level: turning emails off from an email's link.",
   "POST invites/:token/code":
     "Account-level: the code that accepts an invite in the browser.",
   "POST invites/:token/accept":

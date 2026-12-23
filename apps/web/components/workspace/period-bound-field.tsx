@@ -146,6 +146,7 @@ export function usePeriodTimeline(projectSlug: string): {
 export function BoundField({
   id,
   label,
+  openLabel = BOUND_KINDS.open,
   bound,
   events,
   calendar,
@@ -153,6 +154,8 @@ export function BoundField({
 }: {
   id: string;
   label: string;
+  /** What having neither an event nor a date is called. */
+  openLabel?: string;
   bound: BoundDraft;
   events: TimelineEvent[];
   /** The world's calendar; null while it loads. */
@@ -166,6 +169,7 @@ export function BoundField({
     else onChange({ kind: "date", date: "", dateValue: "" });
   };
 
+  const kinds = { ...BOUND_KINDS, open: openLabel };
   return (
     <div className="space-y-1">
       <Label htmlFor={`${id}-kind`} className="text-xs">
@@ -173,7 +177,7 @@ export function BoundField({
       </Label>
       <div className="flex gap-2">
         <Select
-          items={BOUND_KINDS}
+          items={kinds}
           value={bound.kind}
           onValueChange={(v) => v && setKind(v as BoundDraft["kind"])}
         >
@@ -185,7 +189,7 @@ export function BoundField({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {Object.entries(BOUND_KINDS).map(([value, text]) => (
+            {Object.entries(kinds).map(([value, text]) => (
               <SelectItem key={value} value={value}>
                 {text}
               </SelectItem>

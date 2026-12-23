@@ -1,4 +1,5 @@
 import type { EntityType } from "../entity-types";
+import type { RecordKnowledgeChange } from "../knowledge";
 
 export interface CharacterFields {
   /** @deprecated Use the entity's `statuses`, which tie each status to an event. */
@@ -68,6 +69,8 @@ export interface EntityNameInput {
   /** Omit or null for a period open at the start. */
   start?: EntityNameBoundInput | null;
   end?: EntityNameBoundInput | null;
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
 }
 
 /**
@@ -90,6 +93,8 @@ export interface EntityStatusInput {
    * error unless an event is sent, which makes it a new change.
    */
   id?: string;
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
 }
 
 /**
@@ -124,6 +129,7 @@ export interface EntityStatusesPatch {
     status?: string;
     secret?: boolean;
     eventId?: string;
+    knowledge?: RecordKnowledgeChange;
   }[];
   /** Ids of status changes to delete. */
   remove?: string[];
@@ -139,6 +145,10 @@ export interface CreateEntityRequest {
   backstory?: string;
   secrets?: string;
   notes?: string;
+  /** Secret sections of the text; see SecretSectionInput. */
+  sections?: import("../sections").SecretSectionInput[];
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
   imageUrl?: string;
   /** One of the kinds the world defines for the type. */
   kind?: string;
@@ -162,6 +172,16 @@ export interface UpdateEntityRequest {
   backstory?: string;
   secrets?: string;
   notes?: string;
+  /**
+   * The text a player was shown for each field they send, as the API returned
+   * it, with "" for an empty one. The save is refused with 409 when they
+   * would read another text now. Ignored for authors.
+   */
+  shownTexts?: Record<string, string>;
+  /** Secret sections of the text; see SecretSectionInput. */
+  sections?: import("../sections").SecretSectionInput[];
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
   imageUrl?: string;
   /** One of the kinds the world defines for the type; null clears it. */
   kind?: string | null;

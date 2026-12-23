@@ -13,6 +13,10 @@ import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { EntityStatusesPatch, EntityStatusInput } from "@loreum/types";
 import { MAX_ENTITY_STATUSES, MAX_STATUS_LENGTH } from "../entity-statuses";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 /**
  * One status change. The service checks that the event is in the world and
@@ -45,6 +49,9 @@ export class EntityStatusDto implements EntityStatusInput {
   @IsOptional()
   @IsString()
   id?: string;
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 }
 
 /** A change to one existing status change; a field left out keeps its value. */
@@ -72,6 +79,9 @@ export class EntityStatusChangeDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   secret?: boolean;
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 }
 
 export class EntityStatusesPatchDto implements EntityStatusesPatch {

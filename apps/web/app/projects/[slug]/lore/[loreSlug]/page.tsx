@@ -11,6 +11,7 @@ import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
 import { extractArticleOutline } from "@/lib/article-outline";
+import { sectionsOf } from "@/lib/text-sections";
 import { confirmNavigation } from "@/lib/unsaved-changes";
 import { Button } from "@loreum/ui/button";
 import { HistorySection } from "@/components/history-section";
@@ -109,7 +110,11 @@ export default function LoreArticlePage() {
   const outline = useMemo(
     () =>
       article
-        ? extractArticleOutline(article.content, { title: article.title })
+        ? extractArticleOutline(
+            article.content,
+            { title: article.title },
+            sectionsOf(article),
+          )
         : null,
     [article],
   );
@@ -197,6 +202,8 @@ export default function LoreArticlePage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
       <ArticleHeader
+        projectSlug={params.slug}
+        articleId={article.id}
         trail={trail}
         title={article.title}
         draftKey={draftKey("title")}
@@ -286,7 +293,8 @@ export default function LoreArticlePage() {
             projectSlug={params.slug}
             content={article.content}
             draftKey={draftKey("content")}
-            onSave={(content) => patch({ content })}
+            secretSections={sectionsOf(article)}
+            onSave={(content, sections) => patch({ content, ...sections })}
           >
             {sections.length > 0 && (
               <div className="sticky top-0 z-10 -mx-4 mb-6 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
@@ -304,6 +312,7 @@ export default function LoreArticlePage() {
                 projectSlug={params.slug}
                 title={article.title}
                 content={article.content}
+                secretSections={sectionsOf(article)}
               />
             ) : (
               <p className="text-sm text-muted-foreground">

@@ -13,6 +13,7 @@ import { extractBearerToken } from "../common/utils/bearer";
 import { WorldAccessService } from "../world-access/world-access.service";
 import {
   principalFromUser,
+  type ViewAs,
   type WorldPrincipal,
 } from "../world-access/world-viewer";
 import { PUBLIC_READER, Visibility } from "../world-access/visibility";
@@ -144,11 +145,11 @@ export class ImageReadGuard extends AuthGuard("jwt") implements CanActivate {
     projectId: string,
     imageId: string,
     principal: WorldPrincipal,
-    /** The player an author previews the world as (see view-as-cookie.ts). */
-    viewAsMemberId?: string,
+    /** Whom an author previews the world as (see view-as-cookie.ts). */
+    viewAs?: ViewAs,
   ): Promise<boolean> {
     const viewer = await this.worldAccess
-      .resolveById(projectId, principal, "read", viewAsMemberId)
+      .resolveById(projectId, principal, "read", viewAs)
       .catch((error: unknown) => {
         // A refusal, whatever its reason, reads as "not found".
         if (

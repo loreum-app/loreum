@@ -31,6 +31,7 @@ import { NamesSection } from "@/components/workspace/names-section";
 import { StatusSection } from "@/components/workspace/status-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type {
+  SecretSection,
   EntityName,
   EntityStatusChange,
   FormerSlug,
@@ -65,6 +66,8 @@ interface EntityHub {
   kind: string | null;
   description: string | null;
   backstory: string | null;
+  /** The secret sections of the texts; authors only. */
+  sections?: SecretSection[];
   secrets: string | null;
   /** Hidden from players and the public wiki. */
   secret: boolean;
@@ -305,6 +308,7 @@ export default function OrganizationDetailPage() {
           header={
             <EntityHeader
               projectSlug={params.slug}
+              recordId={entity.id}
               kind="Organization"
               name={entity.name}
               summary={entity.summary}
@@ -363,7 +367,13 @@ export default function OrganizationDetailPage() {
             title="Description"
             value={entity.description}
             draftKey={draftKey("description")}
-            onSave={(description) => patch({ description })}
+            secretSections={{
+              field: "description",
+              sections: entity.sections,
+            }}
+            onSave={(description, sections) =>
+              patch({ description, ...sections })
+            }
             placeholder="Detailed description..."
           />
           {customFieldParts.sheet}
@@ -379,7 +389,11 @@ export default function OrganizationDetailPage() {
             title="Backstory"
             value={entity.backstory}
             draftKey={draftKey("backstory")}
-            onSave={(backstory) => patch({ backstory })}
+            secretSections={{
+              field: "backstory",
+              sections: entity.sections,
+            }}
+            onSave={(backstory, sections) => patch({ backstory, ...sections })}
             placeholder="Organization history..."
           />
 
@@ -541,7 +555,11 @@ export default function OrganizationDetailPage() {
             title="Notes"
             value={entity.notes}
             draftKey={draftKey("notes")}
-            onSave={(notes) => patch({ notes })}
+            secretSections={{
+              field: "notes",
+              sections: entity.sections,
+            }}
+            onSave={(notes, sections) => patch({ notes, ...sections })}
             rows={4}
             placeholder="Personal notes..."
           />

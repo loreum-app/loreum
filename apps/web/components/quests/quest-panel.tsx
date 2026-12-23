@@ -25,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@loreum/ui/select";
-import { Switch } from "@loreum/ui/switch";
+import { WhoKnows } from "@/components/knowledge/who-knows";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { CardPaths, type CardPathsProps } from "@/components/quests/card-paths";
 import { DraftInput, DraftText } from "@/components/quests/draft-fields";
@@ -39,7 +39,8 @@ import { SideField } from "@/components/quests/path-fields";
 import { PersonAvatar } from "@/components/quests/person-avatar";
 import { PhraseField } from "@/components/quests/phrase-field";
 import { ShowQuestDialog } from "@/components/quests/show-quest-dialog";
-import { audienceLabel, roleLabel } from "@/lib/members";
+import type { KnowledgeStore } from "@/lib/knowledge-store";
+import { audienceLabel, playedAtTable, roleLabel } from "@/lib/members";
 import { QUEST_STATUS_LABELS, QUEST_STATUSES } from "@/lib/quests/list";
 import type { QuestChoices } from "@/lib/quests/use-quest-choices";
 
@@ -306,6 +307,7 @@ export function QuestDetailsPanel({
   projectSlug,
   worldKind,
   quest,
+  knowledge,
   choices,
   onChange,
   onDelete,
@@ -315,6 +317,7 @@ export function QuestDetailsPanel({
   projectSlug: string;
   worldKind: WorldKind;
   quest: Quest;
+  knowledge: KnowledgeStore;
   choices: QuestChoices;
   onChange: (details: UpdateQuestRequest) => void;
   onDelete: () => Promise<void>;
@@ -398,22 +401,28 @@ export function QuestDetailsPanel({
           )}
         </PanelRow>
         <PanelRow
-          label={`Show to ${audience}`}
-          htmlFor={readOnly ? undefined : "quest-details-shown"}
+          label="Who knows this?"
+          htmlFor={readOnly ? undefined : "quest-details-knowledge"}
         >
           {readOnly ? (
             quest.shownToPlayers ? (
-              "Yes"
+              "Everyone"
             ) : (
-              "No"
+              "Secret"
             )
           ) : (
-            <Switch
-              id="quest-details-shown"
-              checked={quest.shownToPlayers}
-              onCheckedChange={(shown) =>
-                shown ? setShowing(true) : onChange({ shownToPlayers: false })
+            <WhoKnows
+              id="quest-details-knowledge"
+              projectSlug={projectSlug}
+              kind="quest"
+              recordId={quest.id}
+              hideLabel
+              value={{ secret: !quest.shownToPlayers, grants: null }}
+              store={knowledge}
+              onChange={({ secret }) =>
+                secret ? onChange({ shownToPlayers: false }) : setShowing(true)
               }
+              className="max-w-full"
             />
           )}
         </PanelRow>
@@ -459,7 +468,9 @@ export function QuestDetailsPanel({
         <Users aria-hidden className="mt-0.5 size-3.5 shrink-0" />
         {quest.shownToPlayers
           ? `Your ${audience} see the name, summary, status, quest giver, and reward. Nothing else on this page reaches them.`
-          : `Hidden from ${audience}. Once shown, they see the name, summary, status, quest giver, and reward.`}
+          : playedAtTable(worldKind)
+            ? "Hidden from players, except those who know it. They see the name, summary, status, quest giver, and reward."
+            : `Hidden from ${audience}. Once shown, they see the name, summary, status, quest giver, and reward.`}
       </p>
       <DraftInput
         id="quest-details-reward"

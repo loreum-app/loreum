@@ -16,6 +16,7 @@ import {
   textResult,
   referenceSafeName,
   secretArg,
+  sectionsArg,
 } from "../tool-utils";
 
 function shapeArticle<
@@ -200,7 +201,7 @@ export function registerLoreTools(
     {
       title: "Get lore article",
       description:
-        "Full markdown content of one lore article plus its category, infobox, parent chain (ancestors), sub-articles (childArticles), linked entities, and tags.",
+        "Full markdown content of one lore article plus its category, infobox, parent chain (ancestors), sub-articles (childArticles), linked entities, tags, and the secret sections of its text (sections: id, field, body, and grantCount; the text has a marker line where each belongs).",
       access: "read",
       linkedFrom: "LoreArticle",
       input: z.object({ articleSlug: slugArg("lore article") }),
@@ -224,6 +225,7 @@ export function registerLoreTools(
           .describe(
             `Article body in markdown, at most ${PROSE_MAX} characters`,
           ),
+        sections: sectionsArg("content"),
         category: z
           .string()
           .max(CATEGORY_NAME_MAX)
@@ -275,6 +277,7 @@ export function registerLoreTools(
         articleSlug: slugArg("lore article"),
         title: z.string().min(1).max(200).optional(),
         content: z.string().min(1).max(PROSE_MAX).optional(),
+        sections: sectionsArg("content"),
         category: z
           .string()
           .max(CATEGORY_NAME_MAX)

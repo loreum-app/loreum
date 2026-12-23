@@ -12,11 +12,12 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 
 - **Writes, history, and undo:** every change to a world's records goes through `AuditLedgerService` in `audit/`, inside one transaction. The ledger records the history entry, enforces name rules, rewrites references when a record is renamed, and performs undo. A new kind of record gets a ledger model; it does not get its own history table.
 - **Background work:** the `queue/` module. A service emits an event, a listener in `queue/listeners/` adds a BullMQ job, and a processor in `queue/processors/` runs it. New asynchronous work becomes a job there.
-- **Email:** all outgoing mail goes through the `send-email` job in `queue/processors/notification.processor.ts`, which the `email.send` event starts.
+- **Email:** all outgoing mail goes through the `send-email` job in `queue/processors/notification.processor.ts`, which the `email.send` event starts. `notifications/` holds each person's email choices per world, and queues the digest emails to the same job itself.
 - **Rate limits:** the throttler set up in `app.module.ts` and `common/guards/app-throttler.guard.ts`, with its tiers, Redis counters, and client identity in `throttle/`.
 - **Metrics and operator alerts:** `observability/`, including the admin dashboard's usage figures in `admin-metrics.service.ts`.
 - **Images:** `images/` stores files in R2 through `image-storage.ts`, makes size variants, manages galleries, and checks read access in `image-read.guard.ts`.
 - **Quests and conversations:** `quests/` stores flowcharts and branching conversations, shows players only what is theirs to see, and moves the old D&D quest records. The play-through that Try it uses is `quest-play.ts` in `packages/references`.
+- **What a reader may see:** `world-access/` works out each viewer's hidden and revealed records in `visibility.ts`, and every read a player can reach goes through it. `knowledge/` stores who knows each secret and since which event. `sections/` stores secret sections apart from the text that holds them; the text keeps only a marker.
 - **Links between records:** `references/` indexes `[[links]]` and rewrites them on rename.
 - **Search:** `search/`, kept current by the search-index queue job.
 - **Custom fields:** `entity-field-schemas/` defines the fields for each entity type. A variant of an existing type, such as droids as a kind of character, is modelled with field schemas before it gets new tables.

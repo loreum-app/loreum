@@ -7,6 +7,7 @@ import { assertTimelineEventInProject } from "../common/utils/project-refs";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { secretFlag } from "../world-access/record-secrets";
+import { writeKnowledge } from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { Tx } from "../audit/record-snapshot";
@@ -20,6 +21,8 @@ import { Prisma } from "../../generated/prisma/client";
 import { LoreCategoriesService } from "./lore-categories.service";
 import { LoreInfoboxFieldDto } from "./dto/lore-infobox-field.dto";
 import { infoboxOf } from "./infobox";
+import { createSections, saveSections } from "../sections/section-writes";
+import { withAuthorSections } from "../sections/section-reads";
 
 const articleInclude = {
   entities: {
@@ -148,6 +151,15 @@ export class LoreService {
         include: articleInclude,
       });
 
+      const stored = await createSections(
+        tx,
+        this.config,
+        { projectId, model: "LoreArticle", sent: dto, sections: dto.sections },
+        created,
+      );
+
+      await writeKnowledge(tx, projectId, "lore", created.id, dto.knowledge);
+
       await ledger.record({
         projectId,
         operation: "CREATE",
@@ -155,7 +167,7 @@ export class LoreService {
         targetId: created.id,
       });
 
-      return toArticle(created);
+      return this.authorView(tx, stored);
     });
   }
 
@@ -231,9 +243,23 @@ export class LoreService {
     return articles.map((a) => ({ ...a, category: a.category?.name ?? null }));
   }
 
-  /** One article with its links, category name, and parent chain. */
+  /** An article with its secret sections, which redact leaves out for readers. */
+  private async authorView(db: Tx, row: ArticleRow) {
+    const [article] = await withAuthorSections(db, "LoreArticle", [
+      toArticle(row),
+    ]);
+    return article!;
+  }
+
+  /**
+   * One article, as an author reads it, with its links, category name, and
+   * parent chain. For other readers, pass it through Visibility.redact.
+   */
   async findBySlug(projectId: string, slug: string) {
-    const article = toArticle(await this.findRow(projectId, slug));
+    const article = await this.authorView(
+      this.prisma,
+      await this.findRow(projectId, slug),
+    );
     return {
       ...article,
       ancestors: await ancestorsOf(this.prisma, article.parentArticleId),
@@ -270,7 +296,17 @@ export class LoreService {
       );
 
       const data: Prisma.LoreArticleUncheckedUpdateInput = {};
-      if (dto.content !== undefined) data.content = dto.content;
+      const { texts, sectionsChanged } = await saveSections(tx, this.config, {
+        projectId,
+        model: "LoreArticle",
+        recordId: article.id,
+        sent: dto,
+        sections: dto.sections,
+        // Only authors write lore.
+        writer: Visibility.all(),
+      });
+      if (texts.content != null) data.content = texts.content;
+      if (sectionsChanged) data.updatedAt = new Date();
       if (dto.secret !== undefined) {
         data.secret = secretFlag(this.config, dto.secret);
       }
@@ -343,6 +379,8 @@ export class LoreService {
         include: articleInclude,
       });
 
+      await writeKnowledge(tx, projectId, "lore", updated.id, dto.knowledge);
+
       await ledger.record({
         projectId,
         operation: "UPDATE",
@@ -351,7 +389,7 @@ export class LoreService {
         before,
       });
 
-      return toArticle(updated);
+      return this.authorView(tx, updated);
     });
   }
 

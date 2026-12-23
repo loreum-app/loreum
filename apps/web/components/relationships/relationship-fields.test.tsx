@@ -24,6 +24,7 @@ const EMPTY: RelationshipDraft = {
   start: { kind: "open" },
   end: { kind: "open" },
   secret: false,
+  grants: null,
 };
 
 const VADER: RelationshipParty = {
@@ -79,6 +80,8 @@ function Fields({
   const [draft, setDraft] = useState(initial);
   return (
     <RelationshipFields
+      projectSlug="galaxy"
+      relationshipId={null}
       draft={draft}
       onChange={(patch) =>
         setDraft((d) => {
@@ -359,6 +362,7 @@ describe("relationshipBody", () => {
         start: { kind: "date", date: "", dateValue: "-19" },
         end: { kind: "open" },
         secret: false,
+        grants: null,
       },
       "custom",
     );
@@ -384,6 +388,7 @@ describe("relationshipBody", () => {
         start: { kind: "event", eventId: "event-1" },
         end: { kind: "date", date: " 0004-05-04 ", dateValue: "" },
         secret: true,
+        grants: null,
       },
       "standard",
     );

@@ -7,6 +7,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { secretFlag } from "../world-access/record-secrets";
+import { writeKnowledge } from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
 import {
   AuditLedgerService,
@@ -33,6 +34,8 @@ import {
 } from "./era-calendar";
 import { withNamesAndAges } from "../entities/entity-moments";
 import { assertJourneyTravelers } from "./journey-travelers";
+import { createSections, saveSections } from "../sections/section-writes";
+import { withSectionsFor } from "../sections/section-reads";
 
 /** An era locked for an event write, with its range and its state before the write. */
 interface LockedEra {
@@ -227,7 +230,7 @@ export class TimelineService {
           })
         )._max.sortOrder ?? 0) + 1;
 
-      const created = await tx.timelineEvent.create({
+      const row = await tx.timelineEvent.create({
         data: {
           projectId,
           name: dto.name,
@@ -250,6 +253,18 @@ export class TimelineService {
         },
         include: timelineEventInclude,
       });
+      const created = await createSections(
+        tx,
+        this.config,
+        {
+          projectId,
+          model: "TimelineEvent",
+          sent: dto,
+          sections: dto.sections,
+        },
+        row,
+      );
+      await writeKnowledge(tx, projectId, "event", created.id, dto.knowledge);
       assertJourney(created);
       if (created.travelledFromId !== null) {
         await assertJourneyTravelers(
@@ -288,6 +303,7 @@ export class TimelineService {
    * Events as the workspace and MCP read them: each linked entity carries the
    * other name that applies at the event's date, and their ages then (see
    * withNamesAndAges), from the names and status changes the reader may see.
+   * Authors get the description's secret sections with it.
    */
   private async withDisplayName<
     E extends Awaited<ReturnType<TimelineService["findRow"]>>,
@@ -298,7 +314,7 @@ export class TimelineService {
       [event],
       reader.momentOptions(),
     );
-    return shown!;
+    return (await withSectionsFor(reader, db, "TimelineEvent", [shown!]))[0]!;
   }
 
   /** The events the reader may see; filters match only what they may see. */
@@ -336,11 +352,16 @@ export class TimelineService {
         include: timelineEventInclude,
       }),
     ]);
-    return withNamesAndAges(
+    return withSectionsFor(
+      visibility,
       this.prisma,
-      projectId,
-      sortChronologically(events, timelineMode(project.timelineMode)),
-      visibility.momentOptions(),
+      "TimelineEvent",
+      await withNamesAndAges(
+        this.prisma,
+        projectId,
+        sortChronologically(events, timelineMode(project.timelineMode)),
+        visibility.momentOptions(),
+      ),
     );
   }
 
@@ -385,7 +406,16 @@ export class TimelineService {
 
       const data: Record<string, unknown> = {};
       if (dto.name !== undefined) data.name = dto.name;
-      if (dto.description !== undefined) data.description = dto.description;
+      const { texts } = await saveSections(tx, this.config, {
+        projectId,
+        model: "TimelineEvent",
+        recordId: event.id,
+        sent: dto,
+        sections: dto.sections,
+        // Only authors write events.
+        writer: Visibility.all(),
+      });
+      Object.assign(data, texts);
       if (dto.date !== undefined) data.date = dto.date;
       if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
@@ -469,6 +499,7 @@ export class TimelineService {
         data,
         include: timelineEventInclude,
       });
+      await writeKnowledge(tx, projectId, "event", updated.id, dto.knowledge);
       assertJourney(updated);
       if (updated.travelledFromId !== null) {
         const mode = await worldTimelineMode(tx, projectId);
@@ -563,6 +594,24 @@ export class TimelineService {
           date: event.date,
           dateValue: event.dateValue,
           detachedEventId: event.id,
+        },
+      });
+
+      // So do grants known from this event, and the players' present, which
+      // the undo links again through a pointer in this entry (playersNowAt).
+      await tx.knowledgeGrant.updateMany({
+        where: { fromEventId: event.id },
+        data: {
+          fromDate: event.date,
+          fromDateValue: event.dateValue,
+          fromDetachedEventId: event.id,
+        },
+      });
+      await tx.project.updateMany({
+        where: { id: projectId, playersNowEventId: event.id },
+        data: {
+          playersNowDate: event.date,
+          playersNowValue: event.dateValue,
         },
       });
 

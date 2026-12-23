@@ -36,6 +36,7 @@ import {
 } from "@/lib/use-plain-project-setting";
 import { startViewingAs } from "@/lib/view-as-actions";
 import { firstName } from "./member-dialogs";
+import { PlayersPresent } from "./players-present";
 
 const ABILITIES = [
   { key: "comment", label: "Comment" },
@@ -56,8 +57,9 @@ function messageOf(err: unknown, fallback: string): string {
 /**
  * Everything that decides what a world's players (or readers) see and
  * may do, on one page: the world's type, whose sheets
- * players see, which sheets the public wiki shows, secrets and the story
- * cutoff, and each player's switches. Every switch saves at once.
+ * players see, which sheets the public wiki shows, the players' present,
+ * secrets and the story cutoff, and each player's switches. Every switch
+ * saves at once.
  */
 export function WorldSetupPanel() {
   const { project } = useProject();
@@ -139,6 +141,7 @@ export function WorldSetupPanel() {
       )}
 
       <TypeSheets canChange={canAuthor} players={players} game={game} />
+      {game && <PlayersPresent canChange={canAuthor} />}
       <HiddenThings players={players} />
       {/* The API takes these in a read-only world too. */}
       <PlayerSwitches canChange={isAdmin} player={player} />
@@ -410,9 +413,12 @@ function HiddenThings({ players }: { players: string }) {
         <div className="space-y-0.5 px-4 py-3">
           <div className="font-medium">Secrets</div>
           <p className="text-xs text-muted-foreground">
-            Mark a character, place, lore article, event, era, or relationship
-            secret where you edit it. Your {players} and the public wiki
-            don&apos;t see it until you reveal it.
+            Edit a character, place, lore article, event, era, or relationship
+            and set &ldquo;Who knows this?&rdquo; to Secret. Your {players} and
+            the public wiki don&apos;t see it
+            {playedAtTable(project.kind)
+              ? " unless you say who knows it."
+              : "."}
           </p>
         </div>
         <div className="flex items-start justify-between gap-6 px-4 py-3">

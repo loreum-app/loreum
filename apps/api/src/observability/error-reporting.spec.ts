@@ -7,6 +7,7 @@ import type { ErrorEvent } from "@sentry/node";
 import type { Request } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reportServerError } from "../common/filters/error-reporting.filter";
+import { unsubscribeToken } from "../notifications/unsubscribe-token";
 import {
   errorReportingSettings,
   redactSecrets,
@@ -158,6 +159,61 @@ describe("invite links", () => {
   it("redacts a Loreum credential quoted anywhere in a message", () => {
     expect(redactSecrets("link lrmi_abcDEF123_-x was refused")).toBe(
       "link [redacted] was refused",
+    );
+  });
+});
+
+describe("unsubscribe links", () => {
+  const token = unsubscribeToken(
+    "test-secret",
+    "cmb1k2x3y0000abcd1234efgh",
+    "cmb9z8y7x0001wxyz9876stuv",
+  );
+
+  it("keeps the whole token out of every part of an event", () => {
+    const event: ErrorEvent = {
+      type: undefined,
+      transaction: `POST /v1/unsubscribe/${token}`,
+      request: {
+        method: "POST",
+        url: `https://api.loreum.app/v1/unsubscribe/${token}`,
+      },
+      message: `GET /v1/unsubscribe/${token}/details failed`,
+      exception: {
+        values: [{ type: "Error", value: `${token} was refused` }],
+      },
+      contexts: { job: { link: `/unsubscribe/${token}` } },
+      breadcrumbs: [
+        { category: "http", data: { url: `/v1/unsubscribe/${token}` } },
+        { category: "console", data: { arguments: ["opened", token] } },
+      ],
+    };
+
+    expect(scrubEvent(event)).toEqual({
+      type: undefined,
+      transaction: "POST /v1/unsubscribe/[redacted]",
+      request: {
+        method: "POST",
+        url: "https://api.loreum.app/v1/unsubscribe/[redacted]",
+      },
+      message: "GET /v1/unsubscribe/[redacted]/details failed",
+      exception: {
+        values: [{ type: "Error", value: "[redacted] was refused" }],
+      },
+      contexts: { job: { link: "/unsubscribe/[redacted]" } },
+      breadcrumbs: [
+        { category: "http", data: { url: "/v1/unsubscribe/[redacted]" } },
+        { category: "console", data: { arguments: ["opened", "[redacted]"] } },
+      ],
+    });
+  });
+
+  it("redacts the whole token quoted on its own or inside an encoded URL", () => {
+    expect(redactSecrets(`The token ${token}. It was refused.`)).toBe(
+      "The token [redacted]. It was refused.",
+    );
+    expect(redactSecrets(`next=%2Funsubscribe%2F${token}`)).toBe(
+      "next=%2Funsubscribe%2F[redacted]",
     );
   });
 });

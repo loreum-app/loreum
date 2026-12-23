@@ -2,7 +2,9 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
-import type { Visibility } from "../world-access/visibility";
+import { wordsOf } from "../sections/section-reads";
+import { composeSections, MARKER_WORD } from "../sections/section-text";
+import type { SectionsShown, Visibility } from "../world-access/visibility";
 
 export const SEARCH_KINDS = [
   "entity",
@@ -86,6 +88,26 @@ export function excerpt(
   );
 }
 
+/** A record's secret sections, read for authors only. */
+type SectionRows = { id: string; field: string; body: string }[];
+
+/**
+ * A field's text as the reader reads it: an author with every secret
+ * section in place, another reader with those they may see (`shown`).
+ */
+function readField(
+  reader: Visibility,
+  shown: SectionsShown,
+  record: { id: string; textSections?: SectionRows },
+  field: string,
+  text: string | null,
+): string | null {
+  if (text === null) return null;
+  return reader.restricted
+    ? reader.readText(record.id, field, text, shown)
+    : composeSections(text, wordsOf(record.textSections ?? []));
+}
+
 /**
  * The entity conditions for the entityType and itemType options, or null when
  * neither is set. Throws BadRequestException when they contradict each other.
@@ -134,10 +156,7 @@ export class SearchService {
     reader: Visibility,
   ): Promise<{ results: SearchResult[]; total: number }> {
     const restricted = reader.restricted;
-    // Names a restricted reader may see: not secret, not hidden by the cutoff.
-    const shownNames: Prisma.EntityNameWhereInput = restricted
-      ? { secret: false, ...reader.where.entityName() }
-      : {};
+    const shownNames = reader.where.entityName();
     const q = opts.q.trim();
     const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
@@ -154,6 +173,99 @@ export class SearchService {
     // Without a query every record matches, listed in each kind's own order.
     const matching = <Where>(fields: Where[]) => (q ? { OR: fields } : {});
 
+    const marked = { contains: MARKER_WORD };
+    // A text with secret sections is matched as the reader reads it, below:
+    // matching what is stored would find the markers.
+    const textMatches = (field: "description" | "backstory" | "content") => ({
+      [field]: contains,
+      NOT: { [field]: marked },
+    });
+    const textSections = restricted
+      ? (false as const)
+      : { select: { id: true, field: true, body: true } };
+    // Only records whose open text or sections hold the query are read here.
+    const sectionMatches = restricted
+      ? {
+          textSections: {
+            some: { id: { in: [...reader.granted] }, body: contains },
+          },
+        }
+      : { textSections: { some: { body: contains } } };
+    const markedMatches = (field: "description" | "backstory" | "content") => ({
+      AND: [{ [field]: contains }, { [field]: marked }],
+    });
+    const [entitiesWithSections, loreWithSections, eventsWithSections] =
+      await Promise.all([
+        q && wants("entity")
+          ? this.prisma.entity.findMany({
+              where: {
+                projectId,
+                ...reader.where.entity(),
+                ...entityFilter,
+                OR: [
+                  markedMatches("description"),
+                  markedMatches("backstory"),
+                  sectionMatches,
+                ],
+              },
+              select: {
+                id: true,
+                description: true,
+                backstory: true,
+                textSections,
+              },
+            })
+          : [],
+        q && wants("lore")
+          ? this.prisma.loreArticle.findMany({
+              where: {
+                projectId,
+                ...reader.where.lore(),
+                OR: [markedMatches("content"), sectionMatches],
+              },
+              select: { id: true, content: true, textSections },
+            })
+          : [],
+        q && wants("timeline")
+          ? this.prisma.timelineEvent.findMany({
+              where: {
+                projectId,
+                ...reader.where.event(),
+                OR: [markedMatches("description"), sectionMatches],
+              },
+              select: { id: true, description: true, textSections },
+            })
+          : [],
+      ]);
+    const candidateSections = await reader.sectionsIn([
+      ...entitiesWithSections.flatMap((e) => [e.description, e.backstory]),
+      ...loreWithSections.map((a) => a.content),
+      ...eventsWithSections.map((ev) => ev.description),
+    ]);
+    const matched = (
+      records: { id: string; textSections?: SectionRows }[],
+      fields: string[],
+    ) => ({
+      id: {
+        in: records
+          .filter((record) =>
+            fields.some((field) =>
+              readField(
+                reader,
+                candidateSections,
+                record,
+                field,
+                (record as unknown as Record<string, string | null>)[field] ??
+                  null,
+              )
+                ?.toLowerCase()
+                .includes(q.toLowerCase()),
+            ),
+          )
+          .map((record) => record.id),
+      },
+    });
+
     // Only authors read conversations, and the rest of a quest's text.
     const authorOnly = <T>(fields: T[]) => (restricted ? [] : fields);
 
@@ -168,8 +280,9 @@ export class SearchService {
                 ...matching<Prisma.EntityWhereInput>([
                   ...reader.where.entityNameMatches(contains),
                   { summary: contains },
-                  { description: contains },
-                  { backstory: contains },
+                  textMatches("description"),
+                  textMatches("backstory"),
+                  matched(entitiesWithSections, ["description", "backstory"]),
                 ]),
               },
               select: {
@@ -180,6 +293,7 @@ export class SearchService {
                 summary: true,
                 description: true,
                 backstory: true,
+                textSections,
                 names: {
                   where: shownNames,
                   orderBy: { position: "asc" },
@@ -209,13 +323,15 @@ export class SearchService {
                 ...reader.where.lore(),
                 ...matching<Prisma.LoreArticleWhereInput>([
                   { title: contains },
-                  { content: contains },
+                  textMatches("content"),
+                  matched(loreWithSections, ["content"]),
                 ]),
               },
               select: {
                 id: true,
                 title: true,
                 slug: true,
+                textSections,
                 category: { select: { name: true } },
                 content: true,
               },
@@ -230,7 +346,8 @@ export class SearchService {
                 ...reader.where.event(),
                 ...matching<Prisma.TimelineEventWhereInput>([
                   { name: contains },
-                  { description: contains },
+                  textMatches("description"),
+                  matched(eventsWithSections, ["description"]),
                 ]),
               },
               select: {
@@ -239,6 +356,7 @@ export class SearchService {
                 date: true,
                 significance: true,
                 description: true,
+                textSections,
               },
               orderBy: { sortOrder: "asc" },
               take: limit,
@@ -333,6 +451,11 @@ export class SearchService {
           : [],
       ]);
 
+    const resultSections = await reader.sectionsIn([
+      ...entities.flatMap((e) => [e.description, e.backstory]),
+      ...lore.map((a) => a.content),
+      ...events.map((ev) => ev.description),
+    ]);
     const lower = q.toLowerCase();
     const results: SearchResult[] = [
       ...entities.map((e) => {
@@ -348,7 +471,18 @@ export class SearchService {
           detail: e.type,
           itemType: e.item?.itemType ?? null,
           ...(matchedName !== undefined && { matchedName }),
-          excerpt: excerpt(e.summary ?? e.description ?? e.backstory, q),
+          excerpt: excerpt(
+            e.summary ??
+              readField(
+                reader,
+                resultSections,
+                e,
+                "description",
+                e.description,
+              ) ??
+              readField(reader, resultSections, e, "backstory", e.backstory),
+            q,
+          ),
         };
       }),
       ...lore.map((a) => ({
@@ -357,14 +491,20 @@ export class SearchService {
         slug: a.slug,
         name: a.title,
         detail: a.category?.name ?? null,
-        excerpt: excerpt(a.content, q),
+        excerpt: excerpt(
+          readField(reader, resultSections, a, "content", a.content),
+          q,
+        ),
       })),
       ...events.map((ev) => ({
         kind: "timeline" as const,
         id: ev.id,
         name: ev.name,
         detail: `${ev.date} · ${ev.significance}`,
-        excerpt: excerpt(ev.description, q),
+        excerpt: excerpt(
+          readField(reader, resultSections, ev, "description", ev.description),
+          q,
+        ),
       })),
       ...scenes.map((s) => ({
         kind: "scene" as const,

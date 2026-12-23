@@ -201,7 +201,7 @@ export async function relationshipViews(
     projectId,
     relationshipEntityIds(rows),
     {
-      includeSecret: !reader.restricted,
+      includeSecret: reader.shownSecrets,
       hiddenStatuses: reader.hidden?.statuses,
       calendar,
     },

@@ -20,13 +20,18 @@ import { WORLD_ACCESS, type WorldRouteAccess } from "./world-access.decorator";
  * kind, the `secrets` field, secret other names and status changes, what
  * the story cutoff hides, relationships that are secret or reach a secret
  * record, a secret record's gallery caption, text that links to a hidden
- * record, the authors' history, and comments and notes about hidden
- * records. The test then calls every GET route found in the route table
+ * record, the authors' history, secret sections in every field that can hold
+ * one, and comments and notes about hidden records. Grants of those records to
+ * someone else, or from a point in the story the players haven't reached,
+ * change none of that. The test then calls every GET route found in the route table
  * (so a route added later is covered without editing this test), with every
  * record id and slug in the world as its parameters and the canary in its
  * query, as a player, as an author viewing the world as that player, and
  * signed out against the public wiki; and every MCP read tool the player's
  * connection lists. No response may contain the canary.
+ *
+ * Other words mark what is revealed to some readers only (see REVEALED), and
+ * each reader's responses are checked for the words they weren't told.
  */
 
 const CANARY = "zqxcanary";
@@ -43,6 +48,24 @@ const HIDDEN_WORD = "obsidian";
  * the public wiki shows (its works and published manuscripts).
  */
 const PREP = "zqxprep";
+/** Words in secret records that grants show to some readers. */
+const REVEALED = {
+  /** Known to the player's character. */
+  character: "zqxcharacter",
+  /** Known to the player themselves. */
+  member: "zqxmember",
+  /** Known to all players. */
+  everyone: "zqxeveryone",
+  /** Known to the player's character from the players' present on. */
+  now: "zqxnow",
+};
+/**
+ * A word in a secret section that only the player's character knows, from the
+ * players' present on. Its record is open to everyone.
+ */
+const SECTION_WORD = "zqxsection";
+/** What every secret section's marker contains. No reader may see one. */
+const MARKER = "loreum:section";
 
 type Session = { cookie: string; csrfToken: string; userId: string };
 
@@ -121,8 +144,16 @@ describe("Canary leak test (integration)", () => {
   let slug: string;
   let projectId: string;
   let memberId: string;
+  /** Another player, whom nothing but what all players know was revealed to. */
+  let otherPlayer: Session;
+  /** An event before the players' present. */
+  let harvestId: string;
+  /** A picture only the words of secret sections show. */
+  let sectionImageId: string;
   /** Every id and slug in the world, to fill route and tool parameters. */
   let addresses: string[];
+  /** The ids and slugs of everything a grant is about. */
+  let grantedAddresses: string[];
   const leaks: string[] = [];
 
   const PNG = Buffer.from(
@@ -151,7 +182,7 @@ describe("Canary leak test (integration)", () => {
     received: string | undefined,
     sent: string[] = [],
     /** The public wiki shows the storyboard, so it isn't checked for PREP. */
-    words: string[] = [CANARY, PREP],
+    words: string[] = [CANARY, PREP, MARKER],
   ) {
     let body = received ?? "";
     for (const value of sent) {
@@ -173,6 +204,7 @@ describe("Canary leak test (integration)", () => {
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
     process.env.QUESTS_ENABLED = "true";
+    process.env.SECRET_SECTIONS_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
     await cleanDatabase(prisma);
     const signIn = async (email: string): Promise<Session> => {
@@ -185,6 +217,7 @@ describe("Canary leak test (integration)", () => {
     };
     owner = await signIn("gm@example.com");
     player = await signIn("mira@example.com");
+    otherPlayer = await signIn("tomas@example.com");
 
     const created = await as(owner, "post", "/v1/projects")
       .send({ name: "Saltmere" })
@@ -236,12 +269,12 @@ describe("Canary leak test (integration)", () => {
       title: "Harbor Tales",
       content: "Sailors whisper of [[Hidden Ally]].",
     });
-    await post("/lore", {
+    const secretLore = await post("/lore", {
       title: "Zqxcanary Lore",
       content: `${CANARY} obsidian lore content`,
       secret: true,
     });
-    await post("/relationships", {
+    const secretBond = await post("/relationships", {
       sourceEntitySlug: kael.slug,
       targetEntitySlug: vela.slug,
       label: "Bound to",
@@ -255,7 +288,7 @@ describe("Canary leak test (integration)", () => {
       label: "Trusts",
       targetLabel: "Trusted by",
     });
-    await post("/relationships", {
+    const bondToSecret = await post("/relationships", {
       sourceEntitySlug: vela.slug,
       targetEntitySlug: secretOne.slug,
       label: "Knows",
@@ -284,7 +317,7 @@ describe("Canary leak test (integration)", () => {
         secret: true,
       },
     });
-    await prisma.timelineEvent.create({
+    const battle = await prisma.timelineEvent.create({
       data: {
         projectId,
         name: "Zqxcanary Future Battle",
@@ -314,6 +347,7 @@ describe("Canary leak test (integration)", () => {
         eraId: era.id,
       },
     });
+    harvestId = harvest.id;
     await prisma.timelineEventEntity.create({
       data: { projectId, timelineEventId: harvest.id, entityId: secretOne.id },
     });
@@ -572,7 +606,7 @@ describe("Canary leak test (integration)", () => {
         },
       ],
     });
-    await post("/quests", {
+    const hiddenQuest = await post("/quests", {
       name: "Zqxcanary Betrayal",
       summary: `${CANARY} obsidian hidden quest about [[Kael]]`,
       giverId: vela.id,
@@ -616,12 +650,179 @@ describe("Canary leak test (integration)", () => {
         },
       ],
     });
+    await post("/quests", {
+      name: "Zqxeveryone Errand",
+      summary: `${REVEALED.everyone} obsidian errand`,
+      notes: `${CANARY} obsidian errand notes`,
+    });
+
+    // Reveals. The players are at the Council; the feast is later.
+    const grantedIds: string[] = [];
+    const reveal = async (kind: string, id: string, grants: object[]) => {
+      grantedIds.push(id);
+      await as(owner, "patch", `${world}/knowledge/${kind}/${id}`)
+        .send({
+          set: grants.map((grant) => ({
+            ...grant,
+            note: `${CANARY} obsidian how they learned it`,
+          })),
+        })
+        .expect((res) => {
+          if (res.status !== 200) {
+            throw new Error(`PATCH ${kind}: ${res.status} ${res.text}`);
+          }
+        });
+    };
+    await as(owner, "patch", `${world}/players-now`)
+      .send({ eventId: council.id })
+      .expect(200);
+    await prisma.worldMember.create({
+      data: { projectId, userId: otherPlayer.userId, role: "PLAYER" },
+    });
+    const outsider = await signIn("ilsa@example.com");
+    const outsiderMember = await prisma.worldMember.create({
+      data: { projectId, userId: outsider.userId, role: "PLAYER" },
+    });
+    const toKael = { audience: "CHARACTER", character: { id: kael.id } };
+    const toSomeoneElse = [
+      { audience: "CHARACTER", character: { id: vela.id } },
+      { audience: "MEMBER", member: { id: outsiderMember.id } },
+    ];
+    const atTheFeast = { from: { eventId: feast.id } };
+    const notYet = [
+      { ...toKael, ...atTheFeast },
+      { audience: "MEMBER", member: { id: memberId }, ...atTheFeast },
+      { audience: "ALL_PLAYERS", ...atTheFeast },
+    ];
+    const names = await prisma.entityName.findMany({
+      where: { entity: { projectId }, secret: true },
+      select: { id: true },
+    });
+    const statuses = await prisma.entityStatus.findMany({
+      where: { entity: { projectId }, secret: true },
+      select: { id: true },
+    });
+    await reveal("lore", secretLore.body.id, [...toSomeoneElse, ...notYet]);
+    await reveal("entity", secretOne.id, notYet);
+    await reveal("entity", hideout.id, toSomeoneElse);
+    await reveal("entity", ally.id, notYet);
+    await reveal("event", feast.id, notYet);
+    await reveal("era", era.id, toSomeoneElse);
+    await reveal("relationship", secretBond.body.id, notYet);
+    await reveal("quest", hiddenQuest.body.id, [...toSomeoneElse, ...notYet]);
+    for (const { id } of names) await reveal("name", id, notYet);
+    for (const { id } of statuses) await reveal("status", id, toSomeoneElse);
+    // Revealed to every player, and still hidden: one of its ends is
+    // secret, and the other record comes after the story cutoff.
+    await reveal("relationship", bondToSecret.body.id, [
+      { audience: "ALL_PLAYERS" },
+    ]);
+    await reveal("event", battle.id, [{ audience: "ALL_PLAYERS" }]);
+
+    // Revealed to the player in each way, with a secrets field that stays
+    // with the authors.
+    const told = async (word: string, grants: object[]) => {
+      const { id } = await entity({
+        name: `${word} Envoy`,
+        summary: `${word} obsidian envoy`,
+        secrets: `${CANARY} obsidian envoy secrets`,
+        secret: true,
+      });
+      await reveal("entity", id, grants);
+    };
+    await told(REVEALED.character, [toKael]);
+    await told(REVEALED.member, [
+      { audience: "MEMBER", member: { id: memberId } },
+    ]);
+    await told(REVEALED.everyone, [{ audience: "ALL_PLAYERS" }]);
+    await told(REVEALED.now, [{ ...toKael, from: { eventId: council.id } }]);
+    const errand = await prisma.quest.findFirstOrThrow({
+      where: { projectId, slug: "zqxeveryone-errand" },
+    });
+    await reveal("quest", errand.id, [{ audience: "ALL_PLAYERS" }]);
     await prisma.project.update({
       where: { id: projectId },
       data: { kind: "STORY" },
     });
+    // Secret sections in every field that can hold one, of the player's own
+    // character and of others. Their words link to visible records and show a
+    // picture nothing else shows. Next to each is a marker of no section, and
+    // one copied from another record, which the API removes from a text it
+    // saves but an older release or an undo can store.
+    const sectionImage = await as(owner, "post", `${world}/images`)
+      .attach("file", PNG, { filename: "s.png", contentType: "image/png" })
+      .expect(201);
+    sectionImageId = sectionImage.body.id as string;
+    const marker = (id: string) => `<!-- ${MARKER} ${id} -->`;
+    const sectioned = async (path: string, fields: string[], key: string) => {
+      const id = (field: string) => `${key}${field}`.padEnd(24, "0");
+      await patch(path, {
+        ...Object.fromEntries(
+          fields.map((field) => [
+            field,
+            [
+              "Sailors whisper of [[Hidden Ally]].",
+              marker(id(field)),
+              "After.",
+            ].join("\n\n"),
+          ]),
+        ),
+        sections: fields.map((field) => ({
+          id: id(field),
+          field,
+          body: `${CANARY} obsidian section about [[Kael]] and [[Vela]]\n\n![](image:${sectionImageId})`,
+        })),
+      });
+    };
+    await sectioned("/entities/vela", ["description"], "vela");
+    await sectioned("/entities/vela", ["backstory", "notes"], "vela");
+    await sectioned(
+      "/entities/kael",
+      ["description", "backstory", "notes"],
+      "kael",
+    );
+    await sectioned("/lore/harbor-tales", ["content"], "tales");
+    await sectioned(`/timeline/${harvest.id}`, ["description"], "harvest");
+    // Known only to someone else, or later than the players' present.
+    for (const { id } of await prisma.textSection.findMany({
+      where: { projectId },
+      select: { id: true },
+    })) {
+      await reveal("section", id, [...toSomeoneElse, ...notYet]);
+    }
+    const revealedSection = "velarevealed".padEnd(24, "0");
+    await patch("/entities/vela", {
+      description: [
+        "Sailors whisper of [[Hidden Ally]].",
+        marker("veladescription".padEnd(24, "0")),
+        marker(revealedSection),
+      ].join("\n\n"),
+      sections: [
+        {
+          id: revealedSection,
+          field: "description",
+          body: `${SECTION_WORD} obsidian section about [[Kael]]`,
+        },
+      ],
+    });
+    await reveal("section", revealedSection, [
+      { ...toKael, from: { eventId: council.id } },
+    ]);
+    grantedIds.push(vela.id, vela.slug, "harbor-tales", kael.id);
+    const strayMarkers = ["typedbyhand", "veladescription"]
+      .map((name) => `\n\n${marker(name.padEnd(24, "0"))}`)
+      .join("");
+    await prisma.$executeRaw`UPDATE "entities" SET
+      "description" = "description" || ${strayMarkers},
+      "backstory" = "backstory" || ${strayMarkers},
+      "notes" = "notes" || ${strayMarkers}
+      WHERE "id" IN (${vela.id}, ${kael.id})`;
+    await prisma.$executeRaw`UPDATE "lore_articles" SET
+      "content" = "content" || ${strayMarkers} WHERE "projectId" = ${projectId}`;
+    await prisma.$executeRaw`UPDATE "timeline_events" SET
+      "description" = "description" || ${strayMarkers} WHERE "id" = ${harvest.id}`;
     // The player renames their character, which rewrites the link to it in
-    // Vela's secrets.
+    // Vela's secrets and in every section.
     await as(player, "patch", `${world}/entities/kael`)
       .send({ name: "Kael Storm" })
       .expect(200);
@@ -679,16 +880,21 @@ describe("Canary leak test (integration)", () => {
         ]);
     };
     addresses = [...new Set([...(await ids()), "zqxcanary-later"])];
+    grantedAddresses = [
+      ...grantedIds,
+      ...addresses.filter((address) => address.startsWith("zqx")),
+    ];
   }, 120_000);
 
   afterAll(async () => {
     delete process.env.COLLABORATION_ENABLED;
     delete process.env.QUESTS_ENABLED;
+    delete process.env.SECRET_SECTIONS_ENABLED;
     await app.close();
   });
 
   /** A route's paths with every parameter but the world's filled. */
-  function filled(route: Route): string[] {
+  function filled(route: Route, values: string[]): string[] {
     const worldParam = route.path.includes(":projectSlug")
       ? "projectSlug"
       : "slug";
@@ -697,9 +903,7 @@ describe("Canary leak test (integration)", () => {
     let paths = [base];
     for (const param of params) {
       paths = paths.flatMap((path) =>
-        addresses.map((value) =>
-          path.replace(param, encodeURIComponent(value)),
-        ),
+        values.map((value) => path.replace(param, encodeURIComponent(value))),
       );
       // Two parameters would multiply; keep a bounded, varied set.
       if (paths.length > 400) paths = paths.filter((_, i) => i % 7 === 0);
@@ -722,20 +926,27 @@ describe("Canary leak test (integration)", () => {
     leaks.length = 0;
   });
 
+  const workspaceRoutes = () =>
+    worldGetRoutes(module).filter(
+      (route) => route.access !== "public" && route.access !== "mcp",
+    );
+
+  /** Calls every route and records each response with one of the words. */
   async function sweep(
     who: string,
     routes: Route[],
     send: (path: string) => request.Test,
+    words: string[] = [CANARY, PREP, MARKER],
+    values: string[] = addresses,
   ) {
     for (const route of routes) {
-      for (const path of filled(route)) {
+      for (const path of filled(route, values)) {
         for (const url of [`/v1/${path}`, `/v1/${path}${QUERY}`]) {
           const res = await send(url);
           if (res.status >= 500) {
             leaks.push(`${who} GET ${url}: status ${res.status}`);
           }
           const sent = sentValues(url);
-          const words = who === "public" ? [CANARY] : [CANARY, PREP];
           record(`${who} GET ${url}`, res.text, sent, words);
           record(
             `${who} GET ${url} headers`,
@@ -749,30 +960,165 @@ describe("Canary leak test (integration)", () => {
   }
 
   it("shows a player no canary through any workspace route", async () => {
-    const routes = worldGetRoutes(module).filter(
-      (route) => route.access !== "public" && route.access !== "mcp",
-    );
+    const routes = workspaceRoutes();
     expect(routes.length).toBeGreaterThan(40);
     await sweep("player", routes, (url) => as(player, "get", url));
     expect(leaks).toEqual([]);
   }, 600_000);
 
   it("shows an author viewing as the player no canary through any workspace route", async () => {
-    const routes = worldGetRoutes(module).filter(
-      (route) => route.access !== "public" && route.access !== "mcp",
-    );
-    await sweep("view-as", routes, (url) =>
+    await sweep("view-as", workspaceRoutes(), (url) =>
       as(owner, "get", url).set("Loreum-View-As", memberId),
     );
     expect(leaks).toEqual([]);
   }, 600_000);
 
-  it("shows the public no canary through any public wiki route", async () => {
+  it("shows an author viewing as the player at an earlier event nothing revealed after it", async () => {
+    await sweep(
+      "view-as-at",
+      workspaceRoutes(),
+      (url) =>
+        as(owner, "get", url)
+          .set("Loreum-View-As", memberId)
+          .set("x-loreum-view-as-at", harvestId),
+      [CANARY, PREP, MARKER, REVEALED.now, SECTION_WORD],
+      grantedAddresses,
+    );
+    expect(leaks).toEqual([]);
+  }, 600_000);
+
+  it("shows another player nothing revealed to the first through any workspace route", async () => {
+    await sweep(
+      "other player",
+      workspaceRoutes(),
+      (url) => as(otherPlayer, "get", url),
+      [
+        CANARY,
+        PREP,
+        MARKER,
+        REVEALED.character,
+        REVEALED.member,
+        REVEALED.now,
+        SECTION_WORD,
+      ],
+      grantedAddresses,
+    );
+    expect(leaks).toEqual([]);
+  }, 600_000);
+
+  it("shows a player's API key no canary through any workspace route", async () => {
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, player.userId, { name: "mira-rest" });
+    await sweep(
+      "api key",
+      workspaceRoutes(),
+      (url) =>
+        request(app.getHttpServer())
+          .get(url)
+          .set("Authorization", `Bearer ${key}`),
+      [CANARY, PREP, MARKER],
+      grantedAddresses,
+    );
+    expect(leaks).toEqual([]);
+  }, 600_000);
+
+  it("shows each player what was revealed to them, in lists, pages, and search", async () => {
+    const world = `/v1/projects/${slug}`;
+    const seenBy = async (session: Session) => {
+      const [list, search, quests] = await Promise.all([
+        as(session, "get", `${world}/entities`).expect(200),
+        as(session, "get", `${world}/search?q=envoy`).expect(200),
+        as(session, "get", `${world}/quests`).expect(200),
+      ]);
+      const pages = await Promise.all(
+        Object.values(REVEALED).map((word) =>
+          as(session, "get", `${world}/entities/${word}-envoy`),
+        ),
+      );
+      const words = (text: string) =>
+        Object.values(REVEALED).filter((word) => text.includes(word));
+      return {
+        list: words(list.text),
+        search: words(search.text),
+        quests: words(quests.text),
+        pages: pages.map((page) => page.status),
+      };
+    };
+    const { character, member, everyone, now } = REVEALED;
+
+    expect(await seenBy(player)).toEqual({
+      list: [character, member, everyone, now],
+      search: [character, member, everyone, now],
+      quests: [everyone],
+      pages: [200, 200, 200, 200],
+    });
+    expect(await seenBy(otherPlayer)).toEqual({
+      list: [everyone],
+      search: [everyone],
+      quests: [everyone],
+      pages: [404, 404, 200, 404],
+    });
+  });
+
+  it("shows a section revealed to a character to its player alone, however they connect", async () => {
+    const page = `/v1/projects/${slug}/entities/vela`;
+    const search = `/v1/projects/${slug}/search?q=${SECTION_WORD}`;
+    const { key } = await module
+      .get(ApiKeysService)
+      .create(projectId, player.userId, { name: "mira-section" });
+    const client = new TestMcpClient(app, `/v1/mcp/${slug}`, key);
+    await client.initialize();
+    const viewAs = (path: string) =>
+      as(owner, "get", path).set("Loreum-View-As", memberId);
+    const readers: Record<string, (path: string) => request.Test> = {
+      player: (path) => as(player, "get", path),
+      apiKey: (path) =>
+        request(app.getHttpServer())
+          .get(path)
+          .set("Authorization", `Bearer ${key}`),
+      viewAs,
+      viewAsEarlier: (path) =>
+        viewAs(path).set("x-loreum-view-as-at", harvestId),
+      otherPlayer: (path) => as(otherPlayer, "get", path),
+    };
+
+    const seen: Record<string, boolean[]> = {};
+    for (const [who, get] of Object.entries(readers)) {
+      const entity = await get(page).expect(200);
+      const found = await get(search).expect(200);
+      seen[who] = [
+        entity.body.description.includes(SECTION_WORD),
+        found.body.results.length > 0,
+      ];
+    }
+    const tool = await client.rpc("tools/call", {
+      name: "get_entity",
+      arguments: { entitySlug: "vela" },
+    });
+
+    expect(seen).toEqual({
+      player: [true, true],
+      apiKey: [true, true],
+      viewAs: [true, true],
+      viewAsEarlier: [false, false],
+      otherPlayer: [false, false],
+    });
+    expect(tool.text).toContain(SECTION_WORD);
+  });
+
+  it("shows the public no canary and nothing revealed to players through any public wiki route", async () => {
     const routes = worldGetRoutes(module).filter(
       (route) => route.access === "public",
     );
     expect(routes.length).toBeGreaterThan(5);
-    await sweep("public", routes, (url) => as(null, "get", url));
+    // The public wiki shows the storyboard, so it isn't checked for PREP.
+    await sweep("public", routes, (url) => as(null, "get", url), [
+      CANARY,
+      MARKER,
+      SECTION_WORD,
+      ...Object.values(REVEALED),
+    ]);
     expect(leaks).toEqual([]);
   }, 600_000);
 
@@ -944,9 +1290,11 @@ describe("Canary leak test (integration)", () => {
         galleries: { select: { entity: { select: { secret: true } } } },
       },
     });
+    const isHidden = (image: (typeof images)[number]) =>
+      image.id === sectionImageId || onlySecretGalleries(image);
     const statuses = [];
     for (const image of images) {
-      const hidden = onlySecretGalleries(image);
+      const hidden = isHidden(image);
       for (const [who, session] of [
         ["player", player],
         ["public", null],
@@ -958,7 +1306,7 @@ describe("Canary leak test (integration)", () => {
 
     expect(statuses).toEqual(
       images.flatMap((image) => {
-        const hidden = onlySecretGalleries(image);
+        const hidden = isHidden(image);
         const status = hidden ? 404 : 200;
         return [
           ["player", hidden ? "hidden" : "shown", status],

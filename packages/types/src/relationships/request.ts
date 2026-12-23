@@ -1,4 +1,5 @@
 import type { EntityNameBoundInput } from "../entities/request";
+import type { RecordKnowledgeChange } from "../knowledge";
 import type { RelationshipKind } from "./types";
 
 export interface CreateRelationshipRequest {
@@ -19,6 +20,8 @@ export interface CreateRelationshipRequest {
   bidirectional?: boolean;
   start?: EntityNameBoundInput | null;
   end?: EntityNameBoundInput | null;
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
 }
 
 export interface UpdateRelationshipRequest {
@@ -37,6 +40,8 @@ export interface UpdateRelationshipRequest {
   bidirectional?: boolean;
   start?: EntityNameBoundInput | null;
   end?: EntityNameBoundInput | null;
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
 }
 
 export interface RelationshipFilterParams {

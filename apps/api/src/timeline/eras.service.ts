@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { secretFlag } from "../world-access/record-secrets";
+import { writeKnowledge } from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
 import type { Visibility } from "../world-access/visibility";
 import {
@@ -56,6 +57,8 @@ export class ErasService {
           secret: secretFlag(this.config, dto.secret),
         },
       });
+
+      await writeKnowledge(tx, projectId, "era", created.id, dto.knowledge);
 
       await ledger.record({
         projectId,
@@ -132,6 +135,8 @@ export class ErasService {
           }),
         },
       });
+
+      await writeKnowledge(tx, projectId, "era", updated.id, dto.knowledge);
 
       await ledger.record({
         projectId,

@@ -10,7 +10,15 @@ import {
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import {
+  SecretSectionDto,
+  SecretSections,
+} from "../../sections/dto/secret-section.dto";
 import type { UpdateTimelineEventRequest } from "@loreum/types";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
@@ -24,6 +32,12 @@ export class UpdateTimelineEventDto implements UpdateTimelineEventRequest {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @SecretSections()
+  sections?: SecretSectionDto[];
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 
   @ApiPropertyOptional()
   @IsOptional()

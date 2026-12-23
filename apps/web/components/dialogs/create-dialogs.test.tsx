@@ -360,17 +360,21 @@ describe("creating a timeline event", () => {
     });
   });
 
-  it("creates an event marked secret when the author switches Secret on", async () => {
-    vi.mocked(api).mockImplementation(async (path: string) => {
+  it("creates a secret event together with the character who knows it", async () => {
+    vi.mocked(api).mockImplementation(async (path: string, init?) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
       if (path.endsWith("/entities")) return [];
+      if (path.endsWith("/entities?type=CHARACTER")) {
+        return [{ id: "kael", name: "Kael", slug: "kael" }];
+      }
       if (path.endsWith("/timeline-config")) {
         return { ...CONFIG, timelineMode: "custom" };
       }
+      if (path.endsWith("/timeline") && init?.method !== "POST") return [];
       return { id: "event-1", name: "The betrayal" };
     });
-    // The switch shows while collaboration is on, when a membership loads.
+    // The control shows while collaboration is on, when a membership loads.
     render(
       <MembershipProvider value={OWNER_MEMBERSHIP}>
         <CreateTimelineEventDialog
@@ -388,10 +392,25 @@ describe("creating a timeline event", () => {
     fireEvent.change(await within(form).findByLabelText("Start value"), {
       target: { value: "3" },
     });
-    fireEvent.click(within(form).getByRole("switch", { name: "Secret" }));
+    fireEvent.click(
+      within(form).getByRole("button", { name: "Who knows this? Everyone" }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Secret" }));
+    await vi.waitFor(() => {
+      if (!screen.queryByRole("button", { name: "Kael", hidden: true })) {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Add a character", hidden: true }),
+        );
+      }
+      fireEvent.click(
+        screen.getByRole("button", { name: "Kael", hidden: true }),
+      );
+    });
 
     await act(async () => {
-      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+      fireEvent.click(
+        within(form).getByRole("button", { name: "Create", hidden: true }),
+      );
     });
 
     const post = vi
@@ -400,6 +419,17 @@ describe("creating a timeline event", () => {
     expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
       name: "The betrayal",
       secret: true,
+      knowledge: {
+        set: [
+          {
+            audience: "CHARACTER",
+            character: { id: "kael" },
+            from: null,
+            note: null,
+          },
+        ],
+        remove: [],
+      },
     });
   });
 

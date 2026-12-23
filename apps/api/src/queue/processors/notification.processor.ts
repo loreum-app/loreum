@@ -3,6 +3,11 @@ import { Logger } from "@nestjs/common";
 import { Job } from "bullmq";
 import { OutboundMail, OutgoingMessage } from "../../mail/outbound-mail";
 import { CurrentInviteEmails } from "../../members/invite-email";
+import {
+  WorldDigests,
+  type DigestMessage,
+  type WorldDigestsJob,
+} from "../../notifications/world-digests";
 import { ladderBackoff } from "../retry-ladder";
 
 // QueueWorkerGate starts the worker (autorun: false).
@@ -16,6 +21,7 @@ export class NotificationProcessor extends WorkerHost {
   constructor(
     private readonly mail: OutboundMail,
     private readonly invites: CurrentInviteEmails,
+    private readonly digests: WorldDigests,
   ) {
     super();
   }
@@ -26,12 +32,21 @@ export class NotificationProcessor extends WorkerHost {
         // TODO: Call NotificationsService.sendInApp(job.data)
         break;
 
+      case "world-digests":
+        await this.digests.look(job.data as WorldDigestsJob);
+        break;
+
       case "send-email": {
         // The listener put an idempotency key in the job's data, the same
         // on every try, so a try after a recorded send does not send again
         // (see OutboundMail). Jobs queued by a release before keys existed
         // have none; they send without that check, as one try per row.
         const message = job.data as OutgoingMessage;
+        // Written when it is sent, and limited to one an hour.
+        if (message.kind === "WORLD_DIGEST") {
+          await this.digests.send(job as Job<DigestMessage>);
+          break;
+        }
         // An invite replaced, revoked, or used since its email was queued
         // has a dead link, so every try checks first.
         if (

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
+import type { RecordKnowledgeChange } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -9,26 +10,28 @@ import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { useCanAuthor } from "@/lib/project-context";
-import { SecretBadge, SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { SecretBadge } from "@/components/secret-controls";
+import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import { YourCharacterBadge } from "./entity-list";
 import { RichTextField } from "./rich-text-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
-export interface HeaderValues {
+export interface HeaderValues extends KnowledgeDraft {
   name: string;
   summary: string;
-  secret: boolean;
 }
 
 /**
  * Top of an entity record: type, name, other names, summary, and tags. The
- * name, summary, and Secret switch are one section with its own Edit button;
+ * name, summary, and who knows it are one section with its own Edit button;
  * Delete asks for confirmation first. A read-only world shows neither, and
- * only authors see Delete and the Secret switch: a player may edit the name
+ * only authors see Delete and "Who knows this?": a player may edit the name
  * and summary of their own character.
  */
 export function EntityHeader({
   projectSlug,
+  recordId,
   kind,
   name,
   summary,
@@ -41,6 +44,7 @@ export function EntityHeader({
   tags,
 }: {
   projectSlug: string;
+  recordId: string;
   kind: string;
   name: string;
   summary: string | null;
@@ -50,12 +54,14 @@ export function EntityHeader({
   draftKey: string;
   /**
    * Receives the trimmed name, the summary (null when emptied), and the
-   * secret flag only when it changed, since the API refuses it from players.
+   * secret flag and grants only when they changed, since the API refuses
+   * them from players.
    */
   onSave: (values: {
     name: string;
     summary: string | null;
     secret?: boolean;
+    knowledge?: RecordKnowledgeChange;
   }) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
@@ -70,13 +76,14 @@ export function EntityHeader({
   const canAuthor = useCanAuthor();
   const section = useSectionEdit<HeaderValues>({
     draftKey,
-    initial: { name, summary: summary ?? "", secret },
+    initial: { name, summary: summary ?? "", secret, grants: null },
     validate: (values) => (values.name.trim() ? null : "Enter a name."),
     onSave: (values) =>
       onSave({
         name: values.name.trim(),
         summary: values.summary.trim() || null,
         ...(values.secret !== secret && { secret: values.secret }),
+        ...knowledgeToSave(values.grants),
       }),
   });
 
@@ -138,11 +145,14 @@ export function EntityHeader({
                   placeholder="A brief summary..."
                 />
               </div>
-              <SecretSwitch
+              <WhoKnows
                 id="record-secret"
-                checked={section.values.secret}
-                onCheckedChange={(checked) =>
-                  section.setValues((v) => ({ ...v, secret: checked }))
+                projectSlug={projectSlug}
+                kind="entity"
+                recordId={recordId}
+                value={section.values}
+                onChange={({ secret, grants }) =>
+                  section.setValues((v) => ({ ...v, secret, grants }))
                 }
               />
             </div>

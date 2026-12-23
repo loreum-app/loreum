@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Res,
   UseGuards,
 } from "@nestjs/common";
@@ -63,21 +64,25 @@ export class MembersController {
   @Put(":memberId/preview")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: "Show pictures as a player sees them while previewing as them",
+    summary:
+      "Show pictures as a player sees them while previewing as them, at an event of the story when `at` names one",
   })
   async startPreview(
     @Viewer() viewer: WorldViewer,
     @Param("memberId") memberId: string,
+    @Query("at") at: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    // Refuses anything but a player of this world, as the header does.
+    const viewAs = { memberId, atEventId: at || undefined };
+    // Refuses anything but a player and an event of this world, as the
+    // headers do.
     await this.worldAccess.resolveById(
       viewer.project.id,
       viewer.principal,
       "read",
-      memberId,
+      viewAs,
     );
-    res.cookie(VIEW_AS_COOKIE, viewAsCookieValue(viewer.project.id, memberId), {
+    res.cookie(VIEW_AS_COOKIE, viewAsCookieValue(viewer.project.id, viewAs), {
       ...this.config.cookies,
       path: VIEW_AS_COOKIE_PATH,
       maxAge: undefined,

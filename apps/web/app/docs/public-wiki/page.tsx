@@ -66,9 +66,10 @@ export default function PublicWikiDocsPage() {
 
       <H2 id="secret-records">Secret records</H2>
       <P>
-        Turn on <Ui>Secret</Ui> on a character, place, organization, item, lore
-        article, event, era, or relationship to hide the whole record from the
-        wiki and from players. Links to it read as plain text, and a
+        Set <Ui>Who knows this?</Ui> to <Ui>Secret</Ui> on a character, place,
+        organization, item, lore article, event, era, or relationship to hide
+        the whole record from the wiki and from players. Saying who knows it
+        never shows it on the wiki. Links to it read as plain text, and a
         relationship is hidden while either of its ends is.
       </P>
       <P>

@@ -78,7 +78,7 @@ export class QuestsService {
   ): Promise<QuestSummary[] | PlayerQuest[]> {
     if (reader.restricted) {
       const rows = await this.prisma.quest.findMany({
-        where: { projectId, shownToPlayers: true, ...reader.where.quest() },
+        where: { projectId, ...reader.where.quest() },
         orderBy: BY_NAME,
         select: playerQuestSelect,
       });
@@ -100,7 +100,7 @@ export class QuestsService {
   ): Promise<Quest | PlayerQuest> {
     if (!reader.restricted) return this.read(this.prisma, projectId, { slug });
     const row = await this.prisma.quest.findFirst({
-      where: { projectId, slug, shownToPlayers: true, ...reader.where.quest() },
+      where: { projectId, slug, ...reader.where.quest() },
       select: playerQuestSelect,
     });
     if (!row) throw new NotFoundException("Quest not found");

@@ -15,7 +15,12 @@ import {
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { assertTextsAsShown } from "../world-access/player-edits";
 import { secretFlag } from "../world-access/record-secrets";
+import {
+  writeKnowledge,
+  writeListKnowledge,
+} from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
 import {
   AuditLedgerService,
@@ -57,6 +62,12 @@ import {
   type RelationshipCoreRow,
 } from "../relationships/relationship-view";
 import { loadEntityLives } from "./entity-life";
+import { createSections, saveSections } from "../sections/section-writes";
+import {
+  withAuthorSections,
+  withSectionsFor,
+  type AuthorSection,
+} from "../sections/section-reads";
 import { assertPronounsAllowed, visiblePronouns } from "./pronouns";
 import {
   EntityImageUrls,
@@ -210,7 +221,7 @@ function hubRelationship(
  * ownerFormerSlugs).
  */
 function toHub(
-  entity: HubRow,
+  entity: HubRow & { sections?: AuthorSection[] },
   calendar: StatusCalendar,
   lives: ReadonlyMap<string, EntityLife>,
   formerSlugs: FormerSlug[],
@@ -437,7 +448,7 @@ export class EntitiesService {
 
   /**
    * The record page's view of an entity (see toHub), read through `db`.
-   * Relationship ages count secret status changes only for authors.
+   * Relationship ages count only the status changes the reader may see.
    */
   private async hubView(db: Tx, entity: HubRow, visibility: Visibility) {
     const calendar = await loadStatusCalendar(db, entity.projectId);
@@ -449,7 +460,7 @@ export class EntitiesService {
         ...entity.targetRelationships,
       ]),
       {
-        includeSecret: !visibility.restricted,
+        includeSecret: visibility.shownSecrets,
         hiddenStatuses: visibility.hidden?.statuses,
         calendar,
       },
@@ -472,10 +483,11 @@ export class EntitiesService {
     const formerSlugs = visibility.restricted
       ? []
       : await ownerFormerSlugs(db, entity);
+    const [shown] = await withSectionsFor(visibility, db, "Entity", [entity]);
     return this.withGalleryView(
       withPronounsView(
         {
-          ...withSheetSeen(toHub(entity, calendar, lives, formerSlugs), sheet),
+          ...withSheetSeen(toHub(shown!, calendar, lives, formerSlugs), sheet),
           calculated: sheet.whole
             ? calculatedValues(sheet.fields, sheet.values, { links })
             : {},
@@ -955,6 +967,27 @@ export class EntitiesService {
       }
       await writeNames(tx, entity.id, names);
       await writeStatuses(tx, entity.id, statuses);
+      await createSections(
+        tx,
+        this.config,
+        { projectId, model: "Entity", sent: dto, sections: dto.sections },
+        entity,
+      );
+      await writeKnowledge(tx, projectId, "entity", entity.id, dto.knowledge);
+      await writeListKnowledge(
+        tx,
+        projectId,
+        "name",
+        entity.id,
+        dto.names ?? [],
+      );
+      await writeListKnowledge(
+        tx,
+        projectId,
+        "status",
+        entity.id,
+        dto.statuses ?? [],
+      );
 
       await ledger.record({
         projectId,
@@ -964,18 +997,15 @@ export class EntitiesService {
       });
 
       const calendar = await loadStatusCalendar(tx, projectId);
+      const [created] = await withAuthorSections(tx, "Entity", [
+        await tx.entity.findUniqueOrThrow({
+          where: { id: entity.id },
+          include: listInclude,
+        }),
+      ]);
       return this.imageUrls.resolve(
         withPronounsView(
-          withStatusViews(
-            withNameViews(
-              await tx.entity.findUniqueOrThrow({
-                where: { id: entity.id },
-                include: listInclude,
-              }),
-              calendar,
-            ),
-            calendar,
-          ),
+          withStatusViews(withNameViews(created!, calendar), calendar),
           await this.usesPronouns(projectId, tx),
         ),
         tx,
@@ -1044,21 +1074,23 @@ export class EntitiesService {
         : [],
     ]);
     const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
+    const shown = inShownNameOrder(visibility.hidden, rows);
     return this.imageUrls.resolve(
-      inShownNameOrder(visibility.hidden, rows).map((row) =>
-        withPronounsView(
-          withStatusViews(
-            withNameViews(
-              withSheetSeen(
-                row,
-                fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
+      (await withSectionsFor(visibility, this.prisma, "Entity", shown)).map(
+        (row) =>
+          withPronounsView(
+            withStatusViews(
+              withNameViews(
+                withSheetSeen(
+                  row,
+                  fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
+                ),
+                calendar,
               ),
               calendar,
             ),
-            calendar,
+            usePronouns,
           ),
-          usePronouns,
-        ),
       ),
     );
   }
@@ -1334,10 +1366,18 @@ export class EntitiesService {
         : entity.kind;
     if (dto.kind !== undefined) data.kind = kind;
     if (dto.summary !== undefined) data.summary = dto.summary;
-    if (dto.description !== undefined) data.description = dto.description;
-    if (dto.backstory !== undefined) data.backstory = dto.backstory;
+    if (writer.restricted) await assertTextsAsShown(tx, id, dto, writer);
+    const { texts, sectionsChanged } = await saveSections(tx, this.config, {
+      projectId,
+      model: "Entity",
+      recordId: id,
+      sent: dto,
+      sections: dto.sections,
+      writer,
+    });
+    Object.assign(data, texts);
+    if (sectionsChanged) data.updatedAt = new Date();
     if (dto.secrets !== undefined) data.secrets = dto.secrets;
-    if (dto.notes !== undefined) data.notes = dto.notes;
     if (dto.secret !== undefined) {
       data.secret = secretFlag(this.config, dto.secret);
     }
@@ -1445,6 +1485,21 @@ export class EntitiesService {
     if (statuses !== undefined) {
       await writeStatuses(tx, entity.id, statuses);
     }
+    await writeKnowledge(tx, projectId, "entity", entity.id, dto.knowledge);
+    await writeListKnowledge(
+      tx,
+      projectId,
+      "name",
+      entity.id,
+      nameInputs ?? [],
+    );
+    await writeListKnowledge(
+      tx,
+      projectId,
+      "status",
+      entity.id,
+      statusInputs ?? [],
+    );
 
     if (dto.tags !== undefined) {
       const tagIds = await resolveTagNames(tx, ledger, projectId, dto.tags);

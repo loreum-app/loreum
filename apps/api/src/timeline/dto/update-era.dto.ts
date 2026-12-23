@@ -8,6 +8,10 @@ import {
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 export class UpdateEraDto {
   @ApiPropertyOptional()
@@ -49,4 +53,7 @@ export class UpdateEraDto {
   @IsBoolean()
   @KeepAsSent()
   secret?: boolean;
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 }

@@ -30,6 +30,7 @@ import {
 } from "../members/member-abilities";
 import { personOf, worldPeople } from "../members/world-people";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { withoutMarkers } from "../sections/section-text";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   isReferenceSafeName,
@@ -376,7 +377,7 @@ export class NotesService {
     );
     if (!event) throw new NotFoundException("Timeline event not found");
     const current = event.description?.trim() ?? "";
-    const copy = `## ${note.title.trim()}\n\n${note.body.trim()}`;
+    const copy = `## ${note.title.trim()}\n\n${withoutMarkers(note.body).trim()}`;
     const description = current ? `${current}\n\n${copy}` : copy;
     if (description.length > PROSE_MAX) {
       throw new BadRequestException(
@@ -399,12 +400,13 @@ export class NotesService {
         `${referenceSafeNameMessage("The note's title")} Rename the note first.`,
       );
     }
-    if (!note.body.trim()) {
+    const content = withoutMarkers(note.body);
+    if (!content.trim()) {
       throw new BadRequestException("The note is empty.");
     }
     const article = await this.lore.create(
       projectId,
-      { title, content: note.body, timelineEventId: eventId },
+      { title, content, timelineEventId: eventId },
       audit,
     );
     return { model: "LoreArticle", id: article.id };

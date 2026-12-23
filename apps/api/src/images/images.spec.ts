@@ -917,6 +917,25 @@ describe("Image uploads and entity galleries (integration)", () => {
       expect(await prisma.image.count()).toBe(1);
     });
 
+    it("keeps an image only a secret section shows, after the history that mentions it is gone", async () => {
+      const slug = await createCharacter("Ahsoka");
+      const id = await uploaded();
+      await prisma.textSection.create({
+        data: {
+          id: "ahsokasecret000000000000",
+          projectId,
+          entityId: (
+            await prisma.entity.findFirstOrThrow({ where: { projectId, slug } })
+          ).id,
+          field: "notes",
+          body: `![](image:${id})`,
+        },
+      });
+      await prisma.ledgerEntry.deleteMany({ where: { projectId } });
+
+      expect(await module.get(ImageSweepService).sweep(later())).toEqual([]);
+    });
+
     it("deletes a removed image once the ledger no longer holds its entry", async () => {
       const slug = await createCharacter("Ahsoka");
       const id = await uploaded();

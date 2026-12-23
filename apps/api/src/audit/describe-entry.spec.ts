@@ -43,6 +43,23 @@ function update(
 }
 
 describe("describeEntry", () => {
+  it("says when an author clears a players' present whose event was lost", () => {
+    const world = (playersNowSet: boolean) => ({
+      name: "Saltmere",
+      playersNowSet,
+      playersNowEventId: null,
+      playersNowDate: null,
+      playersNowValue: null,
+    });
+
+    expect(
+      describeEntry(update("Project", world(true), world(false)), noContext)
+        .changes,
+    ).toMatchObject([
+      { label: "Players' present", before: "A deleted event", after: "None" },
+    ]);
+  });
+
   describe("created and deleted records", () => {
     it("names the kind and name of a created character", () => {
       expect(

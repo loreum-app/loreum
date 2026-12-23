@@ -12,7 +12,7 @@ import {
   createTestApp,
 } from "../test/helpers";
 import { HIDDEN_SET_READS } from "./hidden-set-reads";
-import { loadHiddenForReader, Visibility } from "./visibility";
+import { loadHiddenForReader, PUBLIC_READER, Visibility } from "./visibility";
 import { visiblePictureIds } from "../images/image-visibility";
 import { PICTURE_USE_READS } from "../images/picture-uses";
 
@@ -219,14 +219,9 @@ describe("What the public hidden set is read from (integration)", () => {
 
     const { spied, read } = recordReads(prisma);
 
-    for (const audience of ["public", "player"] as const) {
-      await loadHiddenForReader(
-        spied,
-        projectId,
-        { audience, ownCharacterIds: [entity.id] },
-        { uncached: true },
-      );
-    }
+    await loadHiddenForReader(spied, projectId, PUBLIC_READER, {
+      uncached: true,
+    });
 
     const declared = new Set(
       Object.entries(HIDDEN_SET_READS).flatMap(([model, fields]) =>
@@ -355,17 +350,11 @@ describe("What the public hidden set is read from (integration)", () => {
 
     const opened = [];
     for (const audience of ["public", "player"] as const) {
-      const hidden = await loadHiddenForReader(
-        prisma,
-        projectId,
-        { audience },
-        { uncached: true },
-      );
       opened.push(
         await visiblePictureIds(
           spied,
           projectId,
-          Visibility.of(audience, hidden),
+          await Visibility.load(prisma, projectId, { audience }),
           [image.id],
         ),
       );

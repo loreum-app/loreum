@@ -18,8 +18,16 @@ import { EntityStatusDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import {
+  SecretSectionDto,
+  SecretSections,
+} from "../../sections/dto/secret-section.dto";
 import type { CreateEntityRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
@@ -115,6 +123,12 @@ export class CreateEntityDto implements CreateEntityRequest {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @SecretSections()
+  sections?: SecretSectionDto[];
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 
   @ApiPropertyOptional()
   @IsOptional()

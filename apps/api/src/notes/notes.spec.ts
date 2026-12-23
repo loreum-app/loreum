@@ -483,6 +483,25 @@ describe("Notes", () => {
         .expect(409);
     });
 
+    it("leaves the marker of a secret section out of a note added to the world", async () => {
+      const note = await write(mira, "Feast night", {
+        audience: "PARTY",
+        timelineEventId: feastId,
+        body: "We ate.\n\n<!-- loreum:section feastsecret0000000000000 -->\n\nWe left.",
+      });
+
+      await as(gm, "post", notes(`/${note.id}/add-to-world`))
+        .send({ to: "event" })
+        .expect(201);
+
+      const event = await prisma.timelineEvent.findUniqueOrThrow({
+        where: { id: feastId },
+      });
+      expect(event.description).toBe(
+        "A feast.\n\n## Feast night\n\nWe ate.\n\nWe left.",
+      );
+    });
+
     it("lets a GM add a session note as a new lore article about the event", async () => {
       const note = await write(gm, "The duke's toast", {
         audience: "GM",

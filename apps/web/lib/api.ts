@@ -1,5 +1,5 @@
-import { VIEW_AS_HEADER } from "@loreum/types";
-import { viewAsMemberId } from "@/lib/view-as";
+import { VIEW_AS_HEADER, VIEW_AS_AT_HEADER } from "@loreum/types";
+import { viewAsAtEventId, viewAsMemberId } from "@/lib/view-as";
 
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:3021/v1";
@@ -59,11 +59,11 @@ export async function apiWithHistoryEntry<T>(
   return { data, historyEntryId };
 }
 
-type WorldWriteListener = (projectSlug: string) => void;
+type WorldWriteListener = (projectSlug: string, path: string) => void;
 const worldWriteListeners = new Set<WorldWriteListener>();
 
 /**
- * Calls `listener` with the world's slug after every successful request that
+ * Calls `listener` with the world's slug and the request's path after every successful request that
  * may change a world (any method but GET or HEAD on /projects/<slug>/...).
  * Returns a function that stops it.
  */
@@ -84,17 +84,22 @@ function announceWorldWrite(path: string, method = "GET") {
   if (method === "GET" || method === "HEAD") return;
   const projectSlug = worldSlugOf(path);
   if (projectSlug === null) return;
-  worldWriteListeners.forEach((listener) => listener(projectSlug));
+  worldWriteListeners.forEach((listener) => listener(projectSlug, path));
 }
 
 /**
- * The view-as header for a request about a world the author is viewing as a
+ * The view-as headers for a request about a world the author is viewing as a
  * player (see lib/view-as), or none.
  */
 function viewAsHeaders(path: string): Record<string, string> {
   const projectSlug = worldSlugOf(path);
   const memberId = projectSlug === null ? null : viewAsMemberId(projectSlug);
-  return memberId === null ? {} : { [VIEW_AS_HEADER]: memberId };
+  if (projectSlug === null || memberId === null) return {};
+  const eventId = viewAsAtEventId(projectSlug);
+  return {
+    [VIEW_AS_HEADER]: memberId,
+    ...(eventId !== null && { [VIEW_AS_AT_HEADER]: eventId }),
+  };
 }
 
 /** Sends a request with the session's CSRF token; throws ApiError unless it succeeds. */

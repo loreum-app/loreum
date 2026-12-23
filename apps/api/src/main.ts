@@ -17,6 +17,7 @@ import {
   STRIPE_WEBHOOK_PATH,
   stripeWebhookBody,
 } from "./billing/stripe-webhook-body";
+import { useJsonBodies } from "./common/json-body";
 import { checkCloudflareRanges, installClientIp } from "./common/client-ip";
 import { shutDownOnSignals } from "./shutdown";
 
@@ -48,6 +49,7 @@ async function bootstrap() {
   // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
   app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
   app.use(STRIPE_WEBHOOK_PATH, stripeWebhookBody());
+  useJsonBodies(app);
 
   // Security headers
   app.use(

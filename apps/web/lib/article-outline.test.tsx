@@ -209,3 +209,16 @@ describe("plain text of a lead", () => {
     ).toBe("An order of Force users. See the archive and notes.");
   });
 });
+
+it("numbers repeated headings across the text and its secret sections", () => {
+  const outline = extractArticleOutline(
+    "## The feast\n\n<!-- loreum:section feast1 -->\n\n## The feast",
+    {},
+    [{ id: "feast1", body: "## The feast" }],
+  );
+  expect(outline.contents.map((heading) => heading.id)).toEqual([
+    "the-feast",
+    "the-feast-2",
+    "the-feast-3",
+  ]);
+});

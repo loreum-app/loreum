@@ -18,6 +18,7 @@ import { ReferencesModule } from "../references/references.module";
 import { ImagesModule } from "../images/images.module";
 import { ImageStorageModule } from "../images/image-storage.module";
 import { MapsModule } from "../maps/maps.module";
+import { KnowledgeModule } from "../knowledge/knowledge.module";
 import { QuestsModule } from "../quests/quests.module";
 import {
   NodeRemoteImageTransport,
@@ -49,6 +50,7 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
     ImageStorageModule,
     MapsModule,
     QuestsModule,
+    KnowledgeModule,
     CommentsModule,
     NotesModule,
   ],

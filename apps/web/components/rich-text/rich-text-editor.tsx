@@ -33,14 +33,30 @@ import {
 } from "../references/image-context";
 import { imageSource } from "../references/image-source";
 import { ReferenceSourceTextarea } from "../references/reference-source-textarea";
+import { useOffersSecretSections } from "@/lib/project-context";
+import { markerIds, type DraftSection } from "@/lib/text-sections";
 import { InlineImage, Reference, documentExtensions } from "./schema";
 import {
   loadMarkdown,
   parseMarkdown,
   serializeMarkdown,
+  serializeSections,
   type MarkdownSnapshot,
 } from "./markdown";
-import { EditorViewContext, ImageView, ReferenceChip } from "./node-views";
+import {
+  EditorViewContext,
+  ImageView,
+  MissingSectionView,
+  ReferenceChip,
+  SecretSectionView,
+} from "./node-views";
+import {
+  MissingSection,
+  SECTION,
+  SecretSection,
+  deleteAcrossSections,
+  onOneSide,
+} from "./secret-sections";
 import { LinkPanel, type LinkKind, type LinkPanelStart } from "./link-panel";
 import { Toolbar } from "./toolbar";
 import "../markdown.css";
@@ -50,8 +66,18 @@ export interface RichTextEditorProps extends RichTextImages {
   projectSlug: string;
   /** Markdown with [[references]]. */
   value: string;
-  /** Called with new Markdown after each edit; never called for an unchanged document. */
-  onValueChange: (value: string) => void;
+  /**
+   * Called with new Markdown after each edit; never called for an unchanged
+   * document. `sections` is what the text's markers stand for, and is empty
+   * for a field without secret sections.
+   */
+  onValueChange: (value: string, sections: DraftSection[]) => void;
+  /**
+   * The secret sections of a field that can hold them. Leave it out, or pass
+   * null, for any other field: the editor then offers none and keeps a marker
+   * line as it is written.
+   */
+  sections?: readonly DraftSection[] | null;
   placeholder?: string;
   /** Minimum height in lines of text. */
   rows?: number;
@@ -170,7 +196,9 @@ function markdownSlice(schema: Schema, text: string, plain: boolean): Slice {
       );
     return new Slice(Fragment.from(paragraphs), 1, 1);
   }
-  return Slice.maxOpen(parseMarkdown(schema, text).doc.content);
+  // A marker pasted as text stands for no section here.
+  const sections = schema.nodes[SECTION] ? [] : null;
+  return Slice.maxOpen(parseMarkdown(schema, text, sections).doc.content);
 }
 
 const NO_HOOKS: EditorHooks = {
@@ -281,7 +309,10 @@ function connectHooks(editor: Editor, hooks: EditorHooks) {
   editor.storage.componentBridge.hooks = hooks;
 }
 
-function editorExtensions(placeholder: string): AnyExtension[] {
+function editorExtensions(
+  placeholder: string,
+  sections: boolean,
+): AnyExtension[] {
   const ReferenceWithChip = Reference.extend({
     addNodeView() {
       return ReactNodeViewRenderer(ReferenceChip, { as: "span" });
@@ -292,14 +323,26 @@ function editorExtensions(placeholder: string): AnyExtension[] {
       return ReactNodeViewRenderer(ImageView, { as: "span" });
     },
   });
+  const views = new Map<AnyExtension, AnyExtension>([
+    [Reference, ReferenceWithChip],
+    [InlineImage, ImageWithCaption],
+    [
+      SecretSection,
+      SecretSection.extend({
+        addNodeView: () => ReactNodeViewRenderer(SecretSectionView),
+      }),
+    ],
+    [
+      MissingSection,
+      MissingSection.extend({
+        addNodeView: () => ReactNodeViewRenderer(MissingSectionView),
+      }),
+    ],
+  ]);
 
   return [
-    ...documentExtensions().map((extension) =>
-      extension === Reference
-        ? ReferenceWithChip
-        : extension === InlineImage
-          ? ImageWithCaption
-          : extension,
+    ...documentExtensions({ sections }).map(
+      (extension) => views.get(extension) ?? extension,
     ),
     Placeholder.configure({ placeholder }),
     ComponentBridge,
@@ -383,10 +426,13 @@ function linkStartFor(
     };
   }
 
-  const text = state.doc.textBetween(selection.from, selection.to, " ");
+  // A link is one piece of text, so it can't take in both secret and ordinary
+  // words.
+  const range = onOneSide(state.doc, selection);
+  const text = state.doc.textBetween(range.from, range.to, " ");
   const looksLikeUrl = /^(https?:\/\/|www\.)\S+$/i.test(text.trim());
   return {
-    range: { from: selection.from, to: selection.to },
+    range,
     start: {
       kind: kind ?? (looksLikeUrl ? "url" : "record"),
       query: looksLikeUrl ? "" : text,
@@ -399,16 +445,32 @@ function linkStartFor(
 
 // ── The editor ──
 
+/** Tells apart the values an editor can hold. */
+function reportKey(
+  value: string,
+  sections: readonly DraftSection[] | null,
+): string {
+  return JSON.stringify([value, sections]);
+}
+
 /**
  * A rich text editor for Markdown with [[references]]. It reads and writes
  * Markdown: `value` is Markdown and `onValueChange` receives Markdown, with
  * unchanged parts written exactly as they were. A "Markdown" toggle shows the
  * source text.
  */
-export function RichTextEditor({
+export function RichTextEditor(props: RichTextEditorProps) {
+  // The document model is fixed when an editor is made, so a form that learns
+  // later whether its field can hold sections gets a new one.
+  const sectioned = props.sections != null;
+  return <MarkdownEditor key={String(sectioned)} {...props} />;
+}
+
+function MarkdownEditor({
   projectSlug,
   value,
   onValueChange,
+  sections = null,
   placeholder,
   rows = 4,
   id,
@@ -429,6 +491,8 @@ export function RichTextEditor({
   // The snapshot the editor was loaded from, and the Markdown it last reported.
   const snapshotRef = useRef<MarkdownSnapshot | null>(null);
   const reportedRef = useRef<string | null>(null);
+  const sectioned = sections !== null;
+  const offersSections = useOffersSecretSections() && sectioned;
 
   const [mode, setMode] = useState<"rich" | "source">("rich");
   const [suggestion, setSuggestion] = useState<SuggestionState | null>(null);
@@ -436,7 +500,9 @@ export function RichTextEditor({
   const [uploads, setUploads] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const [extensions] = useState(() => editorExtensions(placeholder ?? ""));
+  const [extensions] = useState(() =>
+    editorExtensions(placeholder ?? "", sectioned),
+  );
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -485,11 +551,12 @@ export function RichTextEditor({
 
   // Loads `value` whenever it differs from what the editor last reported:
   // on first render, after a reset by the page, and on leaving source mode.
+  const current = reportKey(value, sections);
   useEffect(() => {
-    if (!editor || mode !== "rich" || value === reportedRef.current) return;
-    snapshotRef.current = loadMarkdown(editor, value);
-    reportedRef.current = value;
-  }, [editor, value, mode]);
+    if (!editor || mode !== "rich" || current === reportedRef.current) return;
+    snapshotRef.current = loadMarkdown(editor, value, sections);
+    reportedRef.current = current;
+  }, [editor, value, sections, current, mode]);
 
   // A <label htmlFor={id}> names the editor and focuses it when clicked.
   useEffect(() => {
@@ -617,7 +684,9 @@ export function RichTextEditor({
     for (const file of files) {
       const key = {};
       let tr = editor.state.tr;
-      if (at === null && !tr.selection.empty) tr = tr.deleteSelection();
+      if (at === null && !tr.selection.empty) {
+        tr = deleteAcrossSections(editor.state) ?? tr.deleteSelection();
+      }
       const pos = at ?? tr.selection.from;
       editor.view.dispatch(tr.setMeta(uploadsKey, { add: { key, pos } }));
       setUploads((n) => n + 1);
@@ -678,14 +747,17 @@ export function RichTextEditor({
         picker.handleKey(event),
       openLink: () => openLink(),
       emit: (current) => {
-        if (reportedRef.current === null) return;
-        const markdown = serializeMarkdown(
-          current.state.doc,
-          snapshotRef.current,
-        );
-        if (markdown === reportedRef.current) return;
-        reportedRef.current = markdown;
-        onValueChange(markdown);
+        const snapshot = snapshotRef.current;
+        if (reportedRef.current === null || !snapshot) return;
+        const { doc } = current.state;
+        const markdown = serializeMarkdown(doc, snapshot);
+        const written = sectioned
+          ? serializeSections(doc, markdown, snapshot)
+          : null;
+        const report = reportKey(markdown, written);
+        if (report === reportedRef.current) return;
+        reportedRef.current = report;
+        onValueChange(markdown, written ?? []);
       },
       pasteFiles: (event) => {
         const files = imageFiles(event.clipboardData?.files);
@@ -755,6 +827,7 @@ export function RichTextEditor({
             onImage={
               onUploadImage ? () => fileInputRef.current?.click() : undefined
             }
+            secretSections={offersSections}
           />
         )}
 
@@ -765,13 +838,22 @@ export function RichTextEditor({
             mode !== "rich" && "hidden",
           )}
         />
+        {mode === "source" && sectioned && markerIds(value).length > 0 && (
+          <p className="px-3 pt-2 text-xs text-muted-foreground">
+            Each line that starts with <code>&lt;!-- loreum:section</code> holds
+            the place of a secret section. Deleting the line deletes the
+            section. To edit its text, switch Markdown off.
+          </p>
+        )}
         {mode === "source" && (
           <ReferenceSourceTextarea
             projectSlug={projectSlug}
             id={id}
             aria-label={ariaLabel}
             value={value}
-            onValueChange={onValueChange}
+            // The sections stay with the text while a marker is moved; a save
+            // leaves out the ones without a marker.
+            onValueChange={(text) => onValueChange(text, [...(sections ?? [])])}
             rows={Math.max(rows, 3)}
             placeholder={placeholder}
             autoFocus

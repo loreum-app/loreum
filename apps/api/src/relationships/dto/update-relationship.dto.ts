@@ -15,6 +15,10 @@ import type {
   UpdateRelationshipRequest,
 } from "@loreum/types";
 import { EntityNameBoundDto } from "../../entities/dto/entity-name.dto";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @ApiPropertyOptional()
@@ -85,4 +89,7 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @IsBoolean()
   @KeepAsSent()
   secret?: boolean;
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 }

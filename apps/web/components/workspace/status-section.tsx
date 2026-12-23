@@ -16,7 +16,9 @@ import type {
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
+import { WhoKnows } from "@/components/knowledge/who-knows";
 import { api, ApiError } from "@/lib/api";
+import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import { SignalPanel } from "@/components/signal-panel";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
@@ -24,7 +26,7 @@ import { EventPicker } from "./event-picker";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
 /** One status change as the form holds it. */
-export interface StatusDraft {
+export interface StatusDraft extends KnowledgeDraft {
   /**
    * Keys the row while it is edited: the stored change's id, or `new-N` for
    * a row added in this form.
@@ -33,7 +35,6 @@ export interface StatusDraft {
   status: string;
   /** The chosen event, or "" for none yet. */
   eventId: string;
-  secret: boolean;
   /**
    * For a change whose event was deleted: its id, so saving without a new
    * event keeps it and the date it kept. Null for every other row.
@@ -49,6 +50,7 @@ export function statusDrafts(statuses: EntityStatusChange[]): StatusDraft[] {
     status: change.status,
     eventId: change.eventId ?? "",
     secret: change.secret,
+    grants: null,
     keepId: change.needsEvent ? change.id : null,
     keptDate: change.needsEvent ? change.eventDate : null,
   }));
@@ -66,6 +68,7 @@ export function statusInputs(drafts: StatusDraft[]): EntityStatusInput[] {
     const input: EntityStatusInput = {
       status: draft.status.trim(),
       secret: draft.secret,
+      ...knowledgeToSave(draft.grants),
     };
     if (!draft.rowId.startsWith(NEW_ROW_PREFIX)) input.id = draft.rowId;
     if (draft.eventId) input.eventId = draft.eventId;
@@ -110,6 +113,7 @@ function newDraft(status = ""): StatusDraft {
     status,
     eventId: "",
     secret: false,
+    grants: null,
     keepId: null,
     keptDate: null,
   };
@@ -340,25 +344,19 @@ function StatusEditor({
                 )}
               </div>
               <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor={id("secret")}
-                  className="flex items-center gap-2 text-sm"
-                >
-                  <input
-                    id={id("secret")}
-                    type="checkbox"
-                    className="h-4 w-4 accent-primary"
-                    checked={draft.secret}
-                    onChange={(e) =>
-                      update(index, { secret: e.target.checked })
-                    }
-                  />
-                  <Lock
-                    aria-hidden
-                    className="size-3.5 text-muted-foreground"
-                  />
-                  Secret
-                </label>
+                <WhoKnows
+                  id={id("secret")}
+                  projectSlug={projectSlug}
+                  kind="status"
+                  recordId={
+                    draft.rowId.startsWith(NEW_ROW_PREFIX) ? null : draft.rowId
+                  }
+                  about={`the status ${label}`}
+                  value={draft}
+                  onChange={({ secret, grants }) =>
+                    update(index, { secret, grants })
+                  }
+                />
                 <div className="flex items-center gap-0.5">
                   {sharesEvent && (
                     <>

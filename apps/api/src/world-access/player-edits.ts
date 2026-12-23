@@ -7,6 +7,9 @@ import {
 import { referenceKey } from "@loreum/references";
 import type { Tx } from "../audit/record-snapshot";
 import { targetsByKeys } from "../references/reference-index";
+import { SECTION_FIELDS } from "../sections/section-text";
+import { pickTexts, readerTexts } from "../sections/section-writes";
+import type { Visibility } from "./visibility";
 import { readerUserId, type WorldViewer } from "./world-viewer";
 
 /*
@@ -31,6 +34,7 @@ export const PLAYER_ENTITY_FIELDS = new Set([
   "description",
   "backstory",
   "secrets",
+  "shownTexts",
   "names",
   "namesPatch",
   "character",
@@ -46,6 +50,7 @@ interface NameInput {
   secret?: boolean;
   start?: unknown;
   end?: unknown;
+  knowledge?: unknown;
 }
 
 interface NamesPatchInput {
@@ -88,8 +93,8 @@ function refuse(fields: string[]): never {
 
 /**
  * A player's update of their own character, checked and with other names
- * rewritten as a patch: the player never sees secret names or those the
- * story cutoff hides, so a full list from them must not remove those. A
+ * rewritten as a patch: the player doesn't see every name (Visibility.shows),
+ * so a full list from them must not remove the others. A
  * full `names` list becomes add, update, and remove of the names they see.
  */
 export async function playerEntityUpdate<T extends Record<string, unknown>>(
@@ -113,6 +118,9 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
     }
   }
   if (refused.length) refuse(refused);
+  // First, so that a text changed since the player opened it is refused for
+  // that alone. Checked again under the record's lock when it is saved.
+  await assertTextsAsShown(db, entityId, dto, await viewer.visibility());
   await assertOwnImageMentions(db, viewer, entityId, dto);
   await assertNamesFree(db, viewer.project.id, entityId, dto);
   if (dto.names === undefined && dto.namesPatch === undefined) return dto;
@@ -123,23 +131,25 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
     select: { id: true, secret: true },
   });
   const seen = new Set(
-    stored
-      .filter((row) => !row.secret && !visibility.hides(row.id))
-      .map((row) => row.id),
+    stored.filter((row) => visibility.shows(row)).map((row) => row.id),
   );
   const assertSeen = (id: string) => {
     if (!seen.has(id)) throw new NotFoundException(`Name ${id} not found`);
   };
-  const assertNotSecret = (name: { secret?: boolean }) => {
+  const assertNoAuthorFields = (name: {
+    secret?: boolean;
+    knowledge?: unknown;
+  }) => {
     if (name.secret) refuse(["whether a name is secret"]);
+    if (name.knowledge !== undefined) refuse(["who knows a name"]);
   };
 
   if (dto.namesPatch !== undefined) {
     const patch = dto.namesPatch as NamesPatchInput;
-    for (const name of patch.add ?? []) assertNotSecret(name);
+    for (const name of patch.add ?? []) assertNoAuthorFields(name);
     for (const change of patch.update ?? []) {
       assertSeen(change.id);
-      if (change.secret !== undefined) assertNotSecret(change);
+      assertNoAuthorFields(change);
     }
     for (const id of patch.remove ?? []) assertSeen(id);
   }
@@ -147,7 +157,7 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
 
   const names = dto.names as NameInput[];
   for (const name of names) {
-    assertNotSecret(name);
+    assertNoAuthorFields(name);
     if (name.id !== undefined) assertSeen(name.id);
   }
   const kept = new Set(names.flatMap((name) => (name.id ? [name.id] : [])));
@@ -173,6 +183,74 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   return { ...rest, namesPatch: patch } as unknown as T;
 }
 
+/** The texts of a character that `shownTexts` may name. */
+const SHOWN_TEXT_FIELDS = [
+  "summary",
+  "description",
+  "backstory",
+  "secrets",
+] as const;
+
+/** A player's save of a text that changed since they opened it. */
+export class TextChangedSinceShown extends ConflictException {
+  constructor() {
+    super(
+      "This text changed since you opened it. Copy your changes, then reload the page.",
+    );
+  }
+}
+
+/**
+ * Throws TextChangedSinceShown unless the player would still read each text
+ * they send as `shownTexts` says they were shown it. A text they were shown
+ * can hold a section that was taken back from them since, and saving it would
+ * make the section's words part of the open text. The refusal is the same
+ * whatever changed, so it doesn't tell that there was a section. Without
+ * `shownTexts` nothing is checked: clients older than 0.15.0 send none.
+ */
+export async function assertTextsAsShown(
+  db: Tx,
+  entityId: string,
+  dto: { shownTexts?: unknown },
+  writer: Visibility,
+): Promise<void> {
+  if (dto.shownTexts === undefined || dto.shownTexts === null) return;
+  const sent = dto as Record<string, unknown>;
+  const fields: readonly string[] = SHOWN_TEXT_FIELDS;
+  for (const [field, text] of Object.entries(dto.shownTexts)) {
+    if (!fields.includes(field)) {
+      throw new BadRequestException(
+        `shownTexts can't have the field "${field}". Use ${fields.join(", ")}.`,
+      );
+    }
+    if (typeof text !== "string") {
+      throw new BadRequestException(
+        `The ${field} in shownTexts must be the text you were shown, or "" for an empty one.`,
+      );
+    }
+  }
+  const shownTexts = dto.shownTexts as Record<string, string>;
+  const checked = SHOWN_TEXT_FIELDS.filter(
+    (field) => shownTexts[field] !== undefined && sent[field] !== undefined,
+  );
+  if (!checked.length) return;
+  const stored = await db.entity.findUniqueOrThrow({
+    where: { id: entityId },
+    select: {
+      summary: true,
+      description: true,
+      backstory: true,
+      secrets: true,
+    },
+  });
+  const sections = await writer.sectionsIn(Object.values(stored), db);
+  for (const field of checked) {
+    const text = stored[field];
+    const reads = text && writer.readText(entityId, field, text, sections);
+    if ((reads ?? "") !== shownTexts[field]) throw new TextChangedSinceShown();
+  }
+}
+
 /**
  * Throws unless a player may change this entity's gallery: it must be one
  * of their own characters.
@@ -194,7 +272,11 @@ export async function assertPlayerGalleryEdit(
  */
 export const PLAYER_SNAPSHOT_KEYS: ReadonlySet<string> = new Set([
   ...[...PLAYER_ENTITY_FIELDS].flatMap((field) =>
-    field === "namesPatch" ? ["names"] : field === "character" ? [] : [field],
+    field === "namesPatch"
+      ? ["names"]
+      : field === "character" || field === "shownTexts"
+        ? []
+        : [field],
   ),
   ...PLAYER_CHARACTER_FIELDS,
   "slug",
@@ -265,13 +347,24 @@ async function assertOwnImageMentions(
   entityId: string,
   dto: Record<string, unknown>,
 ): Promise<void> {
-  const written = JSON.stringify(dto);
-  const stored = JSON.stringify(
-    await db.entity.findUniqueOrThrow({
-      where: { id: entityId },
-      include: { names: true, character: true },
-    }),
+  const entity = await db.entity.findUniqueOrThrow({
+    where: { id: entityId },
+    include: { names: true, character: true },
+  });
+  // The text as it will be stored: a secret section the player can read is
+  // a marker in it, so the section's pictures aren't ones they add, and
+  // copying one of them into the open text is.
+  const visibility = await viewer.visibility();
+  const held = pickTexts(entity, SECTION_FIELDS.Entity);
+  const texts = readerTexts(
+    pickTexts(dto, SECTION_FIELDS.Entity),
+    held,
+    entityId,
+    await visibility.sectionsIn(Object.values(held), db),
   );
+  // What they were shown isn't written.
+  const written = JSON.stringify({ ...dto, shownTexts: undefined, ...texts });
+  const stored = JSON.stringify(entity);
   // Pictures in the world that someone else uploaded, named in the change
   // and not already in the character's text.
   const added = await db.$queryRaw<{ id: string }[]>`
@@ -349,13 +442,15 @@ async function assertNamesFree(
 /**
  * For a player's change that names their character: turns any refusal the
  * write gives into PLAYER_NAME_REFUSED, so no refusal says more about the
- * world's other names than the shared-name check does. Other refusals pass.
+ * world's other names than the shared-name check does. Other refusals pass,
+ * and so does TextChangedSinceShown, which says nothing about names.
  */
 export function playerNameRefusal(changes: Record<string, unknown>) {
   const names = namesTheCharacter(changes);
   return (error: unknown): never => {
     if (
       names &&
+      !(error instanceof TextChangedSinceShown) &&
       (error instanceof BadRequestException ||
         error instanceof ConflictException)
     ) {

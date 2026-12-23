@@ -17,6 +17,8 @@ import {
   STRIPE_WEBHOOK_PATH,
   stripeWebhookBody,
 } from "../billing/stripe-webhook-body";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { useJsonBodies } from "../common/json-body";
 import { installClientIp } from "../common/client-ip";
 import { PrismaExceptionFilter } from "../common/filters/prisma-exception.filter";
 import { ErrorReportingFilter } from "../common/filters/error-reporting.filter";
@@ -48,7 +50,7 @@ export async function createTestApp(options?: {
     .useValue(imageStorage)
     .compile();
 
-  const app = module.createNestApplication();
+  const app = module.createNestApplication<NestExpressApplication>();
   installClientIp(app, app.get(AppConfig).trustedProxies);
 
   app.setGlobalPrefix("v1", {
@@ -58,6 +60,7 @@ export async function createTestApp(options?: {
   // Authenticated MCP requests can carry base64 images; see mcp-body-parser.ts.
   app.use(MCP_PATH, mcpJsonBody(app.get(McpCredentials)));
   app.use(STRIPE_WEBHOOK_PATH, stripeWebhookBody());
+  useJsonBodies(app);
   app.enableCors(corsOptionsDelegate(app.get(AppConfig)));
   app.useGlobalFilters(
     new ErrorReportingFilter(app.get(HttpAdapterHost).httpAdapter),

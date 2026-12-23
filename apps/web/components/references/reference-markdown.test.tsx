@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReferenceResolutions, ReferenceTarget } from "@loreum/types";
 import { ReferenceMarkdown } from "./reference-markdown";
@@ -191,6 +191,52 @@ describe("ReferenceMarkdown", () => {
     );
     expect(container.innerHTML).toBe(
       '<span>Held by <strong><a class="reference-link" href="/to/kael">Kael</a></strong>\nNot a heading</span>',
+    );
+  });
+});
+
+describe("ReferenceMarkdown with secret sections", () => {
+  const text =
+    "[[Kael]] ate.\n\n<!-- loreum:section feast1 -->\n\nThen [[Mira]] left.";
+  const resolutions: ReferenceResolutions = Object.fromEntries(
+    ["Kael", "Ilsa", "Mira"].map((name) => [
+      name,
+      {
+        status: "resolved",
+        target: target({ id: name, name, slug: name.toLowerCase() }),
+      },
+    ]),
+  );
+
+  it("shows a section's blocks in place of its marker, with its links", () => {
+    render(
+      <ReferenceMarkdown
+        resolutions={resolutions}
+        hrefFor={hrefFor}
+        sections={{
+          list: [{ id: "feast1", body: "# Poison\n\n[[Ilsa]] saw." }],
+          render: (id, content) => <aside aria-label={id}>{content}</aside>,
+        }}
+      >
+        {text}
+      </ReferenceMarkdown>,
+    );
+    const links = screen.getAllByRole("link").map((l) => l.textContent);
+    expect(links).toEqual(["Kael", "Ilsa", "Mira"]);
+    const section = screen.getByRole("complementary", { name: "feast1" });
+    expect(within(section).getByRole("heading")).toHaveTextContent("Poison");
+    expect(within(section).getByRole("link")).toHaveTextContent("Ilsa");
+    expect(within(section).getByText(/saw\.$/)).toHaveTextContent("Ilsa saw.");
+  });
+
+  it("shows nothing for a marker when the reader has no sections", () => {
+    const { container } = render(
+      <ReferenceMarkdown resolutions={resolutions} hrefFor={hrefFor}>
+        {text}
+      </ReferenceMarkdown>,
+    );
+    expect(container.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Kael ate. Then Mira left.",
     );
   });
 });

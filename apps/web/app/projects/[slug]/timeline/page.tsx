@@ -19,7 +19,8 @@ import { StatusChangeList } from "@/components/timeline-chart/status-changes";
 import { TimelineConfigPanel } from "@/components/timeline-config-panel";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
-import { InlineReferences } from "@/components/references/inline-references";
+import { SectionedReferencesPreview } from "@/components/references/sectioned-references";
+import { sectionsOf } from "@/lib/text-sections";
 import { DEFAULT_ERA_COLOR, SIGNIFICANCE_COLORS } from "@/lib/timeline-style";
 import { chartCalendar } from "@/lib/timeline-chart/calendar";
 import { cn } from "@/lib/utils";
@@ -594,9 +595,10 @@ function EventRows({
                   onEventClick && "line-clamp-2",
                 )}
               >
-                <InlineReferences
+                <SectionedReferencesPreview
                   projectSlug={projectSlug}
                   text={event.description}
+                  sections={sectionsOf(event)}
                 />
               </p>
             )}

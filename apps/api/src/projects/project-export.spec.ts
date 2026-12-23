@@ -280,6 +280,7 @@ describe("Project export (integration)", () => {
         "conversations",
         "maps",
         "comments",
+        "knowledgeGrants",
         "memberNotes",
         "images",
         "imageLinksExpireAt",

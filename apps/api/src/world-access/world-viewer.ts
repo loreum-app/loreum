@@ -78,6 +78,14 @@ export function levelsFor(
 export const VIEW_AS_WRITE_REFUSED =
   "You are viewing the world as a player, so nothing can be changed. Stop viewing as the player to edit.";
 
+/** Whom an author views the world as, and at what point in the story. */
+export interface ViewAs {
+  /** The player's member row. */
+  memberId: string;
+  /** An event that stands in for the players' present; see VIEW_AS_AT_HEADER. */
+  atEventId?: string;
+}
+
 /** The levels of an author viewing the world as a player: reads only. */
 export const VIEW_AS_LEVELS: ReadonlySet<WorldAccessLevel> = new Set([
   "member",

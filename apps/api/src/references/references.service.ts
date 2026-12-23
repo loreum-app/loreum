@@ -17,7 +17,10 @@ import type {
   ReferenceSource,
   UnresolvedReferenceSource,
 } from "@loreum/types";
+import { secretRowsWhere, type SecretsShown } from "../entities/shown-secrets";
 import { AppConfig } from "../config/app.config";
+import type { Prisma } from "../../generated/prisma/client";
+import { withoutMarkers } from "../sections/section-text";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   PLAYER_REFERENCE_WHERE,
@@ -30,6 +33,7 @@ import {
   readSourceTexts,
   resolveTargets,
   Resolution,
+  shownReferenceField,
   SourceModel,
   TargetModel,
 } from "./reference-index";
@@ -54,7 +58,7 @@ export class ReferencesService {
   ) {}
 
   /** Quests and conversations have no pages while QUESTS_ENABLED is off. */
-  private nameVisibility(includeSecretNames: boolean): NameVisibility {
+  private nameVisibility(includeSecretNames: SecretsShown): NameVisibility {
     return { includeSecretNames, includeQuests: this.config.quests.enabled };
   }
 
@@ -69,7 +73,7 @@ export class ReferencesService {
     reader: Visibility,
     options: { suggest?: boolean } = {},
   ): Promise<Record<string, Resolution>> {
-    const visibility = this.nameVisibility(!reader.restricted);
+    const visibility = this.nameVisibility(reader.shownSecrets);
     const unique = [...new Set(targets.map((t) => t.trim()).filter(Boolean))];
     if (unique.length > MAX_RESOLVE) {
       throw new BadRequestException(
@@ -84,7 +88,7 @@ export class ReferencesService {
       options,
     );
     const shown = reader.hidden
-      ? await this.withoutHidden(projectId, resolved, reader.hidden)
+      ? await this.withoutHidden(projectId, resolved, reader.hidden, reader)
       : resolved;
     // Previews show each target's image, by the same rule as every read.
     return this.imageUrls.resolve(Object.fromEntries(shown));
@@ -99,6 +103,7 @@ export class ReferencesService {
     projectId: string,
     resolved: Map<string, Resolution>,
     cutoff: StoryCutoff,
+    reader: Visibility,
   ): Promise<Map<string, Resolution>> {
     const hiddenNames = cutoff.names.size
       ? await this.prisma.entityName.findMany({
@@ -121,11 +126,7 @@ export class ReferencesService {
       ),
     );
     const shownNames = await this.prisma.entityName.findMany({
-      where: {
-        entity: { projectId },
-        secret: false,
-        id: { notIn: [...cutoff.names] },
-      },
+      where: { entity: { projectId }, ...reader.where.entityName() },
       select: { entityId: true, name: true },
     });
     const shownKeys = new Set(
@@ -184,7 +185,9 @@ export class ReferencesService {
   /**
    * Records whose text links to the target by any of its names, grouped by
    * record, with a snippet per mention. Public callers never see references
-   * written in secrets, or references through a secret other name.
+   * written in secrets, or references through a secret other name. A
+   * restricted reader sees a reference in a secret section only when they may
+   * read the section.
    */
   async backlinks(
     projectId: string,
@@ -194,7 +197,7 @@ export class ReferencesService {
   ): Promise<Backlink[]> {
     const includePrivate = !reader.restricted;
     if (reader.hides(targetId)) return [];
-    const visibility = this.nameVisibility(includePrivate);
+    const visibility = this.nameVisibility(reader.shownSecrets);
     const names = await this.targetNames(
       projectId,
       targetModel,
@@ -215,13 +218,7 @@ export class ReferencesService {
       where: {
         projectId,
         OR: [{ targetKey: { in: keys } }, { nameKey: { in: keys } }],
-        ...(!includePrivate && {
-          AND: [
-            reader.audience === "player"
-              ? PLAYER_REFERENCE_WHERE
-              : PUBLIC_REFERENCE_WHERE,
-          ],
-        }),
+        ...(!includePrivate && { AND: [readableReferences(reader)] }),
       },
       orderBy: [{ sourceId: "asc" }, { field: "asc" }, { position: "asc" }],
     });
@@ -236,7 +233,7 @@ export class ReferencesService {
     // A restricted reader doesn't count a mention through a name or of a
     // record they may not see.
     const resolved = reader.hidden
-      ? await this.withoutHidden(projectId, all, reader.hidden)
+      ? await this.withoutHidden(projectId, all, reader.hidden, reader)
       : all;
     const pointing = refs.filter((r) => {
       const res = resolved.get(r.target);
@@ -249,8 +246,14 @@ export class ReferencesService {
       );
     });
     // Mentions in records the reader may not see are left out.
+    const shown = pointing.filter((r) => !reader.hides(r.sourceId));
+    if (!reader.restricted) return this.groupWithSnippets(shown);
+    const sections = await reader.sectionsNow(
+      shown.flatMap((r) => r.sectionId ?? []),
+    );
     return this.groupWithSnippets(
-      pointing.filter((r) => !reader.hides(r.sourceId)),
+      shown,
+      new Map(sections.map(({ id, body }) => [id, body])),
     );
   }
 
@@ -282,7 +285,7 @@ export class ReferencesService {
         references: [],
       };
       entry.references.push({
-        field: ref.field,
+        field: shownReferenceField(ref.field),
         target: ref.target,
         label: ref.label,
         isPrivate: ref.isPrivate,
@@ -365,13 +368,13 @@ export class ReferencesService {
       } else if (res.status === "ambiguous") {
         report.ambiguous.push({
           target: ref.target,
-          field: ref.field,
+          field: shownReferenceField(ref.field),
           candidates: res.candidates.map(brief),
         });
       } else {
         report.unresolved.push({
           target: ref.target,
-          field: ref.field,
+          field: shownReferenceField(ref.field),
           didYouMean: (res.suggestions ?? []).map(brief),
         });
       }
@@ -392,7 +395,7 @@ export class ReferencesService {
         select: {
           name: true,
           names: {
-            where: includeSecretNames ? {} : { secret: false },
+            where: secretRowsWhere(includeSecretNames),
             select: { name: true },
           },
         },
@@ -440,7 +443,13 @@ export class ReferencesService {
       position: number;
       target: string;
       label: string | null;
+      sectionId: string | null;
     }[],
+    /**
+     * The words of the sections a restricted reader may see, by id. A
+     * reference in any other section is left out. Null for authors.
+     */
+    sections: ReadonlyMap<string, string> | null = null,
   ): Promise<Backlink[]> {
     const sources = await this.loadSources(refs);
     const out = new Map<string, Backlink>();
@@ -458,13 +467,22 @@ export class ReferencesService {
         );
         texts.set(key, new Map((read ?? []).map((t) => [t.field, t.text])));
       }
-      const text = texts.get(key)!.get(ref.field) ?? "";
-      const span = parseReferences(text).find((r) => r.start === ref.position);
-      if (!span) continue;
+      const text =
+        (sections && ref.sectionId !== null
+          ? sections.get(ref.sectionId)
+          : texts.get(key)!.get(ref.field)) ?? "";
+      const at = parseReferences(text).findIndex(
+        (r) => r.start === ref.position,
+      );
+      // Cut from the text without section markers, so neither the snippet nor
+      // its length shows a restricted reader where a section is.
+      const open = withoutMarkers(text);
+      const span = at < 0 ? undefined : parseReferences(open)[at];
+      if (span?.target !== ref.target) continue;
       const backlink = out.get(key) ?? { source, mentions: [] };
       backlink.mentions.push({
-        field: ref.field,
-        snippet: snippetAround(text, span),
+        field: shownReferenceField(ref.field),
+        snippet: snippetAround(open, span),
       });
       out.set(key, backlink);
     }
@@ -668,6 +686,22 @@ export class ReferencesService {
     }
     return out;
   }
+}
+
+/** The references a restricted reader reads, before hidden records are left out. */
+function readableReferences(
+  reader: Visibility,
+): Prisma.ContentReferenceWhereInput {
+  const open = {
+    sectionId: null,
+    ...(reader.audience === "player"
+      ? PLAYER_REFERENCE_WHERE
+      : PUBLIC_REFERENCE_WHERE),
+  };
+  // backlinks reads the words with a check of the grants as they are then.
+  return reader.granted.size
+    ? { OR: [open, { sectionId: { in: [...reader.granted] } }] }
+    : open;
 }
 
 export function isTargetModel(value: string): value is TargetModel {

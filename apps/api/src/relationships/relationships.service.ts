@@ -8,6 +8,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { secretFlag } from "../world-access/record-secrets";
+import { writeKnowledge } from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
 import { Tx } from "../audit/record-snapshot";
 import {
@@ -94,6 +95,14 @@ export class RelationshipsService {
         },
         include: relationshipInclude,
       });
+
+      await writeKnowledge(
+        tx,
+        projectId,
+        "relationship",
+        created.id,
+        dto.knowledge,
+      );
 
       await ledger.record({
         projectId,
@@ -246,6 +255,14 @@ export class RelationshipsService {
         data,
         include: relationshipInclude,
       });
+
+      await writeKnowledge(
+        tx,
+        projectId,
+        "relationship",
+        updated.id,
+        dto.knowledge,
+      );
 
       await ledger.record({
         projectId,

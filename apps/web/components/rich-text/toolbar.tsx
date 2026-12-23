@@ -13,6 +13,8 @@ import {
   Link,
   List,
   ListOrdered,
+  Lock,
+  LockOpen,
   Minus,
   Redo2,
   SquareCode,
@@ -23,6 +25,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  canMakeSection,
+  makeOrdinary,
+  makeSection,
+  selectedSection,
+} from "./secret-sections";
 
 interface Props {
   editor: Editor | null;
@@ -32,6 +40,8 @@ interface Props {
   onReference: () => void;
   /** Absent when this editor cannot upload images. */
   onImage?: () => void;
+  /** Offers to make secret sections, in a field that can hold them. */
+  secretSections?: boolean;
 }
 
 function ToolbarButton({
@@ -100,6 +110,7 @@ export function Toolbar({
   onLink,
   onReference,
   onImage,
+  secretSections = false,
 }: Props) {
   const state = useEditorState({
     editor,
@@ -119,6 +130,8 @@ export function Toolbar({
             codeBlock: e.isActive("codeBlock"),
             link: e.isActive("link") || e.isActive("reference"),
             table: e.isActive("table"),
+            section: secretSections ? selectedSection(e.state) : null,
+            canMakeSection: secretSections && canMakeSection(e.state),
             canUndo: e.can().undo(),
             canRedo: e.can().redo(),
           }
@@ -259,6 +272,30 @@ export function Toolbar({
               )}
               disabled={state.table}
             />
+            {secretSections &&
+              (state.section === null ? (
+                <ToolbarButton
+                  label="Make secret section"
+                  icon={Lock}
+                  disabled={!state.canMakeSection}
+                  onClick={run((e) => {
+                    const tr = makeSection(e.state);
+                    if (tr) e.view.dispatch(tr);
+                    e.view.focus();
+                  })}
+                />
+              ) : (
+                <ToolbarButton
+                  label="Make ordinary text"
+                  icon={LockOpen}
+                  onClick={run((e) => {
+                    const section = selectedSection(e.state);
+                    if (section !== null)
+                      e.view.dispatch(makeOrdinary(e.state, section));
+                    e.view.focus();
+                  })}
+                />
+              ))}
             <Divider />
             <ToolbarButton
               label="Undo"

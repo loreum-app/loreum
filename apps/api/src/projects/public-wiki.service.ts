@@ -19,6 +19,7 @@ import {
   PUBLIC_READER,
   Visibility,
 } from "../world-access/visibility";
+import { withoutMarkers } from "../sections/section-text";
 import { PrismaService } from "../prisma/prisma.service";
 import { ancestorsOf } from "../lore/lore.service";
 import { infoboxOf } from "../lore/infobox";
@@ -273,7 +274,9 @@ export function excerpt(markdown: string | null | undefined, max = 180) {
   // fill the preview. The lazy fence pattern is linear: after each match the
   // search resumes past the closing fence, and only the last fence can be
   // left open.
-  const text = withoutUnclosedFence(markdown.replace(/```[\s\S]*?```/g, " "))
+  // Markers of secret sections go first, while they can still be told apart.
+  const open = withoutMarkers(markdown);
+  const text = withoutUnclosedFence(open.replace(/```[\s\S]*?```/g, " "))
     .slice(0, EXCERPT_SOURCE_MAX)
     .replace(MARKDOWN_IMAGE, " ")
     .replace(MARKDOWN_LINK, "$1")

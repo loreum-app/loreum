@@ -178,6 +178,41 @@ describe("Moving old quest records to quests (integration)", () => {
     await world.call("get", "/entities/the-quiet-relay").expect(404);
   });
 
+  it("moves the words of secret sections to the quest's notes, which players don't see", async () => {
+    const moved = await record(
+      "quests",
+      "Relay",
+      {},
+      {
+        description:
+          "Find out why.\n\n<!-- loreum:section relaysecret0000000000000 -->",
+      },
+    );
+    await prisma.textSection.create({
+      data: {
+        id: "relaysecret0000000000000",
+        projectId: world.projectId,
+        entityId: moved.id,
+        field: "description",
+        body: "Mira cut the line.",
+      },
+    });
+
+    const { res } = await importQuests();
+    const relay = await quest("relay");
+    await world.undo(res).expect(200);
+
+    expect([relay.summary, relay.notes]).toEqual([
+      "Find out why.",
+      "Mira cut the line.",
+    ]);
+    expect(
+      await prisma.textSection.findMany({
+        select: { entityId: true, body: true },
+      }),
+    ).toEqual([{ entityId: moved.id, body: "Mira cut the line." }]);
+  });
+
   it.each([
     ["Rumored", "PLANNED"],
     ["Active", "ACTIVE"],

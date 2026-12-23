@@ -9,6 +9,8 @@ export interface TimelineEvent {
   projectId: string;
   name: string;
   description: string | null;
+  /** The text's secret sections. Only authors get them. */
+  sections?: import("../sections").SecretSection[];
   date: string;
   dateValue?: number | null;
   endDate?: string | null;

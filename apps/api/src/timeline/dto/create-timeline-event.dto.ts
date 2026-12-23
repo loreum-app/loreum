@@ -9,8 +9,16 @@ import {
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import {
+  SecretSectionDto,
+  SecretSections,
+} from "../../sections/dto/secret-section.dto";
 import type { CreateTimelineEventRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
@@ -24,6 +32,12 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @SecretSections()
+  sections?: SecretSectionDto[];
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 
   @ApiProperty({ example: "TA 3019-03-03" })
   @IsString()

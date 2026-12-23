@@ -13,6 +13,9 @@ import {
 } from "@loreum/references";
 import { isPublicReferenceField } from "./public-fields";
 import { infoboxOf } from "../lore/infobox";
+import { andShownNames, type SecretsShown } from "../entities/shown-secrets";
+import { SECTION_SOURCE } from "../sections/section-reads";
+import { isSectionModel, withoutMarkers } from "../sections/section-text";
 
 type Db = Prisma.TransactionClient;
 
@@ -70,10 +73,48 @@ export interface SourceText {
   text: string;
   /** Only authors read it: neither the public wiki nor a player sees it. */
   isPrivate: boolean;
+  /** The secret section whose words these are. */
+  sectionId?: string;
 }
 
-/** The text fields of a source record that can hold references, as stored now. */
+/**
+ * The texts of a source record that can hold references, as stored now. The
+ * words of each secret section are a text of their own, as the field
+ * "section.<field>.<id>".
+ */
 export async function readSourceTexts(
+  db: Db,
+  model: SourceModel,
+  id: string,
+): Promise<SourceText[] | null> {
+  const texts = await readFieldTexts(db, model, id);
+  if (!texts || !isSectionModel(model)) return texts;
+  const sections = await db.textSection.findMany({
+    where: { [SECTION_SOURCE[model]]: id },
+    select: { id: true, field: true, body: true },
+    orderBy: { id: "asc" },
+  });
+  return [
+    ...texts,
+    ...sections.map((section) => ({
+      field: `${SECTION_FIELD}${section.field}.${section.id}`,
+      text: section.body,
+      // Who reads it is decided per section; see ReferencesService.backlinks.
+      isPrivate: true,
+      sectionId: section.id,
+    })),
+  ];
+}
+
+const SECTION_FIELD = "section.";
+
+/** The record's field a reference was written in, as people know it. */
+export function shownReferenceField(field: string): string {
+  return field.startsWith(SECTION_FIELD) ? field.split(".")[1]! : field;
+}
+
+/** The text fields of a source record, without its secret sections. */
+async function readFieldTexts(
   db: Db,
   model: SourceModel,
   id: string,
@@ -227,8 +268,45 @@ export async function readSourceTexts(
 const CARD_FIELD = "card.";
 const LINE_FIELD = "line.";
 
-/** Writes new values for some of a source record's text fields. */
+/** Writes new values for some of a source record's texts (see readSourceTexts). */
 export async function writeSourceTexts(
+  db: Db,
+  model: SourceModel,
+  id: string,
+  values: Record<string, string>,
+): Promise<void> {
+  const own: Record<string, string> = {};
+  let sectionsWritten = false;
+  for (const [field, text] of Object.entries(values)) {
+    if (!field.startsWith(SECTION_FIELD)) {
+      own[field] = text;
+      continue;
+    }
+    await db.textSection.update({
+      where: { id: field.split(".")[2]! },
+      data: { body: text },
+    });
+    sectionsWritten = true;
+  }
+  if (Object.keys(own).length) await writeFieldTexts(db, model, id, own);
+  if (sectionsWritten) await touchRecord(db, model, id);
+}
+
+/**
+ * Marks a record as changed, when only a secret section of it was written.
+ * Timeline events don't store when they changed.
+ */
+async function touchRecord(
+  db: Db,
+  model: SourceModel,
+  id: string,
+): Promise<void> {
+  const change = { where: { id }, data: { updatedAt: new Date() } };
+  if (model === "Entity") await db.entity.update(change);
+  if (model === "LoreArticle") await db.loreArticle.update(change);
+}
+
+async function writeFieldTexts(
   db: Db,
   model: SourceModel,
   id: string,
@@ -352,7 +430,7 @@ export async function reindexSource(
   if (!texts) return;
 
   const data: Prisma.ContentReferenceCreateManyInput[] = [];
-  for (const { field, text, isPrivate } of texts) {
+  for (const { field, text, isPrivate, sectionId } of texts) {
     for (const ref of parseReferences(text)) {
       data.push({
         projectId,
@@ -365,6 +443,7 @@ export async function reindexSource(
         label: ref.label,
         ...keysOf(ref.target),
         isPrivate,
+        sectionId,
       });
     }
   }
@@ -451,9 +530,9 @@ export function referenceKeySql(column: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`normalize(lower(regexp_replace(btrim(${column}, E' \\t\\n\\r\\f\\x0B'), E'[ \\t\\n\\r\\f\\x0B]+', ' ', 'g')), NFC)`;
 }
 
-/** Who is resolving: the world's owner sees secret names, the public does not. */
+/** Who is resolving: authors see every name, and others the ones shown to them. */
 export interface NameVisibility {
-  includeSecretNames: boolean;
+  includeSecretNames: SecretsShown;
   /**
    * False where the answer is shown to someone while QUESTS_ENABLED is off:
    * a link to a quest would lead to a page that answers 404.
@@ -518,7 +597,7 @@ const ALIAS_NAME: NameMatch = {
 /**
  * Every target in the project with a name that has one of the given keys.
  * Entities match by their main name or any of their other names (only
- * non-secret ones unless includeSecretNames), listed once per key however
+ * those includeSecretNames counts, for secret ones), listed once per key however
  * many of their names match it.
  */
 export async function targetsByKeys(
@@ -554,7 +633,7 @@ async function targetsMatching(
         SELECT n."entityId", n."name" FROM "entity_names" n
         JOIN "entities" o ON o."id" = n."entityId"
         WHERE o."projectId" = ${projectId}
-          ${includeSecretNames ? Prisma.empty : Prisma.sql`AND NOT n."secret"`}
+          ${andShownNames(includeSecretNames)}
       ) m ON m."entityId" = e."id"
       LEFT JOIN "items" i ON i."entityId" = e."id"
       LEFT JOIN "item_types" t ON t."id" = i."itemTypeId"
@@ -650,7 +729,7 @@ function eventTarget(ev: {
     itemTypeId: null,
     itemTypeSlug: null,
     itemTypeName: null,
-    summary: ev.description,
+    summary: withoutMarkers(ev.description),
     imageUrl: null,
     imageCrop: null,
   };
@@ -769,7 +848,7 @@ async function suggestTargets(
           SELECT n."entityId", n."name" FROM "entity_names" n
           JOIN "entities" o ON o."id" = n."entityId"
           WHERE o."projectId" = ${projectId}
-            ${includeSecretNames ? Prisma.empty : Prisma.sql`AND NOT n."secret"`}
+            ${andShownNames(includeSecretNames)}
         ) m ON m."entityId" = e."id"
         LEFT JOIN "items" i ON i."entityId" = e."id"
         LEFT JOIN "item_types" t ON t."id" = i."itemTypeId"

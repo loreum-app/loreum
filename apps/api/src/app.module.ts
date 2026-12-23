@@ -5,6 +5,7 @@ import { AppConfigModule } from "./config/config.module";
 import { MembersModule } from "./members/members.module";
 import { VisibilityInterceptor } from "./world-access/visibility.interceptor";
 import { CommentsModule } from "./comments/comments.module";
+import { NotificationsModule } from "./notifications/notifications.module";
 import { NotesModule } from "./notes/notes.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
@@ -40,6 +41,7 @@ import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
 import { MapsModule } from "./maps/maps.module";
 import { QuestsModule } from "./quests/quests.module";
+import { KnowledgeModule } from "./knowledge/knowledge.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
 import { AppController } from "./app.controller";
 import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
@@ -89,9 +91,11 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     GalaxyModule,
     MapsModule,
     QuestsModule,
+    KnowledgeModule,
     MembersModule,
     CommentsModule,
     NotesModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [

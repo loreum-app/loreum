@@ -84,6 +84,9 @@ model User {
   memberNotesEdited MemberNote[] @relation("MemberNoteEditor")
   comments          Comment[]
 
+  notificationSettings NotificationSetting[]
+  worldVisits          WorldVisit[]
+
   @@index([email])
   @@index([lastActiveAt])
   @@map("users")
@@ -343,6 +346,18 @@ model Project {
   /// null open it at the whole timeline. A reader's own choice overrides it.
   mapRangeStart            Float?
   mapRangeEnd              Float?
+  /// The players' present: how far the game has come. A knowledge grant that
+  /// holds from a later moment is not active yet; while playersNowSet is false
+  /// every grant is active. Either an event, or a date in the event format of
+  /// the world's calendar (see EntityName). While playersNowEventId is set the
+  /// other two are ignored; deleting the event copies its date into them.
+  /// Set with all three null, it was an event that 0.14 deleted, and no grant
+  /// with a start is active. A CHECK constraint keeps them null while the flag
+  /// is false.
+  playersNowSet            Boolean @default(false)
+  playersNowEventId        String?
+  playersNowDate           String?
+  playersNowValue          Float?
 
   creditKind WorldCreditKind @default(NONE)
   /// Set only when creditKind is CUSTOM.
@@ -361,9 +376,10 @@ model Project {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner  User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner           User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  playersNowEvent TimelineEvent? @relation("PlayersNow", fields: [playersNowEventId], references: [id], onDelete: SetNull)
   /// The account whose over-limit notice chose this world to stay editable.
-  keptBy Subscription[] @relation("KeptProject")
+  keptBy          Subscription[] @relation("KeptProject")
 
   // World
   entities       Entity[]
@@ -407,8 +423,15 @@ model Project {
   characterAssignments CharacterAssignment[]
   memberNotes          MemberNote[]
   comments             Comment[]
+  notificationSettings NotificationSetting[]
+  visits               WorldVisit[]
+
+  // Who knows what
+  knowledgeGrants KnowledgeGrant[]
+  textSections    TextSection[]
 
   @@index([ownerId])
+  @@index([playersNowEventId])
   @@map("projects")
 }
 
@@ -481,6 +504,11 @@ model Entity {
   playerAssignments    CharacterAssignment[]
   invitesWithCharacter WorldInvite[]
 
+  // Who knows what: grants for this record, and what this character knows
+  knowledgeGrants KnowledgeGrant[] @relation("KnowledgeOfEntity")
+  knows           KnowledgeGrant[] @relation("KnowledgeOfCharacter")
+  textSections    TextSection[]
+
   searchVector Unsupported("tsvector")?
 
   @@unique([projectId, slug])
@@ -532,6 +560,8 @@ model EntityName {
   startEvent TimelineEvent? @relation("EntityNameStart", fields: [startEventId], references: [id], onDelete: SetNull)
   endEvent   TimelineEvent? @relation("EntityNameEnd", fields: [endEventId], references: [id], onDelete: SetNull)
 
+  knowledgeGrants KnowledgeGrant[]
+
   @@unique([entityId, position])
   @@index([slug])
   @@index([startEventId])
@@ -570,6 +600,8 @@ model EntityStatus {
 
   entity Entity         @relation(fields: [entityId], references: [id], onDelete: Cascade)
   event  TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  knowledgeGrants KnowledgeGrant[]
 
   @@unique([entityId, position])
   @@index([eventId])
@@ -778,6 +810,10 @@ model Relationship {
   startEvent   TimelineEvent? @relation("RelationshipStart", fields: [startEventId], references: [id], onDelete: SetNull)
   endEvent     TimelineEvent? @relation("RelationshipEnd", fields: [endEventId], references: [id], onDelete: SetNull)
 
+  knowledgeGrants KnowledgeGrant[]
+
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([projectId, sourceEntityId])
   @@index([projectId, targetEntityId])
   @@index([startEventId])
@@ -808,7 +844,11 @@ model Era {
   timelineEvents TimelineEvent[]
   loreArticles   LoreArticle[]
 
+  knowledgeGrants KnowledgeGrant[]
+
   @@unique([projectId, slug])
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
   @@index([projectId, sortOrder])
   @@map("eras")
 }
@@ -859,6 +899,13 @@ model TimelineEvent {
   relationshipEnds   Relationship[] @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges      EntityStatus[]
+
+  // Who knows what: grants for this event, grants that hold from it, and the
+  // world whose players' present it is
+  knowledgeGrants KnowledgeGrant[] @relation("KnowledgeOfEvent")
+  knowledgeStarts KnowledgeGrant[] @relation("KnowledgeFromEvent")
+  playersNowOf    Project[]        @relation("PlayersNow")
+  textSections    TextSection[]
 
   /// Target of the composite foreign keys that keep links inside one world.
   @@unique([projectId, id])
@@ -917,6 +964,8 @@ model LoreArticle {
   era           Era?                @relation(fields: [eraId], references: [id], onDelete: SetNull)
 
   loreArticleTags LoreArticleTag[]
+  knowledgeGrants KnowledgeGrant[]
+  textSections    TextSection[]
 
   searchVector Unsupported("tsvector")?
 
@@ -1519,6 +1568,8 @@ model Quest {
   nodes    QuestNode[]
   paths    QuestPath[]
 
+  knowledgeGrants KnowledgeGrant[]
+
   @@unique([projectId, slug])
   /// Target of the composite foreign keys that keep links inside one world.
   @@unique([projectId, id])
@@ -2042,6 +2093,49 @@ model Notification {
   @@map("notifications")
 }
 
+/// What Loreum emails a person about in one world.
+enum NotificationLevel {
+  /// Comments, replies to them, records shared with them, and changes.
+  ALL
+  /// Replies to their comments and records shared with them.
+  REPLIES
+  NONE
+}
+
+/// One person's emails about one world (see WorldDigests). A row exists once
+/// the person chose a level or was emailed.
+model NotificationSetting {
+  userId        String
+  projectId     String
+  /// Null until the person chooses: their role in the world decides then.
+  level         NotificationLevel?
+  /// When the API last tried to email them about the world. Moving it on is
+  /// how a process claims the hour's one email, so it is set before sending.
+  lastEmailedAt DateTime?
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([userId, projectId])
+  @@index([projectId])
+  @@map("notification_settings")
+}
+
+/// When a person last had a world open in the app, signed in (see
+/// WorldVisits). Activity before it is never emailed to them.
+model WorldVisit {
+  userId    String
+  projectId String
+  openedAt  DateTime
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([userId, projectId])
+  @@index([projectId])
+  @@map("world_visits")
+}
+
 /// One [[...]] reference found in a record's body text. Rebuilt for a record
 /// whenever it is written. What a reference points at is resolved when read,
 /// against current names, so creating, renaming, or deleting a target never
@@ -2077,8 +2171,12 @@ model ContentReference {
   sceneId         String?
   questId         String?
   conversationId  String?
+  /// The secret section the reference was written in; null for the rest of
+  /// the field's text.
+  sectionId       String?
 
   project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  section       TextSection?   @relation(fields: [projectId, sectionId], references: [projectId, id], onDelete: Cascade)
   entity        Entity?        @relation("ReferenceFromEntity", fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
   loreArticle   LoreArticle?   @relation("ReferenceFromLoreArticle", fields: [projectId, loreArticleId], references: [projectId, id], onDelete: Cascade)
   timelineEvent TimelineEvent? @relation("ReferenceFromTimelineEvent", fields: [projectId, timelineEventId], references: [projectId, id], onDelete: Cascade)
@@ -2103,7 +2201,130 @@ model ContentReference {
   @@index([sceneId])
   @@index([questId])
   @@index([conversationId])
+  @@index([sectionId])
   @@map("content_references")
+}
+
+/// Who a knowledge grant is for.
+enum KnowledgeAudience {
+  /// A character, and so every player who has the character.
+  CHARACTER
+  /// One player, without any character knowing it.
+  MEMBER
+  /// Every player in the world.
+  ALL_PLAYERS
+}
+
+/// Someone who knows a secret thing: a record, an other name, a status
+/// change, or a secret section of text. It lifts the thing's secret marker
+/// for the players it reaches and never affects the public wiki. Part of the
+/// world: written through the ledger, as rows of the record it is about.
+///
+/// CHECK constraints keep exactly one target set, and characterId and
+/// memberId set exactly for the audiences CHARACTER and MEMBER. A unique
+/// index over an expression, which Prisma can't write here, keeps one grant
+/// per target and recipient (knowledge_grants_recipient_key).
+model KnowledgeGrant {
+  id        String @id @default(cuid())
+  projectId String
+
+  // What: exactly one.
+  entityId        String?
+  loreArticleId   String?
+  timelineEventId String?
+  eraId           String?
+  relationshipId  String?
+  entityNameId    String?
+  entityStatusId  String?
+  questId         String?
+  sectionId       String?
+
+  // Who.
+  audience    KnowledgeAudience
+  characterId String?
+  memberId    String?
+
+  /// Whether the grant holds from a moment; false means from the start. A
+  /// CHECK constraint keeps the columns below null while it is false. True
+  /// with all of them null: 0.14 deleted the event, and the grant is never
+  /// active until an author sets another start.
+  fromSet             Boolean @default(false)
+  /// The event the grant holds from, or the date of one since deleted, with
+  /// the rules of an EntityName bound.
+  fromEventId         String?
+  fromDate            String?
+  fromDateValue       Float?
+  /// See EntityName.startDetachedEventId.
+  fromDetachedEventId String?
+
+  /// How they learned it, for the authors.
+  note      String?  @db.Text
+  createdAt DateTime @default(now())
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // Keyed on projectId where the target has one, so a grant's target and
+  // recipient are in the grant's world.
+  entity        Entity?        @relation("KnowledgeOfEntity", fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  loreArticle   LoreArticle?   @relation(fields: [projectId, loreArticleId], references: [projectId, id], onDelete: Cascade)
+  timelineEvent TimelineEvent? @relation("KnowledgeOfEvent", fields: [projectId, timelineEventId], references: [projectId, id], onDelete: Cascade)
+  era           Era?           @relation(fields: [projectId, eraId], references: [projectId, id], onDelete: Cascade)
+  relationship  Relationship?  @relation(fields: [projectId, relationshipId], references: [projectId, id], onDelete: Cascade)
+  entityName    EntityName?    @relation(fields: [entityNameId], references: [id], onDelete: Cascade)
+  entityStatus  EntityStatus?  @relation(fields: [entityStatusId], references: [id], onDelete: Cascade)
+  quest         Quest?         @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
+  section       TextSection?   @relation(fields: [projectId, sectionId], references: [projectId, id], onDelete: Cascade)
+
+  character Entity?        @relation("KnowledgeOfCharacter", fields: [projectId, characterId], references: [projectId, id], onDelete: Cascade)
+  member    WorldMember?   @relation(fields: [projectId, memberId], references: [projectId, id], onDelete: Cascade)
+  fromEvent TimelineEvent? @relation("KnowledgeFromEvent", fields: [fromEventId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([entityId])
+  @@index([loreArticleId])
+  @@index([timelineEventId])
+  @@index([eraId])
+  @@index([relationshipId])
+  @@index([entityNameId])
+  @@index([entityStatusId])
+  @@index([questId])
+  @@index([sectionId])
+  @@index([characterId])
+  @@index([memberId])
+  @@index([fromEventId])
+  @@map("knowledge_grants")
+}
+
+/// The text of a secret section. The field it belongs to holds only a marker
+/// line with the section's id, so a read that skips the filter never shows
+/// the text. A CHECK constraint keeps exactly one source set.
+model TextSection {
+  /// The id in the marker, made by the client.
+  id        String @id
+  projectId String
+
+  entityId        String?
+  loreArticleId   String?
+  timelineEventId String?
+  /// The field of the source record that holds the marker.
+  field           String
+  body            String   @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  entity        Entity?        @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  loreArticle   LoreArticle?   @relation(fields: [projectId, loreArticleId], references: [projectId, id], onDelete: Cascade)
+  timelineEvent TimelineEvent? @relation(fields: [projectId, timelineEventId], references: [projectId, id], onDelete: Cascade)
+
+  knowledgeGrants KnowledgeGrant[]
+  references      ContentReference[]
+
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
+  @@index([entityId])
+  @@index([loreArticleId])
+  @@index([timelineEventId])
+  @@map("text_sections")
 }
 
 /// Every email the API tried to send, without its body (see OutboundMail).
@@ -2112,7 +2333,7 @@ model OutboundEmail {
   /// OPS_ALERT for alerts to the operator; PLAN_LIMIT_NOTICE for an owner
   /// whose plan no longer covers all their worlds; MEMBER_LIMIT_NOTICE for
   /// one whose plan no longer covers all their members; EMAIL_VERIFICATION_CODE
-  /// for an account's address code.
+  /// for an account's address code; WORLD_DIGEST for what is new in a world.
   kind              String
   /// The period a recurring email covers; at most one is sent per kind and
   /// period. Null for operator alerts.
@@ -2188,12 +2409,16 @@ model WorldMember {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
   removedAt     DateTime?
+  /// When an invite last brought them back after they were removed; null when
+  /// that never happened.
+  rejoinedAt    DateTime?
 
   project    Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user       User                  @relation("WorldMemberUser", fields: [userId], references: [id], onDelete: Cascade)
   invitedBy  User?                 @relation("WorldMemberInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
   invite     WorldInvite?          @relation(fields: [inviteId], references: [id], onDelete: SetNull)
   characters CharacterAssignment[]
+  knows      KnowledgeGrant[]
 
   @@unique([projectId, userId])
   @@unique([projectId, id])

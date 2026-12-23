@@ -1,3 +1,4 @@
+import type { WorldDigests } from "../../notifications/world-digests";
 import type { CurrentInviteEmails } from "../../members/invite-email";
 import type { Job } from "bullmq";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +34,7 @@ describe("NotificationProcessor", () => {
       processor: new NotificationProcessor(
         mail as unknown as OutboundMail,
         { isCurrent: async () => true } as unknown as CurrentInviteEmails,
+        {} as WorldDigests,
       ),
       sent,
     };
