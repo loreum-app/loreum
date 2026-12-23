@@ -15,13 +15,30 @@ export interface WorldKindRules {
    * each type's public wiki switch.
    */
   playedAtTable: boolean;
+  /** Whether the world has a Quests section, with its conversations. */
+  hasQuests: boolean;
 }
 
 /** Everything that differs between world types; the API and web app both read it. */
 export const WORLD_KIND_RULES: Record<WorldKind, WorldKindRules> = {
-  STORY: { author: "Author", player: "Reader", playedAtTable: false },
-  TABLETOP: { author: "GM", player: "Player", playedAtTable: true },
-  VIDEO_GAME: { author: "Designer", player: "Reader", playedAtTable: false },
+  STORY: {
+    author: "Author",
+    player: "Reader",
+    playedAtTable: false,
+    hasQuests: false,
+  },
+  TABLETOP: {
+    author: "GM",
+    player: "Player",
+    playedAtTable: true,
+    hasQuests: true,
+  },
+  VIDEO_GAME: {
+    author: "Designer",
+    player: "Reader",
+    playedAtTable: false,
+    hasQuests: true,
+  },
 };
 
 /** A person's role in a world. The owner has no member row. */

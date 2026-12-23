@@ -238,6 +238,38 @@ enum Visibility {
   UNLISTED
 }
 
+/// What a work is. WORK_FORMAT_RULES in packages/types names its parts:
+/// chapters, acts, episodes, missions, or adventures.
+enum WorkFormat {
+  NOVEL
+  FILM
+  TV_SEASON
+  GAME
+  CAMPAIGN
+}
+
+enum QuestStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  FAILED
+  ABANDONED
+}
+
+enum QuestNodeKind {
+  STEP
+  CHOICE
+  CONVERSATION
+  ENDING
+}
+
+enum ConversationLineKind {
+  LINE
+  REPLY
+  ENDING
+  JUMP
+}
+
 /// What a world is made for. WORLD_KIND_RULES in packages/types holds what
 /// differs between the types.
 enum WorldKind {
@@ -349,8 +381,10 @@ model Project {
   entityFormerSlugs EntityFormerSlug[]
 
   // Storyboard
-  plotlines Plotline[]
-  works     Work[]
+  plotlines     Plotline[]
+  works         Work[]
+  quests        Quest[]
+  conversations Conversation[]
 
   // Style guide
   styleGuide StyleGuide?
@@ -429,7 +463,13 @@ model Entity {
   sceneSettings      SceneSetting[]
   plotPointLocations PlotPoint[]       @relation("PlotPointLocation")
   plotPointEntities  PlotPointEntity[] @relation("PlotPointEntities")
-  sceneCharacters    SceneCharacter[]
+
+  questsGiven       Quest[]              @relation("QuestGiver")
+  questLocations    Quest[]              @relation("QuestLocation")
+  questNodePlaces   QuestNode[]          @relation("QuestNodeLocation")
+  questNodes        QuestNodeCharacter[]
+  conversationLines ConversationLine[]   @relation("ConversationSpeaker")
+  sceneCharacters   SceneCharacter[]
 
   // Maps
   mapPlacements MapPlacement[]
@@ -808,6 +848,7 @@ model TimelineEvent {
   journeyRoutes MapRoute[]
   scenes        Scene[]
   plotPoints    PlotPoint[]
+  questNodes    QuestNode[]
   loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
@@ -1164,6 +1205,8 @@ model Work {
   releaseOrder       Int
   synopsis           String?            @db.Text
   status             String             @default("concept")
+  /// Names the work's parts and changes nothing else.
+  format             WorkFormat         @default(NOVEL)
   /// Serves the scenes' manuscript text on the public wiki. Off by default:
   /// prose stays private until the author publishes it.
   publishManuscript  Boolean            @default(false)
@@ -1196,6 +1239,7 @@ model Chapter {
 
   work   Work    @relation(fields: [projectId, workId], references: [projectId, id], onDelete: Cascade)
   scenes Scene[]
+  quests Quest[]
 
   /// Target of the scenes' composite foreign key.
   @@unique([projectId, id])
@@ -1435,6 +1479,192 @@ model MapRoute {
   @@index([mapId, fromEntityId])
   @@index([mapId, toEntityId])
   @@map("map_routes")
+}
+
+// ============================================================================
+// QUESTS & CONVERSATIONS
+// See docs/superpowers/specs/2026-12-23-quests-and-dialogue.md.
+// ============================================================================
+
+/// Something characters or players can be asked to do. Its nodes, their
+/// characters, and its paths are part of its state: a flowchart change is
+/// recorded as an UPDATE of the quest in the audit ledger.
+model Quest {
+  id               String             @id @default(cuid())
+  referencesFrom   ContentReference[] @relation("ReferenceFromQuest")
+  projectId        String
+  name             String
+  slug             String
+  /// Players read it once the quest is shown to them.
+  summary          String?            @db.Text
+  /// For authors only.
+  notes            String?            @db.Text
+  status           QuestStatus        @default(PLANNED)
+  giverId          String?
+  locationId       String?
+  reward           String?
+  recommendedLevel String?
+  /// The part of a work it belongs to, such as a mission.
+  chapterId        String?
+  /// Players see the summary, status, giver, and reward, and nothing else.
+  shownToPlayers   Boolean            @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project  Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  giver    Entity?     @relation("QuestGiver", fields: [giverId], references: [id], onDelete: SetNull)
+  location Entity?     @relation("QuestLocation", fields: [locationId], references: [id], onDelete: SetNull)
+  chapter  Chapter?    @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  nodes    QuestNode[]
+  paths    QuestPath[]
+
+  @@unique([projectId, slug])
+  /// Target of the composite foreign keys that keep links inside one world.
+  @@unique([projectId, id])
+  @@index([giverId])
+  @@index([locationId])
+  @@index([chapterId])
+  @@map("quests")
+}
+
+/// A card on a quest's flowchart.
+model QuestNode {
+  id              String        @id
+  projectId       String
+  questId         String
+  kind            QuestNodeKind
+  /// Empty for a CONVERSATION, which shows its conversation's name.
+  title           String        @default("")
+  description     String?       @db.Text
+  /// The card's top left corner on the flowchart, in pixels at 100% zoom.
+  x               Int
+  y               Int
+  locationId      String?
+  timelineEventId String?
+  /// Set on CONVERSATION cards only (quest_nodes_conversation_check).
+  conversationId  String?
+  /// Phrases that become true once the party gets here.
+  makesTrue       String[]      @default([])
+
+  quest         Quest                @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
+  location      Entity?              @relation("QuestNodeLocation", fields: [locationId], references: [id], onDelete: SetNull)
+  timelineEvent TimelineEvent?       @relation(fields: [timelineEventId], references: [id], onDelete: SetNull)
+  // NoAction: deleting a conversation that a quest uses is refused.
+  conversation  Conversation?        @relation(fields: [projectId, conversationId], references: [projectId, id], onDelete: NoAction)
+  characters    QuestNodeCharacter[]
+  pathsOut      QuestPath[]          @relation("QuestPathFrom")
+  pathsIn       QuestPath[]          @relation("QuestPathTo")
+
+  @@unique([projectId, id])
+  /// Target of the paths' foreign keys, which keep both ends in one quest.
+  @@unique([questId, id])
+  @@index([locationId])
+  @@index([timelineEventId])
+  @@index([conversationId])
+  @@map("quest_nodes")
+}
+
+model QuestNodeCharacter {
+  projectId String
+  nodeId    String
+  entityId  String
+
+  node   QuestNode @relation(fields: [projectId, nodeId], references: [projectId, id], onDelete: Cascade)
+  entity Entity    @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+
+  @@id([nodeId, entityId])
+  @@index([entityId])
+  @@map("quest_node_characters")
+}
+
+/// What leaves a card: a step's way on, one option of a choice, or one ending
+/// of a conversation.
+model QuestPath {
+  id           String   @id
+  projectId    String
+  questId      String
+  fromNodeId   String
+  /// Null while it leads nowhere yet. Cleared by the service, not the
+  /// database, when the card it leads to is deleted.
+  toNodeId     String?
+  /// An option's text. Empty for a step, and for a conversation's ending,
+  /// whose text is its line's.
+  label        String   @default("")
+  onlyIf       String[] @default([])
+  makesTrue    String[] @default([])
+  sortOrder    Int      @default(0)
+  /// From a CONVERSATION card: the ENDING line it continues. Has no foreign
+  /// key, so undoing the deletion of an ending connects its path again; a
+  /// path whose line is gone is left out of reads.
+  endingLineId String?
+
+  quest Quest      @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
+  from  QuestNode  @relation("QuestPathFrom", fields: [questId, fromNodeId], references: [questId, id], onDelete: Cascade)
+  // NoAction: checked when the statement ends, so deleting a quest still works.
+  to    QuestNode? @relation("QuestPathTo", fields: [questId, toNodeId], references: [questId, id], onDelete: NoAction)
+
+  @@unique([fromNodeId, endingLineId])
+  @@index([questId, fromNodeId])
+  @@index([questId, toNodeId])
+  @@map("quest_paths")
+}
+
+/// A tree of lines and replies. Its lines are part of its state, as a quest's
+/// cards are. Any number of quests can use it.
+model Conversation {
+  id             String             @id @default(cuid())
+  referencesFrom ContentReference[] @relation("ReferenceFromConversation")
+  projectId      String
+  name           String
+  slug           String
+  /// For authors only, like the whole conversation.
+  notes          String?            @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  lines   ConversationLine[]
+  nodes   QuestNode[]
+
+  @@unique([projectId, slug])
+  @@unique([projectId, id])
+  @@map("conversations")
+}
+
+model ConversationLine {
+  id             String               @id
+  projectId      String
+  conversationId String
+  parentId       String?
+  sortOrder      Int                  @default(0)
+  kind           ConversationLineKind
+  /// What is said, or the name of an ENDING. Empty for a JUMP.
+  text           String               @default("") @db.Text
+  /// Who says a LINE. Null for a narrator, and for a REPLY, which the party
+  /// or player says.
+  speakerId      String?
+  /// How it's said, such as "lowering his voice".
+  direction      String?
+  onlyIf         String[]             @default([])
+  makesTrue      String[]             @default([])
+  /// The LINE a JUMP continues at.
+  goesToId       String?
+
+  conversation Conversation       @relation(fields: [projectId, conversationId], references: [projectId, id], onDelete: Cascade)
+  parent       ConversationLine?  @relation("LineTree", fields: [conversationId, parentId], references: [conversationId, id], onDelete: Cascade)
+  children     ConversationLine[] @relation("LineTree")
+  speaker      Entity?            @relation("ConversationSpeaker", fields: [speakerId], references: [id], onDelete: SetNull)
+  // Deleting a line deletes the jumps to it.
+  goesTo       ConversationLine?  @relation("LineJump", fields: [conversationId, goesToId], references: [conversationId, id], onDelete: Cascade)
+  jumpsHere    ConversationLine[] @relation("LineJump")
+
+  @@unique([conversationId, id])
+  @@index([conversationId, parentId, sortOrder])
+  @@index([conversationId, goesToId])
+  @@index([speakerId])
+  @@map("conversation_lines")
 }
 
 // ============================================================================
@@ -1845,6 +2075,8 @@ model ContentReference {
   workId          String?
   chapterId       String?
   sceneId         String?
+  questId         String?
+  conversationId  String?
 
   project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   entity        Entity?        @relation("ReferenceFromEntity", fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
@@ -1855,6 +2087,8 @@ model ContentReference {
   work          Work?          @relation("ReferenceFromWork", fields: [projectId, workId], references: [projectId, id], onDelete: Cascade)
   chapter       Chapter?       @relation("ReferenceFromChapter", fields: [projectId, chapterId], references: [projectId, id], onDelete: Cascade)
   scene         Scene?         @relation("ReferenceFromScene", fields: [projectId, sceneId], references: [projectId, id], onDelete: Cascade)
+  quest         Quest?         @relation("ReferenceFromQuest", fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
+  conversation  Conversation?  @relation("ReferenceFromConversation", fields: [projectId, conversationId], references: [projectId, id], onDelete: Cascade)
 
   @@index([projectId, targetKey])
   @@index([projectId, nameKey])
@@ -1867,6 +2101,8 @@ model ContentReference {
   @@index([workId])
   @@index([chapterId])
   @@index([sceneId])
+  @@index([questId])
+  @@index([conversationId])
   @@map("content_references")
 }
 

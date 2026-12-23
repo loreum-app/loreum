@@ -1,0 +1,245 @@
+export type QuestStatus =
+  "PLANNED" | "ACTIVE" | "COMPLETED" | "FAILED" | "ABANDONED";
+
+export type QuestNodeKind = "STEP" | "CHOICE" | "CONVERSATION" | "ENDING";
+
+export type ConversationLineKind = "LINE" | "REPLY" | "ENDING" | "JUMP";
+
+/** Limits the API enforces and the editors respect. */
+export const QUEST_LIMITS = {
+  nodes: 300,
+  paths: 1000,
+  lines: 1000,
+  phrases: 20,
+  phraseLength: 200,
+} as const;
+
+/**
+ * Ids of cards, paths, and lines come from the client, so an editor can
+ * connect a card before its save returns.
+ */
+export const CLIENT_ID_PATTERN = /^[a-z0-9]{20,32}$/;
+
+/** A record a quest or conversation links to. */
+export interface QuestEntityRef {
+  id: string;
+  name: string;
+  slug: string;
+  imageUrl: string | null;
+  imageCrop: import("../images").ImageCrop | null;
+}
+
+/** A quest as its players see it. Nothing else about it reaches them. */
+export interface PlayerQuest {
+  id: string;
+  name: string;
+  slug: string;
+  summary: string | null;
+  status: QuestStatus;
+  /** Null when there is none, or when the reader can't see them. */
+  giver: QuestEntityRef | null;
+  reward: string | null;
+}
+
+export interface QuestSummary extends PlayerQuest {
+  location: QuestEntityRef | null;
+  recommendedLevel: string | null;
+  shownToPlayers: boolean;
+  /** The part of a work it belongs to, such as a mission. */
+  part: {
+    chapterId: string;
+    title: string;
+    workTitle: string;
+    workSlug: string;
+  } | null;
+  /** Cards other than endings. */
+  stepCount: number;
+  endingCount: number;
+  updatedAt: string;
+}
+
+export interface QuestNode {
+  id: string;
+  kind: QuestNodeKind;
+  /** The conversation's name for a CONVERSATION. */
+  title: string;
+  description: string | null;
+  x: number;
+  y: number;
+  location: QuestEntityRef | null;
+  characters: QuestEntityRef[];
+  timelineEvent: { id: string; name: string } | null;
+  /** Set on CONVERSATION cards only. */
+  conversation: {
+    id: string;
+    name: string;
+    slug: string;
+    /** Who speaks in it, in order of first line. */
+    speakers: QuestEntityRef[];
+  } | null;
+  /** Phrases that become true once the party gets here. */
+  makesTrue: string[];
+}
+
+export interface QuestPath {
+  /**
+   * Null for an ending of a conversation that has never been connected.
+   * Connecting it saves a path with a new id.
+   */
+  id: string | null;
+  fromNodeId: string;
+  /** Null while it leads nowhere yet. */
+  toNodeId: string | null;
+  /** An option's text, or the ending's name. Empty for a step. */
+  label: string;
+  /** Read from the ending's line for a CONVERSATION card. */
+  onlyIf: string[];
+  makesTrue: string[];
+  sortOrder: number;
+  endingLineId: string | null;
+}
+
+export interface Quest extends QuestSummary {
+  /** For authors only. */
+  notes: string | null;
+  nodes: QuestNode[];
+  /** By card, then in the order the card shows them. */
+  paths: QuestPath[];
+}
+
+export interface CreateQuestRequest {
+  name: string;
+  summary?: string | null;
+  notes?: string | null;
+  status?: QuestStatus;
+  giverId?: string | null;
+  locationId?: string | null;
+  reward?: string | null;
+  recommendedLevel?: string | null;
+  chapterId?: string | null;
+  shownToPlayers?: boolean;
+}
+
+export type UpdateQuestRequest = Partial<CreateQuestRequest>;
+
+export interface QuestNodeInput {
+  id: string;
+  /** Required for a new card; an existing card's kind can't change. */
+  kind?: QuestNodeKind;
+  title?: string;
+  description?: string | null;
+  x?: number;
+  y?: number;
+  locationId?: string | null;
+  timelineEventId?: string | null;
+  conversationId?: string | null;
+  /** Replaces the whole list. */
+  characterIds?: string[];
+  makesTrue?: string[];
+}
+
+export interface QuestPathInput {
+  id: string;
+  /** Required for a new path; an existing path's start can't change. */
+  fromNodeId?: string;
+  toNodeId?: string | null;
+  label?: string;
+  onlyIf?: string[];
+  makesTrue?: string[];
+  sortOrder?: number;
+  /** Required for a new path from a CONVERSATION card. */
+  endingLineId?: string | null;
+}
+
+/**
+ * Changes to a flowchart, saved together as one history entry. A card or path
+ * whose id is new is created; otherwise only the fields sent are changed.
+ * Deleting a card deletes the paths that leave it, and paths that led to it
+ * lead nowhere.
+ */
+export interface QuestFlowChange {
+  nodes?: QuestNodeInput[];
+  paths?: QuestPathInput[];
+  deleteNodeIds?: string[];
+  deletePathIds?: string[];
+}
+
+export interface ConversationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  speakers: QuestEntityRef[];
+  lineCount: number;
+  quests: { id: string; name: string; slug: string }[];
+  updatedAt: string;
+}
+
+export interface ConversationLine {
+  id: string;
+  parentId: string | null;
+  sortOrder: number;
+  kind: ConversationLineKind;
+  /** What is said, or the name of an ENDING. Empty for a JUMP. */
+  text: string;
+  /** Who says a LINE; null for a narrator and for every other kind. */
+  speaker: QuestEntityRef | null;
+  /** How it's said, such as "lowering his voice". */
+  direction: string | null;
+  onlyIf: string[];
+  makesTrue: string[];
+  /** The LINE a JUMP continues at. */
+  goesToId: string | null;
+}
+
+export interface Conversation extends ConversationSummary {
+  /** For authors only. */
+  notes: string | null;
+  /** Parents before children, siblings in order. */
+  lines: ConversationLine[];
+}
+
+export interface CreateConversationRequest {
+  name: string;
+  notes?: string | null;
+}
+
+export type UpdateConversationRequest = Partial<CreateConversationRequest>;
+
+export interface ConversationLineInput {
+  id: string;
+  /** Required for a new line; an existing line's kind can't change. */
+  kind?: ConversationLineKind;
+  parentId?: string | null;
+  sortOrder?: number;
+  text?: string;
+  speakerId?: string | null;
+  direction?: string | null;
+  onlyIf?: string[];
+  makesTrue?: string[];
+  goesToId?: string | null;
+}
+
+/**
+ * Changes to a conversation's lines, saved together as one history entry.
+ * Deleting a line deletes everything under it and every jump to it.
+ */
+export interface ConversationLineChange {
+  lines?: ConversationLineInput[];
+  deleteLineIds?: string[];
+}
+
+/** A phrase the world uses, and where. */
+export interface QuestPhrase {
+  text: string;
+  madeTrueBy: QuestPhraseUse[];
+  neededBy: QuestPhraseUse[];
+}
+
+export interface QuestPhraseUse {
+  kind: "quest" | "conversation";
+  id: string;
+  name: string;
+  slug: string;
+  /** The card or line that uses it, and its text. */
+  part: { id: string; text: string };
+}

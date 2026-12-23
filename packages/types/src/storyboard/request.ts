@@ -1,4 +1,4 @@
-import { SceneDraftStatus, WorkStatus } from "./types";
+import { SceneDraftStatus, WorkFormat, WorkStatus } from "./types";
 
 export interface CreatePlotlineRequest {
   name: string;
@@ -42,6 +42,7 @@ export interface CreateWorkRequest {
   releaseOrder: number;
   synopsis?: string;
   status?: WorkStatus;
+  format?: WorkFormat;
 }
 
 export interface UpdateWorkRequest {
@@ -50,6 +51,7 @@ export interface UpdateWorkRequest {
   releaseOrder?: number;
   synopsis?: string;
   status?: WorkStatus;
+  format?: WorkFormat;
   publishManuscript?: boolean;
 }
 

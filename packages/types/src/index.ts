@@ -24,3 +24,4 @@ export * from "./maps";
 export * from "./members";
 export * from "./comments";
 export * from "./notes";
+export * from "./quests";
