@@ -37,6 +37,8 @@ export type LedgerModel =
   | "EntityFieldSchema"
   | "BuiltInTypeAppearance"
   | "Map"
+  | "Quest"
+  | "Conversation"
   | "Project"
   | OutlineModel;
 
@@ -97,7 +99,13 @@ export type Table =
   | "sceneSetting"
   | "sceneArc"
   | "plotPoint"
-  | "plotPointEntity";
+  | "plotPointEntity"
+  | "conversation"
+  | "conversationLine"
+  | "quest"
+  | "questNode"
+  | "questNodeCharacter"
+  | "questPath";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
 
@@ -174,6 +182,13 @@ const INSERT_ORDER: Table[] = [
   "sceneArc",
   "plotPoint",
   "plotPointEntity",
+  "conversation",
+  "conversationLine",
+  // After chapter, entity, and timelineEvent, which its cards link to.
+  "quest",
+  "questNode",
+  "questNodeCharacter",
+  "questPath",
 ];
 
 const TABLE_KEY: Record<Table, string[]> = {
@@ -214,6 +229,12 @@ const TABLE_KEY: Record<Table, string[]> = {
   sceneArc: ["sceneId", "plotlineId"],
   plotPoint: ["id"],
   plotPointEntity: ["plotPointId", "entityId"],
+  conversation: ["id"],
+  conversationLine: ["id"],
+  quest: ["id"],
+  questNode: ["id"],
+  questNodeCharacter: ["nodeId", "entityId"],
+  questPath: ["id"],
 };
 
 /** Tables whose rows hold a copy of their world's projectId. */
@@ -333,6 +354,34 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["sceneId", "scene", "id"],
     ["plotlineId", "plotline", "id"],
   ],
+  conversationLine: [
+    ["conversationId", "conversation", "id"],
+    ["speakerId", "entity", "id"],
+    ["parentId", "conversationLine", "id"],
+    ["goesToId", "conversationLine", "id"],
+  ],
+  quest: [
+    ["giverId", "entity", "id"],
+    ["locationId", "entity", "id"],
+    ["chapterId", "chapter", "id"],
+  ],
+  questNode: [
+    ["questId", "quest", "id"],
+    ["locationId", "entity", "id"],
+    ["timelineEventId", "timelineEvent", "id"],
+    ["conversationId", "conversation", "id"],
+  ],
+  questNodeCharacter: [
+    ["nodeId", "questNode", "id"],
+    ["entityId", "entity", "id"],
+  ],
+  // endingLineId has no foreign key, so a path whose ending is gone doesn't
+  // block an undo (see QuestPath in schema.prisma).
+  questPath: [
+    ["questId", "quest", "id"],
+    ["fromNodeId", "questNode", "id"],
+    ["toNodeId", "questNode", "id"],
+  ],
 };
 
 // Nullable Json columns must be written as DbNull, not null.
@@ -379,6 +428,12 @@ const NOUN: Record<Table, [string, string]> = {
   sceneArc: ["scene plotline", "scene plotlines"],
   plotPoint: ["plot point", "plot points"],
   plotPointEntity: ["plot point link", "plot point links"],
+  conversation: ["conversation", "conversations"],
+  conversationLine: ["conversation line", "conversation lines"],
+  quest: ["quest", "quests"],
+  questNode: ["quest card", "quest cards"],
+  questNodeCharacter: ["quest card appearance", "quest card appearances"],
+  questPath: ["quest path", "quest paths"],
 };
 
 const MAIN_TABLE: Record<LedgerModel, Table> = {
@@ -399,6 +454,8 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   EntityFieldSchema: "entityFieldSchema",
   BuiltInTypeAppearance: "builtInTypeAppearance",
   Map: "map",
+  Quest: "quest",
+  Conversation: "conversation",
   Project: "project",
   WorkOutline: "work",
   PlotlineOutline: "plotline",
@@ -460,6 +517,14 @@ function ownedSets(
         mapPlacement: { mapId: targetId },
         mapRoute: { mapId: targetId },
       };
+    case "Quest":
+      return {
+        questNode: { questId: targetId },
+        questNodeCharacter: { node: { questId: targetId } },
+        questPath: { questId: targetId },
+      };
+    case "Conversation":
+      return { conversationLine: { conversationId: targetId } };
     default:
       return {};
   }
@@ -671,6 +736,20 @@ async function captureOwnRows(
         mapPlacement: await rowsWhere(tx, "mapPlacement", { mapId: id }),
         mapRoute: await rowsWhere(tx, "mapRoute", { mapId: id }),
       }));
+    case "Quest":
+      return single("quest", { id }, async () => ({
+        questNode: await rowsWhere(tx, "questNode", { questId: id }),
+        questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
+          node: { questId: id },
+        }),
+        questPath: await rowsWhere(tx, "questPath", { questId: id }),
+      }));
+    case "Conversation":
+      return single("conversation", { id }, async () => ({
+        conversationLine: await rowsWhere(tx, "conversationLine", {
+          conversationId: id,
+        }),
+      }));
     case "StyleGuide":
       return single("styleGuide", { projectId: id });
     case "EntityFieldSchema":
@@ -821,6 +900,18 @@ async function scenesCascade(tx: Tx, sceneIds: string[]): Promise<Dependents> {
   };
 }
 
+/** The quests that belong to chapters, whose delete clears their part. */
+async function questsInChapters(
+  tx: Tx,
+  chapterIds: string[],
+): Promise<PointerRestore[]> {
+  const pointers: PointerRestore[] = [];
+  for (const chapterId of chapterIds) {
+    pointers.push(...(await pointersTo(tx, "quest", "chapterId", chapterId)));
+  }
+  return pointers;
+}
+
 /**
  * What deleting the record would take with it: other records' rows removed
  * by cascade, and pointers set to null. Only deletes and the undo of a
@@ -860,6 +951,9 @@ async function captureDependents(
         entityFormerSlug: await rowsWhere(tx, "entityFormerSlug", {
           entityId: id,
         }),
+        questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
+          entityId: id,
+        }),
       };
       return {
         cascade,
@@ -871,6 +965,10 @@ async function captureDependents(
           // After the locationId pointers, so they are put back first.
           ...(await journeysArrivingAt(tx, id)),
           ...(await pointersTo(tx, "map", "locationId", id)),
+          ...(await pointersTo(tx, "quest", "giverId", id)),
+          ...(await pointersTo(tx, "quest", "locationId", id)),
+          ...(await pointersTo(tx, "questNode", "locationId", id)),
+          ...(await pointersTo(tx, "conversationLine", "speakerId", id)),
           ...(type === "ORGANIZATION"
             ? await pointersTo(tx, "organization", "parentOrgId", id)
             : []),
@@ -900,6 +998,7 @@ async function captureDependents(
           ...(await pointersTo(tx, "entityStatus", "eventId", id)),
           ...(await pointersTo(tx, "relationship", "startEventId", id)),
           ...(await pointersTo(tx, "relationship", "endEventId", id)),
+          ...(await pointersTo(tx, "questNode", "timelineEventId", id)),
         ],
       };
     case "Era":
@@ -941,7 +1040,13 @@ async function captureDependents(
       );
       return {
         cascade: { chapter: chapters, scene: scenes, ...parts.cascade },
-        pointers: parts.pointers,
+        pointers: [
+          ...parts.pointers,
+          ...(await questsInChapters(
+            tx,
+            chapters.map((c) => String(c.id)),
+          )),
+        ],
       };
     }
     case "Chapter": {
@@ -952,7 +1057,7 @@ async function captureDependents(
       );
       return {
         cascade: { scene: scenes, ...parts.cascade },
-        pointers: parts.pointers,
+        pointers: [...parts.pointers, ...(await questsInChapters(tx, [id]))],
       };
     }
     case "Scene":
@@ -972,6 +1077,11 @@ async function captureDependents(
           loreArticleTag: await rowsWhere(tx, "loreArticleTag", { tagId: id }),
         },
         pointers: [],
+      };
+    case "Conversation":
+      return {
+        cascade: {},
+        pointers: await pointersTo(tx, "questNode", "conversationId", id),
       };
     default:
       return { cascade: {}, pointers: [] };
@@ -1033,6 +1143,9 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   chapter: ["chapter", "title"],
   scene: ["scene", "title"],
   plotPoint: ["plotPoint", "title"],
+  conversation: ["conversation", "name"],
+  quest: ["quest", "name"],
+  questNode: ["questNode", "title"],
 };
 
 function eachTable(...groups: TableRows[]): Array<[Table, Row[]]> {
@@ -1338,6 +1451,11 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
     );
   }
 
+  if (snapshot.model === "Quest") Object.assign(view, flowchartView(snapshot));
+  if (snapshot.model === "Conversation") {
+    Object.assign(view, linesView(snapshot));
+  }
+
   // A relationship's period reads as one phrase, like an other name's, in
   // place of its bound columns and the names of its events.
   if (snapshot.model === "Relationship") {
@@ -1348,6 +1466,103 @@ export function viewOf(snapshot: RecordSnapshot | null): Row | null {
     }
   }
   return view;
+}
+
+function byRowId(a: Row, b: Row): number {
+  return String(a.id).localeCompare(String(b.id));
+}
+
+function digestOf(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(value))
+    .digest("base64url")
+    .slice(0, 16);
+}
+
+const NODE_KIND: Record<string, string> = {
+  STEP: "Step",
+  CHOICE: "Choice",
+  CONVERSATION: "Conversation",
+  ENDING: "Ending",
+};
+
+/**
+ * A quest's flowchart for the history view: its cards and paths by name,
+ * ordered by id so that a rename in the text doesn't reorder them, and
+ * digests that show a move or a change to what a card links to or makes
+ * true. Descriptions are kept as text, because an undo by a player compares
+ * the links in them (see isLinkRewrite in audit-ledger.service.ts).
+ */
+function flowchartView(snapshot: RecordSnapshot): Row {
+  // An UPDATE's stored restore data can lack the sets it didn't change, but
+  // a view is always made from a whole capture.
+  const nodes = [...(snapshot.rows.questNode ?? [])].sort(byRowId);
+  const paths = [...(snapshot.rows.questPath ?? [])].sort(byRowId);
+  const characters = snapshot.rows.questNodeCharacter ?? [];
+  const cardName = (node: Row) =>
+    node.kind === "CONVERSATION"
+      ? labelOf(snapshot, node.conversationId)
+      : String(node.title || "Untitled card");
+  const names = new Map(nodes.map((node) => [node.id, cardName(node)]));
+  return {
+    cards: nodes.map(
+      (node) => `${cardName(node)} (${NODE_KIND[String(node.kind)]})`,
+    ),
+    cardDescriptions: nodes.map((node) => node.description ?? ""),
+    cardLinks: digestOf(
+      nodes.map((node) => [
+        node.id,
+        node.locationId,
+        node.timelineEventId,
+        characters
+          .filter((row) => row.nodeId === node.id)
+          .map((row) => String(row.entityId))
+          .sort(),
+      ]),
+    ),
+    cardLayout: digestOf(nodes.map((node) => [node.id, node.x, node.y])),
+    paths: paths.map((path) => {
+      const to = path.toNodeId ? names.get(path.toNodeId) : "nowhere yet";
+      const ends = `${names.get(path.fromNodeId)} to ${to}`;
+      return path.label ? `${String(path.label)} (${ends})` : ends;
+    }),
+    pathOrder: digestOf(paths.map((path) => [path.id, path.sortOrder])),
+    conditions: digestOf([
+      nodes.map((node) => [node.id, node.makesTrue]),
+      paths.map((path) => [path.id, path.onlyIf, path.makesTrue]),
+    ]),
+  };
+}
+
+/** A conversation's lines for the history view; see flowchartView. */
+function linesView(snapshot: RecordSnapshot): Row {
+  const lines = [...(snapshot.rows.conversationLine ?? [])].sort(byRowId);
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  const phrase = (line: Row) => {
+    const text = String(line.text || "(no text yet)");
+    switch (line.kind) {
+      case "REPLY":
+        return `Reply: ${text}`;
+      case "ENDING":
+        return `Ending: ${text}`;
+      case "JUMP":
+        return `Jump to: ${String(byId.get(line.goesToId)?.text || "(no text yet)")}`;
+      default:
+        return line.speakerId
+          ? `${labelOf(snapshot, line.speakerId)}: ${text}`
+          : text;
+    }
+  };
+  return {
+    lines: lines.map(phrase),
+    lineDirections: digestOf(lines.map((line) => [line.id, line.direction])),
+    lineOrder: digestOf(
+      lines.map((line) => [line.id, line.parentId, line.sortOrder]),
+    ),
+    conditions: digestOf(
+      lines.map((line) => [line.id, line.onlyIf, line.makesTrue]),
+    ),
+  };
 }
 
 function bySequence(a: Row, b: Row): number {
@@ -1606,6 +1821,13 @@ function withProjectId(table: Table, row: Row, projectId: string): Row {
   return { ...row, projectId };
 }
 
+/** Tables whose ids come from the client, which may have used one again. */
+const CLIENT_ID_TABLES = new Set<Table>([
+  "conversationLine",
+  "questNode",
+  "questPath",
+]);
+
 async function insertRows(
   tx: Tx,
   projectId: string,
@@ -1629,7 +1851,9 @@ async function insertRows(
         err.code === "P2002"
       ) {
         throw new ConflictException(
-          `This change can't be undone: another ${NOUN[table][0]} now uses the same name or slug. Rename it first.`,
+          CLIENT_ID_TABLES.has(table)
+            ? `This change can't be undone: another ${NOUN[table][0]} now has the same id. Delete it first.`
+            : `This change can't be undone: another ${NOUN[table][0]} now uses the same name or slug. Rename it first.`,
         );
       }
       // A route's ends are checked by the database, against pins
@@ -1965,12 +2189,13 @@ async function relinkDetached(
 
 /**
  * Owned sets whose rows other rows refer to with ON DELETE CASCADE: a map's
- * routes end at its pins. Reversing an UPDATE keeps the rows of these sets
- * that the earlier state also has and writes them back in place, because
- * deleting and re-inserting them would delete their dependents too, such as
- * the routes of a map when only a pin was moved.
+ * routes end at its pins, and a quest's paths and card appearances belong to
+ * its cards. Reversing an UPDATE keeps the rows of these sets that the
+ * earlier state also has and writes them back in place, because deleting and
+ * re-inserting them would delete their dependents too, such as the routes of
+ * a map when only a pin was moved.
  */
-const RESTORED_IN_PLACE = new Set<Table>(["mapPlacement"]);
+const RESTORED_IN_PLACE = new Set<Table>(["mapPlacement", "questNode"]);
 
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
@@ -1986,13 +2211,21 @@ export async function restoreUpdated(
   await assertNoCycles(tx, toWrite, []);
   await assertNamesAvailable(tx, toWrite);
 
+  // Cleared before any row is written, so a card the earlier state lacks can
+  // be deleted while no path leads to it.
+  for (const table of INSERT_ORDER) {
+    const scope = sets[table];
+    if (scope && toWrite[table] && !RESTORED_IN_PLACE.has(table)) {
+      await db(tx, table).deleteMany({ where: scope });
+    }
+  }
+
   for (const table of INSERT_ORDER) {
     const rows = toWrite[table];
     if (!rows) continue;
 
     const scope = sets[table];
     if (scope && !RESTORED_IN_PLACE.has(table)) {
-      await db(tx, table).deleteMany({ where: scope });
       await insertRows(tx, projectId, { [table]: rows });
       continue;
     }

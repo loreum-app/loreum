@@ -2068,6 +2068,8 @@ const SOURCE_TABLES: Partial<Record<Table, [SourceModel, string]>> = {
   work: ["Work", "id"],
   chapter: ["Chapter", "id"],
   scene: ["Scene", "id"],
+  quest: ["Quest", "id"],
+  conversation: ["Conversation", "id"],
 };
 
 /** Rebuilds the reference index for every source record an undo put back. */

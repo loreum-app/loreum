@@ -51,6 +51,8 @@ export function appHrefForTarget(
       return `/projects/${projectSlug}/lore/${target.slug}`;
     case "TimelineEvent":
       return `/projects/${projectSlug}/timeline`;
+    case "Quest":
+      return `/projects/${projectSlug}/quests/${target.slug}`;
   }
 }
 
@@ -81,6 +83,10 @@ export function appHrefForSource(
     case "Chapter":
     case "Scene":
       return `${base}/storyboard/works/${source.parent?.slug ?? ""}`;
+    case "Quest":
+      return `${base}/quests/${source.slug}`;
+    case "Conversation":
+      return `${base}/quests/conversations/${source.slug}`;
   }
 }
 

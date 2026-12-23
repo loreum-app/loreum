@@ -91,6 +91,12 @@ export const PICTURE_USES = {
     relations: [],
     children: [],
   },
+  Quest: {
+    mentions: ["summary"],
+    conditions: [],
+    relations: [],
+    children: [],
+  },
 } as const satisfies Record<string, PictureUse>;
 
 type UseModel = keyof typeof PICTURE_USES;
