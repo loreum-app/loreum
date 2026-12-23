@@ -48,6 +48,7 @@ export function ImportQuests({
   const customTypes = useOptionalCustomTypes();
   const [preview, setPreview] = useState<QuestImportResult | null>(null);
   const [open, setOpen] = useState(false);
+  const [check, setCheck] = useState<"checking" | "done" | "failed">("done");
 
   useEffect(() => {
     if (!canAuthor) return;
@@ -67,12 +68,30 @@ export function ImportQuests({
   const empty = preview.quests.length === 0;
   const count = plural(preview.quests.length, "quest");
 
+  /** Asks again what there is to move, since it may have changed. */
+  const refresh = async () => {
+    setCheck("checking");
+    try {
+      setPreview(await importQuests(projectSlug, { dryRun: true }));
+      setCheck("done");
+    } catch {
+      setCheck("failed");
+    }
+  };
+
   const move = async () => {
-    await importQuests(projectSlug, {});
+    try {
+      await importQuests(projectSlug, {});
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) await refresh();
+      throw error;
+    }
+    setOpen(false);
     setPreview(null);
     // The old type is gone from the sidebar.
     customTypes?.reload();
     onImported();
+    await refresh();
   };
 
   return (
@@ -85,13 +104,20 @@ export function ImportQuests({
           ? `This world still has the old type “${preview.type.name}”, with no records in it. Quests are kept here now.`
           : `This world keeps ${count} as records of the type “${preview.type.name}”. Move them here to give them flowcharts, conversations, and endings.`}
       </p>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setOpen(true);
+          void refresh();
+        }}
+      >
         {empty ? "Remove the old type" : `Move ${count} here`}
       </Button>
       <ImportDialog
         open={open}
         onOpenChange={setOpen}
         preview={preview}
+        check={check}
         typeName={preview.type.name}
         onConfirm={move}
       />
@@ -103,12 +129,15 @@ function ImportDialog({
   open,
   onOpenChange,
   preview,
+  check,
   typeName,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preview: QuestImportResult;
+  /** Whether the preview is what is there now. */
+  check: "checking" | "done" | "failed";
   typeName: string;
   onConfirm: () => Promise<void>;
 }) {
@@ -231,9 +260,10 @@ function ImportDialog({
             </Part>
           )}
         </div>
-        {error && (
+        {(error || check === "failed") && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {error ??
+              "Couldn't check the old records. Close this and try again."}
           </p>
         )}
         <DialogFooter>
@@ -244,14 +274,16 @@ function ImportDialog({
           >
             Cancel
           </Button>
-          <Button onClick={confirm} disabled={pending}>
+          <Button onClick={confirm} disabled={pending || check !== "done"}>
             {pending
               ? empty
                 ? "Removing..."
                 : "Moving..."
-              : empty
-                ? "Remove"
-                : `Move ${count}`}
+              : check === "checking"
+                ? "Checking..."
+                : empty
+                  ? "Remove"
+                  : `Move ${count}`}
           </Button>
         </DialogFooter>
       </DialogContent>
