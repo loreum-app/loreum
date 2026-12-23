@@ -138,7 +138,7 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
     return {
       places: choicesOf(entities, "LOCATION"),
       characters: choicesOf(entities, "CHARACTER"),
-      givers: choicesOf(entities, "CHARACTER", "ORGANIZATION"),
+      givers: choicesOf(entities, "CHARACTER"),
       events,
       parts: works.flatMap((work) =>
         work.chapters.map((chapter) => ({
