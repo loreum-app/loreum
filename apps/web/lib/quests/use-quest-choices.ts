@@ -54,7 +54,6 @@ const NOTHING: Loaded = {
 export interface QuestChoices {
   places: Choice[];
   characters: Choice[];
-  givers: Choice[];
   events: TimelineEvent[];
   parts: Choice[];
   conversations: ConversationRef[];
@@ -138,7 +137,6 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
     return {
       places: choicesOf(entities, "LOCATION"),
       characters: choicesOf(entities, "CHARACTER"),
-      givers: choicesOf(entities, "CHARACTER"),
       events,
       parts: works.flatMap((work) =>
         work.chapters.map((chapter) => ({

@@ -419,7 +419,7 @@ export function QuestDetailsPanel({
           noun="quest giver"
           icon={quest.giver && <PersonAvatar person={quest.giver} />}
           selected={quest.giver}
-          choices={choices.givers}
+          choices={choices.characters}
           readOnly={readOnly}
           onChange={(giverId) => onChange({ giverId })}
         />
