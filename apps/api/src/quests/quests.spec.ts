@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import { lockRecord } from "../audit/record-snapshot";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
 
 const HISTORY_HEADER = "loreum-history-entry";
@@ -163,6 +165,33 @@ describe("Quests (integration)", () => {
         expect(quest.slug).toBe(`${name.toLowerCase()}-1`);
       },
     );
+
+    it("writes no history entry when a request changes nothing", async () => {
+      const quest = await createQuest("Relay", {
+        summary: "Find out why.",
+        reward: "500 gold",
+      });
+      const stored = await prisma.quest.findUniqueOrThrow({
+        where: { id: quest.id },
+      });
+      const entries = await historyCount();
+
+      const res = await world
+        .call("patch", `/quests/${quest.slug}`, {
+          name: "Relay",
+          summary: " Find out why. ",
+          reward: "500 gold",
+          giverId: null,
+          status: "PLANNED",
+        })
+        .expect(200);
+
+      expect(res.headers).not.toHaveProperty(HISTORY_HEADER);
+      expect(await historyCount()).toBe(entries);
+      expect(
+        await prisma.quest.findUniqueOrThrow({ where: { id: quest.id } }),
+      ).toEqual(stored);
+    });
 
     it("lists quests by name with how many steps and endings each has", async () => {
       await createQuest("Winter Market");
@@ -489,6 +518,114 @@ describe("Quests (integration)", () => {
         .call("get", `/quests/${quest.slug}`)
         .expect(200);
       expect(restored.body.paths).toEqual(connected.body.paths);
+    });
+
+    it("orders speakers by their first line and endings as they are read", async () => {
+      const [ada, bo] = [
+        await world.entity("CHARACTER", "Ada"),
+        await world.entity("CHARACTER", "Bo"),
+      ];
+      const conversation = await createConversation(bo.id);
+      // The reply that refuses now comes first, though its id comes last.
+      const after = clientId("lineafter");
+      await world
+        .call("patch", `/conversations/${conversation.slug}/lines`, {
+          lines: [
+            {
+              id: after,
+              kind: "LINE",
+              parentId: YES,
+              text: "Good.",
+              speakerId: ada.id,
+            },
+            { id: AGREES, parentId: after },
+            { id: NO, sortOrder: -1 },
+          ],
+        })
+        .expect(200);
+      const quest = await createQuest("Relay");
+      const other = clientId("cardother");
+
+      const res = await changeFlow(quest.slug, {
+        nodes: [TALK, other].map((id) => ({
+          id,
+          kind: "CONVERSATION",
+          conversationId: conversation.id,
+        })),
+      }).expect(200);
+
+      const names = (speakers: { name: string }[]) =>
+        speakers.map((speaker) => speaker.name);
+      expect(
+        res.body.nodes.map(
+          (node: { conversation: { speakers: { name: string }[] } }) =>
+            names(node.conversation.speakers),
+        ),
+      ).toEqual([
+        ["Bo", "Ada"],
+        ["Bo", "Ada"],
+      ]);
+      expect(
+        res.body.paths.map((path: { label: string }) => path.label),
+      ).toEqual(["Refuses", "Agrees", "Refuses", "Agrees"]);
+      const list = await world.call("get", "/conversations").expect(200);
+      expect(names(list.body[0].speakers)).toEqual(["Bo", "Ada"]);
+      expect(list.body[0].lineCount).toBe(6);
+    });
+
+    describe("while a conversation is being deleted", () => {
+      const addCard = (slug: string, conversationId: string) =>
+        changeFlow(slug, {
+          nodes: [{ id: TALK, kind: "CONVERSATION", conversationId }],
+        }).then((res) => res);
+
+      it("refuses a card for it once it is gone", async () => {
+        const { id } = await createConversation();
+        const quest = await createQuest("Relay");
+        const deleting = await heldTransaction(prisma, async (tx) => {
+          await lockRecord(tx, {
+            projectId: world.projectId,
+            model: "Conversation",
+            targetId: id,
+          });
+          await tx.conversation.delete({ where: { id } });
+        });
+
+        const adding = addCard(quest.slug, id);
+        await sessionsWait(prisma);
+        await deleting.commit();
+
+        const res = await adding;
+        expect([res.status, res.body.message]).toEqual([
+          400,
+          `conversationId "${id}" is not a conversation in this world.`,
+        ]);
+      });
+
+      it("keeps it when a card for it was being added first", async () => {
+        const conversation = await createConversation();
+        const quest = await createQuest("Relay");
+        const editing = await heldTransaction(prisma, (tx) =>
+          lockRecord(tx, {
+            projectId: world.projectId,
+            model: "Quest",
+            targetId: quest.id,
+          }),
+        );
+
+        const adding = addCard(quest.slug, conversation.id);
+        await sessionsWait(prisma);
+        const deleting = world
+          .call("delete", `/conversations/${conversation.slug}`)
+          .then((res) => res);
+        // Without the conversation's lock the deletion doesn't wait.
+        await Promise.race([deleting, sessionsWait(prisma, 2)]);
+        await editing.commit();
+
+        expect([(await adding).status, (await deleting).status]).toEqual([
+          200, 409,
+        ]);
+      });
     });
 
     it("refuses to delete a conversation that quests use, and names them", async () => {
