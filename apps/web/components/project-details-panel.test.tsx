@@ -6,6 +6,11 @@ import { api } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
 import { ProjectDetailsPanel } from "./project-details-panel";
 
+// The signed-in owner, so owner-only controls such as Delete world show.
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "user-1" } }),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
@@ -23,6 +28,9 @@ const REACH: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,

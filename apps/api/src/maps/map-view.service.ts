@@ -3,6 +3,7 @@ import { lifeForMap } from "@loreum/references";
 import type {
   MapEvent,
   MapPlace,
+  MapRoute,
   MapScene,
   MapTraveler,
   MapView,
@@ -10,13 +11,14 @@ import type {
   Significance,
 } from "@loreum/types";
 import type { Project } from "../../generated/prisma/client";
+import { PUBLIC_READER, Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   entityStatusesInclude,
   publicEntityStatusesInclude,
   statusPosition,
 } from "../entities/entity-statuses";
-import { hides, loadStoryCutoff } from "../projects/story-cutoff";
+import { hides, inShownNameOrder, shownName } from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
 import {
   eventExtent,
@@ -25,14 +27,19 @@ import {
   zeroSide,
 } from "../timeline/era-calendar";
 import { mapRangeUpTo } from "../galaxy/galaxy.service";
-import { mapSummary, mapSummarySelect, pinsOf, routesOf } from "./maps.service";
-
-/**
- * Who reads the view. The workspace and MCP see everything; the public wiki
- * leaves out what the story cutoff hides and secret status changes, so a
- * secret death doesn't stop a character there.
- */
-export type MapAudience = "workspace" | "public";
+import {
+  mapSummary,
+  mapSummarySelect,
+  MapsService,
+  pinsOf,
+  routesOf,
+} from "./maps.service";
+import {
+  eventVisits,
+  sceneVisits,
+  visitEventOrder,
+  visitSceneOrder,
+} from "./visits";
 
 const SIGNIFICANCES: readonly Significance[] = [
   "minor",
@@ -65,6 +72,10 @@ function rangeOf(positions: readonly number[]): MapView["range"] {
 }
 
 const placeSelect = { id: true, name: true, slug: true } as const;
+const linkedEntitySelect = {
+  entityId: true,
+  entity: { select: { name: true } },
+} as const;
 
 /**
  * Builds what a map shows: its pins, the events and scenes set at locations,
@@ -75,38 +86,44 @@ const placeSelect = { id: true, name: true, slug: true } as const;
  */
 @Injectable()
 export class MapViewService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private maps: MapsService,
+  ) {}
 
   /** The maps the public wiki lists: those of a place the cutoff doesn't hide. */
   async publicMaps(project: Project) {
-    const cutoff = await loadStoryCutoff(this.prisma, project.id);
-    const rows = await this.prisma.map.findMany({
-      where: { projectId: project.id },
-      orderBy: [{ name: "asc" }, { id: "asc" }],
-      select: mapSummarySelect,
-    });
-    return rows
-      .filter((row) => !hides(cutoff, "entities", row.location?.id))
-      .map(mapSummary);
+    // The same list, counts included, as a player gets (MapsService.list).
+    return this.maps.list(
+      project.id,
+      await Visibility.load(this.prisma, project.id, PUBLIC_READER),
+    );
   }
 
   async build(
     project: Project,
     mapSlug: string,
-    audience: MapAudience,
+    reader: Visibility,
   ): Promise<MapView> {
-    const isPublic = audience === "public";
+    // Players and the public read under the same rules (see visibility.ts).
+    const isPublic = reader.restricted;
     const projectId = project.id;
     const mode = timelineMode(project.timelineMode);
-    const cutoff = isPublic
-      ? await loadStoryCutoff(this.prisma, projectId)
-      : null;
+    const cutoff = reader.hidden;
 
     const map = await this.prisma.map.findUnique({
       where: { projectId_slug: { projectId, slug: mapSlug } },
-      select: mapSummarySelect,
+      // Pins count only places the reader may see.
+      select: {
+        ...mapSummarySelect,
+        _count: {
+          select: {
+            placements: { where: { entity: reader.where.entity() } },
+          },
+        },
+      },
     });
-    // A map of a place the cutoff hides isn't published yet.
+    // A map of a place the reader may not see reads as missing.
     if (!map || hides(cutoff, "entities", map.location?.id)) {
       throw new NotFoundException("Map not found");
     }
@@ -120,11 +137,7 @@ export class MapViewService {
             routesOf(tx, map.id),
             tx.timelineEvent.findMany({
               where: { projectId, locationId: { not: null } },
-              orderBy: [
-                { sortOrder: "asc" },
-                { createdAt: "asc" },
-                { id: "asc" },
-              ],
+              orderBy: visitEventOrder,
               select: {
                 id: true,
                 name: true,
@@ -140,7 +153,7 @@ export class MapViewService {
                 entities: {
                   where: { entity: { type: { not: "LOCATION" } } },
                   orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
-                  select: { entityId: true },
+                  select: linkedEntitySelect,
                 },
               },
             }),
@@ -150,7 +163,7 @@ export class MapViewService {
                 locationId: { not: null },
                 timelineEventId: { not: null },
               },
-              orderBy: [{ chapterId: "asc" }, { sequenceNumber: "asc" }],
+              orderBy: visitSceneOrder,
               select: {
                 id: true,
                 title: true,
@@ -170,7 +183,7 @@ export class MapViewService {
                 characters: {
                   where: { entity: { type: { not: "LOCATION" } } },
                   orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
-                  select: { entityId: true },
+                  select: linkedEntitySelect,
                 },
               },
             }),
@@ -192,6 +205,16 @@ export class MapViewService {
 
     const shownEntity = (id: string | null | undefined): id is string =>
       typeof id === "string" && !hides(cutoff, "entities", id);
+    /** The shown entities linked to an event or scene, by shown name. */
+    const linkedIds = (
+      links: { entityId: string; entity: { name: string } }[],
+    ) =>
+      inShownNameOrder(
+        cutoff,
+        links.map((link) => ({ id: link.entityId, name: link.entity.name })),
+      )
+        .map((entity) => entity.id)
+        .filter(shownEntity);
 
     const visits: MapVisitView[] = [];
     const events: MapEvent[] = sortChronologically(
@@ -208,41 +231,19 @@ export class MapViewService {
       const endsAfterCutoff = cutoff !== null && extent.end > cutoff.at;
       if (cutoff && endsAfterCutoff) extent.end = cutoff.at;
       const arrives = endsAfterCutoff ? null : extent.end;
-      const entityIds = row.entities
-        .map((link) => link.entityId)
-        .filter(shownEntity);
-      const source = { kind: "event" as const, id: row.id };
-      for (const entityId of entityIds) {
-        if (fromLocationId === null) {
-          visits.push({
-            entityId,
+      const entityIds = linkedIds(row.entities);
+      visits.push(
+        ...eventVisits(
+          {
+            id: row.id,
             locationId: row.locationId,
-            at: extent.start,
-            source,
-            journey: null,
-          });
-          continue;
-        }
-        // A journey leaves at its start and arrives at its end (see
-        // map-positions). One that arrives after the cutoff is still on
-        // the way there.
-        visits.push({
-          entityId,
-          locationId: fromLocationId,
-          at: extent.start,
-          source,
-          journey: { toLocationId: row.locationId, arrives },
-        });
-        if (arrives !== null) {
-          visits.push({
-            entityId,
-            locationId: row.locationId,
-            at: arrives,
-            source,
-            journey: null,
-          });
-        }
-      }
+            travelledFromId: fromLocationId,
+          },
+          extent.start,
+          arrives,
+          entityIds,
+        ),
+      );
       return [
         {
           id: row.id,
@@ -265,18 +266,14 @@ export class MapViewService {
         if (!event || hides(cutoff, "events", event.id)) return [];
         const extent = eventExtent(event, mode);
         if (!extent || !shownEntity(row.locationId)) return [];
-        const entityIds = row.characters
-          .map((link) => link.entityId)
-          .filter(shownEntity);
-        for (const entityId of entityIds) {
-          visits.push({
-            entityId,
-            locationId: row.locationId,
-            at: extent.start,
-            source: { kind: "scene", id: row.id },
-            journey: null,
-          });
-        }
+        const entityIds = linkedIds(row.characters);
+        visits.push(
+          ...sceneVisits(
+            { id: row.id, locationId: row.locationId },
+            extent.start,
+            entityIds,
+          ),
+        );
         return [
           {
             id: row.id,
@@ -323,22 +320,52 @@ export class MapViewService {
       }),
     ]);
 
-    const travelers: MapTraveler[] = travelerRows.map((row) => ({
-      id: row.id,
-      slug: row.slug,
-      name: row.name,
-      type: row.type,
-      deaths: [
-        ...lifeForMap(
-          row.statuses.flatMap((status) => {
-            const position = statusPosition(status, mode);
-            return position === null || hides(cutoff, "statuses", status.id)
-              ? []
-              : [{ status: status.status, position }];
-          }),
-        ).deaths,
-      ],
-    }));
+    const travelers: MapTraveler[] = inShownNameOrder(cutoff, travelerRows).map(
+      (row) => ({
+        id: row.id,
+        slug: row.slug,
+        name: row.name,
+        type: row.type,
+        deaths: [
+          ...lifeForMap(
+            row.statuses.flatMap((status) => {
+              const position = statusPosition(status, mode);
+              return position === null || hides(cutoff, "statuses", status.id)
+                ? []
+                : [{ status: status.status, position }];
+            }),
+          ).deaths,
+        ],
+      }),
+    );
+
+    const shownPins = pins
+      .filter((pin) => shownEntity(pin.entityId))
+      .map((pin) => ({ ...pin, ...cutoff?.asOf.get(pin.entityId) }));
+    // Pins come ordered by their places' stored names.
+    const pinsInShownOrder = cutoff?.asOf.size
+      ? shownPins.sort(
+          (a, b) =>
+            a.name.localeCompare(b.name) || (a.entityId < b.entityId ? -1 : 1),
+        )
+      : shownPins;
+    // Routes come ordered by the stored names of the places they join.
+    const placeNames = new Map(
+      locationRows.map((row) => [row.id, shownName(cutoff, row)]),
+    );
+    const routesInShownOrder = (shown: MapRoute[]) =>
+      cutoff?.asOf.size
+        ? [...shown].sort(
+            (a, b) =>
+              placeNames
+                .get(a.fromEntityId)!
+                .localeCompare(placeNames.get(b.fromEntityId)!) ||
+              placeNames
+                .get(a.toEntityId)!
+                .localeCompare(placeNames.get(b.toEntityId)!) ||
+              (a.id < b.id ? -1 : 1),
+          )
+        : shown;
 
     const eras = eraRows
       .filter((row) => !hides(cutoff, "eras", row.id))
@@ -386,24 +413,25 @@ export class MapViewService {
       eras,
       // A pin's other maps show the pinned place, so they are shown with it.
       // A pin names its place by entityId, which showAsOf doesn't treat as
-      // the place's own id, so the name it goes by at the cutoff is set here.
-      pins: pins
-        .filter((pin) => shownEntity(pin.entityId))
-        .map((pin) => ({ ...pin, ...cutoff?.asOf.get(pin.entityId) })),
+      // the place's own id, so the name it goes by at the cutoff is set above.
+      pins: pinsInShownOrder,
       // A route is shown only when both places it joins are, and a
       // journey's route only with its journey.
-      routes: routes.filter(
-        (route) =>
-          shownEntity(route.fromEntityId) &&
-          shownEntity(route.toEntityId) &&
-          (route.eventId === null || shownJourneys.has(route.eventId)),
+      routes: routesInShownOrder(
+        routes.filter(
+          (route) =>
+            shownEntity(route.fromEntityId) &&
+            shownEntity(route.toEntityId) &&
+            (route.eventId === null || shownJourneys.has(route.eventId)),
+        ),
       ),
       events,
       scenes,
       visits,
       travelers,
-      locations: locationRows.filter((row) =>
-        shownEntity(row.id),
+      locations: inShownNameOrder(
+        cutoff,
+        locationRows.filter((row) => shownEntity(row.id)),
       ) satisfies MapPlace[],
     };
   }

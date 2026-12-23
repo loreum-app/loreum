@@ -2,9 +2,9 @@
 const MAX_RETURN_TO_LENGTH = 2048;
 
 /**
- * A page to return to after signing in or signing up, as a path on this
- * site, or null when `value` is anything else. Callers navigate only to the
- * returned path. Matches the API's normalizeReturnTo.
+ * A page to return to after signing in, signing up, or checking out, as a
+ * path on this site, or null when `value` is anything else. Callers navigate
+ * only to the returned path. Matches the API's normalizeReturnTo.
  *
  * Browsers remove tabs and line breaks from a URL before reading it, so
  * "/\t/evil.example" passes a "starts with / but not //" check and then
@@ -49,4 +49,16 @@ function siteOrigin(): string {
   return typeof window === "undefined"
     ? "https://loreum.invalid"
     : window.location.origin;
+}
+
+/** The sign-up page, returning to `returnTo` afterwards. */
+export function signUpPath(returnTo: string): string {
+  return `/auth/signup?return_to=${encodeURIComponent(returnTo)}`;
+}
+
+/** The new-world page, with `templateKey` chosen when given. */
+export function newWorldPath(templateKey?: string | null): string {
+  return templateKey
+    ? `/projects/new?template=${encodeURIComponent(templateKey)}`
+    : "/projects/new";
 }

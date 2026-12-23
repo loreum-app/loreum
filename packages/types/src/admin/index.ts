@@ -63,10 +63,22 @@ export interface AdminMetrics {
   /** Distinct accounts that made changes each week; same weeks as weeklySignUps. */
   weeklyUsersWhoMadeChanges: WeeklyCount[];
   funnel: AdminFunnel;
-  /** Accounts per sign-in provider, most first. */
-  signInProviders: { provider: string; users: number }[];
+  /**
+   * Every provider the sign-in page offers, in its order, then providers
+   * that still have accounts but are no longer offered, most accounts first.
+   */
+  signInProviders: SignInProviderCount[];
   /** Worlds with the most changes in the last 30 days, most first, at most 10. */
   topWorlds: TopWorld[];
+}
+
+export interface SignInProviderCount {
+  /** An OAuthProvider, or the name of one the server no longer supports. */
+  provider: string;
+  /** Accounts that sign in with this provider. */
+  users: number;
+  /** Whether the sign-in page offers this provider now. */
+  offered: boolean;
 }
 
 export interface PeriodComparison {

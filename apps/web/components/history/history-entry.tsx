@@ -8,13 +8,22 @@ import { Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useWorldReadOnly } from "@/lib/project-context";
 
-/** Who made a change, as the history shows it. */
+/**
+ * Who made a change, as the history shows it: the person, and for a change
+ * made with an API key or AI connection, which one ("Ravi via Claude").
+ * Entries from before people were recorded show what they always did.
+ */
 export function actorDisplay(entry: HistoryEntry): string {
-  if (entry.actorLabel) return entry.actorLabel;
-  if (entry.actorType === "user") return "You";
-  if (entry.actorType === "api_key") return "API key";
-  if (entry.actorType === "oauth_connection") return "MCP client";
-  return entry.actorType;
+  const person = entry.person?.name;
+  if (entry.actorType === "user") return person ?? entry.actorLabel ?? "You";
+  const credential =
+    entry.actorLabel ??
+    (entry.actorType === "api_key"
+      ? "API key"
+      : entry.actorType === "oauth_connection"
+        ? "MCP client"
+        : entry.actorType);
+  return person ? `${person} via ${credential}` : credential;
 }
 
 export function formatHistoryDate(iso: string): string {

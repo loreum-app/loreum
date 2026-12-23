@@ -19,10 +19,10 @@ import {
   MapsService,
 } from "../../maps/maps.service";
 import { MapViewService } from "../../maps/map-view.service";
-import { ProjectsService } from "../../projects/projects.service";
+import { WorldAccessService } from "../../world-access/world-access.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
-import { ToolRegistrar, slugArg, textResult } from "../tool-utils";
+import { ToolRegistrar, mcpViewer, slugArg, textResult } from "../tool-utils";
 
 const POSITION_NOTE =
   "Positions are timeline positions: calendar years in standard-calendar worlds (2040.5 is the middle of 2040), the world's own values in custom-calendar worlds.";
@@ -230,7 +230,7 @@ export function registerMapTools(
   deps: {
     maps: MapsService;
     mapViews: MapViewService;
-    projects: ProjectsService;
+    worldAccess: WorldAccessService;
   },
 ) {
   reg.tool(
@@ -242,7 +242,7 @@ export function registerMapTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.maps.list(ctx.projectId),
+    async () => deps.maps.list(ctx.projectId, await reg.visibility()),
   );
 
   reg.tool(
@@ -270,11 +270,12 @@ export function registerMapTools(
       }),
     },
     async ({ mapSlug, at, within, entitySlug }) => {
-      const project = await deps.projects.findBySlug(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+      const { project } = await mcpViewer(deps.worldAccess, ctx, "read");
+      const view = await deps.mapViews.build(
+        project,
+        mapSlug,
+        await reg.visibility(),
       );
-      const view = await deps.mapViews.build(project, mapSlug, "workspace");
       return readMap(view, { at, within: within ?? 0, entitySlug });
     },
   );

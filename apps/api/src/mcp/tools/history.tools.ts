@@ -1,8 +1,11 @@
+import { ConflictException, HttpException } from "@nestjs/common";
 import { z } from "zod";
+import { PLAYER_UNDO_REFUSED } from "../../world-access/player-edits";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { McpAuthContext } from "../../oauth/oauth.types";
-import { ToolRegistrar, idArg, limitArg } from "../tool-utils";
+import { ToolRegistrar, idArg, limitArg, mcpViewer } from "../tool-utils";
+import type { WorldAccessService } from "../../world-access/world-access.service";
 
 type DescribedEntry = Awaited<ReturnType<AuditLedgerService["findById"]>>;
 
@@ -17,7 +20,11 @@ function shapeEntry(entry: DescribedEntry) {
     targetModel: entry.targetModel,
     targetId: entry.targetId,
     changes: entry.changes,
-    actor: { type: entry.actorType, label: entry.actorLabel },
+    actor: {
+      type: entry.actorType,
+      label: entry.actorLabel,
+      person: entry.person?.name ?? null,
+    },
     operationId: entry.operationId,
     batch: entry.batch,
     reversible: entry.reversible,
@@ -35,7 +42,14 @@ export function registerHistoryTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   ledger: AuditLedgerService,
+  worldAccess: WorldAccessService,
 ) {
+  /** A player sees and undoes only their own entries; see FindOptions. */
+  const playerScope = async () =>
+    reg.isPlayer
+      ? { userId: ctx.userId, visibility: await reg.visibility() }
+      : undefined;
+
   reg.tool(
     "list_history",
     {
@@ -71,6 +85,7 @@ export function registerHistoryTools(
         targetId,
         limit: limit ?? 50,
         offset: offset ?? 0,
+        player: await playerScope(),
       });
       return { entries: entries.map(shapeEntry), total };
     },
@@ -83,16 +98,36 @@ export function registerHistoryTools(
       description:
         "Undo one entry of the world's history (an id from list_history, or the historyEntryId a write tool returns), as the web app's history page does. Undoing a delete restores the record with its links; undoing a create deletes the record; undoing an update puts the earlier values back. Undoing the entry that opens an action (its id equals its operationId, such as a write tool call) undoes every change in it. The undo is refused when the record changed after the entry (undo the later change first), when it was already undone, or when the entry can't be undone. The undo is itself recorded in history and returned; it can't be undone in turn. Confirm with the user before undoing changes you didn't make in this conversation.",
       access: "write",
+      // A player undoes their own changes to their characters.
+      roles: "players",
       destructive: true,
       input: z.object({ entryId: idArg("history entry (from list_history)") }),
     },
     async ({ entryId }) => {
-      const undo = await ledger.undo(
-        ctx.projectId,
-        entryId,
-        auditContextFromMcp(ctx),
+      const player = await playerScope();
+      if (player) {
+        await ledger.assertPlayerMayUndo(ctx.projectId, entryId, {
+          userId: player.userId,
+          ownCharacterIds: player.visibility.ownCharacters,
+        });
+      }
+      const undo = await ledger
+        .undo(
+          await mcpViewer(worldAccess, ctx, "write"),
+          entryId,
+          auditContextFromMcp(ctx),
+        )
+        .catch((error: unknown) => {
+          // A refusal can name a record the player can't see (a link their
+          // rename rewrote); they get the same answer as on REST.
+          if (player && error instanceof HttpException) {
+            throw new ConflictException(PLAYER_UNDO_REFUSED);
+          }
+          throw error;
+        });
+      return shapeEntry(
+        await ledger.findById(ctx.projectId, undo.id, await playerScope()),
       );
-      return shapeEntry(await ledger.findById(ctx.projectId, undo.id));
     },
   );
 }

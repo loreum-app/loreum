@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { wikiDateLabel } from "@/lib/wiki-dates";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { WikiComments } from "@/components/comments/wiki-comments";
 import type { WikiLoreArticle, WikiOverview } from "@loreum/types";
 import { wikiGet } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
@@ -220,6 +221,12 @@ export default async function LoreArticlePage({ params }: Props) {
           </ul>
         </WikiSection>
       )}
+
+      <WikiComments
+        worldSlug={slug}
+        targetModel="LoreArticle"
+        targetId={article.id}
+      />
     </>
   );
 }

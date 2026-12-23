@@ -10,6 +10,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const article: LoreArticle = {
+  secret: false,
   id: "lore-1",
   projectId: "project-1",
   title: "The Death Star Run",

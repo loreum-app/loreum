@@ -113,8 +113,10 @@ export function registerImageTools(
     "upload_image",
     {
       title: "Upload image",
-      description: `Store PNG, JPEG, WebP, GIF, or SVG images (at most 8 MB each) in this world. For one image pass url (a public https address, fetched by Loreum) or data (the bytes as base64); it returns the image's id, url, width, height, contentType, and byteSize. For up to ${MAX_IMAGES_PER_CALL} images pass images, a list of { url } or { data }; it returns { results } in the same order, each either { ok: true, ...the same fields } or { ok: false, error }, and stores the images that succeed even when others fail. The type is detected from the bytes. An SVG is stored as a PNG picture 2048 pixels on its longer side; it may link only to parts of itself and to embedded PNG, JPEG, GIF, or WebP data. Then add an image to an entity with the gallery tool, make it a map with the maps tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage.`,
+      description: `Store PNG, JPEG, WebP, GIF, or SVG images (at most 8 MB each) in this world. For one image pass url (a public https address, fetched by Loreum) or data (the bytes as base64); it returns the image's id, url, width, height, contentType, and byteSize. For up to ${MAX_IMAGES_PER_CALL} images pass images, a list of { url } or { data }; it returns { results } in the same order, each either { ok: true, ...the same fields } or { ok: false, error }, and stores the images that succeed even when others fail. The type is detected from the bytes. An SVG is stored as a PNG picture 2048 pixels on its longer side; it may link only to parts of itself and to embedded PNG, JPEG, GIF, or WebP data. Then add an image to an entity with the gallery tool, make it a map with the maps tool, or show it in Markdown text as ![caption](image:<id>); an image that nothing uses is deleted after a day. Uploads count toward the owner's storage, and a player's uploads from the last day that are in no gallery may total at most 16 MB.`,
       access: "write",
+      // Players upload pictures for their characters' galleries.
+      roles: "players",
       openWorld: true,
       input: z.object({
         url: urlArg.optional(),
@@ -163,10 +165,12 @@ export function registerImageTools(
     if (!buffer.length) {
       throw new BadRequestException("The image is empty.");
     }
-    return deps.images.upload({ projectId: ctx.projectId }, ctx.ownerId, {
-      buffer,
-      size: buffer.length,
-    });
+    return deps.images.upload(
+      { projectId: ctx.projectId },
+      ctx.userId,
+      { buffer, size: buffer.length },
+      { byPlayer: reg.isPlayer },
+    );
   }
 
   reg.operation(
@@ -175,19 +179,23 @@ export function registerImageTools(
       description:
         "Add an uploaded image (an id from upload_image) to the end of an entity's gallery. It becomes the profile image when the entity has none, unless isProfile is false; isProfile true replaces the current profile image." +
         GALLERY_RESULT,
+      forPlayers: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         imageId: idArg("uploaded image"),
         ...galleryEntryFields,
       }),
     },
-    async ({ entitySlug, ...entry }) =>
-      deps.gallery.add(
+    async ({ entitySlug, ...entry }) => {
+      await reg.checkGalleryEdit(entitySlug);
+      return deps.gallery.add(
         ctx.projectId,
         entitySlug,
         entry,
         auditContextFromMcp(ctx),
-      ),
+        reg.isPlayer ? ctx.userId : null,
+      );
+    },
   );
 
   reg.operation(
@@ -196,20 +204,23 @@ export function registerImageTools(
       description:
         "Change a gallery image's label, caption, or crop, or make it the profile image. Only the fields you pass change. Image ids are in get_entity's gallery." +
         GALLERY_RESULT,
+      forPlayers: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         imageId: idArg("image in the gallery"),
         ...galleryEntryFields,
       }),
     },
-    async ({ entitySlug, imageId, ...change }) =>
-      deps.gallery.update(
+    async ({ entitySlug, imageId, ...change }) => {
+      await reg.checkGalleryEdit(entitySlug);
+      return deps.gallery.update(
         ctx.projectId,
         entitySlug,
         imageId,
         change,
         auditContextFromMcp(ctx),
-      ),
+      );
+    },
   );
 
   reg.operation(
@@ -218,6 +229,7 @@ export function registerImageTools(
       description:
         "Put an entity's gallery in a new order. imageIds must list every image in the gallery exactly once." +
         GALLERY_RESULT,
+      forPlayers: true,
       input: z.object({
         entitySlug: slugArg("entity"),
         imageIds: z
@@ -228,13 +240,15 @@ export function registerImageTools(
           ),
       }),
     },
-    async ({ entitySlug, imageIds }) =>
-      deps.gallery.reorder(
+    async ({ entitySlug, imageIds }) => {
+      await reg.checkGalleryEdit(entitySlug);
+      return deps.gallery.reorder(
         ctx.projectId,
         entitySlug,
         imageIds,
         auditContextFromMcp(ctx),
-      ),
+      );
+    },
   );
 
   reg.operation(

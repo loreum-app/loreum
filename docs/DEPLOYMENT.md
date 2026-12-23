@@ -61,6 +61,9 @@ WEB_URL=https://loreum.app
 # Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
 # settings are all or nothing, and BILLING_ENABLED=true needs them.
 BILLING_ENABLED=false
+# World members, invite links, secrets, comments, and notes. Turn on only
+# after the previous deploy color is drained; see the 0.13.0 upgrade note.
+COLLABORATION_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
@@ -139,7 +142,8 @@ SMTP_USER=api_token
 SMTP_PASSWORD=
 MAIL_FROM=Loreum alerts <alerts@loreum.app>
 # Optional. "true" once SMTP delivers to any user's address, which Discord
-# and LinkedIn sign-in need for their verification codes. With it, the API
+# and LinkedIn sign-in need for their verification codes, and which emails
+# world invites (without it, inviters copy the link). With it, the API
 # refuses to start in production without SMTP_HOST. Off by default.
 USER_EMAIL_ENABLED=true
 # Optional, and deprecated. Comma-separated addresses that receive operator
@@ -148,8 +152,10 @@ USER_EMAIL_ENABLED=true
 ALERT_EMAIL_TO=ops@example.com
 ```
 
-`DATABASE_POOL_SIZE` times the number of API processes, plus room for
-migrations and scripts, must stay below Postgres `max_connections`. The API
+Each API process opens up to `DATABASE_POOL_SIZE` connections, plus 3 for
+reading committed state while a change is saved (since 0.13.0). That sum
+times the number of API processes, plus room for migrations and scripts,
+must stay below Postgres `max_connections`. The API
 refuses to start if either variable is set to something other than a positive
 integer.
 
@@ -201,13 +207,15 @@ one for that environment:
 | LinkedIn | `https://api.loreum.app/v1/auth/linkedin/callback` | `http://localhost:3021/v1/auth/linkedin/callback` |
 
 Each provider account is its own Loreum account, and nothing is linked or
-joined by email. A provider account's first sign-in creates an account. When
-other accounts already give the same address, the web app asks first ("A
-Loreum account already uses this email. Do you still want to create a new
-account with Google?"), and the API creates nothing until the user confirms;
-cancelling returns to the sign-in page. The question does not name the
-existing account's provider, so it reveals no more than that an account
-uses the address. Several accounts can therefore share an address.
+joined by email. A provider account's first sign-in creates an account,
+unless an account with a verified address already gives the same address.
+Then the API creates nothing and the sign-in page tells the user to sign in
+the way they created the account. It names the existing account's providers
+only when the provider signing in says it verified the address, so a
+provider account carrying someone else's address learns nothing about how
+they sign in. Accounts that never verified their address do not block a new
+one, so nobody can lock an address's owner out by claiming it first. Accounts
+that already share an address, from before this rule, keep working.
 
 An address counts as verified when Google verified it. Discord's
 verification has been abused to claim other people's addresses, so Discord
@@ -268,6 +276,9 @@ pnpm --filter api images:backfill-variants
 pnpm --filter api db:backfill-slugs --apply
 pnpm --filter api db:backfill-name-slugs --apply
 pnpm --filter api db:backfill-event-locations
+pnpm --filter api db:backfill-actor-users
+pnpm --filter api db:backfill-sheet-options --apply
+pnpm --filter api images:backfill-sha256
 
 # Start production
 pnpm --filter api start
@@ -287,14 +298,17 @@ Some releases add an index over existing content and ask for a one-off backfill
 after migrating. Each backfill is idempotent, so running it twice, or on a
 fresh database, is harmless.
 
-| Release                           | Command                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| References (`content_references`) | `pnpm --filter api db:backfill-references`         | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                |
-| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`        | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                 |
-| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`       | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                            |
-| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`      | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries. |
-| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply` | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                   |
-| Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`    | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                   |
+| Release                           | Command                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| References (`content_references`) | `pnpm --filter api db:backfill-references`            | Indexes `[[...]]` references in existing entities, lore, events, and storyboard text so backlinks and rename rewriting cover content written before the release.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Manuscripts (`scene_manuscript`)  | `pnpm --filter api db:backfill-word-counts`           | Stores the word count of scene prose written before the release, so scene, chapter, and work totals include it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Image sizes (`image_variants`)    | `pnpm --filter api images:backfill-variants`          | Generates the 160, 640, and 1600 pixel WebP copies of images uploaded before the release. Reads and writes R2, so it needs the R2 variables; until an image is processed, every size request gets its original. Exits non-zero and names any image it could not process; run it again to retry them.                                                                                                                                                                                                                                                                                                                                     |
+| Native-script slugs               | `pnpm --filter api db:backfill-slugs --apply`         | Gives records whose slug is empty or starts with "-" (names the old slug rules emptied, such as "Фортуна") a slug from the current rules. Without `--apply` it prints the changes and writes nothing. `--include-accented` also re-slugs names with accented Latin letters whose slug lost the letter ("padm-amidala" becomes "padme-amidala"); old addresses of re-slugged records stop working. It writes no history entries.                                                                                                                                                                                                          |
+| Other-name slugs (`name_slugs`)   | `pnpm --filter api db:backfill-name-slugs --apply`    | Stores the address of other names saved before the release, so their addresses lead to their entities again. Until it runs, an address made from an older other name returns 404. Without `--apply` it prints the changes and writes nothing.                                                                                                                                                                                                                                                                                                                                                                                            |
+| Event locations (`maps`)          | `pnpm --filter api db:backfill-event-locations`       | Sets the location of each event that has none and exactly one location participant, as the `20261230000200_event_locations_backfill` migration does, for events the previous release saved during the deploy.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`            | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables. It reads 8 files at once and hashes each as it streams, so it holds little memory. Its time is set by R2's latency and the link: about 5 to 6 minutes per 10,000 images at about 50 ms per read, and longer on a slow link, where it is about the images' total stored size divided by the bandwidth. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them. |
+| History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
+| Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -307,6 +321,180 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **0.13.0:** Expand-only migrations and no maintenance window.
+  Do these in order.
+
+  1. Before deploying, check Postgres `max_connections`. Each API process
+     opens up to 3 connections beyond `DATABASE_POOL_SIZE`, for reading
+     committed state while a change is saved, and both slots run during the
+     deploy, so allow for 2 × (`DATABASE_POOL_SIZE` + 3) plus room for
+     migrations and scripts.
+  2. Check that `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` are set
+     wherever images are edge-cached (see "Cloudflare edge caching of
+     images"). From this release, an image of a published world is public
+     only while a record the public can see uses it, and after each change
+     to a published world the API purges the images the change made
+     private.
+  3. Leave `COLLABORATION_ENABLED` off and deploy. The migrations, in order:
+     - `20261231000000_world_members` adds the `world_members`,
+       `world_invites`, and `character_assignments` tables,
+       `projects.kind` with a constant default, and the nullable
+       `ledger_entries.actorUserId`.
+     - `20261231000100_show_sheet_on_wiki` adds `showSheetOnWiki`, true by
+       default, to `entity_field_schemas` and `item_types`.
+     - `20261231000300_comments_and_notes` adds the `comments` and
+       `member_notes` tables.
+     - `20261231000400_comment_roles_and_note_entries` adds two nullable
+       columns, and a trigger that deletes an account's private notes when
+       its user row is deleted.
+     - `20261231000500_member_plan_limits` adds
+       `subscriptions.membersOverLimitSince`,
+       `subscriptions.membersReadOnlyAfter`, and
+       `world_members.keptOverLimit`.
+     - `20261231000600_member_notice_limits` adds the limits each member
+       notice announced to `subscriptions`, and
+       `world_members.grandfathered`.
+     - `20261231000700_record_secrets` adds `secret`, false by default, to
+       `entities`, `relationships`, `eras`, `timeline_events`, and
+       `lore_articles`.
+     - `20261231000800_image_sha256` adds the nullable `sha256` to `images`
+       and `image_variants`. The export's ETag now also counts the files
+       that have one, so every project's ETag changes once with this
+       release, and again as the backfill fills them in: a backup client's
+       next conditional export is a `200`.
+     - `20261231001000_invite_email_only` drops `world_invites.label`,
+       which no release has read.
+     - `20261231001100_player_sheet_settings` adds
+       `playersSeePartySheets` (true by default) and `playersSeeNpcSheets`
+       (false by default) to `projects`.
+     - `20261231001200_world_types` renames `GAME` to `TABLETOP` and adds
+       `VIDEO_GAME` in the `WorldKind` enum, which no release has read.
+     - `20261231001300_invite_codes` adds the `invite_codes` table.
+  4. Wait until the deploy has finished and the previous slot is drained:
+     its traffic has moved and its workers have paused. Until then, the
+     previous release's public wiki ignores `secret` and the sheet switch,
+     and writes history entries without a person.
+  5. Right after that, convert the sheet options `abilityModifier` and
+     `signed` that 0.12 saved in types' fields, as its 5e campaign template
+     did. In the live slot's checkout, count them first, then convert:
+
+     ```bash
+     pnpm --filter api db:backfill-sheet-options
+     pnpm --filter api db:backfill-sheet-options --apply
+     ```
+
+     Until it runs, 0.13.0 shows those numbers without their modifier or
+     sign, and an author who saves the type's fields drops the options. It
+     can't run earlier, because 0.12.1 doesn't know the options that replace
+     them and refuses to save a type with a calculated field. It names any
+     ability score it had to leave as it is. Cached wiki pages show the
+     result once their cache time passes. It is safe to re-run, so run it
+     again after any rollback and roll forward.
+
+  6. Purge the images cached at the edge under the API's `/v1/images/`
+     path, by prefix where the Cloudflare plan offers it, or with Purge
+     Everything. The previous release served every image of a published
+     world as public, and Cloudflare keeps those copies for up to a day.
+  7. Run `pnpm --filter api db:backfill-actor-users` in the live slot's
+     checkout, to record the person behind history entries written before
+     the switch. It is safe to re-run, so run it again after any rollback
+     and roll forward.
+  8. Run `pnpm --filter api images:backfill-sha256` in the live slot's
+     checkout, with the R2 variables set, to store the fingerprint of image
+     files stored before the switch, including any the previous release
+     stored during the deploy. It reads every such file from R2 once; see
+     "Backfills" for its running time. It is safe to re-run and to run
+     while the API serves, so run it again after any rollback and roll
+     forward.
+  9. Set `COLLABORATION_ENABLED=true` in `/opt/loreum-shared/env/api.env`
+     and restart the live slot's API
+     (`pm2 restart loreum-api-<slot> --update-env`), which drops requests
+     for up to a minute (see "Blue/green deploys"). Until the flag is on,
+     the API hides the members, invites, comments, and notes routes and
+     tools, gives members no access, and refuses to mark records secret.
+
+  Each API process caches a world's hidden records, keyed by a
+  `visibility:version:<projectId>` counter in Redis that every committed
+  change moves on. With Redis down the API loads them on every request. A
+  script that writes to the database directly, such as a backfill, doesn't
+  move the counter, so caches may show the old state for up to a minute,
+  the cache's age limit. When the API can't move the counter it logs an
+  error and purges the change's images a second time 65 seconds later,
+  after every process has dropped its cached copy. A counter Redis has lost
+  starts again from a random number, so a process never mistakes an old
+  copy for the current one.
+
+  Only a change to something the hidden set is read from (a secret flag,
+  the story cutoff, dates, other names, status changes), or one that takes
+  an image away from a record (its gallery, a map's image or place, a
+  mention in text, a published manuscript), reads committed state to
+  decide which images to purge. If that read fails, the API purges all of
+  the world's images, four URLs each, 30 to a Cloudflare request.
+
+  Invites are emailed to the invited address only while
+  `USER_EMAIL_ENABLED=true`. Without it, inviting still works, and the
+  inviter copies the link and sends it, but only an account with the
+  invited address can accept, since the code for other accounts can't be
+  emailed. Invite emails and codes come from "Loreum" at `MAIL_FROM`'s address; operator alerts keep
+  `MAIL_FROM` as set. The daily invite email limits (30 per account, 3 per
+  address, with any +tag removed) and invite code limits (10 per address, 10 per
+  account, 5 per account to one address) are counted in Redis like the request
+  limits, and allow everything while Redis is unavailable. A queued invite
+  email whose invite was revoked or replaced is skipped on
+  its next try. Sent email jobs are removed from
+  the queue at once, since their text holds the link or code; a job that
+  fails every try stays in the failed set for 30 days.
+
+  Members are grandfathered the way worlds are. Everyone who is a member
+  when the API first starts with `BILLING_ENABLED=true`, and everyone who
+  joins while it is off, never counts toward a plan's Author/GM seats or
+  players and never becomes read-only. A grandfathered member whose role
+  the owner changes counts from then on, and members who join after
+  billing has started count.
+
+  After a rollback to 0.12.1, types saved with the new field types (dice,
+  pool, table, calculated) are readable, but 0.12.1 refuses to save their
+  fields, so their schemas can't be edited until 0.13.0 is deployed again.
+  That includes types with ability scores that step 5 converted. Numbers in
+  the signed format show without their sign, and 0.12.1 drops the format if
+  it saves the type's fields.
+
+  Don't edit values of the new field types while rolled back, and tell
+  anyone who edits worlds with them. 0.12.1 accepts any text for a type it
+  doesn't know, so text saved into a pool or table field replaces the
+  stored pool or every row of the table, and 0.13.0 can't read it back.
+
+  Before rolling back to a release older than 0.13.0:
+  1. Set `COLLABORATION_ENABLED=false` and restart the 0.13.0 slot's API,
+     so that slot, which keeps running after the switch, gives members no
+     access either.
+  2. Revoke the API keys and AI connections that members made. Older
+     releases treat every key and AI connection of a world as the owner's,
+     with full access to the world and its private images:
+
+     ```sql
+     UPDATE api_keys k SET "revokedAt" = now() FROM projects p
+      WHERE k."projectId" = p.id AND k."userId" <> p."ownerId"
+        AND k."revokedAt" IS NULL;
+     UPDATE mcp_connections c SET "revokedAt" = now() FROM projects p
+      WHERE c."projectId" = p.id AND c."userId" <> p."ownerId"
+        AND c."revokedAt" IS NULL;
+     ```
+
+  3. Older releases show records marked secret on the public wiki, and
+     sheets whose type has the wiki switch off. This lists the published
+     worlds that have secret records:
+
+     ```sql
+     SELECT p.slug FROM projects p
+      WHERE p.visibility <> 'PRIVATE' AND (
+        EXISTS (SELECT 1 FROM entities t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM relationships t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM eras t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM timeline_events t WHERE t."projectId" = p.id AND t.secret)
+        OR EXISTS (SELECT 1 FROM lore_articles t WHERE t."projectId" = p.id AND t.secret));
+     ```
 
 - **0.12.1:** No migrations, environment variables, or backfills, and no
   maintenance window.
@@ -1078,7 +1266,7 @@ pages), stops the old slot after the switch, and writes `no-rollback`:
 
 **Resources.** Both slots run at once, so the server needs memory for two
 API and two web processes, and Postgres connections for two pools
-(`DATABASE_POOL_SIZE` each). Each deploy replaces the idle slot's build, so
+(`DATABASE_POOL_SIZE` plus 3 each). Each deploy replaces the idle slot's build, so
 builds don't accumulate; the script refuses to start with less than
 `MIN_FREE_MB` free.
 
@@ -1733,8 +1921,10 @@ Authorization`, which Cloudflare never caches. When an image stops being
 public, the API queues a purge of every URL it is served at (the original and
 each `?w=` width) through Cloudflare's purge API: a world going from public or
 unlisted to private, a public world deleted, an image removed from a public
-world's gallery, an image deleted by the nightly sweep, and an avatar
-unpublished or replaced. Purges run on the maintenance queue's retry ladder;
+world's gallery, an image deleted by the nightly sweep, an avatar
+unpublished or replaced, and, since 0.13.0, an image of a published world
+that a change leaves no publicly visible record using (see the 0.13.0
+upgrade note). Purges run on the maintenance queue's retry ladder;
 one that fails every try stays in the failed set and is counted in
 `loreum_queue_failed_jobs`.
 

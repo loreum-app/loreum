@@ -255,6 +255,7 @@ describe("Kinds of characters and locations (integration)", () => {
       fieldSchema: [
         { key: "yield", label: "Yield", type: "number", kind: "Superweapon" },
       ],
+      showSheetOnWiki: true,
     });
     expect(listed.data.map((e) => e.name)).toEqual(["Death Star"]);
   });

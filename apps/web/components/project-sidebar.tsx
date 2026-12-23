@@ -36,9 +36,10 @@ import {
 } from "@loreum/ui/dropdown-menu";
 import { EntityTypeIcon } from "@/components/entity-type-icon";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { useWorldReadOnly } from "@/lib/project-context";
+import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
+import { roleLabel, setupLabel, useMembership } from "@/lib/members";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -62,7 +63,9 @@ import {
   MoreHorizontal,
   PackageOpen,
   Pencil,
+  SlidersHorizontal,
   Trash2,
+  NotebookPen,
   type LucideIcon,
 } from "lucide-react";
 
@@ -116,12 +119,13 @@ const builtInTypes: {
   },
 ];
 
+/** `authorsOnly`: the API refuses the section to players. */
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
-  { icon: Map, label: "Storyboard", href: "storyboard" },
+  { icon: Map, label: "Storyboard", href: "storyboard", authorsOnly: true },
 ];
 
 export function ProjectSidebar({
@@ -131,6 +135,11 @@ export function ProjectSidebar({
   const pathname = useDecodedPathname();
   const router = useRouter();
   const readOnly = useWorldReadOnly();
+  const membership = useMembership();
+  const { project } = useProject();
+  // A player, or an author viewing the world as one, sees only the sections
+  // the API lets players read.
+  const playerView = membership?.role === "PLAYER";
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -226,25 +235,31 @@ export function ProjectSidebar({
     <Sidebar className="top-14 h-[calc(100svh-3.5rem)]">
       {/* The collapse control lives in the workspace header, which stays put
           while content scrolls; a second one here was just a spare bar. */}
-      <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              render={<Link href={basePath} onClick={handleNavClick} />}
-              className="h-auto flex-col items-start gap-1 py-2"
-            >
-              <span className="eyebrow flex items-center gap-2 text-muted-foreground">
-                <SignalDot />
-                World
-              </span>
-              <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
-                {projectName}
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarHeader>
+      {/* The whole sidebar scrolls as one, from the world's name to Game setup. */}
       <SidebarContent>
+        <SidebarHeader>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<Link href={basePath} onClick={handleNavClick} />}
+                className="h-auto flex-col items-start gap-1 py-2"
+              >
+                <span className="eyebrow flex items-center gap-2 text-muted-foreground">
+                  <SignalDot />
+                  World
+                </span>
+                <span className="w-full truncate font-display text-base font-semibold tracking-[-0.02em]">
+                  {projectName}
+                </span>
+                {membership?.role === "PLAYER" && (
+                  <span className="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground">
+                    {roleLabel(membership.world.kind, membership.role)}
+                  </span>
+                )}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
         {/* Entities group with collapsible */}
         <SidebarGroup>
           <Collapsible defaultOpen className="group/entities">
@@ -411,67 +426,118 @@ export function ProjectSidebar({
         <SidebarGroup>
           <SidebarGroupLabel className="eyebrow">World</SidebarGroupLabel>
           <SidebarMenu>
-            {otherNav.map((item) => {
-              const fullPath = `${basePath}/${item.href}`;
-              return (
-                <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton
-                    isActive={
-                      pathname === fullPath ||
-                      pathname.startsWith(`${fullPath}/`)
-                    }
-                    render={<Link href={fullPath} onClick={handleNavClick} />}
-                  >
-                    <item.icon className="h-4 w-4" />
-                    {item.label}
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
+            {otherNav
+              .filter((item) => !(playerView && item.authorsOnly))
+              .map((item) => {
+                const fullPath = `${basePath}/${item.href}`;
+                return (
+                  <SidebarMenuItem key={item.href}>
+                    <SidebarMenuButton
+                      isActive={
+                        pathname === fullPath ||
+                        pathname.startsWith(`${fullPath}/`)
+                      }
+                      render={<Link href={fullPath} onClick={handleNavClick} />}
+                    >
+                      <item.icon className="h-4 w-4" />
+                      {item.label}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
           </SidebarMenu>
         </SidebarGroup>
+        {/* At the bottom while there is room, and after the rest otherwise. */}
+        <SidebarFooter className="mt-auto">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("history")}
+                render={
+                  <Link href={`${basePath}/history`} onClick={handleNavClick} />
+                }
+              >
+                <History className="h-4 w-4" />
+                History
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            {!playerView && (
+              <>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={isActive("style-guide")}
+                    render={
+                      <Link
+                        href={`${basePath}/style-guide`}
+                        onClick={handleNavClick}
+                      />
+                    }
+                  >
+                    <BookOpen className="h-4 w-4" />
+                    Style Guide
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={isActive("settings")}
+                    render={
+                      <Link
+                        href={`${basePath}/settings`}
+                        onClick={handleNavClick}
+                      />
+                    }
+                  >
+                    <Settings className="h-4 w-4" />
+                    Settings
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </>
+            )}
+            {membership && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isActive("notes")}
+                  render={
+                    <Link href={`${basePath}/notes`} onClick={handleNavClick} />
+                  }
+                >
+                  <NotebookPen className="h-4 w-4" />
+                  Notes
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            {membership && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isActive("members")}
+                  render={
+                    <Link
+                      href={`${basePath}/members`}
+                      onClick={handleNavClick}
+                    />
+                  }
+                >
+                  <Users className="h-4 w-4" />
+                  Members
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            {membership && !playerView && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isActive("setup")}
+                  render={
+                    <Link href={`${basePath}/setup`} onClick={handleNavClick} />
+                  }
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  {setupLabel(project.kind)}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+          </SidebarMenu>
+        </SidebarFooter>
       </SidebarContent>
-      {/* Outside SidebarContent so it stays reachable when the nav overflows. */}
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={isActive("history")}
-              render={
-                <Link href={`${basePath}/history`} onClick={handleNavClick} />
-              }
-            >
-              <History className="h-4 w-4" />
-              History
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={isActive("style-guide")}
-              render={
-                <Link
-                  href={`${basePath}/style-guide`}
-                  onClick={handleNavClick}
-                />
-              }
-            >
-              <BookOpen className="h-4 w-4" />
-              Style Guide
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={isActive("settings")}
-              render={
-                <Link href={`${basePath}/settings`} onClick={handleNavClick} />
-              }
-            >
-              <Settings className="h-4 w-4" />
-              Settings
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
       <EditEntityTypeDialog
         open={editOpen}
         onOpenChange={setEditOpen}

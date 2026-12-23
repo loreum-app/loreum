@@ -10,6 +10,7 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 // A 3 x 2 pixel PNG.
 const PNG = Buffer.from(
@@ -40,7 +41,10 @@ describe("MCP maps tools (integration)", () => {
     });
     const projects = module.get(ProjectsService);
     const project = await projects.create(user.id, { name: "Mapped World" });
-    await projects.saveTimelineConfig(project.slug, user.id, {
+    const viewer = await module
+      .get(WorldAccessService)
+      .resolve(project.slug, { userId: user.id }, "author");
+    await projects.saveTimelineConfig(viewer, {
       timelineMode: "custom",
     });
     const key = await module.get(ApiKeysService).create(project.id, user.id, {
@@ -473,6 +477,48 @@ describe("MCP maps tools (integration)", () => {
       where: { entity: { slug: "dagobah" } },
     });
     expect(dagobah.waypoint).toBe(true);
+  });
+
+  it("refuses adding a traveler who is at another place when the journey leaves", async () => {
+    await call("entities", { create: [{ type: "CHARACTER", name: "Yoda" }] });
+    const [, journey] = (
+      await call<{ results: { create_events: { id: string }[] } }>("timeline", {
+        create_events: [
+          {
+            name: "Exile on Dagobah",
+            date: "19 BBY",
+            dateValue: -19,
+            locationSlug: "dagobah",
+            entitySlugs: ["yoda"],
+          },
+          {
+            name: "To the Death Star",
+            date: "0",
+            dateValue: 0,
+            endDateValue: 4,
+            travelledFromSlug: "tatooine",
+            locationSlug: "death-star",
+            entitySlugs: ["obi-wan"],
+          },
+        ],
+      })
+    ).results.create_events;
+
+    const res = await rw.call("timeline", {
+      update_events: [
+        { eventId: journey!.id, entitySlugs: ["obi-wan", "yoda"] },
+      ],
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.text).toContain(
+      "Everyone on a journey leaves from Tatooine. Yoda is at Dagobah.",
+    );
+    const stored = await prisma.timelineEventEntity.findMany({
+      where: { timelineEventId: journey!.id },
+      select: { entity: { select: { slug: true } } },
+    });
+    expect(stored).toEqual([{ entity: { slug: "obi-wan" } }]);
   });
 
   it("refuses a journey's route that doesn't join the journey's places", async () => {

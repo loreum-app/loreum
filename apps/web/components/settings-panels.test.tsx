@@ -19,6 +19,11 @@ import { WorldCreditPanel } from "./world-credit-panel";
 
 const router = { replace: vi.fn(), push: vi.fn() };
 
+// The signed-in owner, so owner-only controls such as Delete world show.
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "user-1" } }),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
@@ -36,6 +41,9 @@ const REACH: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "CUSTOM",
   creditName: "Ash",

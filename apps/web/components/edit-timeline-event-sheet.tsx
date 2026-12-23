@@ -9,7 +9,9 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { EventLocationField } from "@/components/maps/event-location-field";
+import { EventParticipantsField } from "@/components/event-participants-field";
 import { DatePicker } from "@loreum/ui/date-picker";
 import {
   Select,
@@ -29,6 +31,7 @@ import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { SecretSwitch } from "@/components/secret-controls";
 import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   formatIsoDate,
@@ -48,6 +51,8 @@ interface EventSheetFields {
   eraSlug: string;
   locationSlug: string;
   travelledFromSlug: string;
+  entitySlugs: string[];
+  secret: boolean;
 }
 
 function storedFields(event: TimelineEvent): EventSheetFields {
@@ -62,6 +67,8 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     eraSlug: event.era?.slug ?? "",
     locationSlug: event.location?.slug ?? "",
     travelledFromSlug: event.travelledFrom?.slug ?? "",
+    entitySlugs: event.entities.map((link) => link.entity.slug),
+    secret: event.secret,
   };
 }
 
@@ -92,6 +99,8 @@ export function EditTimelineEventSheet({
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
   const [travelledFromSlug, setTravelledFromSlug] = useState("");
+  const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
+  const [secret, setSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +123,8 @@ export function EditTimelineEventSheet({
     eraSlug,
     locationSlug,
     travelledFromSlug,
+    entitySlugs,
+    secret,
   };
   const standard = config?.timelineMode === "standard";
   const dirty =
@@ -132,6 +143,8 @@ export function EditTimelineEventSheet({
     setEraSlug(from.eraSlug);
     setLocationSlug(from.locationSlug);
     setTravelledFromSlug(from.travelledFromSlug);
+    setEntitySlugs(from.entitySlugs);
+    setSecret(from.secret);
   };
 
   useEffect(() => {
@@ -195,6 +208,11 @@ export function EditTimelineEventSheet({
             eraSlug,
             locationSlug: locationSlug || null,
             travelledFromSlug: travelledFromSlug || null,
+            // Sent only when changed: the list replaces the event's links.
+            ...(entitySlugs.join() !== stored?.entitySlugs.join() && {
+              entitySlugs,
+            }),
+            secret,
           }),
         },
       );
@@ -392,6 +410,15 @@ export function EditTimelineEventSheet({
             onChange={setLocationSlug}
           />
 
+          <EventParticipantsField
+            id="edit-te-entities"
+            projectSlug={projectSlug}
+            value={entitySlugs}
+            onChange={setEntitySlugs}
+            linked={event.entities.map((link) => link.entity)}
+            journey={Boolean(stored?.travelledFromSlug)}
+          />
+
           <div className="space-y-2">
             <Label htmlFor="edit-te-desc">Description</Label>
             <ReferenceTextarea
@@ -402,12 +429,22 @@ export function EditTimelineEventSheet({
               rows={6}
             />
           </div>
+          <SecretSwitch
+            id="edit-te-secret"
+            checked={secret}
+            onCheckedChange={setSecret}
+          />
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}
           <LinkedFromSection
+            projectSlug={projectSlug}
+            targetModel="TimelineEvent"
+            targetId={event.id}
+          />
+          <WorkspaceComments
             projectSlug={projectSlug}
             targetModel="TimelineEvent"
             targetId={event.id}

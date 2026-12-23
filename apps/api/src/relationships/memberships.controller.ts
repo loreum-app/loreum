@@ -12,10 +12,12 @@ import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { AddOrgMemberDto } from "../entities/dto/add-org-member.dto";
 import { RelationshipsService } from "./relationships.service";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 /**
  * An organization's member routes. They sit under the entity paths but write
@@ -24,25 +26,23 @@ import { RelationshipsService } from "./relationships.service";
  */
 @ApiTags("Entities")
 @Controller("projects/:projectSlug/entities/:slug/members")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class MembershipsController {
-  constructor(
-    private relationshipsService: RelationshipsService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private relationshipsService: RelationshipsService) {}
 
+  @WorldAccess("author")
   @Post()
   @ApiOperation({
     summary: "Add a character to an organization as a membership relationship",
   })
   async addMember(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Body() dto: AddOrgMemberDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.relationshipsService.addMembership(
       project.id,
       { organizationSlug: slug, ...dto },
@@ -50,6 +50,7 @@ export class MembershipsController {
     );
   }
 
+  @WorldAccess("author")
   @Delete(":characterSlug")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -57,12 +58,12 @@ export class MembershipsController {
       "Delete a character's membership in an organization; refused when there is more than one",
   })
   async removeMember(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Param("characterSlug") characterSlug: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     await this.relationshipsService.removeMembership(
       project.id,
       slug,

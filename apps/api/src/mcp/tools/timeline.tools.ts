@@ -18,10 +18,13 @@ import { auditContextFromMcp } from "../../audit/audit.types";
 import {
   ToolRegistrar,
   idArg,
+  mcpViewer,
   slugArg,
   textResult,
   referenceSafeName,
+  secretArg,
 } from "../tool-utils";
+import { WorldAccessService } from "../../world-access/world-access.service";
 
 const SIGNIFICANCE = ["minor", "moderate", "major", "critical"] as const;
 
@@ -70,6 +73,7 @@ const eventFields = {
       "Orders events that start at the same place, and events without a date position; lower comes first. Events are otherwise listed by date.",
     ),
   significance: z.enum(SIGNIFICANCE).optional(),
+  secret: secretArg,
   eraSlug: z
     .string()
     .optional()
@@ -91,7 +95,7 @@ const eventFields = {
     .nullable()
     .optional()
     .describe(
-      "Makes the event a journey: slug of the location the entities involved leave from at its start. They arrive at locationSlug at its end, and maps move them along the way in between. A journey needs locationSlug and an end date; null makes it an ordinary event again. To draw its way on a map, use set_routes in the maps tool with the event's id. An event for the arrival is an ordinary event: create it in the same create_events list with locationSlug set to the destination, the journey's end date as its date, and the travelers in entitySlugs.",
+      "Makes the event a journey: slug of the location the entities involved leave from at its start. They arrive at locationSlug at its end, and maps move them along the way in between. A journey needs locationSlug and an end date; null makes it an ordinary event again. Its travelers (entitySlugs) can't be locations, and each must be at travelledFromSlug, or at no place yet, at its start: a write that adds a traveler or changes where or when it leaves is refused otherwise, naming who is where. To draw its way on a map, use set_routes in the maps tool with the event's id. An event for the arrival is an ordinary event: create it in the same create_events list with locationSlug set to the destination, the journey's end date as its date, and the travelers in entitySlugs.",
     ),
 };
 
@@ -104,6 +108,7 @@ export function registerTimelineTools(
     timeline: TimelineService;
     eras: ErasService;
     projects: ProjectsService;
+    worldAccess: WorldAccessService;
   },
 ) {
   reg.tool(
@@ -121,10 +126,11 @@ export function registerTimelineTools(
       }),
     },
     async ({ entitySlug, significance }) => {
-      const rows = await deps.timeline.findAllByProject(ctx.projectId, {
-        entity: entitySlug,
-        significance,
-      });
+      const rows = await deps.timeline.findAllByProject(
+        ctx.projectId,
+        { entity: entitySlug, significance },
+        await reg.visibility(),
+      );
       return rows.map(shapeEvent);
     },
   );
@@ -140,7 +146,13 @@ export function registerTimelineTools(
       input: z.object({ eventId: idArg("timeline event") }),
     },
     async ({ eventId }) =>
-      shapeEvent(await deps.timeline.findById(ctx.projectId, eventId)),
+      shapeEvent(
+        await deps.timeline.findById(
+          ctx.projectId,
+          eventId,
+          await reg.visibility(),
+        ),
+      ),
   );
 
   reg.tool(
@@ -152,7 +164,8 @@ export function registerTimelineTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.eras.findAllByProject(ctx.projectId),
+    async () =>
+      deps.eras.findAllByProject(ctx.projectId, await reg.visibility()),
   );
 
   reg.operation(
@@ -237,6 +250,7 @@ export function registerTimelineTools(
           .number()
           .describe("Where the era ends, same scale as startDate"),
         sortOrder: z.number().int().optional(),
+        secret: secretArg,
       }),
     },
     async (input) =>
@@ -271,6 +285,7 @@ export function registerTimelineTools(
           .optional()
           .describe("Where the era ends, same scale as startDate"),
         sortOrder: z.number().int().optional(),
+        secret: secretArg,
       }),
     },
     async ({ eraSlug, ...updates }) =>
@@ -402,10 +417,8 @@ export function registerTimelineTools(
       publicUntil,
       mapRange,
     }) => {
-      const current = await deps.projects.findBySlug(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
-      );
+      const viewer = await mcpViewer(deps.worldAccess, ctx, "author");
+      const current = viewer.project;
       const nextStart = start === undefined ? current.timelineStart : start;
       const nextEnd = end === undefined ? current.timelineEnd : end;
       if (nextStart != null && nextEnd != null && nextStart >= nextEnd) {
@@ -414,8 +427,7 @@ export function registerTimelineTools(
         );
       }
       const saved = await deps.projects.saveTimelineConfig(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+        viewer,
         {
           timelineMode: mode,
           timelineStart: start,

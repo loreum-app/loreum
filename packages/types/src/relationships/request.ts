@@ -2,6 +2,8 @@ import type { EntityNameBoundInput } from "../entities/request";
 import type { RelationshipKind } from "./types";
 
 export interface CreateRelationshipRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   sourceEntitySlug: string;
   targetEntitySlug: string;
   label: string;
@@ -20,6 +22,8 @@ export interface CreateRelationshipRequest {
 }
 
 export interface UpdateRelationshipRequest {
+  /** Hide it from players and the public wiki. Defaults to false. */
+  secret?: boolean;
   label?: string;
   /**
    * The label read from the target side. A change to either label must leave

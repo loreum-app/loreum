@@ -1,7 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import type { FieldDefinition, FieldPlacement } from "@loreum/types";
+import type {
+  CalculatedValues,
+  FieldDefinition,
+  FieldPlacement,
+} from "@loreum/types";
 import {
   fieldsPlacedIn,
   formatFieldValue,
@@ -12,11 +16,18 @@ import {
   readFieldValue,
   retiredFieldKeys,
   sheetCellKind,
+  sheetSections,
   type FieldValues,
 } from "@/lib/field-values";
+import { calculatedField, liveCalculated } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
 import { FieldInput } from "./field-input";
-import { FieldSheet } from "./field-sheet";
+import {
+  CalculatedText,
+  FieldSheetSection,
+  PoolValue,
+  type SheetRendering,
+} from "./field-sheet";
 import { useEntityOptions, type EntityOption } from "./use-entity-options";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { useCustomTypes } from "@/lib/custom-types-context";
@@ -31,11 +42,17 @@ export function FieldValue({
   field,
   value,
   entities,
+  calculated,
 }: {
   field: FieldDefinition;
   value: unknown;
   entities?: EntityOption[] | null;
+  /** For a pool whose maximum is calculated. */
+  calculated?: CalculatedValues;
 }) {
+  if (field.type === "pool") {
+    return <PoolValue field={field} raw={value} calculated={calculated} />;
+  }
   if (field.type === "entity_ref" && typeof value === "string") {
     const entity = entities?.find((e) => e.id === value);
     if (entity) {
@@ -73,13 +90,16 @@ export function FieldValue({
  * while editing. It shows the schema's fields of one placement. The summary
  * reads as label/value rows (long text as a block under its label) with only
  * filled fields, and keeps values whose field has left the schema visible
- * under their key. The sheet reads as a FieldSheet with every field, empty
- * ones as a dash, and its inputs fill the width of the main column.
+ * under their key. The sheet shows one section (`section`) laid out as the
+ * sheet lays it out, with every field, empty ones as a dash, and its inputs
+ * fill the width of the main column. Calculated values come from the last
+ * read, and update as the form's values change while editing.
  */
 export function FieldList({
   projectSlug,
   schema,
   stored,
+  calculated,
   editing,
   values,
   onValuesChange,
@@ -87,12 +107,15 @@ export function FieldList({
   emptyText,
   idPrefix = "field",
   placement = "summary",
+  section,
 }: {
   projectSlug: string;
   /** The whole schema; only the fields of `placement` are shown. */
   schema: FieldDefinition[];
   /** Values as saved, shown when not editing. */
   stored: FieldValues;
+  /** Calculated values from the last read of the record. */
+  calculated?: CalculatedValues;
   editing: boolean;
   /** The form's values while editing. */
   values: FieldValues;
@@ -103,20 +126,32 @@ export function FieldList({
   emptyText?: string;
   idPrefix?: string;
   placement?: FieldPlacement;
+  /**
+   * Sheet only: the section to show, null for fields in no section. Its
+   * heading is the caller's.
+   */
+  section?: string | null;
 }) {
-  const shown = fieldsPlacedIn(schema, placement);
   const sheet = placement === "sheet";
+  const shown = fieldsPlacedIn(schema, placement).filter(
+    (f) => !sheet || (f.section?.trim() || null) === (section ?? null),
+  );
   const {
     entities,
     error: entitiesError,
     add: addEntity,
   } = useEntityOptions(projectSlug, shown);
   const { openCreate, dialog: createDialog } = usePickerCreate(projectSlug);
+  const { types } = useCustomTypes();
+  const customTypeIds = new Set((types ?? []).map((t) => t.id));
 
-  // The create row of a reference picker makes an entity of the field's
-  // target type (or lets the user choose one) and selects it.
-  const createReferenced = (field: FieldDefinition, name: string) => {
-    const target = field.entityTypeId;
+  // The create row of a reference picker makes an entity of the target type
+  // (or lets the user choose one) and selects it.
+  const createLinked = (
+    target: string | undefined,
+    name: string,
+    select: (id: string) => void,
+  ) => {
     const builtIn =
       target === "CHARACTER" ||
       target === "LOCATION" ||
@@ -129,12 +164,10 @@ export function FieldList({
       name,
       onCreated: (entity) => {
         addEntity(entity);
-        onValuesChange({ ...values, [field.key]: entity.id });
+        select(entity.id);
       },
     });
   };
-  const { types } = useCustomTypes();
-  const customTypeIds = new Set((types ?? []).map((t) => t.id));
   const groups = groupFieldsBySection(shown);
   // Retired values are listed once, with the summary.
   const retired = sheet ? [] : retiredFieldKeys(schema, stored);
@@ -162,34 +195,33 @@ export function FieldList({
     </div>
   );
 
+  const entitiesAlert = entitiesError && (
+    <p
+      role="alert"
+      className={cn(
+        "pb-3 pt-3 text-sm text-destructive",
+        sheet ? undefined : "px-4",
+      )}
+    >
+      {entitiesError}
+    </p>
+  );
+
   if (editing) {
     if (shown.length === 0 && !retiredRows) return null;
+    // Formulas read every field of the record, so the form's values are
+    // laid over the stored ones.
+    const live = liveCalculated(schema, { ...stored, ...values }, calculated);
     return (
       <div className={sheet ? "@container" : undefined}>
-        {entitiesError && (
-          <p
-            role="alert"
-            className={cn(
-              "pt-3 text-sm text-destructive",
-              sheet ? undefined : "px-4",
-            )}
-          >
-            {entitiesError}
-          </p>
-        )}
+        {entitiesAlert}
         {groups.map((group) => (
           <div key={group.name ?? ""}>
-            {sheet
-              ? group.name && (
-                  <h3 className="eyebrow pt-2 text-muted-foreground">
-                    {group.name}
-                  </h3>
-                )
-              : heading(group.name)}
+            {!sheet && heading(group.name)}
             <div
               className={
                 sheet
-                  ? "grid gap-3 pb-4 pt-2 @lg:grid-cols-2 @3xl:grid-cols-3"
+                  ? "grid gap-3 pb-2 @lg:grid-cols-2 @3xl:grid-cols-3"
                   : "space-y-3 p-4 pt-2"
               }
             >
@@ -199,8 +231,9 @@ export function FieldList({
                   className={cn(
                     "min-w-0",
                     sheet &&
-                      (sheetCellKind(field) === "block" ||
-                        sheetCellKind(field) === "wide") &&
+                      ["block", "wide", "table"].includes(
+                        sheetCellKind(field),
+                      ) &&
                       "col-span-full",
                   )}
                 >
@@ -208,7 +241,13 @@ export function FieldList({
                     field={field}
                     value={values[field.key]}
                     entities={entities}
-                    onCreateEntity={createReferenced}
+                    onCreateEntity={(f, name) =>
+                      createLinked(f.entityTypeId, name, (id) =>
+                        onValuesChange({ ...values, [f.key]: id }),
+                      )
+                    }
+                    onCreateLinked={createLinked}
+                    calculated={live}
                     idPrefix={idPrefix}
                     onChange={(v) =>
                       onValuesChange({ ...values, [field.key]: v })
@@ -226,36 +265,51 @@ export function FieldList({
   }
 
   if (sheet) {
-    if (shown.length === 0) return null;
+    const [layout] = sheetSections(shown);
+    if (!layout) return null;
+    const rendering: SheetRendering = {
+      values: stored,
+      calculated,
+      showErrors: true,
+      renderValue: (field) =>
+        isEmptyFieldValue(stored[field.key]) ? null : (
+          <FieldValue
+            field={field}
+            value={stored[field.key]}
+            entities={entities}
+            calculated={calculated}
+          />
+        ),
+      renderLink: (id) => {
+        if (!entities) return "...";
+        const entity = entities.find((e) => e.id === id);
+        return entity ? (
+          <Link
+            href={entity.href}
+            className="underline decoration-signal/60 underline-offset-2 hover:text-foreground"
+          >
+            {entity.name}
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">Deleted record</span>
+        );
+      },
+    };
     return (
-      <>
-        {entitiesError && (
-          <p role="alert" className="pb-3 text-sm text-destructive">
-            {entitiesError}
-          </p>
-        )}
-        <FieldSheet
-          schema={shown}
-          values={stored}
-          renderValue={(field) =>
-            isEmptyFieldValue(stored[field.key]) ? null : (
-              <FieldValue
-                field={field}
-                value={stored[field.key]}
-                entities={entities}
-              />
-            )
-          }
-        />
-      </>
+      <div className="@container">
+        {entitiesAlert}
+        <FieldSheetSection section={layout} rendering={rendering} />
+      </div>
     );
   }
 
+  const hasValue = (field: FieldDefinition) =>
+    field.type === "calculated"
+      ? !!calculatedField(calculated, field.key)?.display ||
+        !!calculatedField(calculated, field.key)?.error
+      : !isEmptyFieldValue(stored[field.key]);
   const filled = groups
-    .map((group) => ({
-      ...group,
-      fields: group.fields.filter((f) => !isEmptyFieldValue(stored[f.key])),
-    }))
+    .map((group) => ({ ...group, fields: group.fields.filter(hasValue) }))
     .filter((group) => group.fields.length > 0);
 
   if (filled.length === 0 && !retiredRows) {
@@ -263,6 +317,21 @@ export function FieldList({
       <p className="p-4 text-sm text-muted-foreground">{emptyText}</p>
     ) : null;
   }
+
+  const valueOf = (field: FieldDefinition) =>
+    field.type === "calculated" ? (
+      <CalculatedText
+        value={calculatedField(calculated, field.key)}
+        showErrors
+      />
+    ) : (
+      <FieldValue
+        field={field}
+        value={stored[field.key]}
+        entities={entities}
+        calculated={calculated}
+      />
+    );
 
   return (
     <div>
@@ -275,22 +344,14 @@ export function FieldList({
                 <div key={field.key} className={blockRowClass}>
                   <dt className="text-muted-foreground">{field.label}</dt>
                   <dd className="mt-1 whitespace-pre-line break-words">
-                    <FieldValue
-                      field={field}
-                      value={stored[field.key]}
-                      entities={entities}
-                    />
+                    {valueOf(field)}
                   </dd>
                 </div>
               ) : (
                 <div key={field.key} className={rowClass}>
                   <dt className="text-muted-foreground">{field.label}</dt>
                   <dd className="min-w-0 text-right font-medium tabular-nums">
-                    <FieldValue
-                      field={field}
-                      value={stored[field.key]}
-                      entities={entities}
-                    />
+                    {valueOf(field)}
                   </dd>
                 </div>
               ),

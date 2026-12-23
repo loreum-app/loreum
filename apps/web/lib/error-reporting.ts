@@ -70,6 +70,24 @@ const SECRET_PATTERNS: [RegExp, string][] = [
   ],
 ];
 
+/**
+ * Secrets carried in a path: the token of an invite link (/invite/<token> on
+ * the site, /v1/invites/<token> on the API), and any Loreum credential, all
+ * of which start with "lrm" and an underscore (see oauth/tokens.ts).
+ */
+const PATH_SECRET_PATTERNS: [RegExp, string][] = [
+  [/(\/invites?\/)[^/?#\s"'<>]+/gi, "$1[redacted]"],
+  [/\blrm[a-z]?_[A-Za-z0-9_-]+/g, "[redacted]"],
+];
+
+/** A path or URL with the secrets it carries in its path replaced. */
+export function redactPath(url: string): string {
+  return PATH_SECRET_PATTERNS.reduce(
+    (result, [pattern, replacement]) => result.replace(pattern, replacement),
+    url,
+  );
+}
+
 /** An absolute URL, which may carry a secret in its path or query. */
 const ABSOLUTE_URL = /\bhttps?:\/\/[^\s"'<>()]+/gi;
 
@@ -81,7 +99,7 @@ const ABSOLUTE_URL = /\bhttps?:\/\/[^\s"'<>()]+/gi;
 export function redactSecrets(text: string): string {
   return SECRET_PATTERNS.reduce(
     (result, [pattern, replacement]) => result.replace(pattern, replacement),
-    text.replace(ABSOLUTE_URL, originOf),
+    redactPath(text.replace(ABSOLUTE_URL, originOf)),
   );
 }
 
@@ -162,7 +180,7 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
     delete request.cookies;
     delete request.data;
     delete request.query_string;
-    if (request.url) request.url = withoutQuery(request.url);
+    if (request.url) request.url = redactPath(withoutQuery(request.url));
     if (request.headers) {
       request.headers = Object.fromEntries(
         Object.entries(request.headers).filter(([name]) =>
@@ -174,6 +192,7 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.user) {
     event.user = event.user.id ? { id: event.user.id } : undefined;
   }
+  if (event.transaction) event.transaction = redactPath(event.transaction);
   if (event.message) event.message = redactSecrets(event.message);
   for (const exception of event.exception?.values ?? []) {
     if (exception.value) exception.value = redactSecrets(exception.value);
@@ -195,7 +214,9 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
   if (scrubbed.data) {
     const data = { ...scrubbed.data };
     for (const field of ["url", "from", "to"]) {
-      if (typeof data[field] === "string") data[field] = originOf(data[field]);
+      if (typeof data[field] === "string") {
+        data[field] = redactPath(originOf(data[field]));
+      }
     }
     delete data["http.query"];
     delete data["http.fragment"];

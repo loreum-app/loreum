@@ -22,6 +22,18 @@ end
 return {hits, ttl, 0, 0}
 `;
 
+// Adds ARGV[1] unless that would pass the limit ARGV[3]; the window
+// (ARGV[2] ms) starts with the first count.
+const RESERVE = `
+local hits = redis.call('INCRBY', KEYS[1], ARGV[1])
+if hits == tonumber(ARGV[1]) then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+if hits > tonumber(ARGV[3]) then
+  redis.call('DECRBY', KEYS[1], ARGV[1])
+  return 0
+end
+return 1
+`;
+
 const FAILURE_LOG_INTERVAL_MS = 60_000;
 
 /**
@@ -77,6 +89,37 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
         isBlocked: false,
         timeToBlockExpire: 0,
       };
+    }
+  }
+
+  /**
+   * Counts `amount` against `key`'s limit in one atomic step, or nothing
+   * when that would take it over the limit (then returns false). The window
+   * is fixed: it starts at the first count and lasts `ttlMs`. Like
+   * increment, allows when Redis is unavailable.
+   */
+  async reserve(
+    key: string,
+    amount: number,
+    ttlMs: number,
+    limit: number,
+    throttlerName: string,
+  ): Promise<boolean> {
+    try {
+      if (!this.redis.ready) throw new Error("Redis is not connected");
+      const reserved = (await this.redis.eval(
+        RESERVE,
+        1,
+        `throttle:${throttlerName}:${key}`,
+        amount,
+        ttlMs,
+        limit,
+      )) as number;
+      return reserved === 1;
+    } catch (error) {
+      this.metrics.rateLimitStorageFailures.inc();
+      this.logFailure(error);
+      return true;
     }
   }
 

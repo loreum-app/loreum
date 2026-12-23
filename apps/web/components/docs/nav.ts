@@ -32,6 +32,12 @@ export const docSections: DocSection[] = [
           "Worlds, templates, characters, locations, organizations, custom types, and custom fields.",
       },
       {
+        title: "Sheets and formulas",
+        href: "/docs/sheets",
+        summary:
+          "Design a type's fields and sheet, with dice, pools, tables, and calculated values.",
+      },
+      {
         title: "Relationships",
         href: "/docs/relationships",
         summary: "Labelled links between entities and the 3D relationship map.",
@@ -40,6 +46,12 @@ export const docSections: DocSection[] = [
         title: "Timeline",
         href: "/docs/timeline",
         summary: "Events, eras, significance, and custom calendars.",
+      },
+      {
+        title: "Maps and journeys",
+        href: "/docs/maps",
+        summary:
+          "Your own maps with pinned places, routes, journeys, and who was where over time.",
       },
       {
         title: "Lore",
@@ -61,6 +73,12 @@ export const docSections: DocSection[] = [
   {
     title: "Sharing & safety",
     pages: [
+      {
+        title: "Members and players",
+        href: "/docs/members",
+        summary:
+          "Invite players and readers, keep secrets, and leave comments and notes.",
+      },
       {
         title: "Public wiki",
         href: "/docs/public-wiki",

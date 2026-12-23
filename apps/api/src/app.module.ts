@@ -2,9 +2,14 @@ import { Module } from "@nestjs/common";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { AppConfigModule } from "./config/config.module";
+import { MembersModule } from "./members/members.module";
+import { VisibilityInterceptor } from "./world-access/visibility.interceptor";
+import { CommentsModule } from "./comments/comments.module";
+import { NotesModule } from "./notes/notes.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AuthModule } from "./auth/auth.module";
 import { ApiKeysModule } from "./api-keys/api-keys.module";
+import { WorldAccessModule } from "./world-access/world-access.module";
 import { OAuthModule } from "./oauth/oauth.module";
 import { BillingModule } from "./billing/billing.module";
 import { SearchModule } from "./search/search.module";
@@ -53,6 +58,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     // Auth + plans
     AuthModule,
     ApiKeysModule,
+    WorldAccessModule,
     BillingModule,
     OAuthModule,
 
@@ -81,11 +87,15 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     AuditModule,
     GalaxyModule,
     MapsModule,
+    MembersModule,
+    CommentsModule,
+    NotesModule,
   ],
   controllers: [AppController],
   providers: [
     { provide: APP_GUARD, useClass: AppThrottlerGuard },
     { provide: APP_INTERCEPTOR, useClass: EmailVerifiedInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: VisibilityInterceptor },
   ],
 })
 export class AppModule {}

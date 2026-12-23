@@ -29,6 +29,7 @@ function timelineEvent(
   dateValue: number,
 ): TimelineEvent {
   return {
+    secret: false,
     id,
     projectId: "project-1",
     name,
@@ -95,7 +96,10 @@ beforeAll(() => {
 beforeEach(() => {
   window.localStorage.clear();
   vi.mocked(api).mockReset();
-  vi.mocked(api).mockResolvedValue({});
+  // The card's Involved picker finds no entities; other lookups find nothing.
+  vi.mocked(api).mockImplementation(async (path: string) =>
+    path.endsWith("/entities") ? [] : {},
+  );
 });
 
 /*

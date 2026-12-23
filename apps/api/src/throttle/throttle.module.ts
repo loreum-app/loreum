@@ -14,8 +14,11 @@ class ThrottleStorageModule {}
 @Global()
 @Module({
   providers: [ClientIdentity, LiveCredentials],
-  exports: [ClientIdentity, LiveCredentials],
+  // The storage is exported for limits that count something other than
+  // requests (PlayerRenames).
+  exports: [ClientIdentity, LiveCredentials, ThrottleStorageModule],
   imports: [
+    ThrottleStorageModule,
     ThrottlerModule.forRootAsync({
       imports: [ThrottleStorageModule],
       inject: [RedisThrottlerStorage],

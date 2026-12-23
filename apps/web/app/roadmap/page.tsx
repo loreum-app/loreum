@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { tileGridClass } from "@/lib/tile-grid";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { Check, Circle, Clock } from "lucide-react";
@@ -6,6 +7,8 @@ import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import { DISCORD_INVITE_URL } from "@/lib/community";
+
+export const metadata: Metadata = { title: "Roadmap · Loreum" };
 
 type Status = "done" | "in-progress" | "planned";
 
@@ -239,7 +242,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Export",
         description:
-          "Full and incremental JSON export through the API for backups, with download links for every image; Markdown export and a download button are planned",
+          "Full and incremental JSON export through the API for backups, with download links and content fingerprints for every image file and a check of when the next full export is allowed; Markdown export and a download button are planned",
         status: "in-progress",
       },
       {
@@ -438,64 +441,66 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.13",
-    name: "Players, co-authors, and sheets",
+    name: "Players, readers, and sheets",
     description:
-      "Share a world with your players or co-authors, each with the access they need, and design stat sheets for any game.",
+      "Share a world with your players or readers, each with the access they need, and design stat sheets for any game.",
     items: [
       {
         title: "World members",
         description:
-          "Invite people to a world with an invite link and give each a role",
-        status: "planned",
+          "Invite players and readers to a world with an invite link, and choose who stays active when your plan changes",
+        status: "done",
+      },
+      {
+        title: "World types",
+        description:
+          "Make a story, a tabletop game, or a video game, each with its own names for the people in it and the settings it needs",
+        status: "done",
       },
       {
         title: "Players and their characters",
-        description: "Players edit their own characters and nothing else",
-        status: "planned",
+        description:
+          "Players read the world without its secrets and edit their own characters and nothing else",
+        status: "done",
       },
       {
         title: "Sheet designer",
         description:
-          "Lay out stat sheets for characters, units, ships, or items in any game, with pools, tables, and calculated values",
-        status: "planned",
-      },
-      {
-        title: "Quick play controls",
-        description:
-          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
-        status: "planned",
+          "Lay out stat sheets for characters, units, ships, or items in any game, with dice, pools, tables, and calculated values",
+        status: "done",
       },
       {
         title: "Comments and session notes",
         description:
-          "Discuss any page, and keep notes for each game session linked to the timeline",
-        status: "planned",
+          "Discuss any page to the table or to the GM only, keep private and party notes, and write notes for each game session linked to the timeline",
+        status: "done",
       },
       {
         title: "GM secrets",
         description:
-          "Hide secrets from players, and view the world as a player sees it",
-        status: "planned",
+          "Mark whole records secret to hide them from players and the public wiki, and view the world as a player sees it",
+        status: "done",
       },
       {
-        title: "Team plan",
+        title: "Email invitations",
         description:
-          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
-        status: "planned",
-      },
-      {
-        title: "Email notifications",
-        description: "Invitations, comments, and changes to shared worlds",
-        status: "planned",
+          "Invite people by email address; only someone who receives mail there can accept",
+        status: "done",
       },
     ],
   },
   {
     version: "v0.14",
-    name: "Maps and game design",
+    name: "Quests and dialogue",
     description:
-      "Maps, knowledge, and tools for RPG designers and game masters.",
+      "Tools for game designers and screenwriters, for branching stories and works of every kind.",
     items: [
+      {
+        title: "Work formats",
+        description:
+          "Mark a work as a novel, film, TV season, or game, and its parts are named to match, such as episodes or missions",
+        status: "planned",
+      },
       {
         title: "Quest flowchart",
         description: "A branching narrative editor built on a node graph",
@@ -507,14 +512,46 @@ const phases: RoadmapPhase[] = [
           "Conversation trees with speakers, conditions, and branching",
         status: "planned",
       },
+    ],
+  },
+  {
+    version: "v0.15",
+    name: "At the table",
+    description: "Knowledge and play tools for game masters and their players.",
+    items: [
       {
-        title: "Map layers and regions",
-        description: "Layers on a map, and drawn regions such as borders",
+        title: "Who knows what",
+        description:
+          "Track which characters know each secret, and since when, and show players only what their characters know",
         status: "planned",
       },
       {
-        title: "Who knows what",
-        description: "Track which characters know each secret, and since when",
+        title: "Secret sections",
+        description:
+          "Mark part of a page secret, and choose which players can read it",
+        status: "planned",
+      },
+      {
+        title: "Quick play controls",
+        description:
+          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+        status: "planned",
+      },
+      {
+        title: "Email notifications",
+        description: "Comments and changes to shared worlds",
+        status: "planned",
+      },
+    ],
+  },
+  {
+    version: "v0.16",
+    name: "Maps and plot structure",
+    description: "More detail on maps, and structures to plan a story with.",
+    items: [
+      {
+        title: "Map layers and regions",
+        description: "Layers on a map, and drawn regions such as borders",
         status: "planned",
       },
       {
@@ -526,7 +563,25 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.15",
+    version: "v0.17",
+    name: "Writing together",
+    description: "Co-authors who build one world side by side.",
+    items: [
+      {
+        title: "Team plan",
+        description:
+          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
+        status: "planned",
+      },
+      {
+        title: "Real-time co-editing",
+        description: "Live shared editing for co-authors",
+        status: "planned",
+      },
+    ],
+  },
+  {
+    version: "v0.18",
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
@@ -579,7 +634,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.16",
+    version: "v0.19",
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
@@ -588,11 +643,6 @@ const phases: RoadmapPhase[] = [
         description:
           "Rate limits shared across servers, request metrics, alerts when one client floods the API, and an admin dashboard of sign-ups and usage",
         status: "done",
-      },
-      {
-        title: "Real-time co-editing",
-        description: "Live shared editing for co-authors",
-        status: "planned",
       },
       {
         title: "Offline desktop app",

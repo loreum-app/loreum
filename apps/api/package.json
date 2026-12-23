@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
@@ -20,9 +20,12 @@
     "db:backfill-slugs": "tsx prisma/backfill-slugs.ts",
     "db:backfill-word-counts": "tsx prisma/backfill-word-counts.ts",
     "db:backfill-event-locations": "tsx prisma/backfill-event-locations.ts",
+    "db:backfill-actor-users": "tsx prisma/backfill-actor-users.ts",
+    "db:backfill-sheet-options": "tsx prisma/backfill-sheet-options.ts",
     "db:reset": "prisma migrate reset",
     "admin:storage": "tsx scripts/admin-storage.ts",
-    "images:backfill-variants": "tsx scripts/backfill-image-variants.ts"
+    "images:backfill-variants": "tsx scripts/backfill-image-variants.ts",
+    "images:backfill-sha256": "tsx scripts/backfill-image-sha256.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",

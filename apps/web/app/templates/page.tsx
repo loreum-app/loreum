@@ -1,22 +1,35 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { cn } from "@/lib/utils";
 import { Gamepad2, BookOpen, Rocket, Sword, Wand2, Globe } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
-import { primaryCta } from "@/components/landing/cta-styles";
+import { secondaryCta } from "@/components/landing/cta-styles";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
+
+export const metadata: Metadata = { title: "Templates · Loreum" };
 
 // Must match the 5e campaign template's attribution in the API, which the
 // SRD's CC-BY-4.0 licence requires wherever its terms are reproduced.
 const SRD_ATTRIBUTION =
   'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.';
 
-const templates = [
+interface TemplateCard {
+  icon: typeof Gamepad2;
+  title: string;
+  description: string;
+  tags: string[];
+  /** The API's key for an available template; null while it is coming soon. */
+  templateKey: string | null;
+}
+
+const templates: TemplateCard[] = [
   {
     icon: Gamepad2,
     title: "5e campaign",
     description:
       "Character sheets with ability scores and modifiers, hit points, armor class, proficiencies, conditions, spell slots, and coins. Spells, equipment, creatures, quests, and sessions as their own types, and the secrets field for GM-only information. Every field can be changed for homebrew and house rules. Compatible with fifth edition and the 5e SRD.",
     tags: ["TTRPG", "5e", "Campaign"],
-    available: true,
+    templateKey: "5e-campaign",
   },
   {
     icon: Sword,
@@ -24,7 +37,7 @@ const templates = [
     description:
       "Kinds of places and groups, custom types for magic systems and artifacts, and a numbered calendar.",
     tags: ["Novel", "Fantasy"],
-    available: true,
+    templateKey: "fantasy-novel",
   },
   {
     icon: Rocket,
@@ -32,7 +45,7 @@ const templates = [
     description:
       "Custom types for star systems, ships, weapons, species, and planets, a timeline with a custom calendar, and technology tiers as entity fields.",
     tags: ["Novel", "Sci-fi"],
-    available: false,
+    templateKey: null,
   },
   {
     icon: Wand2,
@@ -40,7 +53,7 @@ const templates = [
     description:
       "Custom types for spells, schools, components, and costs, with a relationship graph that maps spell interactions, school hierarchies, and component dependencies.",
     tags: ["Worldbuilding", "System design"],
-    available: false,
+    templateKey: null,
   },
   {
     icon: BookOpen,
@@ -48,7 +61,7 @@ const templates = [
     description:
       "Custom types for suspects, clues, and evidence, a timeline for alibis and events, and a storyboard built for non-linear reveals, with red herrings tracked as tagged entities.",
     tags: ["Novel", "Mystery"],
-    available: false,
+    templateKey: null,
   },
   {
     icon: Globe,
@@ -56,7 +69,7 @@ const templates = [
     description:
       "Regions with sub-locations, NPCs with stat blocks, quest chains as plotlines, and item and weapon databases, built for game design documents and level planning.",
     tags: ["Game design", "Open world"],
-    available: false,
+    templateKey: null,
   },
 ];
 
@@ -121,7 +134,7 @@ export default function TemplatesPage() {
               <div className="flex items-start justify-between gap-4">
                 <t.icon aria-hidden className="size-5 text-signal" />
                 <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
-                  {t.available ? "Available" : "Coming soon"}
+                  {t.templateKey ? "Available" : "Coming soon"}
                 </span>
               </div>
               <h3 className="mt-5 text-lg tracking-[-0.02em]">{t.title}</h3>
@@ -138,6 +151,14 @@ export default function TemplatesPage() {
                   </span>
                 ))}
               </div>
+              {t.templateKey && (
+                <CreateWorldLink
+                  templateKey={t.templateKey}
+                  className={cn(secondaryCta, "mt-5 w-full")}
+                >
+                  Create world with this template
+                </CreateWorldLink>
+              )}
             </li>
           ))}
         </ul>
@@ -151,12 +172,10 @@ export default function TemplatesPage() {
           Start your world
         </h2>
         <p className="mx-auto mt-3 max-w-[56ch] leading-relaxed text-muted-foreground">
-          Choose a template or a blank world when you create a project.
+          Choose a template or a blank world when you create it.
         </p>
         <div className="mt-8">
-          <Link href="/auth/signup" className={primaryCta}>
-            Create a world
-          </Link>
+          <CreateWorldLink>Create a world</CreateWorldLink>
         </div>
       </SignalFrame>
     </div>

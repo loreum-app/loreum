@@ -128,13 +128,15 @@ export async function assertEntitiesInProject(
   prisma: Prisma.TransactionClient,
   projectId: string,
   ids: string[],
+  /** Records the writer may not see, which count as missing. */
+  hidden: (id: string) => boolean = () => false,
 ): Promise<void> {
   if (!ids.length) return;
   const found = await prisma.entity.findMany({
     where: { id: { in: ids }, projectId },
     select: { id: true },
   });
-  const known = new Set(found.map((e) => e.id));
+  const known = new Set(found.map((e) => e.id).filter((id) => !hidden(id)));
   const missing = ids.filter((id) => !known.has(id));
   if (missing.length) {
     throw new BadRequestException(

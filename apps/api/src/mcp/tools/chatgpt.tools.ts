@@ -100,10 +100,11 @@ export function registerChatGptTools(
       }),
     },
     async ({ query }) => {
-      const { results } = await deps.search.search(ctx.projectId, {
-        q: query,
-        limit: 20,
-      });
+      const { results } = await deps.search.search(
+        ctx.projectId,
+        { q: query, limit: 20 },
+        await reg.visibility(),
+      );
       return structuredResult({ results: results.map(toHit) });
     },
   );
@@ -121,9 +122,14 @@ export function registerChatGptTools(
     },
     async ({ id }) => {
       const { kind, key } = parseDocId(id);
+      // Each record is redacted before its text is written, so the text
+      // holds only what the reader may see.
+      const visibility = await reg.visibility();
 
       if (kind === "entity") {
-        const e = await deps.entities.findBySlugWithHub(ctx.projectId, key);
+        const e = visibility.redact(
+          await deps.entities.findBySlugWithHub(ctx.projectId, key, visibility),
+        );
         const relations = [
           ...e.sourceRelationships.map(({ targetEntity, ...r }) =>
             relationshipFromSide(r, "source", targetEntity),
@@ -185,7 +191,9 @@ export function registerChatGptTools(
       }
 
       if (kind === "lore") {
-        const a = await deps.lore.findBySlug(ctx.projectId, key);
+        const a = visibility.redact(
+          await deps.lore.findBySlug(ctx.projectId, key),
+        );
         return structuredResult({
           id,
           title: a.title,
@@ -201,7 +209,9 @@ export function registerChatGptTools(
       }
 
       if (kind === "timeline") {
-        const ev = await deps.timeline.findById(ctx.projectId, key);
+        const ev = visibility.redact(
+          await deps.timeline.findById(ctx.projectId, key, visibility),
+        );
         const text =
           `# ${ev.name}\n\nDate: ${ev.date}${ev.endDate ? ` – ${ev.endDate}` : ""}\nSignificance: ${ev.significance}` +
           (ev.era ? `\nEra: ${ev.era.name}` : "") +
@@ -225,7 +235,9 @@ export function registerChatGptTools(
         });
       }
 
-      const s = await deps.storyboard.findSceneById(ctx.projectId, key);
+      const s = visibility.redact(
+        await deps.storyboard.findSceneById(ctx.projectId, key),
+      );
       const title = s.title ?? `Scene ${s.sequenceNumber}`;
       const text =
         `# ${title}\n\n${s.chapter.work.title} › ${s.chapter.title}` +

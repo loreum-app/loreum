@@ -35,6 +35,7 @@ const custom: TimelineConfig = {
 
 function event(id: string, fields: Partial<TimelineEvent> = {}): TimelineEvent {
   return {
+    secret: false,
     id,
     projectId: "p",
     name: id,

@@ -67,10 +67,18 @@ export class BillingService {
 
   /** The account page's billing section. */
   async summary(userId: string) {
-    const [entitlements, subscription, overLimit] = await Promise.all([
+    const [
+      entitlements,
+      subscription,
+      overLimit,
+      membersOverLimit,
+      worldAllowance,
+    ] = await Promise.all([
       this.entitlements.summary(userId),
       this.prisma.subscription.findUnique({ where: { userId } }),
       this.planLimits.notice(userId),
+      this.planLimits.membersNotice(userId),
+      this.planLimits.worldAllowance(userId),
     ]);
     const paid = subscription !== null && paysForPlan(subscription);
     return {
@@ -91,6 +99,8 @@ export class BillingService {
       canManageBilling:
         this.config.billing.enabled && subscription?.externalCustomerId != null,
       overLimit,
+      membersOverLimit,
+      worldAllowance,
     };
   }
 
@@ -105,8 +115,11 @@ export class BillingService {
   async startCheckout(
     userId: string,
     interval: BillingInterval,
+    /** A path on the web app to come back to, from normalizeReturnTo. */
+    returnTo?: string,
   ): Promise<{ url: string }> {
     const { stripe, settings } = this.client();
+    const returnUrls = checkoutReturnUrls(this.config.webUrl, returnTo);
     const session = await this.prisma.$transaction(async (tx) => {
       await lockAccount(tx, userId);
       const customer = await this.customerFor(tx, userId, stripe);
@@ -131,8 +144,8 @@ export class BillingService {
           billing_address_collection: "required",
           customer_update: { address: "auto", name: "auto" },
           subscription_data: { metadata: { userId } },
-          success_url: `${this.config.webUrl}/account?checkout=success#plan`,
-          cancel_url: `${this.config.webUrl}/pricing`,
+          success_url: returnUrls.success,
+          cancel_url: returnUrls.cancel,
         }),
       );
     }, STRIPE_TRANSACTION_OPTIONS);
@@ -633,6 +646,26 @@ export class BillingService {
       );
     }
   }
+}
+
+/**
+ * Where Stripe sends the browser after checkout: back to `returnTo` with
+ * checkout=success added, or to it unchanged when the customer cancels.
+ * Without one, the account page's plan section and the pricing page.
+ */
+function checkoutReturnUrls(
+  webUrl: string,
+  returnTo: string | undefined,
+): { success: string; cancel: string } {
+  if (returnTo === undefined) {
+    return {
+      success: `${webUrl}/account?checkout=success#plan`,
+      cancel: `${webUrl}/pricing`,
+    };
+  }
+  const success = new URL(`${webUrl}${returnTo}`);
+  success.searchParams.set("checkout", "success");
+  return { success: success.toString(), cancel: `${webUrl}${returnTo}` };
 }
 
 /** Why an account on a complimentary plan can't start a checkout. */

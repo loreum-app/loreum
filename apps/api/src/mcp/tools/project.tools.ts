@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PROJECT_THEMES } from "../../projects/dto/project-theme";
+import { WORLD_KINDS } from "../../projects/dto/update-project.dto";
 import { ProjectsService } from "../../projects/projects.service";
 import { SEARCH_KINDS, SearchService } from "../../search/search.service";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
@@ -9,7 +10,7 @@ import {
   TYPE_COLOR_MESSAGE,
   TYPE_COLOR_PATTERN,
 } from "../../common/validation/type-color";
-import { fieldDefinitionSchema } from "./entity.tools";
+import { fieldDefinitionSchema, showSheetOnWikiArg } from "./entity.tools";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
@@ -19,7 +20,14 @@ import {
   HTTP_URL,
   URL_MAX,
 } from "../../profiles/profile-rules";
-import { ToolRegistrar, limitArg, textResult, typeName } from "../tool-utils";
+import {
+  ToolRegistrar,
+  limitArg,
+  mcpViewer,
+  textResult,
+  typeName,
+} from "../tool-utils";
+import { WorldAccessService } from "../../world-access/world-access.service";
 
 export function registerProjectTools(
   reg: ToolRegistrar,
@@ -41,7 +49,7 @@ export function registerProjectTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.projects.getSummary(ctx.projectId),
+    async () => deps.projects.getSummary(ctx.projectId, await reg.visibility()),
   );
 
   reg.tool(
@@ -67,7 +75,11 @@ export function registerProjectTools(
       }),
     },
     async ({ query, types, limit }) =>
-      deps.search.search(ctx.projectId, { q: query, types, limit }),
+      deps.search.search(
+        ctx.projectId,
+        { q: query, types, limit },
+        await reg.visibility(),
+      ),
   );
 
   reg.tool(
@@ -79,7 +91,8 @@ export function registerProjectTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.entityTypes.findAllByProject(ctx.projectId),
+    async () =>
+      deps.entityTypes.findAllByProject(ctx.projectId, await reg.visibility()),
   );
 
   reg.tool(
@@ -103,7 +116,8 @@ export function registerProjectTools(
       access: "read",
       input: z.object({}),
     },
-    async () => deps.tags.findAllByProject(ctx.projectId),
+    async () =>
+      deps.tags.findAllByProject(ctx.projectId, await reg.visibility()),
   );
 }
 
@@ -189,6 +203,7 @@ export function registerProjectWriteTools(
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
     tags: TagsService;
+    worldAccess: WorldAccessService;
   },
 ) {
   reg.operation(
@@ -206,6 +221,7 @@ export function registerProjectWriteTools(
         icon: iconArg,
         color: typeColorArg.optional(),
         fieldSchema: typeFieldSchemaArg,
+        showSheetOnWiki: showSheetOnWikiArg,
       }),
     },
     async (input) =>
@@ -216,7 +232,7 @@ export function registerProjectWriteTools(
     "update_entity_type",
     {
       description:
-        "Rename a custom entity type or change its description, icon, color, or field schema. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
+        "Rename a custom entity type or change its description, icon, color, field schema, or whether the public wiki shows its sheet. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
         name: z.string().min(1).max(50).optional(),
@@ -228,6 +244,7 @@ export function registerProjectWriteTools(
         icon: iconArg,
         color: typeColorArg.optional(),
         fieldSchema: typeFieldSchemaArg,
+        showSheetOnWiki: showSheetOnWikiArg,
       }),
     },
     async ({ slug, ...dto }) =>
@@ -267,6 +284,8 @@ export function registerProjectWriteTools(
       description:
         "How many entities a custom type holds, and how many relationships, timeline links, lore mentions, scene appearances, and tags would be destroyed if those entities were deleted with it. Call this before deleting the type with entities='delete'.",
       access: "read",
+      // It counts hidden records, as its REST route ("read-all") does.
+      roles: "authors",
       input: z.object({
         slug: z.string().describe("Slug of the type to inspect"),
       }),
@@ -353,7 +372,7 @@ export function registerProjectWriteTools(
     "update_project",
     {
       description:
-        "Change this world's name, description, visibility, theme, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public. Theme changes the world's look and is not recorded in history.",
+        "Change this world's name, description, visibility, theme, type, or whether characters use pronouns. Renaming changes the project slug and therefore its URLs. Visibility PUBLIC publishes the world's wiki to anyone, UNLISTED shares it by direct link, PRIVATE keeps it to the owner — confirm with the user before making a world public. Theme changes the world's look and is not recorded in history.",
       input: z.object({
         name: z.string().min(1).max(100).optional(),
         description: z
@@ -374,12 +393,29 @@ export function registerProjectWriteTools(
           .describe(
             "Whether characters have pronouns. Off by default; while off, pronouns can't be written or read. Turning it off keeps saved pronouns. It's a plain setting with no history entry.",
           ),
+        kind: z
+          .enum(WORLD_KINDS)
+          .optional()
+          .describe(
+            "The world's type: STORY (the default, with Authors and Readers), TABLETOP for a game played at a table (GMs and Players), or VIDEO_GAME (Designers and Readers). A plain setting with no history entry.",
+          ),
+        playersSeePartySheets: z
+          .boolean()
+          .optional()
+          .describe(
+            "In a TABLETOP world, whether players see the whole sheet of each other's characters. On by default. A player always sees their own characters' sheets. A plain setting with no history entry.",
+          ),
+        playersSeeNpcSheets: z
+          .boolean()
+          .optional()
+          .describe(
+            "In a TABLETOP world, whether players see the whole sheet of characters no player has (NPCs). Off by default; while off they see only the summary fields. To hide an NPC altogether, mark it secret. A plain setting with no history entry.",
+          ),
       }),
     },
     async (input) =>
       deps.projects.update(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+        await mcpViewer(deps.worldAccess, ctx, "admin"),
         input,
         auditContextFromMcp(ctx),
       ),
@@ -393,8 +429,7 @@ export function registerProjectWriteTools(
     },
     async ({ kind, name, url }) =>
       deps.projects.saveCredit(
-        await deps.projects.currentSlug(ctx.projectId),
-        ctx.ownerId,
+        await mcpViewer(deps.worldAccess, ctx, "admin"),
         { kind, name: trimToNull(name), url: trimToNull(url) },
         auditContextFromMcp(ctx),
       ),

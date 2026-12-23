@@ -1,3 +1,4 @@
+import type { WorldKind } from "../members";
 import type { BuiltInEntityType } from "../entity-types";
 import type { FieldDefinition } from "../entity-types/types";
 import type { ProjectTheme, ProjectVisibility } from "../projects";
@@ -22,6 +23,11 @@ export interface TemplateCustomType {
   icon: string;
   color: string;
   fields: TemplateField[];
+  /**
+   * False when a new world starts with the type's sheet hidden from players
+   * and the public wiki. Left out, the sheet is shown.
+   */
+  showSheetOnWiki?: boolean;
 }
 
 export interface TemplateBuiltInType {
@@ -60,6 +66,8 @@ export interface WorldTemplate {
   summary: string;
   /** Licence attribution to show wherever the template's content is shown. */
   attribution: string | null;
+  /** Whether worlds made from it are stories or games. */
+  worldKind: WorldKind;
   builtInTypes: Partial<Record<BuiltInEntityType, TemplateBuiltInType>>;
   /** Created in this order; a refersTo names an earlier type. */
   customTypes: TemplateCustomType[];
@@ -77,6 +85,8 @@ export interface WorldTemplateSummary {
   name: string;
   summary: string;
   attribution: string | null;
+  /** The kind the new-world page selects for the template; the owner can change it. */
+  worldKind: WorldKind;
   customTypes: { name: string; icon: string; color: string }[];
   firstEntities: TemplateFirstEntity[];
 }
@@ -86,4 +96,6 @@ export interface CreateWorldFromTemplateRequest {
   description?: string;
   visibility?: ProjectVisibility;
   theme?: ProjectTheme;
+  /** Defaults to the template's worldKind. */
+  kind?: WorldKind;
 }

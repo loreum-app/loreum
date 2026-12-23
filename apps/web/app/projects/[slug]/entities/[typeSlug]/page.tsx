@@ -1,12 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
-import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
+import { designerPath } from "@/lib/sheet-designer";
 import { Plus, PackageOpen } from "lucide-react";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
@@ -72,7 +73,6 @@ export default function CustomTypePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [fieldsOpen, setFieldsOpen] = useState(false);
   const readOnly = useWorldReadOnly();
 
   // A slug that names no type, once the types have loaded, leads home.
@@ -172,9 +172,12 @@ export default function CustomTypePage() {
         actions={
           untyped || readOnly ? undefined : (
             <>
-              <Button variant="outline" onClick={() => setFieldsOpen(true)}>
-                Fields
-              </Button>
+              <Link
+                href={designerPath(params.slug, itemType.slug)}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Fields and sheet
+              </Link>
               {newButton}
             </>
           )
@@ -221,6 +224,7 @@ export default function CustomTypePage() {
               imageUrl: entity.imageUrl ?? null,
               imageCrop: entity.imageCrop ?? null,
               facts: rowFacts(itemType, entity),
+              secret: entity.secret,
             }))}
           />
         )}
@@ -234,16 +238,6 @@ export default function CustomTypePage() {
         itemTypeId={itemType.id}
         onCreated={handleCreated}
       />
-
-      {!untyped && (
-        <EntityFieldSchemaDialog
-          open={fieldsOpen}
-          onOpenChange={setFieldsOpen}
-          projectSlug={params.slug}
-          target={{ kind: "customType", typeSlug: itemType.slug }}
-          entityTypeLabel={itemType.name}
-        />
-      )}
     </div>
   );
 }

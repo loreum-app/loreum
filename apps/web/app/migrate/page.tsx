@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { cn } from "@/lib/utils";
 import { tileGridClass } from "@/lib/tile-grid";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
@@ -7,6 +8,8 @@ import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import { DISCORD_INVITE_URL } from "@/lib/community";
+
+export const metadata: Metadata = { title: "Migrate · Loreum" };
 
 const guides = [
   {

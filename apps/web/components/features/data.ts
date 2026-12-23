@@ -5,6 +5,7 @@ import {
   Globe,
   Key,
   Map,
+  MapPinned,
   Network,
   PenTool,
   ScrollText,
@@ -21,6 +22,7 @@ export type FeatureSlug =
   | "entities"
   | "knowledge-graph"
   | "timeline"
+  | "maps"
   | "lore"
   | "storyboard"
   | "style-guide"
@@ -41,7 +43,8 @@ export interface Feature {
   lede: string;
   capabilities: { title: string; body: string }[];
   related: FeatureSlug[];
-  docs: { label: string; href: string };
+  /** The feature's guide, for features that have one in the docs. */
+  docs?: { label: string; href: string };
 }
 
 export const features: Feature[] = [
@@ -60,7 +63,7 @@ export const features: Feature[] = [
       },
       {
         title: "Your own fields",
-        body: "Add custom fields to characters, locations, and organizations: text, long text, number, yes or no, single or multiple choice, date, link, or a reference to another entity. Values are checked against their type when you save.",
+        body: "Add custom fields to characters, locations, organizations, and your own types: text, long text, number, yes or no, single or multiple choice, date, link, a reference to another entity, dice, pools such as hit points, tables, and values calculated from a formula. Values are checked against their type when you save.",
       },
       {
         title: "Your own types",
@@ -147,6 +150,55 @@ export const features: Feature[] = [
     ],
     related: ["storyboard", "entities", "knowledge-graph"],
     docs: { label: "Timeline", href: "/docs/timeline" },
+  },
+  {
+    slug: "maps",
+    aboutAnchor: "maps",
+    title: "Maps and journeys",
+    icon: MapPinned,
+    summary: "Places pinned on your own maps, with travel over time",
+    headline: "See where everyone was at any point in the story.",
+    lede: "You can upload a map of your world and pin your locations on it. As you move through the story's time, the map shows the events and scenes at each place, where each character is, and the journeys under way.",
+    capabilities: [
+      {
+        title: "Your own map images",
+        body: "Upload a PNG, JPEG, WebP, or GIF image as a map, pin your locations on it, and drag a pin to move it. When a map shows one place, such as a city, that place's pins on other maps open its map.",
+      },
+      {
+        title: "Who was where, and when",
+        body: "Move the time slider or press play, and the map shows the events and scenes near that moment and where each character is. You can follow a character to see the path they took, and choose whether to show the dead where they died.",
+      },
+      {
+        title: "Routes between places",
+        body: "Draw a route from one pin to another through as many points as you need. When a character travels between those two places, the app draws their path along the route.",
+      },
+      {
+        title: "Journeys",
+        body: "Record a group leaving one place on a date and draw the way they take. They arrive on a date, after a length of time, or when an event starts, and you can create the arrival event as you record the journey. As the time changes, the travelers move along the way.",
+      },
+      {
+        title: "Waypoints",
+        body: "When a journey ends somewhere new, you can mark the place as a waypoint. Maps draw waypoints as small dots, and lists of places leave them out.",
+      },
+      {
+        title: "Scale and distances",
+        body: "Give a map a scale by clicking two points whose distance you know, in any unit. The app then shows how long routes and journeys are, suggests a journey's length from the travelers' pace, and lets you measure along any line.",
+      },
+      {
+        title: "Choose what the map shows",
+        body: "Turn routes, journeys, place names, and people's names on or off, or show only the people you pick.",
+      },
+      {
+        title: "Shared and safe to change",
+        body: "Maps appear on your public wiki, where readers can move through time without editing. Read-only worlds show their maps without the editing tools, and every change to a map is recorded in the change history, where you can undo it.",
+      },
+      {
+        title: "Readable by AI",
+        body: "MCP clients can read your maps and where characters are at a given time, and with write access they can create maps, pin places, and draw routes.",
+      },
+    ],
+    related: ["timeline", "entities", "public-wiki"],
+    docs: { label: "Maps and journeys", href: "/docs/maps" },
   },
   {
     slug: "lore",
@@ -250,7 +302,7 @@ export const features: Feature[] = [
       },
       {
         title: "Secrets stay secret",
-        body: "Each entity's secrets field never leaves your workspace, so you can share a world with players without spoiling its twists.",
+        body: "Each entity's secrets field stays off the wiki, and you can mark whole records secret, so you can share a world with readers without spoiling its twists.",
       },
       {
         title: "Everything linked",
@@ -274,8 +326,8 @@ export const features: Feature[] = [
     lede: "Loreum runs a remote MCP server. Connect Claude, Cursor, or any MCP client with one URL per world, approve read or read-and-write access, and your assistant can search, read, and write your world.",
     capabilities: [
       {
-        title: "47 tools",
-        body: "21 tools for reading and 26 for writing cover search, entities and custom types, relationships, the timeline and eras, lore, the storyboard, the style guide, and world settings.",
+        title: "48 tools",
+        body: "30 tools for reading and 18 for writing cover search, entities and custom types, relationships, the timeline and eras, maps, lore, the storyboard, the style guide, comments and notes, and world settings.",
       },
       {
         title: "One URL per world",

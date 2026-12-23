@@ -2,6 +2,7 @@ import { Controller, Get, Header, Param } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
 import { AppConfig } from "../config/app.config";
 import { MCP_SCOPES } from "./oauth.types";
+import { WorldAccess } from "../world-access/world-access.decorator";
 
 /**
  * OAuth discovery documents. Served at the origin root (excluded from the
@@ -35,6 +36,7 @@ export class WellKnownController {
    * project's MCP URL is its own audience. Not served for the project-less
    * legacy endpoint: OAuth tokens are always bound to a project.
    */
+  @WorldAccess("public")
   @Get("oauth-protected-resource/v1/mcp/:projectSlug")
   @Header("Cache-Control", "public, max-age=300")
   protectedResource(@Param("projectSlug") projectSlug: string) {

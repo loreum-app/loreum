@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+
+export const metadata: Metadata = { title: "Blog · Loreum" };
 
 const posts = [
   {

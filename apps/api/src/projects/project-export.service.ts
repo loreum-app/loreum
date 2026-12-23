@@ -1,13 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
-import {
-  BadRequestException,
-  GoneException,
-  HttpException,
-  HttpStatus,
-  Injectable,
-  Logger,
-  ServiceUnavailableException,
-} from "@nestjs/common";
+import { HttpException, HttpStatus, Injectable, Logger } from "@nestjs/common";
 import type { Response } from "express";
 import { Prisma } from "../../generated/prisma/client";
 import type {
@@ -51,6 +43,43 @@ const EXPORT_IDLE_MS = 60_000;
 // and project.
 const LEASE_MARGIN_MS = EXPORT_IDLE_MS + 30_000;
 
+/**
+ * The `error` code in the body of each export refusal, stable for clients;
+ * docs/API_REFERENCE.md lists them.
+ */
+export type ExportRefusalCode =
+  | "export_running"
+  | "server_busy"
+  | "full_export_used"
+  | "full_export_starts_used"
+  | "cursor_too_old"
+  | "cursor_invalid";
+
+/** The full export limits of a project as Redis reports them. */
+type FullExportLimits =
+  | { state: "allowed"; startsUsed: number }
+  | {
+      state: "refused";
+      reason: "full_export_used" | "full_export_starts_used";
+      /** Milliseconds until a full export is allowed. */
+      waitMs: number;
+      startsUsed: number;
+    }
+  | { state: "unknown" };
+
+/** What GET /projects/:slug/export/allowance answers. */
+export interface FullExportAllowance {
+  /** `unknown` while the limits cannot be read. */
+  state: "allowed" | "refused" | "unknown";
+  /** The code a full export would be refused with now, else null. */
+  reason: "full_export_used" | "full_export_starts_used" | null;
+  /** When a full export is next allowed, while refused; else null. */
+  nextAllowedAt: string | null;
+  /** Full exports started in the last 24 hours, completed or not. */
+  startsUsed: number | null;
+  startsRemaining: number | null;
+}
+
 type Tx = Prisma.TransactionClient;
 type IdWhere = { id: { gt: string } } | { id: { in: string[] } };
 
@@ -59,7 +88,26 @@ interface Section {
   key: string;
   /** Incremental exports send only changed rows; others always send all. */
   incremental: boolean;
-  read(tx: Tx, projectId: string, where: IdWhere): Promise<{ id: string }[]>;
+  /** `caller` is the user exporting; see memberNotes. */
+  read(
+    tx: Tx,
+    projectId: string,
+    where: IdWhere,
+    caller: string,
+  ): Promise<{ id: string }[]>;
+}
+
+/**
+ * The members' notes an export holds: every shared note, and the exporter's
+ * own private notes. Another member's private note is theirs alone, and the
+ * owner can't read it in the export either (see NotesService).
+ */
+function exportedNotes(projectId: string, caller: string) {
+  return {
+    projectId,
+    deletedAt: null,
+    OR: [{ audience: { not: "PRIVATE" as const } }, { authorUserId: caller }],
+  };
 }
 
 const byId = { id: "asc" } as const;
@@ -76,7 +124,10 @@ const EXPORTED_IMAGE = {
   height: true,
   createdAt: true,
   storageKey: true,
-  variants: { select: { width: true, byteSize: true, storageKey: true } },
+  sha256: true,
+  variants: {
+    select: { width: true, byteSize: true, storageKey: true, sha256: true },
+  },
 } as const;
 
 const SECTIONS: Section[] = [
@@ -241,6 +292,29 @@ const SECTIONS: Section[] = [
         orderBy: byId,
         take: ROW_BATCH,
         include: { placements: AS_STORED, routes: true },
+      }),
+  },
+  // Comments and notes aren't in the world's history, so every export sends
+  // them whole. Deleted comments stay, without their text, as the head of
+  // their replies.
+  {
+    key: "comments",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.comment.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "memberNotes",
+    incremental: false,
+    read: (tx, projectId, where, caller) =>
+      tx.memberNote.findMany({
+        where: { ...exportedNotes(projectId, caller), ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
       }),
   },
 ];
@@ -453,7 +527,9 @@ export class ProjectExportService {
     }
     if (this.running >= MAX_CONCURRENT_EXPORTS) {
       res.setHeader("Retry-After", "30");
-      throw new ServiceUnavailableException(
+      throw exportRefusal(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        "server_busy",
         "Too many exports are running on this server. Try again in a minute.",
       );
     }
@@ -530,7 +606,7 @@ export class ProjectExportService {
     tx: Tx,
     projectId: string,
     since: bigint | null,
-    options: { ifNoneMatch?: string; since?: string },
+    options: { caller: string; ifNoneMatch?: string; since?: string },
     res: Response,
     deadline: number,
   ): Promise<"not-modified" | "sent"> {
@@ -547,7 +623,7 @@ export class ProjectExportService {
     const cursor = BigInt(snapshot!.xmin);
     const exportedAt = new Date();
     if (since !== null) await this.assertHistoryReaches(tx, projectId, since);
-    const etag = await this.etag(tx, projectId);
+    const etag = await this.etag(tx, projectId, options.caller);
     if (options.ifNoneMatch === etag) {
       res.setHeader("ETag", etag);
       res.setHeader("Cache-Control", "private, no-cache");
@@ -595,6 +671,7 @@ export class ProjectExportService {
       const written = await this.writeSection(
         tx,
         projectId,
+        options.caller,
         section,
         only,
         out,
@@ -613,6 +690,7 @@ export class ProjectExportService {
   private async writeSection(
     tx: Tx,
     projectId: string,
+    caller: string,
     section: Section,
     only: string[] | null,
     out: JsonWriter,
@@ -630,14 +708,19 @@ export class ProjectExportService {
     if (only) {
       for (let i = 0; i < only.length; i += ROW_BATCH) {
         const chunk = only.slice(i, i + ROW_BATCH);
-        await emit(await section.read(tx, projectId, { id: { in: chunk } }));
+        await emit(
+          await section.read(tx, projectId, { id: { in: chunk } }, caller),
+        );
       }
     } else {
       let after = "";
       for (;;) {
-        const rows = await section.read(tx, projectId, {
-          id: { gt: after },
-        });
+        const rows = await section.read(
+          tx,
+          projectId,
+          { id: { gt: after } },
+          caller,
+        );
         await emit(rows);
         if (rows.length < ROW_BATCH) break;
         after = rows[rows.length - 1]!.id;
@@ -710,7 +793,7 @@ export class ProjectExportService {
     image: Prisma.ImageGetPayload<{ select: typeof EXPORTED_IMAGE }>,
     expiresIn: number,
   ) {
-    const { storageKey, variants, ...fields } = image;
+    const { storageKey, sha256, variants, ...fields } = image;
     const link = (key: string) => this.images.downloadUrl(key, expiresIn);
     return {
       ...fields,
@@ -723,6 +806,7 @@ export class ProjectExportService {
           width: image.width,
           height: image.height,
           etag: `"${image.id}"`,
+          sha256,
           downloadUrl: await link(storageKey),
         },
         ...(await Promise.all(
@@ -734,6 +818,7 @@ export class ProjectExportService {
               byteSize: variant.byteSize,
               width: variant.width,
               etag: `"${image.id}@w${variant.width}"`,
+              sha256: variant.sha256,
               downloadUrl: await link(variant.storageKey),
             })),
         )),
@@ -878,6 +963,50 @@ export class ProjectExportService {
   }
 
   /**
+   * Whether the project may have a full export now, for a client planning
+   * its next one. It reads the same Redis state, through the same check, as
+   * the export's own refusal, and changes nothing. While Redis cannot
+   * answer, the state is `unknown`: the export itself is then allowed (see
+   * checkFullExportLimits), but saying so would promise what the limits may
+   * not allow once Redis is back.
+   */
+  async fullExportAllowance(projectId: string): Promise<FullExportAllowance> {
+    const now = Date.now();
+    const limits = await this.fullExportLimits(projectId, now, {
+      claimStart: false,
+    });
+    if (limits.state === "unknown") {
+      return {
+        state: "unknown",
+        reason: null,
+        nextAllowedAt: null,
+        startsUsed: null,
+        startsRemaining: null,
+      };
+    }
+    const startsRemaining = Math.max(
+      0,
+      MAX_FULL_EXPORT_STARTS - limits.startsUsed,
+    );
+    if (limits.state === "allowed") {
+      return {
+        state: "allowed",
+        reason: null,
+        nextAllowedAt: null,
+        startsUsed: limits.startsUsed,
+        startsRemaining,
+      };
+    }
+    return {
+      state: "refused",
+      reason: limits.reason,
+      nextAllowedAt: new Date(now + limits.waitMs).toISOString(),
+      startsUsed: limits.startsUsed,
+      startsRemaining,
+    };
+  }
+
+  /**
    * Refuses a full export with 429 and the seconds until another is allowed
    * while its project has had a completed full export in the last day, or
    * has started MAX_FULL_EXPORT_STARTS. With `countStart`, for a full export
@@ -891,26 +1020,51 @@ export class ProjectExportService {
     res: Response,
     { countStart }: { countStart: boolean },
   ) {
-    let refusal: [number, number];
+    const limits = await this.fullExportLimits(projectId, Date.now(), {
+      claimStart: countStart,
+    });
+    if (limits.state === "refused") throw fullExportRefused(res, limits);
+  }
+
+  /**
+   * The project's full export limits at `now`, the one check behind both
+   * the export's refusal and fullExportAllowance. With `claimStart`, an
+   * allowed export counts as a start in the same Redis call. `unknown` when
+   * Redis cannot answer.
+   */
+  private async fullExportLimits(
+    projectId: string,
+    now: number,
+    { claimStart }: { claimStart: boolean },
+  ): Promise<FullExportLimits> {
+    let answer: [number, number, number];
     try {
-      if (!this.redis.ready) return;
-      refusal = (await this.redis.eval(
-        countStart ? CLAIM_FULL_EXPORT_START : FULL_EXPORT_REFUSAL,
+      if (!this.redis.ready) return { state: "unknown" };
+      answer = (await this.redis.eval(
+        claimStart ? CLAIM_FULL_EXPORT_START : FULL_EXPORT_STATUS,
         2,
         fullExportKey(projectId),
         fullExportStartsKey(projectId),
-        Date.now(),
+        now,
         FULL_EXPORT_INTERVAL_MS,
         MAX_FULL_EXPORT_STARTS,
         randomUUID(),
-      )) as [number, number];
+        `(${now - FULL_EXPORT_INTERVAL_MS}`,
+      )) as [number, number, number];
     } catch (error) {
       this.logger.warn(
-        `Could not check the full export limits, allowing it: ${(error as Error).message}`,
+        `Could not read project ${projectId}'s full export limits: ${(error as Error).message}`,
       );
-      return;
+      return { state: "unknown" };
     }
-    if (refusal[0] !== 0) throw fullExportRefused(res, refusal);
+    const [limit, waitMs, startsUsed] = answer;
+    if (limit === 0) return { state: "allowed", startsUsed };
+    return {
+      state: "refused",
+      reason: limit === 1 ? "full_export_used" : "full_export_starts_used",
+      waitMs: Math.max(waitMs, 0),
+      startsUsed,
+    };
   }
 
   /** Uses the project's completed full export for the next day. */
@@ -989,7 +1143,9 @@ export class ProjectExportService {
    * for this project (400 otherwise) and that it is recent enough (410).
    */
   private readCursor(token: string, projectId: string): bigint {
-    const invalid = new BadRequestException(
+    const invalid = exportRefusal(
+      HttpStatus.BAD_REQUEST,
+      "cursor_invalid",
       "since must be the cursor of an earlier export of this project.",
     );
     const [payload, signature, extra] = token.split(".");
@@ -1070,7 +1226,11 @@ export class ProjectExportService {
    * an older entry, changes it too. Retention pruning also changes it, which
    * costs at most an unneeded 200.
    */
-  private async etag(tx: Tx, projectId: string): Promise<string> {
+  private async etag(
+    tx: Tx,
+    projectId: string,
+    caller: string,
+  ): Promise<string> {
     const inProject = { projectId };
     const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
       SELECT count(*)::int AS entries,
@@ -1158,9 +1318,29 @@ export class ProjectExportService {
         _count: true,
         _max: { createdAt: true },
       }),
+      comments: await tx.comment.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      // Only the notes this export holds, so another member's private
+      // writing doesn't show through the ETag.
+      memberNotes: await tx.memberNote.aggregate({
+        where: exportedNotes(projectId, caller),
+        _count: true,
+        _max: { updatedAt: true },
+      }),
       // The variant backfill stores copies without touching their image.
       imageVariants: await tx.imageVariant.count({
         where: { image: inProject },
+      }),
+      // The fingerprint backfill fills in sha256 without touching anything
+      // else either.
+      fingerprintedImages: await tx.image.count({
+        where: { ...inProject, sha256: { not: null } },
+      }),
+      fingerprintedVariants: await tx.imageVariant.count({
+        where: { image: inProject, sha256: { not: null } },
       }),
     };
     const hash = createHash("sha256").update(JSON.stringify(fingerprint));
@@ -1226,27 +1406,33 @@ function sentInFull(res: Response): Promise<boolean> {
 /** Renews the client's cursor on a 304; a 200 carries it in the body. */
 const CURSOR_HEADER = "Loreum-Export-Cursor";
 
-// Which full export limit refuses one now, and the milliseconds until it
-// allows one: {0, 0} when neither does; {1, wait} after a completed full
-// export in the interval; {2, wait} when the interval holds the most starts.
-// KEYS: completed key, starts key. ARGV: now, interval, max starts.
-const FULL_EXPORT_LIMIT = `
+// The full export limits as they stand, changing nothing. Returns
+// {0, 0, used} while a full export is allowed, {1, wait, used} after a
+// completed full export in the interval, and {2, wait, used} while the
+// interval holds the most starts; `wait` is the milliseconds until one is
+// allowed and `used` the starts in the interval. KEYS: completed key, starts
+// key. ARGV: now, interval, max starts, an id for the start (used only by
+// CLAIM_FULL_EXPORT_START), and the exclusive lower bound of the interval's
+// starts, "(" followed by now minus the interval.
+const FULL_EXPORT_LIMITS = `
+local used = redis.call("ZCOUNT", KEYS[2], ARGV[5], "+inf")
 local done = redis.call("PTTL", KEYS[1])
-if done > 0 then return {1, done} end
-redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", ARGV[1] - ARGV[2])
-if redis.call("ZCARD", KEYS[2]) >= tonumber(ARGV[3]) then
-  local oldest = redis.call("ZRANGE", KEYS[2], 0, 0, "WITHSCORES")
-  return {2, tonumber(oldest[2]) + ARGV[2] - ARGV[1]}
+if done > 0 then return {1, done, used} end
+if used >= tonumber(ARGV[3]) then
+  local oldest = redis.call("ZRANGEBYSCORE", KEYS[2], ARGV[5], "+inf", "WITHSCORES", "LIMIT", 0, 1)
+  return {2, tonumber(oldest[2]) + ARGV[2] - ARGV[1], used}
 end`;
 
-const FULL_EXPORT_REFUSAL = `${FULL_EXPORT_LIMIT}
-return {0, 0}`;
+const FULL_EXPORT_STATUS = `${FULL_EXPORT_LIMITS}
+return {0, 0, used}`;
 
-// As FULL_EXPORT_REFUSAL, and when allowed counts a start (ARGV[4] names it).
-const CLAIM_FULL_EXPORT_START = `${FULL_EXPORT_LIMIT}
+// As FULL_EXPORT_STATUS, and when allowed counts a start, dropping starts
+// older than the interval.
+const CLAIM_FULL_EXPORT_START = `${FULL_EXPORT_LIMITS}
+redis.call("ZREMRANGEBYSCORE", KEYS[2], "-inf", ARGV[1] - ARGV[2])
 redis.call("ZADD", KEYS[2], ARGV[1], ARGV[4])
 redis.call("PEXPIRE", KEYS[2], ARGV[2])
-return {0, 0}`;
+return {0, 0, used + 1}`;
 
 // Takes both leases or neither. Returns 0 when taken, 1 when the caller's is
 // held, 2 when the project's is. KEYS: caller, project. ARGV: token, ttl.
@@ -1280,34 +1466,47 @@ function fullExportKey(projectId: string): string {
   return `export:full:${projectId}`;
 }
 
+/**
+ * An export refusal: its status, a stable `error` code a client can act on
+ * (the message may change), and the message.
+ */
+function exportRefusal(
+  status: HttpStatus,
+  error: ExportRefusalCode,
+  message: string,
+): HttpException {
+  return new HttpException({ statusCode: status, error, message }, status);
+}
+
 function stillRunning(res: Response, byCaller: boolean): HttpException {
   res.setHeader("Retry-After", "30");
-  return new HttpException(
+  return exportRefusal(
+    HttpStatus.TOO_MANY_REQUESTS,
+    "export_running",
     byCaller
       ? "One of your exports is still running. Wait for it to finish, then try again."
       : "An export of this project is still running. Wait for it to finish, then try again.",
-    HttpStatus.TOO_MANY_REQUESTS,
   );
 }
 
 function fullExportRefused(
   res: Response,
-  [limit, waitMs]: [number, number],
+  { reason, waitMs }: Extract<FullExportLimits, { state: "refused" }>,
 ): HttpException {
-  res.setHeader(
-    "Retry-After",
-    String(Math.max(1, Math.ceil(Math.max(waitMs, 0) / 1000))),
-  );
-  return new HttpException(
-    limit === 1
+  res.setHeader("Retry-After", String(Math.max(1, Math.ceil(waitMs / 1000))));
+  return exportRefusal(
+    HttpStatus.TOO_MANY_REQUESTS,
+    reason,
+    reason === "full_export_used"
       ? "One completed full export of a project is allowed per day, and this project has had one. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way."
       : `A project's full export can be started ${MAX_FULL_EXPORT_STARTS} times a day, completed or not, and this project has used them. Pass the cursor from your last export as since to get what changed; incremental exports are not limited this way.`,
-    HttpStatus.TOO_MANY_REQUESTS,
   );
 }
 
-function cursorTooOld(): GoneException {
-  return new GoneException(
+function cursorTooOld(): HttpException {
+  return exportRefusal(
+    HttpStatus.GONE,
+    "cursor_too_old",
     "This cursor is too old to export changes from. Run a full export (without since) and use its cursor; a project can have one completed full export a day.",
   );
 }

@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 /**
  * Write tools for eras, the storyboard, lore categories, tags, organization
@@ -23,6 +24,7 @@ describe("MCP world editing tools (integration)", () => {
   let module: TestingModule;
   let projectId: string;
   let keyId: string;
+  let ownerId: string;
   let rw: TestMcpClient;
 
   beforeAll(async () => {
@@ -38,6 +40,7 @@ describe("MCP world editing tools (integration)", () => {
       .get(ProjectsService)
       .create(user.id, { name: "Editing World" });
     projectId = project.id;
+    ownerId = user.id;
     const key = await module.get(ApiKeysService).create(project.id, user.id, {
       name: "rw",
       permissions: "READ_WRITE",
@@ -91,10 +94,13 @@ describe("MCP world editing tools (integration)", () => {
     return found[0]!.id;
   }
 
-  function undo(entryId: string) {
+  async function undo(entryId: string) {
+    const viewer = await module
+      .get(WorldAccessService)
+      .resolveById(projectId, { userId: ownerId }, "write");
     return module
       .get(AuditLedgerService)
-      .undo(projectId, entryId, { type: "api_key", id: keyId });
+      .undo(viewer, entryId, { type: "api_key", id: keyId });
   }
 
   describe("eras", () => {
@@ -120,6 +126,7 @@ describe("MCP world editing tools (integration)", () => {
         startDate: 2100,
         endDate: 2110,
         sortOrder: 0,
+        secret: false,
       });
       await recordedOnce("Era", era.id, "UPDATE");
     });

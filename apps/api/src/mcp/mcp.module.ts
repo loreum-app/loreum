@@ -1,4 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from "@nestjs/common";
+import { CommentsModule } from "../comments/comments.module";
+import { NotesModule } from "../notes/notes.module";
 import { ProjectsModule } from "../projects/projects.module";
 import { EntitiesModule } from "../entities/entities.module";
 import { EntityFieldSchemasModule } from "../entity-field-schemas/entity-field-schemas.module";
@@ -45,6 +47,8 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
     ImagesModule,
     ImageStorageModule,
     MapsModule,
+    CommentsModule,
+    NotesModule,
   ],
   controllers: [McpController],
   providers: [

@@ -3,7 +3,8 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { loadStoryCutoff, type StoryCutoff } from "../projects/story-cutoff";
+import type { StoryCutoff } from "../projects/story-cutoff";
+import type { Visibility } from "../world-access/visibility";
 import {
   parseReferences,
   referenceKey,
@@ -47,16 +48,19 @@ export class ReferencesService {
   ) {}
 
   /**
-   * What a list of written targets refers to in this project, right now.
-   * Public callers pass includeSecretNames false, so a secret other name
-   * resolves to nothing for them.
+   * What a list of written targets refers to in this project, right now, as
+   * the reader may see it: for a restricted reader a secret other name or a
+   * hidden record resolves to nothing, so the link reads as plain text.
    */
   async resolve(
     projectId: string,
     targets: string[],
-    visibility: NameVisibility,
+    reader: Visibility,
     options: { suggest?: boolean } = {},
   ): Promise<Record<string, Resolution>> {
+    const visibility: NameVisibility = {
+      includeSecretNames: !reader.restricted,
+    };
     const unique = [...new Set(targets.map((t) => t.trim()).filter(Boolean))];
     if (unique.length > MAX_RESOLVE) {
       throw new BadRequestException(
@@ -70,10 +74,9 @@ export class ReferencesService {
       visibility,
       options,
     );
-    // Public callers also get nothing the wiki's cutoff hides.
-    const shown = visibility.includeSecretNames
-      ? resolved
-      : await this.withoutHidden(projectId, resolved);
+    const shown = reader.hidden
+      ? await this.withoutHidden(projectId, resolved, reader.hidden)
+      : resolved;
     // Previews show each target's image, by the same rule as every read.
     return this.imageUrls.resolve(Object.fromEntries(shown));
   }
@@ -86,9 +89,8 @@ export class ReferencesService {
   private async withoutHidden(
     projectId: string,
     resolved: Map<string, Resolution>,
+    cutoff: StoryCutoff,
   ): Promise<Map<string, Resolution>> {
-    const cutoff = await loadStoryCutoff(this.prisma, projectId);
-    if (!cutoff) return resolved;
     const hiddenNames = cutoff.names.size
       ? await this.prisma.entityName.findMany({
           where: { id: { in: [...cutoff.names] } },
@@ -178,8 +180,10 @@ export class ReferencesService {
     projectId: string,
     targetModel: TargetModel,
     targetId: string,
-    { includePrivate }: { includePrivate: boolean },
+    reader: Visibility,
   ): Promise<Backlink[]> {
+    const includePrivate = !reader.restricted;
+    if (reader.hides(targetId)) return [];
     const visibility = { includeSecretNames: includePrivate };
     const names = await this.targetNames(
       projectId,
@@ -213,11 +217,11 @@ export class ReferencesService {
       refs.map((r) => r.target),
       visibility,
     );
-    // The public wiki doesn't count a mention through a name or of a record
-    // its cutoff hides.
-    const resolved = includePrivate
-      ? all
-      : await this.withoutHidden(projectId, all);
+    // A restricted reader doesn't count a mention through a name or of a
+    // record they may not see.
+    const resolved = reader.hidden
+      ? await this.withoutHidden(projectId, all, reader.hidden)
+      : all;
     const pointing = refs.filter((r) => {
       const res = resolved.get(r.target);
       const self = r.sourceModel === targetModel && r.sourceId === targetId;
@@ -228,13 +232,9 @@ export class ReferencesService {
         res.target.id === targetId
       );
     });
-    // The public wiki leaves out mentions in records its cutoff hides.
-    const cutoff = includePrivate
-      ? null
-      : await loadStoryCutoff(this.prisma, projectId);
-    if (hiddenSource(cutoff, targetModel, targetId)) return [];
+    // Mentions in records the reader may not see are left out.
     return this.groupWithSnippets(
-      pointing.filter((r) => !hiddenSource(cutoff, r.sourceModel, r.sourceId)),
+      pointing.filter((r) => !reader.hides(r.sourceId)),
     );
   }
 
@@ -595,27 +595,4 @@ export class ReferencesService {
 
 export function isTargetModel(value: string): value is TargetModel {
   return (TARGET_MODELS as string[]).includes(value);
-}
-
-/** Whether the wiki's cutoff hides a record whose text holds references. */
-function hiddenSource(
-  cutoff: StoryCutoff | null,
-  model: string,
-  id: string,
-): boolean {
-  if (!cutoff) return false;
-  switch (model) {
-    case "TimelineEvent":
-      return cutoff.events.has(id);
-    case "LoreArticle":
-      return cutoff.lore.has(id);
-    case "Scene":
-      return cutoff.scenes.has(id);
-    case "PlotPoint":
-      return cutoff.plotPoints.has(id);
-    case "Entity":
-      return cutoff.entities.has(id);
-    default:
-      return false;
-  }
 }

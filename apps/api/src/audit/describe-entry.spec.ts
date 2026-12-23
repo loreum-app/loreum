@@ -190,6 +190,29 @@ describe("describeEntry", () => {
       ]);
     });
 
+    it("states clearing a record's secret mark in words", () => {
+      const pact = { name: "The Pact", secret: true };
+      expect(
+        describeEntry(
+          update("TimelineEvent", pact, { ...pact, secret: false }),
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "timeline event", name: "The Pact" },
+        summary: "Unmarked as secret",
+        changes: [
+          {
+            kind: "value",
+            field: "secret",
+            label: "Secret",
+            summary: "Unmarked as secret",
+            before: "Yes",
+            after: "No",
+          },
+        ],
+      });
+    });
+
     it("states a select field's change with its option labels", () => {
       expect(
         describeEntry(
@@ -586,13 +609,14 @@ describe("describeEntry", () => {
           key: "initiative",
           label: "Initiative bonus",
           type: "number",
-          signed: true,
+          format: "signed",
         },
         {
-          key: "strength",
-          label: "Strength",
+          key: "crit",
+          label: "Critical strike",
           type: "number",
-          abilityModifier: true,
+          format: "percent",
+          decimals: 1,
         },
         { key: "ac", label: "AC", type: "number" },
       ];
@@ -603,16 +627,47 @@ describe("describeEntry", () => {
             { ...ostin, customFields: {} },
             {
               ...ostin,
-              customFields: { xp: 6500, initiative: 1, strength: 8, ac: 18 },
+              customFields: { xp: 6500, initiative: -1, crit: 0.253, ac: 18 },
             },
           ),
           { ...context, fieldSchemas: new Map([["CHARACTER", sheet]]) },
         ).changes.map((change) => change.summary),
       ).toEqual([
         "Set experience points to 6,500 XP",
-        "Set initiative bonus to +1",
-        "Set strength to 8 (-1)",
+        "Set initiative bonus to \u22121",
+        "Set critical strike to 25.3%",
         "Set AC to 18",
+      ]);
+    });
+
+    it("writes pool values as current and maximum", () => {
+      const sheet: FieldDefinition[] = [
+        { key: "hit_points", label: "Hit points", type: "pool" },
+      ];
+      expect(
+        describeEntry(
+          update(
+            "Entity",
+            {
+              ...ostin,
+              customFields: { hit_points: { current: 45, max: 45 } },
+            },
+            {
+              ...ostin,
+              customFields: { hit_points: { current: 31, max: 45 } },
+            },
+          ),
+          { ...context, fieldSchemas: new Map([["CHARACTER", sheet]]) },
+        ).changes,
+      ).toEqual([
+        {
+          kind: "value",
+          field: "customFields.hit_points",
+          label: "Hit points",
+          summary: "Changed hit points from 45 / 45 to 31 / 45",
+          before: "45 / 45",
+          after: "31 / 45",
+        },
       ]);
     });
 
@@ -627,6 +682,149 @@ describe("describeEntry", () => {
           context,
         ).summary,
       ).toBe("Cleared shield strength");
+    });
+
+    describe("tables", () => {
+      const attacks: FieldDefinition = {
+        key: "attacks",
+        label: "Attacks",
+        type: "table",
+        columns: [
+          { key: "name", label: "Name", type: "text" },
+          { key: "damage", label: "Damage", type: "number" },
+          { key: "hits", label: "Hits", type: "number" },
+        ],
+      };
+      const tableContext: DescribeContext = {
+        ...context,
+        fieldSchemas: new Map([["CHARACTER", [attacks]]]),
+      };
+      const slash = { id: "r1", cells: { name: "Slash", damage: 10, hits: 3 } };
+      const fireball = { id: "r2", cells: { name: "Fireball", damage: 50 } };
+      const volley = {
+        id: "r3",
+        cells: { name: "Volley", damage: 7, hits: 5 },
+      };
+      const describeRows = (before: object[], after: object[]) =>
+        describeEntry(
+          update(
+            "Entity",
+            { ...ostin, customFields: { attacks: before } },
+            { ...ostin, customFields: { attacks: after } },
+          ),
+          tableContext,
+        );
+
+      it("names a row moved to the top by where it went", () => {
+        expect(
+          describeRows([slash, fireball, volley], [volley, slash, fireball]),
+        ).toEqual({
+          record: { kind: "character", name: "Brother Ostin" },
+          summary: "Attacks: moved Volley to first",
+          changes: [
+            {
+              kind: "order",
+              field: "customFields.attacks",
+              label: "Attacks",
+              summary: "Attacks: moved Volley to first",
+              before: ["Slash", "Fireball", "Volley"],
+              after: ["Volley", "Slash", "Fireball"],
+            },
+          ],
+        });
+      });
+
+      it("names rows moved to the bottom or after another row", () => {
+        expect(
+          describeRows([slash, fireball, volley], [fireball, volley, slash])
+            .summary,
+        ).toBe("Attacks: moved Slash to last");
+        expect(
+          describeRows(
+            [slash, fireball, volley, { id: "r4", cells: { name: "Bite" } }],
+            [fireball, volley, slash, { id: "r4", cells: { name: "Bite" } }],
+          ).summary,
+        ).toBe("Attacks: moved Slash after Volley");
+      });
+
+      it("says rows were reordered when more than two moved", () => {
+        const rows = ["A", "B", "C", "D", "E"].map((name) => ({
+          id: name,
+          cells: { name },
+        }));
+        expect(describeRows(rows, [...rows].reverse()).summary).toBe(
+          "Attacks: reordered rows",
+        );
+      });
+
+      it("reads one cell edited in a reordered table as one sentence about the table", () => {
+        const edited = describeRows(
+          [slash, fireball, volley],
+          [
+            volley,
+            slash,
+            { ...fireball, cells: { ...fireball.cells, damage: 60 } },
+          ],
+        );
+
+        expect(edited.summary).toBe(
+          "Attacks: changed Fireball › Damage and moved Volley to first",
+        );
+        expect(edited.changes.map((change) => change.summary)).toEqual([
+          "Attacks › Fireball: Damage 50 → 60",
+          "Attacks: moved Volley to first",
+        ]);
+      });
+
+      it("states a single cell edit with its old and new value", () => {
+        expect(
+          describeRows(
+            [slash, fireball],
+            [slash, { ...fireball, cells: { ...fireball.cells, damage: 60 } }],
+          ).summary,
+        ).toBe("Attacks › Fireball: Damage 50 → 60");
+      });
+
+      it("names the rows whose cells changed when several rows changed", () => {
+        expect(
+          describeRows(
+            [slash, fireball],
+            [
+              { ...slash, cells: { ...slash.cells, hits: 4 } },
+              { ...fireball, cells: { ...fireball.cells, damage: 60 } },
+            ],
+          ).summary,
+        ).toBe("Attacks: changed Slash and Fireball");
+      });
+
+      it("counts a table as one field when other fields changed too", () => {
+        const sheet: FieldDefinition[] = [
+          attacks,
+          { key: "level", label: "Level", type: "number" },
+        ];
+        expect(
+          describeEntry(
+            update(
+              "Entity",
+              {
+                ...ostin,
+                customFields: { level: 3, attacks: [slash, fireball] },
+              },
+              {
+                ...ostin,
+                customFields: {
+                  level: 4,
+                  attacks: [
+                    fireball,
+                    { ...slash, cells: { ...slash.cells, hits: 4 } },
+                  ],
+                },
+              },
+            ),
+            { ...context, fieldSchemas: new Map([["CHARACTER", sheet]]) },
+          ).summary,
+        ).toBe("Changed attacks and level");
+      });
     });
 
     it("finds the entity ids that entity_ref values point at", () => {
@@ -946,6 +1144,64 @@ describe("describeEntry", () => {
           },
         ],
       });
+    });
+  });
+
+  describe("the wiki sheet switch", () => {
+    it("says a type's sheet was hidden from the public wiki", () => {
+      expect(
+        describeEntry(
+          update(
+            "EntityFieldSchema",
+            { entityType: "CHARACTER", fieldSchema: [], showSheetOnWiki: true },
+            {
+              entityType: "CHARACTER",
+              fieldSchema: [],
+              showSheetOnWiki: false,
+            },
+          ),
+          noContext,
+        ),
+      ).toEqual({
+        record: { kind: "custom fields for characters", name: null },
+        summary: "Hid the sheet from the public wiki",
+        changes: [
+          {
+            kind: "value",
+            field: "showSheetOnWiki",
+            label: "Sheet on the public wiki",
+            summary: "Hid the sheet from the public wiki",
+            before: "Shown",
+            after: "Hidden",
+          },
+        ],
+      });
+    });
+
+    it("says a custom type's sheet was shown on the public wiki again", () => {
+      expect(
+        describeEntry(
+          update(
+            "ItemType",
+            { name: "Creatures", fieldSchema: [], showSheetOnWiki: false },
+            { name: "Creatures", fieldSchema: [], showSheetOnWiki: true },
+          ),
+          noContext,
+        ).summary,
+      ).toBe("Showed the sheet on the public wiki");
+    });
+
+    it("reports nothing for entries written before the switch existed", () => {
+      expect(
+        describeEntry(
+          update(
+            "ItemType",
+            { name: "Creatures", color: "#dc2626" },
+            { name: "Creatures", color: "#d97706", showSheetOnWiki: true },
+          ),
+          noContext,
+        ).changes.map((change) => change.label),
+      ).toEqual(["Color"]);
     });
   });
 

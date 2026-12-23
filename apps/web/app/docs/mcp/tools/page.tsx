@@ -61,13 +61,13 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_entity",
         access: "read",
         summary:
-          "One entity in full, including secrets and notes, relationships in both directions read from its side with their periods and its age at each start, timeline events, linked lore, tags, its field values with units, sections, and linked entities, and its gallery with each image's id, label, caption, profile flag, and crop.",
+          "One entity in full, including secrets and notes, relationships in both directions read from its side with their periods and its age at each start, timeline events, linked lore, tags, its field values with units, sections, linked entities, pools, table rows with their ids, and calculated values, and its gallery with each image's id, label, caption, profile flag, and crop.",
       },
       {
         name: "get_entity_field_schema",
         access: "read",
         summary:
-          "The custom fields defined for characters, locations, or organizations in this world.",
+          "The custom fields and kinds defined for characters, locations, or organizations in this world, and whether the public wiki shows the type's sheet.",
       },
       {
         name: "get_world_templates",
@@ -79,7 +79,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "entities",
         access: "write",
         summary:
-          "Create and update entities, including other names, statuses, a character's gender and pronouns, tags, and custom fields, and add organization members as membership relationships. A gender change returns the relationship labels that could change, for the client to ask you about.",
+          "Create and update entities, including other names, statuses, a character's gender and pronouns, tags, custom fields and sheet values, and whether the entity is secret, and add organization members as membership relationships. A table's rows can be added, changed, or removed one at a time without sending the whole table. A gender change returns the relationship labels that could change, for the client to ask you about.",
       },
     ],
   },
@@ -108,7 +108,8 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
       {
         name: "get_entity_types",
         access: "read",
-        summary: "Custom item types and their field schemas.",
+        summary:
+          "Custom item types and their field schemas, and whether the public wiki shows each type's sheet.",
       },
       {
         name: "get_built_in_types",
@@ -126,7 +127,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "entity_types",
         access: "write",
         summary:
-          "Create and update custom entity types, and set the color and custom fields of the built-in types.",
+          "Create and update custom entity types, and set the color and custom fields of the built-in types: dice, pools, tables with link columns, calculated fields with formulas, number formats, and the switch that hides a type's sheet from the public wiki. A formula that names a missing field or loops is refused.",
       },
     ],
   },
@@ -144,7 +145,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "relationships",
         access: "write",
         summary:
-          "Create and update relationships between entities: the label for each side, whether it is a membership, the start and end, and the description.",
+          "Create and update relationships between entities: the label for each side, whether it is a membership, the start and end, the description, and whether it is secret.",
       },
     ],
   },
@@ -172,7 +173,31 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "timeline",
         access: "write",
         summary:
-          "Create and update timeline events and eras, and move an era with its events.",
+          "Create and update timeline events and eras, mark them secret, and move an era with its events. An event can name the entities that take part, its location, and, for a journey, the place the travelers leave from.",
+      },
+    ],
+  },
+  {
+    id: "maps",
+    title: "Maps",
+    tools: [
+      {
+        name: "list_maps",
+        access: "read",
+        summary:
+          "The world's maps: each map's name, image size, the location it shows, and how many locations are pinned on it.",
+      },
+      {
+        name: "get_map",
+        access: "read",
+        summary:
+          "One map with its pins, routes, journeys, and scale. Given a timeline position, it also returns where each entity is then and the events and scenes near it; given an entity, the places that entity went, in order.",
+      },
+      {
+        name: "maps",
+        access: "write",
+        summary:
+          "Create maps from images uploaded with upload_image, rename them, replace their image, set the place a map shows and its scale, pin locations or move their pins, and draw routes: roads between two pins, and journeys' own ways. A journey itself is a timeline event with travelledFromSlug, made with the timeline tool. The delete tool removes maps, pins, and routes.",
       },
     ],
   },
@@ -202,7 +227,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "lore",
         access: "write",
         summary:
-          "Create and update lore articles and categories, and reorder the categories.",
+          "Create and update lore articles and categories, mark articles secret, and reorder the categories.",
       },
     ],
   },
@@ -266,7 +291,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "list_history",
         access: "read",
         summary:
-          "Recent changes to the world, newest first: who made each one, when, and what changed. Filters to one record and pages. Read-only connections can use it too.",
+          "Recent changes to the world, newest first: the person who made each one, whether in the app or through an AI connection, when, and what changed. Filters to one record and pages. Read-only connections can use it too.",
       },
       {
         name: "undo_change",
@@ -279,6 +304,54 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         access: "write",
         summary:
           "Delete records of any kind, up to 100 in one call. Marked destructive, and clients are told to confirm with you first. One undo restores everything one call deleted.",
+      },
+    ],
+  },
+  {
+    id: "comments-notes",
+    title: "Comments and notes",
+    tools: [
+      {
+        name: "list_comments",
+        access: "read",
+        summary:
+          "The comment threads on one entity, lore article, or timeline event, or the newest comments across the world, with who wrote each, who can read it, and whether it is resolved.",
+      },
+      {
+        name: "add_comment",
+        access: "write",
+        summary:
+          "Comment on a record, to everyone who can read it or to the GM only, or reply to a comment.",
+      },
+      {
+        name: "update_comment",
+        access: "write",
+        summary:
+          "Change the text of your own comment, or mark a comment resolved.",
+      },
+      {
+        name: "delete_comment",
+        access: "write",
+        summary:
+          "Delete your own comment. The owner and GMs with admin rights can delete any comment. Marked destructive.",
+      },
+      {
+        name: "list_notes",
+        access: "read",
+        summary:
+          "The notes you can read: your private notes, notes to the GM, party notes, and session notes about timeline events.",
+      },
+      {
+        name: "write_note",
+        access: "write",
+        summary:
+          "Write a note or change one, choose who reads it, and link it to the timeline event a session covered. A change made by someone else since you read the note is never overwritten.",
+      },
+      {
+        name: "delete_note",
+        access: "write",
+        summary:
+          "Delete one of your notes. The owner and GMs with admin rights can delete shared notes. Marked destructive.",
       },
     ],
   },
@@ -339,6 +412,16 @@ export default function McpToolsDocsPage() {
         <DocLink href="/docs/mcp">Connect AI with MCP</DocLink>. Every write is
         recorded in{" "}
         <DocLink href="/docs/change-history">change history</DocLink>.
+      </P>
+
+      <P>
+        A connection acts as the person who made it, with their role in the
+        world. Comments and notes are kept out of the change history, and the
+        server offers their tools only where world members are turned on. A
+        player&apos;s connection sees what the player sees and has no storyboard
+        or style guide tools. It can change only the characters assigned to the
+        player and their pictures, and undo the player&apos;s own changes. See{" "}
+        <DocLink href="/docs/members">Members and players</DocLink>.
       </P>
 
       {groups.map((group) => (

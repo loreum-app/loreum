@@ -10,7 +10,7 @@ import { features } from "@/components/features/data";
 export const metadata: Metadata = {
   title: "Features · Loreum",
   description:
-    "Entities, a knowledge graph, timeline, lore wiki, storyboard, style guide, public wiki, MCP for AI, and change history with undo.",
+    "Entities, a knowledge graph, timeline, maps and journeys, lore wiki, storyboard, style guide, public wiki, MCP for AI, and change history with undo.",
   openGraph: {
     title: "Loreum features",
     description: "Everything Loreum does for your world, one page per feature.",

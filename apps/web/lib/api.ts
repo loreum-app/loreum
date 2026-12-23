@@ -1,3 +1,6 @@
+import { VIEW_AS_HEADER } from "@loreum/types";
+import { viewAsMemberId } from "@/lib/view-as";
+
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:3021/v1";
 
@@ -71,12 +74,27 @@ export function onWorldWrite(listener: WorldWriteListener): () => void {
   };
 }
 
+/** The world a /projects/<slug>/... path is about, or null for any other path. */
+function worldSlugOf(path: string): string | null {
+  const match = /^\/projects\/([^/?#]+)/.exec(path);
+  return match ? decodeURIComponent(match[1]!) : null;
+}
+
 function announceWorldWrite(path: string, method = "GET") {
   if (method === "GET" || method === "HEAD") return;
-  const match = /^\/projects\/([^/?#]+)/.exec(path);
-  if (!match) return;
-  const projectSlug = decodeURIComponent(match[1]!);
+  const projectSlug = worldSlugOf(path);
+  if (projectSlug === null) return;
   worldWriteListeners.forEach((listener) => listener(projectSlug));
+}
+
+/**
+ * The view-as header for a request about a world the author is viewing as a
+ * player (see lib/view-as), or none.
+ */
+function viewAsHeaders(path: string): Record<string, string> {
+  const projectSlug = worldSlugOf(path);
+  const memberId = projectSlug === null ? null : viewAsMemberId(projectSlug);
+  return memberId === null ? {} : { [VIEW_AS_HEADER]: memberId };
 }
 
 /** Sends a request with the session's CSRF token; throws ApiError unless it succeeds. */
@@ -93,6 +111,7 @@ async function request(path: string, options?: RequestInit): Promise<Response> {
     headers: {
       ...(!isForm && { "Content-Type": "application/json" }),
       ...(csrfToken && { "x-csrf-token": csrfToken }),
+      ...viewAsHeaders(path),
       ...options?.headers,
     },
   });

@@ -1,3 +1,5 @@
+import type { WorldKind } from "../members";
+
 export type Plan = "FREE" | "PRO" | "TEAM";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
@@ -15,6 +17,10 @@ export interface PlanLimits {
   maxImageStorageBytes: number;
   /** Size of one purchasable storage add-on block; null where add-ons don't apply. */
   addonBlockBytes: number | null;
+  /** Players in each world, per seat (only Team has more than one). */
+  playersPerWorldPerSeat: number;
+  /** Whether worlds can have Authors/GMs; each takes one of the owner's seats. */
+  includesAuthors: boolean;
 }
 
 /** Image storage of an account: every image in projects it owns. */
@@ -51,6 +57,41 @@ export interface OverLimitNotice {
   keptProjectId: string | null;
   /** Worlds the limit applies to, most recently changed first. Grandfathered worlds are left out. */
   worlds: { id: string; name: string; slug: string; readOnly: boolean }[];
+}
+
+/**
+ * An account whose plan no longer covers all its Authors/GMs, or all the
+ * players of a world (see the API's PlanLimitsService). Members past the
+ * limits stay active until `readOnlyAfter` and are read-only after it; the
+ * owner chooses who stays on each world's Members page.
+ */
+export interface MemberLimitNotice {
+  /** When the owner was told. ISO date. */
+  since: string;
+  /** When the members past the limits become read-only, or became so. ISO date. */
+  readOnlyAfter: string;
+  /** Set when the owner's worlds have more Authors/GMs than the plan's seats. */
+  authors:
+    | (MemberLimitCount & {
+        /** The worlds the Authors/GMs are in, by name. */
+        worlds: { id: string; slug: string; name: string; kind: WorldKind }[];
+      })
+    | null;
+  /** The worlds with more players than the plan allows. */
+  worlds: ({
+    id: string;
+    slug: string;
+    name: string;
+    kind: WorldKind;
+  } & MemberLimitCount)[];
+}
+
+export interface MemberLimitCount {
+  limit: number;
+  /** Members the limit counts, read-only ones included. */
+  count: number;
+  /** The kinds of world the members are in, to name the role. */
+  kinds: WorldKind[];
 }
 
 /** Where the plan an account holds comes from. */
@@ -97,6 +138,21 @@ export interface BillingSummary {
   canManageBilling: boolean;
   /** Set while the account has more worlds than its plan allows. */
   overLimit: OverLimitNotice | null;
+  /** Set while the account has more members than its plan allows. */
+  membersOverLimit: MemberLimitNotice | null;
+  /**
+   * The new worlds the plan allows and how many the account has made, by the
+   * rule the API applies when a world is created. Null while billing is off
+   * and on a plan without a world limit.
+   */
+  worldAllowance: WorldAllowance | null;
+}
+
+/** See BillingSummary.worldAllowance. */
+export interface WorldAllowance {
+  limit: number;
+  /** Worlds the account owns that were made after billing started. */
+  used: number;
 }
 
 /** Response of GET /billing/availability. */

@@ -123,26 +123,25 @@ describe("formatFieldValue", () => {
     expect(formatFieldValue(undefined, "12")).toBe("12");
   });
 
-  it("shows an ability score with its modifier, rounded down", () => {
+  it("shows a number saved with the 0.12 ability score option as a plain number", () => {
     const strength = { type: "number" as const, abilityModifier: true };
-    expect([16, 9, 10, 1].map((s) => formatFieldValue(strength, s))).toEqual([
-      "16 (+3)",
-      "9 (-1)",
-      "10 (+0)",
-      "1 (-5)",
-    ]);
+    expect(formatFieldValue(strength, 16)).toBe("16");
   });
 
   it("shows a signed number with its sign, including zero and negatives", () => {
-    const initiative = { type: "number" as const, signed: true };
+    const initiative = { type: "number" as const, format: "signed" as const };
     expect(
       [4, 0, -1, 1200, 2.5].map((n) => formatFieldValue(initiative, n)),
-    ).toEqual(["+4", "+0", "-1", "+1,200", "+2.5"]);
+    ).toEqual(["+4", "+0", "\u22121", "+1,200", "+2.5"]);
   });
 
   it("puts the unit after a signed number", () => {
-    const speedBonus = { type: "number" as const, signed: true, unit: "ft" };
-    expect(formatFieldValue(speedBonus, -10)).toBe("-10 ft");
+    const speedBonus = {
+      type: "number" as const,
+      format: "signed" as const,
+      unit: "ft",
+    };
+    expect(formatFieldValue(speedBonus, -10)).toBe("\u221210 ft");
   });
 });
 
@@ -244,15 +243,37 @@ describe("fieldPlacement", () => {
 });
 
 describe("sheetSections", () => {
-  it("lays out each section as score boxes, then cells, then long text, from field types alone", () => {
+  it("keeps each section's field order and groups only neighbors that share a layout", () => {
     const schema: FieldDefinition[] = [
       { key: "notes", label: "Notes", type: "textarea" },
       { key: "luck", label: "Luck", type: "number" },
       {
+        key: "shields",
+        label: "Shields",
+        type: "table",
+        columns: [{ key: "name", label: "Name", type: "text" }],
+        section: "Scores",
+      },
+      {
         key: "might",
         label: "Might",
         type: "number",
-        abilityModifier: true,
+        display: "box",
+        boxNote: "might_modifier",
+        section: "Scores",
+      },
+      {
+        key: "might_modifier",
+        label: "Might modifier",
+        type: "calculated",
+        formula: "floor((might - 10) / 2)",
+        section: "Scores",
+      },
+      {
+        key: "grace",
+        label: "Grace",
+        type: "number",
+        display: "box",
         section: "Scores",
       },
       {
@@ -265,36 +286,57 @@ describe("sheetSections", () => {
       { key: "armor", label: "Armor", type: "number", section: "Combat" },
       { key: "tactics", label: "Tactics", type: "textarea", section: "Combat" },
       {
+        key: "attacks",
+        label: "Attacks",
+        type: "table",
+        columns: [{ key: "name", label: "Name", type: "text" }],
+        section: "Combat",
+      },
+      { key: "health", label: "Health", type: "pool", section: "Combat" },
+      {
         key: "skills",
         label: "Skills",
         type: "multi_select",
         options: ["Climb", "Swim"],
         section: "Combat",
       },
-      {
-        key: "inspired",
-        label: "Inspired",
-        type: "boolean",
-        section: "Combat",
-      },
     ];
 
-    const keys = (fields: FieldDefinition[]) => fields.map((f) => f.key);
     expect(
       sheetSections(schema).map((section) => ({
         name: section.name,
-        scores: keys(section.scores),
-        cells: keys(section.cells),
-        blocks: keys(section.blocks),
+        runs: section.runs.map((run) => [
+          run.layout,
+          ...run.fields.map((f) => f.key),
+        ]),
       })),
     ).toEqual([
-      { name: null, scores: [], cells: ["luck"], blocks: ["notes"] },
-      { name: "Scores", scores: ["might", "wit"], cells: [], blocks: [] },
+      {
+        name: null,
+        runs: [
+          ["block", "notes"],
+          ["cells", "luck"],
+        ],
+      },
+      {
+        name: "Scores",
+        runs: [
+          ["table", "shields"],
+          // The modifier shows inside Might's box, so the boxes stay together.
+          ["boxes", "might", "grace"],
+          // The 0.12 ability score option reads as a cell.
+          ["cells", "wit"],
+        ],
+      },
       {
         name: "Combat",
-        scores: [],
-        cells: ["armor", "skills", "inspired"],
-        blocks: ["tactics"],
+        runs: [
+          ["cells", "armor"],
+          ["block", "tactics"],
+          ["table", "attacks"],
+          ["pools", "health"],
+          ["cells", "skills"],
+        ],
       },
     ]);
   });

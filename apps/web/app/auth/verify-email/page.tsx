@@ -7,8 +7,11 @@ import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { AuthShell } from "@/components/auth-shell";
+import { CodeInput } from "@/components/code-input";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
+import { safeReturnTo } from "@/lib/return-to";
 
 /** The message an API refusal carries, or a fallback. */
 function messageOf(error: unknown, fallback: string): string {
@@ -23,13 +26,25 @@ function messageOf(error: unknown, fallback: string): string {
 }
 
 /**
+ * The page a verified account goes on to: the one the verification gate
+ * sent it from, when that is a path on this site, or its worlds.
+ */
+function nextPage(): string {
+  return (
+    safeReturnTo(
+      new URLSearchParams(window.location.search).get("return_to"),
+    ) ?? "/projects"
+  );
+}
+
+/**
  * Where an account created through Discord or LinkedIn proves its address:
  * it enters the code emailed to it, asks for another, changes the address,
  * or signs out. The API allows such an account nothing else.
  */
 export default function VerifyEmailPage() {
   const router = useRouter();
-  const { user, loading, refresh, logout } = useAuth();
+  const { user, loading, failed, refresh, logout } = useAuth();
   const [status, setStatus] = useState<EmailVerificationStatus | null>(null);
   const [code, setCode] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -45,11 +60,20 @@ export default function VerifyEmailPage() {
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      router.replace("/auth/signin");
+      // Signed out, including with Sign out here: sign in again, then go on
+      // to the page this one was to return to, such as an invite.
+      const returnTo = safeReturnTo(
+        new URLSearchParams(window.location.search).get("return_to"),
+      );
+      router.replace(
+        returnTo
+          ? `/auth/signin?return_to=${encodeURIComponent(returnTo)}`
+          : "/auth/signin",
+      );
       return;
     }
     if (user.emailVerified) {
-      router.replace("/projects");
+      router.replace(nextPage());
       return;
     }
     api<EmailVerificationStatus>("/auth/email-verification")
@@ -78,7 +102,7 @@ export default function VerifyEmailPage() {
         body: JSON.stringify({ code }),
       });
       await refresh();
-      router.replace("/projects");
+      router.replace(nextPage());
     }, "That code didn't work. Try again.");
   };
 
@@ -118,6 +142,8 @@ export default function VerifyEmailPage() {
       setNotice("We sent a code to your new address.");
     }, "Couldn't change your address. Try again.");
   };
+
+  if (loading && failed) return <SessionLoading>{null}</SessionLoading>;
 
   return (
     <AuthShell
@@ -182,17 +208,7 @@ export default function VerifyEmailPage() {
           </form>
         ) : (
           <form onSubmit={verify} className="space-y-3">
-            <Label htmlFor="verification-code">Code</Label>
-            <Input
-              id="verification-code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(event) =>
-                setCode(event.target.value.replace(/\D/g, ""))
-              }
-            />
+            <CodeInput id="verification-code" value={code} onChange={setCode} />
             <Button
               type="submit"
               size="lg"

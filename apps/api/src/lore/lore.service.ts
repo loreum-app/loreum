@@ -4,7 +4,10 @@ import {
   BadRequestException,
 } from "@nestjs/common";
 import { assertTimelineEventInProject } from "../common/utils/project-refs";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { Tx } from "../audit/record-snapshot";
 import { resolveTagNames } from "../tags/tag-names";
@@ -86,6 +89,7 @@ export class LoreService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
     private categories: LoreCategoriesService,
   ) {}
 
@@ -128,6 +132,7 @@ export class LoreService {
           title: dto.title,
           slug,
           content: dto.content,
+          secret: secretFlag(this.config, dto.secret),
           categoryId,
           parentArticleId,
           timelineEventId: dto.timelineEventId || null,
@@ -178,11 +183,16 @@ export class LoreService {
     return parent;
   }
 
+  /** The articles the reader may see; filters match only what they may see. */
   async findAllByProject(
     projectId: string,
-    filters?: { q?: string; category?: string; entity?: string },
+    filters: { q?: string; category?: string; entity?: string },
+    visibility: Visibility,
   ) {
-    const where: Prisma.LoreArticleWhereInput = { projectId };
+    const where: Prisma.LoreArticleWhereInput = {
+      projectId,
+      ...visibility.where.lore(),
+    };
 
     if (filters?.category) {
       where.category = {
@@ -196,7 +206,9 @@ export class LoreService {
 
     if (filters?.entity) {
       where.entities = {
-        some: { entity: { slug: filters.entity } },
+        some: {
+          entity: visibility.where.entityAt(filters.entity),
+        },
       };
     }
 
@@ -205,6 +217,7 @@ export class LoreService {
       orderBy: { title: "asc" },
       select: {
         id: true,
+        secret: true,
         title: true,
         slug: true,
         categoryId: true,
@@ -258,6 +271,9 @@ export class LoreService {
 
       const data: Prisma.LoreArticleUncheckedUpdateInput = {};
       if (dto.content !== undefined) data.content = dto.content;
+      if (dto.secret !== undefined) {
+        data.secret = secretFlag(this.config, dto.secret);
+      }
       const categoryId = await this.categories.resolveForArticle(
         tx,
         ledger,

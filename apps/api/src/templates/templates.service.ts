@@ -2,7 +2,6 @@ import { Injectable, Logger } from "@nestjs/common";
 import type {
   BuiltInEntityType,
   FieldDefinition,
-  Project,
   TemplateField,
   WorldTemplate,
 } from "@loreum/types";
@@ -14,6 +13,8 @@ import { ProjectsService } from "../projects/projects.service";
 import { CreateProjectDto } from "../projects/dto/create-project.dto";
 import { TagsService } from "../tags/tags.service";
 import { findTemplate } from "./world-templates";
+import { WorldAccessService } from "../world-access/world-access.service";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 /** The order built-in types are set up in, as the app lists them. */
 const BUILT_IN_ORDER: BuiltInEntityType[] = [
@@ -32,6 +33,7 @@ export class TemplatesService {
     private fieldSchemas: EntityFieldSchemasService,
     private tags: TagsService,
     private ledger: AuditLedgerService,
+    private worldAccess: WorldAccessService,
   ) {}
 
   /**
@@ -48,16 +50,22 @@ export class TemplatesService {
     audit: AuditContext,
   ) {
     const template = findTemplate(templateKey);
-    const project = await this.projects.create(userId, dto, audit);
+    const project = await this.projects.create(
+      userId,
+      // The owner's answer wins; the template's kind is the default.
+      { ...dto, kind: dto.kind ?? template.worldKind },
+      audit,
+    );
+    const viewer = await this.worldAccess.resolveById(
+      project.id,
+      { userId },
+      "owner",
+    );
     try {
-      await this.apply(
-        { id: project.id, slug: project.slug, ownerId: userId },
-        template,
-        audit,
-      );
+      await this.apply(viewer, template, audit);
     } catch (err) {
       try {
-        await this.projects.delete(project.slug, userId);
+        await this.projects.delete(viewer);
       } catch (cleanup) {
         this.logger.error(
           `Couldn't delete world ${project.id} after its "${template.key}" setup failed`,
@@ -75,10 +83,11 @@ export class TemplatesService {
    * in the template's order, so a field can refer to one by its key.
    */
   async apply(
-    project: Pick<Project, "id" | "slug" | "ownerId">,
+    viewer: WorldViewer,
     template: WorldTemplate,
     audit: AuditContext,
   ): Promise<{ historyEntryId: string | null }> {
+    const { project } = viewer;
     const { historyEntryId } = await this.ledger.batch(
       project.id,
       audit,
@@ -94,6 +103,7 @@ export class TemplatesService {
               icon: type.icon,
               color: type.color,
               fieldSchema: resolveFields(type.fields, typeIds),
+              showSheetOnWiki: type.showSheetOnWiki,
             },
             audit,
           );
@@ -117,8 +127,7 @@ export class TemplatesService {
         }
         if (template.timeline) {
           await this.projects.saveTimelineConfig(
-            project.slug,
-            project.ownerId,
+            viewer,
             {
               timelineMode: template.timeline.mode,
               timelineLabelPrefix: template.timeline.labelPrefix ?? null,

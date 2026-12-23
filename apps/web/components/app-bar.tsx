@@ -10,6 +10,7 @@ import {
   Users,
   Network,
   Clock,
+  MapPinned,
   ScrollText,
   Layers,
   Globe,
@@ -91,6 +92,12 @@ const productFeatures: NavItem[] = [
     title: "Timeline & Gantt",
     description: "Events, eras, custom calendars",
     href: "/features/timeline",
+  },
+  {
+    icon: MapPinned,
+    title: "Maps & Journeys",
+    description: "Places, routes, and travel over time",
+    href: "/features/maps",
   },
   {
     icon: ScrollText,

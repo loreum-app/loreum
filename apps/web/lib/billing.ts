@@ -3,14 +3,18 @@ import { api } from "@/lib/api";
 export type BillingInterval = "month" | "year";
 
 /**
- * Starts a Stripe Checkout for Pro and sends the browser to it. Throws
- * ApiError when the API refuses, for example for an account that already
- * pays.
+ * Starts a Stripe Checkout for Pro and sends the browser to it. Stripe sends
+ * the browser back to `returnTo`, a path on this site, with checkout=success
+ * added after paying; without it, to the account page. Throws ApiError when
+ * the API refuses, for example for an account that already pays.
  */
-export async function startCheckout(interval: BillingInterval): Promise<void> {
+export async function startCheckout(
+  interval: BillingInterval,
+  returnTo?: string,
+): Promise<void> {
   const { url } = await api<{ url: string }>("/billing/checkout", {
     method: "POST",
-    body: JSON.stringify({ interval }),
+    body: JSON.stringify({ interval, returnTo }),
   });
   window.location.assign(url);
 }

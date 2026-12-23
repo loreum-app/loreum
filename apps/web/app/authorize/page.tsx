@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Globe, Laptop, ShieldCheck } from "lucide-react";
 import { AuthShell } from "@/components/auth-shell";
 import { useAuth } from "@/lib/auth-context";
+import { SessionLoading } from "@/components/session-loading";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import { Label } from "@loreum/ui/label";
@@ -30,7 +31,8 @@ interface ConsentContext {
   requestedScopes: ("read" | "write")[];
   project: { slug: string; name: string } | null;
   projectUnavailable: boolean;
-  projects: { slug: string; name: string }[];
+  /** Worlds the user can connect; a shared world names its owner. */
+  projects: { slug: string; name: string; ownerName: string | null }[];
 }
 
 const AUTHORIZE_KEYS = [
@@ -124,7 +126,12 @@ function AuthorizeInner() {
     }
   };
 
-  if (authLoading || !user) return <Centered>Loading...</Centered>;
+  if (authLoading || !user)
+    return (
+      <Centered>
+        <SessionLoading>Loading...</SessionLoading>
+      </Centered>
+    );
 
   if (error && !ctx) {
     return (
@@ -153,8 +160,7 @@ function AuthorizeInner() {
       description={
         <>
           {ctx.client.name} wants to read
-          {canWrite ? " and change" : ""} the contents of one of your worlds
-          through MCP.
+          {canWrite ? " and change" : ""} the contents of a world through MCP.
         </>
       }
     >
@@ -186,7 +192,7 @@ function AuthorizeInner() {
 
         {ctx.projectUnavailable && (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
-            The app asked for a world you don&apos;t own. Pick one of yours
+            The app asked for a world you can&apos;t connect it to. Pick another
             below or cancel.
           </p>
         )}
@@ -212,12 +218,26 @@ function AuthorizeInner() {
                 onValueChange={(v) => v && setProjectSlug(v)}
               >
                 <SelectTrigger id="consent-project" className="w-full">
-                  <SelectValue />
+                  <SelectValue>
+                    {(slug: string) => {
+                      const world = ctx.projects.find((p) => p.slug === slug);
+                      if (!world) return slug;
+                      return world.ownerName
+                        ? `${world.name} · ${world.ownerName}'s world`
+                        : world.name;
+                    }}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {ctx.projects.map((p) => (
                     <SelectItem key={p.slug} value={p.slug}>
                       {p.name}
+                      {p.ownerName && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          · {p.ownerName}&apos;s world
+                        </span>
+                      )}
                     </SelectItem>
                   ))}
                 </SelectContent>

@@ -342,6 +342,8 @@ describe("Ages at relationship starts (integration)", () => {
     expect(hub.body.targetRelationships).toEqual([
       {
         ...core,
+        // The workspace hub carries the flag; public shapes leave it out.
+        secret: false,
         projectId,
         sourceEntityId: anakin.id,
         targetEntityId: luke.id,
@@ -372,6 +374,7 @@ describe("Ages at relationship starts (integration)", () => {
         label: "Father of",
         targetLabel: "Son of",
         bidirectional: false,
+        secret: false,
         description: null,
         metadata: null,
         createdAt: fatherOf.createdAt,

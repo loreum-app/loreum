@@ -1,9 +1,18 @@
 import { z } from "zod";
+import { playerNameRefusal } from "../../world-access/player-edits";
 import { EntitiesService } from "../../entities/entities.service";
 import { EntityFieldSchemasService } from "../../entity-field-schemas/entity-field-schemas.service";
 import {
+  FIELD_DISPLAYS,
   FIELD_PLACEMENTS,
   FIELD_TYPES,
+  MAX_DECIMALS,
+  MAX_PIPS,
+  MAX_TABLE_COLUMNS,
+  NUMBER_FORMATS,
+  POOL_STYLES,
+  TABLE_COLUMN_TYPES,
+  readFieldSchema,
 } from "../../entity-field-schemas/field-schema";
 import { WORLD_TEMPLATES } from "../../templates/world-templates";
 import { CreateEntityDto } from "../../entities/dto/create-entity.dto";
@@ -24,12 +33,70 @@ import {
   slugArg,
   textResult,
   referenceSafeName,
+  secretArg,
 } from "../tool-utils";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
 
 const FIELD_VALUE_RULES =
-  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the slug or id of an entity in this world (stored as its id, so it survives renames), others text. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
+  'Values must match the field type exactly: number fields take JSON numbers within the field min and max (the string "172" is rejected), boolean fields true/false, multi_select a list of its options, select one of its options, entity_ref the slug or id of an entity in this world (stored as its id, so it survives renames), dice a dice expression such as "2d6+1", "D6", or "3", others text. A number field with format "percent" stores a fraction: send 0.253 for 25.3%. A pool takes { "current": 31, "max": 45 } and merges over the stored pool, so { "current": 20 } changes only the current value; current must be between 0 and the maximum, and a pool with a maxFormula takes only current. A table takes a full list of rows, which replaces it, such as [{ "cells": { "hardpoint": "Nose", "weapon": "mass-driver-s3" } }], each cell keyed by column key and checked like a field of the column\'s type (a link cell takes an entity\'s slug or id, of the column\'s type), at most 200 rows and 1000 characters per text cell; rows keep their id, and a row without one gets a new id. To change some rows without resending the rest, send row changes instead: { "add": [{ "cells": {...} }], "update": [{ "id": "r8k2x0qa", "cells": { "range": 30 } }], "remove": ["r9x1b7c2"] }, where updated cells merge by column key and null clears a cell; get_entity lists row ids. Calculated fields and calculated columns are computed from other values and can\'t be written. On update, only the keys you send change; send null for a key to remove it, including keys no longer in the schema.';
+
+const FORMULA_RULES =
+  'A formula is an expression over field keys of the same type: numbers, "text" in double quotes, + - * / ( ), comparisons = != < <= > >=, and the functions floor, ceil, round(x, digits), min, max, abs, if(condition, then, else), and, or, not, has(multi_select, "Option"), ifempty(x, fallback), and expected(dice) (the average roll: 2d6+1 is 8). A pool reads as its current value and pool.max as its maximum; a percentage reads as its fraction. A table column is read with sum, count, average, min, or max, such as sum(attacks.dps); a calculated column reads the columns of its own row by key. link.field reads a field of the record an entity_ref field or link column points at, such as weapon.dps, when the link has an entityTypeId; formulas reach one link away, and a link to a missing or hidden record reads as empty. Arithmetic with an empty value is empty. A formula can read fields of its own kind or of no kind, can\'t use itself through other formulas, and has at most 500 characters. Examples: "damage * hits / cooldown" for damage per second, "floor((strength - 10) / 2)" for a fifth edition ability modifier, and "sum(hardpoints.dps)" for a ship\'s total.';
+
+const tableColumnSchema = z.object({
+  key: z
+    .string()
+    .min(1)
+    .max(64)
+    .describe(
+      "Column key, unique in the table and different from every field key of the type: lowercase letters, digits and single underscores, e.g. armour_penetration.",
+    ),
+  label: z.string().min(1).max(100).describe("Column heading"),
+  type: z
+    .enum(TABLE_COLUMN_TYPES)
+    .describe(
+      'Cell type. "entity_ref" links each row to a record, such as the weapon fitted to a hardpoint; "calculated" computes the cell from a formula over the row\'s columns and the record\'s fields.',
+    ),
+  options: z
+    .array(z.string().min(1))
+    .optional()
+    .describe("select and multi_select columns (required): the choices"),
+  entityTypeId: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      'entity_ref columns: the type cells link to, "CHARACTER", "LOCATION", "ORGANIZATION", or the slug or id of a custom type. Cells must then link to records of that type, and formulas can read their fields, such as weapon.dps.',
+    ),
+  unit: z
+    .string()
+    .min(1)
+    .max(24)
+    .optional()
+    .describe("number and calculated columns: unit shown after the value"),
+  format: z
+    .enum(NUMBER_FORMATS)
+    .optional()
+    .describe(
+      'number and calculated columns: "plain", "signed", "percent" (stored as a fraction), or "target" (a roll to beat such as 3+)',
+    ),
+  decimals: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_DECIMALS)
+    .optional()
+    .describe("number and calculated columns: digits shown after the point"),
+  min: z.number().optional().describe("number columns: lowest value"),
+  max: z.number().optional().describe("number columns: highest value"),
+  formula: z
+    .string()
+    .optional()
+    .describe(
+      'calculated columns (required): the formula, such as "damage * hits / cooldown" or "weapon.dps", in the language the field formula describes.',
+    ),
+});
 
 const customFieldsSchema = z
   .record(z.string(), z.unknown())
@@ -39,6 +106,14 @@ const customFieldsSchema = z
   );
 
 /** One field definition, shared by the built-in and custom type schema tools. */
+/** The per-type switch that shows or hides a type's sheet on the public wiki. */
+export const showSheetOnWikiArg = z
+  .boolean()
+  .optional()
+  .describe(
+    "Whether the public wiki shows the type's sheet fields and calculated values (on by default). false leaves only the summary fields on the wiki, e.g. to keep a monster's hit points from players.",
+  );
+
 export const fieldDefinitionSchema = z.object({
   key: z
     .string()
@@ -48,7 +123,11 @@ export const fieldDefinitionSchema = z.object({
       "Unique field identifier. New keys must be lowercase letters, digits and single underscores (e.g. shield_strength); keys already in the schema are kept as they are.",
     ),
   label: z.string().min(1).max(100).describe("Display label"),
-  type: z.enum(FIELD_TYPES).describe("Field type"),
+  type: z
+    .enum(FIELD_TYPES)
+    .describe(
+      'Field type. "dice" holds a dice expression such as 2d6+1; "pool" a current value and a maximum, such as hit points; "table" rows with the columns in columns, such as weapon profiles or hardpoints, always on the sheet; "calculated" a value computed from a formula on every read, never stored.',
+    ),
   options: z
     .array(z.string().min(1))
     .optional()
@@ -69,7 +148,9 @@ export const fieldDefinitionSchema = z.object({
     .min(1)
     .max(24)
     .optional()
-    .describe('Number fields only: unit shown after the value, e.g. "MJ"'),
+    .describe(
+      'Number and calculated fields: unit shown after the value, e.g. "MJ". A unit of one symbol, such as ″, is written against the number.',
+    ),
   min: z.number().optional().describe("Number fields only: lowest value"),
   max: z.number().optional().describe("Number fields only: highest value"),
   step: z
@@ -77,18 +158,69 @@ export const fieldDefinitionSchema = z.object({
     .positive()
     .optional()
     .describe("Number fields only: input increment (not enforced)"),
+  format: z
+    .enum(NUMBER_FORMATS)
+    .optional()
+    .describe(
+      'Number and calculated fields: how the number reads. "signed" shows its sign (+3, −1), for bonuses; "percent" is stored as a fraction (0.253) and shown as 25.3%, so formulas such as damage * (1 + crit_chance) need no division by 100; "target" is a roll to beat, stored as 3 and shown as 3+. Plain when left out.',
+    ),
+  decimals: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_DECIMALS)
+    .optional()
+    .describe(
+      "Number, calculated, and pool fields: digits shown after the point, 0 to 6. Display only.",
+    ),
+  display: z
+    .enum(FIELD_DISPLAYS)
+    .optional()
+    .describe(
+      'Number and calculated fields on the sheet: "box" for a large score box, "cell" (the default) for a grid cell.',
+    ),
+  boxNote: z
+    .string()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      'With display "box": the key of a calculated field of the same kind shown inside the box, such as strength_modifier under Strength. That field is then not shown again as its own cell.',
+    ),
+  poolStyle: z
+    .enum(POOL_STYLES)
+    .optional()
+    .describe(
+      `Pool fields: "bar" (the default), "pips" for tick boxes (a maximum of ${MAX_PIPS} at most), or "count" for 31 / 45.`,
+    ),
+  maxFormula: z
+    .string()
+    .optional()
+    .describe(
+      `Pool fields: a formula for the maximum, such as "stamina * 20"; values then store only current. ${FORMULA_RULES}`,
+    ),
+  formula: z
+    .string()
+    .optional()
+    .describe(`Calculated fields (required): the formula. ${FORMULA_RULES}`),
+  columns: z
+    .array(tableColumnSchema)
+    .min(1)
+    .max(MAX_TABLE_COLUMNS)
+    .optional()
+    .describe(
+      `Table fields (required): the columns, in order, 1 to ${MAX_TABLE_COLUMNS}.`,
+    ),
   abilityModifier: z
     .boolean()
     .optional()
     .describe(
-      'Number fields only: show the value as a fifth edition ability score with its modifier, e.g. "16 (+3)". Only the score is stored; never store the modifier in another field. Not combined with signed.',
+      'Refused since 0.13. For an ability score, set display "box" and boxNote to a calculated field such as strength_modifier with the formula floor((strength - 10) / 2).',
     ),
   signed: z
     .boolean()
     .optional()
-    .describe(
-      'Number fields only: show the value with its sign, as for a bonus, e.g. "+3", "+0", "-1". Store the plain number. Not combined with abilityModifier.',
-    ),
+    .describe('Refused since 0.13. Use format "signed".'),
   section: z
     .string()
     .min(1)
@@ -365,6 +497,7 @@ const contentFields = {
     .optional()
     .describe("Hidden truths; never shown on public wikis"),
   notes: z.string().optional().describe("Author notes"),
+  secret: secretArg,
   imageUrl: z
     .string()
     .url()
@@ -451,11 +584,11 @@ export function registerEntityTools(
       }),
     },
     async ({ type, q, kind }) => {
-      const rows = await entities.findAllByProject(ctx.projectId, {
-        type,
-        q,
-        kind,
-      });
+      const rows = await entities.findAllByProject(
+        ctx.projectId,
+        { type, q, kind },
+        await reg.visibility(),
+      );
       const usePronouns = await entities.usesPronouns(ctx.projectId);
       return rows.map((row) =>
         withoutHiddenPronouns(shapeEntity(row), usePronouns),
@@ -468,15 +601,25 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), a character's gender and pronouns (pronouns only while the world uses them), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions read from this entity's side (relationships: id, kind, direction, label for this entity's side, which is absent on the target side of an older relationship saved with only the source's label, otherSideLabel, the deprecated bidirectional, description, start, end, period, age with ageText for this entity's age at the start when it is a character or organization with a life start such as Born or Founded, and other; memberships are relationships with kind membership), timeline events it appears in, linked lore articles, tags, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names. Keys whose value is null are left out, so a missing key means the entity has no value there.",
+        "Everything about one entity: all text fields (including secrets and notes), a character's gender and pronouns (pronouns only while the world uses them), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions read from this entity's side (relationships: id, kind, direction, label for this entity's side, which is absent on the target side of an older relationship saved with only the source's label, otherSideLabel, the deprecated bidirectional, description, start, end, period, age with ageText for this entity's age at the start when it is a character or organization with a life start such as Born or Founded, and other; memberships are relationships with kind membership), timeline events it appears in, linked lore articles, tags, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; a pool reads as { current, max } with display \"31 / 45\", a table has rows (id, and cells by column key, each with label, value, display, the entity a link cell points at, and error for a calculated cell that can't be computed), and a calculated field has the computed value, its display, and error, a sentence such as \"Cooldown is 0, so DPS can't be divided by it.\" when it can't be computed; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names. Keys whose value is null are left out, so a missing key means the entity has no value there.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),
     },
     async ({ entitySlug }) => {
-      const e = await entities.findBySlugWithHub(ctx.projectId, entitySlug);
-      const fieldValues = await entities.describeFieldValues(ctx.projectId, e);
+      const e = await entities.findBySlugWithHub(
+        ctx.projectId,
+        entitySlug,
+        await reg.visibility(),
+      );
+      const fieldValues = await entities.describeFieldValues(
+        ctx.projectId,
+        e,
+        await reg.visibility(),
+      );
       const {
+        // fieldValues carries the calculated values with their fields.
+        calculated: _calculated,
         sourceRelationships,
         targetRelationships,
         timelineEventEntities,
@@ -533,30 +676,63 @@ export function registerEntityTools(
     },
   );
 
+  const updateEntityInput = z.object({
+    entitySlug: slugArg("entity"),
+    name: z.string().min(1).max(100).optional(),
+    ...contentFields,
+    namesPatch: namesPatchField,
+    statusesPatch: statusesPatchField,
+  });
   reg.operation(
     "update_entity",
     {
       description:
         "Partially update an entity. Only the fields you pass change; renaming may change the slug (the response includes the current slug). Tags replace the existing tag set when provided. To add, change, or remove a single other name or status change, use namesPatch or statusesPatch; names and statuses replace the whole list.",
       references: "Entity",
-      input: z.object({
-        entitySlug: slugArg("entity"),
-        name: z.string().min(1).max(100).optional(),
-        ...contentFields,
-        namesPatch: namesPatchField,
-        statusesPatch: statusesPatchField,
-      }),
+      // A player changes their own characters' text, other names, and
+      // custom fields; see player-edits.ts.
+      forPlayers: true,
+      input: reg.isPlayer
+        ? updateEntityInput.pick({
+            entitySlug: true,
+            name: true,
+            summary: true,
+            description: true,
+            backstory: true,
+            secrets: true,
+            names: true,
+            namesPatch: true,
+            character: true,
+          })
+        : updateEntityInput,
     },
-    async ({ entitySlug, ...updates }) => {
-      const before =
-        updates.character?.gender !== undefined
-          ? await entities.findBySlug(ctx.projectId, entitySlug)
-          : null;
-      const updated = await entities.update(
-        ctx.projectId,
+    async ({ entitySlug, ...given }) => {
+      const { before, updated } = await reg.entityWrite(
         entitySlug,
-        updates as UpdateEntityDto,
-        auditContextFromMcp(ctx),
+        given,
+        async () => {
+          const updates = await reg.checkedEntityUpdate(entitySlug, given);
+          const before =
+            updates.character?.gender !== undefined
+              ? await entities.findBySlug(ctx.projectId, entitySlug)
+              : null;
+          const updated = await entities
+            .update(
+              ctx.projectId,
+              entitySlug,
+              updates as UpdateEntityDto,
+              auditContextFromMcp(ctx),
+              await reg.visibility(),
+            )
+            .catch(
+              reg.isPlayer
+                ? playerNameRefusal(updates as Record<string, unknown>)
+                : (error: unknown) => {
+                    throw error;
+                  },
+            );
+          return { before, updated };
+        },
       );
       const { entityTags, ...rest } = updated;
       const result = withoutHiddenPronouns(
@@ -601,7 +777,7 @@ export function registerEntityTools(
       {
         title: "Get entity field schema",
         description:
-          "Get the custom field schema defined for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION): `kinds`, the kinds the world defines for the type (such as Droid), and `fieldSchema`, the field definitions. A field with a `kind` applies only to entities of that kind.",
+          "Get the custom field schema defined for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION): `kinds`, the kinds the world defines for the type (such as Droid), `fieldSchema`, the field definitions, and `showSheetOnWiki`, whether the public wiki shows the type's sheet fields and calculated values. A field with a `kind` applies only to entities of that kind.",
         access: "read",
         input: z.object({
           entityType: z
@@ -612,6 +788,10 @@ export function registerEntityTools(
       async ({ entityType }) => ({
         kinds: await entityFieldSchemas.getKinds(ctx.projectId, entityType),
         fieldSchema: await entityFieldSchemas.getSchema(
+          ctx.projectId,
+          entityType,
+        ),
+        showSheetOnWiki: await entityFieldSchemas.getShowSheetOnWiki(
           ctx.projectId,
           entityType,
         ),
@@ -640,14 +820,17 @@ export function registerEntityTools(
       "update_entity_field_schema",
       {
         description:
-          "Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref), and optional options (for select/multi_select), required, description, section, placement (summary or sheet), kind, and for number fields unit, min, max, step, abilityModifier (an ability score shown with its modifier), and signed (a bonus shown with its sign; not both). A url field's values must be http or https addresses. Send kinds to replace the type's kinds first (a kind entities or fields still use can't be removed).",
+          'Create or replace the custom field schema for a built-in entity type (CHARACTER, LOCATION, or ORGANIZATION). Each field definition has: key, label, type (text/textarea/number/boolean/select/multi_select/date/url/entity_ref/dice/pool/table/calculated), and optional options (for select/multi_select), required, description, section, placement (summary or sheet), kind, for number fields unit, min, max, step, format (plain, signed, percent stored as a fraction, or target for a roll to beat such as 3+), decimals, and display (box for a score box, with a calculated boxNote shown inside it), for pools poolStyle and maxFormula, for tables columns (each with key, label, type, and its options, entityTypeId, unit, format, decimals, min, max, or formula), and for calculated fields formula, format, decimals, and unit. Formulas read field keys, e.g. "damage * hits / cooldown", "floor((strength - 10) / 2)", or "sum(hardpoints.dps)", and link.field reads a linked record\'s field, e.g. "weapon.dps"; a schema with a formula that names a missing field or loops is refused, and so is removing a field another type\'s formula reads through a link. A url field\'s values must be http or https addresses. Send kinds to replace the type\'s kinds first (a kind entities or fields still use can\'t be removed). showSheetOnWiki false hides the type\'s sheet fields and calculated values on the public wiki, leaving the summary fields; leave fieldSchema out to change only kinds or the switch.',
         input: z.object({
           entityType: z
             .enum(CONFIGURABLE_ENTITY_TYPES)
             .describe("The built-in entity type"),
           fieldSchema: z
             .array(fieldDefinitionSchema)
-            .describe("The complete field schema (replaces existing)"),
+            .optional()
+            .describe(
+              "The complete field schema (replaces existing); left out keeps it",
+            ),
           kinds: z
             .array(z.string().min(1).max(60))
             .max(50)
@@ -655,18 +838,21 @@ export function registerEntityTools(
             .describe(
               "The type's kinds, in order (replaces existing), e.g. Droid and Clone for characters",
             ),
+          showSheetOnWiki: showSheetOnWikiArg,
         }),
       },
-      async ({ entityType, fieldSchema, kinds }) => {
-        // Kinds and fields are saved and checked together, as one change.
-        await entityFieldSchemas.saveSchema(
+      async ({ entityType, fieldSchema, kinds, showSheetOnWiki }) => {
+        // Kinds, fields, and the wiki switch are saved and checked together,
+        // as one change.
+        const saved = await entityFieldSchemas.saveSchema(
           ctx.projectId,
           entityType,
-          { fieldSchema, kinds },
+          { fieldSchema, kinds, showSheetOnWiki },
           auditContextFromMcp(ctx),
         );
+        const fields = readFieldSchema(saved.fieldSchema).length;
         return textResult(
-          `Updated custom field schema for ${entityType} with ${fieldSchema.length} field(s).`,
+          `Updated custom field schema for ${entityType} with ${fields} field(s); the public wiki ${saved.showSheetOnWiki ? "shows" : "hides"} its sheet.`,
         );
       },
     );

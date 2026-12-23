@@ -11,6 +11,7 @@ import { TestMcpClient } from "../test/mcp-client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { WorldAccessService } from "../world-access/world-access.service";
 
 const WRITE_TOOLS = [
   "entities",
@@ -460,7 +461,7 @@ describe("MCP endpoint (integration)", () => {
               key: "might",
               label: "Might",
               type: "number",
-              abilityModifier: true,
+              display: "box",
               placement: "sheet",
             },
           ],
@@ -473,7 +474,7 @@ describe("MCP endpoint (integration)", () => {
           key: "might",
           label: "Might",
           type: "number",
-          abilityModifier: true,
+          display: "box",
           placement: "sheet",
         },
       ]);
@@ -495,9 +496,9 @@ describe("MCP endpoint (integration)", () => {
             key: "initiative",
             label: "Initiative",
             type: "number",
-            signed: true,
+            format: "signed",
           },
-          { key: "parry", label: "Parry", type: "number", signed: true },
+          { key: "parry", label: "Parry", type: "number", format: "signed" },
         ],
       });
       expect(type.ok, type.text).toBe(true);
@@ -529,9 +530,392 @@ describe("MCP endpoint (integration)", () => {
           label: "Parry",
           type: "number",
           value: -2,
-          display: "-2",
+          display: "\u22122",
         },
       ]);
+    });
+
+    it("builds a ship sheet with dice, a pool, and calculated values, and reads it back described", async () => {
+      const type = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Ships",
+        fieldSchema: [
+          { key: "cargo", label: "Cargo", type: "number", unit: "SCU" },
+          { key: "crew", label: "Crew", type: "number" },
+          { key: "speed", label: "SCM speed", type: "number", unit: "m/s" },
+          {
+            key: "shields",
+            label: "Shields",
+            type: "pool",
+            section: "Defense",
+          },
+          { key: "alpha_damage", label: "Alpha damage", type: "number" },
+          { key: "fire_rate", label: "Fire rate", type: "number", unit: "rpm" },
+          { key: "spread", label: "Spread", type: "dice" },
+          {
+            key: "evasion",
+            label: "Evasion",
+            type: "number",
+            format: "percent",
+            decimals: 1,
+          },
+          {
+            key: "dps",
+            label: "DPS",
+            type: "calculated",
+            formula: "alpha_damage * fire_rate / 60",
+            decimals: 1,
+          },
+          {
+            key: "cargo_per_crew",
+            label: "Cargo per crew",
+            type: "calculated",
+            formula: "cargo / crew",
+          },
+        ],
+      });
+      expect(type.ok, type.text).toBe(true);
+      const ship = await rw.run("create_entity", {
+        type: "ITEM",
+        name: "Gladius",
+        item: {
+          itemTypeId: type.data.id,
+          fields: {
+            cargo: 46,
+            crew: 0,
+            speed: 205,
+            shields: { current: 3840, max: 3840 },
+            alpha_damage: 130,
+            fire_rate: 400,
+            spread: "2d6+1",
+            evasion: 0.253,
+          },
+        },
+      });
+      expect(ship.ok, ship.text).toBe(true);
+
+      const read = await ro.run<{ fieldValues: unknown[] }>("get_entity", {
+        entitySlug: "gladius",
+      });
+
+      expect(read.ok, read.text).toBe(true);
+      expect(read.data).not.toHaveProperty("calculated");
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "cargo",
+          label: "Cargo",
+          type: "number",
+          value: 46,
+          display: "46 SCU",
+          unit: "SCU",
+        },
+        { key: "crew", label: "Crew", type: "number", value: 0, display: "0" },
+        {
+          key: "speed",
+          label: "SCM speed",
+          type: "number",
+          value: 205,
+          display: "205 m/s",
+          unit: "m/s",
+        },
+        {
+          key: "alpha_damage",
+          label: "Alpha damage",
+          type: "number",
+          value: 130,
+          display: "130",
+        },
+        {
+          key: "fire_rate",
+          label: "Fire rate",
+          type: "number",
+          value: 400,
+          display: "400 rpm",
+          unit: "rpm",
+        },
+        {
+          key: "spread",
+          label: "Spread",
+          type: "dice",
+          value: "2d6+1",
+          display: "2d6+1",
+        },
+        {
+          key: "evasion",
+          label: "Evasion",
+          type: "number",
+          value: 0.253,
+          display: "25.3%",
+        },
+        {
+          key: "dps",
+          label: "DPS",
+          type: "calculated",
+          value: 866.6666666666666,
+          display: "866.7",
+        },
+        {
+          key: "cargo_per_crew",
+          label: "Cargo per crew",
+          type: "calculated",
+          display: "",
+          error: "Crew is 0, so Cargo can't be divided by it.",
+        },
+        {
+          key: "shields",
+          label: "Shields",
+          type: "pool",
+          value: { current: 3840, max: 3840 },
+          display: "3,840 / 3,840",
+          section: "Defense",
+        },
+      ]);
+
+      const refused = await rw.run<{ error: string }>("update_entity", {
+        entitySlug: "gladius",
+        item: { fields: { dps: 900 } },
+      });
+      expect(refused.ok).toBe(false);
+      expect(refused.data.error).toBe(
+        "Invalid custom fields: DPS is calculated from Alpha damage and Fire rate; change those instead.",
+      );
+    });
+
+    it("builds the spaceship worked example from two types and reads the ship's complete sheet", async () => {
+      const weapons = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Ship guns",
+        fieldSchema: [
+          {
+            key: "size",
+            label: "Size",
+            type: "select",
+            options: ["S1", "S2", "S3"],
+          },
+          { key: "alpha_damage", label: "Alpha damage", type: "number" },
+          { key: "fire_rate", label: "Fire rate", type: "number", unit: "rpm" },
+          {
+            key: "dps",
+            label: "DPS",
+            type: "calculated",
+            formula: "alpha_damage * fire_rate / 60",
+            decimals: 1,
+          },
+        ],
+      });
+      expect(weapons.ok, weapons.text).toBe(true);
+      const ships = await rw.run<{ id: string }>("create_entity_type", {
+        name: "Fighters",
+        fieldSchema: [
+          { key: "cargo", label: "Cargo", type: "number", unit: "SCU" },
+          { key: "scm_speed", label: "SCM speed", type: "number", unit: "m/s" },
+          { key: "crew", label: "Crew", type: "number" },
+          { key: "shields", label: "Shields", type: "pool", poolStyle: "bar" },
+          { key: "quantum_fuel", label: "Quantum fuel", type: "pool" },
+          {
+            key: "hardpoints",
+            label: "Hardpoints",
+            type: "table",
+            columns: [
+              { key: "hardpoint", label: "Hardpoint", type: "text" },
+              {
+                key: "hardpoint_size",
+                label: "Size",
+                type: "select",
+                options: ["S1", "S2", "S3"],
+              },
+              {
+                key: "mount",
+                label: "Mount",
+                type: "select",
+                options: ["Fixed", "Gimbal", "Turret"],
+              },
+              {
+                key: "weapon",
+                label: "Weapon",
+                type: "entity_ref",
+                entityTypeId: "ship-guns",
+              },
+              {
+                key: "dps",
+                label: "DPS",
+                type: "calculated",
+                formula: "weapon.dps",
+                decimals: 1,
+              },
+            ],
+          },
+          {
+            key: "total_dps",
+            label: "Total DPS",
+            type: "calculated",
+            formula: "sum(hardpoints.dps)",
+            decimals: 1,
+          },
+        ],
+      });
+      expect(ships.ok, ships.text).toBe(true);
+      const massDriver = await rw.run<{ id: string }>("create_entity", {
+        type: "ITEM",
+        name: "Mass driver S3",
+        item: {
+          itemTypeId: weapons.data.id,
+          fields: { size: "S3", alpha_damage: 130, fire_rate: 400 },
+        },
+      });
+      expect(massDriver.ok, massDriver.text).toBe(true);
+      const ship = await rw.run("create_entity", {
+        type: "ITEM",
+        name: "Hornet",
+        item: {
+          itemTypeId: ships.data.id,
+          fields: {
+            cargo: 46,
+            scm_speed: 205,
+            crew: 2,
+            shields: { current: 3840, max: 3840 },
+            quantum_fuel: { current: 583, max: 583 },
+            hardpoints: [
+              {
+                id: "nose",
+                cells: {
+                  hardpoint: "Nose",
+                  hardpoint_size: "S3",
+                  mount: "Gimbal",
+                  weapon: "mass-driver-s3",
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(ship.ok, ship.text).toBe(true);
+      // A second hardpoint, added without resending the first.
+      const fitted = await rw.run("update_entity", {
+        entitySlug: "hornet",
+        item: {
+          fields: {
+            hardpoints: {
+              add: [
+                {
+                  cells: {
+                    hardpoint: "Left wing",
+                    hardpoint_size: "S3",
+                    mount: "Gimbal",
+                    weapon: "mass-driver-s3",
+                  },
+                },
+              ],
+            },
+          },
+        },
+      });
+      expect(fitted.ok, fitted.text).toBe(true);
+
+      const read = await ro.run<{
+        fieldValues: { key: string; value: unknown }[];
+      }>("get_entity", { entitySlug: "hornet" });
+
+      expect(read.ok, read.text).toBe(true);
+      const rows = read.data.fieldValues.find((f) => f.key === "hardpoints")
+        ?.value as { id: string }[];
+      const wingId = rows[1]!.id;
+      expect(wingId).toMatch(/^r[0-9a-z]{7}$/);
+      const weapon = {
+        id: massDriver.data.id,
+        name: "Mass driver S3",
+        slug: "mass-driver-s3",
+        type: "ITEM",
+      };
+      const hardpointCells = (hardpoint: string) => ({
+        hardpoint: { label: "Hardpoint", value: hardpoint, display: hardpoint },
+        hardpoint_size: { label: "Size", value: "S3", display: "S3" },
+        mount: { label: "Mount", value: "Gimbal", display: "Gimbal" },
+        weapon: {
+          label: "Weapon",
+          value: massDriver.data.id,
+          display: "Mass driver S3",
+          entity: weapon,
+        },
+        dps: { label: "DPS", value: (130 * 400) / 60, display: "866.7" },
+      });
+      const storedCells = (hardpoint: string) => ({
+        hardpoint,
+        hardpoint_size: "S3",
+        mount: "Gimbal",
+        weapon: massDriver.data.id,
+      });
+      expect(read.data.fieldValues).toEqual([
+        {
+          key: "cargo",
+          label: "Cargo",
+          type: "number",
+          value: 46,
+          display: "46 SCU",
+          unit: "SCU",
+        },
+        {
+          key: "scm_speed",
+          label: "SCM speed",
+          type: "number",
+          value: 205,
+          display: "205 m/s",
+          unit: "m/s",
+        },
+        { key: "crew", label: "Crew", type: "number", value: 2, display: "2" },
+        {
+          key: "shields",
+          label: "Shields",
+          type: "pool",
+          value: { current: 3840, max: 3840 },
+          display: "3,840 / 3,840",
+        },
+        {
+          key: "quantum_fuel",
+          label: "Quantum fuel",
+          type: "pool",
+          value: { current: 583, max: 583 },
+          display: "583 / 583",
+        },
+        {
+          key: "hardpoints",
+          label: "Hardpoints",
+          type: "table",
+          value: [
+            { id: "nose", cells: storedCells("Nose") },
+            { id: wingId, cells: storedCells("Left wing") },
+          ],
+          display: "2 rows",
+          rows: [
+            { id: "nose", cells: hardpointCells("Nose") },
+            { id: wingId, cells: hardpointCells("Left wing") },
+          ],
+        },
+        {
+          key: "total_dps",
+          label: "Total DPS",
+          type: "calculated",
+          value: ((130 * 400) / 60) * 2,
+          display: "1,733.3",
+        },
+      ]);
+    });
+
+    it("refuses the 0.12 ability modifier option, naming its replacement", async () => {
+      const type = await rw.run<{ error: string }>("create_entity_type", {
+        name: "Heroes",
+        fieldSchema: [
+          {
+            key: "might",
+            label: "Might",
+            type: "number",
+            abilityModifier: true,
+          },
+        ],
+      });
+
+      expect(type.ok).toBe(false);
+      expect(type.data.error).toBe(
+        'Field "might" uses abilityModifier, which is no longer supported. Use display "box" with a boxNote naming a calculated field, such as might_modifier with the formula floor((might - 10) / 2).',
+      );
     });
 
     it("refuses an item value outside a number field's range", async () => {
@@ -620,15 +1004,16 @@ describe("MCP endpoint (integration)", () => {
     });
 
     it("explains custom-calendar date fields in get_project", async () => {
-      await module
-        .get(ProjectsService)
-        .saveTimelineConfig(otherProjectSlug, userId, {
-          timelineMode: "custom",
-          timelineStart: 35000,
-          timelineEnd: 36000,
-          timelineLabelPrefix: "Year ",
-          timelineLabelSuffix: " AE",
-        });
+      const viewer = await module
+        .get(WorldAccessService)
+        .resolve(otherProjectSlug, { userId }, "author");
+      await module.get(ProjectsService).saveTimelineConfig(viewer, {
+        timelineMode: "custom",
+        timelineStart: 35000,
+        timelineEnd: 36000,
+        timelineLabelPrefix: "Year ",
+        timelineLabelSuffix: " AE",
+      });
       const other = new TestMcpClient(
         app,
         `/v1/mcp/${otherProjectSlug}`,

@@ -1,58 +1,42 @@
 "use client";
 
-import { useState } from "react";
-import { Plus } from "lucide-react";
-import { Button } from "@loreum/ui/button";
-import {
-  EntityFieldSchemaDialog,
-  type FieldSchemaTarget,
-} from "@/components/dialogs/entity-field-schema-dialog";
-import { useWorldReadOnly } from "@/lib/project-context";
+import Link from "next/link";
+import { SlidersHorizontal } from "lucide-react";
+import { buttonVariants } from "@loreum/ui/button";
+import { designerPath } from "@/lib/sheet-designer";
+import { useCanAuthor } from "@/lib/project-context";
 
 /**
- * "Add custom field" at the foot of a record's facts, opening the field
- * editor of the record's type: a built-in type's custom fields or a custom
+ * "Edit fields and sheet" at the foot of a record's facts, opening the
+ * designer of the record's type: a built-in type's custom fields or a custom
  * type's fields. Used by every record page, so adding a field works the same
- * for characters, locations, organizations, and custom types. Hidden in a
- * read-only world, where the API refuses schema changes.
+ * for characters, locations, organizations, and custom types. Shown only to
+ * those who may author, even on a character its player may edit: the API
+ * refuses schema changes from anyone else.
  */
 export function AddFieldButton({
   projectSlug,
-  target,
-  entityTypeLabel,
-  onClosed,
+  typeSlug,
 }: {
   projectSlug: string;
-  target: FieldSchemaTarget;
-  /** Plural name of the type, e.g. "Characters" or "Starships". */
-  entityTypeLabel: string;
-  /** Called when the editor closes, saved or not, to reload the fields. */
-  onClosed?: () => void;
+  /** "characters", "locations", "organizations", or a custom type's slug. */
+  typeSlug: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const readOnly = useWorldReadOnly();
-  if (readOnly) return null;
+  const canAuthor = useCanAuthor();
+  if (!canAuthor) return null;
   return (
     <div className="px-2 pb-2">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="w-full justify-start text-muted-foreground"
-        onClick={() => setOpen(true)}
+      <Link
+        href={designerPath(projectSlug, typeSlug)}
+        className={buttonVariants({
+          variant: "ghost",
+          size: "sm",
+          className: "w-full justify-start text-muted-foreground",
+        })}
       >
-        <Plus />
-        Add custom field
-      </Button>
-      <EntityFieldSchemaDialog
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) onClosed?.();
-        }}
-        projectSlug={projectSlug}
-        target={target}
-        entityTypeLabel={entityTypeLabel}
-      />
+        <SlidersHorizontal />
+        Edit fields and sheet
+      </Link>
     </div>
   );
 }

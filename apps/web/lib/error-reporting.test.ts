@@ -8,6 +8,35 @@ import {
   scrubSpan,
 } from "./error-reporting";
 
+describe("invite links", () => {
+  it("keeps an invite token out of the page URL, transaction, and navigation breadcrumbs", () => {
+    const token = "lrmi_01UVPxUPmSiuARJdI9kV_vHdLfvW7ml35eogz0otLXI";
+    const event: ErrorEvent = {
+      type: undefined,
+      transaction: `/invite/${token}`,
+      request: { url: `https://loreum.app/invite/${token}` },
+      breadcrumbs: [
+        {
+          category: "navigation",
+          data: { from: `/invite/${token}`, to: "/projects/saltmere" },
+        },
+      ],
+    };
+
+    expect(scrubEvent(event)).toEqual({
+      type: undefined,
+      transaction: "/invite/[redacted]",
+      request: { url: "https://loreum.app/invite/[redacted]" },
+      breadcrumbs: [
+        {
+          category: "navigation",
+          data: { from: "/invite/[redacted]", to: "/projects/saltmere" },
+        },
+      ],
+    });
+  });
+});
+
 describe("scrubEvent", () => {
   it("removes cookies, credentials, the referrer, query strings, and the visitor's address from a browser event", () => {
     const event: ErrorEvent = {

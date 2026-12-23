@@ -17,7 +17,7 @@ export const VISIBILITY_OPTIONS: {
   {
     value: "PRIVATE",
     label: "Private",
-    description: "Only you can see this world",
+    description: "Only you and the people you invite can see this world",
   },
   {
     value: "PUBLIC",
@@ -35,6 +35,11 @@ export function isProjectVisibility(
   value: string | null,
 ): value is ProjectVisibility {
   return VISIBILITY_OPTIONS.some((o) => o.value === value);
+}
+
+/** A visibility's name as the app shows it, such as "Private". */
+export function visibilityLabel(value: ProjectVisibility): string {
+  return VISIBILITY_OPTIONS.find((o) => o.value === value)?.label ?? value;
 }
 
 interface VisibilitySelectProps {
@@ -61,7 +66,8 @@ export function VisibilitySelect({
       disabled={disabled}
     >
       <SelectTrigger id={id} className={className}>
-        <SelectValue />
+        {/* The trigger shows the stored value unless it is given a label. */}
+        <SelectValue>{visibilityLabel(value)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {VISIBILITY_OPTIONS.map((opt) => (

@@ -18,6 +18,8 @@ describe("Lore (integration)", () => {
   let projectSlug: string;
 
   beforeAll(async () => {
+    // Records can be marked secret only while collaboration is on.
+    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
   });
 
@@ -113,6 +115,38 @@ describe("Lore (integration)", () => {
       .expect(200);
 
     expect(res.body.content).toBe("v2 revised");
+  });
+
+  it("keeps an article created secret secret through other edits, and clears the mark when asked", async () => {
+    const send = (method: "post" | "patch", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](path)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send(body);
+
+    const created = await send("post", base(), {
+      title: "The Hidden Vault",
+      content: "Beneath the keep.",
+      secret: true,
+    }).expect(201);
+    const edited = await send("patch", `${base()}/the-hidden-vault`, {
+      content: "Beneath the old keep.",
+    }).expect(200);
+    const cleared = await send("patch", `${base()}/the-hidden-vault`, {
+      secret: false,
+    }).expect(200);
+    const stored = await prisma.loreArticle.findUniqueOrThrow({
+      where: { id: created.body.id },
+      select: { secret: true },
+    });
+
+    expect([
+      created.body.secret,
+      edited.body.secret,
+      cleared.body.secret,
+      stored.secret,
+    ]).toEqual([true, true, false, false]);
   });
 
   it("refuses an article body over 100,000 characters", async () => {

@@ -2,6 +2,104 @@
 
 ## Unreleased
 
+## [0.13.0] - 2026-12-22
+
+Invited players and readers, secrets, comments and notes, world types, and a sheet designer with tables and formulas.
+
+### Sheets
+
+- A type's fields and sheet are designed on their own page, with a live preview and formulas checked as you type.
+- Designing a sheet shows what is unsaved, and you can undo one change at a time or discard them all.
+- Custom fields can hold dice such as 2d6+1, pools with a current value and a maximum such as hit points, and values calculated from a formula.
+- Number fields can show a sign, a percentage, or a roll to beat such as 3+, with a fixed number of decimals.
+- Score boxes with a calculated modifier, and a signed number format, replace the ability score and signed number options.
+- Sheets made with the older ability score and signed number options keep their modifiers and signs.
+- Sheets can hold tables with your own columns, such as weapon profiles or hardpoints, with totals, averages, and calculated columns.
+- A table column can link each row to another record, and formulas can read that record's values, such as a fitted weapon's damage per second.
+- Sheets show pools as bars, tick boxes, or counts, and calculated values update while you edit.
+- A sheet shows its fields in the order you set, both when you read it and when you edit it.
+- Each section of a sheet has its own Edit button and saves only its own values.
+- Tables on a sheet show one card per row on a phone.
+- Each type has a switch that hides its sheet from the public wiki and keeps its summary fields.
+- New 5e campaign worlds get sheets with hit point bars, tick boxes for spell slots, death saves, and exhaustion, an attacks table, and a calculated proficiency bonus, spell save DC, and Passive Perception.
+- The history names table rows that were added, removed, changed, or moved, and where a moved row went.
+- AI apps can add, change, or remove single table rows without resending the whole table.
+
+### Members and players
+
+- A setup page gathers what your players see and can do: character sheets, the public wiki, the story cutoff, and each player's rights.
+- GMs choose whether players see each other's character sheets, and whether they see NPC sheets; new 5e campaign worlds also start with monsters' stat blocks hidden.
+- Worlds can have players or readers who join through invite links, with a Members page to manage their characters and rights; other GMs and Authors arrive with the Team plan.
+- Invites go to one email address: Loreum emails the link, and an account with another address joins with a code sent to the invited one.
+- A player sees that they are a player in the sidebar, and which character is theirs.
+- A world is a story, a tabletop game, or a video game, which decides what its members are called and which player settings it has.
+- The new-world page asks which type of world you are making, with the template's answer chosen for you.
+- Authors can mark a whole character, place, lore article, event, era, or relationship secret, which hides it from players and the public wiki.
+- Players can read everything in the world that isn't secret, by the same rules as the public wiki, plus their own characters' secrets.
+- Players can edit their own characters' text, other names, custom fields, and pictures, and see and undo their own changes in the history.
+- Players have a daily limit on pictures they upload outside a gallery, so unused uploads can't fill the owner's storage.
+- Owners and GMs can view the world as one of their players from the Members or setup page, seeing only what that player sees and changing nothing.
+- Admins can turn on AI apps for a player on the setup page; turning it off stops the player's API keys and AI connections at once.
+- Players with AI apps turned on can connect an AI app or make an API key, which reads what they read, edits only their characters, and comments and writes notes as their switches allow.
+- Read-only members can still connect an AI app, with read-only access.
+- The page for connecting an AI app lists the worlds you belong to where your role can connect one.
+- The history names the person behind each change, including changes made with their API keys and AI apps.
+- When your plan stops covering everyone in your worlds, you get time to choose who stays active; the others become read-only until there is room again.
+- Members who join before billing opens stay active on every plan.
+
+### Comments and notes
+
+- Members can comment on records and wiki pages, to everyone or to the GM only, and admins can turn commenting off for a player.
+- Members can keep private notes, write notes to the GM or the whole party, and write session notes about timeline events together.
+- An author can add a session note to the world, as an event's description or a new lore article.
+- Members can download the notes they wrote, and world backups include comments and shared notes.
+- Nobody can comment or write notes in a world that is read-only because of its owner's plan.
+
+### New worlds
+
+- Creating a world opens its own page, with room to compare templates and choose a plan.
+- Each available template has a button that starts a world from it.
+- Create-a-world buttons take signed-in writers straight to the new world, and others sign up first and come back to it.
+- After confirming your email address you return to the page you were on.
+- A new world named "New" gets a numbered address, because the new-world page uses the plain one.
+
+### Timeline and maps
+
+- Timeline event forms let you choose the characters and other entities involved, which places them on maps.
+
+### Wiki
+
+- A picture of a published world opens for readers only when something they can see uses it.
+
+### Documentation
+
+- The documentation has guides to sheets, to members and players, and to maps and journeys.
+- The Features section has a page for maps and journeys.
+- The API reference explains how the export format may change within a version, and that renewing image links changes nothing in the world.
+
+### Admin
+
+- The admin dashboard lists every sign-in provider the server offers, including ones no account uses yet.
+
+### API
+
+- Refused exports and rate-limited requests carry a code that says why, so backup jobs need not read the message.
+- Backup jobs can check whether a full export is allowed, and when the next one is, without using it.
+- Exports give each image file a fingerprint of its contents, so backup jobs can skip files they already have under another image.
+
+### Fixes
+
+- The public wiki no longer gives away a record that the story cutoff hides when a custom field links to it.
+- The visibility menu shows Private, Unlisted, or Public instead of the raw setting.
+- Editing a journey's travelers, leaving date, or starting place now checks that everyone is at the starting place when it leaves, as recording one does.
+- The new world page scrolls again.
+- The world sidebar scrolls as one, with a scroll bar when it doesn't fit.
+- Browser tabs and the back button's history name the page you were on.
+- The windows for creating records are wider on a computer.
+- Signing in with a different provider than your account uses now tells you which one to use, instead of offering a second account.
+- A lost connection no longer sends you to the sign-in page; the page says so and tries again.
+- The worlds page says when your worlds couldn't be loaded, instead of showing an empty list.
+
 ## [0.12.1] - 2026-12-17
 
 A fix for where Loreum sends you after signing in.

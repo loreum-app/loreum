@@ -1,19 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import type { LucideIcon } from "lucide-react";
 import { Plus } from "lucide-react";
 import type { BuiltInEntityType, Entity } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { Checkbox } from "@loreum/ui/checkbox";
 import { Label } from "@loreum/ui/label";
 import { CreateEntityDialog } from "@/components/dialogs/create-entity-dialog";
-import { EntityFieldSchemaDialog } from "@/components/dialogs/entity-field-schema-dialog";
 import { EditBuiltInTypeDialog } from "@/components/dialogs/edit-built-in-type-dialog";
 import { useBuiltInTypeColor } from "@/lib/built-in-type-colors-context";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { designerPath, entityTypeRoute } from "@/lib/sheet-designer";
+import { useMembership } from "@/lib/members";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityList, ListHeader } from "@/components/workspace/entity-list";
 
@@ -64,11 +66,14 @@ export function BuiltInEntityList({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [schemaDialogOpen, setSchemaDialogOpen] = useState(false);
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   /** The kind the list shows; "" for every entity, NO_KIND for none. */
   const [kindFilter, setKindFilter] = useState("");
   const readOnly = useWorldReadOnly();
+  const membership = useMembership();
+  const yours = new Set(
+    membership?.role === "PLAYER" ? membership.characters.map((c) => c.id) : [],
+  );
   const [showHidden, setShowHidden] = useState(false);
   const iconColor = useBuiltInTypeColor(type);
   const iconStyle = iconColor ? { color: iconColor } : undefined;
@@ -160,12 +165,12 @@ export function BuiltInEntityList({
               <Button variant="outline" onClick={() => setTypeDialogOpen(true)}>
                 Edit type
               </Button>
-              <Button
-                variant="outline"
-                onClick={() => setSchemaDialogOpen(true)}
+              <Link
+                href={designerPath(params.slug, entityTypeRoute(type))}
+                className={buttonVariants({ variant: "outline" })}
               >
-                Custom fields
-              </Button>
+                Fields and sheet
+              </Link>
               {newButton}
             </>
           )
@@ -248,6 +253,8 @@ export function BuiltInEntityList({
                 facts: [entity.kind, ...facts(entity)].filter(
                   (fact): fact is string => Boolean(fact),
                 ),
+                secret: entity.secret,
+                yours: yours.has(entity.id),
               }))}
             />
           </>
@@ -260,14 +267,6 @@ export function BuiltInEntityList({
         projectSlug={params.slug}
         defaultType={type}
         onCreated={handleCreated}
-      />
-
-      <EntityFieldSchemaDialog
-        open={schemaDialogOpen}
-        onOpenChange={setSchemaDialogOpen}
-        projectSlug={params.slug}
-        target={{ kind: "builtIn", entityType: type }}
-        entityTypeLabel={title}
       />
 
       <EditBuiltInTypeDialog

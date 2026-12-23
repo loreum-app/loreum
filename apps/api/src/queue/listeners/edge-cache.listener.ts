@@ -40,17 +40,20 @@ export class EdgeCacheListener {
   }
 
   @OnEvent(PURGE_IMAGE_CACHE_EVENT)
-  async handlePurge(payload: PurgeImageCache) {
-    if (payload.imageIds.length === 0) return;
+  async handlePurge({ imageIds, delayMs }: PurgeImageCache) {
+    if (imageIds.length === 0) return;
     try {
+      // The job carries only the ids; the delay is the queue's.
       await this.maintenanceQueue.add(
         "purge-image-cache",
-        payload,
-        LADDER_JOB_OPTIONS,
+        { imageIds } satisfies PurgeImageCache,
+        delayMs
+          ? { ...LADDER_JOB_OPTIONS, delay: delayMs }
+          : LADDER_JOB_OPTIONS,
       );
     } catch (error) {
       this.logger.error(
-        `Could not queue a purge of ${payload.imageIds.length} images: ${(error as Error).message}`,
+        `Could not queue a purge of ${imageIds.length} images: ${(error as Error).message}`,
       );
     }
   }

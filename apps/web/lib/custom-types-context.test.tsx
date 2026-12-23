@@ -27,6 +27,7 @@ function itemType(
     icon: "rocket",
     color: "#0ea5e9",
     fieldSchema: [],
+    showSheetOnWiki: true,
     createdAt: "2026-11-30T00:00:00.000Z",
     updatedAt: "2026-11-30T00:00:00.000Z",
     ...overrides,

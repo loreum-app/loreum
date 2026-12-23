@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { cn } from "@/lib/utils";
 import { tileGridClass } from "@/lib/tile-grid";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
@@ -15,7 +16,10 @@ import {
 import { features } from "@/components/features/data";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
-import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
+import { secondaryCta } from "@/components/landing/cta-styles";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
+
+export const metadata: Metadata = { title: "About · Loreum" };
 
 const engineeringPoints = [
   {
@@ -222,9 +226,7 @@ export default function AboutPage() {
             </p>
           </div>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/auth/signup" className={primaryCta}>
-              Try Loreum free
-            </Link>
+            <CreateWorldLink>Try Loreum free</CreateWorldLink>
             <a
               href="https://github.com/loreum-app/loreum"
               target="_blank"

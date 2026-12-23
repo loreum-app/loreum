@@ -5,7 +5,10 @@ import {
 } from "@nestjs/common";
 import type { EntityNameBoundInput, Relationship } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import { Tx } from "../audit/record-snapshot";
 import {
   AuditLedgerService,
@@ -37,6 +40,7 @@ export class RelationshipsService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
     private entitiesService: EntitiesService,
   ) {}
 
@@ -82,6 +86,7 @@ export class RelationshipsService {
           label,
           targetLabel,
           description: dto.description,
+          secret: secretFlag(this.config, dto.secret),
           ...(dto.metadata && {
             metadata: dto.metadata as Prisma.InputJsonValue,
           }),
@@ -101,31 +106,63 @@ export class RelationshipsService {
     });
   }
 
-  /** The workspace's view of one stored relationship: secret statuses count toward ages. */
+  /**
+   * An author's view of one stored relationship, after their write: secret
+   * statuses count toward ages.
+   */
   private async workspaceView(
     db: Tx,
     projectId: string,
     row: RelationshipRow,
   ): Promise<Relationship> {
-    const [view] = await relationshipViews(db, projectId, [row], {
-      includeSecret: true,
-    });
+    const [view] = await relationshipViews(
+      db,
+      projectId,
+      [row],
+      Visibility.all(),
+    );
     return view!;
   }
 
-  async findAllByProject(projectId: string, filters?: { entity?: string }) {
-    return loadRelationships(this.prisma, projectId, {
-      ...filters,
-      includeSecret: true,
+  /**
+   * The relationships the reader may see. Ages and periods come from status
+   * changes and names the reader may see too.
+   */
+  async findAllByProject(
+    projectId: string,
+    filters: { entity?: string },
+    visibility: Visibility,
+  ) {
+    // The entity filter reaches an entity the way every other read does
+    // (Visibility.where.entityAt), so a hidden name finds nothing.
+    let entity = filters.entity;
+    if (entity !== undefined && visibility.restricted) {
+      const reached = await this.prisma.entity.findFirst({
+        where: { projectId, ...visibility.where.entityAt(entity) },
+        select: { slug: true },
+      });
+      if (!reached) return [];
+      entity = reached.slug;
+    }
+    const rows = await loadRelationships(this.prisma, projectId, {
+      entity,
+      reader: visibility,
     });
+    return rows.filter((row) => !visibility.hides(row.id));
   }
 
-  async findById(projectId: string, id: string, db: Tx = this.prisma) {
+  /** One relationship as the reader may see it. */
+  async findById(
+    projectId: string,
+    id: string,
+    reader: Visibility,
+    db: Tx = this.prisma,
+  ) {
     const [relationship] = await loadRelationships(db, projectId, {
       id,
-      includeSecret: true,
+      reader,
     });
-    if (!relationship) {
+    if (!relationship || reader.hides(relationship.id)) {
       throw new NotFoundException("Relationship not found");
     }
     return relationship;
@@ -198,6 +235,9 @@ export class RelationshipsService {
       };
       if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.description !== undefined) data.description = dto.description;
+      if (dto.secret !== undefined) {
+        data.secret = secretFlag(this.config, dto.secret);
+      }
       if (dto.metadata !== undefined)
         data.metadata = dto.metadata as Prisma.InputJsonValue;
 

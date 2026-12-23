@@ -18,6 +18,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const MENTOR: Relationship = {
+  secret: false,
   id: "rel-1",
   projectId: "project-1",
   sourceEntityId: "e-1",

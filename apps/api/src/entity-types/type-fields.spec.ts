@@ -130,41 +130,26 @@ describe("Custom type fields (integration)", () => {
       }).expect(400);
 
       expect(res.body.message).toBe(
-        'Field "name_plate" is a text field; unit only apply to number fields.',
+        'Field "name_plate" is a text field; unit only applies to number or calculated fields.',
       );
       expect(await prisma.itemType.count()).toBe(0);
     });
 
-    it("rejects a signed display on a field that is not a number", async () => {
+    it("refuses the 0.12 signed option and names its replacement", async () => {
       const res = await call("post", "/entity-types", {
-        name: "Starships",
-        fieldSchema: [
-          { key: "hull", label: "Hull", type: "text", signed: true },
-        ],
-      }).expect(400);
-
-      expect(res.body.message).toBe(
-        'Field "hull" is a text field; signed only apply to number fields.',
-      );
-      expect(await prisma.itemType.count()).toBe(0);
-    });
-
-    it("rejects a number field that is both signed and an ability score", async () => {
-      const res = await call("post", "/entity-types", {
-        name: "Heroes",
+        name: "Duelists",
         fieldSchema: [
           {
-            key: "might",
-            label: "Might",
+            key: "initiative",
+            label: "Initiative",
             type: "number",
-            abilityModifier: true,
             signed: true,
           },
         ],
       }).expect(400);
 
       expect(res.body.message).toBe(
-        'Field "might" can\'t be both signed and an ability score; an ability score already shows its modifier with a sign.',
+        'Field "initiative" uses signed, which is no longer supported. Use format "signed" instead.',
       );
       expect(await prisma.itemType.count()).toBe(0);
     });
@@ -177,7 +162,7 @@ describe("Custom type fields (integration)", () => {
             key: "initiative",
             label: "Initiative",
             type: "number",
-            signed: true,
+            format: "signed",
           },
         ],
       }).expect(201);
@@ -187,7 +172,7 @@ describe("Custom type fields (integration)", () => {
           key: "initiative",
           label: "Initiative",
           type: "number",
-          signed: true,
+          format: "signed",
         },
       ]);
     });
@@ -201,7 +186,7 @@ describe("Custom type fields (integration)", () => {
             key: "might",
             label: "Might",
             type: "number",
-            abilityModifier: true,
+            display: "box",
             placement: "sheet",
           },
         ],
@@ -213,7 +198,7 @@ describe("Custom type fields (integration)", () => {
           key: "might",
           label: "Might",
           type: "number",
-          abilityModifier: true,
+          display: "box",
           placement: "sheet",
         },
       ]);

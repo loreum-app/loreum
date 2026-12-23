@@ -5,14 +5,13 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import type { GalleryImage, ImageCrop } from "@loreum/types";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
 import { galleryImageView, galleryInclude, GalleryRow } from "./gallery-view";
-import { EventEmitter2 } from "@nestjs/event-emitter";
-import { PURGE_IMAGE_CACHE_EVENT, PurgeImageCache } from "./edge-cache-purger";
 
 /** Most images one entity's gallery can hold. */
 export const MAX_GALLERY_IMAGES = 50;
@@ -33,7 +32,9 @@ export interface GalleryEntryChange {
  *
  * The profile image (at most one per entity, enforced by a partial unique
  * index) is what lists and avatars show: read models report its URL as the
- * entity's imageUrl (see EntityImageUrls).
+ * entity's imageUrl (see EntityImageUrls). The ledger purges a picture from
+ * the edge cache when a change leaves the public no way to open it
+ * (picturesItHides in AuditLedgerService).
  */
 @Injectable()
 export class GalleryService {
@@ -41,23 +42,37 @@ export class GalleryService {
     private prisma: PrismaService,
     private config: AppConfig,
     private auditLedger: AuditLedgerService,
-    private events: EventEmitter2,
   ) {}
 
-  async list(projectId: string, entitySlug: string): Promise<GalleryImage[]> {
+  /** The gallery of an entity the reader may see; a hidden one reads as missing. */
+  async list(
+    projectId: string,
+    entitySlug: string,
+    visibility: Visibility,
+  ): Promise<GalleryImage[]> {
     const entity = await this.findEntity(this.prisma, projectId, entitySlug);
+    if (!visibility.reachesEntityAt(entity.id, entitySlug)) {
+      throw new NotFoundException("Entity not found");
+    }
     return this.read(this.prisma, entity.id);
   }
 
   /**
    * Adds an uploaded image to the end of the gallery. It becomes the profile
    * image when the entity has none, unless isProfile is false.
+   *
+   * `playerUserId` is set when a player adds the image, and limits it to one
+   * they uploaded: an image is readable by whoever sees a record that uses
+   * it, so linking another image, such as one only a secret record uses,
+   * would show it to them. Their own uploads reveal nothing new. Every
+   * caller states it, so no path can leave the check out.
    */
   async add(
     projectId: string,
     entitySlug: string,
     input: { imageId: string } & GalleryEntryChange,
-    audit?: AuditContext,
+    audit: AuditContext | undefined,
+    playerUserId: string | null,
   ): Promise<GalleryImage[]> {
     return this.change(
       projectId,
@@ -65,7 +80,11 @@ export class GalleryService {
       audit,
       async (tx, entityId, rows) => {
         const image = await tx.image.findFirst({
-          where: { id: input.imageId, projectId },
+          where: {
+            id: input.imageId,
+            projectId,
+            ...(playerUserId !== null && { uploadedById: playerUserId }),
+          },
           select: { id: true },
         });
         if (!image) throw new NotFoundException("Image not found");
@@ -211,16 +230,6 @@ export class GalleryService {
         }
       },
     );
-    // In a public or unlisted world the image may be cached at the edge.
-    const project = await this.prisma.project.findUnique({
-      where: { id: projectId },
-      select: { visibility: true },
-    });
-    if (project && project.visibility !== "PRIVATE") {
-      this.events.emit(PURGE_IMAGE_CACHE_EVENT, {
-        imageIds: [imageId],
-      } satisfies PurgeImageCache);
-    }
     return gallery;
   }
 

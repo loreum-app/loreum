@@ -11,12 +11,19 @@ import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { EntityFieldSchemasService } from "./entity-field-schemas.service";
 import { EntityType } from "../../generated/prisma/client";
 import { auditContextFromUser } from "../audit/audit.types";
-import { UpsertFieldSchemaDto, UpdateKindsDto } from "./field-schema";
+import {
+  UpsertFieldSchemaDto,
+  UpdateKindsDto,
+  UpdateSheetOnWikiDto,
+} from "./field-schema";
 import { parseBuiltInEntityType } from "../common/utils/built-in-entity-type";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
+import type { SheetOnWikiSetting } from "@loreum/types";
 
 function validateEntityType(raw: string): EntityType {
   const entityType = parseBuiltInEntityType(raw);
@@ -30,37 +37,35 @@ function validateEntityType(raw: string): EntityType {
 
 @ApiTags("Entity Field Schemas")
 @Controller("projects/:projectSlug/entity-schemas")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class EntityFieldSchemasController {
-  constructor(
-    private entityFieldSchemasService: EntityFieldSchemasService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private entityFieldSchemasService: EntityFieldSchemasService) {}
 
+  @WorldAccess("read")
   @Get(":entityType/kinds")
   @ApiOperation({ summary: "List the kinds a built-in type defines" })
   async getKinds(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("entityType") entityTypeParam: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entityFieldSchemasService.getKinds(
       project.id,
       validateEntityType(entityTypeParam),
     );
   }
 
+  @WorldAccess("author")
   @Put(":entityType/kinds")
   @ApiOperation({ summary: "Replace the kinds a built-in type defines" })
   async setKinds(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("entityType") entityTypeParam: string,
     @Body() body: UpdateKindsDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     return this.entityFieldSchemasService.setKinds(
       project.id,
       validateEntityType(entityTypeParam),
@@ -69,34 +74,77 @@ export class EntityFieldSchemasController {
     );
   }
 
+  @WorldAccess("read")
+  @Get(":entityType/wiki")
+  @ApiOperation({
+    summary: "Whether the public wiki shows a built-in type's sheet",
+  })
+  async getSheetOnWiki(
+    @Viewer() viewer: WorldViewer,
+    @Param("entityType") entityTypeParam: string,
+  ): Promise<SheetOnWikiSetting> {
+    const { project } = viewer;
+    return {
+      showSheetOnWiki: await this.entityFieldSchemasService.getShowSheetOnWiki(
+        project.id,
+        validateEntityType(entityTypeParam),
+      ),
+    };
+  }
+
+  @WorldAccess("author")
+  @Put(":entityType/wiki")
+  @ApiOperation({
+    summary: "Set whether the public wiki shows a built-in type's sheet",
+  })
+  async setSheetOnWiki(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Param("entityType") entityTypeParam: string,
+    @Body() body: UpdateSheetOnWikiDto,
+  ): Promise<SheetOnWikiSetting> {
+    const { showSheetOnWiki } = await this.entityFieldSchemasService.saveSchema(
+      viewer.project.id,
+      validateEntityType(entityTypeParam),
+      { showSheetOnWiki: body.showSheetOnWiki },
+      auditContextFromUser(user),
+    );
+    return { showSheetOnWiki };
+  }
+
+  @WorldAccess("read")
   @Get(":entityType")
   @ApiOperation({ summary: "Get the custom field schema for an entity type" })
   async getSchema(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("entityType") entityTypeParam: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     const entityType = validateEntityType(entityTypeParam);
     return this.entityFieldSchemasService.getSchema(project.id, entityType);
   }
 
+  @WorldAccess("author")
   @Put(":entityType")
   @ApiOperation({
     summary: "Create or update the custom field schema for an entity type",
   })
   async upsertSchema(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("entityType") entityTypeParam: string,
     @Body() body: UpsertFieldSchemaDto,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     const entityType = validateEntityType(entityTypeParam);
     return this.entityFieldSchemasService.saveSchema(
       project.id,
       entityType,
-      { fieldSchema: body.fieldSchema, kinds: body.kinds },
+      {
+        fieldSchema: body.fieldSchema,
+        kinds: body.kinds,
+        showSheetOnWiki: body.showSheetOnWiki,
+      },
       auditContextFromUser(user),
     );
   }

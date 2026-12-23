@@ -1,6 +1,14 @@
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll,
+  onTestFinished,
+} from "vitest";
 import {
   createTestApp,
   createAuthenticatedUser,
@@ -398,6 +406,117 @@ describe("MCP write, delete, and history tools (integration)", () => {
         { name: "Tavi", slug: "tavi", summary: null },
       ]);
       expect(await historyEntries()).toEqual(before);
+    });
+
+    it("marks entities, relationships, eras, events, and lore articles secret, and clears the mark", async () => {
+      // Records can be marked secret only while collaboration is on; the
+      // flag is read per request, so the tool list above stays as it is.
+      process.env.COLLABORATION_ENABLED = "true";
+      onTestFinished(() => {
+        delete process.env.COLLABORATION_ENABLED;
+      });
+      const select = { secret: true } as const;
+      const stored = async () => ({
+        entities: await prisma.entity.findMany({
+          where: { projectId },
+          orderBy: { name: "asc" },
+          select: { name: true, secret: true },
+        }),
+        relationship: await prisma.relationship.findFirstOrThrow({
+          where: { projectId },
+          select,
+        }),
+        era: await prisma.era.findFirstOrThrow({
+          where: { projectId },
+          select,
+        }),
+        event: await prisma.timelineEvent.findFirstOrThrow({
+          where: { projectId },
+          select,
+        }),
+        article: await prisma.loreArticle.findFirstOrThrow({
+          where: { projectId },
+          select,
+        }),
+      });
+
+      await write("entities", {
+        create: [
+          { type: "CHARACTER", name: "Ilsa", secret: true },
+          { type: "CHARACTER", name: "Tavi" },
+        ],
+      });
+      const rel = await write<Change<{ create: { id: string }[] }>>(
+        "relationships",
+        {
+          create: [
+            {
+              sourceEntitySlug: "ilsa",
+              targetEntitySlug: "tavi",
+              label: "Sister of",
+              targetLabel: "Brother of",
+              secret: true,
+            },
+          ],
+        },
+      );
+      const timeline = await write<Change<{ create_events: { id: string }[] }>>(
+        "timeline",
+        {
+          create_eras: [
+            {
+              name: "Hidden Age",
+              startDate: 2040,
+              endDate: 2045,
+              secret: true,
+            },
+          ],
+          create_events: [{ name: "Pact", date: "2041-03-31", secret: true }],
+        },
+      );
+      await write("lore", {
+        create_articles: [
+          { title: "The Pact", content: "Signed at night.", secret: true },
+        ],
+      });
+
+      expect(await stored()).toEqual({
+        entities: [
+          { name: "Ilsa", secret: true },
+          { name: "Tavi", secret: false },
+        ],
+        relationship: { secret: true },
+        era: { secret: true },
+        event: { secret: true },
+        article: { secret: true },
+      });
+
+      await write("entities", {
+        update: [{ entitySlug: "ilsa", secret: false }],
+      });
+      await write("relationships", {
+        update: [{ relationshipId: rel.results.create[0]!.id, secret: false }],
+      });
+      await write("timeline", {
+        update_eras: [{ eraSlug: "hidden-age", secret: false }],
+        update_events: [
+          { eventId: timeline.results.create_events[0]!.id, secret: false },
+        ],
+      });
+      await write("lore", {
+        update_articles: [{ articleSlug: "the-pact", secret: false }],
+      });
+
+      expect(await stored()).toEqual({
+        entities: [
+          { name: "Ilsa", secret: false },
+          { name: "Tavi", secret: false },
+        ],
+        relationship: { secret: false },
+        era: { secret: false },
+        event: { secret: false },
+        article: { secret: false },
+      });
     });
 
     it("creates an era and places new events in it in one call", async () => {
@@ -1068,6 +1187,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
           label: "Captain",
           targetLabel: "Has member",
           bidirectional: false,
+          secret: false,
           start: year10,
           period: { start: 10 },
           sourceEntity: ilsaRef(ilsaId),
@@ -1160,6 +1280,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
           label: "Founder of",
           targetLabel: "Founded by",
           bidirectional: false,
+          secret: false,
           start: year10,
           period: { start: 10 },
           sourceEntity: ilsaRef(ilsaId),
@@ -1195,6 +1316,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         label: "Member of",
         targetLabel: "Has member",
         bidirectional: false,
+        secret: false,
         end: year10,
         period: { end: 10 },
         sourceEntity: ilsaRef(ilsaId),
@@ -1316,6 +1438,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
           kind: "general",
           label: "Rival of",
           bidirectional: false,
+          secret: false,
           start: { date: "0010-01-01", needsEvent: false },
           period: { start: 10 },
           sourceEntity: {
@@ -1431,7 +1554,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
             changes: [
               expect.objectContaining({ field: "summary", label: "Summary" }),
             ],
-            actor: { type: "api_key", label: "rw" },
+            actor: { type: "api_key", label: "rw", person: "Test User" },
             operationId: expect.any(String),
             batch: true,
             reversible: true,

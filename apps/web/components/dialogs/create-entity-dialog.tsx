@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type {
   Entity,
   CreateEntityRequest,
   FieldDefinition,
+  FieldType,
 } from "@loreum/types";
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
@@ -18,6 +20,7 @@ import {
   type FieldValues,
 } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
+import { SecretSwitch } from "@/components/secret-controls";
 import {
   Dialog,
   DialogContent,
@@ -69,6 +72,8 @@ interface CreateEntityDialogProps {
 }
 
 const NO_FIELDS: FieldDefinition[] = [];
+/** Fields that take the dialog's full width; the others share a row. */
+const WIDE_FIELDS: FieldType[] = ["textarea", "table"];
 
 export function CreateEntityDialog({
   open,
@@ -88,6 +93,7 @@ export function CreateEntityDialog({
   const [description, setDescription] = useState("");
   const [secrets, setSecrets] = useState("");
   const [notes, setNotes] = useState("");
+  const [secret, setSecret] = useState(false);
 
   // Custom type fields, when creating an item of a type that has them;
   // required ones are asked for up front.
@@ -150,6 +156,7 @@ export function CreateEntityDialog({
     setSecrets("");
     setNotes("");
     setItemValues({});
+    setSecret(false);
     setShowMore(false);
     setError(null);
   };
@@ -157,6 +164,7 @@ export function CreateEntityDialog({
   const dirty =
     name !== (initialName ?? "") ||
     type !== (defaultType ?? "CHARACTER") ||
+    secret ||
     [
       summary,
       description,
@@ -200,6 +208,7 @@ export function CreateEntityDialog({
       description: description.trim() || undefined,
       secrets: secrets.trim() || undefined,
       notes: notes.trim() || undefined,
+      secret,
     };
 
     if (type === "CHARACTER") {
@@ -248,7 +257,12 @@ export function CreateEntityDialog({
 
   return (
     <Dialog open={open} onOpenChange={guardedOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent
+        className={cn(
+          "max-h-[85vh] overflow-y-auto",
+          showMore ? "sm:max-w-4xl" : "sm:max-w-3xl",
+        )}
+      >
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New {noun}</DialogTitle>
@@ -317,7 +331,21 @@ export function CreateEntityDialog({
 
             {showMore && (
               <div className="space-y-3">
-                {optionalFields.map(fieldInput)}
+                {optionalFields.length > 0 && (
+                  <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {optionalFields.map((field) => (
+                      <div
+                        key={field.key}
+                        className={cn(
+                          "min-w-0",
+                          WIDE_FIELDS.includes(field.type) && "col-span-full",
+                        )}
+                      >
+                        {fieldInput(field)}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label htmlFor="ent-desc">Description</Label>
                   <ReferenceTextarea
@@ -356,7 +384,7 @@ export function CreateEntityDialog({
 
             {/* Character-specific fields */}
             {type === "CHARACTER" && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
                   <Label htmlFor="new-entity-species">Species</Label>
                   <SuggestedValuePicker
@@ -440,6 +468,12 @@ export function CreateEntityDialog({
                 </div>
               </div>
             )}
+
+            <SecretSwitch
+              id="entity-secret"
+              checked={secret}
+              onCheckedChange={setSecret}
+            />
 
             {error && <p className="text-sm text-destructive">{error}</p>}
           </div>

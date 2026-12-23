@@ -73,6 +73,7 @@ function membership(
   fields: Partial<EntityHubRelationship> & Pick<EntityHubRelationship, "id">,
 ): EntityHub["targetRelationships"][number] {
   return {
+    secret: false,
     projectId: "project-1",
     sourceEntityId: member.id,
     targetEntityId: "alliance",
@@ -134,6 +135,9 @@ const project: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,

@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import type { ImageStorage } from "./image-storage";
+import { fileSha256 } from "./image-files";
 
 /**
  * Widths, in pixels, of the resized copies kept of each uploaded image: 160
@@ -80,6 +81,7 @@ export interface VariantRow {
   width: VariantWidth;
   storageKey: string;
   byteSize: number;
+  sha256: string;
 }
 
 /**
@@ -99,7 +101,12 @@ export async function storeVariants(
     const storageKey = variantKey(originalKey, width);
     written.push(storageKey);
     await storage.put(storageKey, body, VARIANT_CONTENT_TYPE);
-    rows.push({ width, storageKey, byteSize: body.byteLength });
+    rows.push({
+      width,
+      storageKey,
+      byteSize: body.byteLength,
+      sha256: fileSha256(body),
+    });
   }
   return rows;
 }

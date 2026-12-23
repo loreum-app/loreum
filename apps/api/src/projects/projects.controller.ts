@@ -6,7 +6,6 @@ import {
   Patch,
   Delete,
   Body,
-  Param,
   Query,
   Req,
   Res,
@@ -39,6 +38,9 @@ import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
 import { ExportImageLinksDto } from "./dto/export-image-links.dto";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Projects")
 @Controller("projects")
@@ -69,6 +71,8 @@ export class ProjectsController {
     return this.projectsService.findAllByUser(user.id);
   }
 
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
   @Get(":slug/export")
   @Throttle(THROTTLE_TIERS.export)
   @ApiOperation({
@@ -77,12 +81,12 @@ export class ProjectsController {
   })
   async exportProject(
     @User() user: AuthUser,
-    @Param("slug") slug: string,
+    @Viewer() viewer: WorldViewer,
     @Query("since") since: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
+    const { project } = viewer;
     this.metrics.exports.inc();
     void this.abuse.record("export", trackerOf(req));
 
@@ -93,6 +97,19 @@ export class ProjectsController {
     );
   }
 
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/allowance")
+  @ApiOperation({
+    summary:
+      "Whether the project may have a full export now, when the next is allowed, and the full export starts used and left in the last 24 hours. Reading it uses nothing.",
+  })
+  exportAllowance(@Viewer() viewer: WorldViewer) {
+    return this.exportService.fullExportAllowance(viewer.project.id);
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
   @Post(":slug/export/image-links")
   // A POST only because the id list is too long for a query string.
   @ReadRoute()
@@ -102,25 +119,22 @@ export class ProjectsController {
     summary:
       "Fresh signed download links for images of a project, for a backup whose export links expired",
   })
-  async exportImageLinks(
-    @User() user: AuthUser,
-    @Param("slug") slug: string,
+  exportImageLinks(
+    @Viewer() viewer: WorldViewer,
     @Body() dto: ExportImageLinksDto,
   ) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
+    const { project } = viewer;
     return this.exportService.imageLinks(project.id, dto.imageIds);
   }
 
+  @WorldAccess("read")
+  @UseGuards(WorldAccessGuard)
   @Get(":slug/search")
   @ApiOperation({
     summary: "Search entities, lore, timeline events, and scenes in a project",
   })
-  async search(
-    @Param("slug") slug: string,
-    @User() user: AuthUser,
-    @Query() query: SearchQueryDto,
-  ) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
+  async search(@Viewer() viewer: WorldViewer, @Query() query: SearchQueryDto) {
+    const { project } = viewer;
     const kinds = (query.types ?? "")
       .split(",")
       .map((t) => t.trim())
@@ -128,20 +142,26 @@ export class ProjectsController {
         (SEARCH_KINDS as readonly string[]).includes(t),
       );
     const q = query.q ?? "";
-    const result = await this.searchService.search(project.id, {
-      q,
-      types: kinds,
-      entityType: query.entityType,
-      itemType: query.itemType,
-      limit: query.limit,
-    });
+    const result = await this.searchService.search(
+      project.id,
+      {
+        q,
+        types: kinds,
+        entityType: query.entityType,
+        itemType: query.itemType,
+        limit: query.limit,
+      },
+      await viewer.visibility(),
+    );
     return { ...result, query: q };
   }
 
+  @WorldAccess("read")
+  @UseGuards(WorldAccessGuard)
   @Get(":slug/timeline-config")
   @ApiOperation({ summary: "Get timeline config for a project" })
-  async getTimelineConfig(@Param("slug") slug: string, @User() user: AuthUser) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
+  getTimelineConfig(@Viewer() viewer: WorldViewer) {
+    const { project } = viewer;
     return {
       timelineMode: project.timelineMode,
       timelineStart: project.timelineStart,
@@ -158,11 +178,13 @@ export class ProjectsController {
     };
   }
 
+  @WorldAccess("author")
+  @UseGuards(WorldAccessGuard)
   @Put(":slug/timeline-config")
   @ApiOperation({ summary: "Save timeline config for a project" })
   async saveTimelineConfig(
-    @Param("slug") slug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body()
     config: {
       timelineMode?: string;
@@ -178,17 +200,18 @@ export class ProjectsController {
     },
   ) {
     return this.projectsService.saveTimelineConfig(
-      slug,
-      user.id,
+      viewer,
       config,
       auditContextFromUser(user),
     );
   }
 
+  @WorldAccess("read")
+  @UseGuards(WorldAccessGuard)
   @Get(":slug/credit")
   @ApiOperation({ summary: "Get who this world credits on its public pages" })
-  async getCredit(@Param("slug") slug: string, @User() user: AuthUser) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
+  getCredit(@Viewer() viewer: WorldViewer) {
+    const { project } = viewer;
     return {
       kind: project.creditKind,
       name: project.creditName,
@@ -196,49 +219,55 @@ export class ProjectsController {
     };
   }
 
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
   @Put(":slug/credit")
   @ApiOperation({ summary: "Set who this world credits on its public pages" })
   saveCredit(
-    @Param("slug") slug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body() dto: UpdateWorldCreditDto,
   ) {
     return this.projectsService.saveCredit(
-      slug,
-      user.id,
+      viewer,
       dto,
       auditContextFromUser(user),
     );
   }
 
+  @WorldAccess("read")
+  @UseGuards(WorldAccessGuard)
   @Get(":slug/summary")
   @ApiOperation({ summary: "Content counts and settings for a project" })
-  async summary(@Param("slug") slug: string, @User() user: AuthUser) {
-    const project = await this.projectsService.findBySlug(slug, user.id);
-    return this.projectsService.getSummary(project.id);
+  async summary(@Viewer() viewer: WorldViewer) {
+    return this.projectsService.getSummary(
+      viewer.project.id,
+      await viewer.visibility(),
+    );
   }
 
+  @WorldAccess("read")
+  @UseGuards(WorldAccessGuard)
   @Get(":slug")
   @ApiOperation({ summary: "Get a project by slug" })
-  findOne(@Param("slug") slug: string, @User() user: AuthUser) {
-    return this.projectsService.findBySlug(slug, user.id);
+  findOne(@Viewer() viewer: WorldViewer) {
+    return viewer.project;
   }
 
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
   @Patch(":slug")
   @ApiOperation({ summary: "Update a project" })
   update(
-    @Param("slug") slug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body() dto: UpdateProjectDto,
   ) {
-    return this.projectsService.update(
-      slug,
-      user.id,
-      dto,
-      auditContextFromUser(user),
-    );
+    return this.projectsService.update(viewer, dto, auditContextFromUser(user));
   }
 
+  @WorldAccess("owner")
+  @UseGuards(WorldAccessGuard)
   @Delete(":slug")
   // Deleting a project is outside the history and cannot be undone, so a
   // leaked API key must not be able to do it.
@@ -248,7 +277,7 @@ export class ProjectsController {
     summary:
       "Delete a project. Needs a signed-in session; API keys are refused.",
   })
-  remove(@Param("slug") slug: string, @User() user: AuthUser) {
-    return this.projectsService.delete(slug, user.id);
+  remove(@Viewer() viewer: WorldViewer) {
+    return this.projectsService.delete(viewer);
   }
 }

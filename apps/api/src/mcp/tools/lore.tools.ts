@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Visibility } from "../../world-access/visibility";
 import { BadRequestException } from "@nestjs/common";
 import { LoreService } from "../../lore/lore.service";
 import { LoreCategoriesService } from "../../lore/lore-categories.service";
@@ -14,6 +15,7 @@ import {
   slugArg,
   textResult,
   referenceSafeName,
+  secretArg,
 } from "../tool-utils";
 
 function shapeArticle<
@@ -60,7 +62,7 @@ export function registerLoreTools(
 ) {
   /** A category's id from its name, ignoring case. */
   const categoryIdByName = async (name: string) => {
-    const all = await categories.list(ctx.projectId);
+    const all = await categories.list(ctx.projectId, Visibility.all());
     const key = name.trim().toLowerCase();
     const found = all.find((c) => c.name.toLowerCase() === key);
     if (!found) {
@@ -80,7 +82,7 @@ export function registerLoreTools(
       access: "read",
       input: z.object({}),
     },
-    async () => categories.list(ctx.projectId),
+    async () => categories.list(ctx.projectId, await reg.visibility()),
   );
 
   reg.operation(
@@ -154,7 +156,7 @@ export function registerLoreTools(
       }),
     },
     async ({ categories: names }) => {
-      const all = await categories.list(ctx.projectId);
+      const all = await categories.list(ctx.projectId, Visibility.all());
       const byName = new Map(all.map((c) => [c.name.toLowerCase(), c.id]));
       const unknown = names.filter((n) => !byName.has(n.trim().toLowerCase()));
       if (unknown.length) {
@@ -186,7 +188,11 @@ export function registerLoreTools(
       }),
     },
     async ({ q, category, entitySlug }) =>
-      lore.findAllByProject(ctx.projectId, { q, category, entity: entitySlug }),
+      lore.findAllByProject(
+        ctx.projectId,
+        { q, category, entity: entitySlug },
+        await reg.visibility(),
+      ),
   );
 
   reg.tool(
@@ -246,6 +252,7 @@ export function registerLoreTools(
             "Slug of the era the article is about; the timeline lists the article with the era",
           ),
         infobox: infoboxArg.optional(),
+        secret: secretArg,
       }),
     },
     async (input) =>
@@ -296,6 +303,7 @@ export function registerLoreTools(
           .optional()
           .describe("Slug of the era the article is about; null to unset"),
         infobox: infoboxArg.optional(),
+        secret: secretArg,
       }),
     },
     async ({ articleSlug, ...updates }) =>

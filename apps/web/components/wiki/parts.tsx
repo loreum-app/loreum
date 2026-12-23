@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { referenceWords } from "@/lib/article-outline";
 import type {
+  CalculatedValues,
   EntityType,
   FieldDefinition,
   WikiEntityArticle,
@@ -18,6 +19,7 @@ import {
   retiredFieldKeys,
 } from "@/lib/field-values";
 import { FieldSheet } from "@/components/fields/field-sheet";
+import { calculatedField, poolMax, tableRows } from "@/lib/sheet";
 import { EntityLink } from "./entity-link";
 import { cn } from "@/lib/utils";
 import { SignalDot } from "@/components/signal-panel";
@@ -288,8 +290,26 @@ function formatValue(
   definition: FieldDefinition | undefined,
   value: unknown,
   fieldEntities: WikiEntityArticle["fieldEntities"],
+  calculated?: CalculatedValues,
 ): React.ReactNode {
+  if (definition?.type === "calculated") {
+    // A value that couldn't be computed reads as a dash on the wiki.
+    const result = calculatedField(calculated, definition.key);
+    return result?.display || (result?.error ? "\u2014" : null);
+  }
   if (isEmptyFieldValue(value)) return null;
+  if (definition?.type === "pool") {
+    return (
+      formatFieldValue(
+        definition,
+        value,
+        poolMax(definition, value, calculated),
+      ) || null
+    );
+  }
+  if (definition?.type === "table") {
+    return tableRows(value).length > 0 ? "" : null;
+  }
   if (definition?.type === "entity_ref" && typeof value === "string") {
     const entity = fieldEntities.find((e) => e.id === value);
     // An id with no entity behind it points at a deleted entity and is
@@ -331,6 +351,7 @@ export function customFieldRows(
   schema: FieldDefinition[],
   values: Record<string, unknown> | null | undefined,
   fieldEntities: WikiEntityArticle["fieldEntities"] = [],
+  calculated?: CalculatedValues,
 ): InfoboxRow[] {
   if (!values) return [];
   const rows: InfoboxRow[] = [];
@@ -341,6 +362,7 @@ export function customFieldRows(
       definition,
       values[definition.key],
       fieldEntities,
+      calculated,
     );
     if (value === null) continue;
     rows.push({
@@ -366,18 +388,29 @@ export function customFieldRows(
 }
 
 /**
- * The sheet fields that have a value, in schema order. Readers see no empty
- * fields, so an article whose sheet fields are all empty shows no sheet.
+ * The sheet fields that have a value, in schema order: calculated values
+ * that could be computed, and tables with rows. Readers see no empty
+ * fields, so an article whose sheet fields are all empty shows no sheet. A
+ * calculated value shown inside a score box shows only with its box.
  */
 export function filledSheetFields(
   schema: FieldDefinition[],
   values: Record<string, unknown> | null | undefined,
   fieldEntities: WikiEntityArticle["fieldEntities"] = [],
+  calculated?: CalculatedValues,
 ): FieldDefinition[] {
   if (!values) return [];
-  return fieldsPlacedIn(schema, "sheet").filter(
-    (field) => formatValue(field, values[field.key], fieldEntities) !== null,
+  const filled = fieldsPlacedIn(schema, "sheet").filter(
+    (field) =>
+      formatValue(field, values[field.key], fieldEntities, calculated) !== null,
   );
+  const shown = new Set(filled.map((f) => f.key));
+  const notesOfHiddenBoxes = new Set(
+    schema
+      .filter((f) => f.display === "box" && f.boxNote && !shown.has(f.key))
+      .map((f) => f.boxNote),
+  );
+  return filled.filter((f) => !notesOfHiddenBoxes.has(f.key));
 }
 
 /** The filled sheet fields from filledSheetFields, laid out as a sheet. */
@@ -385,18 +418,33 @@ export function CustomFieldSheet({
   fields,
   values,
   fieldEntities = [],
+  calculated,
 }: {
   fields: FieldDefinition[];
   values: Record<string, unknown>;
   fieldEntities?: WikiEntityArticle["fieldEntities"];
+  calculated?: CalculatedValues;
 }) {
   return (
     <FieldSheet
       schema={fields}
       values={values}
+      calculated={calculated}
       renderValue={(field) =>
-        formatValue(field, values[field.key], fieldEntities)
+        formatValue(field, values[field.key], fieldEntities, calculated)
       }
+      // A link to a record the reader can't see, or a deleted one, is a dash.
+      renderLink={(id) => {
+        const entity = fieldEntities.find((e) => e.id === id);
+        return entity ? (
+          <EntityLink
+            slug={entity.slug}
+            className="underline decoration-signal/60 underline-offset-2"
+          >
+            {entity.name}
+          </EntityLink>
+        ) : null;
+      }}
     />
   );
 }

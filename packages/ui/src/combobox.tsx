@@ -50,6 +50,8 @@ interface ComboboxProps {
   "aria-describedby"?: string;
   className?: string;
   disabled?: boolean;
+  /** What takes focus when the list closes, instead of the trigger. */
+  finalFocus?: React.RefObject<HTMLElement | null>;
 }
 
 const rowClassName =
@@ -73,6 +75,7 @@ export function Combobox({
   "aria-describedby": ariaDescribedBy,
   className,
   disabled,
+  finalFocus,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -158,6 +161,7 @@ export function Combobox({
               readable, but never wider than the space beside the trigger. */}
           <PopoverPrimitive.Popup
             ref={popupRef}
+            finalFocus={finalFocus}
             onKeyDown={handleKeyDown}
             className="z-50 w-max max-w-[min(28rem,var(--available-width))] min-w-[min(max(var(--anchor-width),18rem),var(--available-width))] origin-(--transform-origin) rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >

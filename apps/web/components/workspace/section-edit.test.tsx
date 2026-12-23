@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import type { MyWorldMembership } from "@loreum/types";
+import { MembershipProvider } from "@/lib/membership-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { EditableSection, useSectionEdit } from "./section-edit";
 
@@ -294,6 +296,26 @@ describe("drafts", () => {
     expect(
       screen.getByText("Restored unsaved changes from your last visit."),
     ).toBeInTheDocument();
+  });
+
+  it("leaves the author's own draft alone while they view the world as a player", () => {
+    const mine = JSON.stringify({ values: "My draft", at: "2026-12-01" });
+    window.localStorage.setItem(STORED_DRAFT_KEY, mine);
+    const preview = {
+      viewingAs: { memberId: "member-mira", name: "Mira" },
+    } as MyWorldMembership;
+    render(
+      <MembershipProvider value={preview}>
+        <RegionSection stored="The Reach" onSave={saved()} />
+      </MembershipProvider>,
+    );
+    expect(screen.queryByRole("textbox", { name: "Region" })).toBeNull();
+
+    openAndType("Typed as Mira");
+    expect(window.localStorage.getItem(STORED_DRAFT_KEY)).toBe(mine);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(window.localStorage.getItem(STORED_DRAFT_KEY)).toBe(mine);
   });
 
   it("clears the draft on Cancel", () => {

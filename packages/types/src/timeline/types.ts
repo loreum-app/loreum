@@ -3,6 +3,8 @@ import type { EntityType } from "../entity-types";
 export type Significance = "minor" | "moderate" | "major" | "critical";
 
 export interface TimelineEvent {
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   id: string;
   projectId: string;
   name: string;
@@ -49,6 +51,8 @@ export interface TimelineEvent {
  * worlds.
  */
 export interface Era {
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   id: string;
   name: string;
   slug: string;

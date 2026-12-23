@@ -4,8 +4,8 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { Visibility } from "../world-access/visibility";
 import {
   AuditLedgerService,
   compareLockOrder,
@@ -21,14 +21,10 @@ import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
 import { slugify } from "../common/utils/slug";
 import {
-  FieldDefinition,
+  fieldSchemaJson,
   prepareFieldSchema,
   readFieldSchema,
 } from "../entity-field-schemas/field-schema";
-
-function toJson(fields: FieldDefinition[]): Prisma.InputJsonValue {
-  return fields.map((f) => ({ ...f }));
-}
 
 @Injectable()
 export class EntityTypesService {
@@ -53,7 +49,8 @@ export class EntityTypesService {
           description: dto.description?.trim() || null,
           icon: dto.icon,
           color: dto.color,
-          fieldSchema: toJson(
+          showSheetOnWiki: dto.showSheetOnWiki,
+          fieldSchema: fieldSchemaJson(
             await prepareFieldSchema(tx, projectId, dto.fieldSchema ?? [], []),
           ),
         },
@@ -70,18 +67,24 @@ export class EntityTypesService {
     });
   }
 
-  async findAllByProject(projectId: string) {
+  /** The world's custom types, counting the items the reader may see. */
+  async findAllByProject(projectId: string, reader: Visibility) {
     return this.prisma.itemType.findMany({
       where: { projectId },
       orderBy: { name: "asc" },
-      include: { _count: { select: { items: true } } },
+      include: itemCount(reader),
     });
   }
 
-  async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
+  async findBySlug(
+    projectId: string,
+    slug: string,
+    reader: Visibility,
+    db: Tx = this.prisma,
+  ) {
     const itemType = await db.itemType.findUnique({
       where: { projectId_slug: { projectId, slug } },
-      include: { _count: { select: { items: true } } },
+      include: itemCount(reader),
     });
 
     if (!itemType) {
@@ -98,7 +101,12 @@ export class EntityTypesService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const itemType = await this.findBySlug(projectId, slug, tx);
+      const itemType = await this.findBySlug(
+        projectId,
+        slug,
+        Visibility.all(),
+        tx,
+      );
       const before = await ledger.capture(
         projectId,
         "ItemType",
@@ -112,15 +120,20 @@ export class EntityTypesService {
         data.description = dto.description.trim() || null;
       if (dto.icon !== undefined) data.icon = dto.icon;
       if (dto.color !== undefined) data.color = dto.color;
+      if (dto.showSheetOnWiki !== undefined) {
+        data.showSheetOnWiki = dto.showSheetOnWiki;
+      }
       if (dto.fieldSchema !== undefined) {
         // Keys and reference targets already stored are kept as they are,
         // as for built-in schemas.
-        data.fieldSchema = toJson(
+        data.fieldSchema = fieldSchemaJson(
           await prepareFieldSchema(
             tx,
             projectId,
             dto.fieldSchema,
             readFieldSchema(itemType.fieldSchema),
+            [],
+            { entityTypeId: itemType.id, name: dto.name ?? itemType.name },
           ),
         );
       }
@@ -159,7 +172,8 @@ export class EntityTypesService {
    * caller can show real numbers before asking for confirmation.
    */
   async deletionImpact(projectId: string, slug: string) {
-    const itemType = await this.findBySlug(projectId, slug);
+    // Authors only (the route is "read-all"): it counts every item.
+    const itemType = await this.findBySlug(projectId, slug, Visibility.all());
     const entityIds = (
       await this.prisma.item.findMany({
         where: { itemTypeId: itemType.id },
@@ -228,7 +242,12 @@ export class EntityTypesService {
     audit?: AuditContext,
   ) {
     await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const itemType = await this.findBySlug(projectId, slug, tx);
+      const itemType = await this.findBySlug(
+        projectId,
+        slug,
+        Visibility.all(),
+        tx,
+      );
       const before = await ledger.capture(
         projectId,
         "ItemType",
@@ -259,6 +278,7 @@ export class EntityTypesService {
         const destination = await this.findBySlug(
           projectId,
           disposition.to,
+          Visibility.all(),
           tx,
         );
         await tx.item.updateMany({
@@ -340,4 +360,11 @@ export class EntityTypesService {
       slug = `${base}-${counter}`;
     }
   }
+}
+
+/** A type's item count, of the items the reader may see. */
+function itemCount(reader: Visibility) {
+  return {
+    _count: { select: { items: { where: { entity: reader.where.entity() } } } },
+  } as const;
 }

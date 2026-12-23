@@ -73,8 +73,10 @@ describe.skipIf(!configured)("Images in Cloudflare R2 (integration)", () => {
     written.push(storageKey);
     expect(storageKey.startsWith("test/projects/")).toBe(true);
 
+    // The owner opens it: an image nothing uses yet isn't public.
     const served = await request(app.getHttpServer())
       .get(`/v1/images/${uploaded.body.id}`)
+      .set("Cookie", auth.cookie)
       .buffer(true)
       .parse((res, done) => {
         const chunks: Buffer[] = [];
@@ -124,6 +126,7 @@ describe.skipIf(!configured)("Images in Cloudflare R2 (integration)", () => {
 
     const served = await request(app.getHttpServer())
       .get(`/v1/images/${uploaded.body.id}?w=160`)
+      .set("Cookie", auth.cookie)
       .buffer(true)
       .parse((res, done) => {
         const chunks: Buffer[] = [];

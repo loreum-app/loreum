@@ -1,14 +1,23 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { Project } from "@loreum/types";
+import { ApiError } from "@/lib/api";
 import ProjectsPage from "./page";
 
+const { user, refresh, worldsFailure } = vi.hoisted(() => ({
+  user: { id: "user-1" },
+  refresh: vi.fn(),
+  worldsFailure: { current: null as Error | null },
+}));
+
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => router,
 }));
 
 vi.mock("@/lib/auth-context", () => ({
-  useAuth: () => ({ user: { id: "user-1" }, loading: false }),
+  useAuth: () => ({ user, loading: false, refresh }),
 }));
 
 function world(name: string, readOnlySince: string | null): Project {
@@ -21,6 +30,9 @@ function world(name: string, readOnlySince: string | null): Project {
     theme: "loreum",
     ownerId: "user-1",
     usePronouns: false,
+    kind: "STORY",
+    playersSeePartySheets: true,
+    playersSeeNpcSheets: false,
     creditKind: "NONE",
     creditName: null,
     creditUrl: null,
@@ -35,16 +47,48 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: async (path: string) => {
     if (path === "/projects") {
+      if (worldsFailure.current) throw worldsFailure.current;
       return [
         world("Saltmarsh", null),
         world("Northwind", "2026-12-10T00:00:00.000Z"),
       ];
     }
+    // As the API answers while collaboration is off.
+    if (path === "/memberships") throw new ApiError(404, "", "Not found");
     throw new Error(`unexpected ${path}`);
   },
 }));
 
+beforeEach(() => {
+  worldsFailure.current = null;
+  refresh.mockClear();
+});
+
 describe("ProjectsPage", () => {
+  it("says the worlds couldn't be loaded, never that there are none, and loads them on Retry", async () => {
+    worldsFailure.current = new TypeError("Failed to fetch");
+    render(<ProjectsPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't load your worlds.",
+    );
+    expect(screen.queryByText("No worlds yet")).toBeNull();
+
+    worldsFailure.current = null;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("link", { name: /Saltmarsh/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("checks the sign-in again when the session has ended", async () => {
+    worldsFailure.current = new ApiError(401, "", "Unauthorized");
+    render(<ProjectsPage />);
+
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("No worlds yet")).toBeNull();
+  });
+
   it("marks only the read-only worlds as read-only", async () => {
     render(<ProjectsPage />);
 

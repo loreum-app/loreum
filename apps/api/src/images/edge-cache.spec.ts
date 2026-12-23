@@ -169,7 +169,8 @@ describe("Edge cache purges (integration)", () => {
 
   it("serves an image at exactly the URLs a purge covers", async () => {
     const slug = await world("PUBLIC");
-    const imageId = await imageIn(slug);
+    // In a gallery, so the public may open it.
+    const imageId = await inGallery(slug);
     const origin = new URL(app.get(AppConfig).imageUrl(imageId)).origin;
 
     const statuses = [];
@@ -312,5 +313,26 @@ describe("Edge cache purges (integration)", () => {
       .expect(200);
 
     expect(await purgesSent()).toEqual([]);
+  });
+  it("holds a delayed purge in the queue until its delay has passed", async () => {
+    app.get(EventEmitter2).emit(PURGE_IMAGE_CACHE_EVENT, {
+      imageIds: ["img-1"],
+      delayMs: 65_000,
+    });
+
+    const queue = maintenanceQueue();
+    const delayed = await vi.waitFor(async () => {
+      const jobs = (await queue.getJobs(["delayed"])).filter(
+        (job) => job.name === "purge-image-cache",
+      );
+      expect(jobs).toHaveLength(1);
+      return jobs[0]!;
+    });
+    await delayed.remove();
+
+    expect({ data: delayed.data, delay: delayed.opts.delay }).toEqual({
+      data: { imageIds: ["img-1"] },
+      delay: 65_000,
+    });
   });
 });

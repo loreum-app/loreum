@@ -17,6 +17,7 @@ import {
   workPath,
 } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
+import { WikiComments } from "@/components/comments/wiki-comments";
 import { EntityThumb } from "@/components/wiki/entity-image";
 import { InfoboxGallery } from "@/components/wiki/infobox-gallery";
 import { StatusHistory } from "@/components/wiki/status-history";
@@ -255,11 +256,17 @@ export default async function EntityArticlePage({ params }: Props) {
     entity.fieldSchema,
     customValues,
     entity.fieldEntities,
+    entity.calculated,
   );
   const sheetTitle = entity.type === "CHARACTER" ? "Character sheet" : "Sheet";
   const infobox = [
     ...builtIn,
-    ...customFieldRows(entity.fieldSchema, customValues, entity.fieldEntities),
+    ...customFieldRows(
+      entity.fieldSchema,
+      customValues,
+      entity.fieldEntities,
+      entity.calculated,
+    ),
   ];
   // Consecutive rows that share a section form one group under its name.
   const infoboxGroups: { section?: string; rows: InfoboxRow[] }[] = [];
@@ -404,6 +411,7 @@ export default async function EntityArticlePage({ params }: Props) {
               fields={sheetFields}
               values={customValues}
               fieldEntities={entity.fieldEntities}
+              calculated={entity.calculated}
             />
           </WikiSection>
         )}
@@ -643,6 +651,12 @@ export default async function EntityArticlePage({ params }: Props) {
               There&apos;s nothing more about {entity.name} in this wiki yet.
             </p>
           )}
+
+        <WikiComments
+          worldSlug={slug}
+          targetModel="Entity"
+          targetId={entity.id}
+        />
       </div>
 
       {hasInfobox && (

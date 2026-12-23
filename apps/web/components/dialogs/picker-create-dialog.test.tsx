@@ -22,6 +22,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 const mockedApi = vi.mocked(api);
 
 const SUNKEN_CROWN: Entity = {
+  secret: false,
   id: "e9",
   projectId: "p1",
   type: "LOCATION",
@@ -152,6 +153,7 @@ describe("usePickerCreate", () => {
     expect(JSON.parse(init?.body as string)).toEqual({
       type: "LOCATION",
       name: "Sunken Crown",
+      secret: false,
       location: {},
     });
   });

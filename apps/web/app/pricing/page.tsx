@@ -1,90 +1,33 @@
-import Link from "next/link";
+import type { Metadata } from "next";
 import { Check, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
-import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
+import { secondaryCta } from "@/components/landing/cta-styles";
 import { ProCheckoutButtons } from "@/components/billing/pro-checkout-buttons";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
+import {
+  PLANS,
+  PRICES_TAX_NOTE,
+  type PlanFacts,
+  type PlanKey,
+} from "@/lib/plans";
 
-interface Tier {
-  name: string;
-  price: string;
-  period: string;
-  /** The yearly price, shown under the monthly one. */
-  yearly: string | null;
-  description: string;
-  /**
-   * "checkout" for the plan sold through Stripe; a link for Free; a
-   * disabled label for a plan that is not sold yet.
-   */
-  action: { href: string; label: string } | "checkout" | { soon: string };
-  highlighted: boolean;
-  features: string[];
-}
+export const metadata: Metadata = { title: "Pricing · Loreum" };
 
-const tiers: Tier[] = [
-  {
-    name: "Free",
-    price: "$0",
-    period: "forever",
-    yearly: null,
-    description:
-      "Every worldbuilding feature for one world. Bring your own AI through MCP.",
-    action: { href: "/auth/signup", label: "Get started free" },
-    highlighted: false,
-    features: [
-      "1 world",
-      "All entity types (characters, locations, organizations, and custom)",
-      "Image galleries and images in your text, with 250 MB of storage",
-      "Knowledge graph with a visual editor",
-      "Timeline with a Gantt chart and eras",
-      "Lore wiki with categories and sub-articles",
-      "Storyboard with your manuscript (plotlines, works, chapters, and scenes)",
-      "Style guide (voice, tone, POV, pacing, and character voices)",
-      "MCP server with read and write tools",
-      "Connect Claude, Cursor, and other AI apps with OAuth",
-      "Public wiki",
-      "7 days of change history, and always your last 100 changes",
-      "3 players per world, arriving with collaboration",
-    ],
-  },
-  {
-    name: "Pro",
-    price: "$8",
-    period: "/month",
-    yearly: "or $80 a year, two months free",
-    description: "Unlimited worlds and room for all your art.",
-    action: "checkout",
-    highlighted: true,
-    features: [
-      "Everything in Free, plus:",
-      "Unlimited worlds",
-      "10 GB of image storage",
-      "More storage at $2 a month or $20 a year per 10 GB",
-      "30 days of change history, and always your last 1,000 changes",
-      "Up to 10 players per world for game masters and their tabletop groups, arriving with collaboration",
-    ],
-  },
-  {
-    name: "Team",
-    price: "$12",
-    period: "/seat/month",
-    yearly: "or $120 per seat a year, two months free",
-    description: "For co-authors who build worlds together.",
-    // Team is sold once collaboration exists.
-    action: { soon: "Arrives with collaboration" },
-    highlighted: false,
-    features: [
-      "Everything in Pro, plus:",
-      "Invite co-authors to edit your worlds with you",
-      "Role-based permissions",
-      "25 GB of image storage per seat, shared by the team",
-      "More storage at $2 a month or $20 a year per 10 GB",
-      "60 days of change history, and always your last 5,000 changes",
-      "10 players per seat, arriving with collaboration",
-    ],
-  },
-];
+/**
+ * How a plan's card is bought: "checkout" for the plan sold through Stripe,
+ * the new-world link for Free, and a disabled label for a plan that is not
+ * sold yet.
+ */
+type TierAction = "checkout" | "create-world" | { soon: string };
+
+const TIER_ACTIONS: Record<PlanKey, TierAction> = {
+  FREE: "create-world",
+  PRO: "checkout",
+  // Team has no Stripe price yet.
+  TEAM: { soon: "Not on sale yet" },
+};
 
 interface ComparisonRow {
   feature: string;
@@ -140,7 +83,7 @@ const comparison: ComparisonRow[] = [
     team: "Last 5,000",
   },
   {
-    feature: "Players per world (arriving with collaboration)",
+    feature: "Players per world",
     free: "3",
     pro: "Up to 10",
     team: "10 per seat",
@@ -187,12 +130,14 @@ function CellValue({ value }: { value: string | boolean }) {
   return <span className="text-xs">{value}</span>;
 }
 
-function TierCard({ tier }: { tier: Tier }) {
+function TierCard({ tier }: { tier: PlanFacts }) {
+  const action = TIER_ACTIONS[tier.key];
+  const highlighted = tier.key === "PRO";
   const body = (
     <div className="flex h-full flex-col p-6 sm:p-7">
       <div className="flex items-center justify-between">
         <h2 className="text-xl tracking-[-0.02em]">{tier.name}</h2>
-        {typeof tier.action === "object" && "soon" in tier.action && (
+        {typeof action === "object" && (
           <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
             Coming soon
           </span>
@@ -211,24 +156,18 @@ function TierCard({ tier }: { tier: Tier }) {
         {tier.description}
       </p>
       <div className="mt-6">
-        {tier.action === "checkout" ? (
+        {action === "checkout" ? (
           <ProCheckoutButtons />
-        ) : "href" in tier.action ? (
-          <Link
-            href={tier.action.href}
-            className={cn(
-              tier.highlighted ? primaryCta : secondaryCta,
-              "w-full",
-            )}
-          >
-            {tier.action.label}
-          </Link>
+        ) : action === "create-world" ? (
+          <CreateWorldLink className={cn(secondaryCta, "w-full")}>
+            Get started free
+          </CreateWorldLink>
         ) : (
           <span
             aria-disabled
             className={cn(secondaryCta, "w-full cursor-not-allowed opacity-60")}
           >
-            {tier.action.soon}
+            {action.soon}
           </span>
         )}
       </div>
@@ -243,7 +182,7 @@ function TierCard({ tier }: { tier: Tier }) {
     </div>
   );
 
-  return tier.highlighted ? (
+  return highlighted ? (
     <SignalFrame className="h-full">{body}</SignalFrame>
   ) : (
     <div className="h-full rounded-xl border bg-card">{body}</div>
@@ -256,16 +195,16 @@ export default function PricingPage() {
       <PageHeader
         eyebrow="Pricing"
         title="Start free. Upgrade when your world outgrows it."
-        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and Team adds collaborators once collaboration arrives."
+        lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and players can join your worlds on every plan."
       />
 
       <div className="mt-14 grid gap-6 lg:grid-cols-3">
-        {tiers.map((tier) => (
-          <TierCard key={tier.name} tier={tier} />
+        {PLANS.map((tier) => (
+          <TierCard key={tier.key} tier={tier} />
         ))}
       </div>
       <p className="mt-6 text-center text-sm text-muted-foreground">
-        Prices in USD. Sales tax or VAT is added at checkout where applicable.
+        {PRICES_TAX_NOTE}
       </p>
 
       <section className="mt-24 sm:mt-32">

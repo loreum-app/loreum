@@ -20,6 +20,8 @@ describe("Timeline (integration)", () => {
   let projectId: string;
 
   beforeAll(async () => {
+    // Records can be marked secret only while collaboration is on.
+    process.env.COLLABORATION_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
   });
 
@@ -197,6 +199,71 @@ describe("Timeline (integration)", () => {
       name: "The Third Age",
       slug: "the-third-age",
     });
+  });
+
+  it("keeps an event created secret secret through other edits, and clears the mark when asked", async () => {
+    const send = (method: "post" | "patch", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](path)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send(body);
+
+    const created = await send("post", eventsBase(), {
+      name: "The Quiet Betrayal",
+      date: "TA 3018-01-01",
+      secret: true,
+    }).expect(201);
+    const edited = await send("patch", `${eventsBase()}/${created.body.id}`, {
+      description: "Nobody saw it.",
+    }).expect(200);
+    const cleared = await send("patch", `${eventsBase()}/${created.body.id}`, {
+      secret: false,
+    }).expect(200);
+    const stored = await prisma.timelineEvent.findUniqueOrThrow({
+      where: { id: created.body.id },
+      select: { secret: true },
+    });
+
+    expect([
+      created.body.secret,
+      edited.body.secret,
+      cleared.body.secret,
+      stored.secret,
+    ]).toEqual([true, true, false, false]);
+  });
+
+  it("keeps an era created secret secret through other edits, and clears the mark when asked", async () => {
+    const send = (method: "post" | "patch", path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](path)
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send(body);
+
+    const created = await send("post", erasBase(), {
+      name: "The Hidden Age",
+      startDate: 1,
+      endDate: 100,
+      secret: true,
+    }).expect(201);
+    const edited = await send("patch", `${erasBase()}/the-hidden-age`, {
+      description: "Erased from the chronicles.",
+    }).expect(200);
+    const cleared = await send("patch", `${erasBase()}/the-hidden-age`, {
+      secret: false,
+    }).expect(200);
+    const stored = await prisma.era.findUniqueOrThrow({
+      where: { id: created.body.id },
+      select: { secret: true },
+    });
+
+    expect([
+      created.body.secret,
+      edited.body.secret,
+      cleared.body.secret,
+      stored.secret,
+    ]).toEqual([true, true, false, false]);
   });
 
   it("lists eras", async () => {
@@ -894,7 +961,10 @@ describe("Timeline (integration)", () => {
                count(*) FILTER (
                  WHERE objid = (hashtext(${eraKey})::bigint & 4294967295)::oid
                ) AS on_era
-        FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND pid IN (
+            SELECT pid FROM pg_stat_activity WHERE datname = current_database())`;
       if (
         Number(rows[0]!.total) === count &&
         Number(rows[0]!.on_era) >= onEra

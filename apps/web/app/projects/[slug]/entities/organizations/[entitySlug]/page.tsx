@@ -21,6 +21,7 @@ import {
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
@@ -35,6 +36,7 @@ import type {
   FormerSlug,
   GalleryImage,
   EntityHub as EntityHubRecord,
+  CalculatedValues,
 } from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
 import type { FieldConfig } from "@/components/entity-facts";
@@ -64,12 +66,16 @@ interface EntityHub {
   description: string | null;
   backstory: string | null;
   secrets: string | null;
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   notes: string | null;
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
   formerSlugs: FormerSlug[];
+  /** The values of the record's calculated fields, computed on this read. */
+  calculated: CalculatedValues;
   statuses: EntityStatusChange[];
   organization: {
     ideology: string | null;
@@ -272,8 +278,8 @@ export default function OrganizationDetailPage() {
     <CustomFieldsSection
       projectSlug={params.slug}
       entityType="ORGANIZATION"
-      entityTypeLabel="Organizations"
       customFields={entity.organization?.customFields ?? {}}
+      calculated={entity.calculated}
       kind={entity.kind}
       onKindChange={(kind) => patch({ kind })}
       draftKey={draftKey("custom-fields")}
@@ -302,6 +308,7 @@ export default function OrganizationDetailPage() {
               kind="Organization"
               name={entity.name}
               summary={entity.summary}
+              secret={entity.secret}
               draftKey={draftKey("header")}
               onSave={patch}
               onDelete={handleDelete}
@@ -544,6 +551,11 @@ export default function OrganizationDetailPage() {
             targetModel="Entity"
             targetId={entity.id}
             reloadKey={historyKey}
+          />
+          <WorkspaceComments
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
           />
           <HistorySection
             projectSlug={params.slug}

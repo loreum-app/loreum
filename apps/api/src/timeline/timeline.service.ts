@@ -4,7 +4,10 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "../../generated/prisma/client";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import {
   AuditLedgerService,
   LedgerChange,
@@ -21,12 +24,15 @@ import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
 import {
   EraRange,
   EventDates,
+  eventExtent,
   expandEraToContain,
   roundCustomValue,
   sortChronologically,
   timelineMode,
+  type TimelineMode,
 } from "./era-calendar";
 import { withNamesAndAges } from "../entities/entity-moments";
+import { assertJourneyTravelers } from "./journey-travelers";
 
 /** An era locked for an event write, with its range and its state before the write. */
 interface LockedEra {
@@ -128,6 +134,44 @@ function assertJourney(event: {
   }
 }
 
+/** The calendar mode a world's dates are placed in. */
+async function worldTimelineMode(db: Tx, projectId: string) {
+  const { timelineMode: mode } = await db.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: { timelineMode: true },
+  });
+  return timelineMode(mode);
+}
+
+/** An event row as travelersToCheck reads it. */
+type JourneyRow = EventDates & {
+  travelledFromId: string | null;
+  entities: { entityId: string }[];
+};
+
+/**
+ * The travelers an edit to a journey must check (see assertJourneyTravelers):
+ * all of them when the event becomes a journey or the journey leaves from
+ * another place or at another time, and otherwise only those the edit adds.
+ * An edit that adds nobody and leaves the departure as it was checks none,
+ * so a journey whose travelers were already elsewhere when it leaves can
+ * still be renamed, described, or rid of a traveler.
+ */
+function travelersToCheck(
+  before: JourneyRow,
+  after: JourneyRow,
+  mode: TimelineMode,
+): string[] {
+  if (after.travelledFromId === null) return [];
+  const travelers = after.entities.map((link) => link.entityId);
+  const departureMoved =
+    before.travelledFromId !== after.travelledFromId ||
+    eventExtent(before, mode)?.start !== eventExtent(after, mode)?.start;
+  if (departureMoved) return travelers;
+  const already = new Set(before.entities.map((link) => link.entityId));
+  return travelers.filter((id) => !already.has(id));
+}
+
 /**
  * The history entry a write recorded for the event. Undoing it reverts the
  * write and any era growth the write caused. Null without an audit context.
@@ -141,6 +185,7 @@ export class TimelineService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
 
   async create(
@@ -195,6 +240,7 @@ export class TimelineService {
           periodStart: dto.periodStart,
           periodEnd: dto.periodEnd,
           significance: dto.significance ?? "moderate",
+          secret: secretFlag(this.config, dto.secret),
           eraId,
           locationId,
           travelledFromId,
@@ -205,6 +251,19 @@ export class TimelineService {
         include: timelineEventInclude,
       });
       assertJourney(created);
+      if (created.travelledFromId !== null) {
+        await assertJourneyTravelers(
+          tx,
+          await worldTimelineMode(tx, projectId),
+          {
+            id: created.id,
+            projectId,
+            travelledFromId: created.travelledFromId,
+            dates: created,
+            travelerIds: created.entities.map((link) => link.entityId),
+          },
+        );
+      }
 
       const eraExpanded = await this.recordWithinEra(tx, ledger, projectId, {
         operation: "CREATE",
@@ -217,6 +276,8 @@ export class TimelineService {
           tx,
           projectId,
           eraExpanded ? await this.findRow(projectId, created.id, tx) : created,
+          // The author's own write.
+          Visibility.all(),
         ),
         historyEntryId: historyEntryId(ledger, created.id),
       };
@@ -225,23 +286,31 @@ export class TimelineService {
 
   /**
    * Events as the workspace and MCP read them: each linked entity carries the
-   * other name that applies at the event's date, and their ages then (see withNamesAndAges).
+   * other name that applies at the event's date, and their ages then (see
+   * withNamesAndAges), from the names and status changes the reader may see.
    */
   private async withDisplayName<
     E extends Awaited<ReturnType<TimelineService["findRow"]>>,
-  >(db: Tx, projectId: string, event: E) {
-    const [shown] = await withNamesAndAges(db, projectId, [event], {
-      includeSecret: true,
-    });
+  >(db: Tx, projectId: string, event: E, reader: Visibility) {
+    const [shown] = await withNamesAndAges(
+      db,
+      projectId,
+      [event],
+      reader.momentOptions(),
+    );
     return shown!;
   }
 
-  /** The project's events in timeline order (see sortChronologically). */
+  /** The events the reader may see; filters match only what they may see. */
   async findAllByProject(
     projectId: string,
-    filters?: { entity?: string; significance?: string },
+    filters: { entity?: string; significance?: string },
+    visibility: Visibility,
   ) {
-    const where: Record<string, unknown> = { projectId };
+    const where: Record<string, unknown> = {
+      projectId,
+      ...visibility.where.event(),
+    };
 
     if (filters?.significance) {
       where.significance = filters.significance;
@@ -249,7 +318,9 @@ export class TimelineService {
 
     if (filters?.entity) {
       where.entities = {
-        some: { entity: { slug: filters.entity } },
+        some: {
+          entity: visibility.where.entityAt(filters.entity),
+        },
       };
     }
 
@@ -269,15 +340,17 @@ export class TimelineService {
       this.prisma,
       projectId,
       sortChronologically(events, timelineMode(project.timelineMode)),
-      { includeSecret: true },
+      visibility.momentOptions(),
     );
   }
 
-  async findById(projectId: string, id: string) {
+  /** One event as the reader may see it. */
+  async findById(projectId: string, id: string, reader: Visibility) {
     return this.withDisplayName(
       this.prisma,
       projectId,
       await this.findRow(projectId, id),
+      reader,
     );
   }
 
@@ -318,6 +391,9 @@ export class TimelineService {
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;
       if (dto.periodEnd !== undefined) data.periodEnd = dto.periodEnd;
       if (dto.significance !== undefined) data.significance = dto.significance;
+      if (dto.secret !== undefined) {
+        data.secret = secretFlag(this.config, dto.secret);
+      }
       if (dto.dateValue !== undefined)
         data.dateValue = roundOptionalValue(dto.dateValue);
       if (dto.endDate !== undefined) data.endDate = dto.endDate;
@@ -394,6 +470,16 @@ export class TimelineService {
         include: timelineEventInclude,
       });
       assertJourney(updated);
+      if (updated.travelledFromId !== null) {
+        const mode = await worldTimelineMode(tx, projectId);
+        await assertJourneyTravelers(tx, mode, {
+          id: updated.id,
+          projectId,
+          travelledFromId: updated.travelledFromId,
+          dates: updated,
+          travelerIds: travelersToCheck(event, updated, mode),
+        });
+      }
       const mapsChanged =
         dto.locationSlug !== undefined || dto.travelledFromSlug !== undefined
           ? await this.removeStaleJourneyRoutes(tx, ledger, projectId, updated)
@@ -412,6 +498,8 @@ export class TimelineService {
           tx,
           projectId,
           eraExpanded ? await this.findRow(projectId, updated.id, tx) : updated,
+          // The author's own write.
+          Visibility.all(),
         ),
         historyEntryId: historyEntryId(ledger, updated.id),
       };

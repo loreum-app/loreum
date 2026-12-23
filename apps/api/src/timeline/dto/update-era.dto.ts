@@ -1,5 +1,13 @@
-import { IsString, IsOptional, IsNumber, MinLength, MaxLength } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsBoolean,
+  IsString,
+  IsOptional,
+  IsNumber,
+  MinLength,
+  MaxLength,
+} from "class-validator";
+import { ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 
 export class UpdateEraDto {
   @ApiPropertyOptional()
@@ -33,4 +41,12 @@ export class UpdateEraDto {
   @IsOptional()
   @IsNumber()
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

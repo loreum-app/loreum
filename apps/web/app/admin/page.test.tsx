@@ -95,7 +95,11 @@ const metrics: AdminMetrics = {
     worldWith50Entities: 9,
     connectedAiClient: 10,
   },
-  signInProviders: [{ provider: "google", users: 150 }],
+  signInProviders: [
+    { provider: "google", users: 148, offered: true },
+    { provider: "discord", users: 0, offered: true },
+    { provider: "microsoft", users: 2, offered: false },
+  ],
   topWorlds: [
     {
       visibility: "PUBLIC",
@@ -213,6 +217,20 @@ describe("Admin page", () => {
       "Has a world with 10+ entities4530% of sign-ups, 50% of the step above",
       "Has a world with 50+ entities96% of sign-ups, 20% of the step above",
       "Connected an AI client107% of sign-ups",
+    ]);
+  });
+
+  it("lists every offered sign-in provider with its account count, including one nobody uses yet, and marks a provider no longer offered", async () => {
+    await renderDashboard();
+    const providers = within(
+      screen.getByRole("list", { name: "Sign-in providers" }),
+    )
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(providers).toEqual([
+      "Google148",
+      "Discord0",
+      "MicrosoftNot offered2",
     ]);
   });
 

@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { SignalPanel } from "@/components/signal-panel";
-import { primaryCta, secondaryCta } from "@/components/landing/cta-styles";
+import { secondaryCta } from "@/components/landing/cta-styles";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
+
+export const metadata: Metadata = {
+  title: "Using AI to Read and Write Your World · Loreum",
+};
 
 const prose =
   "prose prose-neutral max-w-[70ch] dark:prose-invert prose-headings:font-display prose-headings:tracking-[-0.02em] prose-headings:text-foreground prose-p:text-muted-foreground prose-p:leading-relaxed prose-strong:text-foreground prose-pre:bg-muted prose-pre:text-foreground prose-a:decoration-signal";
@@ -133,9 +139,7 @@ export default function AiWorldbuildingMcpPost() {
                   from its settings.
                 </p>
                 <div className="flex flex-wrap gap-3">
-                  <Link href="/auth/signup" className={primaryCta}>
-                    Get started
-                  </Link>
+                  <CreateWorldLink>Get started</CreateWorldLink>
                   <Link href="/docs/mcp" className={secondaryCta}>
                     MCP setup guide
                   </Link>

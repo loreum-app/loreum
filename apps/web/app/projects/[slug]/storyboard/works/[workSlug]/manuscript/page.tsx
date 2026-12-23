@@ -8,6 +8,7 @@ import { useWorldReadOnly } from "@/lib/project-context";
 import type { SceneDraftStatus } from "@loreum/types";
 import { ArrowLeft, PenLine } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { formatWords } from "@/lib/storyboard";
 import { LoadFailure } from "@/components/load-failure";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
@@ -58,6 +59,7 @@ function ManuscriptView() {
     missing: boolean;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  useBreadcrumbLabel(manuscript?.title, `${base}/works/${params.workSlug}`);
 
   useEffect(() => {
     let stale = false;

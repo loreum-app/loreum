@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { decodeRouteParams } from "@/lib/route-params";
 import { ProjectThemeScript } from "@/lib/themes/project-theme-script";
@@ -6,6 +7,9 @@ import {
   projectThemeFromCookie,
 } from "@/lib/themes/theme-cookie";
 import { ProjectWorkspaceLayout } from "./project-workspace-layout";
+
+// Shown until the world loads; then ProjectBreadcrumbs names each page.
+export const metadata: Metadata = { title: "Loreum" };
 
 /**
  * Renders the project's theme into the server HTML when the browser has been

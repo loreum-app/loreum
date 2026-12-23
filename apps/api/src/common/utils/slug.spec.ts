@@ -1,6 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma mocks require loose typing */
 import { describe, it, expect, vi } from "vitest";
-import { generateUniqueSlug, generateUniqueUsername, slugify } from "./slug";
+import {
+  generateUniqueProjectSlug,
+  generateUniqueSlug,
+  generateUniqueUsername,
+  slugify,
+} from "./slug";
 
 describe("slugify", () => {
   it.each([
@@ -153,6 +158,38 @@ describe("generateUniqueSlug", () => {
       "self-id",
     );
     expect(slug).toBe("my-entity");
+  });
+});
+
+describe("generateUniqueProjectSlug", () => {
+  function mockPrisma(existingSlugs: string[]) {
+    return {
+      project: {
+        findUnique: vi.fn(({ where }: any) =>
+          Promise.resolve(
+            existingSlugs.includes(where.slug) ? { id: "existing-id" } : null,
+          ),
+        ),
+      },
+    } as any;
+  }
+
+  it("gives a world named New a slug that doesn't take the new-world page's address", async () => {
+    expect(await generateUniqueProjectSlug(mockPrisma([]), "New")).toBe(
+      "new-1",
+    );
+  });
+
+  it("keeps counting past a taken slug after the reserved one", async () => {
+    expect(await generateUniqueProjectSlug(mockPrisma(["new-1"]), "New")).toBe(
+      "new-2",
+    );
+  });
+
+  it("gives other names starting with new their own slug", async () => {
+    expect(
+      await generateUniqueProjectSlug(mockPrisma([]), "New Horizons"),
+    ).toBe("new-horizons");
   });
 });
 

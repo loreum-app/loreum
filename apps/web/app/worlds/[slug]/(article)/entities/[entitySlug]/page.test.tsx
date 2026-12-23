@@ -12,6 +12,12 @@ import { wikiGet } from "@/lib/wiki-api";
 import { SearchIndexProvider } from "@/components/wiki/search-index";
 import EntityArticlePage from "./page";
 
+// Comments are a client island for signed-in members; these tests are
+// about the article itself.
+vi.mock("@/components/comments/wiki-comments", () => ({
+  WikiComments: () => null,
+}));
+
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
     throw new Error("not found");
@@ -130,6 +136,7 @@ function relationship(
   fields: Partial<RelationshipCore> & Pick<RelationshipCore, "id" | "label">,
 ): RelationshipCore {
   return {
+    secret: false,
     kind: "general",
     targetLabel: null,
     bidirectional: false,
@@ -161,6 +168,7 @@ function article(
     createdAt: "2026-12-01T00:00:00.000Z",
     fieldSchema: [],
     fieldEntities: [],
+    calculated: {},
     gallery: [],
     character: null,
     location: null,
@@ -422,7 +430,7 @@ describe("Wiki entity article infobox", () => {
         key: "initiative_bonus",
         label: "Initiative bonus",
         type: "number",
-        signed: true,
+        format: "signed",
       },
       { key: "features", label: "Features and traits", type: "textarea" },
     ],
@@ -487,7 +495,17 @@ describe("Wiki entity article sheet", () => {
           key: "strength",
           label: "Strength",
           type: "number",
-          abilityModifier: true,
+          display: "box",
+          boxNote: "strength_modifier",
+          section: "Ability scores",
+          placement: "sheet",
+        },
+        {
+          key: "strength_modifier",
+          label: "Strength modifier",
+          type: "calculated",
+          formula: "floor((strength - 10) / 2)",
+          format: "signed",
           section: "Ability scores",
           placement: "sheet",
         },
@@ -515,6 +533,15 @@ describe("Wiki entity article sheet", () => {
         role: null,
         customFields,
       },
+      calculated:
+        typeof customFields.strength === "number"
+          ? {
+              strength_modifier: {
+                value: Math.floor((customFields.strength - 10) / 2),
+                display: "+3",
+              },
+            }
+          : { strength_modifier: { value: null, display: "" } },
     });
   }
 
@@ -529,7 +556,7 @@ describe("Wiki entity article sheet", () => {
         [...item.querySelectorAll("dt, dd")].map((part) => part.textContent),
       ),
     ).toEqual([
-      ["Strength", "16", "Modifier +3"],
+      ["Strength", "16", "+3"],
       ["Armor class", "17"],
     ]);
     expect(within(sheet).queryByText("Speed")).toBeNull();

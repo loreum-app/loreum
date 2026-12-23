@@ -1,7 +1,25 @@
 import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@loreum/types";
+import type { MyWorldMembership, Project } from "@loreum/types";
+import { MembershipProvider } from "@/lib/membership-context";
+
+const OWNER_MEMBERSHIP: MyWorldMembership = {
+  world: {
+    slug: "reach",
+    name: "Reach",
+    description: null,
+    kind: "STORY",
+    theme: "loreum",
+    ownerName: "Dana",
+  },
+  role: "OWNER",
+  isAdmin: true,
+  status: "ACTIVE",
+  characters: [],
+  viewingAs: null,
+  abilities: { comment: true, partyNotes: true, connectAi: true },
+};
 import { api, ApiError } from "@/lib/api";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { ProjectProvider } from "@/lib/project-context";
@@ -16,7 +34,6 @@ import { CreateEntityDialog } from "./create-entity-dialog";
 import { CreateEraDialog } from "./create-era-dialog";
 import { CreateLoreArticleDialog } from "./create-lore-article-dialog";
 import { CreatePlotlineDialog } from "./create-plotline-dialog";
-import { CreateProjectDialog } from "./create-project-dialog";
 import { CreateRelationshipDialog } from "./create-relationship-dialog";
 import { CreateTagDialog } from "./create-tag-dialog";
 import { CreateTimelineEventDialog } from "./create-timeline-event-dialog";
@@ -46,6 +63,9 @@ const REACH: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "CUSTOM",
   creditName: "Ash",
@@ -67,11 +87,6 @@ const DIALOGS: {
   field: string;
   render: (props: DialogProps) => React.ReactNode;
 }[] = [
-  {
-    title: "New world",
-    field: "Name",
-    render: (props) => <CreateProjectDialog {...props} onCreated={vi.fn()} />,
-  },
   {
     title: "New character",
     field: "Name",
@@ -306,6 +321,7 @@ describe("creating a timeline event", () => {
       if (path.endsWith("/entities?type=LOCATION")) {
         return [{ id: "loc-1", name: "Yavin 4", slug: "yavin-4" }];
       }
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) {
         return { ...CONFIG, timelineMode: "custom" };
       }
@@ -344,10 +360,103 @@ describe("creating a timeline event", () => {
     });
   });
 
+  it("creates an event marked secret when the author switches Secret on", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
+      if (path.endsWith("/timeline-config")) {
+        return { ...CONFIG, timelineMode: "custom" };
+      }
+      return { id: "event-1", name: "The betrayal" };
+    });
+    // The switch shows while collaboration is on, when a membership loads.
+    render(
+      <MembershipProvider value={OWNER_MEMBERSHIP}>
+        <CreateTimelineEventDialog
+          open
+          onOpenChange={vi.fn()}
+          projectSlug="reach"
+          onCreated={vi.fn()}
+        />
+      </MembershipProvider>,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "The betrayal" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Start value"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(within(form).getByRole("switch", { name: "Secret" }));
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "The betrayal",
+      secret: true,
+    });
+  });
+
+  it("sends the entities picked under Involved, in the order picked", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.endsWith("/timeline/eras")) return [];
+      if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) {
+        return [
+          { id: "e-1", name: "Leia", slug: "leia", type: "CHARACTER" },
+          { id: "e-2", name: "Han", slug: "han", type: "CHARACTER" },
+        ];
+      }
+      if (path.endsWith("/timeline-config")) {
+        return { ...CONFIG, timelineMode: "custom" };
+      }
+      return { id: "event-1", name: "Battle of Yavin" };
+    });
+    render(
+      <CreateTimelineEventDialog
+        open
+        onOpenChange={vi.fn()}
+        projectSlug="reach"
+        onCreated={vi.fn()}
+      />,
+    );
+    const form = screen.getByRole("dialog", { name: "New timeline event" });
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "Battle of Yavin" },
+    });
+    fireEvent.change(await within(form).findByLabelText("Date label"), {
+      target: { value: "0 BBY" },
+    });
+    const involved = within(form).getByRole("button", { name: /^Involved/ });
+    fireEvent.click(involved);
+    fireEvent.click(await screen.findByRole("button", { name: /^Han/ }));
+    fireEvent.click(involved);
+    fireEvent.click(await screen.findByRole("button", { name: /^Leia/ }));
+
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    });
+
+    const post = vi
+      .mocked(api)
+      .mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      name: "Battle of Yavin",
+      entitySlugs: ["han", "leia"],
+    });
+  });
+
   it("creates an event dated by typing the start date, outside the world's configured range", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) return CONFIG;
       return { id: "event-1", name: "Landfall" };
     });
@@ -380,12 +489,16 @@ describe("creating a timeline event", () => {
       date: "1492-03-02",
     });
     expect(JSON.parse(String(post?.[1]?.body))).not.toHaveProperty("endDate");
+    expect(JSON.parse(String(post?.[1]?.body))).not.toHaveProperty(
+      "entitySlugs",
+    );
   });
 
   it("refuses to create an event while its end date is not a date, and points at the field", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) return CONFIG;
       return { id: "event-1", name: "Landfall" };
     });
@@ -424,6 +537,7 @@ describe("creating a timeline event", () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path.endsWith("/timeline/eras")) return [];
       if (path.endsWith("/entities?type=LOCATION")) return [];
+      if (path.endsWith("/entities")) return [];
       if (path.endsWith("/timeline-config")) {
         return {
           ...CONFIG,
@@ -548,6 +662,7 @@ describe("creating a relationship", () => {
         description: null,
         start: null,
         end: null,
+        secret: false,
       },
     ]);
     expect(onCreated.mock.calls).toEqual([[{ id: "rel-1" }]]);
@@ -594,6 +709,7 @@ describe("creating a relationship", () => {
         description: null,
         start: null,
         end: null,
+        secret: false,
       },
     ]);
   });

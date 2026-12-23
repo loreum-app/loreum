@@ -71,7 +71,7 @@ The person using Loreum. One user owns many projects.
 **Relations:** Account (one), Session[], EmailVerification?, UserProfile?, UserPreferences?, Project[]
 **Indexes:** `email`, `lastActiveAt`
 
-**Design rationale:** Each provider account is its own Loreum account, and nothing is linked or joined by email, so `email` is not unique: someone who signs in with Discord and later with Google, confirming the question the web app asks, has two accounts with one address. Matching accounts by email would let whoever first claims an address through a provider that does not check it take over or block the real owner. `emailVerified` is set when Google verified the address at sign-up, or when the user enters the code emailed to the address (Discord's `verified` flag has been abused to claim addresses). Until it is set the API refuses the account everything but verifying, so mail, Stripe, and operator alerts only ever see verified addresses.
+**Design rationale:** Each provider account is its own Loreum account, and nothing is linked or joined by email, so `email` is not unique: accounts that never verified an address can share it. Only one account can verify an address from 0.13.0 on; a second is refused and told which provider the first one uses. Matching accounts by email would let whoever first claims an address through a provider that does not check it take over or block the real owner. `emailVerified` is set when Google verified the address at sign-up, or when the user enters the code emailed to the address (Discord's `verified` flag has been abused to claim addresses). Until it is set the API refuses the account everything but verifying, so mail, Stripe, and operator alerts only ever see verified addresses.
 
 ---
 
@@ -107,6 +107,26 @@ The code an account enters to prove its address. One row per account, replaced b
 | `sentAt`          | DateTime | For the minute between codes                     |
 | `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)   |
 | `windowStartedAt` | DateTime |                                                  |
+
+---
+
+### InviteCode `invite_codes` - Built
+
+A code emailed to an invite's address, which lets the account that asked accept the invite with another address. One row per invite and account, replaced by each new code and deleted when used.
+
+| Field             | Type     | Notes                                             |
+| ----------------- | -------- | ------------------------------------------------- |
+| `inviteId`        | String   | FK -> WorldInvite, deleted with it                |
+| `userId`          | String   | FK -> User, deleted with it                       |
+| `codeHash`        | String   | HMAC-SHA256 of the code, for this invite and user |
+| `expiresAt`       | DateTime | 15 minutes after sending                          |
+| `attempts`        | Int      | Codes entered; the code stops working at 5        |
+| `sentAt`          | DateTime | For the minute between codes                      |
+| `sendsInWindow`   | Int      | Codes sent since `windowStartedAt` (5 an hour)    |
+| `windowStartedAt` | DateTime |                                                   |
+
+**Primary key:** `[inviteId, userId]`
+**Indexes:** `userId`
 
 ---
 
@@ -233,26 +253,29 @@ Project-scoped API tokens for third-party access.
 
 A worldbuilding project. The top-level container for all world data.
 
-| Field                      | Type            | Notes                                                                            |
-| -------------------------- | --------------- | -------------------------------------------------------------------------------- |
-| `id`                       | String (cuid)   | PK                                                                               |
-| `name`                     | String          |                                                                                  |
-| `slug`                     | String          | Unique, used in URLs                                                             |
-| `description`              | String? (Text)  |                                                                                  |
-| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                  |
-| `ownerId`                  | String          | FK -> User                                                                       |
-| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                  |
-| `timelineStart`            | Float?          | Viewport/range start                                                             |
-| `timelineEnd`              | Float?          | Viewport/range end                                                               |
-| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                                         |
-| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                                               |
-| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                   |
-| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                      |
-| `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY" |
-| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden    |
-| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look               |
-| `createdAt`                | DateTime        |                                                                                  |
-| `updatedAt`                | DateTime        |                                                                                  |
+| Field                      | Type            | Notes                                                                                    |
+| -------------------------- | --------------- | ---------------------------------------------------------------------------------------- |
+| `id`                       | String (cuid)   | PK                                                                                       |
+| `name`                     | String          |                                                                                          |
+| `slug`                     | String          | Unique, used in URLs                                                                     |
+| `description`              | String? (Text)  |                                                                                          |
+| `visibility`               | Visibility enum | `PRIVATE`, `PUBLIC`, `UNLISTED`                                                          |
+| `ownerId`                  | String          | FK -> User                                                                               |
+| `timelineMode`             | String          | `"standard"` (calendar) or `"custom"` (numeric)                                          |
+| `timelineStart`            | Float?          | Viewport/range start                                                                     |
+| `timelineEnd`              | Float?          | Viewport/range end                                                                       |
+| `timelineLabelPrefix`      | String?         | e.g. "" for standard, "Year " for custom                                                 |
+| `timelineLabelSuffix`      | String?         | e.g. " ABY", " AR"                                                                       |
+| `timelineBeforeZeroPrefix` | String?         | Custom calendars: prefix for values below zero                                           |
+| `timelineBeforeZeroSuffix` | String?         | Custom calendars: suffix for values below zero, e.g. " BBY"                              |
+| `timelineZeroSide`         | String          | Custom calendars: `"before"` labels 0 as "0 BBY", `"after"` (default) as "0 ABY"         |
+| `usePronouns`              | Boolean         | `false` default. The "Use pronouns" setting; while false, pronouns are hidden            |
+| `kind`                     | WorldKind       | `STORY` default, `TABLETOP`, or `VIDEO_GAME`; what members are called                    |
+| `playersSeePartySheets`    | Boolean         | `true` default. Tabletop games: players see the whole sheet of each other's characters   |
+| `playersSeeNpcSheets`      | Boolean         | `false` default. Tabletop games: players see the whole sheet of characters no player has |
+| `theme`                    | ProjectTheme    | `loreum` (default), `flat`, `fantasy`, `console`; the world's look                       |
+| `createdAt`                | DateTime        |                                                                                          |
+| `updatedAt`                | DateTime        |                                                                                          |
 
 **Relations:** Entity[], EntitySchema[], Relationship[], TimelineEvent[], LoreArticle[], Tag[], Era[], Map[], Plotline[], Work[]
 **Indexes:** `ownerId`

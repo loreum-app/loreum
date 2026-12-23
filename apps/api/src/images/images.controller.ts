@@ -4,7 +4,6 @@ import {
   Controller,
   Get,
   Logger,
-  Param,
   Post,
   Req,
   Res,
@@ -30,7 +29,6 @@ import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { trackerOf } from "../common/utils/tracker";
@@ -39,6 +37,9 @@ import { IMAGE_UPLOAD_LIMITS } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
 import { fileFor, ImagesService } from "./images.service";
 import { VARIANT_WIDTHS, VariantWidth } from "./image-variants";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 // An image's bytes never change, but who may read it can: a public project
 // can be made private. Browsers therefore keep an image only briefly and then
@@ -97,13 +98,13 @@ export class ImagesController {
 
   constructor(
     private images: ImagesService,
-    private projects: ProjectsService,
     private metrics: MetricsService,
     private abuse: AbuseMonitor,
   ) {}
 
+  @WorldAccess("write")
   @Post("projects/:projectSlug/images")
-  @UseGuards(ApiKeyAuthGuard)
+  @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
   @ApiCookieAuth("auth_token")
   @ApiConsumes("multipart/form-data")
   @ApiBody({
@@ -122,15 +123,15 @@ export class ImagesController {
       limits: IMAGE_UPLOAD_LIMITS,
     }),
   )
-  async upload(
-    @Param("projectSlug") projectSlug: string,
+  upload(
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<UploadedImage> {
-    const project = await this.projects.findBySlug(projectSlug, user.id);
-    return this.images.upload({ projectId: project.id }, user.id, file, {
+    return this.images.upload({ projectId: viewer.project.id }, user.id, file, {
       signal: untilClientLeaves(res),
+      byPlayer: viewer.role === "PLAYER",
     });
   }
 

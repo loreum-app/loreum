@@ -2,6 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger } from "@nestjs/common";
 import { Job } from "bullmq";
 import { OutboundMail, OutgoingMessage } from "../../mail/outbound-mail";
+import { CurrentInviteEmails } from "../../members/invite-email";
 import { ladderBackoff } from "../retry-ladder";
 
 // QueueWorkerGate starts the worker (autorun: false).
@@ -12,7 +13,10 @@ import { ladderBackoff } from "../retry-ladder";
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 
-  constructor(private readonly mail: OutboundMail) {
+  constructor(
+    private readonly mail: OutboundMail,
+    private readonly invites: CurrentInviteEmails,
+  ) {
     super();
   }
 
@@ -27,7 +31,19 @@ export class NotificationProcessor extends WorkerHost {
         // on every try, so a try after a recorded send does not send again
         // (see OutboundMail). Jobs queued by a release before keys existed
         // have none; they send without that check, as one try per row.
-        const outcome = await this.mail.send(job.data as OutgoingMessage);
+        const message = job.data as OutgoingMessage;
+        // An invite replaced, revoked, or used since its email was queued
+        // has a dead link, so every try checks first.
+        if (
+          message.kind === "WORLD_INVITE" &&
+          !(await this.invites.isCurrent(message.periodKey))
+        ) {
+          this.logger.log(
+            "Skipped an invite email whose invite is no longer open",
+          );
+          break;
+        }
+        const outcome = await this.mail.send(message);
         // A failed send throws so the retry ladder tries again; the other
         // outcomes are final (OVER_BUDGET waits for the hourly digest).
         if (outcome.status === "FAILED") throw new Error(outcome.error);

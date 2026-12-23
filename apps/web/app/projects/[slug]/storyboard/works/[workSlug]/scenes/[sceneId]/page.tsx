@@ -22,6 +22,7 @@ import {
   PanelRightOpen,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
@@ -81,6 +82,14 @@ export default function WriteScenePage() {
   const base = `/projects/${params.slug}/storyboard`;
 
   const [scene, setScene] = useState<SceneDetail | null>(null);
+  useBreadcrumbLabel(
+    // Another scene's title stays loaded while the next one is fetched.
+    scene?.id === params.sceneId ? (scene.title ?? "Untitled scene") : "Scene",
+  );
+  useBreadcrumbLabel(
+    scene?.chapter.work.title,
+    `${base}/works/${params.workSlug}`,
+  );
   const [castError, setCastError] = useState<string | null>(null);
   /** Suggestions being added, whose buttons wait for the server. */
   const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());

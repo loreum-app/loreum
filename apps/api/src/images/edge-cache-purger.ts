@@ -6,6 +6,8 @@ import { VARIANT_WIDTHS } from "./image-variants";
 export const PURGE_IMAGE_CACHE_EVENT = "images.purge-cache";
 export interface PurgeImageCache {
   imageIds: string[];
+  /** Purge this long from now instead of at once. */
+  delayMs?: number;
 }
 
 // Cloudflare accepts up to 30 URLs per purge request outside Enterprise.

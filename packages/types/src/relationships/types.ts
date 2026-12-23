@@ -50,6 +50,8 @@ export interface EntityLife {
 
 /** Fields every relationship response carries. */
 export interface RelationshipCore {
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   id: string;
   kind: RelationshipKind;
   /** The label read from the source side ("Father of"). */

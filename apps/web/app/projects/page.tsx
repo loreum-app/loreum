@@ -4,27 +4,29 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { api } from "@/lib/api";
+import { SessionLoading } from "@/components/session-loading";
+import { LoadFailure } from "@/components/load-failure";
+import { api, ApiError } from "@/lib/api";
 import { rememberProjectThemes } from "@/lib/themes/runtime";
-import type {
-  BillingSummary,
-  Project,
-  WorldTemplateSummary,
-} from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import type { BillingSummary, Project, SharedWorld } from "@loreum/types";
+import { roleLabel } from "@/lib/members";
+import { buttonVariants } from "@loreum/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@loreum/ui/card";
-import { CreateProjectDialog } from "@/components/dialogs/create-project-dialog";
 import { OverLimitBanner } from "@/components/billing/plan-limit-banners";
 import { Plus, FolderOpen, Lock, TriangleAlert } from "lucide-react";
 
 export default function ProjectsPage() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, refresh } = useAuth();
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
-  const [templates, setTemplates] = useState<WorldTemplateSummary[]>([]);
+  // Worlds others own that the user is a member of; the API answers 404
+  // while collaboration is off.
+  const [shared, setShared] = useState<SharedWorld[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Counts the presses of Retry, each of which loads the lists again.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (authLoading) return;
@@ -34,25 +36,34 @@ export default function ProjectsPage() {
     }
 
     Promise.all([
-      api<Project[]>("/projects").catch(() => [] as Project[]),
+      api<Project[]>("/projects"),
       // The notice is informational; if the summary fails, show nothing.
       api<BillingSummary>("/billing/me").catch(() => null),
-      // Without templates the dialog still creates blank worlds.
-      api<WorldTemplateSummary[]>("/templates").catch(
-        () => [] as WorldTemplateSummary[],
-      ),
+      api<SharedWorld[]>("/memberships").catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) return [];
+        throw error;
+      }),
     ])
-      .then(([projectList, summary, templateList]) => {
-        setTemplates(templateList);
+      .then(([projectList, summary, sharedList]) => {
         setProjects(projectList);
+        setShared(sharedList);
         // So opening a project from the list paints in its theme at once.
         rememberProjectThemes(
-          projectList.map(({ slug, theme }) => ({ slug, theme })),
+          [...projectList, ...sharedList].map(({ slug, theme }) => ({
+            slug,
+            theme,
+          })),
         );
         setBilling(summary);
+        setFailed(false);
+      })
+      .catch((error: unknown) => {
+        setFailed(true);
+        // The session has ended, so the check sends them to sign in.
+        if (error instanceof ApiError && error.status === 401) void refresh();
       })
       .finally(() => setLoading(false));
-  }, [user, authLoading, router]);
+  }, [user, authLoading, router, refresh, attempt]);
 
   // Number of projects the Free plan will allow once billing is enabled, or
   // null when there is nothing to warn about.
@@ -64,18 +75,25 @@ export default function ProjectsPage() {
       ? billing.planLimits.maxProjects
       : null;
 
-  // A new world opens in its workspace, ready to build.
-  const handleCreated = (project: Project) => {
-    setProjects((prev) => [project, ...prev]);
-    setDialogOpen(false);
-    router.push(`/projects/${project.slug}`);
-  };
-
   if (authLoading || loading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <p className="text-muted-foreground">Loading...</p>
-      </div>
+      <SessionLoading>
+        <div className="flex items-center justify-center py-24">
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      </SessionLoading>
+    );
+  }
+
+  if (failed) {
+    return (
+      <LoadFailure
+        message="Couldn't load your worlds."
+        onRetry={() => {
+          setLoading(true);
+          setAttempt((count) => count + 1);
+        }}
+      />
     );
   }
 
@@ -86,10 +104,10 @@ export default function ProjectsPage() {
           <h1>Worlds</h1>
           <p className="text-sm text-muted-foreground">Your worlds</p>
         </div>
-        <Button onClick={() => setDialogOpen(true)}>
+        <Link href="/projects/new" className={buttonVariants()}>
           <Plus className="mr-1 h-4 w-4" />
           New world
-        </Button>
+        </Link>
       </div>
 
       {pendingFreeLimit !== null && (
@@ -125,10 +143,10 @@ export default function ProjectsPage() {
           <p className="mb-6 text-sm text-muted-foreground">
             Create your first world to get started
           </p>
-          <Button onClick={() => setDialogOpen(true)}>
+          <Link href="/projects/new" className={buttonVariants()}>
             <Plus className="mr-1 h-4 w-4" />
             New world
-          </Button>
+          </Link>
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -158,12 +176,35 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      <CreateProjectDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onCreated={handleCreated}
-        templates={templates}
-      />
+      {shared.length > 0 && (
+        <section className="mt-10">
+          <h2 className="mb-1 text-lg font-medium">Shared with you</h2>
+          <p className="mb-4 text-sm text-muted-foreground">
+            Worlds other people invited you to
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {shared.map((world) => (
+              <Link key={world.slug} href={`/projects/${world.slug}`}>
+                <Card className="transition-colors hover:border-foreground/20">
+                  <CardHeader>
+                    <div className="flex items-start justify-between gap-3">
+                      <CardTitle className="text-base">{world.name}</CardTitle>
+                      <span className="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                        {roleLabel(world.kind, world.role)}
+                      </span>
+                    </div>
+                    {world.description && (
+                      <CardDescription className="line-clamp-2">
+                        {world.description}
+                      </CardDescription>
+                    )}
+                  </CardHeader>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

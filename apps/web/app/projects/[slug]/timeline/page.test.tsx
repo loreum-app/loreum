@@ -29,6 +29,7 @@ const config: TimelineConfig = {
 };
 
 const bellRings: TimelineEvent = {
+  secret: false,
   id: "event-1",
   projectId: "project-1",
   name: "The bell rings",
@@ -61,6 +62,9 @@ const project: Project = {
   visibility: "PRIVATE",
   ownerId: "user-1",
   usePronouns: false,
+  kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -72,9 +76,9 @@ const project: Project = {
 };
 
 /** The timeline page inside its project layout. */
-function renderPage() {
+function renderPage(world: Project = project) {
   return render(
-    <ProjectProvider value={{ project, setProject: () => {} }}>
+    <ProjectProvider value={{ project: world, setProject: () => {} }}>
       <TimelinePage />
     </ProjectProvider>,
   );
@@ -257,5 +261,36 @@ describe("timeline list view", () => {
       "Anakin Skywalker: Deceased",
       "Sheev Palpatine: Presumed DeadSecret",
     ]);
+  });
+});
+
+describe("timeline list view in a read-only world", () => {
+  it("shows who is involved in each event without opening the event's form", async () => {
+    const council: TimelineEvent = {
+      ...bellRings,
+      name: "The council meets",
+      entities: [
+        {
+          entityId: "ilsa",
+          role: null,
+          entity: { id: "ilsa", name: "Ilsa", slug: "ilsa", type: "CHARACTER" },
+        },
+      ],
+    };
+    serve({ events: [council], eras: [] });
+    renderPage({ ...project, readOnlySince: "2026-12-01T00:00:00.000Z" });
+
+    const views = await screen.findByRole("group", { name: "Timeline view" });
+    fireEvent.click(within(views).getByRole("button", { name: "List" }));
+
+    const name = await screen.findByText("The council meets");
+    expect(name.tagName).toBe("SPAN");
+    expect(within(name.closest("li")!).getByText("Ilsa")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "The council meets" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "New event" }),
+    ).not.toBeInTheDocument();
   });
 });

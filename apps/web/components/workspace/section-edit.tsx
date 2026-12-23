@@ -14,6 +14,7 @@ import {
   writeDraft,
 } from "@/lib/drafts";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { useMembership } from "@/lib/membership-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { cn } from "@/lib/utils";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
@@ -126,7 +127,11 @@ export function useSectionEdit<T>({
   // A draft kept from an earlier visit reopens the form with its values. Read
   // once, on the first render: record pages render their sections only after
   // the record loads in the browser, so storage is readable here.
+  // While an author views the world as a player nothing can be saved, so the
+  // form keeps no draft, and leaves the author's own draft alone.
+  const keepsDrafts = useMembership()?.viewingAs == null;
   const [restorable] = useState<{ draft: T } | null>(() => {
+    if (!keepsDrafts) return null;
     adoptSlugKeyedDraft(draftKey);
     const draft = readDraft(draftKey);
     return draft !== undefined &&
@@ -163,14 +168,14 @@ export function useSectionEdit<T>({
 
   // Drops a draft that no longer fits the form or matches what is stored.
   useEffect(() => {
-    if (restorable === null) clearDraft(draftKey);
-  }, [restorable, draftKey]);
+    if (keepsDrafts && restorable === null) clearDraft(draftKey);
+  }, [keepsDrafts, restorable, draftKey]);
 
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || !keepsDrafts) return;
     if (dirty) writeDraft(draftKey, values);
     else clearDraft(draftKey);
-  }, [editing, dirty, draftKey, values]);
+  }, [editing, keepsDrafts, dirty, draftKey, values]);
 
   useEffect(() => {
     const target = focusOnRender.current;
@@ -201,12 +206,12 @@ export function useSectionEdit<T>({
   );
 
   const close = useCallback(() => {
-    clearDraft(draftKey);
+    if (keepsDrafts) clearDraft(draftKey);
     setRestoredDraft(false);
     setError(null);
     focusOnRender.current = "button";
     setEditing(false);
-  }, [draftKey]);
+  }, [keepsDrafts, draftKey]);
 
   // Leaving the page asks first; Discard closes the form and drops its draft.
   useUnsavedChangesGuard(dirty, close);

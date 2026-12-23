@@ -9,43 +9,46 @@ import {
 } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
-import { User } from "../auth/decorators/user.decorator";
-import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { ConnectionsService } from "./connections.service";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import {
+  ownCredentialsOnly,
+  type WorldViewer,
+} from "../world-access/world-viewer";
 
 /** "Connected apps": OAuth grants a user has made for a project. */
 @ApiTags("MCP Connections")
 @Controller("projects/:projectSlug/connections")
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class ConnectionsController {
-  constructor(
-    private connections: ConnectionsService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private connections: ConnectionsService) {}
 
+  @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List active MCP OAuth connections for a project" })
-  async list(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-  ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.connections.listByProject(project.id);
+  async list(@Viewer() viewer: WorldViewer) {
+    return this.connections.listByProject(
+      viewer.project.id,
+      ownCredentialsOnly(viewer),
+    );
   }
 
+  @WorldAccess("read")
   @Delete(":connectionId")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: "Revoke an MCP OAuth connection (all its tokens stop working)",
   })
   async revoke(
-    @Param("projectSlug") projectSlug: string,
     @Param("connectionId") connectionId: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    await this.connections.revokeForProject(connectionId, project.id);
+    await this.connections.revokeForProject(
+      connectionId,
+      viewer.project.id,
+      ownCredentialsOnly(viewer),
+    );
   }
 }

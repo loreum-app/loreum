@@ -92,6 +92,41 @@ describe("Projects (integration)", () => {
       expect(res.body.visibility).toBe("PUBLIC");
     });
 
+    it("makes the type of world asked for and a story by default", async () => {
+      const create = (body: object) =>
+        request(app.getHttpServer())
+          .post("/v1/projects")
+          .set("Cookie", authCookie)
+          .set("x-csrf-token", csrfToken)
+          .send(body)
+          .expect(201);
+
+      const campaign = await create({
+        name: "Saltmere Campaign",
+        kind: "TABLETOP",
+      });
+      const videoGame = await create({
+        name: "Saltmere Online",
+        kind: "VIDEO_GAME",
+      });
+      const story = await create({ name: "Saltmere Novel" });
+
+      expect([
+        campaign.body.kind,
+        videoGame.body.kind,
+        story.body.kind,
+      ]).toEqual(["TABLETOP", "VIDEO_GAME", "STORY"]);
+    });
+
+    it("refuses an unknown world type", async () => {
+      await request(app.getHttpServer())
+        .post("/v1/projects")
+        .set("Cookie", authCookie)
+        .set("x-csrf-token", csrfToken)
+        .send({ name: "Odd World", kind: "COMIC" })
+        .expect(400);
+    });
+
     it("defaults a new project to PRIVATE when visibility is omitted", async () => {
       const res = await request(app.getHttpServer())
         .post("/v1/projects")

@@ -203,6 +203,7 @@ function hubRelationship(
     >,
 ): EntityHubRelationship {
   return {
+    secret: false,
     projectId: "project-1",
     kind: "general",
     targetLabel: null,

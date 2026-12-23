@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsString,
   IsOptional,
   IsInt,
@@ -7,6 +8,7 @@ import {
   IsEnum,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import type { CreateTimelineEventRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
 
@@ -100,4 +102,12 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @IsOptional()
   @IsString()
   travelledFromSlug?: string;
+
+  @ApiPropertyOptional({
+    description: "Hidden from players and the public wiki",
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  secret?: boolean;
 }

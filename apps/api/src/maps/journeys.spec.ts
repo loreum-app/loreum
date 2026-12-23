@@ -750,6 +750,156 @@ describe("Map journeys (integration)", () => {
     });
   });
 
+  /**
+   * Edits to a journey's event through the timeline API get the departure
+   * check recording one does. John leaves the village for the woods at 2
+   * and arrives at 6.
+   */
+  describe("editing a journey's travelers and departure", () => {
+    let eventId: string;
+
+    beforeEach(async () => {
+      const journey = await recordJourney({
+        travelerSlugs: ["john"],
+        to: { slug: "woods" },
+      }).expect(201);
+      eventId = journey.body.eventId;
+    });
+
+    async function travelers() {
+      const event = await call("get", `/timeline/${eventId}`).expect(200);
+      return event.body.entities
+        .map((link: { entity: { slug: string } }) => link.entity.slug)
+        .sort();
+    }
+
+    it("refuses a traveler who is at another place when it leaves", async () => {
+      await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Ann",
+      }).expect(201);
+      await call("post", "/timeline", {
+        name: "Ann at the castle",
+        date: "1",
+        dateValue: 1,
+        locationSlug: "castle",
+        entitySlugs: ["ann"],
+      }).expect(201);
+
+      const res = await call("patch", `/timeline/${eventId}`, {
+        entitySlugs: ["john", "ann"],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "Everyone on a journey leaves from Village. Ann is at Castle.",
+      );
+      expect(await travelers()).toEqual(["john"]);
+    });
+
+    it("refuses a leaving date when a traveler is at another place", async () => {
+      await call("post", "/timeline", {
+        name: "John at the castle",
+        date: "3",
+        dateValue: 3,
+        locationSlug: "castle",
+        entitySlugs: ["john"],
+      }).expect(201);
+
+      const res = await call("patch", `/timeline/${eventId}`, {
+        date: "4",
+        dateValue: 4,
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "Everyone on a journey leaves from Village. John is at Castle.",
+      );
+      const event = await call("get", `/timeline/${eventId}`).expect(200);
+      expect(event.body.dateValue).toBe(2);
+    });
+
+    it("refuses a location as a traveler", async () => {
+      const res = await call("patch", `/timeline/${eventId}`, {
+        entitySlugs: ["john", "castle"],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        '"castle" is a location; travelers are characters and other entities that move.',
+      );
+      expect(await travelers()).toEqual(["john"]);
+    });
+
+    it("moves the leaving date without the journey's own departure counting against it", async () => {
+      await call("patch", `/timeline/${eventId}`, {
+        date: "3",
+        dateValue: 3,
+      }).expect(200);
+    });
+
+    it("refuses a journey created through the timeline API whose traveler is elsewhere", async () => {
+      const res = await call("post", "/timeline", {
+        name: "Back to the village",
+        date: "3",
+        dateValue: 3,
+        endDateValue: 4,
+        travelledFromSlug: "woods",
+        locationSlug: "village",
+        entitySlugs: ["chris"],
+      }).expect(400);
+
+      expect(res.body.message).toBe(
+        "Everyone on a journey leaves from Woods. Chris is at Village.",
+      );
+    });
+
+    it("renames and describes a journey whose traveler was already elsewhere when it leaves", async () => {
+      // Recorded after the journey, so John is at the castle when it leaves.
+      await call("post", "/timeline", {
+        name: "John at the castle",
+        date: "1.5",
+        dateValue: 1.5,
+        locationSlug: "castle",
+        entitySlugs: ["john"],
+      }).expect(201);
+
+      // The edit sheet sends every field, unchanged ones included.
+      const res = await call("patch", `/timeline/${eventId}`, {
+        name: "Into the woods",
+        description: "John sets out alone.",
+        date: "2",
+        dateValue: 2,
+        endDateValue: 6,
+        locationSlug: "woods",
+        travelledFromSlug: "village",
+      }).expect(200);
+
+      expect({
+        name: res.body.name,
+        description: res.body.description,
+      }).toEqual({
+        name: "Into the woods",
+        description: "John sets out alone.",
+      });
+    });
+
+    it("undoes an accepted change of travelers", async () => {
+      await call("post", "/entities", {
+        type: "CHARACTER",
+        name: "Ann",
+      }).expect(201);
+      const added = await call("patch", `/timeline/${eventId}`, {
+        entitySlugs: ["john", "ann", "chris"],
+      }).expect(200);
+      expect(await travelers()).toEqual(["ann", "chris", "john"]);
+
+      await call(
+        "post",
+        `/history/${added.headers[HISTORY_HEADER]}/undo`,
+      ).expect(200);
+
+      expect(await travelers()).toEqual(["john"]);
+    });
+  });
+
   describe("map scale", () => {
     it("sets and clears a map's scale", async () => {
       const set = await call("patch", `/maps/${mapSlug}`, {

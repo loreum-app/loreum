@@ -1,5 +1,6 @@
 import { HttpException, Logger } from "@nestjs/common";
 import { z } from "zod";
+import { readerNotFound } from "../../world-access/visibility";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { isRetryableConflict } from "../../common/database-conflicts";
@@ -78,6 +79,8 @@ interface ResourceTool {
   title: string;
   /** What the tool manages and when to use it. */
   description: string;
+  /** The description a player's connection gets, for tools players use. */
+  playerDescription?: string;
   /** The tool's properties, in the order a call runs them. */
   steps: Step[];
 }
@@ -94,6 +97,8 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
   {
     name: "entities",
     title: "Create and edit entities",
+    playerDescription:
+      "Change the characters assigned to you: their name, summary, description, backstory, secrets, other names, and custom field values. Status changes, relationships, and timeline appearances stay with the GM.",
     description:
       "Create and edit the characters, locations, organizations, and items of this world, including their other names, statuses over time, a character's gender and pronouns (pronouns need the world setting Use pronouns, and a gender change returns relationships you may want to relabel), tags, custom field values, and organization memberships (add_members creates membership relationships). Check with search_project before creating, to avoid duplicates. To remove an entity or a membership, use the delete tool.",
     steps: [
@@ -284,7 +289,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "entity_types",
     title: "Create and edit entity types",
     description:
-      "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. To remove a custom type, use the delete tool.",
+      "Create and edit custom entity types (kinds of item, such as Weapons or Starships, with their own fields), and set the color and custom fields of the built-in CHARACTER, LOCATION, and ORGANIZATION types. Every type has showSheetOnWiki, which hides its sheet from the public wiki when false. To remove a custom type, use the delete tool.",
     steps: [
       { key: "create", operation: "create_entity_type" },
       {
@@ -307,6 +312,8 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
   {
     name: "gallery",
     title: "Edit entity galleries",
+    playerDescription:
+      "Add uploaded images (ids from upload_image) to the galleries of the characters assigned to you, change their label, caption, crop, or profile image, and reorder a gallery.",
     description:
       "Add uploaded images (ids from upload_image) to entities' galleries, change their label, caption, crop, or profile image, and reorder a gallery. To take an image out of a gallery, use the delete tool.",
     steps: [
@@ -643,7 +650,16 @@ async function runPlan(
               // A collision with concurrent work rolls the whole call back;
               // the ledger runs it again rather than blaming this item.
               if (isRetryableConflict(err)) throw err;
-              throw itemRefused(step, index, toolErrorMessage(err, logger));
+              throw itemRefused(
+                step,
+                index,
+                // A player's item gets one "not found" for hidden and
+                // missing records alike.
+                toolErrorMessage(
+                  ctx.role === "PLAYER" ? readerNotFound(err) : err,
+                  logger,
+                ),
+              );
             }
             results.push(output);
             const rename = item.step?.renames;
@@ -826,10 +842,16 @@ export function registerWriteTools(
   }
 
   for (const tool of RESOURCE_TOOLS) {
-    const steps = tool.steps.map((step) => ({
-      step,
-      operation: reg.operationNamed(step.operation),
-    }));
+    // A player's connection registers only the operations on their own
+    // characters (see OperationOptions.forPlayers); a tool keeps the lists
+    // its connection has.
+    const steps = tool.steps
+      .filter((step) => reg.hasOperation(step.operation))
+      .map((step) => ({
+        step,
+        operation: reg.operationNamed(step.operation),
+      }));
+    if (!steps.length) continue;
     const shape = Object.fromEntries(
       steps.map(({ step, operation }) => [
         step.key,
@@ -852,8 +874,10 @@ export function registerWriteTools(
       tool.name,
       {
         title: tool.title,
-        description: `${tool.description} ${SLUG_SOURCES} Send only the lists you need. They run in this order: ${keys.join(", ")}.${renamesSomething ? " After a list renames a record, later items in the same call must use its new slug or name; the old one is refused." : ""} ${RUN_NOTE} Returns {historyEntryId, results}, with results under the same keys and in the same order as your items. ${ERROR_NOTE}${writesText ? REFERENCE_SYNTAX : ""}`,
+        description: `${(reg.isPlayer && tool.playerDescription) || tool.description} ${SLUG_SOURCES} Send only the lists you need. They run in this order: ${keys.join(", ")}.${renamesSomething ? " After a list renames a record, later items in the same call must use its new slug or name; the old one is refused." : ""} ${RUN_NOTE} Returns {historyEntryId, results}, with results under the same keys and in the same order as your items. ${ERROR_NOTE}${writesText ? REFERENCE_SYNTAX : ""}`,
         access: "write",
+        // Offered to a player when one of their operations is in it.
+        roles: "players",
         checksInput: true,
         input,
       },

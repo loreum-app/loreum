@@ -18,6 +18,7 @@ import {
 import { CustomFieldsSection } from "../../_components/custom-fields-section";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
+import { WorkspaceComments } from "@/components/comments/workspace-comments";
 import { LoadFailure } from "@/components/load-failure";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
@@ -32,6 +33,7 @@ import type {
   FormerSlug,
   GalleryImage,
   EntityHub as EntityHubRecord,
+  CalculatedValues,
 } from "@loreum/types";
 import { MapPin } from "lucide-react";
 import { useWorldReadOnly } from "@/lib/project-context";
@@ -51,12 +53,16 @@ interface EntityHub {
   description: string | null;
   backstory: string | null;
   secrets: string | null;
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
   notes: string | null;
   imageUrl: string | null;
   gallery: GalleryImage[];
   names: EntityName[];
   /** Old slugs that still lead here; see NamesSection. */
   formerSlugs: FormerSlug[];
+  /** The values of the record's calculated fields, computed on this read. */
+  calculated: CalculatedValues;
   statuses: EntityStatusChange[];
   location: {
     region: string | null;
@@ -203,8 +209,8 @@ export default function LocationDetailPage() {
     <CustomFieldsSection
       projectSlug={params.slug}
       entityType="LOCATION"
-      entityTypeLabel="Locations"
       customFields={entity.location?.customFields ?? {}}
+      calculated={entity.calculated}
       kind={entity.kind}
       onKindChange={(kind) => patch({ kind })}
       draftKey={draftKey("custom-fields")}
@@ -233,6 +239,7 @@ export default function LocationDetailPage() {
               kind="Location"
               name={entity.name}
               summary={entity.summary}
+              secret={entity.secret}
               draftKey={draftKey("header")}
               onSave={patch}
               onDelete={handleDelete}
@@ -368,6 +375,11 @@ export default function LocationDetailPage() {
             targetModel="Entity"
             targetId={entity.id}
             reloadKey={historyKey}
+          />
+          <WorkspaceComments
+            projectSlug={params.slug}
+            targetModel="Entity"
+            targetId={entity.id}
           />
 
           <HistorySection

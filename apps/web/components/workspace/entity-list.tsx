@@ -10,6 +10,7 @@ import { SignalDot } from "@/components/signal-panel";
 import { EntityNameLine, SecretNameMark } from "@/components/other-names";
 import { nameEntries, type ListedName } from "@/lib/entity-names";
 import { EntityPortrait } from "./entity-portrait";
+import { SecretBadge } from "@/components/secret-controls";
 
 export interface EntityRowData {
   id: string;
@@ -22,6 +23,19 @@ export interface EntityRowData {
   imageCrop: ImageCrop | null;
   /** Short facts shown as chips, e.g. role and species. */
   facts: string[];
+  /** Hidden from players and the public wiki. */
+  secret: boolean;
+  /** Assigned to the player viewing the list. */
+  yours?: boolean;
+}
+
+/** Marks a character assigned to the player who is looking at it. */
+export function YourCharacterBadge() {
+  return (
+    <span className="shrink-0 rounded-md border border-primary px-2 py-0.5 text-xs font-medium">
+      Your character
+    </span>
+  );
 }
 
 /** Page header for a workspace list: eyebrow, title, count, and actions. */
@@ -159,6 +173,8 @@ export function EntityList({
                       )}
                     </div>
                   )}
+                  {entry.kind === "main" && row.yours && <YourCharacterBadge />}
+                  {entry.kind === "main" && row.secret && <SecretBadge />}
                   {entry.kind === "main" && row.facts.length > 0 && (
                     <ul className="hidden shrink-0 gap-1.5 md:flex">
                       {row.facts.map((fact) => (

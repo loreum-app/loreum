@@ -5,6 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import type { LoreArticle } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
+import { SecretSwitch } from "@/components/secret-controls";
 import {
   Dialog,
   DialogContent,
@@ -43,6 +44,7 @@ export function CreateLoreArticleDialog({
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [category, setCategory] = useState("");
+  const [secret, setSecret] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,10 +52,14 @@ export function CreateLoreArticleDialog({
     setTitle("");
     setContent("");
     setCategory(defaultCategory ?? "");
+    setSecret(false);
     setError(null);
   };
   const dirty =
-    title !== "" || content !== "" || category !== (defaultCategory ?? "");
+    title !== "" ||
+    content !== "" ||
+    category !== (defaultCategory ?? "") ||
+    secret;
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -86,6 +92,7 @@ export function CreateLoreArticleDialog({
           content: content.trim(),
           category: category.trim() || undefined,
           parentArticleSlug: parentArticle?.slug,
+          secret,
         }),
       });
       reset();
@@ -101,7 +108,7 @@ export function CreateLoreArticleDialog({
 
   return (
     <Dialog open={open} onOpenChange={guardedOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-3xl">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>
@@ -144,6 +151,11 @@ export function CreateLoreArticleDialog({
                 rows={6}
               />
             </div>
+            <SecretSwitch
+              id="lore-secret"
+              checked={secret}
+              onCheckedChange={setSecret}
+            />
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

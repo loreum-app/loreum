@@ -85,6 +85,11 @@ export interface EntityStatusChange {
 }
 
 export interface Entity {
+  /**
+   * Hidden from players and the public wiki. A player still sees the
+   * characters assigned to them.
+   */
+  secret: boolean;
   id: string;
   projectId: string;
   type: EntityType;
@@ -141,6 +146,8 @@ export interface EntityHub extends Entity {
    * order. Only the world's owner receives this.
    */
   formerSlugs: FormerSlug[];
+  /** The values of the entity's calculated fields, computed on this read. */
+  calculated: import("../entity-types").CalculatedValues;
 }
 
 /** A relationship on an entity's record page: the core fields and the record fields. */

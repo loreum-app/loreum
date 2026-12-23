@@ -14,7 +14,13 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { Tx } from "../audit/record-snapshot";
-import { detectImage, MAX_IMAGE_BYTES } from "./image-files";
+import {
+  detectImage,
+  fileSha256,
+  MAX_IMAGE_BYTES,
+  PLAYER_LOOSE_UPLOAD_BYTES,
+  SWEEP_GRACE_MS,
+} from "./image-files";
 import { looksLikeSvg, rasterizeSvg } from "./svg-raster";
 import { IMAGE_STORAGE, ImageStorage } from "./image-storage";
 import {
@@ -139,6 +145,37 @@ export async function lockProjectImageObjectKeys(
   ];
 }
 
+/**
+ * Refuses a player's upload that would take their uploads to the world from
+ * the last SWEEP_GRACE_MS that no gallery shows past
+ * PLAYER_LOOSE_UPLOAD_BYTES. Call it after reserveImageStorage in the same
+ * transaction: that takes the owner's storage lock, which makes each upload
+ * wait for the one before it to commit, so its image is counted here.
+ */
+async function assertPlayerLooseUploadRoom(
+  tx: Tx,
+  projectId: string,
+  uploadedById: string,
+  byteSize: number,
+): Promise<void> {
+  const {
+    _sum: { byteSize: loose },
+  } = await tx.image.aggregate({
+    where: {
+      projectId,
+      uploadedById,
+      createdAt: { gte: new Date(Date.now() - SWEEP_GRACE_MS) },
+      galleries: { none: {} },
+    },
+    _sum: { byteSize: true },
+  });
+  if ((loose ?? 0) + byteSize > PLAYER_LOOSE_UPLOAD_BYTES) {
+    throw new PayloadTooLargeException(
+      `Players can upload up to ${PLAYER_LOOSE_UPLOAD_BYTES / (1024 * 1024)} MB a day of pictures that aren't in a gallery. Add your pictures to your character's gallery, or try again tomorrow.`,
+    );
+  }
+}
+
 @Injectable()
 export class ImagesService {
   private readonly logger = new Logger(ImagesService.name);
@@ -154,14 +191,19 @@ export class ImagesService {
    * Stores an uploaded file as a new image of a project or an account. The type is
    * detected from the bytes; the client's declared content type is ignored.
    * Each upload gets a fresh, never-reused object key, so the bytes behind an
-   * image id never change.
+   * image id never change. A player's upload to a world is refused once
+   * their recent uploads outside a gallery reach PLAYER_LOOSE_UPLOAD_BYTES.
    */
   async upload(
     owner: ImageOwner,
     uploadedById: string,
     file: { buffer: Buffer; size: number } | undefined,
-    /** For an SVG: lets the caller stop its render when the client leaves. */
-    render: { signal?: AbortSignal } = {},
+    options: {
+      /** For an SVG: lets the caller stop its render when the client leaves. */
+      signal?: AbortSignal;
+      /** Whether the uploader is a player of the world. */
+      byPlayer?: boolean;
+    } = {},
   ): Promise<UploadedImage> {
     if (!file?.buffer?.length) {
       throw new BadRequestException(
@@ -174,7 +216,7 @@ export class ImagesService {
     let detected = detectImage(file.buffer);
     if (!detected && looksLikeSvg(file.buffer)) {
       // Kept as a PNG picture of the SVG; see rasterizeSvg.
-      file = await rasterizeSvg(file.buffer, render);
+      file = await rasterizeSvg(file.buffer, { signal: options.signal });
       detected = detectImage(file.buffer);
     }
     if (!detected) {
@@ -234,6 +276,14 @@ export class ImagesService {
             await this.entitlements.assertProjectWritable(tx, owner.projectId);
           }
           await this.entitlements.reserveImageStorage(tx, ownerId, byteSize);
+          if ("projectId" in owner && options.byPlayer) {
+            await assertPlayerLooseUploadRoom(
+              tx,
+              owner.projectId,
+              uploadedById,
+              byteSize,
+            );
+          }
           written.push(storageKey);
           await this.storage.put(storageKey, file.buffer, detected.contentType);
           const variantRows = await storeVariants(
@@ -248,6 +298,7 @@ export class ImagesService {
               storageKey,
               contentType: detected.contentType,
               byteSize,
+              sha256: fileSha256(file.buffer),
               width: detected.width,
               height: detected.height,
               uploadedById,

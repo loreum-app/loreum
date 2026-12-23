@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { AuthProvider, useAuth } from "./auth-context";
 
@@ -200,5 +206,117 @@ describe("signing out", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(logoutRequests()).toHaveLength(1);
     expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
+  });
+});
+
+describe("finding out who is signed in", () => {
+  function SessionState() {
+    const { user, loading, failed, refresh } = useAuth();
+    return (
+      <>
+        <p>
+          {failed ? "failed, " : ""}
+          {loading
+            ? "loading"
+            : user
+              ? `signed in as ${user.email}`
+              : "signed out"}
+        </p>
+        <button onClick={() => void refresh()}>Check again</button>
+      </>
+    );
+  }
+
+  const account = { id: "u1", email: "a@b.c", username: "a", roles: [] };
+
+  /** Answers /auth/me with each reply in turn, then keeps giving the last. */
+  function answerWith(...replies: Array<() => Promise<Response>>) {
+    const answer = vi.fn(() =>
+      (replies.length > 1 ? replies.shift()! : replies[0]!)(),
+    );
+    vi.stubGlobal("fetch", answer);
+    return answer;
+  }
+
+  const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+  const status = (code: number) => async () =>
+    Response.json({ message: "No" }, { status: code });
+
+  function renderState() {
+    render(
+      <AuthProvider>
+        <SessionState />
+      </AuthProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reports signed out when the API answers that nobody is signed in", async () => {
+    answerWith(status(401));
+    renderState();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("signed out")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["can't be reached", unreachable],
+    ["has too many requests", status(429)],
+    ["answers with a server error", status(502)],
+  ])(
+    "does not report signed out while the API %s, and signs in once it answers",
+    async (_when, failure) => {
+      answerWith(failure, async () => Response.json(account));
+      renderState();
+
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("failed, loading")).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(screen.getByText("signed in as a@b.c")).toBeInTheDocument();
+    },
+  );
+
+  it("asks once a minute through a long outage, and signs in when the API is back", async () => {
+    const answer = answerWith(unreachable);
+    renderState();
+    // Each retry is scheduled by a render, so time passes in steps.
+    for (const wait of [0, 1000, 2000, 4000, 8000, 16_000])
+      await act(() => vi.advanceTimersByTimeAsync(wait));
+    expect(answer).toHaveBeenCalledTimes(6);
+    for (let minute = 0; minute < 10; minute++)
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(answer).toHaveBeenCalledTimes(16);
+    expect(screen.getByText("failed, loading")).toBeInTheDocument();
+
+    answerWith(async () => Response.json(account));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText("signed in as a@b.c")).toBeInTheDocument();
+  });
+
+  it("asks again at once on request", async () => {
+    answerWith(unreachable);
+    renderState();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    answerWith(async () => Response.json(account));
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("signed in as a@b.c")).toBeInTheDocument();
+  });
+
+  it("keeps the signed-in account when a later check fails", async () => {
+    answerWith(async () => Response.json(account), unreachable);
+    renderState();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("failed, signed in as a@b.c")).toBeInTheDocument();
   });
 });

@@ -21,7 +21,7 @@ import { markdownPlainText } from "@/lib/article-outline";
 import { timeAgo } from "@/lib/relative-time";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
 import { WorldByline } from "@/components/world-byline";
-import { primaryCta } from "@/components/landing/cta-styles";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
 
 const SORTS: { value: PublicWorldSort; label: string }[] = [
   { value: "updated", label: "Recently updated" },
@@ -232,11 +232,7 @@ export function WorldDirectory() {
               ? "Try a different search term."
               : "Be the first to share your world with the community."}
           </p>
-          {!query && (
-            <Link href="/auth/signup" className={primaryCta}>
-              Create a world
-            </Link>
-          )}
+          {!query && <CreateWorldLink>Create a world</CreateWorldLink>}
         </div>
       ) : (
         <>

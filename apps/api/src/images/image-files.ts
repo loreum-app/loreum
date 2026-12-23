@@ -1,7 +1,41 @@
+import { createHash } from "crypto";
+import type { Readable } from "stream";
 import { imageSize } from "image-size";
+
+/**
+ * The fingerprint stored with each image file (Image.sha256 and
+ * ImageVariant.sha256): the SHA-256 of exactly the bytes written to storage,
+ * in lowercase hex.
+ */
+export function fileSha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** As fileSha256, for bytes read from a stream, hashed as they arrive. */
+export async function streamSha256(body: Readable): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of body) hash.update(chunk as Uint8Array);
+  return hash.digest("hex");
+}
 
 /** Largest accepted upload, in bytes. */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Uploads younger than this are kept by the image sweep even when nothing
+ * uses them: an editor may not have saved yet.
+ */
+export const SWEEP_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The most a player may have uploaded to a world within SWEEP_GRACE_MS that
+ * no gallery shows, in bytes. Such an upload counts toward the owner's
+ * storage until the sweep deletes it, if nothing uses it, so this bounds
+ * what one player can hold of the owner's storage with pictures they never
+ * use. Pictures in a gallery don't count, and neither do older uploads,
+ * which are either in use or about to be swept.
+ */
+export const PLAYER_LOOSE_UPLOAD_BYTES = 16 * 1024 * 1024;
 
 /**
  * Multer limits for an image upload. An upload carries one "file" part, so

@@ -26,7 +26,22 @@ describe("EmailVerificationGate", () => {
 
     render(<EmailVerificationGate />);
 
-    expect(replace).toHaveBeenCalledWith("/auth/verify-email");
+    expect(replace).toHaveBeenCalledWith(
+      "/auth/verify-email?return_to=%2Fprojects",
+    );
+  });
+
+  it("asks the verification page to return to the page the account was on", () => {
+    user = { emailVerified: false };
+    pathname = "/projects/new";
+    window.history.replaceState(null, "", "/projects/new?template=5e-campaign");
+
+    render(<EmailVerificationGate />);
+
+    expect(replace).toHaveBeenCalledWith(
+      "/auth/verify-email?return_to=%2Fprojects%2Fnew%3Ftemplate%3D5e-campaign",
+    );
+    window.history.replaceState(null, "", "/");
   });
 
   it("leaves an unverified account on the verification page", () => {

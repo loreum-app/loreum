@@ -1,0 +1,192 @@
+import { Prisma } from "../../generated/prisma/client";
+import type { Tx } from "../audit/record-snapshot";
+
+/**
+ * Every model and field that what the public may not see is computed from
+ * (loadHiddenForReader, with loadStoryCutoff and loadEntityLives under it).
+ * A write that changes none of these can't change what is hidden, so the
+ * ledger skips its before-and-after comparison (see changesWhatIsHidden).
+ * hidden-set-reads.spec.ts records the loader's queries and fails when it
+ * reads anything not listed here, so the list can't fall behind the code.
+ */
+export const HIDDEN_SET_READS = {
+  Chapter: ["id", "projectId", "work"],
+  Entity: ["id", "projectId", "secret"],
+  EntityName: [
+    "endDate",
+    "endDateValue",
+    "endDetachedEventId",
+    "endEvent",
+    "endEventId",
+    "entity",
+    "entityId",
+    "id",
+    "name",
+    "position",
+    "secret",
+    "slug",
+    "startDate",
+    "startDateValue",
+    "startDetachedEventId",
+    "startEvent",
+    "startEventId",
+  ],
+  EntityStatus: [
+    "date",
+    "dateValue",
+    "detachedEventId",
+    "entity",
+    "entityId",
+    "event",
+    "eventId",
+    "id",
+    "position",
+    "secret",
+    "status",
+  ],
+  Era: ["endDate", "id", "projectId", "secret", "startDate"],
+  LoreArticle: ["eraId", "id", "projectId", "secret", "timelineEventId"],
+  PlotPoint: ["id", "plotline", "projectId", "sceneId", "timelineEventId"],
+  Plotline: ["id", "projectId"],
+  Project: [
+    "id",
+    "publicUntilDate",
+    "publicUntilValue",
+    "timelineBeforeZeroPrefix",
+    "timelineBeforeZeroSuffix",
+    "timelineLabelPrefix",
+    "timelineLabelSuffix",
+    "timelineMode",
+    "timelineZeroSide",
+  ],
+  Relationship: [
+    "description",
+    "endDate",
+    "endDateValue",
+    "endDetachedEventId",
+    "endEvent",
+    "endEventId",
+    "id",
+    "kind",
+    "label",
+    "projectId",
+    "secret",
+    "sourceEntity",
+    "sourceEntityId",
+    "startDate",
+    "startDateValue",
+    "startDetachedEventId",
+    "startEvent",
+    "startEventId",
+    "targetEntityId",
+    "targetLabel",
+  ],
+  Scene: ["chapter", "id", "projectId", "timelineEventId"],
+  TimelineEvent: [
+    "date",
+    "dateValue",
+    "endDate",
+    "endDateValue",
+    "id",
+    "name",
+    "projectId",
+    "secret",
+  ],
+  Work: ["id", "projectId"],
+} as const satisfies Record<string, readonly string[]>;
+
+type ReadModel = keyof typeof HIDDEN_SET_READS;
+
+/** The stored fields of a model, from the schema. */
+function storedFields(model: string): ReadonlySet<string> {
+  const scalars = (Prisma as unknown as Record<string, unknown>)[
+    `${model}ScalarFieldEnum`
+  ];
+  return new Set(
+    scalars && typeof scalars === "object"
+      ? Object.values(scalars).map(String)
+      : [],
+  );
+}
+
+/** The fields of a model that the hidden set reads and the table stores. */
+function readStoredFields(model: ReadModel): string[] {
+  const stored = storedFields(model);
+  return (HIDDEN_SET_READS[model] as readonly string[]).filter((field) =>
+    stored.has(field),
+  );
+}
+
+/** A Prisma model delegate by model name, for the reads below. */
+function delegate(db: Tx, model: string) {
+  const name = model[0]!.toLowerCase() + model.slice(1);
+  return (
+    db as unknown as Record<
+      string,
+      { findMany: (args: object) => Promise<unknown[]> }
+    >
+  )[name]!;
+}
+
+/**
+ * The rows of read models that belong to a record: its own row, and rows
+ * of models that point to it with a "<model>Id" field (an entity's other
+ * names and status changes), each with only the fields the hidden set
+ * reads. Derived from HIDDEN_SET_READS, so a new read is compared too.
+ */
+async function readRowsOf(db: Tx, model: string, id: string): Promise<string> {
+  const reads: [string, object][] = [];
+  if (model in HIDDEN_SET_READS) {
+    reads.push([model, { id }]);
+  }
+  const foreignKey = `${model[0]!.toLowerCase()}${model.slice(1)}Id`;
+  for (const other of Object.keys(HIDDEN_SET_READS) as ReadModel[]) {
+    if (other !== model && readStoredFields(other).includes(foreignKey)) {
+      reads.push([other, { [foreignKey]: id }]);
+    }
+  }
+  const rows = await Promise.all(
+    reads.map(([readModel, where]) =>
+      delegate(db, readModel).findMany({
+        where,
+        select: Object.fromEntries(
+          readStoredFields(readModel as ReadModel).map((f) => [f, true]),
+        ),
+        orderBy: { id: "asc" },
+      }),
+    ),
+  );
+  return JSON.stringify(rows);
+}
+
+/**
+ * Whether a transaction's history entries may change what the public may
+ * not see: one creates, deletes, or undoes a record of a model the hidden
+ * set reads, or changes, in a record it updates or in the rows that belong
+ * to it, a field the hidden set reads. Compares the rows as committed
+ * (`committed`, outside the transaction) with the rows as the transaction
+ * leaves them (`tx`), so it doesn't depend on what the entries' snapshots
+ * say, nor on when a write took them.
+ */
+export async function changesWhatIsHidden(
+  tx: Tx,
+  committed: Tx,
+  entries: readonly {
+    targetModel: string;
+    targetId: string;
+    operation: string;
+  }[],
+): Promise<boolean> {
+  for (const entry of entries) {
+    if (entry.operation !== "UPDATE") {
+      if (entry.targetModel in HIDDEN_SET_READS) return true;
+      continue;
+    }
+    const [before, after] = await Promise.all([
+      readRowsOf(committed, entry.targetModel, entry.targetId),
+      readRowsOf(tx, entry.targetModel, entry.targetId),
+    ]);
+    if (before !== after) return true;
+  }
+  return false;
+}

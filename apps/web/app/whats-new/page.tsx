@@ -1,8 +1,27 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
 import { SignalDot } from "@/components/signal-panel";
 
+export const metadata: Metadata = { title: "What's new · Loreum" };
+
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
+  {
+    version: "0.13.0",
+    date: "December 2026",
+    title: "Players, readers, secrets, and a sheet designer",
+    highlights: [
+      "Make a world a story, a tabletop game, or a video game, each with its own names for the people in it",
+      "Invite players or readers to a world by email, and manage their characters and rights on the Members page",
+      "Choose what your players see and can do on one setup page, including NPC sheets and each other's sheets",
+      "Mark characters, places, events, lore, and relationships secret, and view the world as one of your players to check what they see",
+      "Players read everything that isn't secret and edit their own characters' text, fields, and pictures",
+      "Comment on records and wiki pages, and keep private notes, notes for the GM or the party, and shared session notes",
+      "Design a type's sheet on its own page, with dice, pools, tables, and values calculated from formulas",
+      "The 5e campaign template's sheets have hit point bars, spell slot boxes, an attacks table, and calculated bonuses",
+      "The change history names the person behind every change",
+    ],
+  },
   {
     version: "0.12.1",
     date: "December 2026",

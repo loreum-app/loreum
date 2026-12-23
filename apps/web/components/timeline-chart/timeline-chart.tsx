@@ -12,6 +12,7 @@ import {
 import {
   ChevronDown,
   GripVertical,
+  Lock,
   Maximize,
   Maximize2,
   Minimize,
@@ -290,6 +291,7 @@ export function TimelineChart({
         id: era.id,
         name: era.name,
         color: era.color || DEFAULT_ERA_COLOR,
+        secret: era.secret,
         range: stretchedEraRange(
           boundsOf(era),
           members.map((event) => event.placement),
@@ -1481,10 +1483,16 @@ function Axis({
             }}
           >
             <span
-              className="block truncate px-2 py-1 font-mono text-[11px] font-semibold tracking-wide uppercase"
+              className="flex items-center gap-1 truncate px-2 py-1 font-mono text-[11px] font-semibold tracking-wide uppercase"
               style={{ color: section.era.color }}
             >
-              {section.era.name}
+              <span className="truncate">{section.era.name}</span>
+              {section.era.secret && (
+                <span title="Secret" className="inline-flex shrink-0">
+                  <Lock aria-hidden className="size-3" />
+                  <span className="sr-only">(secret)</span>
+                </span>
+              )}
             </span>
           </div>
         );

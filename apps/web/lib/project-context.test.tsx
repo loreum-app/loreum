@@ -1,7 +1,14 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Project } from "@loreum/types";
-import { ProjectProvider, useProject } from "./project-context";
+import type { MyWorldMembership, Project } from "@loreum/types";
+import { MembershipProvider } from "./membership-context";
+import {
+  EditableWhen,
+  ProjectProvider,
+  useCanEditCharacter,
+  useProject,
+  useWorldReadOnly,
+} from "./project-context";
 
 const project: Project = {
   id: "p1",
@@ -11,6 +18,9 @@ const project: Project = {
   visibility: "PRIVATE",
   ownerId: "u1",
   usePronouns: false,
+  kind: "STORY",
+  playersSeePartySheets: true,
+  playersSeeNpcSheets: false,
   theme: "loreum",
   creditKind: "NONE",
   creditName: null,
@@ -40,5 +50,87 @@ describe("useProject", () => {
     expect(() => renderHook(() => useProject())).toThrow(
       "useProject must be used within a project layout",
     );
+  });
+});
+
+function member(overrides: Partial<MyWorldMembership> = {}): MyWorldMembership {
+  return {
+    world: {
+      slug: "ember-coast",
+      name: "Ember Coast",
+      description: null,
+      kind: "TABLETOP",
+      theme: "loreum",
+      ownerName: "Dana",
+    },
+    role: "PLAYER",
+    isAdmin: false,
+    status: "ACTIVE",
+    characters: [{ id: "kael", slug: "kael", name: "Kael" }],
+    viewingAs: null,
+    abilities: { comment: true, partyNotes: true, connectAi: false },
+    ...overrides,
+  };
+}
+
+function inWorld<T>(
+  hook: () => T,
+  membership: MyWorldMembership | null,
+  editable?: boolean,
+): T {
+  const { result } = renderHook(hook, {
+    wrapper: ({ children }) => (
+      <MembershipProvider value={membership}>
+        <ProjectProvider value={{ project, setProject: vi.fn() }}>
+          {editable === undefined ? (
+            children
+          ) : (
+            <EditableWhen editable={editable}>{children}</EditableWhen>
+          )}
+        </ProjectProvider>
+      </MembershipProvider>
+    ),
+  });
+  return result.current;
+}
+
+describe("useWorldReadOnly", () => {
+  it("shows edit controls to an Author/GM", () => {
+    expect(inWorld(useWorldReadOnly, member({ role: "AUTHOR" }))).toBe(false);
+  });
+
+  it("hides edit controls from a player", () => {
+    expect(inWorld(useWorldReadOnly, member())).toBe(true);
+  });
+
+  it("hides edit controls from an author viewing the world as a player", () => {
+    expect(
+      inWorld(
+        useWorldReadOnly,
+        member({ viewingAs: { memberId: "member-mira", name: "Mira" } }),
+      ),
+    ).toBe(true);
+  });
+
+  it("shows a player the edit controls a page marks editable for them", () => {
+    expect(inWorld(useWorldReadOnly, member(), true)).toBe(false);
+  });
+});
+
+describe("useCanEditCharacter", () => {
+  it("lets a player edit their assigned character", () => {
+    expect(inWorld(() => useCanEditCharacter("kael"), member())).toBe(true);
+  });
+
+  it("keeps a player from editing a character not assigned to them", () => {
+    expect(inWorld(() => useCanEditCharacter("orrin"), member())).toBe(false);
+  });
+
+  it("answers an author viewing as the player as it answers the player", () => {
+    const preview = member({
+      viewingAs: { memberId: "member-mira", name: "Mira" },
+    });
+    expect(inWorld(() => useCanEditCharacter("kael"), preview)).toBe(true);
+    expect(inWorld(() => useCanEditCharacter("orrin"), preview)).toBe(false);
   });
 });

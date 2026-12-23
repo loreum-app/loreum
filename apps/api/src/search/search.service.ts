@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import type { Visibility } from "../world-access/visibility";
 
 export const SEARCH_KINDS = ["entity", "lore", "timeline", "scene"] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
@@ -100,10 +101,22 @@ function entityFilterOf(opts: SearchOptions): Prisma.EntityWhereInput | null {
 export class SearchService {
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * Records matching the query that the reader may see. For a restricted
+   * reader the visibility rules are part of each query, and text matches
+   * only fields and names they may read, so a result never reveals that a
+   * hidden record or a secret word matched.
+   */
   async search(
     projectId: string,
     opts: SearchOptions,
+    reader: Visibility,
   ): Promise<{ results: SearchResult[]; total: number }> {
+    const restricted = reader.restricted;
+    // Names a restricted reader may see: not secret, not hidden by the cutoff.
+    const shownNames: Prisma.EntityNameWhereInput = restricted
+      ? { secret: false, ...reader.where.entityName() }
+      : {};
     const q = opts.q.trim();
     const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
@@ -124,10 +137,10 @@ export class SearchService {
         ? this.prisma.entity.findMany({
             where: {
               projectId,
+              ...reader.where.entity(),
               ...entityFilter,
               ...matching<Prisma.EntityWhereInput>([
-                { name: contains },
-                { names: { some: { name: contains } } },
+                ...reader.where.entityNameMatches(contains),
                 { summary: contains },
                 { description: contains },
                 { backstory: contains },
@@ -141,7 +154,11 @@ export class SearchService {
               summary: true,
               description: true,
               backstory: true,
-              names: { orderBy: { position: "asc" }, select: { name: true } },
+              names: {
+                where: shownNames,
+                orderBy: { position: "asc" },
+                select: { name: true },
+              },
               item: {
                 select: {
                   itemType: {
@@ -158,6 +175,7 @@ export class SearchService {
         ? this.prisma.loreArticle.findMany({
             where: {
               projectId,
+              ...reader.where.lore(),
               ...matching<Prisma.LoreArticleWhereInput>([
                 { title: contains },
                 { content: contains },
@@ -178,6 +196,7 @@ export class SearchService {
         ? this.prisma.timelineEvent.findMany({
             where: {
               projectId,
+              ...reader.where.event(),
               ...matching<Prisma.TimelineEventWhereInput>([
                 { name: contains },
                 { description: contains },
@@ -198,6 +217,7 @@ export class SearchService {
         ? this.prisma.scene.findMany({
             where: {
               chapter: { work: { projectId } },
+              ...reader.where.scene(),
               ...matching<Prisma.SceneWhereInput>([
                 { title: contains },
                 { description: contains },

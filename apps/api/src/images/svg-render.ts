@@ -32,6 +32,9 @@ export const RENDER_RETRY_AFTER_SECONDS = 30;
  */
 export const RENDER_ADDRESS_SPACE_KB = 3 * 1024 * 1024;
 
+/** WebAssembly memory one render process may reserve, in 64 KiB pages (256 MiB). */
+const WASM_MAX_MEMORY_PAGES = 4096;
+
 const RENDER_CHILD = join(__dirname, `svg-render-child${extname(__filename)}`);
 
 export const TOO_COMPLEX = "This SVG is too complex to render.";
@@ -171,6 +174,13 @@ export function renderCommand(
       // including Node's own TypeScript stripping when tests run the script
       // from source. With it, V8 checks bounds in code instead.
       "--disable-wasm-trap-handler",
+      // Even then, V8 reserves address space for a WebAssembly memory's
+      // whole maximum, 4 GiB, and when the limit refuses that it settles for
+      // 2 GiB. Type stripping in tests then leaves the render about 1 GiB,
+      // barely what it needs, and a render that needs a little more, such as
+      // one with a blur, fails now and then. Type stripping uses a few MiB,
+      // and the render itself runs no WebAssembly, so 256 MiB is ample.
+      `--wasm-max-mem-pages=${WASM_MAX_MEMORY_PAGES}`,
       ...nodeArgs,
     ],
   ];

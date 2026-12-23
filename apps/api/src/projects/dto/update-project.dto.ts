@@ -7,10 +7,15 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import type { ProjectTheme, UpdateProjectRequest } from "@loreum/types";
+import type {
+  ProjectTheme,
+  UpdateProjectRequest,
+  WorldKind,
+} from "@loreum/types";
 import { PROJECT_THEMES } from "./project-theme";
 
 const VISIBILITY = ["PRIVATE", "PUBLIC", "UNLISTED"] as const;
+export const WORLD_KINDS = ["STORY", "TABLETOP", "VIDEO_GAME"] as const;
 
 export class UpdateProjectDto implements UpdateProjectRequest {
   @ApiPropertyOptional({ example: "Echo Chronicles" })
@@ -48,4 +53,29 @@ export class UpdateProjectDto implements UpdateProjectRequest {
   @IsOptional()
   @IsBoolean()
   usePronouns?: boolean;
+
+  @ApiPropertyOptional({
+    enum: WORLD_KINDS,
+    description:
+      "The world's type: STORY (Authors and Readers), TABLETOP (GMs and Players), or VIDEO_GAME (Designers and Readers). A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsEnum(WORLD_KINDS)
+  kind?: WorldKind;
+
+  @ApiPropertyOptional({
+    description:
+      "Tabletop games only: whether players see the whole sheet of each other's characters. A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  playersSeePartySheets?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Tabletop games only: whether players see the whole sheet of characters no player has (NPCs). A plain setting: no history entry, no undo.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  playersSeeNpcSheets?: boolean;
 }

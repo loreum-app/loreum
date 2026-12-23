@@ -1,3 +1,4 @@
+import { inShownNameOrder } from "../projects/story-cutoff";
 import {
   BadRequestException,
   ConflictException,
@@ -7,7 +8,10 @@ import {
 import { promoteAfterDelete } from "../storyboard/scene-lists";
 import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
+import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
+import { secretFlag } from "../world-access/record-secrets";
+import { AppConfig } from "../config/app.config";
 import {
   AuditLedgerService,
   type LedgerWriter,
@@ -20,13 +24,22 @@ import {
   describeFields,
   fieldsForKind,
   FieldDefinition,
+  mapLinkValues,
   mergeCustomFields,
   readFieldSchema,
   referencedEntityIds,
+  typedLinkCells,
 } from "../entity-field-schemas/field-schema";
+import { assertLinkCellTypes } from "../entity-field-schemas/link-cell-types";
+import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
+import {
+  sheetSeenBy,
+  type SheetSeen,
+} from "../entity-field-schemas/wiki-sheet";
 import { CreateEntityDto } from "./dto/create-entity.dto";
 import { UpdateEntityDto } from "./dto/update-entity.dto";
 import {
+  calculatedValues,
   genderColumn,
   relabelCandidates,
   relabelFor,
@@ -259,6 +272,130 @@ function relabelsWithoutGenderChange() {
 
 type ExtensionKey = "character" | "location" | "organization";
 
+/** The parts of an entity its field values are read from. */
+interface EntityFieldsSource {
+  id: string;
+  type: EntityType;
+  kind: string | null;
+  character: { customFields: unknown } | null;
+  location: { customFields: unknown } | null;
+  organization: { customFields: unknown } | null;
+  item: {
+    fields: unknown;
+    itemType: { fieldSchema: unknown; showSheetOnWiki: boolean } | null;
+  } | null;
+}
+
+/** A built-in type's schema row, as fieldsFrom reads it. */
+interface BuiltInSchemaRow {
+  fieldSchema: unknown;
+  showSheetOnWiki: boolean;
+}
+
+/** An entity row as the workspace returns it, with its stored field values. */
+interface EntityWithSheet {
+  character: { customFields: Prisma.JsonValue } | null;
+  location: { customFields: Prisma.JsonValue } | null;
+  organization: { customFields: Prisma.JsonValue } | null;
+  item: {
+    fields: Prisma.JsonValue;
+    itemType: { fieldSchema: Prisma.JsonValue } | null;
+  } | null;
+}
+
+/**
+ * The part of an entity's sheet `reader` sees (see sheetSeenBy), from its
+ * stored values and, for a built-in type, the type's schema row (null when
+ * the world never saved one, or for an item).
+ */
+function fieldsFrom(
+  entity: EntityFieldsSource,
+  builtIn: BuiltInSchemaRow | null,
+  reader: Visibility,
+): SheetSeen {
+  let schema: FieldDefinition[];
+  let stored: unknown;
+  let sheetShown: boolean;
+  if (entity.type === "ITEM") {
+    schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
+    stored = entity.item?.fields;
+    sheetShown = entity.item?.itemType?.showSheetOnWiki ?? true;
+  } else {
+    schema = fieldsForKind(readFieldSchema(builtIn?.fieldSchema), entity.kind);
+    stored = (entity.character ?? entity.location ?? entity.organization)
+      ?.customFields;
+    sheetShown = builtIn?.showSheetOnWiki ?? true;
+  }
+  let values =
+    stored && typeof stored === "object" && !Array.isArray(stored)
+      ? (stored as Record<string, unknown>)
+      : {};
+  if (entity.type !== "ITEM") {
+    // Values kept from another kind stay stored but aren't returned.
+    const full = readFieldSchema(builtIn?.fieldSchema);
+    const kindKeys = new Set(schema.map((f) => f.key));
+    const otherKind = new Set(
+      full.filter((f) => !kindKeys.has(f.key)).map((f) => f.key),
+    );
+    values = Object.fromEntries(
+      Object.entries(values).filter(([key]) => !otherKind.has(key)),
+    );
+  }
+  return sheetSeenBy({ fields: schema, values }, reader, entity, sheetShown);
+}
+
+/** The entries of a stored JSON object whose keys are in `keys`. */
+function pickKeys(
+  value: Prisma.JsonValue,
+  keys: ReadonlySet<string>,
+): Prisma.JsonValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => keys.has(key)),
+  );
+}
+
+/**
+ * The entity as a reader who sees only `seen` of its sheet reads it: its
+ * stored values limited to the fields shown, and an item's type limited to
+ * those fields. Unchanged for a reader who sees the whole sheet.
+ */
+function withSheetSeen<T extends EntityWithSheet>(
+  entity: T,
+  seen: SheetSeen,
+): T {
+  if (seen.whole) return entity;
+  const keys = new Set(seen.fields.map((field) => field.key));
+  const extension = <E extends { customFields: Prisma.JsonValue } | null>(
+    row: E,
+  ): E => row && { ...row, customFields: pickKeys(row.customFields, keys) };
+  const item = entity.item;
+  const fieldSchema = item?.itemType?.fieldSchema;
+  return {
+    ...entity,
+    character: extension(entity.character),
+    location: extension(entity.location),
+    organization: extension(entity.organization),
+    item: item && {
+      ...item,
+      fields: pickKeys(item.fields, keys),
+      itemType: item.itemType && {
+        ...item.itemType,
+        fieldSchema: Array.isArray(fieldSchema)
+          ? fieldSchema.filter(
+              (field) =>
+                !!field &&
+                typeof field === "object" &&
+                !Array.isArray(field) &&
+                typeof field.key === "string" &&
+                keys.has(field.key),
+            )
+          : fieldSchema,
+      },
+    },
+  };
+}
+
 const EXTENSION_TYPE: Record<ExtensionKey, EntityType> = {
   character: "CHARACTER",
   location: "LOCATION",
@@ -270,6 +407,7 @@ export class EntitiesService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
     private imageUrls: EntityImageUrls,
   ) {}
 
@@ -292,9 +430,9 @@ export class EntitiesService {
 
   /**
    * The record page's view of an entity (see toHub), read through `db`.
-   * Relationship ages count secret status changes, as the owner sees them.
+   * Relationship ages count secret status changes only for authors.
    */
-  private async hubView(db: Tx, entity: HubRow) {
+  private async hubView(db: Tx, entity: HubRow, visibility: Visibility) {
     const calendar = await loadStatusCalendar(db, entity.projectId);
     const lives = await loadEntityLives(
       db,
@@ -303,11 +441,38 @@ export class EntitiesService {
         ...entity.sourceRelationships,
         ...entity.targetRelationships,
       ]),
-      { includeSecret: true, calendar },
+      {
+        includeSecret: !visibility.restricted,
+        hiddenStatuses: visibility.hidden?.statuses,
+        calendar,
+      },
     );
+    const sheet = await this.sheetSeenBy(
+      db,
+      entity.projectId,
+      entity,
+      visibility,
+    );
+    // Calculated values read linked records through the reader's
+    // visibility, and the former addresses are the owner's to manage.
+    const { links } = await loadLinkedRecords(
+      db,
+      entity.projectId,
+      sheet.fields,
+      referencedEntityIds(sheet.fields, sheet.values),
+      visibility,
+    );
+    const formerSlugs = visibility.restricted
+      ? []
+      : await ownerFormerSlugs(db, entity);
     return this.withGalleryView(
       withPronounsView(
-        toHub(entity, calendar, lives, await ownerFormerSlugs(db, entity)),
+        {
+          ...withSheetSeen(toHub(entity, calendar, lives, formerSlugs), sheet),
+          calculated: sheet.whole
+            ? calculatedValues(sheet.fields, sheet.values, { links })
+            : {},
+        },
         await this.usesPronouns(entity.projectId, db),
       ),
     );
@@ -489,6 +654,7 @@ export class EntitiesService {
     fields: { customFields?: Record<string, unknown> },
     currentCustomFields: unknown,
     kind: string | null,
+    writer: Visibility,
   ): Promise<Record<string, unknown>> {
     const { customFields, ...rest } = fields as {
       customFields?: Record<string, unknown>;
@@ -515,6 +681,7 @@ export class EntitiesService {
       schema,
       currentCustomFields,
       customFields,
+      writer,
       kind,
     );
     return { ...rest, customFields: merged };
@@ -530,6 +697,7 @@ export class EntitiesService {
     fields: NonNullable<UpdateEntityDto["character"]>,
     currentCustomFields: unknown,
     kind: string | null,
+    writer: Visibility,
   ) {
     if (fields.pronouns !== undefined) {
       assertPronounsAllowed(
@@ -545,6 +713,7 @@ export class EntitiesService {
       rest,
       currentCustomFields,
       kind,
+      writer,
     );
     return {
       ...data,
@@ -573,7 +742,15 @@ export class EntitiesService {
         })
       : null;
     const schema = readFieldSchema(itemType?.fieldSchema);
-    return this.mergeFieldValues(db, projectId, schema, currentFields, changes);
+    // Only authors write items.
+    return this.mergeFieldValues(
+      db,
+      projectId,
+      schema,
+      currentFields,
+      changes,
+      Visibility.all(),
+    );
   }
 
   /** A parent organization given by id or current slug, as its id. */
@@ -588,9 +765,11 @@ export class EntitiesService {
   }
 
   /**
-   * Merges custom field changes over the current values. entity_ref values may
-   * name an entity by id or current slug and are stored as ids, which stay
-   * valid when the entity is renamed.
+   * Merges custom field changes over the current values. Link values, of
+   * entity_ref fields and table link cells, may name an entity by id or
+   * current slug and are stored as ids, which stay valid when the entity is
+   * renamed. Every link must name an entity in the world, and a table link
+   * cell must name a record of its column's type while that type exists.
    */
   private async mergeFieldValues(
     db: Tx,
@@ -598,6 +777,7 @@ export class EntitiesService {
     schema: FieldDefinition[],
     current: unknown,
     changes: Record<string, unknown>,
+    writer: Visibility,
     kind: string | null = null,
   ): Promise<Prisma.InputJsonValue> {
     const refs = await resolveEntityRefs(
@@ -605,28 +785,44 @@ export class EntitiesService {
       projectId,
       referencedEntityIds(schema, changes),
     );
-    const refKeys = new Set(
-      schema.filter((f) => f.type === "entity_ref").map((f) => f.key),
-    );
-    const resolved = Object.fromEntries(
-      Object.entries(changes).map(([key, value]) => [
-        key,
-        refKeys.has(key) && typeof value === "string"
-          ? (refs.get(value) ?? value)
-          : value,
-      ]),
-    );
-    const merged = mergeCustomFields(
+    // A link to a record the writer may not see reads as a link to nothing:
+    // it is refused like an unknown slug, with the same message, before any
+    // check that could tell the two apart (such as a link cell's type).
+    for (const [ref, id] of refs) if (writer.hides(id)) refs.delete(ref);
+    const resolved = mapLinkValues(
       schema,
-      (current as Record<string, unknown> | null) ?? {},
-      resolved,
-      kind,
+      changes,
+      (ref) => refs.get(ref) ?? ref,
     );
+    const stored = (current as Record<string, unknown> | null) ?? {};
+    // A pool maximum can read through a link, so pools written with a
+    // calculated maximum are checked against the linked records' values.
+    const checksPoolMax = schema.some(
+      (f) =>
+        f.type === "pool" &&
+        f.maxFormula !== undefined &&
+        changes[f.key] !== undefined,
+    );
+    const { links } = checksPoolMax
+      ? await loadLinkedRecords(
+          db,
+          projectId,
+          schema,
+          [
+            ...referencedEntityIds(schema, stored),
+            ...referencedEntityIds(schema, resolved),
+          ],
+          writer,
+        )
+      : { links: undefined };
+    const merged = mergeCustomFields(schema, stored, resolved, kind, { links });
     await assertEntitiesInProject(
       db,
       projectId,
       referencedEntityIds(schema, resolved),
+      (id) => writer.hides(id),
     );
+    await assertLinkCellTypes(db, projectId, typedLinkCells(schema, resolved));
     return merged as Prisma.InputJsonValue;
   }
 
@@ -668,6 +864,7 @@ export class EntitiesService {
           secrets: dto.secrets,
           notes: dto.notes,
           imageUrl: dto.imageUrl,
+          secret: secretFlag(this.config, dto.secret),
         },
       });
 
@@ -682,6 +879,8 @@ export class EntitiesService {
                 dto.character ?? {},
                 {},
                 kind,
+                // Only authors create entities.
+                Visibility.all(),
               )),
             },
           });
@@ -697,6 +896,8 @@ export class EntitiesService {
                 dto.location ?? {},
                 {},
                 kind,
+                // Only authors create entities.
+                Visibility.all(),
               )),
             },
           });
@@ -712,6 +913,8 @@ export class EntitiesService {
                 dto.organization ?? {},
                 {},
                 kind,
+                // Only authors create entities.
+                Visibility.all(),
               )),
             },
           });
@@ -774,11 +977,20 @@ export class EntitiesService {
     });
   }
 
+  /**
+   * The world's entities the reader may see. For a restricted reader the
+   * query leaves out hidden entities, and `q` matches only names they may
+   * see, so a match never reveals a secret name.
+   */
   async findAllByProject(
     projectId: string,
-    filters?: { type?: string; q?: string; itemType?: string; kind?: string },
+    filters: { type?: string; q?: string; itemType?: string; kind?: string },
+    visibility: Visibility,
   ) {
-    const where: Record<string, unknown> = { projectId };
+    const where: Record<string, unknown> = {
+      projectId,
+      ...visibility.where.entity(),
+    };
 
     if (filters?.type) {
       where.type = filters.type;
@@ -798,14 +1010,14 @@ export class EntitiesService {
       where.item = { is: { itemType: { is: { slug: filters.itemType } } } };
     }
 
-    // Any of the entity's names matches, secret ones included: this list is
-    // for the world's owner and their AI.
+    // Any of the entity's names the reader may see matches; authors match
+    // secret ones too.
     if (filters?.q) {
       const contains = { contains: filters.q, mode: "insensitive" as const };
-      where.OR = [{ name: contains }, { names: { some: { name: contains } } }];
+      where.OR = visibility.where.entityNameMatches(contains);
     }
 
-    const [rows, calendar, usePronouns] = await Promise.all([
+    const [rows, calendar, usePronouns, builtInSchemas] = await Promise.all([
       this.prisma.entity.findMany({
         where,
         orderBy: { name: "asc" },
@@ -813,11 +1025,32 @@ export class EntitiesService {
       }),
       loadStatusCalendar(this.prisma, projectId),
       this.usesPronouns(projectId),
+      // Authors see every sheet whole, so only restricted readers need them.
+      visibility.restricted
+        ? this.prisma.entityFieldSchema.findMany({
+            where: { projectId },
+            select: {
+              entityType: true,
+              fieldSchema: true,
+              showSheetOnWiki: true,
+            },
+          })
+        : [],
     ]);
+    const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
     return this.imageUrls.resolve(
-      rows.map((row) =>
+      inShownNameOrder(visibility.hidden, rows).map((row) =>
         withPronounsView(
-          withStatusViews(withNameViews(row, calendar), calendar),
+          withStatusViews(
+            withNameViews(
+              withSheetSeen(
+                row,
+                fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
+              ),
+              calendar,
+            ),
+            calendar,
+          ),
           usePronouns,
         ),
       ),
@@ -862,10 +1095,17 @@ export class EntitiesService {
    * resolveEntitySlug); the result carries the current slug, so callers can
    * tell when they asked by another address.
    */
-  async findBySlugWithHub(projectId: string, slug: string) {
-    const id = await resolveEntitySlug(this.prisma, projectId, slug, {
-      includeSecretNames: true,
-    });
+  async findBySlugWithHub(
+    projectId: string,
+    slug: string,
+    visibility: Visibility,
+  ) {
+    // One rule for every reader's addresses; see resolveEntityAddress.
+    const id = await visibility.resolveEntityAddress(
+      this.prisma,
+      projectId,
+      slug,
+    );
     const entity =
       id &&
       (await this.prisma.entity.findUnique({
@@ -877,86 +1117,88 @@ export class EntitiesService {
       throw new NotFoundException("Entity not found");
     }
 
-    return this.hubView(this.prisma, entity);
+    return this.hubView(this.prisma, entity, visibility);
+  }
+
+  /**
+   * The part of an entity's sheet `reader` sees (see sheetSeenBy): its
+   * type's fields, limited to its kind for built-in types, and their stored
+   * values. Values kept from another kind stay stored but aren't returned.
+   */
+  private async sheetSeenBy(
+    db: Tx | PrismaService,
+    projectId: string,
+    entity: EntityFieldsSource,
+    reader: Visibility,
+  ): Promise<SheetSeen> {
+    const builtIn =
+      entity.type === "ITEM"
+        ? null
+        : await db.entityFieldSchema.findUnique({
+            where: {
+              projectId_entityType: { projectId, entityType: entity.type },
+            },
+            select: { fieldSchema: true, showSheetOnWiki: true },
+          });
+    return fieldsFrom(entity, builtIn, reader);
   }
 
   /**
    * An entity's custom field values (built-in types) or type field values
-   * (items) in display order, with units, sections, and entity_ref values
-   * resolved to the entities they name. Retired values come last.
+   * (items) in display order, with units, sections, link values and table
+   * link cells resolved to the entities they name, and calculated values,
+   * including those read through links. Retired values come last. Only the
+   * part of the sheet the reader sees is described (see sheetSeenBy).
    */
   async describeFieldValues(
     projectId: string,
-    entity: {
-      type: EntityType;
-      kind: string | null;
-      character: { customFields: unknown } | null;
-      location: { customFields: unknown } | null;
-      organization: { customFields: unknown } | null;
-      item: {
-        fields: unknown;
-        itemType: { fieldSchema: unknown } | null;
-      } | null;
-    },
+    entity: EntityFieldsSource,
+    reader: Visibility,
   ): Promise<DescribedField[]> {
-    let schema: FieldDefinition[];
-    let values: unknown;
-    if (entity.type === "ITEM") {
-      schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
-      values = entity.item?.fields;
-    } else {
-      const row = await this.prisma.entityFieldSchema.findUnique({
-        where: {
-          projectId_entityType: { projectId, entityType: entity.type },
-        },
-        select: { fieldSchema: true },
-      });
-      const full = readFieldSchema(row?.fieldSchema);
-      schema = fieldsForKind(full, entity.kind);
-      // Values kept from another kind stay stored but aren't shown.
-      const hidden = new Set(
-        full.filter((f) => !schema.includes(f)).map((f) => f.key),
-      );
-      const stored = (
-        entity.character ??
-        entity.location ??
-        entity.organization
-      )?.customFields;
-      values =
-        stored && typeof stored === "object" && !Array.isArray(stored)
-          ? Object.fromEntries(
-              Object.entries(stored).filter(([key]) => !hidden.has(key)),
-            )
-          : stored;
-    }
-    const record =
-      values && typeof values === "object" && !Array.isArray(values)
-        ? (values as Record<string, unknown>)
-        : {};
-    const refIds = referencedEntityIds(schema, record);
-    const refs = refIds.length
-      ? await this.prisma.entity.findMany({
-          where: { projectId, id: { in: refIds } },
-          select: { id: true, name: true, slug: true, type: true },
-        })
-      : [];
-    return describeFields(schema, record, new Map(refs.map((r) => [r.id, r])));
+    const sheet = await this.sheetSeenBy(
+      this.prisma,
+      projectId,
+      entity,
+      reader,
+    );
+    const { links, entities } = await loadLinkedRecords(
+      this.prisma,
+      projectId,
+      sheet.fields,
+      referencedEntityIds(sheet.fields, sheet.values),
+      reader,
+    );
+    return describeFields(sheet.fields, sheet.values, entities, { links });
   }
 
+  /**
+   * Updates an entity. `writer` is what the person writing may see: links
+   * to records hidden from them read as links to nothing (see
+   * mergeFieldValues).
+   */
   async update(
     projectId: string,
     slug: string,
     dto: EntityChanges,
-    audit?: AuditContext,
+    audit: AuditContext | undefined,
+    writer: Visibility,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const { id } = await this.applyUpdate(tx, ledger, projectId, slug, dto);
+      const { id } = await this.applyUpdate(
+        tx,
+        ledger,
+        projectId,
+        slug,
+        dto,
+        writer,
+      );
       return this.hubView(
         tx,
         await tx.entity.findUniqueOrThrow({
           where: { id },
           include: hubInclude,
         }),
+        writer,
       );
     });
   }
@@ -982,7 +1224,7 @@ export class EntitiesService {
   ): ReturnType<EntitiesService["update"]> {
     const { relabels, relabelsFromGender, ...changes } = dto;
     if (relabels.length === 0) {
-      return this.update(projectId, slug, changes, audit);
+      return this.update(projectId, slug, changes, audit, Visibility.all());
     }
     const newGender = changes.character?.gender;
     if (newGender === undefined) throw relabelsWithoutGenderChange();
@@ -1004,12 +1246,14 @@ export class EntitiesService {
       audit,
       () =>
         this.auditLedger.transact(audit, async (tx, ledger) => {
+          // Relabels are an author's change.
           const previous = await this.applyUpdate(
             tx,
             ledger,
             projectId,
             slug,
             changes,
+            Visibility.all(),
           );
           const oldGender = previous.character?.gender ?? null;
           // Checked first: a list built from another gender would otherwise
@@ -1042,6 +1286,7 @@ export class EntitiesService {
               where: { id: previous.id },
               include: hubInclude,
             }),
+            Visibility.all(),
           );
         }),
       { lockRenames: changes.name !== undefined },
@@ -1059,6 +1304,7 @@ export class EntitiesService {
     projectId: string,
     slug: string,
     changes: EntityChanges,
+    writer: Visibility,
   ) {
     const dto = await this.withItemTypeId(tx, projectId, changes);
     const { id } = await this.findBySlug(projectId, slug, tx);
@@ -1086,6 +1332,9 @@ export class EntitiesService {
     if (dto.backstory !== undefined) data.backstory = dto.backstory;
     if (dto.secrets !== undefined) data.secrets = dto.secrets;
     if (dto.notes !== undefined) data.notes = dto.notes;
+    if (dto.secret !== undefined) {
+      data.secret = secretFlag(this.config, dto.secret);
+    }
     if (dto.imageUrl !== undefined) {
       // Clients may send back the imageUrl they read, which is the profile
       // image's URL when there is one; that is not a change.
@@ -1168,7 +1417,12 @@ export class EntitiesService {
 
     if (dto.name !== undefined) {
       data.name = dto.name;
-      data.slug = await uniqueEntitySlug(tx, projectId, dto.name, entity.id);
+      // A free address depends on every record's slug, hidden ones too, so
+      // a restricted writer's rename keeps the entity's address; see
+      // assertNameAvailable.
+      if (!writer.restricted) {
+        data.slug = await uniqueEntitySlug(tx, projectId, dto.name, entity.id);
+      }
     }
 
     await tx.entity.update({ where: { id: entity.id }, data });
@@ -1208,6 +1462,7 @@ export class EntitiesService {
         dto.character,
         entity.character?.customFields,
         kind,
+        writer,
       );
       await tx.character.upsert({
         where: { entityId: entity.id },
@@ -1223,6 +1478,7 @@ export class EntitiesService {
         dto.location,
         entity.location?.customFields,
         kind,
+        writer,
       );
       await tx.location.upsert({
         where: { entityId: entity.id },
@@ -1238,6 +1494,7 @@ export class EntitiesService {
         dto.organization,
         entity.organization?.customFields,
         kind,
+        writer,
       );
       await tx.organization.upsert({
         where: { entityId: entity.id },

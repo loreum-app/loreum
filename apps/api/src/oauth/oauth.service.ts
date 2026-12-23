@@ -1,8 +1,9 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
 import { ApiKeyPermission, OAuthClient } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
-import { ProjectsService } from "../projects/projects.service";
+import { WorldAccessService } from "../world-access/world-access.service";
+import { canConnectMcp } from "../world-access/world-viewer";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { OAuthClientsService } from "./oauth-clients.service";
 import { ConnectionsService } from "./connections.service";
@@ -60,7 +61,7 @@ export class OAuthService {
     private config: AppConfig,
     private clients: OAuthClientsService,
     private connections: ConnectionsService,
-    private projectsService: ProjectsService,
+    private worldAccess: WorldAccessService,
     private entitlements: EntitlementsService,
   ) {}
 
@@ -186,7 +187,7 @@ export class OAuthService {
   /** Everything the consent page needs to render. */
   async consentContext(userId: string, input: AuthorizeRequestInput) {
     const v = await this.validateAuthorizeRequest(input);
-    const projects = await this.projectsService.findAllByUser(userId);
+    const projects = await this.connectableWorlds(userId);
     const target = v.projectSlug
       ? (projects.find((p) => p.slug === v.projectSlug) ?? null)
       : null;
@@ -205,10 +206,48 @@ export class OAuthService {
       requestedScopes: v.scopes,
       /** Fixed when the client asked for a specific project's MCP URL. */
       project: target ? { slug: target.slug, name: target.name } : null,
-      /** True when `resource` named a project this user does not own. */
+      /** True when `resource` named a world this user can't connect to. */
       projectUnavailable: Boolean(v.projectSlug && !target),
-      projects: projects.map((p) => ({ slug: p.slug, name: p.name })),
+      projects,
     };
+  }
+
+  /**
+   * The worlds the user may connect an AI client to: those they own, then
+   * those they belong to where their role allows MCP (canConnectMcp, the
+   * rule the MCP endpoint applies). A shared world names its owner.
+   */
+  private async connectableWorlds(
+    userId: string,
+  ): Promise<{ slug: string; name: string; ownerName: string | null }[]> {
+    const worlds = (await this.worldAccess.worldsOf(userId)).filter(
+      ({ grant }) => canConnectMcp(grant),
+    );
+    const ownerIds = [
+      ...new Set(
+        worlds
+          .filter(({ grant }) => grant.role !== "OWNER")
+          .map(({ project }) => project.ownerId),
+      ),
+    ];
+    const owners =
+      ownerIds.length === 0
+        ? []
+        : await this.prisma.user.findMany({
+            where: { id: { in: ownerIds } },
+            select: { id: true, name: true, username: true },
+          });
+    const ownerNames = new Map(
+      owners.map((o) => [o.id, o.name?.trim() || o.username]),
+    );
+    return worlds.map(({ project, grant }) => ({
+      slug: project.slug,
+      name: project.name,
+      ownerName:
+        grant.role === "OWNER"
+          ? null
+          : (ownerNames.get(project.ownerId) ?? null),
+    }));
   }
 
   /**
@@ -246,10 +285,23 @@ export class OAuthService {
         "The selected project does not match the requested resource",
       );
     }
-    // Throws 404 if the user does not own it — the consent page must not
-    // be able to grant a project the signed-in user cannot access.
-    const project = await this.projectsService.findBySlug(projectSlug, userId);
-    await this.entitlements.assertFeature(userId, "mcp");
+    // Throws 404 when the user has no role in the world: the consent page
+    // must not be able to grant a world the signed-in user cannot use.
+    const viewer = await this.worldAccess.resolve(
+      projectSlug,
+      { userId },
+      "member",
+    );
+    if (!canConnectMcp(viewer)) {
+      throw new ForbiddenException(
+        viewer.role === "PLAYER"
+          ? "AI apps are off for you in this world. Ask the world's admins to turn on AI apps for you."
+          : "Your role in this world can't connect an AI app.",
+      );
+    }
+    const { project } = viewer;
+    // The owner's plan covers everyone in the world.
+    await this.entitlements.assertFeature(project.ownerId, "mcp");
 
     // Never grant more than the client requested; the user may grant less.
     const maxPermission = permissionForScopes(v.scopes);

@@ -91,6 +91,52 @@ describe("api", () => {
   });
 });
 
+describe("api while viewing a world as a player", () => {
+  afterEach(() => {
+    sessionStorage.clear();
+  });
+
+  async function headersSentFor(path: string): Promise<Headers> {
+    const fetchMock = mockFetch(200, "{}", "application/json");
+    vi.stubGlobal("fetch", fetchMock);
+    await api(path);
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    return new Headers(init.headers);
+  }
+
+  it("names the previewed player on requests about that world", async () => {
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+
+    const sent = await headersSentFor("/projects/saltmere/entities");
+
+    expect(sent.get("Loreum-View-As")).toBe("member-mira");
+  });
+
+  it("names the previewed player when loading the world itself", async () => {
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+
+    const sent = await headersSentFor("/projects/saltmere");
+
+    expect(sent.get("Loreum-View-As")).toBe("member-mira");
+  });
+
+  it("leaves requests about another world as the author", async () => {
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+
+    const sent = await headersSentFor("/projects/ember-coast/entities");
+
+    expect(sent.has("Loreum-View-As")).toBe(false);
+  });
+
+  it("leaves requests outside any world as the author", async () => {
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+
+    const sent = await headersSentFor("/projects");
+
+    expect(sent.has("Loreum-View-As")).toBe(false);
+  });
+});
+
 describe("mcpUrlForProject", () => {
   it("percent-encodes a slug written in another script", () => {
     expect(mcpUrlForProject("фортуна")).toBe(

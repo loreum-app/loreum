@@ -6,6 +6,16 @@ import { Queue } from "bullmq";
 import type { OutgoingMessage } from "../../mail/outbound-mail";
 import { LADDER_JOB_OPTIONS } from "../retry-ladder";
 
+/**
+ * A sent email's job is removed at once: its body can hold a secret, such as
+ * a verification code or an invite link, and outbound_emails records the
+ * send. A job given up on stays in the failed set like any laddered job.
+ */
+export const EMAIL_JOB_OPTIONS = {
+  ...LADDER_JOB_OPTIONS,
+  removeOnComplete: true,
+} as const;
+
 @Injectable()
 export class NotificationListener {
   private readonly logger = new Logger(NotificationListener.name);
@@ -41,7 +51,7 @@ export class NotificationListener {
       await this.notificationsQueue.add(
         "send-email",
         { ...message, idempotencyKey: randomUUID() },
-        LADDER_JOB_OPTIONS,
+        EMAIL_JOB_OPTIONS,
       );
     } catch (error) {
       this.logger.error(

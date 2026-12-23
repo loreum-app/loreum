@@ -11,7 +11,13 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import { AppConfig } from "../config/app.config";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { ConnectionsService } from "../oauth/connections.service";
-import { McpAuthContext, scopesForPermission } from "../oauth/oauth.types";
+import {
+  McpAuthContext,
+  McpCredential,
+  scopesForPermission,
+} from "../oauth/oauth.types";
+import { WorldAccessService } from "../world-access/world-access.service";
+import { canConnectMcp, grantAllows } from "../world-access/world-viewer";
 import { isApiKey } from "../oauth/tokens";
 import { extractBearerToken } from "../common/utils/bearer";
 
@@ -68,6 +74,7 @@ export class McpCredentials {
     private config: AppConfig,
     private apiKeys: ApiKeysService,
     private connections: ConnectionsService,
+    private worldAccess: WorldAccessService,
   ) {}
 
   /**
@@ -106,11 +113,11 @@ export class McpCredentials {
       };
     }
 
-    const ctx = isApiKey(token)
+    const credential = isApiKey(token)
       ? await this.resolveApiKey(token)
       : await this.connections.resolveAccessToken(token);
 
-    if (!ctx) {
+    if (!credential) {
       return {
         ok: false,
         error: "invalid_token",
@@ -121,11 +128,11 @@ export class McpCredentials {
     if (slug) {
       const expected = this.config.mcp.resourceUrl(slug);
       if (
-        ctx.projectSlug !== slug ||
-        (ctx.kind === "oauth" && ctx.resource !== expected)
+        credential.projectSlug !== slug ||
+        (credential.kind === "oauth" && credential.resource !== expected)
       ) {
         this.logger.warn(
-          `Audience mismatch: ${ctx.kind} ${ctx.credentialId} (project ${ctx.projectSlug}) presented to /v1/mcp/${slug}`,
+          `Audience mismatch: ${credential.kind} ${credential.credentialId} (project ${credential.projectSlug}) presented to /v1/mcp/${slug}`,
         );
         return {
           ok: false,
@@ -133,19 +140,51 @@ export class McpCredentials {
           description: "Credential is not valid for this project",
         };
       }
-    } else if (ctx.kind === "oauth") {
+    } else if (credential.kind === "oauth") {
       // OAuth tokens are audience-bound; the legacy project-less URL has none.
       return {
         ok: false,
         error: "invalid_token",
-        description: `OAuth tokens must be used with the project URL: ${this.config.mcp.resourceUrl(ctx.projectSlug)}`,
+        description: `OAuth tokens must be used with the project URL: ${this.config.mcp.resourceUrl(credential.projectSlug)}`,
       };
     }
 
-    return { ok: true, token, ctx };
+    // A credential acts as the user who created it, with that user's role
+    // today: one who has lost access to the world can't use it. It gets the
+    // lesser of its own permission and the member's: a read-only member's
+    // credential reads only. A player's tools read through their visibility
+    // and change only their own characters (see McpService.createServer).
+    const { projectOwnerId, ...rest } = credential;
+    const grant = await this.worldAccess.accessOf(
+      { id: credential.projectId, ownerId: projectOwnerId },
+      credential.userId,
+    );
+    if (!grant || !canConnectMcp(grant)) {
+      this.logger.warn(
+        `No world access: ${credential.kind} ${credential.credentialId} acts as a user who may not connect to project ${credential.projectSlug}`,
+      );
+      return {
+        ok: false,
+        error: "invalid_token",
+        description: "The credential's user has no access to this world",
+      };
+    }
+    const permissions = grantAllows(grant, "write")
+      ? rest.permissions
+      : "READ_ONLY";
+    return {
+      ok: true,
+      token,
+      ctx: {
+        ...rest,
+        permissions,
+        scopes: scopesForPermission(permissions),
+        role: grant.role,
+      },
+    };
   }
 
-  private async resolveApiKey(token: string): Promise<McpAuthContext | null> {
+  private async resolveApiKey(token: string): Promise<McpCredential | null> {
     try {
       const key = await this.apiKeys.validate(token);
       return {
@@ -155,7 +194,8 @@ export class McpCredentials {
         clientName: key.name,
         projectId: key.project.id,
         projectSlug: key.project.slug,
-        ownerId: key.project.ownerId,
+        userId: key.userId,
+        projectOwnerId: key.project.ownerId,
         ownerEmailVerified: key.project.owner.emailVerified,
         projectVisibility: key.project.visibility,
         permissions: key.permissions,

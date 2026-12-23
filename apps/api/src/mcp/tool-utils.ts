@@ -6,6 +6,12 @@ import type {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { McpAuthContext } from "../oauth/oauth.types";
+import type { WorldAccessService } from "../world-access/world-access.service";
+import { readerNotFound, Visibility } from "../world-access/visibility";
+import type {
+  WorldAccessLevel,
+  WorldViewer,
+} from "../world-access/world-viewer";
 import {
   isRetryableConflict,
   WORLD_BUSY_MESSAGE,
@@ -24,6 +30,30 @@ export const REFERENCE_SYNTAX =
 
 const LINKED_FROM_NOTE =
   " `linkedFrom` lists records whose text links here with [[...]].";
+
+/**
+ * The WorldViewer for one MCP operation, as the credential's user. Read by
+ * the world's id at the time of the call, since an earlier operation in the
+ * same batch can rename the world.
+ */
+export function mcpViewer(
+  worldAccess: WorldAccessService,
+  ctx: McpAuthContext,
+  level: WorldAccessLevel,
+): Promise<WorldViewer> {
+  return worldAccess.resolveById(
+    ctx.projectId,
+    {
+      userId: ctx.userId,
+      credential: {
+        kind: ctx.kind,
+        id: ctx.credentialId,
+        permissions: ctx.permissions,
+      },
+    },
+    level,
+  );
+}
 
 export interface ToolResult {
   content: { type: "text"; text: string }[];
@@ -155,6 +185,13 @@ export interface ToolOptions<S extends z.ZodObject<z.ZodRawShape>> {
   idempotent?: boolean;
   /** The tool reaches outside this world, such as fetching a URL. */
   openWorld?: boolean;
+  /**
+   * Read tools: registered for authors only, such as the storyboard, which
+   * is the GM's preparation. Write tools: registered for players too; the
+   * handler limits them to what the player may change, such as their own
+   * characters or their comments and notes.
+   */
+  roles?: "authors" | "players";
   input: S;
   /** The tool writes text of this kind; its result gets a `references` report. */
   references?: SourceModel;
@@ -190,6 +227,11 @@ export interface OperationOptions<S extends z.ZodObject<z.ZodRawShape>> {
   input: S;
   /** The operation writes text of this kind; its result gets a `references` report. */
   references?: SourceModel;
+  /**
+   * Registered for players too; the handler limits it to their own
+   * characters. Other operations are for authors only.
+   */
+  forPlayers?: boolean;
 }
 
 /**
@@ -206,6 +248,21 @@ export interface Operation {
   finish: (data: unknown) => Promise<unknown>;
 }
 
+/** How a player's MCP writes are checked; see ToolRegistrar. */
+export interface PlayerWriteChecks {
+  entityUpdate<T extends Record<string, unknown>>(
+    entitySlug: string,
+    updates: T,
+  ): Promise<T>;
+  galleryEdit(entitySlug: string): Promise<void>;
+  /** Runs a change to a character under the refused-name limit. */
+  rename<R>(
+    entitySlug: string,
+    updates: Record<string, unknown>,
+    run: () => Promise<R>,
+  ): Promise<R>;
+}
+
 /**
  * Registers tools on a per-request McpServer with the cross-cutting behaviour
  * every Loreum tool needs: permission filtering (read-only credentials never
@@ -218,12 +275,105 @@ export class ToolRegistrar {
     private readonly ctx: McpAuthContext,
     private readonly logger: Logger,
     private readonly references?: ReferencesService,
+    /** Loads a player's visibility; required when ctx.role is PLAYER. */
+    private readonly loadPlayerVisibility?: () => Promise<Visibility>,
+    /** Checks a player's writes; required when ctx.role is PLAYER. */
+    private readonly playerWrites?: PlayerWriteChecks,
   ) {}
 
+  /**
+   * Checks a player's change before it runs: an entity update becomes the
+   * one a player may make (see player-edits.ts), and a gallery change must
+   * be to one of their characters. Authors' changes pass unchanged.
+   */
+  async checkedEntityUpdate<T extends Record<string, unknown>>(
+    entitySlug: string,
+    updates: T,
+  ): Promise<T> {
+    if (!this.isPlayer) return updates;
+    return this.requirePlayerWrites().entityUpdate(entitySlug, updates);
+  }
+
+  /**
+   * Runs an entity update; a player's runs under the limit on refused names
+   * for their character (PlayerRenames).
+   */
+  async entityWrite<R>(
+    entitySlug: string,
+    updates: Record<string, unknown>,
+    run: () => Promise<R>,
+  ): Promise<R> {
+    if (!this.isPlayer) return run();
+    return this.requirePlayerWrites().rename(entitySlug, updates, run);
+  }
+
+  async checkGalleryEdit(entitySlug: string): Promise<void> {
+    if (!this.isPlayer) return;
+    await this.requirePlayerWrites().galleryEdit(entitySlug);
+  }
+
+  private requirePlayerWrites(): PlayerWriteChecks {
+    if (!this.playerWrites) {
+      throw new Error("A player's MCP server needs its write checks");
+    }
+    return this.playerWrites;
+  }
+
   private readonly operations = new Map<string, Operation>();
+  private loadedVisibility?: Promise<Visibility>;
 
   get canWrite(): boolean {
     return this.ctx.permissions === "READ_WRITE";
+  }
+
+  /** Whether the connection acts as a player of the world. */
+  get isPlayer(): boolean {
+    return this.ctx.role === "PLAYER";
+  }
+
+  /**
+   * What the connection's user may see, loaded once per request. Tools pass
+   * it to the services they read through, and every result passes it.
+   */
+  visibility(): Promise<Visibility> {
+    if (!this.isPlayer) return Promise.resolve(Visibility.all());
+    if (!this.loadPlayerVisibility) {
+      throw new Error("A player's MCP server needs a visibility loader");
+    }
+    return (this.loadedVisibility ??= this.loadPlayerVisibility());
+  }
+
+  /** Whether a tool or operation is offered to this connection's role. */
+  private offered(roles: ToolOptions<z.ZodObject>["roles"], write: boolean) {
+    if (!this.isPlayer) return true;
+    return write ? roles === "players" : roles !== "authors";
+  }
+
+  /**
+   * A result as this connection's user may see it. JSON tool results are
+   * redacted as JSON; plain text results (such as delete confirmations)
+   * carry no record data.
+   */
+  private async visible(data: unknown): Promise<unknown> {
+    if (!this.isPlayer) return data;
+    const visibility = await this.visibility();
+    if (!isToolResult(data)) return visibility.redact(data);
+    const content = data.content.map((part) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(part.text);
+      } catch {
+        return part;
+      }
+      return { ...part, text: JSON.stringify(visibility.redact(parsed)) };
+    });
+    return brand({
+      ...data,
+      content,
+      ...(data.structuredContent && {
+        structuredContent: visibility.redact(data.structuredContent),
+      }),
+    });
   }
 
   tool<S extends z.ZodObject<z.ZodRawShape>>(
@@ -232,6 +382,7 @@ export class ToolRegistrar {
     run: (args: z.infer<S>) => Promise<unknown>,
   ): void {
     if (opts.access === "write" && !this.canWrite) return;
+    if (!this.offered(opts.roles, opts.access === "write")) return;
 
     // MCP clients treat a tool as destructive unless destructiveHint is
     // false, so every tool sets it explicitly.
@@ -259,7 +410,9 @@ export class ToolRegistrar {
         const started = Date.now();
         const who = `${this.ctx.kind}:${this.ctx.credentialId}`;
         try {
-          const data = await this.reportOrNote(opts, await run(args), name);
+          const data = await this.visible(
+            await this.reportOrNote(opts, await run(args), name),
+          );
           this.logger.log(
             `tool=${name} project=${this.ctx.projectSlug} cred=${who} ok ${Date.now() - started}ms`,
           );
@@ -268,7 +421,10 @@ export class ToolRegistrar {
           this.logger.warn(
             `tool=${name} project=${this.ctx.projectSlug} cred=${who} error ${Date.now() - started}ms`,
           );
-          return toToolError(err, this.logger);
+          return toToolError(
+            this.isPlayer ? readerNotFound(err) : err,
+            this.logger,
+          );
         }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- SDK generic bridging
       }) as any,
@@ -286,6 +442,7 @@ export class ToolRegistrar {
     run: (args: z.infer<S>) => Promise<unknown>,
   ): void {
     if (!this.canWrite) return;
+    if (this.isPlayer && !opts.forPlayers) return;
     if (this.operations.has(name)) {
       throw new Error(`Operation ${name} is registered twice.`);
     }
@@ -304,6 +461,11 @@ export class ToolRegistrar {
     const operation = this.operations.get(name);
     if (!operation) throw new Error(`There is no operation called ${name}.`);
     return operation;
+  }
+
+  /** Whether an operation is registered for this connection. */
+  hasOperation(name: string): boolean {
+    return this.operations.has(name);
   }
 
   /** Names of every registered operation, in registration order. */
@@ -353,7 +515,8 @@ export class ToolRegistrar {
     if (typeof id !== "string") return data;
 
     let out = data as Record<string, unknown>;
-    if (opts.references) {
+    // A player's report could name records they may not see.
+    if (opts.references && !this.isPlayer) {
       const report = await this.references.reportForSource(
         this.ctx.projectId,
         opts.references,
@@ -372,7 +535,7 @@ export class ToolRegistrar {
         this.ctx.projectId,
         opts.linkedFrom,
         id,
-        { includePrivate: true },
+        await this.visibility(),
       );
       out = {
         ...out,
@@ -401,6 +564,12 @@ export const slugArg = (what: string) =>
 
 export const idArg = (what: string) =>
   z.string().min(1).max(64).describe(`Id of the ${what}`);
+
+/** The record-level secret flag of entities, relationships, events, eras, and lore. */
+export const secretArg = z
+  .boolean()
+  .optional()
+  .describe("Hide it from players and the public wiki");
 
 export const limitArg = (def: number, max = 200) =>
   z

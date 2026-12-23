@@ -1,32 +1,27 @@
-import { Controller, Get, Param, UseGuards } from "@nestjs/common";
+import { Controller, Get, UseGuards } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
-import { User } from "../auth/decorators/user.decorator";
-import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { statusLabelSuggestions } from "./entity-statuses";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Entities")
 @Controller("projects/:projectSlug/status-labels")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class StatusLabelsController {
-  constructor(
-    private prisma: PrismaService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private prisma: PrismaService) {}
 
+  @WorldAccess("read-all")
   @Get()
   @ApiOperation({
     summary:
       "Status labels to suggest: the world's own, then defaults it hasn't used",
   })
-  async findAll(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-  ): Promise<string[]> {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+  async findAll(@Viewer() viewer: WorldViewer): Promise<string[]> {
+    const { project } = viewer;
     return statusLabelSuggestions(this.prisma, project.id);
   }
 }

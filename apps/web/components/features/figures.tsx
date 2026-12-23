@@ -185,6 +185,77 @@ function ConnectionsFigure() {
   );
 }
 
+function MapFigure() {
+  // Positions are percentages of the drawing, which is 100 by 60.
+  const places = [
+    { name: "Saltmere", x: 18, y: 40 },
+    { name: "Greywater Ford", x: 46, y: 30, waypoint: true },
+    { name: "Ashen Hold", x: 80, y: 18 },
+  ];
+  return (
+    <SignalPanel label="Map" meta="The Ashen Reach · 120 leagues across">
+      <div className="p-6">
+        <div className="relative aspect-[5/3] overflow-hidden rounded-lg border bg-muted/40">
+          <svg
+            aria-hidden
+            viewBox="0 0 100 60"
+            preserveAspectRatio="none"
+            className="absolute inset-0 size-full"
+          >
+            <polyline
+              points="18,40 30,38 46,30 62,26 80,18"
+              fill="none"
+              stroke="color-mix(in oklch, var(--foreground) 35%, transparent)"
+              strokeWidth="0.6"
+              vectorEffect="non-scaling-stroke"
+            />
+            <polyline
+              points="18,40 30,38 40,33"
+              fill="none"
+              stroke="var(--signal)"
+              strokeWidth="2"
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          {places.map((place) => (
+            <span
+              key={place.name}
+              className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1"
+              style={{ left: `${place.x}%`, top: `${place.y}%` }}
+            >
+              <span
+                className={
+                  place.waypoint
+                    ? "size-1.5 rounded-full bg-muted-foreground"
+                    : "size-2.5 rounded-full border-2 border-card bg-signal shadow-[0_0_10px_var(--signal)]"
+                }
+              />
+              <span className="whitespace-nowrap text-[10px] text-muted-foreground">
+                {place.name}
+              </span>
+            </span>
+          ))}
+          <span
+            className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border bg-card px-2 py-0.5 text-[10px] font-medium"
+            style={{ left: "40%", top: "44%" }}
+          >
+            Ilsa Vane
+          </span>
+        </div>
+        <div className="mt-4 flex items-center justify-between gap-4 text-sm">
+          <span className="font-mono text-[11px] text-muted-foreground">
+            Year 1182 AR
+          </span>
+          <span className="text-muted-foreground">
+            Saltmere to Ashen Hold, 80 leagues
+          </span>
+        </div>
+      </div>
+    </SignalPanel>
+  );
+}
+
 export function FeatureFigure({ slug }: { slug: FeatureSlug }) {
   switch (slug) {
     case "entities":
@@ -193,6 +264,8 @@ export function FeatureFigure({ slug }: { slug: FeatureSlug }) {
       return <GraphHud />;
     case "timeline":
       return <TimelineHud />;
+    case "maps":
+      return <MapFigure />;
     case "lore":
       return <LoreFigure />;
     case "storyboard":

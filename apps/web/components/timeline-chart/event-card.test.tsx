@@ -31,6 +31,7 @@ const CALENDAR: ChartCalendar = {
 };
 
 const FOUNDING: TimelineEvent = {
+  secret: false,
   id: "event-1",
   projectId: "project-1",
   name: "Founding of Saltmere",
@@ -113,9 +114,17 @@ async function clickSave() {
 
 beforeEach(() => {
   window.localStorage.clear();
-  // Reference lookups while the editor renders find nothing.
+  // The Involved picker lists two characters; reference lookups while the
+  // editor renders find nothing.
   vi.mocked(api).mockReset();
-  vi.mocked(api).mockResolvedValue({});
+  vi.mocked(api).mockImplementation(async (path: string) =>
+    path.endsWith("/entities")
+      ? [
+          { id: "ilsa", name: "Ilsa", slug: "ilsa", type: "CHARACTER" },
+          { id: "oren", name: "Oren", slug: "oren", type: "CHARACTER" },
+        ]
+      : {},
+  );
   vi.mocked(apiWithHistoryEntry).mockReset();
 });
 
@@ -228,6 +237,17 @@ describe("EventCard", () => {
     expect(
       screen.queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("sends the entities picked under Involved as the event's new list", async () => {
+    const { save } = renderCard();
+    openEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Involved/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Oren/ }));
+    await clickSave();
+
+    expect(save.mock.calls).toEqual([[{ entitySlugs: ["oren"] }]]);
   });
 
   it("sends nothing on Cancel and shows the stored values again", () => {
@@ -537,6 +557,7 @@ describe("EventCard with the timeline editor", () => {
 });
 
 const yavin: TimelineEvent = {
+  secret: false,
   id: "yavin",
   projectId: "galaxy",
   name: "Battle of Yavin",
@@ -607,6 +628,13 @@ describe("EventCard involved entities", () => {
       "Darth Vader (Anakin Skywalker)",
       "Leia Organa",
     ]);
+    // Without editing, as in a read-only world, nothing can change them.
+    expect(
+      screen.queryByRole("button", { name: "Edit event" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Remove/ }),
+    ).not.toBeInTheDocument();
   });
 });
 

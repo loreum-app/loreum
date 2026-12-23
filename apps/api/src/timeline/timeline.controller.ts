@@ -17,32 +17,32 @@ import type { Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "../projects/projects.service";
 import { TimelineService } from "./timeline.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
+import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
+import { WorldAccessGuard } from "../world-access/world-access.guard";
+import type { WorldViewer } from "../world-access/world-viewer";
 
 @ApiTags("Timeline")
 @Controller("projects/:projectSlug/timeline")
-@UseGuards(ApiKeyAuthGuard)
+@UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class TimelineController {
-  constructor(
-    private timelineService: TimelineService,
-    private projectsService: ProjectsService,
-  ) {}
+  constructor(private timelineService: TimelineService) {}
 
+  @WorldAccess("author")
   @Post()
   @ApiOperation({ summary: "Create a timeline event" })
   async create(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Body() dto: CreateTimelineEventDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     const { event, historyEntryId } = await this.timelineService.create(
       project.id,
       dto,
@@ -52,42 +52,45 @@ export class TimelineController {
     return event;
   }
 
+  @WorldAccess("read")
   @Get()
   @ApiOperation({ summary: "List timeline events for a project" })
   async findAll(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Query("entity") entity?: string,
     @Query("significance") significance?: string,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.timelineService.findAllByProject(project.id, {
-      entity,
-      significance,
-    });
+    const { project } = viewer;
+    return this.timelineService.findAllByProject(
+      project.id,
+      { entity, significance },
+      await viewer.visibility(),
+    );
   }
 
+  @WorldAccess("read")
   @Get(":id")
   @ApiOperation({ summary: "Get a timeline event by ID" })
-  async findOne(
-    @Param("projectSlug") projectSlug: string,
-    @User() user: AuthUser,
-    @Param("id") id: string,
-  ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
-    return this.timelineService.findById(project.id, id);
+  async findOne(@Viewer() viewer: WorldViewer, @Param("id") id: string) {
+    const { project } = viewer;
+    return this.timelineService.findById(
+      project.id,
+      id,
+      await viewer.visibility(),
+    );
   }
 
+  @WorldAccess("author")
   @Patch(":id")
   @ApiOperation({ summary: "Update a timeline event" })
   async update(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
     @Body() dto: UpdateTimelineEventDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     const { event, historyEntryId } = await this.timelineService.update(
       project.id,
       id,
@@ -98,16 +101,17 @@ export class TimelineController {
     return event;
   }
 
+  @WorldAccess("author")
   @Delete(":id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete a timeline event" })
   async remove(
-    @Param("projectSlug") projectSlug: string,
     @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const project = await this.projectsService.findBySlug(projectSlug, user.id);
+    const { project } = viewer;
     const { historyEntryId } = await this.timelineService.delete(
       project.id,
       id,

@@ -19,6 +19,8 @@ const proLimits = {
   maxProjects: null,
   maxImageStorageBytes: 10 * GB,
   addonBlockBytes: 10 * GB,
+  playersPerWorldPerSeat: 10,
+  includesAuthors: false,
 };
 
 describe("Billing (integration)", () => {
@@ -68,6 +70,8 @@ describe("Billing (integration)", () => {
           maxHistoryEntries: 100_000,
           maxImageStorageBytes: 25 * GB,
           addonBlockBytes: 10 * GB,
+          playersPerWorldPerSeat: 10,
+          includesAuthors: true,
         },
         planLimits: {
           maxProjects: 1,
@@ -76,12 +80,17 @@ describe("Billing (integration)", () => {
           maxHistoryEntries: 2_000,
           maxImageStorageBytes: 250 * MB,
           addonBlockBytes: null,
+          playersPerWorldPerSeat: 3,
+          includesAuthors: false,
         },
         // Storage is enforced with billing off: the Free allowance applies.
         imageStorage: { usedBytes: 0, limitBytes: 250 * MB, source: "plan" },
         subscription: null,
         canManageBilling: false,
         overLimit: null,
+        membersOverLimit: null,
+        // No world allowance while billing is off.
+        worldAllowance: null,
       });
     });
 
@@ -109,6 +118,9 @@ describe("Billing (integration)", () => {
           subscription: null,
           canManageBilling: false,
           overLimit: null,
+          membersOverLimit: null,
+          // Pro has no world limit.
+          worldAllowance: null,
         });
       } finally {
         delete process.env.BILLING_ENABLED;

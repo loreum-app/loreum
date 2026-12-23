@@ -1,4 +1,5 @@
 import type { WorldCreditKind } from "../profiles";
+import type { WorldKind } from "../members";
 
 export type ProjectVisibility = "PRIVATE" | "PUBLIC" | "UNLISTED";
 
@@ -15,6 +16,18 @@ export interface Project {
   ownerId: string;
   /** Whether the world shows pronouns on characters. */
   usePronouns: boolean;
+  /** The world's type; decides what members are called. A plain setting. */
+  kind: WorldKind;
+  /**
+   * Tabletop games only: whether players see the whole sheet of each other's
+   * characters. A plain setting.
+   */
+  playersSeePartySheets: boolean;
+  /**
+   * Tabletop games only: whether players see the whole sheet of characters no player
+   * has (NPCs). A plain setting.
+   */
+  playersSeeNpcSheets: boolean;
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;

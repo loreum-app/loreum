@@ -24,6 +24,7 @@ const CONFIG: TimelineConfig = {
 };
 
 const AGE_OF_SALT: Era = {
+  secret: false,
   id: "era-1",
   name: "Age of Salt",
   slug: "age-of-salt",
@@ -35,6 +36,7 @@ const AGE_OF_SALT: Era = {
 };
 
 const FOUNDING: TimelineEvent = {
+  secret: false,
   id: "event-1",
   projectId: "project-1",
   name: "Founding of Saltmere",
@@ -53,20 +55,43 @@ const FOUNDING: TimelineEvent = {
   entities: [],
 };
 
+/** The world's entities, as the Involved picker lists them. */
+const ENTITIES = [
+  { id: "ilsa", name: "Ilsa", slug: "ilsa", type: "CHARACTER" },
+  { id: "oren", name: "Oren", slug: "oren", type: "CHARACTER" },
+  { id: "harbor", name: "The Harbor", slug: "the-harbor", type: "LOCATION" },
+];
+
+const ILSA_LINK: TimelineEvent["entities"][number] = {
+  entityId: "ilsa",
+  role: null,
+  entity: { id: "ilsa", name: "Ilsa", slug: "ilsa", type: "CHARACTER" },
+};
+
 beforeEach(() => {
   vi.mocked(api).mockReset();
-  // The event sheet loads eras, the calendar, locations, and backlinks;
-  // there are none.
+  // The event sheet loads eras, the calendar, entities, locations, and
+  // backlinks; there are no eras, locations, or backlinks.
   vi.mocked(api).mockImplementation(async (path: string) =>
     path.endsWith("/timeline-config")
       ? CONFIG
-      : path.endsWith("/timeline/eras") ||
-          path.endsWith("/entities?type=LOCATION") ||
-          path.includes("/backlinks?")
-        ? []
-        : {},
+      : path.endsWith("/entities")
+        ? ENTITIES
+        : path.endsWith("/timeline/eras") ||
+            path.endsWith("/entities?type=LOCATION") ||
+            path.includes("/backlinks?")
+          ? []
+          : {},
   );
 });
+
+/** The body of the sheet's PATCH request. */
+function patchBody(): Record<string, unknown> {
+  const patch = vi
+    .mocked(api)
+    .mock.calls.find(([, init]) => init?.method === "PATCH");
+  return JSON.parse(String(patch?.[1]?.body));
+}
 
 function unload(): boolean {
   const event = new Event("beforeunload", { cancelable: true });
@@ -213,6 +238,7 @@ describe("EditTimelineEventSheet", () => {
         path.endsWith("/timeline-config")
           ? { ...CONFIG, timelineMode: "standard" }
           : path.endsWith("/timeline/eras") ||
+              path.endsWith("/entities") ||
               path.endsWith("/entities?type=LOCATION") ||
               path.includes("/backlinks?")
             ? []
@@ -323,5 +349,80 @@ describe("EditTimelineEventSheet", () => {
     expect(Object.keys({ ...window.localStorage })).toEqual([
       "loreum:section-draft:project-1/event-2/timeline-card",
     ]);
+  });
+
+  describe("the entities involved", () => {
+    function renderEvent(event: TimelineEvent) {
+      const onUpdated = vi.fn();
+      render(
+        <EditTimelineEventSheet
+          open
+          onOpenChange={() => {}}
+          projectSlug="reach"
+          event={event}
+          onUpdated={onUpdated}
+          onDeleted={() => {}}
+        />,
+      );
+      return { onUpdated };
+    }
+
+    async function save() {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      });
+    }
+
+    it("adds a picked entity to those already linked and saves the whole list", async () => {
+      renderEvent({ ...FOUNDING, entities: [ILSA_LINK] });
+
+      fireEvent.click(await screen.findByRole("button", { name: /^Involved/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Oren/ }));
+      await save();
+
+      expect(patchBody().entitySlugs).toEqual(["ilsa", "oren"]);
+    });
+
+    it("saves the list without an entity removed from it", async () => {
+      renderEvent({ ...FOUNDING, entities: [ILSA_LINK] });
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove Ilsa" }));
+      await save();
+
+      expect(patchBody().entitySlugs).toEqual([]);
+    });
+
+    it("leaves the event's links out of a save that doesn't change them", async () => {
+      renderEvent({ ...FOUNDING, entities: [ILSA_LINK] });
+
+      fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+        target: { value: "Saltmere founded" },
+      });
+      await save();
+
+      expect(patchBody()).toMatchObject({ name: "Saltmere founded" });
+      expect(patchBody()).not.toHaveProperty("entitySlugs");
+    });
+
+    it("lists a journey's travelers and offers no locations to add", async () => {
+      renderEvent({
+        ...FOUNDING,
+        endDateValue: 104,
+        entities: [ILSA_LINK],
+        location: { id: "woods", name: "The Woods", slug: "the-woods" },
+        travelledFrom: { id: "village", name: "Village", slug: "village" },
+      });
+
+      expect(screen.getByRole("button", { name: "Remove Ilsa" })).toBeVisible();
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Travelers/ }),
+      );
+      expect(
+        await screen.findByRole("button", { name: /^Oren/ }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: /^The Harbor/ }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

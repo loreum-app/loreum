@@ -1,4 +1,5 @@
 import { ApiKeyPermission } from "../../generated/prisma/client";
+import type { WorldRole } from "../world-access/world-viewer";
 
 /** OAuth scopes understood by the MCP resource. */
 export const MCP_SCOPES = ["read", "write"] as const;
@@ -27,7 +28,10 @@ export interface McpAuthContext {
   clientName: string | null;
   projectId: string;
   projectSlug: string;
-  ownerId: string;
+  /** The user the credential acts as: whoever created the key or connection. */
+  userId: string;
+  /** That user's role in the world, decided when the request arrived. */
+  role: WorldRole;
   /**
    * The owner proved their address. McpAuthGuard refuses the credential
    * when they have not.
@@ -42,6 +46,14 @@ export interface McpAuthContext {
   /** Access token expiry, seconds since epoch (OAuth only). */
   expiresAt?: number;
 }
+
+/**
+ * A credential as stored, before WorldAccessService decides its user's role
+ * in the world. McpCredentials turns it into an McpAuthContext.
+ */
+export type McpCredential = Omit<McpAuthContext, "role"> & {
+  projectOwnerId: string;
+};
 
 export interface TokenResponse {
   access_token: string;

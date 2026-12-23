@@ -20,18 +20,20 @@ const comingSoon = (
 
 /**
  * The Pro card's buttons. A signed-out visitor signs in first and comes back
- * here with the chosen interval in the address, and checkout then starts by
- * itself. While the server sells no plans they read "Coming soon".
+ * to the pricing page with the chosen interval in the address, and checkout
+ * then starts by itself. While the server sells no plans they read "Coming
+ * soon". With `returnTo`, a path on this site, Stripe sends the browser back
+ * there after checkout; without it, to the account page.
  */
-export function ProCheckoutButtons() {
+export function ProCheckoutButtons({ returnTo }: { returnTo?: string } = {}) {
   return (
     <Suspense fallback={comingSoon}>
-      <ProCheckoutButtonsInner />
+      <ProCheckoutButtonsInner returnTo={returnTo} />
     </Suspense>
   );
 }
 
-function ProCheckoutButtonsInner() {
+function ProCheckoutButtonsInner({ returnTo }: { returnTo?: string }) {
   const { user, loading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -57,7 +59,7 @@ function ProCheckoutButtonsInner() {
       setStarting(interval);
       setError(null);
       try {
-        await startCheckout(interval);
+        await startCheckout(interval, returnTo);
       } catch (err) {
         setError(
           err instanceof ApiError ? err.message : "Couldn't start checkout.",
@@ -65,7 +67,7 @@ function ProCheckoutButtonsInner() {
         setStarting(null);
       }
     },
-    [user, router],
+    [user, router, returnTo],
   );
 
   const resume = searchParams.get("checkout");

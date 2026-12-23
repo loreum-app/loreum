@@ -344,6 +344,32 @@ export function hides(
   return !!cutoff && !!id && cutoff[set].has(id);
 }
 
+/** The name a reader sees an entity by: the one it goes by at the cutoff. */
+export function shownName(
+  cutoff: StoryCutoff | null,
+  entity: { id: string; name: string },
+): string {
+  return cutoff?.asOf.get(entity.id)?.name ?? entity.name;
+}
+
+/**
+ * Entities, already ordered by stored name, reordered by the name the reader
+ * sees, then by id. An order by the stored name would place an entity by a
+ * name the reader may not know yet. Returns the rows as they are when no
+ * entity goes by another name at the cutoff.
+ */
+export function inShownNameOrder<T extends { id: string; name: string }>(
+  cutoff: StoryCutoff | null,
+  rows: T[],
+): T[] {
+  if (!cutoff?.asOf.size) return rows;
+  return [...rows].sort(
+    (a, b) =>
+      shownName(cutoff, a).localeCompare(shownName(cutoff, b)) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
 /** Event fields an open event keeps; everything else is left out. */
 const OPEN_EVENT_FIELDS = [
   "id",
@@ -476,8 +502,9 @@ function isHiddenEntityRef(cutoff: StoryCutoff, value: Json): boolean {
  * A public response as the cutoff lets readers see it. Ids are unique across
  * records, so the walk recognises an entity by its id wherever the response
  * holds one: list items that are, or link to, a hidden entity (one whose
- * life starts after the cutoff) are dropped and single references to one
- * become null; every other entity carries the name and address it goes by
+ * life starts after the cutoff) are dropped and single references to one,
+ * including a bare id such as an entity_ref field's value, become null;
+ * every other entity carries the name and address it goes by
  * at the cutoff (`name`, or `title` in search and backlink entries, and
  * `slug`). Returns a new value; null `cutoff` returns `value` as it is.
  */
@@ -495,14 +522,15 @@ export function showAsOf<T>(cutoff: StoryCutoff | null, value: T): T {
     const obj = node as Record<string, unknown>;
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(obj)) {
-      out[key] =
-        child !== null &&
-        typeof child === "object" &&
-        !Array.isArray(child) &&
-        isHiddenEntityRef(cutoff, child) &&
-        typeof (child as { id?: unknown }).id === "string"
-          ? null
-          : walk(child);
+      const hiddenLink =
+        typeof child === "string"
+          ? cutoff.entities.has(child)
+          : child !== null &&
+            typeof child === "object" &&
+            !Array.isArray(child) &&
+            isHiddenEntityRef(cutoff, child) &&
+            typeof (child as { id?: unknown }).id === "string";
+      out[key] = hiddenLink ? null : walk(child);
     }
     const renamed =
       typeof obj.id === "string" ? cutoff.asOf.get(obj.id) : undefined;
