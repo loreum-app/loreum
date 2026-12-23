@@ -16,6 +16,7 @@ import type { Response } from "express";
 import type {
   PlayerQuest,
   Quest,
+  QuestImportResult,
   QuestPhrase,
   QuestSummary,
 } from "@loreum/types";
@@ -27,8 +28,10 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
+import { ImportQuestsDto } from "./dto/import-quests.dto";
 import { QuestFlowChangeDto } from "./dto/quest-flow.dto";
 import { CreateQuestDto, UpdateQuestDto } from "./dto/quest.dto";
+import { QuestImportService } from "./quest-import.service";
 import { QuestsEnabledGuard } from "./quests-enabled.guard";
 import { QuestsService } from "./quests.service";
 
@@ -37,7 +40,10 @@ import { QuestsService } from "./quests.service";
 @UseGuards(QuestsEnabledGuard, ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class QuestsController {
-  constructor(private quests: QuestsService) {}
+  constructor(
+    private quests: QuestsService,
+    private questImport: QuestImportService,
+  ) {}
 
   @WorldAccess("read")
   @Get()
@@ -66,6 +72,28 @@ export class QuestsController {
     );
     setHistoryEntryHeader(res, historyEntryId);
     return quest;
+  }
+
+  @WorldAccess("author")
+  @Post("import")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Move the 5e template's old Quests records to quests, as one history entry; a dry run reports what would move",
+  })
+  async import(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: ImportQuestsDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<QuestImportResult> {
+    if (dto.dryRun) return this.questImport.preview(viewer.project.id);
+    const { result, historyEntryId } = await this.questImport.run(
+      viewer.project.id,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return result;
   }
 
   // Before :questSlug, which would match it.

@@ -243,3 +243,63 @@ export interface QuestPhraseUse {
   /** The card or line that uses it, and its text. */
   part: { id: string; text: string };
 }
+
+export interface ImportQuestsRequest {
+  /** Report what would move, and change nothing. Defaults to false. */
+  dryRun?: boolean;
+}
+
+/**
+ * What stays behind when a record becomes a quest, because a quest has no
+ * place for it. Undoing the move brings it back with the record.
+ */
+export interface QuestImportLeftBehind {
+  images: number;
+  tags: string[];
+  /** As the record shows them, such as "Given by: Mira". */
+  relationships: string[];
+  otherNames: string[];
+  /** Status changes over the timeline, by label. */
+  statusChanges: string[];
+  /** Timeline events, lore articles, scenes, plot points, and maps that list the record. */
+  listedIn: { kind: QuestImportListing; name: string }[];
+  comments: number;
+  /**
+   * Values of fields the author added, and values a quest can't store, such
+   * as a status the author made up.
+   */
+  fields: { label: string; value: string }[];
+}
+
+export type QuestImportListing =
+  "event" | "article" | "scene" | "plot point" | "map";
+
+/** A record of the old type, and the quest it becomes. */
+export interface QuestImportItem {
+  entityId: string;
+  name: string;
+  /** The new quest's address; null in a dry run. */
+  questSlug: string | null;
+  status: QuestStatus;
+  /** False when the record was secret. */
+  shownToPlayers: boolean;
+  leftBehind: QuestImportLeftBehind;
+}
+
+export interface QuestImportResult {
+  dryRun: boolean;
+  /** The custom type that is moved and then deleted; null when there is none. */
+  type: { name: string; slug: string } | null;
+  quests: QuestImportItem[];
+  /** Fields of other types that will refer to quests, such as "Sessions: Quest". */
+  fields: string[];
+  /** Other records whose links or field values change to point at the quests. */
+  changedRecords: number;
+  /**
+   * Values that refer to a moved record from a field that isn't limited to
+   * the old type, such as "Mira: Rival". They can't refer to a quest.
+   */
+  lostReferences: string[];
+  /** Calculated fields that read the old type's fields and stop working. */
+  brokenFormulas: string[];
+}
