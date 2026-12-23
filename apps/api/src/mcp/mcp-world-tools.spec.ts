@@ -351,6 +351,35 @@ describe("MCP world editing tools (integration)", () => {
       await recordedOnce("Work", work.id, "UPDATE");
     });
 
+    it("creates a work in a format, changes the format, and reads it back", async () => {
+      const work = await write<{ id: string; slug: string; format: string }>(
+        "create_work",
+        { title: "Season One", format: "TV_SEASON" },
+      );
+      expect(work.format).toBe("TV_SEASON");
+
+      const updated = await write<Record<string, unknown>>("update_work", {
+        workSlug: work.slug,
+        format: "CAMPAIGN",
+      });
+
+      expect(updated).toMatchObject({
+        title: "Season One",
+        format: "CAMPAIGN",
+      });
+      expect(
+        await write<Record<string, unknown>>("get_work", {
+          workSlug: work.slug,
+        }),
+      ).toMatchObject({ format: "CAMPAIGN" });
+      await recordedOnce("Work", work.id, "UPDATE");
+    });
+
+    it("refuses a work format that doesn't exist", async () => {
+      await refused("create_work", { title: "Radio Play", format: "RADIO" });
+      expect(await prisma.work.count()).toBe(0);
+    });
+
     it("deletes a work with its chapters and scenes, unlinks plot points, and undo restores everything", async () => {
       const { work, chapter, scene } = await workWithScene();
       const plotline = await write<{ slug: string }>("create_plotline", {

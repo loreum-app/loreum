@@ -5,8 +5,11 @@ import {
   IsEnum,
   MinLength,
   MaxLength,
+  ValidateIf,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import type { WorkFormat } from "@loreum/types";
+import { WORK_FORMATS } from "./work-format";
 
 const WORK_STATUS = [
   "concept",
@@ -33,6 +36,15 @@ export class UpdateWorkDto {
   @IsOptional()
   @IsEnum(WORK_STATUS)
   status?: "concept" | "outlining" | "drafting" | "revision" | "complete";
+
+  @ApiPropertyOptional({
+    enum: WORK_FORMATS,
+    description:
+      "What the work is, which names its parts: a novel has chapters, a film acts, a TV season episodes, a game missions, a campaign adventures. Changing it keeps the outline and the writing.",
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(WORK_FORMATS)
+  format?: WorkFormat;
 
   @ApiPropertyOptional({
     description: "Show the scenes' manuscript text on the public wiki",

@@ -1,10 +1,13 @@
 import { formatFieldValue, isTableRows } from "@loreum/references";
-import type {
-  FieldDefinition,
-  TableRow,
-  HistoryChange,
-  HistoryOperation,
-  HistoryRecord,
+import {
+  partNouns,
+  WORK_FORMAT_RULES,
+  type FieldDefinition,
+  type TableRow,
+  type HistoryChange,
+  type HistoryOperation,
+  type HistoryRecord,
+  type WorkFormat,
 } from "@loreum/types";
 
 /**
@@ -20,6 +23,7 @@ type View = Record<string, unknown>;
 export interface DescribableEntry {
   operation: HistoryOperation;
   targetModel: string;
+  targetId: string;
   beforeData: unknown;
   afterData: unknown;
 }
@@ -32,6 +36,12 @@ export interface DescribeContext {
   fieldSchemas: ReadonlyMap<string, FieldDefinition[]>;
   /** Entity names by id, for entity_ref custom field values. */
   entityNames: ReadonlyMap<string, string>;
+  /**
+   * Formats of works, by the work's id and by the ids of its chapters, for
+   * naming a work's parts. A work that is gone is absent, and its parts are
+   * called chapters.
+   */
+  formats: ReadonlyMap<string, WorkFormat>;
   /** The world's "Use pronouns" setting; while off, pronoun values are not reported. */
   usePronouns: boolean;
 }
@@ -139,6 +149,12 @@ const WORK_STATUS: Options = {
   revision: "Revision",
   complete: "Complete",
 };
+const WORK_FORMAT: Options = Object.fromEntries(
+  Object.entries(WORK_FORMAT_RULES).map(([format, { label }]) => [
+    format,
+    label,
+  ]),
+);
 const DRAFT_STATUS: Options = {
   outline: "Outline",
   drafting: "Drafting",
@@ -324,6 +340,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     status: short("Status", WORK_STATUS),
     chronologicalOrder: short("Chronological order"),
     releaseOrder: short("Release order"),
+    format: short("Format", WORK_FORMAT),
     publishManuscript: { type: "boolean", label: "Publish manuscript" },
     synopsis: long("Synopsis"),
   },
@@ -440,7 +457,6 @@ const MODEL_NOUN: Record<string, string> = {
   Plotline: "plotline",
   PlotPoint: "plot point",
   Work: "work",
-  Chapter: "chapter",
   Scene: "scene",
   ItemType: "entity type",
   Tag: "tag",
@@ -483,7 +499,55 @@ function nameIn(value: unknown): string | null {
   return text(value);
 }
 
-function recordOf(model: string, view: View): HistoryRecord {
+/** The ids that can find the format an entry's parts are named by. */
+function formatKeys(entry: DescribableEntry): string[] {
+  if (entry.targetModel === "WorkOutline") return [entry.targetId];
+  const field =
+    entry.targetModel === "Chapter"
+      ? "workId"
+      : entry.targetModel === "Scene"
+        ? "chapterId"
+        : null;
+  if (!field) return [];
+  return [asView(entry.afterData), asView(entry.beforeData)].flatMap(
+    (view) => text(view?.[field]) ?? [],
+  );
+}
+
+/**
+ * The ids of the works and chapters whose formats the entries need (see
+ * DescribeContext.formats).
+ */
+export function formatSources(entries: DescribableEntry[]): {
+  workIds: string[];
+  chapterIds: string[];
+} {
+  const ids = (scenes: boolean) => [
+    ...new Set(
+      entries
+        .filter((entry) => (entry.targetModel === "Scene") === scenes)
+        .flatMap(formatKeys),
+    ),
+  ];
+  return { workIds: ids(false), chapterIds: ids(true) };
+}
+
+function formatOf(
+  entry: DescribableEntry,
+  context: DescribeContext,
+): WorkFormat {
+  for (const id of formatKeys(entry)) {
+    const format = context.formats.get(id);
+    if (format) return format;
+  }
+  return "NOVEL";
+}
+
+function recordOf(
+  model: string,
+  view: View,
+  format: WorkFormat,
+): HistoryRecord {
   switch (model) {
     case "Entity":
       return {
@@ -502,6 +566,8 @@ function recordOf(model: string, view: View): HistoryRecord {
         name: from && to && label ? `${from} ${label} ${to}` : label,
       };
     }
+    case "Chapter":
+      return { kind: partNouns(format).one, name: text(view.title) };
     case "Scene":
       return { kind: "scene", name: text(view.title) ?? "Untitled scene" };
     case "EntityFieldSchema":
@@ -535,7 +601,8 @@ export function describeEntry(
   if (entry.targetModel === "BuiltInTypeAppearance") {
     return describeTypeColor(entry.operation, before, after);
   }
-  const record = recordOf(entry.targetModel, after ?? before ?? {});
+  const format = formatOf(entry, context);
+  const record = recordOf(entry.targetModel, after ?? before ?? {}, format);
   const subject = subjectOf(record);
 
   switch (entry.operation) {
@@ -558,7 +625,13 @@ export function describeEntry(
           changes: [],
         };
       }
-      const found = diffViews(entry.targetModel, before, after, context);
+      const found = diffViews(
+        entry.targetModel,
+        before,
+        after,
+        context,
+        format,
+      );
       return {
         record,
         summary: `Undid a change to ${subject}`,
@@ -568,7 +641,7 @@ export function describeEntry(
     case "UPDATE": {
       const found =
         before && after
-          ? diffViews(entry.targetModel, before, after, context)
+          ? diffViews(entry.targetModel, before, after, context, format)
           : [];
       return {
         record,
@@ -701,16 +774,28 @@ function hueName(hex: string): string | null {
 
 // ── Diff ──────────────────────────────────────────────────────────────────
 
+/** A model's field specs; a scene's chapter is called what its work calls one. */
+function fieldsOf(
+  model: string,
+  format: WorkFormat,
+): Record<string, FieldSpec> {
+  const specs = FIELDS[model] ?? {};
+  if (model !== "Scene") return specs;
+  const { part } = WORK_FORMAT_RULES[format];
+  return { ...specs, chapter: ref(part, partNouns(format).one) };
+}
+
 function diffViews(
   model: string,
   before: View,
   after: View,
   context: DescribeContext,
+  format: WorkFormat,
 ): Found[] {
-  const outline = diffOutline(model, before, after);
+  const outline = diffOutline(model, before, after, format);
   if (outline) return outline;
 
-  const specs = FIELDS[model] ?? {};
+  const specs = fieldsOf(model, format);
   const changed = (key: string) => !sameValue(before[key], after[key]);
   // A reference is stored as `<name>Id` beside the referenced record's name
   // under `<name>`; it is reported once, under `<name>`.
@@ -1784,7 +1869,12 @@ function chapterTitles(chapters: string[]): string[] {
   return chapters.map((c) => c.replace(/ \([^()]*\)$/, ""));
 }
 
-function diffOutline(model: string, before: View, after: View): Found[] | null {
+function diffOutline(
+  model: string,
+  before: View,
+  after: View,
+  format: WorkFormat,
+): Found[] | null {
   const orderChange = (
     field: string,
     label: string,
@@ -1828,16 +1918,17 @@ function diffOutline(model: string, before: View, after: View): Found[] | null {
       const sorted = (items: string[]) => [...items].sort();
       const scenesMoved =
         !chaptersMoved || !sameValue(sorted(from), sorted(to));
+      const parts = partNouns(format).many;
       const what =
         chaptersMoved && scenesMoved
-          ? "chapters and scenes"
+          ? `${parts} and scenes`
           : chaptersMoved
-            ? "chapters"
+            ? parts
             : "scenes";
       const title = text(after.title) ?? text(before.title);
       return orderChange(
         "chapters",
-        "Chapters",
+        WORK_FORMAT_RULES[format].parts,
         title ? `Reordered the ${what} of ${title}` : `Reordered ${what}`,
       );
     }
