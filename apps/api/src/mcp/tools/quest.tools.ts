@@ -74,7 +74,9 @@ const questDetails = {
   summary: prose.describe("Players read it once the quest is shown to them"),
   notes: prose.describe("For authors only"),
   status: z.enum(QuestStatus).optional(),
-  giverSlug: slugArg("character who gives the quest").nullable().optional(),
+  giverSlug: slugArg("character or organization that gives the quest")
+    .nullable()
+    .optional(),
   locationSlug: slugArg("location where it takes place").nullable().optional(),
   reward: z.string().max(QUEST_FIELD_LIMITS.reward).nullable().optional(),
   recommendedLevel: z
@@ -149,7 +151,7 @@ export function registerQuestTools(
   const entityId = (
     slug: string | null | undefined,
     field: string,
-    type: "CHARACTER" | "LOCATION",
+    type?: "LOCATION",
   ) =>
     typeof slug === "string"
       ? resolveEntitySlug(prisma, ctx.projectId, slug, field, type)
@@ -175,7 +177,7 @@ export function registerQuestTools(
     ...rest
   }: T) => ({
     ...rest,
-    giverId: await entityId(giverSlug, "giverSlug", "CHARACTER"),
+    giverId: await entityId(giverSlug, "giverSlug"),
     locationId: await entityId(locationSlug, "locationSlug", "LOCATION"),
   });
 
@@ -553,7 +555,7 @@ export function registerQuestTools(
             id: idOf(line.id),
             parentId: parentId && idOf(parentId),
             goesToId: goesToId && idOf(goesToId),
-            speakerId: await entityId(speakerSlug, "speakerSlug", "CHARACTER"),
+            speakerId: await entityId(speakerSlug, "speakerSlug"),
           })),
         ),
       };

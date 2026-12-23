@@ -296,6 +296,26 @@ export function moveBesideChange(
   return { lines: [{ id, parentId, sortOrder: at }, ...ordered(placed)] };
 }
 
+/**
+ * The change that makes a reply the last reply to another line, taking what
+ * follows it along, or null when it can't answer that line.
+ */
+export function moveUnderChange(
+  tree: LineTree,
+  id: string,
+  parentId: string,
+): ConversationLineChange | null {
+  const reply = tree.byId.get(id);
+  if (reply?.kind !== "REPLY" || reply.parentId === parentId) return null;
+  if (tree.byId.get(parentId)?.kind !== "LINE") return null;
+  if (!kindsAllowedAt(tree, { parentId }).includes("REPLY")) return null;
+  if (branchOf(tree, id).some((under) => under.id === parentId)) return null;
+  const last = childrenOf(tree, parentId).at(-1);
+  return {
+    lines: [{ id, parentId, sortOrder: last ? last.sortOrder + 1 : 0 }],
+  };
+}
+
 /** Puts the lines outside any section into a section, which gives them a name. */
 export function nameStartChange(
   tree: LineTree,

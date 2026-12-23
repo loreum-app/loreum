@@ -556,6 +556,7 @@ export function ProjectSidebar({
         entityType={editingType}
         otherTypes={itemTypes.filter((t) => t.id !== editingType?.id)}
         startWithDelete={pendingDelete}
+        hasQuests={hasQuests}
         onUpdated={handleTypeUpdated}
         onDeleted={handleTypeDeleted}
       />

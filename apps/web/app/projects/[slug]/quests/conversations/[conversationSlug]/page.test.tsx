@@ -84,6 +84,8 @@ const PHRASES: QuestPhrase[] = [
 ];
 
 const CONVERSATION_PATH = "/projects/reach/conversations/fenn-asks-for-help";
+const DROIDS = { id: "type-1", name: "Droids", slug: "droids" };
+const DROID = { ...FENN, id: "k7", name: "K-7", slug: "k-7" };
 let saved: Conversation;
 let sent: ConversationLineChange[];
 
@@ -99,10 +101,26 @@ function serve(conversation: Conversation) {
     if (path === "/projects/reach/quests/the-quiet-relay") {
       return questFixture();
     }
-    if (path === "/projects/reach/entities?type=CHARACTER") {
+    if (path === "/projects/reach/entities") {
       return [
-        { ...FENN, character: { voiceNotes: "Answers with a price." } },
-        { ...SABLE, character: { voiceNotes: null } },
+        {
+          ...FENN,
+          type: "CHARACTER",
+          character: { voiceNotes: "Answers with a price." },
+        },
+        { ...SABLE, type: "CHARACTER", character: { voiceNotes: null } },
+        {
+          ...DROID,
+          type: "ITEM",
+          item: { itemType: { ...DROIDS, actsAsCharacter: true } },
+        },
+        {
+          ...DROID,
+          id: "sword",
+          name: "Talking Sword",
+          type: "ITEM",
+          item: { itemType: { ...DROIDS, actsAsCharacter: false } },
+        },
       ];
     }
     return {};
@@ -365,6 +383,78 @@ describe("writing a conversation from the keyboard", () => {
   });
 });
 
+describe("who speaks", () => {
+  it("offers records of types marked as characters, and no others", async () => {
+    await openReady();
+    fireEvent.focus(field(/^Line by Odo Fenn: Relay Nine/));
+    fireEvent.click(await screen.findByLabelText("Speaker"));
+    expect(await screen.findByText("K-7")).toBeVisible();
+    expect(screen.getByText("Droids")).toBeVisible();
+    expect(screen.queryByText("Talking Sword")).toBeNull();
+  });
+});
+
+describe("a line put in before the replies", () => {
+  it("offers no reply until it has text", async () => {
+    await openReady({
+      conversation: conversationFixture({
+        lines: [
+          lineFixture("LINE", "a", null, "Hello."),
+          lineFixture("REPLY", "r", "a", "What?"),
+        ],
+      }),
+    });
+    fireEvent.focus(field(/^Line by Odo Fenn: Hello/));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Actions for Line by Odo Fenn: H/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Add a line after it" }),
+    );
+    expect(screen.queryByRole("button", { name: "Add reply" })).toBeNull();
+    write("Listen.", { key: "Escape" });
+    expect(
+      await screen.findByRole("button", { name: "Add reply" }),
+    ).toBeVisible();
+  });
+});
+
+describe("moving a reply from its menu", () => {
+  const LINES = [
+    lineFixture("LINE", "a", null, "Hello."),
+    lineFixture("REPLY", "r", "a", "What?"),
+    lineFixture("LINE", "b", "r", "The bell."),
+    lineFixture("REPLY", "s", "a", "Goodbye.", { sortOrder: 1 }),
+  ];
+  const startMoving = async () => {
+    await openReady({ conversation: conversationFixture({ lines: LINES }) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Reply: Goodbye." }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Move to another line" }),
+    );
+  };
+
+  it("offers only the lines it can answer, and puts it there", async () => {
+    await startMoving();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    const targets = screen.getAllByRole("button", { name: /^Move under/ });
+    expect(targets.map((t) => t.getAttribute("aria-label"))).toEqual([
+      "Move under Line by Odo Fenn: The bell.",
+    ]);
+    fireEvent.click(targets[0]!);
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { lines: [{ id: "s", parentId: "b", sortOrder: 0 }] },
+      ]),
+    );
+    expect(
+      screen.queryByText("Choose the line this reply answers."),
+    ).toBeNull();
+  });
+});
+
 describe("what happens next", () => {
   const ASKED = [
     lineFixture("LINE", "a", null, "I need help."),
@@ -474,8 +564,19 @@ describe("the flowchart", () => {
         .getAllByRole("textbox")
         .map((line) => line.getAttribute("aria-label"));
     const outline = texts();
+    const nesting = () =>
+      screen.getAllByRole("textbox").map((line) => {
+        const own = line.closest("li")!;
+        const above = own.parentElement!.closest("li");
+        return above
+          ?.querySelector("[role=textbox]")
+          ?.getAttribute("aria-label");
+      });
     fireEvent.click(screen.getByRole("button", { name: "Flowchart" }));
     expect(texts()).toEqual(outline);
+    const by = (text: string) => outline.findIndex((l) => l?.includes(text));
+    expect(nesting()[by("We’ll go")]).toBe(outline[by("Relay Nine")]);
+    expect(nesting()[by("Dock four")]).toBe(outline[by("We’ll go")]);
     expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
 
     fireEvent.focus(field(/^Reply: We’ll go/));

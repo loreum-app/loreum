@@ -8,6 +8,7 @@ import {
   Flag,
   MessageSquarePlus,
   MoreHorizontal,
+  MoveRight,
   PanelTop,
   Reply,
   Trash2,
@@ -26,6 +27,7 @@ import {
   besideLine,
   holdsAlternatives,
   kindsAllowedAt,
+  moveUnderChange,
 } from "@/lib/quests/conversations-tree";
 import { useConversation } from "./editor-context";
 
@@ -40,6 +42,24 @@ const ADDITIONS: Record<
   ENDING: { label: "End here", icon: Flag },
   JUMP: { label: "Go to another line", icon: CornerDownRight },
 };
+
+/** Offers to move a reply, once the menu is open, if it can answer another line. */
+function MoveReplyItem({ line }: { line: ConversationLine }) {
+  const { snapshot, startPick } = useConversation();
+  const { tree } = snapshot;
+  const canMove = snapshot.lines.some(
+    (other) => moveUnderChange(tree, line.id, other.id) !== null,
+  );
+  if (!canMove) return null;
+  return (
+    <DropdownMenuItem
+      onClick={() => startPick({ kind: "move", replyId: line.id })}
+    >
+      <MoveRight />
+      Move to another line
+    </DropdownMenuItem>
+  );
+}
 
 /** Everything that can be done to a line, for the mouse, touch, and keyboard. */
 export function LineMenu({
@@ -117,6 +137,7 @@ export function LineMenu({
             Make a section from here
           </DropdownMenuItem>
         )}
+        {!isNew && line.kind === "REPLY" && <MoveReplyItem line={line} />}
         {!isNew && beside.length > 1 && (
           <>
             <DropdownMenuSeparator />

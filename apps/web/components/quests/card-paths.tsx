@@ -5,7 +5,6 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import Link from "next/link";
 import { Plus, Trash2 } from "lucide-react";
 import type {
   Quest,
@@ -26,10 +25,11 @@ import {
   SortableRow,
   useReorderSensors,
 } from "@/components/storyboard/sortable";
-import { conversationHref } from "@/lib/quests/api";
 import {
   addOption,
   cardTitle,
+  conversationRows,
+  isOtherwise,
   onlyPath,
   pathLabel,
   pathRows,
@@ -75,7 +75,7 @@ export function CardPaths(props: CardPathsProps) {
   ) : (
     <>
       {leadsTo}
-      <Endings {...props} rows={next ? [] : rows} />
+      <Endings {...props} rows={next ? [] : conversationRows(quest, node.id)} />
     </>
   );
 }
@@ -107,10 +107,16 @@ function PathButton({
         <span
           className={cn(
             "max-w-[50%] shrink-0 truncate text-[13px]",
-            target ? "text-muted-foreground" : "text-signal-text",
+            target || isOtherwise(row)
+              ? "text-muted-foreground"
+              : "text-signal-text",
           )}
         >
-          {target ? cardTitle(target) : "Nowhere yet"}
+          {target
+            ? cardTitle(target)
+            : isOtherwise(row)
+              ? "Optional"
+              : "Nowhere yet"}
         </span>
       )}
     </button>
@@ -280,7 +286,6 @@ function Options({
  */
 function Endings({
   quest,
-  node,
   rows,
   openPath,
   onOpenPath,
@@ -329,17 +334,11 @@ function Endings({
           );
         })}
       </ul>
-      {node.conversation && (
+      {rows.length === 0 && (
         <p className="text-[13px] text-muted-foreground">
-          {rows.length === 0 &&
-            "Each ending you add to the conversation gets its own path here. "}
-          <Link
-            href={conversationHref(phrases.projectSlug, node.conversation.slug)}
-            className="text-link underline underline-offset-2"
-          >
-            Open the conversation
-          </Link>{" "}
-          to {readOnly ? "read" : "change"} what is said in it.
+          {readOnly
+            ? "This conversation has no endings."
+            : "Add endings in the conversation, such as “Agrees” and “Refuses”, and the card gets a path to connect for each."}
         </p>
       )}
     </section>

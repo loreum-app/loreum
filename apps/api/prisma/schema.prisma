@@ -692,6 +692,9 @@ model ItemType {
   fieldSchema     Json    @default("[]")
   /// Whether the public wiki shows the type's sheet fields and calculated values.
   showSheetOnWiki Boolean @default(true)
+  /// Whether its records are characters, such as droids: they can speak in
+  /// conversations, give quests, and appear on a quest's cards.
+  actsAsCharacter Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

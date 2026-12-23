@@ -78,8 +78,11 @@ import {
   deletionOf,
   joinWords,
   type LinePlace,
+  kindsAllowedAt,
+  type LineTree,
   makeSectionChange,
   moveBesideChange,
+  moveUnderChange,
   nameStartChange,
   newLineId,
   repliesAbove,
@@ -102,7 +105,7 @@ import {
   useConversation,
   type ConversationContextValue,
   type ConversationView,
-  type JumpPick,
+  type LinePick,
   type SpeakingCharacter,
 } from "./editor-context";
 import { LinePanel } from "./line-panel";
@@ -110,6 +113,18 @@ import { LINE_KINDS } from "./line-text-field";
 
 /** How far the flowchart zooms, and by how much at a time. */
 const ZOOM = { min: 0.4, max: 1.3, step: 0.15 };
+
+/** Whether what a line is being chosen for is still there, such as after Undo. */
+function stillPicking(tree: LineTree, pick: LinePick): boolean {
+  switch (pick.kind) {
+    case "new":
+      return kindsAllowedAt(tree, pick.place).includes("JUMP");
+    case "change":
+      return tree.byId.get(pick.jumpId)?.kind === "JUMP";
+    case "move":
+      return tree.byId.get(pick.replyId)?.kind === "REPLY";
+  }
+}
 
 /** Below this width the side panel is a sheet. */
 const WIDE = "(min-width: 1024px)";
@@ -203,7 +218,8 @@ export function ConversationEditor({
   const [panelOpen, setPanelOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [pick, setPick] = useState<JumpPick | null>(null);
+  const [pick, setPick] = useState<LinePick | null>(null);
+  if (pick && !stillPicking(tree, pick)) setPick(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"details" | "delete" | null>(null);
   const [trying, setTrying] = useState(false);
@@ -369,7 +385,7 @@ export function ConversationEditor({
   };
 
   const startPick = useCallback(
-    (next: JumpPick) => {
+    (next: LinePick) => {
       editor.leave();
       setSheetOpen(false);
       setPick(next);
@@ -378,7 +394,14 @@ export function ConversationEditor({
   );
   const finishPick = (lineId: string) => {
     if (!pick) return;
-    goTo(pick, { lineId });
+    if (pick.kind === "move") {
+      const change = moveUnderChange(tree, pick.replyId, lineId);
+      if (change && editor.change(change)) {
+        select(pick.replyId, { focus: true });
+      }
+    } else {
+      goTo(pick, { lineId });
+    }
     setPick(null);
   };
 
@@ -469,7 +492,9 @@ export function ConversationEditor({
               className="flex items-center gap-3 border-b bg-signal/10 px-4 py-2 text-sm md:px-7"
             >
               <span className="min-w-0 flex-1">
-                Choose the line the conversation goes on from.
+                {pick.kind === "move"
+                  ? "Choose the line this reply answers."
+                  : "Choose the line the conversation goes on from."}
               </span>
               <Button size="sm" variant="outline" onClick={() => setPick(null)}>
                 Cancel

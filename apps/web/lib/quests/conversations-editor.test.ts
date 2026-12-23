@@ -490,6 +490,58 @@ describe("saving", () => {
     ]);
   });
 
+  it("clears the text of a check and a section when emptied", async () => {
+    const { editor, server, textOf } = setup(
+      conversationFixture({
+        lines: [
+          lineFixture("SECTION", "part", null, "The bell"),
+          lineFixture("LINE", "a", "part", "Hm"),
+          lineFixture("CHECK", "roll", "a", "Charisma"),
+        ],
+      }),
+    );
+    editor.type("roll", { text: "" });
+    editor.leave();
+    editor.type("part", { text: " " });
+    editor.leave();
+    await editor.idle();
+    expect(server.sent).toEqual([
+      { lines: [{ id: "roll", text: "" }] },
+      { lines: [{ id: "part", text: "" }] },
+    ]);
+    expect([textOf("roll"), textOf("part")]).toEqual(["", ""]);
+  });
+
+  it("names a moved line's outcome again on a retry, though the outcome is the same", async () => {
+    const lines = [
+      lineFixture("LINE", "a", null, "Hm"),
+      lineFixture("CHECK", "one", "a", "Charisma"),
+      lineFixture("LINE", "yes", "one", "Fine.", { outcome: "PASS" }),
+    ];
+    const { editor, server } = setup(conversationFixture({ lines }));
+    const change = {
+      lines: [
+        {
+          id: "two",
+          kind: "CHECK" as const,
+          parentId: "one",
+          sortOrder: 0,
+          outcome: "PASS" as const,
+        },
+      ],
+    };
+    editor.change(change);
+    await editor.idle();
+    server.failNext(new ApiError(503, null, "Try again."));
+    editor.change({ lines: [{ id: "yes", parentId: "two", outcome: "PASS" }] });
+    await editor.idle();
+    editor.retry(editor.getSnapshot().failed[0]!.id);
+    await editor.idle();
+    expect(server.sent.at(-1)).toEqual({
+      lines: [{ id: "yes", parentId: "two", outcome: "PASS" }],
+    });
+  });
+
   it("doesn't add a jump to a conversation that is full", async () => {
     const lines = Array.from({ length: 1000 }, (_, i) =>
       lineFixture("LINE", `l${i}`, null, "x", { sortOrder: i }),

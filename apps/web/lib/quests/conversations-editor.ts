@@ -129,6 +129,10 @@ export interface ConversationEditor {
   idle: () => Promise<void>;
 }
 
+/** A check or a section can have no text, so emptying it is a change. */
+const needsText = (line: ConversationLine | undefined) =>
+  line?.kind !== "CHECK" && line?.kind !== "SECTION";
+
 const isBlank = (text: string | undefined) =>
   text !== undefined && text.trim() === "";
 
@@ -159,8 +163,9 @@ export function createConversationEditor({
     // The line can be gone: then everything typed counts as a change.
     const line = lines.find((l) => l.id === lineId);
     const input: ConversationLineInput = { id: lineId };
-    if (text !== undefined && !isBlank(text) && text !== line?.text) {
-      input.text = text;
+    if (text !== undefined && text !== line?.text) {
+      if (!isBlank(text)) input.text = text;
+      else if (!needsText(line) && line?.text) input.text = "";
     }
     if (direction !== undefined) {
       const said = direction.trim() || null;
@@ -305,9 +310,11 @@ export function createConversationEditor({
     } else if (typing) {
       const change = typedChange(lines);
       // Emptied text stays empty until the author leaves the line.
-      typing = isBlank(typing.text)
-        ? { lineId: typing.lineId, text: typing.text }
-        : null;
+      const { lineId, text } = typing;
+      typing =
+        isBlank(text) && needsText(lines.find((line) => line.id === lineId))
+          ? { lineId, text }
+          : null;
       if (change) queue.change(change);
       else if (!typing) queue.emit();
     }

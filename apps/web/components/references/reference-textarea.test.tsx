@@ -576,6 +576,7 @@ describe("ReferenceTextarea link menu", () => {
       color: "#7c3aed",
       fieldSchema: [],
       showSheetOnWiki: true,
+      actsAsCharacter: false,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
       _count: { items: 1 },

@@ -361,6 +361,21 @@ describe("Conversations (integration)", () => {
     expect(restored.body.lines).toEqual(written.body.lines);
   });
 
+  it("lets a record of a type marked as characters speak", async () => {
+    const type = await world
+      .call("post", "/entity-types", { name: "Droids", actsAsCharacter: true })
+      .expect(201);
+    const droid = await world.entity("ITEM", "K-7", {
+      item: { itemTypeId: type.body.id },
+    });
+
+    const res = await changeLines({
+      lines: [{ id: HELLO, kind: "LINE", speakerId: droid.id }],
+    }).expect(200);
+
+    expect(res.body.lines[0].speaker.name).toBe("K-7");
+  });
+
   it("refuses a speaker who is not a character, and saves nothing", async () => {
     const harbor = await world.entity("LOCATION", "Harbor");
 

@@ -15,6 +15,7 @@ const WEAPONS = {
   description: null,
   icon: null,
   color: null,
+  actsAsCharacter: false,
 };
 
 beforeEach(() => {
@@ -38,6 +39,40 @@ beforeEach(() => {
   }) as typeof api);
 });
 
+describe("editing an entity type", () => {
+  const edit = (hasQuests: boolean) =>
+    render(
+      <EditEntityTypeDialog
+        open
+        onOpenChange={() => {}}
+        projectSlug="reach"
+        entityType={WEAPONS}
+        otherTypes={[]}
+        hasQuests={hasQuests}
+        onUpdated={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+
+  it("marks its records as characters", async () => {
+    edit(true);
+    fireEvent.click(
+      screen.getByRole("switch", { name: "These are characters" }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    const [url, init] = vi.mocked(api).mock.calls.at(-1)!;
+    expect(url).toBe("/projects/reach/entity-types/weapons");
+    expect(JSON.parse(String(init!.body)).actsAsCharacter).toBe(true);
+  });
+
+  it("doesn't offer that in a world without quests", () => {
+    edit(false);
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+});
+
 describe("deleting an entity type with its entities", () => {
   it("removes the drafts of the deleted entities and keeps other entities' drafts", async () => {
     for (const id of ["entity-1", "entity-2", "entity-3"]) {
@@ -55,6 +90,7 @@ describe("deleting an entity type with its entities", () => {
         entityType={WEAPONS}
         otherTypes={[]}
         startWithDelete
+        hasQuests
         onUpdated={() => {}}
         onDeleted={onDeleted}
       />,

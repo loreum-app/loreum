@@ -44,7 +44,7 @@ export function Sections({
 }: {
   children: (lines: readonly ConversationLine[], label: string) => ReactNode;
 }) {
-  const { snapshot, readOnly, add, addSection } = useConversation();
+  const { snapshot, readOnly, pick, add, addSection } = useConversation();
   const { tree } = snapshot;
   const { openings, sections } = sectionsOf(tree);
   if (openings.length === 0 && sections.length === 0) return <NoLines />;
@@ -86,7 +86,7 @@ export function Sections({
                 label={`Lines of ${label}`}
                 draw={children}
               />
-            ) : readOnly ? (
+            ) : readOnly || pick ? (
               <p className="text-sm text-muted-foreground">
                 This section has no lines yet.
               </p>
@@ -102,7 +102,7 @@ export function Sections({
           </SectionFrame>
         );
       })}
-      {!readOnly && (
+      {!readOnly && !pick && (
         <Button variant="outline" onClick={addSection}>
           <Plus />
           Add section
@@ -265,8 +265,8 @@ function SectionMenu({
   section: ConversationLine;
   label: string;
 }) {
-  const { snapshot, readOnly, move, requestDelete } = useConversation();
-  if (readOnly) return null;
+  const { snapshot, readOnly, pick, move, requestDelete } = useConversation();
+  if (readOnly || pick) return null;
   const all = besideLine(snapshot.tree, section);
   const place = all.indexOf(section);
   return (

@@ -8,6 +8,8 @@ export interface CreateItemTypeRequest {
   fieldSchema?: FieldDefinition[];
   /** Whether the public wiki shows the type's sheet; on when left out. */
   showSheetOnWiki?: boolean;
+  /** Whether its records are characters; see ItemType. */
+  actsAsCharacter?: boolean;
 }
 
 export interface UpdateItemTypeRequest {
@@ -18,6 +20,8 @@ export interface UpdateItemTypeRequest {
   fieldSchema?: FieldDefinition[];
   /** Whether the public wiki shows the type's sheet; on when left out. */
   showSheetOnWiki?: boolean;
+  /** Whether its records are characters; see ItemType. */
+  actsAsCharacter?: boolean;
 }
 
 /** Body of PUT /projects/:slug/built-in-types/:entityType. */

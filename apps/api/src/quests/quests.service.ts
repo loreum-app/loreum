@@ -29,7 +29,11 @@ import { EntityImageUrls } from "../images/entity-image-urls";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import { applyFlowChange, type Flow, type FlowNode } from "./flow-rules";
-import { assertEntitiesOfType, assertWorldHasQuests } from "./linked-records";
+import {
+  assertCharacters,
+  assertEntitiesOfType,
+  assertWorldHasQuests,
+} from "./linked-records";
 import { phraseKey } from "./phrases";
 import {
   playerQuest,
@@ -252,7 +256,7 @@ export class QuestsService {
       const nodes = rowChanges(current.nodes, wanted.nodes);
       const paths = rowChanges(current.paths, wanted.paths);
       if (hasChanges(nodes) || hasChanges(paths)) {
-        await assertNodeLinksInWorld(tx, projectId, change);
+        await assertNodeLinksInWorld(tx, projectId, current, change);
         await writeFlow(tx, { projectId, questId: quest.id }, nodes, paths);
         await tx.quest.update({
           where: { id: quest.id },
@@ -451,7 +455,9 @@ async function assertLinksInWorld(
   projectId: string,
   { giverId, locationId, chapterId }: UpdateQuestRequest,
 ): Promise<void> {
-  await assertEntitiesOfType(tx, projectId, [giverId], "CHARACTER", "giverId");
+  await assertCharacters(tx, projectId, [giverId], "giverId", {
+    orOrganization: true,
+  });
   await assertEntitiesOfType(
     tx,
     projectId,
@@ -465,6 +471,7 @@ async function assertLinksInWorld(
 async function assertNodeLinksInWorld(
   tx: Tx,
   projectId: string,
+  current: Flow,
   { nodes = [] }: QuestFlowChange,
 ): Promise<void> {
   await assertEntitiesOfType(
@@ -474,12 +481,12 @@ async function assertNodeLinksInWorld(
     "LOCATION",
     "locationId",
   );
-  await assertEntitiesOfType(
+  await assertCharacters(
     tx,
     projectId,
     nodes.flatMap((node) => node.characterIds ?? []),
-    "CHARACTER",
     "characterIds",
+    { linked: current.nodes.flatMap((node) => node.characterIds) },
   );
   for (const { timelineEventId } of nodes) {
     await assertTimelineEventInProject(tx, projectId, timelineEventId);

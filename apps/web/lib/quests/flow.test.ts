@@ -5,6 +5,7 @@ import {
   addOption,
   applyFlowChange,
   connect,
+  conversationRows,
   deadEnds,
   freePosition,
   moveCards,
@@ -122,6 +123,21 @@ describe("the paths a card shows", () => {
     };
     expect(labels("b")).toEqual(["Agrees", "Any other way"]);
     expect(labels(null)).toEqual(["Agrees"]);
+  });
+
+  it("lets the panel connect any other way beside endings before it leads somewhere", () => {
+    const quest = questOf(
+      [card("a", "CONVERSATION", "Talk"), card("b", "STEP", "Leave")],
+      [path(null, "a", null, { label: "Agrees", endingLineId: "agrees" })],
+    );
+    const rows = conversationRows(quest, "a");
+    expect(rows.map((row) => row.label)).toEqual(["Agrees", "Any other way"]);
+
+    const connected = apply(quest, connect(rows[1]!, "b"));
+    expect(pathRows(connected, "a").map((r) => [r.label, r.toNodeId])).toEqual([
+      ["Agrees", null],
+      ["Any other way", "b"],
+    ]);
   });
 
   it("gives an ending none", () => {

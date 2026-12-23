@@ -29,6 +29,8 @@ export interface TemplateCustomType {
    * and the public wiki. Left out, the sheet is shown.
    */
   showSheetOnWiki?: boolean;
+  /** True when the type's records are characters; see ItemType. */
+  actsAsCharacter?: boolean;
 }
 
 export interface TemplateBuiltInType {

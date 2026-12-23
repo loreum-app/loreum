@@ -639,13 +639,14 @@ Wherever a response includes an entity's `imageUrl` (entity lists and records, r
 
 Create a custom entity type (e.g. "Weapons", "Spells").
 
-| Field             | Type    | Required | Notes                                                                            |
-| ----------------- | ------- | -------- | -------------------------------------------------------------------------------- |
-| `name`            | string  | yes      | 1-50 chars                                                                       |
-| `icon`            | string  | no       | Lucide icon name, e.g. `rocket`; names outside the web app's icon set show a box |
-| `color`           | string  | no       | Hex color code                                                                   |
-| `fieldSchema`     | array   | no       | Field definitions (see below)                                                    |
-| `showSheetOnWiki` | boolean | no       | See [The sheet on the public wiki](#the-sheet-on-the-public-wiki)                |
+| Field             | Type    | Required | Notes                                                                                               |
+| ----------------- | ------- | -------- | --------------------------------------------------------------------------------------------------- |
+| `name`            | string  | yes      | 1-50 chars                                                                                          |
+| `icon`            | string  | no       | Lucide icon name, e.g. `rocket`; names outside the web app's icon set show a box                    |
+| `color`           | string  | no       | Hex color code                                                                                      |
+| `fieldSchema`     | array   | no       | Field definitions (see below)                                                                       |
+| `showSheetOnWiki` | boolean | no       | See [The sheet on the public wiki](#the-sheet-on-the-public-wiki)                                   |
+| `actsAsCharacter` | boolean | no       | Its records are characters, such as droids; see [quests](#quests-and-conversations). Off by default |
 
 **Field definition shape:**
 
@@ -998,7 +999,7 @@ These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and ba
 
 A quest starts hidden. Once `shownToPlayers` is true, players get its `id`, `name`, `slug`, `summary`, `status`, `giver`, and `reward`; the giver is null when they can't see that character. They get nothing else about it, from any route, and nothing about conversations. A hidden quest answers 404 as a missing one does. The public wiki shows no quests.
 
-`giverId` and `characterIds` name characters, `locationId` a location, `timelineEventId` an event, and `chapterId` a chapter, all of this world.
+`characterIds` and a line's `speakerId` name characters: records of type `CHARACTER`, or of a custom type whose `actsAsCharacter` is true. `giverId` names a character or an organization, `locationId` a location, `timelineEventId` an event, and `chapterId` a chapter, all of this world.
 
 **Changing a flowchart.** A row in `nodes` or `paths` whose `id` is new is created; otherwise only the fields sent are changed. New ids come from the client: 20 to 32 lower-case letters and digits, and 409 when another record uses the id. The API checks the flowchart as it would be after the whole change, and saves all of it or nothing:
 

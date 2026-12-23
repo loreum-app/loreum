@@ -14,6 +14,7 @@ import {
 import { api } from "@/lib/api";
 import { failureMessage, listConversations, listPhrases } from "./api";
 import type { QuestLookups } from "./changes";
+import { charactersFirst, isCharacter, peopleTypeName } from "./people";
 
 type ConversationRef = NonNullable<QuestNode["conversation"]>;
 
@@ -54,7 +55,10 @@ const NOTHING: Loaded = {
 /** The world's records that an author can link a quest to. */
 export interface QuestChoices {
   places: Choice[];
+  /** Who can appear on a card. */
   characters: Choice[];
+  /** Who can give a quest: the characters, and organizations. */
+  givers: Choice[];
   events: TimelineEvent[];
   parts: Choice[];
   /** How many works the world has; null until they load. */
@@ -82,6 +86,13 @@ const choicesOf = (entities: Entity[], ...types: Entity["type"][]): Choice[] =>
   entities
     .filter((entity) => types.includes(entity.type))
     .map(({ id, name }) => ({ value: id, label: name }));
+
+const peopleChoices = (entities: Entity[]): Choice[] =>
+  charactersFirst(entities).map((entity) => ({
+    value: entity.id,
+    label: entity.name,
+    sublabel: peopleTypeName(entity),
+  }));
 
 /**
  * Loads what the quest panel's pickers offer. The quest shows and can be
@@ -141,7 +152,10 @@ export function useQuestChoices(projectSlug: string): QuestChoices {
     const works = loaded.works ?? [];
     return {
       places: choicesOf(entities, "LOCATION"),
-      characters: choicesOf(entities, "CHARACTER"),
+      characters: peopleChoices(entities.filter(isCharacter)),
+      givers: peopleChoices(
+        entities.filter((e) => isCharacter(e) || e.type === "ORGANIZATION"),
+      ),
       events,
       parts: works.flatMap((work) =>
         work.chapters.map((chapter) => ({

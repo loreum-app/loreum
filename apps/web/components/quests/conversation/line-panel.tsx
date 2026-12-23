@@ -41,21 +41,32 @@ function VoiceNotes({ line }: { line: ConversationLine }) {
   const { characters, projectSlug } = useConversation();
   const { speaker } = line;
   if (!speaker) return null;
-  const notes = characters.find((c) => c.id === speaker.id)?.voiceNotes?.trim();
+  const known = characters.find((c) => c.id === speaker.id);
+  const type = known?.customType;
+  const notes = known?.voiceNotes?.trim();
   return (
     <div className="space-y-2 border-t pt-4">
-      <h3 className="font-sans text-sm font-medium tracking-normal">
-        How {speaker.name} talks
-      </h3>
-      <p className="text-sm whitespace-pre-wrap text-muted-foreground">
-        {notes ? (
-          <InlineReferences projectSlug={projectSlug} text={notes} />
-        ) : (
-          "No voice notes yet. You can write them on the character's page."
-        )}
-      </p>
+      {!type && (
+        <>
+          <h3 className="font-sans text-sm font-medium tracking-normal">
+            How {speaker.name} talks
+          </h3>
+          <p className="text-sm whitespace-pre-wrap text-muted-foreground">
+            {notes ? (
+              <InlineReferences projectSlug={projectSlug} text={notes} />
+            ) : (
+              "No voice notes yet. You can write them on the character's page."
+            )}
+          </p>
+        </>
+      )}
       <Link
-        href={entityPath(projectSlug, "CHARACTER", null, speaker.slug)}
+        href={entityPath(
+          projectSlug,
+          type ? "ITEM" : "CHARACTER",
+          type?.slug ?? null,
+          speaker.slug,
+        )}
         className="text-[13px] text-link underline underline-offset-2 hover:text-foreground"
       >
         Open {speaker.name}

@@ -30,6 +30,9 @@ export const CARD_GAP = 40;
  */
 const NEXT_KEY = "next";
 
+/** What a conversation's path for any other way is called beside endings. */
+const OTHERWISE = "Any other way";
+
 /** Names one path on the flowchart, whether or not it has been saved. */
 export interface PathKey {
   nodeId: string;
@@ -109,11 +112,10 @@ const unsavedNext = (nodeId: string): PathRow => ({
 });
 
 /**
- * What leaves a conversation card: a path per ending, then the one for when
- * it ends any other way. That one is the only way on while the conversation
- * has no endings, and is otherwise shown only when it leads somewhere.
+ * What leaves a conversation: a path per ending, then the one for when it ends
+ * any other way, which is the only way on while it has no endings.
  */
-function conversationRows(
+function allConversationRows(
   nodeId: string,
   paths: readonly QuestPath[],
 ): PathRow[] {
@@ -127,10 +129,26 @@ function conversationRows(
     ? rowFrom(nodeId, NEXT_KEY, saved)
     : unsavedNext(nodeId);
   if (endings.length === 0) return [otherwise];
-  return otherwise.toNodeId === null
-    ? endings
-    : [...endings, { ...otherwise, label: "Any other way" }];
+  return [...endings, { ...otherwise, label: OTHERWISE }];
 }
+
+/** Whether a path is a conversation's optional one, beside its endings. */
+export const isOtherwise = (row: PathRow) =>
+  row.key === NEXT_KEY && row.label === OTHERWISE;
+
+const pathsFrom = (quest: Pick<Quest, "paths">, nodeId: string) =>
+  quest.paths
+    .filter((path) => path.fromNodeId === nodeId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+/**
+ * Every path a conversation's panel can connect. pathRows leaves out the one
+ * for any other way beside endings until it leads somewhere.
+ */
+export const conversationRows = (
+  quest: Pick<Quest, "paths">,
+  nodeId: string,
+): PathRow[] => allConversationRows(nodeId, pathsFrom(quest, nodeId));
 
 /** The paths that leave a card, in the order it shows them. */
 export function pathRows(
@@ -139,9 +157,7 @@ export function pathRows(
 ): PathRow[] {
   const node = quest.nodes.find((n) => n.id === nodeId);
   if (!node) return [];
-  const paths = quest.paths
-    .filter((path) => path.fromNodeId === nodeId)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const paths = pathsFrom(quest, nodeId);
   switch (node.kind) {
     case "ENDING":
       return [];
@@ -154,7 +170,9 @@ export function pathRows(
         path.id === null ? [] : [rowFrom(nodeId, path.id, path)],
       );
     case "CONVERSATION":
-      return conversationRows(nodeId, paths);
+      return allConversationRows(nodeId, paths).filter(
+        (row) => !isOtherwise(row) || row.toNodeId !== null,
+      );
   }
 }
 

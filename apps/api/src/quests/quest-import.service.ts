@@ -49,7 +49,7 @@ import {
 } from "../references/reference-index";
 import { Visibility } from "../world-access/visibility";
 import { QUEST_FIELD_LIMITS } from "./field-limits";
-import { assertWorldHasQuests } from "./linked-records";
+import { assertWorldHasQuests, charactersAmong } from "./linked-records";
 import { QuestsService } from "./quests.service";
 
 /** The statuses of the 5e template's Quests type, as quest statuses. */
@@ -475,6 +475,9 @@ async function questValues(
     linkedIds(type.schema, values),
     Visibility.all(),
   );
+  const givers = await charactersAmong(db, projectId, [...entities.keys()], {
+    orOrganization: true,
+  });
   const request: { status: QuestStatus } & Partial<CreateQuestRequest> = {
     status: "PLANNED",
   };
@@ -488,7 +491,7 @@ async function questValues(
         return status !== undefined;
       }
       case "quest_giver":
-        if (entities.get(value)?.type !== "CHARACTER") return false;
+        if (!givers.has(value)) return false;
         request.giverId = value;
         return true;
       case "location":

@@ -59,6 +59,8 @@ export const CONVERSATION_ROWS: ChangeRows<Conversation, ConversationChange> = {
     const { parentId, goesToId } = input as ConversationLineInput;
     return [parentId, goesToId];
   },
+  // The API clears a moved line's outcome unless the move names it.
+  goesWith: { outcome: "parentId" },
 };
 
 /** The text an author typed in a change, to show while it isn't saved. */

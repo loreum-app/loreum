@@ -14,6 +14,7 @@ const releases = [
       "Draw a quest as a flowchart of steps, choices, conversations, and endings in tabletop and video game worlds",
       "Write conversations as an outline or a flowchart, with branching replies, skill checks that pass or fail, and named sections",
       "Try a quest or a conversation and pick replies to test each path",
+      "Mark a type of your own, such as droids or creatures, as characters who speak and give quests",
       "Show a quest when your players hear of it; they see its summary, giver, status, and reward, never the flowchart",
       "Make a work a novel, film, TV season, game, or campaign, with chapters, acts, episodes, missions, or adventures",
       "5e campaign worlds use the new Quests section, and existing ones can move their quests into it",

@@ -81,7 +81,7 @@ function Branch({
   line: ConversationLine;
   outcome?: CheckOutcome;
 }) {
-  const { snapshot, readOnly, add } = useConversation();
+  const { snapshot, readOnly, add, pick } = useConversation();
   const place = { parentId: line.id };
   const followers = followersAt(snapshot.tree, place);
   const offersReplies = followers[0]?.kind === "REPLY";
@@ -95,17 +95,20 @@ function Branch({
             <NextSteps place={place} />
           </div>
         )}
-        {offersReplies && !readOnly && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-1 text-muted-foreground"
-            onClick={() => add("REPLY", place)}
-          >
-            <Plus />
-            Add reply
-          </Button>
-        )}
+        {offersReplies &&
+          !readOnly &&
+          !pick &&
+          snapshot.newLineId !== line.id && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="mt-1 text-muted-foreground"
+              onClick={() => add("REPLY", place)}
+            >
+              <Plus />
+              Add reply
+            </Button>
+          )}
       </Card>
       {line.kind === "CHECK" ? (
         <ol aria-label="How the check goes">

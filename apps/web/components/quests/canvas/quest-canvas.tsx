@@ -30,7 +30,11 @@ import {
   type QuestNodeKind,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { AddCardMenuAt } from "@/components/quests/add-card-menu";
+import {
+  AddCardMenuAt,
+  type ScreenPoint,
+} from "@/components/quests/add-card-menu";
+import { CardMenuAt, hasCardMenu } from "@/components/quests/canvas/card-menu";
 import {
   CardActions,
   CardNode,
@@ -91,6 +95,10 @@ export interface QuestCanvasProps {
   editor: UndoableEditor;
   /** Reports single cards that became selected or unselected. */
   onToggleCards: (changes: { id: string; selected: boolean }[]) => void;
+  /** Selects a card alone, unless it is one of the selected cards. */
+  onPickCard: (nodeId: string) => void;
+  onOpenConversation: (slug: string) => void;
+  onAddOption: (nodeId: string) => void;
   onSelectPath: (path: PathKey) => void;
   onOpenPath: (path: PathKey) => void;
   onClear: () => void;
@@ -132,6 +140,9 @@ function Canvas({
   readOnly,
   editor,
   onToggleCards,
+  onPickCard,
+  onOpenConversation,
+  onAddOption,
   onSelectPath,
   onOpenPath,
   onClear,
@@ -149,8 +160,17 @@ function Canvas({
   const flow = useReactFlow<CardNodeType, PathEdgeType>();
   const container = useRef<HTMLDivElement>(null);
   const [locals, setLocals] = useState<LocalCards>(new Map());
-  /** A path let go over empty space, and where on the screen. */
-  const [dropped, setDropped] = useState<{ row: PathRow; point: Point }>();
+  /**
+   * Where on the screen to add a card, and the path that was let go there.
+   * A right click on empty space has no path.
+   */
+  const [adding, setAdding] = useState<{ row?: PathRow; point: ScreenPoint }>();
+  /** The menu keeps its card and place while it closes. */
+  const [menu, setMenu] = useState<{
+    open: boolean;
+    nodeId: string;
+    point: ScreenPoint;
+  }>({ open: false, nodeId: "", point: { x: 0, y: 0 } });
 
   const full = quest.nodes.length >= QUEST_LIMITS.nodes;
   const open = openPathOf(selection);
@@ -299,7 +319,7 @@ function Canvas({
     if (target) {
       if (target !== nodeId && target !== row.toNodeId) onConnect(row, target);
     } else if (under?.closest(".quest-flow") && !full) {
-      setDropped({ row, point: { x: point.clientX, y: point.clientY } });
+      setAdding({ row, point: { x: point.clientX, y: point.clientY } });
     }
   };
 
@@ -400,10 +420,29 @@ function Canvas({
     onAddAt(kind, { x: center.x - CARD_WIDTH / 2, y: center.y - 60 });
   };
 
-  const actions = useMemo(
-    () => ({ openPath: onOpenPath, addNext: onAddNext }),
-    [onOpenPath, onAddNext],
+  const openMenu = useCallback(
+    (nodeId: string, point: ScreenPoint) => {
+      onPickCard(nodeId);
+      setMenu({ open: true, nodeId, point });
+    },
+    [onPickCard],
   );
+  const actions = useMemo(
+    () => ({ openPath: onOpenPath, addNext: onAddNext, openMenu }),
+    [onOpenPath, onAddNext, openMenu],
+  );
+  const menuCard = cards.get(menu.nodeId);
+
+  /** Opens a card's menu instead of the browser's, when it has one. */
+  const handleCardContextMenu = (
+    event: { clientX: number; clientY: number; preventDefault: () => void },
+    nodeId: string | undefined,
+  ) => {
+    const node = cards.get(nodeId ?? "")?.node;
+    if (!node || !hasCardMenu(node, readOnly)) return;
+    event.preventDefault();
+    openMenu(node.id, { x: event.clientX, y: event.clientY });
+  };
 
   return (
     <div ref={container} className="relative size-full overflow-hidden">
@@ -423,6 +462,24 @@ function Canvas({
           onConnectEnd={handleConnectEnd}
           isValidConnection={({ source, target }) => source !== target}
           onPaneClick={onClear}
+          onNodeContextMenu={(event, node) =>
+            handleCardContextMenu(event, node.id)
+          }
+          onSelectionContextMenu={(event, selected) =>
+            handleCardContextMenu(event, selected[0]?.id)
+          }
+          onPaneContextMenu={(event) => {
+            if (readOnly || full) return;
+            event.preventDefault();
+            setAdding({ point: { x: event.clientX, y: event.clientY } });
+          }}
+          onNodeDoubleClick={(event, node) => {
+            const { conversation } = node.data.node;
+            // Two quick clicks on a button in the card are for the button.
+            const onButton = (event.target as Element).closest("button");
+            if (conversation && !onButton)
+              onOpenConversation(conversation.slug);
+          }}
           nodesDraggable={!readOnly}
           nodesConnectable={!readOnly}
           deleteKeyCode={null}
@@ -441,13 +498,29 @@ function Canvas({
         </ReactFlow>
       </CardActions.Provider>
       <AddCardMenuAt
-        point={dropped?.point ?? null}
-        onClose={() => setDropped(undefined)}
+        point={adding?.point ?? null}
+        onClose={() => setAdding(undefined)}
         onAdd={(kind) => {
-          if (!dropped) return;
-          const { x, y } = flow.screenToFlowPosition(dropped.point);
-          onAddNext(kind, dropped.row, { x, y: y - TITLE_LINE });
+          if (!adding) return;
+          const { x, y } = flow.screenToFlowPosition(adding.point);
+          const at = { x, y: y - TITLE_LINE };
+          if (adding.row) onAddNext(kind, adding.row, at);
+          else onAddAt(kind, at);
         }}
+      />
+      <CardMenuAt
+        open={menu.open && menuCard !== undefined}
+        point={menu.point}
+        node={menuCard?.node}
+        rows={menuCard?.rows ?? []}
+        count={selectedIds?.length ?? 1}
+        readOnly={readOnly}
+        full={full}
+        onClose={() => setMenu((now) => ({ ...now, open: false }))}
+        onOpenConversation={onOpenConversation}
+        onAddNext={onAddNext}
+        onAddOption={onAddOption}
+        onDelete={onDelete}
       />
       {!readOnly && (
         <div className="pointer-events-none absolute inset-x-4 top-4 flex xl:left-9 xl:top-5">

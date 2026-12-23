@@ -10,11 +10,18 @@ import type {
 } from "@/lib/quests/conversations-editor";
 
 /** A character who can speak, with how they talk. */
-export type SpeakingCharacter = QuestEntityRef & { voiceNotes: string | null };
+export type SpeakingCharacter = QuestEntityRef & {
+  voiceNotes: string | null;
+  /** The world's own type it belongs to; null for a Character. */
+  customType: { name: string; slug: string } | null;
+};
 
 /** What the author is choosing a line for: a new jump, or an existing one. */
 export type JumpPick =
   { kind: "new"; place: LinePlace } | { kind: "change"; jumpId: string };
+
+/** What a line is being chosen for: a jump's target, or a reply's new place. */
+export type LinePick = JumpPick | { kind: "move"; replyId: string };
 
 export type ConversationView = "outline" | "flowchart";
 
@@ -45,8 +52,8 @@ export interface ConversationContextValue {
   /** Collapses or shows what is under a reply or in a section. */
   toggleCollapsed: (lineId: string) => void;
 
-  pick: JumpPick | null;
-  startPick: (pick: JumpPick) => void;
+  pick: LinePick | null;
+  startPick: (pick: LinePick) => void;
   finishPick: (lineId: string) => void;
 
   /** How the lines are laid out. */

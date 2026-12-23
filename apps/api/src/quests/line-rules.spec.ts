@@ -196,6 +196,7 @@ describe("changing a conversation's lines", () => {
 
     expect(lines[0]).toMatchObject({ id: NEW_ID, kind: "SECTION" });
     expect(lines[1]).toMatchObject({ id: "greeting", parentId: NEW_ID });
+    expect(lines.find(({ id }) => id === "again")?.goesToId).toBe(NEW_ID);
   });
 
   it.each<[string, ConversationLineChange, string]>([

@@ -118,7 +118,7 @@ function Replies({
   lines: readonly ConversationLine[];
   depth: number;
 }) {
-  const { add, readOnly } = useConversation();
+  const { snapshot, add, readOnly, pick } = useConversation();
   const { list } = indents(depth);
   return (
     <div className={cn("mt-3.5 space-y-3.5", list)}>
@@ -129,7 +129,7 @@ function Replies({
           </li>
         ))}
       </ol>
-      {!readOnly && (
+      {!readOnly && !pick && snapshot.newLineId !== place.parentId && (
         <Button
           variant={depth === 0 ? "outline" : "ghost"}
           size="sm"

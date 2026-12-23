@@ -22,7 +22,11 @@ import {
 } from "@/components/storyboard/sortable";
 import { cn } from "@/lib/utils";
 import { CONVERSATION_TEXT_LIMITS } from "@/lib/quests/conversations-api";
-import { followersAt, quoted } from "@/lib/quests/conversations-tree";
+import {
+  followersAt,
+  moveUnderChange,
+  quoted,
+} from "@/lib/quests/conversations-tree";
 import { PhraseChip } from "../phrase-chip";
 import { PersonAvatar } from "../person-avatar";
 import { useConversation, useTypedText } from "./editor-context";
@@ -63,9 +67,9 @@ function RowControls({
   handle: DragHandleProps | null;
   className?: string;
 }) {
-  const { readOnly, selectedId, detailsInSheet, openDetails } =
+  const { readOnly, pick, selectedId, detailsInSheet, openDetails } =
     useConversation();
-  if (readOnly) return null;
+  if (readOnly || pick) return null;
   const selected = selectedId === line.id;
   const name = lineName(line);
   return (
@@ -190,10 +194,14 @@ const CHART_CARD = "border-border bg-card";
 
 /** A LINE: who says it, how, and what. */
 export function SpokenLine({ line }: { line: ConversationLine }) {
-  const { pick, finishPick, view } = useConversation();
+  const { snapshot, pick, finishPick, view } = useConversation();
   const { selected, rowProps } = useRow(line);
   const { rowRef, handle, moving, dropSide } = useMovable(line);
   const chart = view === "flowchart";
+  const pickable =
+    pick !== null &&
+    (pick.kind !== "move" ||
+      moveUnderChange(snapshot.tree, pick.replyId, line.id) !== null);
   return (
     <div
       {...rowProps}
@@ -248,10 +256,10 @@ export function SpokenLine({ line }: { line: ConversationLine }) {
           </div>
         )}
       </div>
-      {pick && (
+      {pickable && (
         <button
           type="button"
-          aria-label={`Go to ${lineName(line)}`}
+          aria-label={`${pick.kind === "move" ? "Move under" : "Go to"} ${lineName(line)}`}
           onClick={() => finishPick(line.id)}
           className="absolute inset-0 cursor-pointer rounded-xl border-2 border-dashed border-signal/60 hover:bg-signal/10 focus-visible:bg-signal/10 focus-visible:outline-2 focus-visible:outline-ring"
         />

@@ -116,6 +116,7 @@ export class TemplatesService {
               color: type.color,
               fieldSchema: resolveFields(type.fields, typeIds),
               showSheetOnWiki: type.showSheetOnWiki,
+              actsAsCharacter: type.actsAsCharacter,
             },
             audit,
           );
