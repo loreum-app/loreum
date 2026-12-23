@@ -147,13 +147,11 @@ export default function MembersDocsPage() {
         Pending invites appear on the Members page by address, as{" "}
         <Ui>Invited</Ui>, with when the link expires, and with a note if the
         email couldn&apos;t be sent. Each invite&apos;s actions menu offers{" "}
-        <Ui>Resend invite</Ui>, which emails a new link; <Ui>Copy link</Ui>,
-        which makes a new link for you to copy; and <Ui>Revoke invite</Ui>.
-        Loreum keeps only a scrambled copy of each link, so resending or copying
-        replaces the link, and the earlier one stops working. Inviting an
-        address again also replaces its pending invite. An invite holds a player
-        place until it is used, expires, or is revoked, which matters once a
-        plan limits the number of players (see{" "}
+        <Ui>Resend invite</Ui>, which emails the link again; <Ui>Copy link</Ui>;
+        and <Ui>Revoke invite</Ui>, after which the link stops working. Inviting
+        an address again also replaces its pending invite. An invite holds a
+        player place until it is used, expires, or is revoked, which matters
+        once a plan limits the number of players (see{" "}
         <DocLink href="#plan-limits">plan limits</DocLink>).
       </P>
       <P>

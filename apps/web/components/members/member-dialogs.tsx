@@ -136,7 +136,6 @@ export function InviteDialog({
         onOpenChange={onOpenChange}
         created={created}
         kind={world.kind}
-        made="new"
       />
     );
   }
@@ -350,22 +349,19 @@ export function InviteDialog({
 }
 
 /**
- * An invite's new link, shown once: after the invite is made ("new"), after
- * it is emailed again ("resent"), or after its link is replaced so the
- * inviter can copy it ("replaced"). Says whether Loreum emailed it.
+ * An invite's link, after the invite is made or emailed again. Says whether
+ * Loreum emailed it.
  */
 export function InviteLinkDialog({
   open = true,
   onOpenChange,
   created,
   kind,
-  made,
 }: {
   open?: boolean;
   onOpenChange: (open: boolean) => void;
   created: CreatedInvite;
   kind: WorldKind;
-  made: "new" | "resent" | "replaced";
 }) {
   const [copied, setCopied] = useState(false);
   const { invite } = created;
@@ -391,9 +387,7 @@ export function InviteLinkDialog({
           <DialogDescription>
             {created.emailSent
               ? "Loreum emailed them the link. If it doesn't arrive, you can copy it and send it yourself."
-              : made === "replaced"
-                ? `Copy this link and send it to ${address}. The link sent before stops working.`
-                : `Loreum can't send email from this server, so copy this link and send it to ${address}.`}{" "}
+              : `Loreum can't send email from this server, so copy this link and send it to ${address}.`}{" "}
             It expires on {formatDate(invite.expiresAt)}.
           </DialogDescription>
         </DialogHeader>

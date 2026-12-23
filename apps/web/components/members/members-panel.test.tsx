@@ -353,6 +353,7 @@ describe("MembersPanel", () => {
     isAdmin: false,
     email: "sam@example.com",
     character: null,
+    url: "http://localhost:3420/invite/lrmi_sam",
     sendFailed: false,
     expiresAt: "2026-12-24T00:00:00.000Z",
     createdAt: "2026-12-17T00:00:00.000Z",
@@ -486,7 +487,7 @@ describe("MembersPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("resends a pending invite with a new link", async () => {
+  it("resends a pending invite", async () => {
     const response = membersResponse(
       { userId: "dana", role: "OWNER", isAdmin: true },
       { invites: [SAM_INVITE] },
@@ -494,7 +495,7 @@ describe("MembersPanel", () => {
     mockedApi.mockImplementation(async (path, init) => {
       if (init?.method === "POST") {
         return {
-          url: "http://localhost:3420/invite/lrmi_new",
+          url: "http://localhost:3420/invite/lrmi_sam",
           invite: SAM_INVITE,
           emailSent: true,
         };
@@ -514,7 +515,7 @@ describe("MembersPanel", () => {
     );
     const confirm = await screen.findByRole("dialog");
     expect(confirm).toHaveTextContent(
-      "Loreum emails a new link to sam@example.com. The link sent before stops working.",
+      "Loreum emails the invite link to sam@example.com again.",
     );
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Resend invite" }),
@@ -526,7 +527,7 @@ describe("MembersPanel", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("invite-link")).toHaveTextContent(
-      "http://localhost:3420/invite/lrmi_new",
+      "http://localhost:3420/invite/lrmi_sam",
     );
     expect(mockedApi).toHaveBeenCalledWith(
       "/projects/saltmere/members/invites/inv-1/resend",
@@ -534,22 +535,15 @@ describe("MembersPanel", () => {
     );
   });
 
-  it("makes a new link to copy for a pending invite", async () => {
-    const response = membersResponse(
-      { userId: "dana", role: "OWNER", isAdmin: true },
-      { invites: [SAM_INVITE] },
+  it("copies a pending invite's link from its menu", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    serve(
+      membersResponse(
+        { userId: "dana", role: "OWNER", isAdmin: true },
+        { invites: [SAM_INVITE] },
+      ),
     );
-    mockedApi.mockImplementation(async (path, init) => {
-      if (init?.method === "POST") {
-        return {
-          url: "http://localhost:3420/invite/lrmi_copy",
-          invite: SAM_INVITE,
-          emailSent: false,
-        };
-      }
-      if (path === "/projects/saltmere/members") return response;
-      return [];
-    });
     renderPanel();
 
     fireEvent.click(
@@ -558,23 +552,12 @@ describe("MembersPanel", () => {
       }),
     );
     fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
-    const confirm = await screen.findByRole("dialog");
-    fireEvent.click(
-      within(confirm).getByRole("button", { name: "Make a new link" }),
-    );
 
-    expect(await screen.findByTestId("invite-link")).toHaveTextContent(
-      "http://localhost:3420/invite/lrmi_copy",
-    );
     expect(
-      screen.getByText(
-        /Copy this link and send it to sam@example\.com\. The link sent before stops working\./,
-      ),
+      await screen.findByRole("menuitem", { name: "Link copied" }),
     ).toBeInTheDocument();
-    expect(mockedApi).toHaveBeenCalledWith(
-      "/projects/saltmere/members/invites/inv-1/link",
-      { method: "POST" },
-    );
+    expect(writeText).toHaveBeenCalledWith(SAM_INVITE.url);
+    vi.unstubAllGlobals();
   });
 
   it("lets the owner make a GM link while every seat is taken, saying who can accept it", async () => {

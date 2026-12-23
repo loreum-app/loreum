@@ -1268,7 +1268,7 @@ Anyone with a role in the world. Returns `{ world, viewer, members, invites, all
 
 - `world` is `{ slug, name, kind }`, and `viewer` is `{ userId, role, isAdmin }`.
 - `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, and `overLimit`. `email` is null unless the caller has admin rights.
-- `invites` lists the pending invites, each with `id`, `role`, `isAdmin`, `email`, `character`, `sendFailed`, `expiresAt`, `createdAt`, and `createdBy`. `sendFailed` is true when the latest email with the invite's link could not be sent. It is empty unless the caller has admin rights.
+- `invites` lists the pending invites, each with `id`, `role`, `isAdmin`, `email`, `character`, `url`, `sendFailed`, `expiresAt`, `createdAt`, and `createdBy`. `url` is the invite link, or null when only the owner can manage the invite or when the server's `JWT_SECRET` changed after it was made; resending the invite then gives it a link again. `sendFailed` is true when the latest email with the invite's link could not be sent. It is empty unless the caller has admin rights.
 - `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. Until the Team plan is available, `teamPlanAvailable` and `includesAuthors` are false. `held` counts the places pending player invites hold. A null `total` or `limit` means no limit, as while billing is off.
 - `limitNotice` and each member's `overLimit` are described in [Plan limits](#plan-limits-for-members).
 
@@ -1288,17 +1288,13 @@ Admin rights. Invites one email address, for one use.
 | `isAdmin`       | boolean | no       | Author/GM invites: join with admin rights. True by default            |
 | `characterId`   | string  | no       | Player invites: a character of this world, by id, assigned on joining |
 
-**Response:** `{ invite, url, emailSent }`. `url` is the link; it is returned only here, and the API keeps only its hash. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Accepting it takes an account whose verified address is `email`, or a code emailed there (`POST /invites/:token/code`).
+**Response:** `{ invite, url, emailSent }`. `url` is the link, which the members list also returns. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Accepting it takes an account whose verified address is `email`, or a code emailed there (`POST /invites/:token/code`).
 
-A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or its link replaced is not sent.
+A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or replaced is not sent.
 
 #### `POST /projects/:projectSlug/members/invites/:inviteId/resend` - Built
 
-Admin rights; only the owner changes an Author/GM invite. Gives the invite a new link, so the earlier one stops working, and emails it as above. **Response:** `{ invite, url, emailSent }`. 404 for an invite that is no longer pending; 429 past the daily limits.
-
-#### `POST /projects/:projectSlug/members/invites/:inviteId/link` - Built
-
-Admin rights; only the owner changes an Author/GM invite. Gives the invite a new link for the caller to copy, without emailing it; the earlier link stops working. **Response:** `{ invite, url, emailSent: false }`.
+Admin rights; only the owner changes an Author/GM invite. Emails the invite's link again, as above. The link stays the same. **Response:** `{ invite, url, emailSent }`. 404 for an invite that is no longer pending; 429 past the daily limits.
 
 #### `DELETE /projects/:projectSlug/members/invites/:inviteId` - Built
 

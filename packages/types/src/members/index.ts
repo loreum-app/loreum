@@ -102,8 +102,7 @@ export interface MemberAbilities {
 export type UpdateMemberAbilitiesRequest = Partial<MemberAbilities>;
 
 /**
- * A live invite, for one address and one use. The link's token is shown
- * only when it is made, resent, or replaced.
+ * A live invite, for one address and one use.
  */
 export interface WorldInviteView {
   id: string;
@@ -116,6 +115,11 @@ export interface WorldInviteView {
    */
   email: string | null;
   character: MemberCharacter | null;
+  /**
+   * The invite link. Null for an invite the caller can't manage, and for one
+   * whose link the server can't work out again until the invite is resent.
+   */
+  url: string | null;
   /** The latest email with the link could not be sent; Loreum may still be retrying. */
   sendFailed: boolean;
   /** ISO date. */
@@ -240,14 +244,10 @@ export interface CreateInviteRequest {
   characterId?: string;
 }
 
-/**
- * A new invite link: from making an invite, resending it, or replacing its
- * link (POST .../invites/:id/resend and .../invites/:id/link). Any earlier
- * link to the invite stops working.
- */
+/** The answer to making an invite, or emailing one again. */
 export interface CreatedInvite {
   invite: WorldInviteView;
-  /** The invite link. Shown once; only its hash is stored. */
+  /** The invite link. */
   url: string;
   /** Loreum queued an email with the link to the invite's address. */
   emailSent: boolean;

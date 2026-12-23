@@ -106,8 +106,7 @@ export function inviteCodeEmail(message: {
 
 /**
  * Names the email that carries an invite's current link in outbound_emails
- * (its periodKey): a new link is a new email. Holds part of the link's hash,
- * never the link.
+ * (its periodKey). Holds part of the link's hash, never the link.
  */
 export function inviteSendKey(invite: {
   id: string;
@@ -118,9 +117,8 @@ export function inviteSendKey(invite: {
 
 /**
  * Whether a queued invite email still carries the invite's link: the invite
- * is open and its link is the one the email was made for. A resend, a copied
- * link, or a revocation makes an earlier email's link dead, so a try after
- * that sends nothing.
+ * is open and its link is the one the email was made for. A try after the
+ * invite was revoked, replaced, or used sends nothing.
  */
 @Injectable()
 export class CurrentInviteEmails {

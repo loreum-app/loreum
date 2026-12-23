@@ -681,10 +681,10 @@ describe("World members", () => {
       expect(sent).toEqual([]);
     });
 
-    it("resends an invite with a new link, and the old link stops working", async () => {
+    it("resends an invite with the same link", async () => {
       process.env.USER_EMAIL_ENABLED = "true";
       const sam = await signIn("Sam", { email: fresh("sam") });
-      const first = await invite(owner, { for: sam });
+      const token = await invite(owner, { for: sam });
       const { id } = await prisma.worldInvite.findFirstOrThrow({
         where: { projectId },
       });
@@ -694,39 +694,49 @@ describe("World members", () => {
         .expect(201);
 
       expect(res.body.emailSent).toBe(true);
+      expect(tokenOf(res.body.url)).toBe(token);
       expect(sent.map((m) => m.text.includes(res.body.url))).toEqual([
-        false,
+        true,
         true,
       ]);
-      const old = await as(sam, "post", `/v1/invites/${first}/accept`);
-      expect(old.status).toBe(404);
-      await as(
-        sam,
-        "post",
-        `/v1/invites/${tokenOf(res.body.url)}/accept`,
-      ).expect(201);
+      await as(sam, "post", `/v1/invites/${token}/accept`).expect(201);
     });
 
-    it("replaces an invite's link to copy without emailing it", async () => {
-      process.env.USER_EMAIL_ENABLED = "true";
-      const sam = await signIn("Sam", { email: fresh("sam") });
-      await invite(owner, { for: sam });
-      const { id } = await prisma.worldInvite.findFirstOrThrow({
-        where: { projectId },
-      });
-      sent = [];
+    it("lists a pending invite with its link, for everyone who can manage the invite", async () => {
+      const { body } = await as(owner, "post", members("/invites"))
+        .send({ role: "PLAYER", email: fresh("sam"), expiresInDays: 7 })
+        .expect(201);
 
-      const res = await as(owner, "post", members(`/invites/${id}/link`))
+      const list = await as(owner, "get", members()).expect(200);
+
+      expect(list.body.invites).toEqual([body.invite]);
+      expect(body.invite.url).toBe(body.url);
+    });
+
+    it("gives an invite whose link the server can't work out a link again when it is resent", async () => {
+      const email = fresh("sam");
+      const { id } = await prisma.worldInvite.create({
+        data: {
+          projectId,
+          role: "PLAYER",
+          email,
+          tokenHash: hashSecret("lrmi_from_another_secret"),
+          expiresAt: new Date(Date.now() + 86_400_000),
+          createdById: owner.userId,
+        },
+      });
+      const linkInList = async () =>
+        (await as(owner, "get", members()).expect(200)).body.invites[0].url;
+
+      expect(await linkInList()).toBeNull();
+      const res = await as(owner, "post", members(`/invites/${id}/resend`))
         .send()
         .expect(201);
 
-      expect(res.body.emailSent).toBe(false);
-      expect(sent).toEqual([]);
-      await as(
-        sam,
-        "post",
-        `/v1/invites/${tokenOf(res.body.url)}/accept`,
-      ).expect(201);
+      expect(await linkInList()).toBe(res.body.url);
+      await request(app.getHttpServer())
+        .get(`/v1/invites/${tokenOf(res.body.url)}`)
+        .expect(200);
     });
 
     it("limits the invite emails one address receives in a day", async () => {
@@ -772,13 +782,14 @@ describe("World members", () => {
       );
     });
 
-    it("skips a queued invite email on any try once its link was replaced or revoked", async () => {
+    it("skips a queued invite email on any try once its invite was replaced or revoked", async () => {
       process.env.USER_EMAIL_ENABLED = "true";
-      await invite(owner, { email: fresh("sam") });
+      const email = fresh("sam");
+      await invite(owner, { email });
+      await invite(owner, { email });
       const { id } = await prisma.worldInvite.findFirstOrThrow({
-        where: { projectId },
+        where: { projectId, revokedAt: null },
       });
-      await as(owner, "post", members(`/invites/${id}/resend`)).expect(201);
       const [stale, current] = sent;
       const send = vi
         .spyOn(module.get(OutboundMail), "send")
@@ -1296,7 +1307,7 @@ describe("World members", () => {
   });
 
   describe("making invites", () => {
-    it("shows the link once and stores only its hash, with the address lowercased", async () => {
+    it("returns the link and stores only its hash, with the address lowercased", async () => {
       const res = await as(owner, "post", members("/invites"))
         .send({ role: "PLAYER", email: " Sam@Example.COM ", expiresInDays: 7 })
         .expect(201);

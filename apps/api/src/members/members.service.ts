@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -35,7 +36,7 @@ import {
 } from "../billing/plan-limits.service";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
-import { generateSecret, hashSecret } from "../oauth/tokens";
+import { hashSecret } from "../oauth/tokens";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
 import {
@@ -53,13 +54,11 @@ import {
 } from "../auth/oauth/providers";
 import { addressLimitKey, InviteCodes } from "./invite-codes";
 import { inviteCodeEmail, inviteEmail, inviteSendKey } from "./invite-email";
+import { inviteToken } from "./invite-token";
 import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Prefix of invite tokens, so one pasted elsewhere is recognizable. */
-const INVITE_TOKEN_PREFIX = "lrmi_";
 
 /**
  * Invite emails one account may have Loreum send in a day, counting
@@ -184,7 +183,7 @@ export class MembersService {
         isAdmin: viewer.isAdmin,
       },
       members,
-      invites: await this.withSendFailures(invites),
+      invites: await this.inviteViews(viewer, invites),
       allowance,
       limitNotice: limits && {
         readOnlyAfter: limits.readOnlyAfter.toISOString(),
@@ -319,9 +318,8 @@ export class MembersService {
   /**
    * Invites one address, for one use, and emails it the link (see
    * deliverInvite). Admins invite players; only the owner invites
-   * Authors/GMs, who take a paid seat. The link is returned once and only
-   * its hash is stored. A live invite to the same address is revoked, and an
-   * address already in the world is refused. A player invite holds a place
+   * Authors/GMs, who take a paid seat. A live invite to the same address is
+   * revoked, and an address already in the world is refused. A player invite holds a place
    * from when it is made. An Author/GM invite holds no seat; accepting it
    * needs one unless the person has one already.
    */
@@ -342,7 +340,8 @@ export class MembersService {
       );
     }
     const email = dto.email;
-    const token = generateSecret(INVITE_TOKEN_PREFIX);
+    // Chosen here, since the link is worked out from it.
+    const id = randomUUID();
 
     const invite = await this.prisma.$transaction(async (tx) => {
       await lockAccount(tx, project.ownerId);
@@ -384,10 +383,11 @@ export class MembersService {
       if (sends) await this.reserveInviteEmail(viewer.principal.userId, email);
       return tx.worldInvite.create({
         data: {
+          id,
           projectId: project.id,
           role: dto.role,
           isAdmin: dto.role === "AUTHOR" ? (dto.isAdmin ?? true) : false,
-          tokenHash: hashSecret(token),
+          tokenHash: hashSecret(this.tokenFor(id)),
           characterId: dto.characterId ?? null,
           email,
           maxUses: 1,
@@ -401,23 +401,21 @@ export class MembersService {
     });
     // Only after the invite is committed, so an email never names a link
     // that doesn't exist.
-    return this.deliverInvite(invite, token, project);
+    return this.deliverInvite(invite, project);
   }
 
   /**
-   * Gives a live invite a new link, so any earlier one stops working, and
-   * emails it to the invite's address when `send` is true. Loreum keeps only
-   * a link's hash, so showing a link again means making a new one.
+   * Emails a live invite's link to its address again. The link stays the
+   * same, unless the server's secret changed since it was made: then the
+   * invite gets the link the current secret gives.
    */
-  async renewInvite(
+  async resendInvite(
     viewer: WorldViewer,
     inviteId: string,
-    send: boolean,
   ): Promise<CreatedInvite> {
     const { project } = viewer;
-    const token = generateSecret(INVITE_TOKEN_PREFIX);
     const invite = await this.prisma.$transaction(async (tx) => {
-      // Under the lock accept takes, so a link isn't replaced mid-acceptance.
+      // Under the lock accept takes, so an accepted invite isn't sent again.
       await lockAccount(tx, project.ownerId);
       const current = await tx.worldInvite.findFirst({
         where: { id: inviteId, projectId: project.id },
@@ -434,21 +432,16 @@ export class MembersService {
           `Only the world's owner can change ${withArticle(roleLabel(project.kind, "AUTHOR"))} invite.`,
         );
       }
-      if (send && this.config.mail.userEmailEnabled) {
+      if (this.config.mail.userEmailEnabled) {
         await this.reserveInviteEmail(viewer.principal.userId, current.email);
       }
       return tx.worldInvite.update({
         where: { id: current.id },
-        data: { tokenHash: hashSecret(token) },
+        data: { tokenHash: hashSecret(this.tokenFor(current.id)) },
         include: INVITE_INCLUDE,
       });
     });
-    if (send) return this.deliverInvite(invite, token, project);
-    return {
-      invite: inviteView(invite, false),
-      url: this.inviteUrl(token),
-      emailSent: false,
-    };
+    return this.deliverInvite(invite, project);
   }
 
   /** Stops a link working. Only the owner revokes an Author/GM link. */
@@ -987,23 +980,38 @@ export class MembersService {
       .then((rows) => rows.filter((row) => row.uses < row.maxUses));
   }
 
-  private inviteUrl(token: string): string {
-    return `${this.config.webUrl}/invite/${token}`;
+  private tokenFor(inviteId: string): string {
+    return inviteToken(this.config.jwt.secret, inviteId);
+  }
+
+  private inviteUrl(inviteId: string): string {
+    return `${this.config.webUrl}/invite/${this.tokenFor(inviteId)}`;
+  }
+
+  /**
+   * An invite's link, for someone who may manage the invite. Null for an
+   * invite whose link was made with another secret, until it is resent.
+   */
+  private linkFor(viewer: WorldViewer, invite: InviteRow): string | null {
+    if (invite.role === "AUTHOR" && viewer.role !== "OWNER") return null;
+    if (invite.email === null) return null;
+    return invite.tokenHash === hashSecret(this.tokenFor(invite.id))
+      ? this.inviteUrl(invite.id)
+      : null;
   }
 
   /**
    * Emails a committed invite's link to its address when the server sends
-   * email to users (USER_EMAIL_ENABLED), and returns the link to show once.
+   * email to users (USER_EMAIL_ENABLED), and returns the link.
    * The email job carries the link in its text, as the verification code's
    * does; the job is removed once sent (EMAIL_JOB_OPTIONS), and
    * outbound_emails records only the subject and the send key.
    */
   private deliverInvite(
     invite: InviteRow,
-    token: string,
     project: { name: string; kind: WorldKind },
   ): CreatedInvite {
-    const url = this.inviteUrl(token);
+    const url = this.inviteUrl(invite.id);
     const emailSent = this.config.mail.userEmailEnabled;
     if (emailSent) {
       this.events.emit(
@@ -1023,7 +1031,7 @@ export class MembersService {
         }),
       );
     }
-    return { invite: inviteView(invite, false), url, emailSent };
+    return { invite: inviteView(invite, url, false), url, emailSent };
   }
 
   /**
@@ -1094,8 +1102,9 @@ export class MembersService {
     }
   }
 
-  /** Each live invite, and whether its latest email failed to send. */
-  private async withSendFailures(
+  /** Each live invite, with its link and whether its latest email failed to send. */
+  private async inviteViews(
+    viewer: WorldViewer,
     invites: InviteRow[],
   ): Promise<WorldInviteView[]> {
     if (invites.length === 0) return [];
@@ -1109,7 +1118,11 @@ export class MembersService {
     });
     const keys = new Set(failed.map((row) => row.periodKey));
     return invites.map((invite) =>
-      inviteView(invite, keys.has(inviteSendKey(invite))),
+      inviteView(
+        invite,
+        this.linkFor(viewer, invite),
+        keys.has(inviteSendKey(invite)),
+      ),
     );
   }
 
@@ -1305,13 +1318,18 @@ function memberView(
   };
 }
 
-function inviteView(row: InviteRow, sendFailed: boolean): WorldInviteView {
+function inviteView(
+  row: InviteRow,
+  url: string | null,
+  sendFailed: boolean,
+): WorldInviteView {
   return {
     id: row.id,
     role: row.role,
     isAdmin: row.role === "AUTHOR" && row.isAdmin,
     email: row.email,
     character: row.character,
+    url,
     sendFailed,
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),

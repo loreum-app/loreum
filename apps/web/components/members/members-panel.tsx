@@ -51,8 +51,7 @@ type Pending =
   | { kind: "admin"; member: WorldMemberView; on: boolean }
   | { kind: "remove"; member: WorldMemberView }
   | { kind: "revoke"; invite: WorldInviteView }
-  | { kind: "resend"; invite: WorldInviteView }
-  | { kind: "relink"; invite: WorldInviteView };
+  | { kind: "resend"; invite: WorldInviteView };
 
 /**
  * The world's members page: everyone in the world, live invite links, and
@@ -67,10 +66,7 @@ export function MembersPanel() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [assigning, setAssigning] = useState<WorldMemberView | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [newLink, setNewLink] = useState<{
-    created: CreatedInvite;
-    made: "resent" | "replaced";
-  } | null>(null);
+  const [resent, setResent] = useState<CreatedInvite | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [keepError, setKeepError] = useState<string | null>(null);
 
@@ -269,11 +265,7 @@ export function MembersPanel() {
               >
                 Resend invite
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => setPending({ kind: "relink", invite })}
-              >
-                Copy link
-              </DropdownMenuItem>
+              {invite.url && <CopyLinkItem url={invite.url} />}
               <DropdownMenuSeparator />
             </>
           )}
@@ -559,25 +551,47 @@ export function MembersPanel() {
           onClose={() => setPending(null)}
           change={change}
           memberUrl={memberUrl}
-          onNewLink={async (invite, made) => {
-            const created = await api<CreatedInvite>(
-              `/projects/${world.slug}/members/invites/${invite.id}/${made === "resent" ? "resend" : "link"}`,
-              { method: "POST" },
+          onResend={async (invite) => {
+            setResent(
+              await api<CreatedInvite>(
+                `/projects/${world.slug}/members/invites/${invite.id}/resend`,
+                { method: "POST" },
+              ),
             );
-            setNewLink({ created, made });
             await load();
           }}
         />
       )}
-      {newLink && (
+      {resent && (
         <InviteLinkDialog
-          created={newLink.created}
+          created={resent}
           kind={world.kind}
-          made={newLink.made}
-          onOpenChange={(open) => !open && setNewLink(null)}
+          onOpenChange={(open) => !open && setResent(null)}
         />
       )}
     </div>
+  );
+}
+
+/** Copies an invite's link and says so in the menu, which stays open. */
+function CopyLinkItem({ url }: { url: string }) {
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  };
+  return (
+    <DropdownMenuItem closeOnClick={false} onClick={() => void copy()}>
+      {result === "copied"
+        ? "Link copied"
+        : result === "failed"
+          ? "Couldn't copy the link"
+          : "Copy link"}
+    </DropdownMenuItem>
   );
 }
 
@@ -590,7 +604,7 @@ function PendingChange({
   onClose,
   change,
   memberUrl,
-  onNewLink,
+  onResend,
 }: {
   pending: Pending;
   data: WorldMembersResponse;
@@ -600,10 +614,7 @@ function PendingChange({
   onClose: () => void;
   change: (path: string, init: RequestInit) => Promise<void>;
   memberUrl: (m: WorldMemberView, suffix?: string) => string;
-  onNewLink: (
-    invite: WorldInviteView,
-    made: "resent" | "replaced",
-  ) => Promise<void>;
+  onResend: (invite: WorldInviteView) => Promise<void>;
 }) {
   const { world } = data;
   const author = roleLabel(world.kind, "AUTHOR");
@@ -633,21 +644,16 @@ function PendingChange({
       </ConfirmMemberDialog>
     );
   }
-  if (pending.kind === "resend" || pending.kind === "relink") {
+  if (pending.kind === "resend") {
     const { invite } = pending;
-    const resend = pending.kind === "resend";
     return (
       <ConfirmMemberDialog
-        title={resend ? "Resend invite" : "Copy invite link"}
-        confirmLabel={resend ? "Resend invite" : "Make a new link"}
+        title="Resend invite"
+        confirmLabel="Resend invite"
         onOpenChange={close}
-        onConfirm={() => onNewLink(invite, resend ? "resent" : "replaced")}
+        onConfirm={() => onResend(invite)}
       >
-        <p>
-          {resend
-            ? `Loreum emails a new link to ${invite.email}. The link sent before stops working.`
-            : `Loreum shows each link only once, so this makes a new link for ${invite.email} to copy. The link sent before stops working.`}
-        </p>
+        <p>Loreum emails the invite link to {invite.email} again.</p>
       </ConfirmMemberDialog>
     );
   }

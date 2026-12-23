@@ -441,7 +441,7 @@ note and needs a maintenance window.
   address, with any +tag removed) and invite code limits (10 per address, 10 per
   account, 5 per account to one address) are counted in Redis like the request
   limits, and allow everything while Redis is unavailable. A queued invite
-  email whose invite was revoked or whose link was replaced is skipped on
+  email whose invite was revoked or replaced is skipped on
   its next try. Sent email jobs are removed from
   the queue at once, since their text holds the link or code; a job that
   fails every try stays in the failed set for 30 days.
