@@ -141,7 +141,7 @@ describe("the Quests section", () => {
       if (!dryRun) moved = true;
       return {
         dryRun,
-        type: { name: "Quests", slug: "quests" },
+        type: dryRun && moved ? null : { name: "Quests", slug: "quests" },
         quests: [
           {
             entityId: "e1",
@@ -173,7 +173,7 @@ describe("the Quests section", () => {
       await screen.findByRole("button", { name: "Move 1 quest here" }),
     );
     fireEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", {
+      await within(await screen.findByRole("dialog")).findByRole("button", {
         name: /^Move/,
       }),
     );

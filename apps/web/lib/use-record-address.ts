@@ -17,13 +17,28 @@ const lastSegment = (path: string) => path.split("/").at(-1) ?? "";
  */
 export function useRecordAddress(): {
   slug: string;
+  /**
+   * Another number whenever the page goes to a record, which can have the
+   * slug asked for before, once the record that had it was renamed.
+   */
+  visit: number;
   follow: (slug: string, href: string) => void;
 } {
   const shown = lastSegment(useDecodedPathname());
-  // The slug asked for, and every slug the same record has had since.
-  const [address, setAddress] = useState({ slug: shown, known: [shown] });
-  if (!address.known.includes(shown)) {
-    setAddress({ slug: shown, known: [shown] });
+  const [address, setAddress] = useState({
+    slug: shown,
+    visit: 0,
+    shown,
+    // Slugs from `follow` that the router doesn't report yet, oldest first.
+    coming: [] as string[],
+  });
+  if (shown !== address.shown) {
+    const at = address.coming.indexOf(shown);
+    setAddress(
+      at < 0
+        ? { slug: shown, visit: address.visit + 1, shown, coming: [] }
+        : { ...address, shown, coming: address.coming.slice(at + 1) },
+    );
   }
 
   const follow = useCallback(
@@ -31,11 +46,11 @@ export function useRecordAddress(): {
       if (window.location.pathname === href) return;
       setAddress((current) => ({
         ...current,
-        known: [...current.known, slug],
+        coming: [...current.coming, slug],
       }));
       window.history.replaceState(null, "", href);
     },
     [setAddress],
   );
-  return { slug: address.slug, follow };
+  return { slug: address.slug, visit: address.visit, follow };
 }

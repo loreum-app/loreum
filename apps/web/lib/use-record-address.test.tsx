@@ -25,6 +25,20 @@ it("shows a renamed record's address and keeps asking for the slug it loaded", (
   expect(result.current.slug).toBe("the-quiet-relay");
 });
 
+it("loads another record that took the renamed one's old slug", () => {
+  const { result, rerender } = renderHook(() => useRecordAddress());
+  const { visit } = result.current;
+  const loud = "/projects/reach/quests/the-loud-relay";
+  act(() => result.current.follow("the-loud-relay", loud));
+  pathname = loud;
+  rerender();
+  expect(result.current.visit).toBe(visit);
+  pathname = "/projects/reach/quests/the-quiet-relay";
+  rerender();
+  expect(result.current.slug).toBe("the-quiet-relay");
+  expect(result.current.visit).not.toBe(visit);
+});
+
 it("asks for the new slug when the page is opened again", () => {
   pathname = "/projects/reach/quests/the-loud-relay";
   const { result } = renderHook(() => useRecordAddress());

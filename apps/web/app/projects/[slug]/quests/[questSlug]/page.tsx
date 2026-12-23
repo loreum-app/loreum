@@ -25,7 +25,7 @@ type Load =
 
 export default function QuestPage() {
   const { slug } = useRouteParams<{ slug: string }>();
-  const { slug: questSlug, follow } = useRecordAddress();
+  const { slug: questSlug, visit, follow } = useRecordAddress();
   const [load, setLoad] = useState<Load>({ status: "loading" });
 
   const request = useCallback(
@@ -48,7 +48,7 @@ export default function QuestPage() {
     return () => {
       current = false;
     };
-  }, [request]);
+  }, [request, visit]);
 
   // The editor names its own page, since a rename there changes the name.
   useBreadcrumbLabel(

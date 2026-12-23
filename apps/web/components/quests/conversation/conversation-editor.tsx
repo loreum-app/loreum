@@ -42,10 +42,11 @@ import {
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
-import { clearDraft, draftKey, readDraft, writeDraft } from "@/lib/drafts";
+import { clearRecordDrafts, draftKey } from "@/lib/drafts";
 import { playedAtTable } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
-import { isUnsavedChanges, type QueueNotice } from "@/lib/quests/change-queue";
+import { findAgain, listConversations } from "@/lib/quests/api";
+import type { QueueNotice } from "@/lib/quests/change-queue";
 import {
   conversationHref,
   deleteConversation,
@@ -57,6 +58,7 @@ import {
 import {
   isLineChange,
   typedInConversation,
+  type ConversationChange,
 } from "@/lib/quests/conversations-changes";
 import {
   createConversationEditor,
@@ -76,6 +78,7 @@ import {
   speakersIn,
   type Deletion,
 } from "@/lib/quests/conversations-tree";
+import { NO_DRAFT, openUnsavedDraft } from "@/lib/quests/unsaved-draft";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { PersonAvatar } from "../person-avatar";
@@ -107,19 +110,28 @@ function openSession(
   conversation: Conversation,
   readOnly: boolean,
 ): { editor: ConversationEditorState; people: Map<string, QuestEntityRef> } {
-  const key = draftKey(projectId, conversation.id, "lines");
-  const draft = readOnly ? undefined : readDraft(key);
+  const draft = readOnly
+    ? NO_DRAFT
+    : openUnsavedDraft<ConversationChange>(
+        draftKey(projectId, conversation.id, "lines"),
+        isLineChange,
+      );
   const people = new Map<string, QuestEntityRef>();
   const editor = createConversationEditor({
     conversation,
     speakerOf: (id) => people.get(id) ?? null,
-    draft: isUnsavedChanges(draft, isLineChange) ? draft : [],
+    draft: draft.found,
     storage: {
       save: (slug, change) => saveConversation(projectSlug, slug, change),
       undo: (entryId) => undoHistoryEntry(projectSlug, entryId),
-      reload: (slug) => fetchConversation(projectSlug, slug),
-      writeDraft: (changes) => writeDraft(key, changes),
-      clearDraft: () => clearDraft(key),
+      reload: (record) =>
+        findAgain(
+          record,
+          (slug) => fetchConversation(projectSlug, slug),
+          () => listConversations(projectSlug),
+        ),
+      writeDraft: draft.write,
+      clearDraft: () => clearRecordDrafts([conversation.id]),
     },
   });
   return { editor, people };

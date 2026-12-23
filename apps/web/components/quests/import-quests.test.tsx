@@ -53,19 +53,32 @@ const PREVIEW: QuestImportResult = {
   brokenFormulas: [],
 };
 
-/** Answers the dry run with `preview`, and the move with `move`. */
+const NOTHING_LEFT: QuestImportResult = {
+  ...PREVIEW,
+  type: null,
+  quests: [],
+  fields: [],
+  changedRecords: 0,
+};
+
+/**
+ * Answers the dry run with `preview` until the move, which leaves nothing
+ * unless `move` does something else.
+ */
 function serve(
   preview: QuestImportResult,
-  move: () => Promise<QuestImportResult> = async () => ({
-    ...preview,
-    dryRun: false,
-  }),
+  move?: () => Promise<QuestImportResult>,
 ) {
+  let current = preview;
   vi.mocked(api).mockImplementation((async (
     _path: string,
     init?: RequestInit,
-  ) =>
-    JSON.parse(String(init?.body)).dryRun ? preview : move()) as typeof api);
+  ) => {
+    if (JSON.parse(String(init?.body)).dryRun) return current;
+    if (move) return move();
+    current = NOTHING_LEFT;
+    return { ...preview, dryRun: false };
+  }) as typeof api);
 }
 
 /** What was posted, in order: "dry run" or "move". */
@@ -91,7 +104,16 @@ async function openDialog() {
   fireEvent.click(
     await screen.findByRole("button", { name: /^Move \d+ quests? here$/ }),
   );
-  return screen.findByRole("dialog");
+  return checkedDialog();
+}
+
+/** The dialog, once it has checked what is there now. */
+async function checkedDialog() {
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() =>
+    expect(within(dialog).queryByText("Checking...")).toBeNull(),
+  );
+  return dialog;
 }
 
 beforeEach(() => {
@@ -160,7 +182,7 @@ describe("ImportQuests", () => {
       "Mira: Obsession",
       "Characters: Prize",
     ]);
-    expect(requests()).toEqual(["dry run"]);
+    expect(requests()).toEqual(["dry run", "dry run"]);
   });
 
   it("moves the quests once the author confirms, and tells the page", async () => {
@@ -173,8 +195,59 @@ describe("ImportQuests", () => {
     );
 
     await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
-    expect(requests()).toEqual(["dry run", "move"]);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(requests()).toEqual(["dry run", "dry run", "move", "dry run"]);
+  });
+
+  it("shows what is there when the dialog opens, not when the page did", async () => {
+    serve(PREVIEW);
+    renderBanner();
+    await screen.findByRole("button", { name: "Move 2 quests here" });
+    serve({ ...PREVIEW, quests: [item({ name: "Added since" })] });
+    const dialog = await openDialog();
+
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((row) => row.textContent),
+    ).toEqual(["Added sinceActive"]);
+    expect(
+      within(dialog).getByRole("button", { name: "Move 1 quest" }),
+    ).toBeEnabled();
+  });
+
+  it("can't move anything until it knows what is there", async () => {
+    serve(PREVIEW);
+    renderBanner();
+    await screen.findByRole("button", { name: "Move 2 quests here" });
+    vi.mocked(api).mockRejectedValue(new TypeError("Failed to fetch"));
+    const dialog = await openDialog();
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Couldn't check the old records. Close this and try again.",
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Move 2 quests" }),
+    ).toBeDisabled();
+  });
+
+  it("offers what is left after a move", async () => {
+    const left = { ...PREVIEW, quests: [item({ name: "Added since" })] };
+    serve(PREVIEW, async () => {
+      serve(left);
+      return { ...PREVIEW, dryRun: false };
+    });
+    const { onImported } = renderBanner();
+    const dialog = await openDialog();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Move 2 quests" }),
+    );
+
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
+    expect(
+      await screen.findByRole("button", { name: "Move 1 quest here" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("offers to remove an old type that has no records", async () => {
@@ -183,7 +256,7 @@ describe("ImportQuests", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove the old type" }),
     );
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await checkedDialog();
 
     expect(dialog).toHaveTextContent(
       "These fields will refer to quests: Sessions: Quest.",
@@ -192,12 +265,12 @@ describe("ImportQuests", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
-    expect(requests()).toEqual(["dry run", "move"]);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
-  it("keeps the dialog open with the reason when the move is refused", async () => {
+  it("keeps the dialog open with the reason and what is there now when the move is refused", async () => {
     serve(PREVIEW, async () => {
+      serve({ ...PREVIEW, quests: [item({ name: "Renamed since" })] });
       throw new ApiError(409, null, "Another change is in progress.");
     });
     const { onImported } = renderBanner();
@@ -210,6 +283,7 @@ describe("ImportQuests", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Another change is in progress.",
     );
+    expect(await within(dialog).findByText("Renamed since")).toBeVisible();
     expect(onImported).not.toHaveBeenCalled();
   });
 });
