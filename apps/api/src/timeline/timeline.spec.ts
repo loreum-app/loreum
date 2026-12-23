@@ -961,7 +961,10 @@ describe("Timeline (integration)", () => {
                count(*) FILTER (
                  WHERE objid = (hashtext(${eraKey})::bigint & 4294967295)::oid
                ) AS on_era
-        FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND pid IN (
+            SELECT pid FROM pg_stat_activity WHERE datname = current_database())`;
       if (
         Number(rows[0]!.total) === count &&
         Number(rows[0]!.on_era) >= onEra

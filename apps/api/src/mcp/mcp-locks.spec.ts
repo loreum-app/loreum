@@ -103,10 +103,14 @@ describe("Concurrent writes and renames (integration)", () => {
   };
 
   /** Resolves once another session is waiting for a lock. */
+  // pg_locks covers the whole server, where other test runs wait too.
   async function someoneWaits() {
     for (let i = 0; i < 200; i++) {
       const [row] = await prisma.$queryRaw<{ waiting: bigint }[]>`
-        SELECT count(*) AS waiting FROM pg_locks WHERE NOT granted`;
+        SELECT count(*) AS waiting FROM pg_locks
+        WHERE NOT granted
+          AND pid IN (
+            SELECT pid FROM pg_stat_activity WHERE datname = current_database())`;
       if ((row?.waiting ?? 0n) > 0n) return;
       await sleep(25);
     }
