@@ -5,11 +5,14 @@ import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { InlineReferences } from "@/components/references/inline-references";
+import { TYPING_PAUSE_MS } from "@/lib/quests/change-queue";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
 /**
- * Text being typed, saved as one change when the person leaves the field or
- * the field goes away, such as when they select another card.
+ * Text being typed. It is saved after a pause, when the person leaves the
+ * field, and when the field or the page goes away. The field keeps showing
+ * what was typed until the person leaves it. `onSave` receives trimmed text
+ * that differs from the saved text.
  */
 function useDraft(saved: string, onSave: (text: string) => void) {
   const [draft, setDraftState] = useState<string | null>(null);
@@ -18,24 +21,47 @@ function useDraft(saved: string, onSave: (text: string) => void) {
     latest.current = { draft: latest.current.draft, saved, onSave };
   });
 
-  const setDraft = useCallback((text: string | null) => {
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const send = useCallback(() => {
+    clearTimeout(pause.current);
+    const { draft: text, saved: before, onSave: save } = latest.current;
+    if (text !== null && text.trim() !== before.trim()) save(text.trim());
+  }, []);
+  const keep = useCallback((text: string | null) => {
     latest.current.draft = text;
     setDraftState(text);
   }, []);
+  const setDraft = useCallback(
+    (text: string) => {
+      keep(text);
+      clearTimeout(pause.current);
+      pause.current = setTimeout(send, TYPING_PAUSE_MS);
+    },
+    [keep, send],
+  );
   const save = useCallback(() => {
-    const { draft: text, saved: before, onSave: send } = latest.current;
-    setDraft(null);
-    if (text !== null && text !== before) send(text);
-  }, [setDraft]);
+    send();
+    keep(null);
+  }, [keep, send]);
 
-  useEffect(() => () => save(), [save]);
-  useUnsavedChangesGuard(draft !== null && draft !== saved, () =>
-    setDraft(null),
+  useEffect(() => {
+    window.addEventListener("pagehide", send);
+    return () => {
+      window.removeEventListener("pagehide", send);
+      save();
+    };
+  }, [save, send]);
+  useUnsavedChangesGuard(
+    draft !== null && draft.trim() !== saved.trim(),
+    () => {
+      clearTimeout(pause.current);
+      keep(null);
+    },
   );
   return { text: draft ?? saved, setDraft, save };
 }
 
-/** A one-line field with its label above, saved when the person leaves it. */
+/** A one-line field with its label above. */
 export function DraftInput({
   id,
   label,
@@ -61,8 +87,7 @@ export function DraftInput({
   autoFocus?: boolean;
 }) {
   const field = useDraft(value, (text) => {
-    const trimmed = text.trim();
-    if (trimmed !== value && (trimmed || !required)) onSave(trimmed);
+    if (text || !required) onSave(text);
   });
   if (readOnly) {
     return value ? (
@@ -97,7 +122,7 @@ export function DraftInput({
   );
 }
 
-/** A long text field, saved when the person leaves it. */
+/** A long text field with its label above. */
 export function DraftText({
   id,
   label,
@@ -118,7 +143,7 @@ export function DraftText({
   rows?: number;
   placeholder?: string;
 }) {
-  const field = useDraft(value ?? "", (text) => onSave(text.trim() || null));
+  const field = useDraft(value ?? "", (text) => onSave(text || null));
   if (readOnly) {
     return value ? (
       <div>

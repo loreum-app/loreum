@@ -6,7 +6,6 @@ import {
   applyFlowChange,
   connect,
   deadEnds,
-  dependsOn,
   freePosition,
   moveCards,
   newClientId,
@@ -323,30 +322,5 @@ describe("paths that lead nowhere yet", () => {
     );
     expect(deadEnds(connected)).toEqual([]);
     expect(nextDeadEnd(connected, null)).toBeNull();
-  });
-});
-
-describe("a change that follows a failed one", () => {
-  const failed = {
-    nodes: [{ id: "new-card", kind: "STEP" as const }],
-    paths: [{ id: "new-path", fromNodeId: "new-card" }],
-  };
-
-  it("depends on it when it uses a card or path the failed one created", () => {
-    const quest = quietRelay();
-    expect(
-      [
-        { nodes: [{ id: "new-card", title: "Later" }] },
-        { paths: [{ id: "p-cut", toNodeId: "new-card" }] },
-        { paths: [{ id: "new-path", label: "Later" }] },
-        { deleteNodeIds: ["new-card"] },
-      ].map((change) => dependsOn(change, failed, quest)),
-    ).toEqual([true, true, true, true]);
-  });
-
-  it("doesn't depend on it when it changes something else", () => {
-    expect(
-      dependsOn({ nodes: [{ id: "fenn", x: 4 }] }, failed, quietRelay()),
-    ).toBe(false);
   });
 });

@@ -37,6 +37,7 @@ let sent: unknown[];
 let refusal: ApiError | null;
 
 beforeEach(() => {
+  localStorage.clear();
   // A phone, which shows the cards as a list.
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("max-width"),
@@ -87,7 +88,7 @@ beforeEach(() => {
 async function renderEditor({ readOnly = false } = {}) {
   render(
     <WorldProvider readOnly={readOnly}>
-      <QuestEditor initial={stored} />
+      <QuestEditor initial={stored} followAddress={() => undefined} />
     </WorldProvider>,
   );
   await waitFor(() =>
@@ -144,6 +145,45 @@ describe("a quest on a phone", () => {
     await waitFor(() =>
       expect(sent).toEqual([{ nodes: [{ id: "fly", title: "Fly out" }] }]),
     );
+  });
+
+  it("keeps typed text that couldn't be saved, and saves it on a second try", async () => {
+    refusal = new ApiError(500, null, "");
+    await renderEditor();
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "A long night in the dark" } });
+    fireEvent.blur(title);
+
+    const alert = await screen.findByRole("alert", { hidden: true });
+    expect(alert).toHaveTextContent("A long night in the dark");
+    expect(alert).toHaveTextContent(/^Couldn't save your latest changes\./);
+    refusal = null;
+    fireEvent.click(
+      within(alert).getByRole("button", {
+        name: "Save them again",
+        hidden: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(stored.nodes.find((node) => node.id === "fly")?.title).toBe(
+        "A long night in the dark",
+      ),
+    );
+    expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+  });
+
+  it("saves text after a pause in typing, while the field keeps it", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Fly out " } });
+    await waitFor(
+      () =>
+        expect(sent).toEqual([{ nodes: [{ id: "fly", title: "Fly out" }] }]),
+      { timeout: 3000 },
+    );
+    expect(title).toHaveValue("Fly out ");
   });
 
   it("says where a condition becomes true", async () => {
@@ -229,7 +269,7 @@ describe("a quest on a phone", () => {
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't save that change. This world is read-only.",
+      "Couldn't save your latest changes. This world is read-only.",
     );
     expect(button(/^Ending\s?Job refused$/)).toBeInTheDocument();
   });

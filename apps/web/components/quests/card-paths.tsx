@@ -45,7 +45,8 @@ export interface CardPathsProps {
   /** The path whose fields are open. */
   openPath: PathKey | null;
   onOpenPath: (path: PathKey | null) => void;
-  onChange: (change: QuestFlowChange, done?: string) => void;
+  /** False when the change can't be made. */
+  onChange: (change: QuestFlowChange, done?: string) => boolean;
   onConnect: (row: PathRow, toNodeId: string | null) => void;
   onAddCard: (kind: QuestNodeKind, from: PathRow) => void;
   readOnly: boolean;
@@ -145,8 +146,8 @@ function Options({
             variant="ghost"
             onClick={() => {
               const { change, pathId } = addOption(quest, node.id);
-              onChange(change);
-              onOpenPath({ nodeId: node.id, key: pathId });
+              if (onChange(change))
+                onOpenPath({ nodeId: node.id, key: pathId });
             }}
           >
             <Plus />

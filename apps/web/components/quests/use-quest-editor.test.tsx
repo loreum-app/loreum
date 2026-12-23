@@ -30,6 +30,7 @@ let refusal: ApiError | null;
 let entries: number;
 
 beforeEach(() => {
+  localStorage.clear();
   stored = quietRelay();
   sent = [];
   refusal = null;
@@ -61,7 +62,13 @@ beforeEach(() => {
 function renderEditor() {
   const initial = stored;
   return renderHook(() =>
-    useQuestEditor({ projectSlug: "reach", initial, lookups }),
+    useQuestEditor({
+      projectId: "project-1",
+      projectSlug: "reach",
+      initial,
+      lookups,
+      readOnly: false,
+    }),
   );
 }
 
@@ -76,7 +83,7 @@ const rename = (id: string, title: string) => ({
 describe("editing a quest", () => {
   it("shows a change before it is saved", async () => {
     const { result } = renderEditor();
-    act(() => result.current.change(rename("fly", "Fly out")));
+    act(() => void result.current.change(rename("fly", "Fly out")));
 
     expect(titleOf(result.current.quest, "fly")).toBe("Fly out");
     expect(titleOf(stored, "fly")).toBe("Fly to Relay Nine");
@@ -120,10 +127,85 @@ describe("editing a quest", () => {
       expect(titleOf(result.current.quest, "fly")).toBe("Fly to Relay Nine"),
     );
     expect(titleOf(result.current.quest, "board")).toBe("Kept");
-    expect(result.current.notice).toMatchObject({
-      tone: "error",
-      message: "Couldn't save that change. This world is read-only.",
+    expect(result.current.failed).toEqual([
+      {
+        id: expect.any(Number),
+        message: "Couldn't save your latest changes. This world is read-only.",
+        changes: [{ change: rename("fly", "Refused"), sent: false }],
+      },
+    ]);
+    act(() => result.current.retry(result.current.failed[0]!.id));
+    await waitFor(() => expect(titleOf(stored, "fly")).toBe("Refused"));
+    expect(result.current.failed).toEqual([]);
+  });
+
+  it("offers on the next visit what couldn't be saved, until it is discarded", async () => {
+    refusal = new ApiError(500, null, "");
+    const first = renderEditor();
+    act(() => void first.result.current.change(rename("fly", "Fly out")));
+    await waitFor(() => expect(first.result.current.failed).toHaveLength(1));
+    first.unmount();
+
+    const second = renderEditor();
+    expect(titleOf(second.result.current.quest, "fly")).toBe(
+      "Fly to Relay Nine",
+    );
+    expect(second.result.current.failed).toMatchObject([
+      {
+        message: "Some changes from your last visit weren't saved.",
+        changes: [{ change: rename("fly", "Fly out") }],
+      },
+    ]);
+    act(() => second.result.current.discardAll());
+    second.unmount();
+    expect(renderEditor().result.current.failed).toEqual([]);
+  });
+
+  it("doesn't offer a change that was saved just before the page closed", async () => {
+    refusal = new ApiError(500, null, "");
+    const first = renderEditor();
+    act(
+      () =>
+        void first.result.current.change({
+          kind: "details",
+          details: { reward: "A ship", giverId: null },
+        }),
+    );
+    await waitFor(() => expect(first.result.current.failed).toHaveLength(1));
+    first.unmount();
+    stored = { ...stored, reward: "A ship", giver: null };
+    expect(renderEditor().result.current.failed).toEqual([]);
+  });
+
+  it("refuses a card past the limit without sending it", async () => {
+    const [node] = stored.nodes;
+    stored = {
+      ...stored,
+      nodes: Array.from({ length: 300 }, (_, i) => ({ ...node!, id: `n${i}` })),
+    };
+    const { result } = renderEditor();
+    let made = true;
+    act(() => {
+      made = result.current.change({
+        kind: "flow",
+        flow: { nodes: [{ id: "new-card", kind: "STEP", title: "New" }] },
+      });
     });
+    expect(made).toBe(false);
+    expect(result.current.notice?.message).toBe(
+      "A quest holds at most 300 cards.",
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("keeps nothing of a deleted quest in the browser", async () => {
+    const { result, unmount } = renderEditor();
+    act(() => void result.current.change(rename("fly", "Fly out")));
+    await act(() => result.current.remove());
+    act(() => void result.current.change(rename("fly", "Too late")));
+    unmount();
+    expect(localStorage).toHaveLength(0);
+    expect(sent.at(-1)).toEqual({ path: QUEST, body: "DELETE" });
   });
 
   it("doesn't send a change that needs a card which couldn't be created", async () => {
@@ -153,10 +235,38 @@ describe("editing a quest", () => {
 });
 
 describe("undo and redo", () => {
+  it("doesn't send an edit to a card that an undo just took away", async () => {
+    const { result } = renderEditor();
+    act(
+      () =>
+        void result.current.change({
+          kind: "flow",
+          flow: { nodes: [{ id: "new-card", kind: "STEP", title: "New" }] },
+        }),
+    );
+    await waitFor(() => expect(titleOf(stored, "new-card")).toBe("New"));
+    stored = quietRelay();
+    sent = [];
+    act(() => {
+      result.current.undo();
+      result.current.change(rename("new-card", "The vault"));
+    });
+    await waitFor(() =>
+      expect(result.current.failed).toEqual([
+        {
+          id: expect.any(Number),
+          message: "Something these changes are for no longer exists.",
+          changes: [{ change: rename("new-card", "The vault"), sent: false }],
+        },
+      ]),
+    );
+    expect(sent.map((request) => request.body)).toEqual(["POST", "GET"]);
+  });
+
   it("undoes the latest change through its history entry", async () => {
     const { result } = renderEditor();
     expect(result.current.canUndo).toBe(false);
-    act(() => result.current.change(rename("fly", "Fly out")));
+    act(() => void result.current.change(rename("fly", "Fly out")));
     await waitFor(() => expect(titleOf(stored, "fly")).toBe("Fly out"));
     sent = [];
     stored = quietRelay();
@@ -175,7 +285,7 @@ describe("undo and redo", () => {
 
   it("redoes a change by making it again", async () => {
     const { result } = renderEditor();
-    act(() => result.current.change(rename("fly", "Fly out")));
+    act(() => void result.current.change(rename("fly", "Fly out")));
     await waitFor(() => expect(titleOf(stored, "fly")).toBe("Fly out"));
     stored = quietRelay();
     act(() => result.current.undo());
@@ -190,11 +300,12 @@ describe("undo and redo", () => {
 
   it("loads a renamed quest from its old address after undoing the rename", async () => {
     const { result } = renderEditor();
-    act(() =>
-      result.current.change({
-        kind: "details",
-        details: { name: "The Loud Relay" },
-      }),
+    act(
+      () =>
+        void result.current.change({
+          kind: "details",
+          details: { name: "The Loud Relay" },
+        }),
     );
     await waitFor(() => expect(stored.name).toBe("The Loud Relay"));
     // The API gives a renamed quest a new address.
@@ -202,8 +313,12 @@ describe("undo and redo", () => {
       data: { ...stored, slug: "the-loud-relay" },
       historyEntryId: "entry-2",
     });
-    act(() =>
-      result.current.change({ kind: "details", details: { name: "Loud" } }),
+    act(
+      () =>
+        void result.current.change({
+          kind: "details",
+          details: { name: "Loud" },
+        }),
     );
     await waitFor(() =>
       expect(result.current.quest.slug).toBe("the-loud-relay"),

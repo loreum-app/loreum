@@ -1,10 +1,22 @@
-import type {
-  Quest,
-  QuestFlowChange,
-  QuestSummary,
-  UpdateQuestRequest,
+import {
+  QUEST_LIMITS,
+  type Quest,
+  type QuestFlowChange,
+  type QuestNodeInput,
+  type QuestPathInput,
+  type QuestSummary,
+  type UpdateQuestRequest,
 } from "@loreum/types";
-import { applyFlowChange, dependsOn, type FlowLookups } from "./flow";
+import {
+  DETAILS_ROW,
+  isIdList,
+  isInputList,
+  isObject,
+  rewriteDetails,
+  rewriteInputs,
+  type ChangeRows,
+} from "./change-rows";
+import { applyFlowChange, type FlowLookups } from "./flow";
 
 /** One edit to a quest, saved with one request as one history entry. */
 export type QuestChange =
@@ -45,22 +57,107 @@ export function applyChange(
   };
 }
 
-/**
- * The waiting changes that can still be saved after one failed: all but
- * those that use a card or path only the failed change, or another change
- * that is dropped, would have created.
- */
-export function stillPossible<T extends { change: QuestChange }>(
-  waiting: T[],
-  failed: QuestChange,
-  saved: Quest,
-): T[] {
-  const lost = failed.kind === "flow" ? [failed.flow] : [];
-  return waiting.filter(({ change }) => {
-    if (change.kind !== "flow") return true;
-    const { flow } = change;
-    if (!lost.some((other) => dependsOn(flow, other, saved))) return true;
-    lost.push(flow);
-    return false;
-  });
+type FlowInput = Partial<QuestNodeInput> & Partial<QuestPathInput>;
+
+/** How a quest's changes are made of cards, paths, and its own fields. */
+export const QUEST_ROWS: ChangeRows<Quest, QuestChange> = {
+  rewrite: (change, onInput, keepsDeletion) => {
+    if (change.kind === "details") {
+      const details = rewriteDetails(change.details, onInput);
+      return details && { kind: "details", details };
+    }
+    const nodes = rewriteInputs(change.flow.nodes, onInput);
+    const paths = rewriteInputs(change.flow.paths, onInput);
+    const deleteNodeIds = change.flow.deleteNodeIds?.filter(keepsDeletion);
+    const deletePathIds = change.flow.deletePathIds?.filter(keepsDeletion);
+    const flow: QuestFlowChange = {
+      ...(nodes.length > 0 && { nodes }),
+      ...(paths.length > 0 && { paths }),
+      ...(deleteNodeIds?.length && { deleteNodeIds }),
+      ...(deletePathIds?.length && { deletePathIds }),
+    };
+    return Object.keys(flow).length > 0 ? { kind: "flow", flow } : null;
+  },
+  // Only a new card has a kind, and only a new path says where it starts.
+  creates: (input) => "kind" in input || "fromNodeId" in input,
+  savedRow: (quest, id) => {
+    if (id === DETAILS_ROW) {
+      return {
+        ...quest,
+        giverId: quest.giver?.id,
+        locationId: quest.location?.id,
+        chapterId: quest.part?.chapterId,
+      };
+    }
+    const node = quest.nodes.find((other) => other.id === id);
+    if (node) {
+      return {
+        ...node,
+        locationId: node.location?.id,
+        timelineEventId: node.timelineEvent?.id,
+        conversationId: node.conversation?.id,
+        characterIds: node.characters.map((character) => character.id),
+      };
+    }
+    return quest.paths.find((path) => path.id === id);
+  },
+  refersTo: (input) => {
+    const { fromNodeId, toNodeId } = input as FlowInput;
+    return [fromNodeId, toNodeId];
+  },
+};
+
+/** The text an author typed in a change, to show while it isn't saved. */
+export function typedIn(change: QuestChange): string[] {
+  const texts =
+    change.kind === "details"
+      ? [
+          change.details.name,
+          change.details.summary,
+          change.details.notes,
+          change.details.reward,
+          change.details.recommendedLevel,
+        ]
+      : [
+          ...(change.flow.nodes ?? []).flatMap((n) => [n.title, n.description]),
+          ...(change.flow.paths ?? []).map((path) => path.label),
+        ];
+  return texts.filter((text) => !!text) as string[];
+}
+
+/** Why a change can't be made: it would pass a limit the API enforces. */
+export function pastQuestLimit(before: Quest, after: Quest): string | null {
+  // An ending that was never connected is listed without a stored path.
+  const stored = (quest: Quest) =>
+    quest.paths.filter((path) => path.id !== null).length;
+  if (
+    after.nodes.length > QUEST_LIMITS.nodes &&
+    after.nodes.length > before.nodes.length
+  ) {
+    return `A quest holds at most ${QUEST_LIMITS.nodes} cards.`;
+  }
+  if (stored(after) > QUEST_LIMITS.paths && stored(after) > stored(before)) {
+    return `A quest holds at most ${QUEST_LIMITS.paths.toLocaleString("en-US")} paths.`;
+  }
+  return null;
+}
+
+/** Whether a stored draft's change has the structure of a quest's change. */
+export function isQuestChange(value: unknown): value is QuestChange {
+  if (!isObject(value)) return false;
+  if (value.kind === "details") return isObject(value.details);
+  const { flow } = value;
+  if (value.kind !== "flow" || !isObject(flow)) return false;
+  const {
+    nodes = [],
+    paths = [],
+    deleteNodeIds = [],
+    deletePathIds = [],
+  } = flow;
+  return (
+    isInputList(nodes) &&
+    isInputList(paths) &&
+    isIdList(deleteNodeIds) &&
+    isIdList(deletePathIds)
+  );
 }

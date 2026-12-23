@@ -14,6 +14,7 @@ import {
   questsHref,
 } from "@/lib/quests/api";
 import { isAuthorQuest } from "@/lib/quests/list";
+import { useRecordAddress } from "@/lib/use-record-address";
 import { useRouteParams } from "@/lib/use-route-params";
 
 type Load =
@@ -23,10 +24,8 @@ type Load =
   | { status: "loaded"; quest: Quest | PlayerQuest };
 
 export default function QuestPage() {
-  const { slug, questSlug } = useRouteParams<{
-    slug: string;
-    questSlug: string;
-  }>();
+  const { slug } = useRouteParams<{ slug: string }>();
+  const { slug: questSlug, follow } = useRecordAddress();
   const [load, setLoad] = useState<Load>({ status: "loading" });
 
   const request = useCallback(
@@ -88,7 +87,11 @@ export default function QuestPage() {
     case "loaded":
       return isAuthorQuest(load.quest) ? (
         // The editor keeps its own copy, so another quest needs a new one.
-        <QuestEditor key={load.quest.id} initial={load.quest} />
+        <QuestEditor
+          key={load.quest.id}
+          initial={load.quest}
+          followAddress={follow}
+        />
       ) : (
         <PlayerQuestView projectSlug={slug} quest={load.quest} />
       );

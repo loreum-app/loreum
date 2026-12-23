@@ -25,6 +25,7 @@ import {
 } from "@/components/quests/quest-panel";
 import { QuestChip } from "@/components/quests/quest-rows";
 import { TryQuest } from "@/components/quests/try-it/try-quest";
+import { UnsavedChanges } from "@/components/quests/unsaved-changes";
 import {
   useQuestEditor,
   type QuestEditing,
@@ -35,6 +36,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { audienceLabel } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { questHref, questsHref } from "@/lib/quests/api";
+import { typedIn } from "@/lib/quests/changes";
 import {
   addCard,
   COLUMN_STEP,
@@ -59,6 +61,7 @@ import {
   type Selection,
 } from "@/lib/quests/selection";
 import { useQuestChoices } from "@/lib/quests/use-quest-choices";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 
 const QuestCanvas = dynamic(
@@ -98,7 +101,7 @@ function Notice({ editor }: { editor: QuestEditing }) {
           <span className={notice.tone === "error" ? "text-destructive" : ""}>
             {notice.message}
           </span>
-          {notice.undo && (
+          {notice.canUndo && (
             <Button
               variant="ghost"
               size="sm"
@@ -128,7 +131,14 @@ function Notice({ editor }: { editor: QuestEditing }) {
 type PendingCard = { from: PathRow } | { at: { x: number; y: number } };
 
 /** Edits one quest: its flowchart, or the same cards as a list, and a panel. */
-export function QuestEditor({ initial }: { initial: Quest }) {
+export function QuestEditor({
+  initial,
+  followAddress,
+}: {
+  initial: Quest;
+  /** Shows the quest's address after a rename (see useRecordAddress). */
+  followAddress: (slug: string, href: string) => void;
+}) {
   const router = useRouter();
   const { project } = useProject();
   const readOnly = useWorldReadOnly();
@@ -138,7 +148,9 @@ export function QuestEditor({ initial }: { initial: Quest }) {
   const projectSlug = project.slug;
   const choices = useQuestChoices(projectSlug);
   const editor = useQuestEditor({
+    projectId: project.id,
     projectSlug,
+    readOnly,
     initial,
     lookups: choices.lookups,
   });
@@ -151,16 +163,13 @@ export function QuestEditor({ initial }: { initial: Quest }) {
   const [pending, setPending] = useState<PendingCard | null>(null);
   const [trying, setTrying] = useState(false);
 
-  // A rename gives the quest a new address. Navigating would load the page
-  // again and lose the changes that can be undone.
   const { slug } = quest;
   useBreadcrumbLabel(quest.name);
-  useEffect(() => {
-    const href = questHref(projectSlug, slug);
-    if (window.location.pathname !== href) {
-      window.history.replaceState(null, "", href);
-    }
-  }, [projectSlug, slug]);
+  useEffect(
+    () => followAddress(slug, questHref(projectSlug, slug)),
+    [followAddress, projectSlug, slug],
+  );
+  useUnsavedChangesGuard(editor.failed.length > 0, editor.discardAll);
 
   const changeFlow = useCallback(
     (flow: QuestFlowChange, done?: string) =>
@@ -190,7 +199,7 @@ export function QuestEditor({ initial }: { initial: Quest }) {
       conversationId,
       from,
     });
-    changeFlow(added.change);
+    if (!changeFlow(added.change)) return;
     setSelection({ kind: "cards", ids: [added.nodeId], openPath: null });
     setNewCardId(added.nodeId);
     setReveal({ nodeId: added.nodeId });
@@ -423,6 +432,12 @@ export function QuestEditor({ initial }: { initial: Quest }) {
             </Button>
           </div>
         </div>
+        <UnsavedChanges
+          groups={editor.failed}
+          typedIn={typedIn}
+          onRetry={editor.retry}
+          onDiscard={editor.discard}
+        />
         <div className="relative min-h-0 flex-1">
           {listed ? (
             <div className="h-full overflow-y-auto px-3.5 py-3.5 md:px-5">
