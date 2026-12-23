@@ -5,6 +5,9 @@ const threeMessage =
 const layoutMessage =
   "d3-force-3d loads only inside lib/galaxy/force-layout.ts, which the layout worker runs and the map imports on demand.";
 
+const flowMessage =
+  "@xyflow/react loads only inside components/quests/canvas, through the quest editor's dynamic import.";
+
 /** @type {import("eslint").Linter.Config[]} */
 export default [
   ...nextJsConfig,
@@ -19,6 +22,7 @@ export default [
               message: threeMessage,
             },
             { group: ["d3-force-3d"], message: layoutMessage },
+            { group: ["@xyflow/*"], message: flowMessage },
           ],
         },
       ],
@@ -29,7 +33,12 @@ export default [
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [{ group: ["d3-force-3d"], message: layoutMessage }] },
+        {
+          patterns: [
+            { group: ["d3-force-3d"], message: layoutMessage },
+            { group: ["@xyflow/*"], message: flowMessage },
+          ],
+        },
       ],
     },
   },
@@ -44,6 +53,24 @@ export default [
               group: ["three", "three/*", "@react-three/*"],
               message: threeMessage,
             },
+            { group: ["@xyflow/*"], message: flowMessage },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["components/quests/canvas/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["three", "three/*", "@react-three/*"],
+              message: threeMessage,
+            },
+            { group: ["d3-force-3d"], message: layoutMessage },
           ],
         },
       ],

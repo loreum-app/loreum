@@ -60,6 +60,11 @@ export interface RichTextEditorProps extends RichTextImages {
   "aria-label"?: string;
   className?: string;
   autoFocus?: boolean;
+  /**
+   * Leaves the formatting buttons out, for short text in a narrow panel. The
+   * keyboard shortcuts, "[[", and pasted images still work.
+   */
+  hideToolbar?: boolean;
 }
 
 interface SuggestionState {
@@ -410,6 +415,7 @@ export function RichTextEditor({
   "aria-label": ariaLabel,
   className,
   autoFocus,
+  hideToolbar = false,
   onUploadImage: onUploadImageProp,
   resolveImageSrc: resolveImageSrcProp,
 }: RichTextEditorProps) {
@@ -739,16 +745,18 @@ export function RichTextEditor({
           }
         }}
       >
-        <Toolbar
-          editor={editor}
-          mode={mode}
-          onToggleMode={toggleMode}
-          onLink={() => openLink()}
-          onReference={() => openLink("record")}
-          onImage={
-            onUploadImage ? () => fileInputRef.current?.click() : undefined
-          }
-        />
+        {!hideToolbar && (
+          <Toolbar
+            editor={editor}
+            mode={mode}
+            onToggleMode={toggleMode}
+            onLink={() => openLink()}
+            onReference={() => openLink("record")}
+            onImage={
+              onUploadImage ? () => fileInputRef.current?.click() : undefined
+            }
+          />
+        )}
 
         <EditorContent
           editor={editor}

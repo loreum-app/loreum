@@ -1,0 +1,175 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  WORK_FORMAT_RULES,
+  type Conversation,
+  type Entity,
+  type QuestEntityRef,
+  type QuestNode,
+  type QuestPhrase,
+  type TimelineEvent,
+  type WorkFormat,
+} from "@loreum/types";
+import { api } from "@/lib/api";
+import { failureMessage, listConversations, listPhrases } from "./api";
+import type { QuestLookups } from "./changes";
+
+type ConversationRef = NonNullable<QuestNode["conversation"]>;
+
+/** A choice for a Combobox. */
+export interface Choice {
+  value: string;
+  label: string;
+  sublabel?: string;
+}
+
+/** GET /storyboard, as far as the quest panel reads it. */
+interface StoryboardOverview {
+  works: {
+    title: string;
+    slug: string;
+    format: WorkFormat;
+    chapters: { id: string; title: string }[];
+  }[];
+}
+
+interface Loaded {
+  entities: Entity[];
+  events: TimelineEvent[];
+  conversations: ConversationRef[];
+  phrases: QuestPhrase[] | null;
+  works: StoryboardOverview["works"];
+}
+
+const NOTHING: Loaded = {
+  entities: [],
+  events: [],
+  conversations: [],
+  phrases: null,
+  works: [],
+};
+
+/** The world's records that an author can link a quest to. */
+export interface QuestChoices {
+  places: Choice[];
+  characters: Choice[];
+  givers: Choice[];
+  events: TimelineEvent[];
+  parts: Choice[];
+  conversations: ConversationRef[];
+  /** Null until they load. */
+  phrases: QuestPhrase[] | null;
+  lookups: QuestLookups;
+  /** Why a list is empty, when one couldn't load. */
+  error: string | null;
+  retry: () => void;
+  /** Adds a conversation that was just created. */
+  addConversation: (conversation: Conversation) => void;
+}
+
+const entityRef = (entity: Entity): QuestEntityRef => ({
+  id: entity.id,
+  name: entity.name,
+  slug: entity.slug,
+  imageUrl: entity.imageUrl,
+  imageCrop: entity.imageCrop,
+});
+
+const choicesOf = (entities: Entity[], ...types: Entity["type"][]): Choice[] =>
+  entities
+    .filter((entity) => types.includes(entity.type))
+    .map(({ id, name }) => ({ value: id, label: name }));
+
+/**
+ * Loads what the quest panel's pickers offer. The quest shows and can be
+ * edited without them, so one that fails leaves the others in place.
+ */
+export function useQuestChoices(projectSlug: string): QuestChoices {
+  const [loaded, setLoaded] = useState<Loaded>(NOTHING);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    const base = `/projects/${projectSlug}`;
+    void Promise.allSettled([
+      api<Entity[]>(`${base}/entities`),
+      api<TimelineEvent[]>(`${base}/timeline`),
+      listConversations(projectSlug),
+      listPhrases(projectSlug),
+      api<StoryboardOverview>(`${base}/storyboard`),
+    ]).then((results) => {
+      if (!current) return;
+      const [entities, events, conversations, phrases, storyboard] = results;
+      const value = <T>(result: PromiseSettledResult<T>, otherwise: T): T =>
+        result.status === "fulfilled" ? result.value : otherwise;
+      setLoaded({
+        entities: value(entities, []),
+        events: value(events, []),
+        conversations: value(conversations, []),
+        phrases: value<QuestPhrase[] | null>(phrases, null),
+        works: value(storyboard, { works: [] }).works,
+      });
+      const failed = results.find((result) => result.status === "rejected");
+      setError(
+        failed
+          ? failureMessage(failed.reason, "load everything to link")
+          : null,
+      );
+    });
+    return () => {
+      current = false;
+    };
+  }, [projectSlug, attempt]);
+
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+  const addConversation = useCallback(
+    ({ id, name, slug, speakers }: Conversation) =>
+      setLoaded((now) => ({
+        ...now,
+        conversations: [...now.conversations, { id, name, slug, speakers }],
+      })),
+    [],
+  );
+
+  return useMemo(() => {
+    const { entities, events, conversations, phrases, works } = loaded;
+    return {
+      places: choicesOf(entities, "LOCATION"),
+      characters: choicesOf(entities, "CHARACTER"),
+      givers: choicesOf(entities, "CHARACTER", "ORGANIZATION"),
+      events,
+      parts: works.flatMap((work) =>
+        work.chapters.map((chapter) => ({
+          value: chapter.id,
+          label: chapter.title,
+          sublabel: `${WORK_FORMAT_RULES[work.format]?.part ?? "Part"} in ${work.title}`,
+        })),
+      ),
+      conversations,
+      phrases,
+      lookups: {
+        entities: new Map(entities.map((e) => [e.id, entityRef(e)])),
+        events: new Map(events.map((e) => [e.id, { id: e.id, name: e.name }])),
+        conversations: new Map(conversations.map((c) => [c.id, c])),
+        parts: new Map(
+          works.flatMap((work) =>
+            work.chapters.map((chapter) => [
+              chapter.id,
+              {
+                chapterId: chapter.id,
+                title: chapter.title,
+                workTitle: work.title,
+                workSlug: work.slug,
+              },
+            ]),
+          ),
+        ),
+      },
+      error,
+      retry,
+      addConversation,
+    };
+  }, [loaded, error, retry, addConversation]);
+}

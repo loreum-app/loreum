@@ -1,0 +1,259 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Quest } from "@loreum/types";
+import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
+import { WorldProvider } from "@/components/quests/test-world";
+import { applyChange } from "@/lib/quests/changes";
+import { quietRelay } from "@/lib/quests/test-fixtures";
+import { QuestEditor } from "./quest-editor";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  usePathname: () => "/projects/reach/quests/the-quiet-relay",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+  apiWithHistoryEntry: vi.fn(),
+}));
+
+const nothing = {
+  entities: new Map(),
+  events: new Map(),
+  conversations: new Map(),
+  parts: new Map(),
+};
+
+let stored: Quest;
+/** The bodies of the changes sent, in order. */
+let sent: unknown[];
+let refusal: ApiError | null;
+
+beforeEach(() => {
+  // A phone, which shows the cards as a list.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width"),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  stored = quietRelay();
+  sent = [];
+  refusal = null;
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (options?.method === "POST") return undefined as never;
+    if (path.endsWith("/the-quiet-relay")) return stored as never;
+    if (path.endsWith("/storyboard")) return { works: [] } as never;
+    if (path.endsWith("/phrases")) {
+      return [
+        {
+          text: "The party has Sable’s cipher",
+          neededBy: [],
+          madeTrueBy: [
+            {
+              kind: "conversation",
+              id: "talk-fenn",
+              name: "Fenn asks for help",
+              slug: "fenn-asks-for-help",
+              part: { id: "line-takes", text: "Takes the job" },
+            },
+          ],
+        },
+      ] as never;
+    }
+    return [] as never;
+  });
+  vi.mocked(apiWithHistoryEntry).mockImplementation(async (path, options) => {
+    const body = JSON.parse(options!.body as string);
+    sent.push(body);
+    if (refusal) throw refusal;
+    stored = applyChange(
+      stored,
+      path.endsWith("/flow")
+        ? { kind: "flow", flow: body }
+        : { kind: "details", details: body },
+      nothing,
+    );
+    return { data: stored as never, historyEntryId: `entry-${sent.length}` };
+  });
+});
+
+async function renderEditor({ readOnly = false } = {}) {
+  render(
+    <WorldProvider readOnly={readOnly}>
+      <QuestEditor initial={stored} />
+    </WorldProvider>,
+  );
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(expect.stringContaining("/phrases")),
+  );
+}
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+describe("a quest on a phone", () => {
+  it("lists every card in reading order with where its paths lead", async () => {
+    await renderEditor();
+    const list = screen.getByRole("list", { name: "Cards" });
+    expect(
+      Array.from(list.children, (item) =>
+        within(item as HTMLElement)
+          .getAllByRole("button")
+          .map((row) => row.textContent),
+      ),
+    ).toEqual([
+      [
+        "ConversationFenn asks for help",
+        "Takes the jobleads to Fly to Relay Nine",
+        "Asks for double payOnly if Persuasion 14 or higherleads to Fly to Relay Nine",
+        "Walks awayleads to Job refused",
+      ],
+      ["StepFly to Relay Nine", "Nextleads to The airlock is sealed"],
+      [
+        "ChoiceThe airlock is sealed",
+        "Cut the powerleads to Board in the dark",
+        "Answer the signalOnly if The party has Sable’s cipherleads to Sable on the channel",
+      ],
+      ["StepBoard in the dark", "Nextleads to Relay restored"],
+      [
+        "ConversationSable on the channel",
+        "Gives up the relayleads to Relay restored",
+        "Runsleads to Sable escapes",
+        "Offers a dealleads to Nowhere yet",
+      ],
+      ["EndingJob refused"],
+      ["EndingRelay restored"],
+      ["EndingSable escapes"],
+    ]);
+  });
+
+  it("saves a new title when the person leaves the field", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Fly out" } });
+    expect(sent).toEqual([]);
+    fireEvent.blur(title);
+
+    await waitFor(() =>
+      expect(sent).toEqual([{ nodes: [{ id: "fly", title: "Fly out" }] }]),
+    );
+  });
+
+  it("says where a condition becomes true", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Answer the signal/));
+
+    const place = await screen.findByText(/Becomes true in/);
+    expect(
+      within(place).getByRole("link", { name: "Fenn asks for help" }),
+    ).toHaveAttribute(
+      "href",
+      "/projects/reach/quests/conversations/fenn-asks-for-help",
+    );
+  });
+
+  it("doesn't call a condition a note while the world's phrases can't load", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.endsWith("/phrases")) throw new ApiError(500, null, "");
+      return (path.endsWith("/storyboard") ? { works: [] } : []) as never;
+    });
+    await renderEditor();
+    fireEvent.click(button(/^Asks for double pay/));
+
+    await screen.findByText(/Couldn't load everything to link/);
+    expect(screen.queryByText(/Nothing makes this true/)).toBeNull();
+  });
+
+  it("opens the path that leads nowhere yet, and connects it to a card", async () => {
+    await renderEditor();
+    fireEvent.click(button("1 path leads nowhere yet"));
+    fireEvent.click(await screen.findByRole("button", { name: "Leads to" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Relay restored/ }),
+    );
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          paths: [
+            {
+              id: expect.stringMatching(/^[a-z0-9]{24}$/),
+              fromNodeId: "sable",
+              toNodeId: "restored",
+              endingLineId: "line-deal",
+            },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it("deletes a card and offers to undo it", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Ending\s?Job refused$/));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete card" }),
+    );
+
+    expect(await screen.findByText("Card deleted.")).toBeInTheDocument();
+    expect(sent).toEqual([{ deleteNodeIds: ["refused"] }]);
+    expect(screen.queryByText("Job refused")).not.toBeInTheDocument();
+    stored = quietRelay();
+    fireEvent.click(
+      within(screen.getByRole("status")).getByRole("button", { name: "Undo" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: /^Ending\s?Job refused$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("puts a card back and says why when it can't be deleted", async () => {
+    refusal = new ApiError(403, null, "This world is read-only.");
+    await renderEditor();
+    fireEvent.click(button(/^Ending\s?Job refused$/));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete card" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't save that change. This world is read-only.",
+    );
+    expect(button(/^Ending\s?Job refused$/)).toBeInTheDocument();
+  });
+
+  it("shows a read-only world's quest without anything to change it", async () => {
+    await renderEditor({ readOnly: true });
+    expect(screen.queryByRole("button", { name: "Add card" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    fireEvent.click(button(/^Answer the signal/));
+
+    const panel = await screen.findByRole("dialog");
+    await within(panel).findByText(/Becomes true in/);
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    expect(
+      within(panel)
+        .getAllByRole("button")
+        .map(
+          (control) =>
+            control.getAttribute("aria-label") ?? control.textContent,
+        ),
+    ).toEqual([
+      "Close panel",
+      "Cut the powerBoard in the dark",
+      "Answer the signal",
+    ]);
+  });
+});

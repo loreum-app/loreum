@@ -1,0 +1,499 @@
+import type {
+  Quest,
+  QuestEntityRef,
+  QuestFlowChange,
+  QuestNode,
+  QuestNodeInput,
+  QuestNodeKind,
+  QuestPath,
+  QuestPathInput,
+} from "@loreum/types";
+
+/*
+ * A quest's flowchart: what each card shows, the changes an author can make,
+ * and what a change looks like before the API answers. Each action builds one
+ * QuestFlowChange, which is saved as one history entry.
+ */
+
+/** Width of a card on the flowchart, in pixels at 100% zoom. */
+export const CARD_WIDTH = 216;
+
+/** Distance between the left edges of a card and the one it leads to. */
+export const COLUMN_STEP = 280;
+
+/** Space left between two cards placed one above the other. */
+export const CARD_GAP = 40;
+
+/** The key of the only path a step has. */
+const STEP_KEY = "next";
+
+/** Names one path on the flowchart, whether or not it has been saved. */
+export interface PathKey {
+  nodeId: string;
+  /**
+   * "next" for a step, the path's id for a choice's option, and the ending
+   * line's id for a conversation. It stays the same when the path is first
+   * connected.
+   */
+  key: string;
+}
+
+/** One path as its card shows it, with the point it connects from. */
+export interface PathRow extends PathKey {
+  /** Null until the path is first connected. */
+  pathId: string | null;
+  endingLineId: string | null;
+  /** Empty for a step. */
+  label: string;
+  onlyIf: string[];
+  makesTrue: string[];
+  toNodeId: string | null;
+}
+
+/** Records by id, to show their names before the API answers. */
+export interface FlowLookups {
+  entities: ReadonlyMap<string, QuestEntityRef>;
+  events: ReadonlyMap<string, { id: string; name: string }>;
+  conversations: ReadonlyMap<string, NonNullable<QuestNode["conversation"]>>;
+}
+
+const ID_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+/** An id for a new card or path, in the form of CLIENT_ID_PATTERN. */
+export function newClientId(): string {
+  return Array.from(
+    crypto.getRandomValues(new Uint32Array(24)),
+    (value) => ID_CHARACTERS[value % ID_CHARACTERS.length],
+  ).join("");
+}
+
+export function samePath(a: PathKey | null, b: PathKey | null): boolean {
+  return a !== null && b !== null && a.nodeId === b.nodeId && a.key === b.key;
+}
+
+/** What a card is called when it has no title. */
+export function cardTitle(node: Pick<QuestNode, "title">): string {
+  return node.title.trim() || "Untitled";
+}
+
+/** What a path is called: an option's text, an ending's name, or "Next". */
+export function pathLabel(row: Pick<PathRow, "label">): string {
+  return row.label.trim() || "Next";
+}
+
+function rowFrom(nodeId: string, key: string, path: QuestPath): PathRow {
+  return {
+    key,
+    nodeId,
+    pathId: path.id,
+    endingLineId: path.endingLineId,
+    label: path.label,
+    onlyIf: path.onlyIf,
+    makesTrue: path.makesTrue,
+    toNodeId: path.toNodeId,
+  };
+}
+
+/** The paths that leave a card, in the order it shows them. */
+export function pathRows(
+  quest: Pick<Quest, "nodes" | "paths">,
+  nodeId: string,
+): PathRow[] {
+  const node = quest.nodes.find((n) => n.id === nodeId);
+  if (!node) return [];
+  const paths = quest.paths
+    .filter((path) => path.fromNodeId === nodeId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  switch (node.kind) {
+    case "ENDING":
+      return [];
+    case "STEP": {
+      const path = paths[0];
+      if (path) return [rowFrom(nodeId, STEP_KEY, path)];
+      return [
+        {
+          key: STEP_KEY,
+          nodeId,
+          pathId: null,
+          endingLineId: null,
+          label: "",
+          onlyIf: [],
+          makesTrue: [],
+          toNodeId: null,
+        },
+      ];
+    }
+    case "CHOICE":
+      return paths.flatMap((path) =>
+        path.id === null ? [] : [rowFrom(nodeId, path.id, path)],
+      );
+    case "CONVERSATION":
+      return paths.flatMap((path) =>
+        path.endingLineId === null
+          ? []
+          : [rowFrom(nodeId, path.endingLineId, path)],
+      );
+  }
+}
+
+/** Points a path at a card, or at nothing. Creates the path when it is new. */
+export function connect(
+  row: PathRow,
+  toNodeId: string | null,
+): QuestFlowChange & { paths: QuestPathInput[] } {
+  if (row.pathId !== null) return { paths: [{ id: row.pathId, toNodeId }] };
+  return {
+    paths: [
+      {
+        id: newClientId(),
+        fromNodeId: row.nodeId,
+        toNodeId,
+        ...(row.endingLineId !== null && { endingLineId: row.endingLineId }),
+      },
+    ],
+  };
+}
+
+const NEW_TITLES: Record<QuestNodeKind, string> = {
+  STEP: "New step",
+  CHOICE: "New choice",
+  CONVERSATION: "",
+  ENDING: "New ending",
+};
+
+export interface NewCard {
+  kind: QuestNodeKind;
+  x: number;
+  y: number;
+  /** The conversation a CONVERSATION card shows. */
+  conversationId?: string;
+  /** The path to connect to the new card. */
+  from?: PathRow;
+}
+
+/** A new card. A choice starts with two options, since one is no choice. */
+export function addCard({ kind, x, y, conversationId, from }: NewCard): {
+  change: QuestFlowChange;
+  nodeId: string;
+} {
+  const nodeId = newClientId();
+  const options: QuestPathInput[] =
+    kind === "CHOICE"
+      ? ["First choice", "Second choice"].map((label, sortOrder) => ({
+          id: newClientId(),
+          fromNodeId: nodeId,
+          toNodeId: null,
+          label,
+          sortOrder,
+        }))
+      : [];
+  const paths = [...options, ...(from ? connect(from, nodeId).paths : [])];
+  return {
+    nodeId,
+    change: {
+      nodes: [
+        {
+          id: nodeId,
+          kind,
+          x: Math.round(x),
+          y: Math.round(y),
+          ...(kind === "CONVERSATION"
+            ? { conversationId }
+            : { title: NEW_TITLES[kind] }),
+        },
+      ],
+      ...(paths.length > 0 && { paths }),
+    },
+  };
+}
+
+/** A new option at the end of a choice. */
+export function addOption(
+  quest: Quest,
+  nodeId: string,
+): { change: QuestFlowChange; pathId: string } {
+  const orders = quest.paths
+    .filter((path) => path.fromNodeId === nodeId)
+    .map((path) => path.sortOrder);
+  const pathId = newClientId();
+  return {
+    pathId,
+    change: {
+      paths: [
+        {
+          id: pathId,
+          fromNodeId: nodeId,
+          toNodeId: null,
+          label: "New choice",
+          sortOrder: Math.max(-1, ...orders) + 1,
+        },
+      ],
+    },
+  };
+}
+
+/** Moves an option to another option's place, or null when nothing moves. */
+export function reorderOptions(
+  quest: Quest,
+  nodeId: string,
+  movedId: string,
+  targetId: string,
+): QuestFlowChange | null {
+  const ids = pathRows(quest, nodeId).map((row) => row.key);
+  const from = ids.indexOf(movedId);
+  const to = ids.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return null;
+  ids.splice(to, 0, ...ids.splice(from, 1));
+  const saved = new Map(quest.paths.map((path) => [path.id, path.sortOrder]));
+  return {
+    paths: ids
+      .map((id, sortOrder) => ({ id, sortOrder }))
+      .filter(({ id, sortOrder }) => saved.get(id) !== sortOrder),
+  };
+}
+
+/** Saves where cards now are, or null when none of them moved. */
+export function moveCards(
+  quest: Quest,
+  positions: { id: string; x: number; y: number }[],
+): QuestFlowChange | null {
+  const moved = positions
+    .map(({ id, x, y }) => ({ id, x: Math.round(x), y: Math.round(y) }))
+    .filter(({ id, x, y }) => {
+      const node = quest.nodes.find((n) => n.id === id);
+      return node !== undefined && (node.x !== x || node.y !== y);
+    });
+  return moved.length > 0 ? { nodes: moved } : null;
+}
+
+/**
+ * About how tall a card is, for placing cards the browser hasn't drawn. The
+ * flowchart passes measured heights to tidyLayout where it has them.
+ */
+export function cardHeight(quest: Quest, node: QuestNode): number {
+  const text = node.description
+    ? 4 + 17 * Math.min(2, Math.ceil(node.description.length / 30))
+    : 0;
+  const links =
+    node.kind === "STEP" && (node.location || node.characters.length > 0)
+      ? 36
+      : 0;
+  const speakers = node.conversation?.speakers.length ? 30 : 0;
+  const rows =
+    node.kind === "CHOICE" || node.kind === "CONVERSATION"
+      ? pathRows(quest, node.id).reduce(
+          (height, row) => height + (row.onlyIf.length > 0 ? 54 : 37),
+          0,
+        )
+      : 0;
+  return 68 + text + links + speakers + rows;
+}
+
+/** The first place at or below a point where a new card covers no other. */
+export function freePosition(
+  quest: Quest,
+  at: { x: number; y: number },
+): { x: number; y: number } {
+  const newCardHeight = 140;
+  const inColumn = quest.nodes
+    .filter((node) => Math.abs(node.x - at.x) < CARD_WIDTH)
+    .sort((a, b) => a.y - b.y);
+  let y = at.y;
+  for (const node of inColumn) {
+    const bottom = node.y + cardHeight(quest, node);
+    if (y < bottom && node.y < y + newCardHeight) y = bottom + CARD_GAP;
+  }
+  return { x: at.x, y };
+}
+
+/** Every path on the flowchart, from left to right and top to bottom. */
+function allRows(quest: Quest): PathRow[] {
+  return [...quest.nodes]
+    .sort((a, b) => a.x - b.x || a.y - b.y)
+    .flatMap((node) => pathRows(quest, node.id));
+}
+
+/** Paths that lead nowhere yet, from left to right and top to bottom. */
+export function deadEnds(quest: Quest): PathRow[] {
+  return allRows(quest).filter((row) => row.toNodeId === null);
+}
+
+/**
+ * The path that leads nowhere to show after `current`: the next one from
+ * left to right, or the first after the last.
+ */
+export function nextDeadEnd(
+  quest: Quest,
+  current: PathKey | null,
+): PathRow | null {
+  const rows = allRows(quest);
+  const at = rows.findIndex((row) => samePath(row, current));
+  return (
+    [...rows.slice(at + 1), ...rows].find((row) => row.toNodeId === null) ??
+    null
+  );
+}
+
+function linked<T>(
+  id: string | null | undefined,
+  current: T | null,
+  find: (id: string) => T | undefined,
+): T | null {
+  if (id === undefined) return current;
+  return id === null ? null : (find(id) ?? null);
+}
+
+function applyNode(
+  current: QuestNode | undefined,
+  input: QuestNodeInput,
+  lookups: FlowLookups,
+): QuestNode | null {
+  const kind = current?.kind ?? input.kind;
+  if (!kind) return null;
+  const base: QuestNode = current ?? {
+    id: input.id,
+    kind,
+    title: "",
+    description: null,
+    x: 0,
+    y: 0,
+    location: null,
+    characters: [],
+    timelineEvent: null,
+    conversation: null,
+    makesTrue: [],
+  };
+  const conversation = linked(input.conversationId, base.conversation, (id) =>
+    lookups.conversations.get(id),
+  );
+  return {
+    ...base,
+    title: conversation?.name ?? input.title ?? base.title,
+    description:
+      input.description === undefined ? base.description : input.description,
+    x: input.x ?? base.x,
+    y: input.y ?? base.y,
+    location: linked(input.locationId, base.location, (id) =>
+      lookups.entities.get(id),
+    ),
+    characters:
+      input.characterIds?.flatMap((id) => {
+        const character =
+          base.characters.find((c) => c.id === id) ?? lookups.entities.get(id);
+        return character ? [character] : [];
+      }) ?? base.characters,
+    timelineEvent: linked(input.timelineEventId, base.timelineEvent, (id) =>
+      lookups.events.get(id),
+    ),
+    conversation,
+    makesTrue: input.makesTrue ?? base.makesTrue,
+  };
+}
+
+function applyPath(
+  current: QuestPath | undefined,
+  input: QuestPathInput,
+): QuestPath | null {
+  const fromNodeId = current?.fromNodeId ?? input.fromNodeId;
+  if (!fromNodeId) return null;
+  return {
+    id: input.id,
+    fromNodeId,
+    toNodeId:
+      input.toNodeId === undefined
+        ? (current?.toNodeId ?? null)
+        : input.toNodeId,
+    label: input.label ?? current?.label ?? "",
+    onlyIf: input.onlyIf ?? current?.onlyIf ?? [],
+    makesTrue: input.makesTrue ?? current?.makesTrue ?? [],
+    sortOrder: input.sortOrder ?? current?.sortOrder ?? 0,
+    endingLineId: current?.endingLineId ?? input.endingLineId ?? null,
+  };
+}
+
+/** Replaces the item at an index, or adds the item when there is none. */
+function put<T>(items: T[], index: number, item: T | null): T[] {
+  if (item === null) return items;
+  if (index < 0) return [...items, item];
+  return items.map((other, i) => (i === index ? item : other));
+}
+
+/** The quest as it is once a change saves, following the API's rules. */
+export function applyFlowChange(
+  quest: Quest,
+  change: QuestFlowChange,
+  lookups: FlowLookups,
+): Quest {
+  let { nodes, paths } = quest;
+  for (const input of change.nodes ?? []) {
+    const at = nodes.findIndex((node) => node.id === input.id);
+    nodes = put(nodes, at, applyNode(nodes[at], input, lookups));
+  }
+  for (const input of change.paths ?? []) {
+    // A conversation's ending is listed before its path is first saved.
+    const at = paths.findIndex(
+      (path) =>
+        path.id === input.id ||
+        (path.id === null &&
+          path.fromNodeId === input.fromNodeId &&
+          path.endingLineId === input.endingLineId),
+    );
+    paths = put(paths, at, applyPath(paths[at], input));
+  }
+  const goneNodes = new Set(change.deleteNodeIds);
+  const gonePaths = new Set(change.deletePathIds);
+  if (goneNodes.size > 0 || gonePaths.size > 0) {
+    nodes = nodes.filter((node) => !goneNodes.has(node.id));
+    paths = paths
+      .filter(
+        (path) =>
+          !goneNodes.has(path.fromNodeId) &&
+          !(path.id !== null && gonePaths.has(path.id)),
+      )
+      .map((path) =>
+        path.toNodeId !== null && goneNodes.has(path.toNodeId)
+          ? { ...path, toNodeId: null }
+          : path,
+      );
+  }
+  const endingCount = nodes.filter((node) => node.kind === "ENDING").length;
+  return {
+    ...quest,
+    nodes,
+    paths,
+    endingCount,
+    stepCount: nodes.length - endingCount,
+  };
+}
+
+/**
+ * Whether a waiting change uses a card or path that a failed change would
+ * have created, so it can't be saved either. `quest` is the quest without
+ * the failed change.
+ */
+export function dependsOn(
+  change: QuestFlowChange,
+  failed: QuestFlowChange,
+  quest: Quest,
+): boolean {
+  const saved = new Set<string | null>([
+    ...quest.nodes.map((node) => node.id),
+    ...quest.paths.map((path) => path.id),
+  ]);
+  const missing = new Set(
+    [...(failed.nodes ?? []), ...(failed.paths ?? [])]
+      .map((input) => input.id)
+      .filter((id) => !saved.has(id)),
+  );
+  const uses = [
+    ...(change.nodes ?? []).map((node) => node.id),
+    ...(change.paths ?? []).flatMap((path) => [
+      path.id,
+      path.fromNodeId,
+      path.toNodeId,
+    ]),
+    ...(change.deleteNodeIds ?? []),
+    ...(change.deletePathIds ?? []),
+  ];
+  return uses.some((id) => id != null && missing.has(id));
+}

@@ -26,6 +26,7 @@ const labelMap: Record<string, string> = {
   maps: "Maps",
   lore: "Lore",
   storyboard: "Storyboard",
+  quests: "Quests",
   tags: "Tags",
 };
 

@@ -1,0 +1,217 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Quest } from "@loreum/types";
+import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
+import { applyChange, type QuestLookups } from "@/lib/quests/changes";
+import { connect, pathRows } from "@/lib/quests/flow";
+import { quietRelay } from "@/lib/quests/test-fixtures";
+import { useQuestEditor } from "./use-quest-editor";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+  apiWithHistoryEntry: vi.fn(),
+}));
+
+const lookups: QuestLookups = {
+  entities: new Map(),
+  events: new Map(),
+  conversations: new Map(),
+  parts: new Map(),
+};
+
+const QUEST = "/projects/reach/quests/the-quiet-relay";
+
+/** The quest as the API has it, and the requests it was sent, in order. */
+let stored: Quest;
+let sent: { path: string; body: unknown }[];
+/** Set to refuse the next change. */
+let refusal: ApiError | null;
+let entries: number;
+
+beforeEach(() => {
+  stored = quietRelay();
+  sent = [];
+  refusal = null;
+  entries = 0;
+  vi.mocked(apiWithHistoryEntry).mockImplementation(async (path, options) => {
+    const body = JSON.parse(options!.body as string);
+    sent.push({ path, body });
+    if (refusal) {
+      const error = refusal;
+      refusal = null;
+      throw error;
+    }
+    stored = applyChange(
+      stored,
+      path.endsWith("/flow")
+        ? { kind: "flow", flow: body }
+        : { kind: "details", details: body },
+      lookups,
+    );
+    entries += 1;
+    return { data: stored as never, historyEntryId: `entry-${entries}` };
+  });
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    sent.push({ path, body: options?.method ?? "GET" });
+    return stored as never;
+  });
+});
+
+function renderEditor() {
+  const initial = stored;
+  return renderHook(() =>
+    useQuestEditor({ projectSlug: "reach", initial, lookups }),
+  );
+}
+
+const titleOf = (quest: Quest, id: string) =>
+  quest.nodes.find((node) => node.id === id)?.title;
+
+const rename = (id: string, title: string) => ({
+  kind: "flow" as const,
+  flow: { nodes: [{ id, title }] },
+});
+
+describe("editing a quest", () => {
+  it("shows a change before it is saved", async () => {
+    const { result } = renderEditor();
+    act(() => result.current.change(rename("fly", "Fly out")));
+
+    expect(titleOf(result.current.quest, "fly")).toBe("Fly out");
+    expect(titleOf(stored, "fly")).toBe("Fly to Relay Nine");
+    await waitFor(() => expect(titleOf(stored, "fly")).toBe("Fly out"));
+  });
+
+  it("saves changes one at a time in the order they were made", async () => {
+    const { result } = renderEditor();
+    act(() => {
+      result.current.change(rename("fly", "One"));
+      result.current.change({ kind: "details", details: { reward: "Two" } });
+      result.current.change(rename("fly", "Three"));
+    });
+
+    expect(titleOf(result.current.quest, "fly")).toBe("Three");
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          path: `${QUEST}/flow`,
+          body: { nodes: [{ id: "fly", title: "One" }] },
+        },
+        { path: QUEST, body: { reward: "Two" } },
+        {
+          path: `${QUEST}/flow`,
+          body: { nodes: [{ id: "fly", title: "Three" }] },
+        },
+      ]),
+    );
+  });
+
+  it("takes back a change that can't be saved, says why, and keeps later ones", async () => {
+    refusal = new ApiError(403, null, "This world is read-only.");
+    const { result } = renderEditor();
+    act(() => {
+      result.current.change(rename("fly", "Refused"));
+      result.current.change(rename("board", "Kept"));
+    });
+
+    await waitFor(() => expect(titleOf(stored, "board")).toBe("Kept"));
+    await waitFor(() =>
+      expect(titleOf(result.current.quest, "fly")).toBe("Fly to Relay Nine"),
+    );
+    expect(titleOf(result.current.quest, "board")).toBe("Kept");
+    expect(result.current.notice).toMatchObject({
+      tone: "error",
+      message: "Couldn't save that change. This world is read-only.",
+    });
+  });
+
+  it("doesn't send a change that needs a card which couldn't be created", async () => {
+    refusal = new ApiError(400, null, "Too many cards.");
+    const { result } = renderEditor();
+    const deal = pathRows(result.current.quest, "sable").find(
+      (row) => row.label === "Offers a deal",
+    )!;
+    act(() => {
+      result.current.change({
+        kind: "flow",
+        flow: { nodes: [{ id: "new-card", kind: "STEP", title: "New" }] },
+      });
+      result.current.change({ kind: "flow", flow: connect(deal, "new-card") });
+    });
+
+    await waitFor(() =>
+      expect(result.current.quest.nodes).toHaveLength(stored.nodes.length),
+    );
+    await waitFor(() =>
+      expect(sent.map((request) => request.path)).toEqual([
+        `${QUEST}/flow`,
+        QUEST,
+      ]),
+    );
+  });
+});
+
+describe("undo and redo", () => {
+  it("undoes the latest change through its history entry", async () => {
+    const { result } = renderEditor();
+    expect(result.current.canUndo).toBe(false);
+    act(() => result.current.change(rename("fly", "Fly out")));
+    await waitFor(() => expect(titleOf(stored, "fly")).toBe("Fly out"));
+    sent = [];
+    stored = quietRelay();
+    act(() => result.current.undo());
+
+    await waitFor(() =>
+      expect(titleOf(result.current.quest, "fly")).toBe("Fly to Relay Nine"),
+    );
+    expect(sent).toEqual([
+      { path: "/projects/reach/history/entry-1/undo", body: "POST" },
+      { path: QUEST, body: "GET" },
+    ]);
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(true);
+  });
+
+  it("redoes a change by making it again", async () => {
+    const { result } = renderEditor();
+    act(() => result.current.change(rename("fly", "Fly out")));
+    await waitFor(() => expect(titleOf(stored, "fly")).toBe("Fly out"));
+    stored = quietRelay();
+    act(() => result.current.undo());
+    await waitFor(() => expect(result.current.canRedo).toBe(true));
+    act(() => result.current.redo());
+
+    await waitFor(() =>
+      expect(titleOf(result.current.quest, "fly")).toBe("Fly out"),
+    );
+    expect(result.current.canRedo).toBe(false);
+  });
+
+  it("loads a renamed quest from its old address after undoing the rename", async () => {
+    const { result } = renderEditor();
+    act(() =>
+      result.current.change({
+        kind: "details",
+        details: { name: "The Loud Relay" },
+      }),
+    );
+    await waitFor(() => expect(stored.name).toBe("The Loud Relay"));
+    // The API gives a renamed quest a new address.
+    vi.mocked(apiWithHistoryEntry).mockResolvedValueOnce({
+      data: { ...stored, slug: "the-loud-relay" },
+      historyEntryId: "entry-2",
+    });
+    act(() =>
+      result.current.change({ kind: "details", details: { name: "Loud" } }),
+    );
+    await waitFor(() =>
+      expect(result.current.quest.slug).toBe("the-loud-relay"),
+    );
+    sent = [];
+    act(() => result.current.undo());
+    await waitFor(() =>
+      expect(sent.at(-1)).toEqual({ path: QUEST, body: "GET" }),
+    );
+  });
+});
