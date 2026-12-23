@@ -491,9 +491,9 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.14",
-    name: "Maps and game design",
+    name: "Quests and dialogue",
     description:
-      "Maps, knowledge, and tools for game designers, game masters, and screenwriters.",
+      "Tools for game designers and screenwriters, for branching stories and works of every kind.",
     items: [
       {
         title: "Work formats",
@@ -512,6 +512,25 @@ const phases: RoadmapPhase[] = [
           "Conversation trees with speakers, conditions, and branching",
         status: "planned",
       },
+    ],
+  },
+  {
+    version: "v0.15",
+    name: "At the table",
+    description: "Knowledge and play tools for game masters and their players.",
+    items: [
+      {
+        title: "Who knows what",
+        description:
+          "Track which characters know each secret, and since when, and show players only what their characters know",
+        status: "planned",
+      },
+      {
+        title: "Secret sections",
+        description:
+          "Mark part of a page secret, and choose which players can read it",
+        status: "planned",
+      },
       {
         title: "Quick play controls",
         description:
@@ -523,21 +542,16 @@ const phases: RoadmapPhase[] = [
         description: "Comments and changes to shared worlds",
         status: "planned",
       },
-      {
-        title: "Team plan",
-        description:
-          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
-        status: "planned",
-      },
+    ],
+  },
+  {
+    version: "v0.16",
+    name: "Maps and plot structure",
+    description: "More detail on maps, and structures to plan a story with.",
+    items: [
       {
         title: "Map layers and regions",
         description: "Layers on a map, and drawn regions such as borders",
-        status: "planned",
-      },
-      {
-        title: "Who knows what",
-        description:
-          "Track which characters know each secret, and since when, and show players only what their characters know",
         status: "planned",
       },
       {
@@ -549,16 +563,28 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.15",
+    version: "v0.17",
+    name: "Writing together",
+    description: "Co-authors who build one world side by side.",
+    items: [
+      {
+        title: "Team plan",
+        description:
+          "For co-authors: $12 per seat a month or $120 per seat a year, with 25 GB of image storage per seat and 60 days of history",
+        status: "planned",
+      },
+      {
+        title: "Real-time co-editing",
+        description: "Live shared editing for co-authors",
+        status: "planned",
+      },
+    ],
+  },
+  {
+    version: "v0.18",
     name: "AI and advanced",
     description: "AI-powered features for Pro.",
     items: [
-      {
-        title: "Secret sections",
-        description:
-          "Mark part of a page secret, and choose which players can read it",
-        status: "planned",
-      },
       {
         title: "Optional in-app AI",
         description:
@@ -608,7 +634,7 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
-    version: "v0.16",
+    version: "v0.19",
     name: "Platform",
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
@@ -617,11 +643,6 @@ const phases: RoadmapPhase[] = [
         description:
           "Rate limits shared across servers, request metrics, alerts when one client floods the API, and an admin dashboard of sign-ups and usage",
         status: "done",
-      },
-      {
-        title: "Real-time co-editing",
-        description: "Live shared editing for co-authors",
-        status: "planned",
       },
       {
         title: "Offline desktop app",
