@@ -22,7 +22,7 @@ import { EntityImageUrls } from "../images/entity-image-urls";
 import { PrismaService } from "../prisma/prisma.service";
 import { applyLineChange, inReadingOrder, type TreeLine } from "./line-rules";
 import {
-  assertEntitiesOfType,
+  assertCharacters,
   assertWorldHasQuests,
   entityRef,
   entityRefSelect,
@@ -250,12 +250,12 @@ export class ConversationsService {
       });
       const lines = rowChanges(current, applyLineChange(current, change));
       if (hasChanges(lines)) {
-        await assertEntitiesOfType(
+        await assertCharacters(
           tx,
           projectId,
           (change.lines ?? []).map((line) => line.speakerId),
-          "CHARACTER",
           "speakerId",
+          { linked: current.map((line) => line.speakerId) },
         );
         await writeLines(tx, { projectId, conversationId: id }, lines);
         await tx.conversation.update({
@@ -304,6 +304,8 @@ export class ConversationsService {
             onlyIf: true,
             makesTrue: true,
             goesToId: true,
+            difficulty: true,
+            outcome: true,
             speaker: { select: entityRefSelect },
           },
         },

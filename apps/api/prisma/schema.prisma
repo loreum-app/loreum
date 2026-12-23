@@ -271,6 +271,13 @@ enum ConversationLineKind {
   REPLY
   ENDING
   JUMP
+  CHECK
+  SECTION
+}
+
+enum CheckOutcome {
+  PASS
+  FAIL
 }
 
 /// What a world is made for. WORLD_KIND_RULES in packages/types holds what
@@ -717,6 +724,9 @@ model ItemType {
   fieldSchema     Json    @default("[]")
   /// Whether the public wiki shows the type's sheet fields and calculated values.
   showSheetOnWiki Boolean @default(true)
+  /// Whether its records are characters, such as droids: they can speak in
+  /// conversations, give quests, and appear on a quest's cards.
+  actsAsCharacter Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1691,7 +1701,8 @@ model ConversationLine {
   parentId       String?
   sortOrder      Int                  @default(0)
   kind           ConversationLineKind
-  /// What is said, or the name of an ENDING. Empty for a JUMP.
+  /// What is said, the name of an ENDING or a SECTION, or what a CHECK tests.
+  /// Empty for a JUMP.
   text           String               @default("") @db.Text
   /// Who says a LINE. Null for a narrator, and for a REPLY, which the party
   /// or player says.
@@ -1700,8 +1711,12 @@ model ConversationLine {
   direction      String?
   onlyIf         String[]             @default([])
   makesTrue      String[]             @default([])
-  /// The LINE a JUMP continues at.
+  /// The LINE or SECTION a JUMP continues at.
   goesToId       String?
+  /// What a CHECK has to reach, such as "13".
+  difficulty     String?
+  /// Whether a line that follows a CHECK follows a pass or a fail.
+  outcome        CheckOutcome?
 
   conversation Conversation       @relation(fields: [projectId, conversationId], references: [projectId, id], onDelete: Cascade)
   parent       ConversationLine?  @relation("LineTree", fields: [conversationId, parentId], references: [conversationId, id], onDelete: Cascade)

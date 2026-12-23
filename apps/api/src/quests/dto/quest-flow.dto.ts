@@ -171,7 +171,7 @@ export class QuestPathInputDto implements QuestPathInput {
   @ApiPropertyOptional({
     nullable: true,
     description:
-      "Id of the ENDING line the path continues; required for a new path from a CONVERSATION card",
+      "Id of the ENDING line a path from a CONVERSATION card continues; without one, the path is for a conversation that ends any other way",
   })
   @IsOptional()
   @IsString()

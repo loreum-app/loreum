@@ -32,7 +32,13 @@ export interface Organization {
 }
 
 export interface Item {
-  itemType: { id: string; name: string; slug: string } | null;
+  itemType: {
+    id: string;
+    name: string;
+    slug: string;
+    /** Whether the type's records are characters; see ItemType. */
+    actsAsCharacter?: boolean;
+  } | null;
   fields: Record<string, unknown>;
 }
 

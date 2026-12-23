@@ -47,14 +47,19 @@ Quests as flowcharts, conversations with branching replies, and works named for 
 - Quests start hidden; when you show one, players see its summary, giver, status, and reward, and never the flowchart.
 - Loreum asks you to confirm before players can see a quest.
 - Dragging a path from a card and letting go over empty space adds the next card there.
+- Double-clicking a conversation card opens it, and right-clicking a card shows what you can do with it.
+- Organizations can give quests, and you can mark any type of your own, such as droids or creatures, as characters who give quests and speak.
 - Quests can be linked from text, found in search, and undone from the history.
 - A quest can belong to a part of a work, such as a mission.
 
 ### Conversations
 
-- Conversations are written like a script, with replies indented under each line and the speaker's voice notes beside them.
+- Conversations are written as an outline or as a flowchart from the top down, with the speaker's voice notes beside them.
+- After each reply you choose what happens: an answer, a skill check with a pass and a fail, another section, the earlier replies, or an ending.
+- A long conversation can be split into named sections that lines lead to from anywhere.
+- You can drag a reply, with everything that follows it, to any other line's replies.
 - Lines and replies can depend on what happened earlier, and can make something true for later.
-- The ways a conversation ends are its exits in every quest that uses it.
+- The ways a conversation ends are its exits in every quest that uses it, and a conversation without endings leads on by itself.
 - You can try a quest or a conversation and pick replies to test each path.
 
 ### Works

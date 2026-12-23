@@ -19,6 +19,8 @@ import {
   Trash2,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type {
   Conversation,
@@ -39,6 +41,7 @@ import {
   SheetDescription,
   SheetTitle,
 } from "@loreum/ui/sheet";
+import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
@@ -70,12 +73,21 @@ import {
 } from "@/lib/quests/conversations-links";
 import {
   ancestorsOf,
-  childrenOf,
+  addLineChange,
   countLines,
   deletionOf,
   joinWords,
-  moveLineChange,
+  type LinePlace,
+  kindsAllowedAt,
+  type LineTree,
+  makeSectionChange,
+  moveBesideChange,
+  moveUnderChange,
+  nameStartChange,
+  newLineId,
+  repliesAbove,
   speakersIn,
+  stepLineChange,
   type Deletion,
 } from "@/lib/quests/conversations-tree";
 import { NO_DRAFT, openUnsavedDraft } from "@/lib/quests/unsaved-draft";
@@ -86,16 +98,33 @@ import { TryConversation } from "../try-it/try-conversation";
 import { SaveStatus } from "../save-status";
 import { UnsavedChanges } from "../unsaved-changes";
 import { ConversationDetailsDialog } from "./conversation-details-dialog";
+import { ConversationChart } from "./conversation-chart";
 import { ConversationTree } from "./conversation-tree";
 import {
   ConversationProvider,
   useConversation,
   type ConversationContextValue,
-  type JumpPick,
+  type ConversationView,
+  type LinePick,
   type SpeakingCharacter,
 } from "./editor-context";
 import { LinePanel } from "./line-panel";
 import { LINE_KINDS } from "./line-text-field";
+
+/** How far the flowchart zooms, and by how much at a time. */
+const ZOOM = { min: 0.4, max: 1.3, step: 0.15 };
+
+/** Whether what a line is being chosen for is still there, such as after Undo. */
+function stillPicking(tree: LineTree, pick: LinePick): boolean {
+  switch (pick.kind) {
+    case "new":
+      return kindsAllowedAt(tree, pick.place).includes("JUMP");
+    case "change":
+      return tree.byId.get(pick.jumpId)?.kind === "JUMP";
+    case "move":
+      return tree.byId.get(pick.replyId)?.kind === "REPLY";
+  }
+}
 
 /** Below this width the side panel is a sheet. */
 const WIDE = "(min-width: 1024px)";
@@ -156,8 +185,9 @@ export interface ConversationEditorProps {
 }
 
 /**
- * The conversation editor: the lines as a script on the left, and everything
- * about the selected line on the right, or in a sheet on small screens.
+ * The conversation editor: the lines as an outline or a flowchart on the left,
+ * and everything about the selected line on the right, or in a sheet on small
+ * screens.
  */
 export function ConversationEditor({
   projectSlug,
@@ -188,10 +218,15 @@ export function ConversationEditor({
   const [panelOpen, setPanelOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [pick, setPick] = useState<JumpPick | null>(null);
+  const [pick, setPick] = useState<LinePick | null>(null);
+  if (pick && !stillPicking(tree, pick)) setPick(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"details" | "delete" | null>(null);
   const [trying, setTrying] = useState(false);
+  const [view, setView] = useState<ConversationView>("outline");
+  // Null until the author zooms; the flowchart fits itself to the page.
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [fittedZoom, setFittedZoom] = useState(1);
   const wide = useMediaQuery(WIDE);
 
   useEffect(() => {
@@ -247,21 +282,88 @@ export function ConversationEditor({
     [editor, select],
   );
 
+  const addCheck = (place: LinePlace) => {
+    const id = editor.insert({ kind: "CHECK" }, place);
+    if (id !== null) select(id, { focus: true });
+  };
+
+  const addSection = () => {
+    const id = editor.insert({ kind: "SECTION" }, { parentId: null });
+    if (id !== null) select(id, { focus: true });
+  };
+
+  const goTo: ConversationContextValue["goTo"] = (jump, target) => {
+    editor.leave();
+    const { tree: current } = editor.getSnapshot();
+    const sectionId = target === "new-section" ? newLineId() : null;
+    const goesToId = target === "new-section" ? sectionId! : target.lineId;
+    const jumpId = jump.kind === "new" ? newLineId() : jump.jumpId;
+    const section = sectionId
+      ? addLineChange(
+          current,
+          { id: sectionId, kind: "SECTION" },
+          { parentId: null },
+        )
+      : {};
+    const jumping =
+      jump.kind === "new"
+        ? addLineChange(
+            current,
+            { id: jumpId, kind: "JUMP", goesToId },
+            jump.place,
+          )
+        : { lines: [{ id: jumpId, goesToId }] };
+    const saved = editor.change({
+      lines: [...(section.lines ?? []), ...(jumping.lines ?? [])],
+    });
+    // A new section is named first.
+    if (saved) select(sectionId ?? jumpId, { focus: true });
+  };
+
+  const goBackAt = (place: LinePlace) => {
+    const { tree: current } = editor.getSnapshot();
+    const from = place.parentId;
+    const above = from === null ? null : repliesAbove(current, from);
+    if (above) goTo({ kind: "new", place }, { lineId: above.id });
+  };
+
+  const makeSection = (lineId: string) => {
+    editor.leave();
+    const sectionId = newLineId();
+    const change = makeSectionChange(editor.getSnapshot().tree, lineId, {
+      sectionId,
+      jumpId: newLineId(),
+    });
+    if (change && editor.change(change)) select(sectionId, { focus: true });
+  };
+
+  const nameStart = (text: string) => {
+    editor.leave();
+    editor.change(
+      nameStartChange(editor.getSnapshot().tree, newLineId(), text),
+    );
+  };
+
   const move = useCallback(
     (lineId: string, by: -1 | 1) => {
       const current = editor.getSnapshot();
-      const line = current.tree.byId.get(lineId);
-      if (!line || current.newLineId === lineId) return;
-      const siblings = childrenOf(current.tree, line.parentId);
-      const change = moveLineChange(
-        current.tree,
-        lineId,
-        siblings.indexOf(line) + by,
-      );
+      if (current.newLineId === lineId) return;
+      const change = stepLineChange(current.tree, lineId, by);
       if (change) editor.change(change);
     },
     [editor],
   );
+
+  const moveBeside: ConversationContextValue["moveBeside"] = (
+    lineId,
+    besideId,
+    side,
+  ) => {
+    editor.leave();
+    const { tree: current } = editor.getSnapshot();
+    const change = moveBesideChange(current, lineId, besideId, side);
+    if (change) editor.change(change);
+  };
 
   const remove = useCallback(
     (lineId: string) => {
@@ -283,7 +385,7 @@ export function ConversationEditor({
   };
 
   const startPick = useCallback(
-    (next: JumpPick) => {
+    (next: LinePick) => {
       editor.leave();
       setSheetOpen(false);
       setPick(next);
@@ -292,17 +394,20 @@ export function ConversationEditor({
   );
   const finishPick = (lineId: string) => {
     if (!pick) return;
-    if (pick.kind === "new") {
-      const jumpId = editor.addJump(pick.place, lineId);
-      if (jumpId) select(jumpId, { focus: true });
+    if (pick.kind === "move") {
+      const change = moveUnderChange(tree, pick.replyId, lineId);
+      if (change && editor.change(change)) {
+        select(pick.replyId, { focus: true });
+      }
     } else {
-      editor.update(pick.jumpId, { goesToId: lineId });
-      select(pick.jumpId, { focus: true });
+      goTo(pick, { lineId });
     }
     setPick(null);
   };
 
   const selected = tree.byId.get(selection.id ?? "") ?? null;
+  // A section only has a name, which is edited in place.
+  const inPanel = selected?.kind === "SECTION" ? null : selected;
   useJumpFocus(
     selected?.kind === "JUMP" ? selected.id : null,
     selection.focusRequest,
@@ -337,17 +442,25 @@ export function ConversationEditor({
     detailsInSheet: !wide,
     openDetails: () => setSheetOpen(true),
     collapsed,
-    toggleCollapsed: (replyId) =>
+    toggleCollapsed: (lineId) =>
       setCollapsed((current) => {
         const next = new Set(current);
-        if (!next.delete(replyId)) next.add(replyId);
+        if (!next.delete(lineId)) next.add(lineId);
         return next;
       }),
     pick,
     startPick,
     finishPick,
+    view,
     add,
+    addCheck,
+    addSection,
+    goBackAt,
+    goTo,
+    makeSection,
+    nameStart,
     move,
+    moveBeside,
     requestDelete,
   };
 
@@ -357,6 +470,9 @@ export function ConversationEditor({
         <div className="relative flex min-w-0 flex-1 flex-col">
           <Header
             conversation={conversation}
+            onView={setView}
+            zoom={zoom ?? fittedZoom}
+            onZoom={setZoom}
             onTry={() => {
               editor.leave();
               setTrying(true);
@@ -376,7 +492,9 @@ export function ConversationEditor({
               className="flex items-center gap-3 border-b bg-signal/10 px-4 py-2 text-sm md:px-7"
             >
               <span className="min-w-0 flex-1">
-                Choose the line the conversation goes on from.
+                {pick.kind === "move"
+                  ? "Choose the line this reply answers."
+                  : "Choose the line the conversation goes on from."}
               </span>
               <Button size="sm" variant="outline" onClick={() => setPick(null)}>
                 Cancel
@@ -384,11 +502,18 @@ export function ConversationEditor({
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[840px] px-3 py-5 pb-24 md:px-7">
-              <ConversationTree />
-            </div>
+            {view === "outline" ? (
+              <div className="mx-auto w-full max-w-[840px] px-3 py-5 pb-24 md:px-7">
+                <ConversationTree />
+              </div>
+            ) : (
+              <ConversationChart
+                zoom={zoom ?? fittedZoom}
+                onFit={setFittedZoom}
+              />
+            )}
           </div>
-          {!readOnly && <KeyHints onNewLine={snapshot.newLineId !== null} />}
+          {!readOnly && <KeyHints />}
           {notice && (
             <Notice
               key={notice.id}
@@ -398,21 +523,21 @@ export function ConversationEditor({
             />
           )}
         </div>
-        {wide && selected && panelOpen && !readOnly && !pick && (
+        {wide && inPanel && panelOpen && !readOnly && !pick && (
           <aside
             aria-label="Selected line"
             className="w-[340px] shrink-0 overflow-y-auto border-l p-4.5"
           >
             <LinePanel
-              key={selected.id}
-              line={selected}
+              key={inPanel.id}
+              line={inPanel}
               onClose={() => setPanelOpen(false)}
             />
           </aside>
         )}
       </div>
       <Sheet
-        open={!wide && sheetOpen && selected !== null}
+        open={!wide && sheetOpen && inPanel !== null}
         onOpenChange={setSheetOpen}
       >
         <SheetContent
@@ -424,10 +549,10 @@ export function ConversationEditor({
           <SheetDescription className="sr-only">
             Its speaker, text, and conditions.
           </SheetDescription>
-          {selected && (
+          {inPanel && (
             <LinePanel
-              key={selected.id}
-              line={selected}
+              key={inPanel.id}
+              line={inPanel}
               onClose={() => setSheetOpen(false)}
             />
           )}
@@ -544,13 +669,76 @@ function Speakers() {
   );
 }
 
+/** Switches between the outline and the flowchart, which can be zoomed. */
+function ViewControls({
+  onView,
+  zoom,
+  onZoom,
+}: {
+  onView: (view: ConversationView) => void;
+  zoom: number;
+  onZoom: (zoom: number) => void;
+}) {
+  const { view } = useConversation();
+  const zoomBy = (by: number) =>
+    onZoom(Math.min(ZOOM.max, Math.max(ZOOM.min, zoom + by)));
+  return (
+    <>
+      {view === "flowchart" && (
+        <>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label="Zoom out"
+            title="Zoom out"
+            className="text-muted-foreground"
+            disabled={zoom <= ZOOM.min}
+            onClick={() => zoomBy(-ZOOM.step)}
+          >
+            <ZoomOut />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label="Zoom in"
+            title="Zoom in"
+            className="text-muted-foreground"
+            disabled={zoom >= ZOOM.max}
+            onClick={() => zoomBy(ZOOM.step)}
+          >
+            <ZoomIn />
+          </Button>
+        </>
+      )}
+      <ToggleGroup
+        aria-label="Show the conversation as"
+        variant="outline"
+        spacing={0}
+        value={[view]}
+        onValueChange={([next]) => {
+          if (next) onView(next as ConversationView);
+        }}
+      >
+        <ToggleGroupItem value="outline">Outline</ToggleGroupItem>
+        <ToggleGroupItem value="flowchart">Flowchart</ToggleGroupItem>
+      </ToggleGroup>
+    </>
+  );
+}
+
 function Header({
   conversation,
+  onView,
+  zoom,
+  onZoom,
   onTry,
   onEditDetails,
   onDelete,
 }: {
   conversation: Conversation;
+  onView: (view: ConversationView) => void;
+  zoom: number;
+  onZoom: (zoom: number) => void;
   onTry: () => void;
   onEditDetails: () => void;
   onDelete: () => void;
@@ -616,7 +804,8 @@ function Header({
             </Button>
           </>
         )}
-        <ShowInFlowchart />
+        <ViewControls onView={onView} zoom={zoom} onZoom={onZoom} />
+        <ShowInQuest />
         <Button
           size="lg"
           className="max-sm:ml-auto"
@@ -632,7 +821,7 @@ function Header({
 }
 
 /** A link to the quest's flowchart, or a menu when several quests use it. */
-function ShowInFlowchart() {
+function ShowInQuest() {
   const { projectSlug, snapshot } = useConversation();
   const { quests } = snapshot.conversation;
   const [only, ...others] = quests;
@@ -644,7 +833,7 @@ function ShowInFlowchart() {
         className={cn(buttonVariants({ variant: "outline", size: "lg" }))}
       >
         <Split />
-        Show in flowchart
+        Show in quest
       </Link>
     );
   }
@@ -652,7 +841,7 @@ function ShowInFlowchart() {
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" size="lg" />}>
         <Split />
-        Show in flowchart
+        Show in quest
         <ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
@@ -678,15 +867,14 @@ function Key({ children }: { children: ReactNode }) {
 }
 
 /** The keys that write a conversation, for people with a keyboard. */
-function KeyHints({ onNewLine }: { onNewLine: boolean }) {
+function KeyHints() {
   return (
     <div className="hidden flex-wrap gap-x-4 gap-y-1 border-t px-7 py-2 text-xs text-muted-foreground md:flex">
       <span>
-        <Key>Enter</Key>{" "}
-        {onNewLine ? "next, or change what an empty line is" : "next line"}
+        <Key>Enter</Key> add a reply
       </span>
       <span>
-        <Key>Ctrl</Key> <Key>Enter</Key> another reply
+        <Key>Ctrl</Key> <Key>Enter</Key> write what follows
       </span>
       <span>
         <Key>Shift</Key> <Key>Enter</Key> line break

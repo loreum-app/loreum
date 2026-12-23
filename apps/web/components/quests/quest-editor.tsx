@@ -42,10 +42,11 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { audienceLabel } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
-import { questHref, questsHref } from "@/lib/quests/api";
+import { conversationHref, questHref, questsHref } from "@/lib/quests/api";
 import { typedIn } from "@/lib/quests/changes";
 import {
   addCard,
+  addOption,
   COLUMN_STEP,
   connect,
   deadEnds,
@@ -68,7 +69,10 @@ import {
   type Selection,
 } from "@/lib/quests/selection";
 import { useQuestChoices } from "@/lib/quests/use-quest-choices";
-import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import {
+  confirmNavigation,
+  useUnsavedChangesGuard,
+} from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 
 const QuestCanvas = dynamic(
@@ -282,6 +286,23 @@ export function QuestEditor({
       ),
     [],
   );
+  const pickCard = useCallback(
+    (id: string) =>
+      setSelection((current) =>
+        current.kind === "cards" && current.ids.includes(id)
+          ? current
+          : selectCards(current, [id]),
+      ),
+    [],
+  );
+  const openConversation = (conversationSlug: string) =>
+    confirmNavigation(() =>
+      router.push(conversationHref(projectSlug, conversationSlug)),
+    );
+  const addChoice = (nodeId: string) => {
+    const { change: added, pathId } = addOption(quest, nodeId);
+    if (changeFlow(added)) setSelection(openPath({ nodeId, key: pathId }));
+  };
   const close = () => setSelection(NOTHING_SELECTED);
   const deleteCards = () => {
     changeFlow(
@@ -519,6 +540,9 @@ export function QuestEditor({
               onToggleCards={(changes) =>
                 setSelection((current) => toggleCards(current, changes))
               }
+              onPickCard={pickCard}
+              onOpenConversation={openConversation}
+              onAddOption={addChoice}
               onSelectPath={(path) =>
                 setSelection((current) => selectPath(current, path))
               }

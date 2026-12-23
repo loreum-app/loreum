@@ -45,6 +45,8 @@ export interface TypedText {
   lineId: string;
   text?: string;
   direction?: string;
+  /** What a CHECK has to reach. */
+  difficulty?: string;
 }
 
 export interface EditorSnapshot {
@@ -96,12 +98,18 @@ export interface ConversationEditor {
   leave: () => void;
   /** Shows a new line at a place; null when the conversation is full. */
   addLine: (kind: ConversationLineKind, place: LinePlace) => string | null;
-  setNewLineKind: (kind: ConversationLineKind) => void;
-  /** Adds a jump, or returns null when the conversation is full. */
-  addJump: (place: LinePlace, goesToId: string) => string | null;
+  /**
+   * Saves a new jump, check, or section at once, since each says something
+   * before it has text. Null when the conversation is full.
+   */
+  insert: (
+    line: { kind: "JUMP"; goesToId: string } | { kind: "CHECK" | "SECTION" },
+    place: LinePlace,
+  ) => string | null;
   /** Changes a line's fields other than typed text. */
   update: (lineId: string, fields: LineFields) => void;
-  change: (change: ConversationLineChange) => void;
+  /** False when the conversation is full. */
+  change: (change: ConversationLineChange) => boolean;
   /** Deletes a line and everything under it. */
   remove: (lineId: string) => void;
   undo: () => void;
@@ -120,6 +128,10 @@ export interface ConversationEditor {
   /** Resolves once everything asked for so far is saved or has failed. */
   idle: () => Promise<void>;
 }
+
+/** A check or a section can have no text, so emptying it is a change. */
+const needsText = (line: ConversationLine | undefined) =>
+  line?.kind !== "CHECK" && line?.kind !== "SECTION";
 
 const isBlank = (text: string | undefined) =>
   text !== undefined && text.trim() === "";
@@ -147,16 +159,21 @@ export function createConversationEditor({
     lines: readonly ConversationLine[],
   ): ConversationLineChange | null => {
     if (!typing) return null;
-    const { lineId, text, direction } = typing;
+    const { lineId, text, direction, difficulty } = typing;
     // The line can be gone: then everything typed counts as a change.
     const line = lines.find((l) => l.id === lineId);
     const input: ConversationLineInput = { id: lineId };
-    if (text !== undefined && !isBlank(text) && text !== line?.text) {
-      input.text = text;
+    if (text !== undefined && text !== line?.text) {
+      if (!isBlank(text)) input.text = text;
+      else if (!needsText(line) && line?.text) input.text = "";
     }
     if (direction !== undefined) {
       const said = direction.trim() || null;
       if (said !== (line?.direction ?? null)) input.direction = said;
+    }
+    if (difficulty !== undefined) {
+      const reach = difficulty.trim() || null;
+      if (reach !== (line?.difficulty ?? null)) input.difficulty = reach;
     }
     return Object.keys(input).length > 1 ? { lines: [input] } : null;
   };
@@ -243,10 +260,17 @@ export function createConversationEditor({
         { id: line.id, kind: line.kind },
         place,
       );
-      const [{ sortOrder }] = placed.lines as [ConversationLineInput];
+      const [{ sortOrder, outcome = null }] = placed.lines as [
+        ConversationLineInput,
+      ];
       lines = applyLineChange(lines, placed, speakerIn(lines)).map((l) =>
         l.id === line.id
-          ? { ...line, parentId: place.parentId, sortOrder: sortOrder ?? 0 }
+          ? {
+              ...line,
+              parentId: place.parentId,
+              sortOrder: sortOrder ?? 0,
+              outcome,
+            }
           : l,
       );
     }
@@ -286,9 +310,11 @@ export function createConversationEditor({
     } else if (typing) {
       const change = typedChange(lines);
       // Emptied text stays empty until the author leaves the line.
-      typing = isBlank(typing.text)
-        ? { lineId: typing.lineId, text: typing.text }
-        : null;
+      const { lineId, text } = typing;
+      typing =
+        isBlank(text) && needsText(lines.find((line) => line.id === lineId))
+          ? { lineId, text }
+          : null;
       if (change) queue.change(change);
       else if (!typing) queue.emit();
     }
@@ -344,30 +370,11 @@ export function createConversationEditor({
       return lineId;
     },
 
-    setNewLineKind: (kind) => {
-      if (!newLine) return;
-      const { line, place } = newLine;
-      newLine = {
-        place,
-        line: {
-          ...blankLine(line.id, kind, place),
-          onlyIf: line.onlyIf,
-          makesTrue: line.makesTrue,
-        },
-      };
-      if (typing) typing = { lineId: line.id, text: typing.text };
-      queue.emit();
-    },
-
-    addJump: (place, goesToId) => {
+    insert: (line, place) => {
       leave();
       const id = newLineId();
       const added = queue.change(
-        addLineChange(
-          lineTree(currentLines()),
-          { id, kind: "JUMP", goesToId },
-          place,
-        ),
+        addLineChange(lineTree(currentLines()), { id, ...line }, place),
       );
       return added ? id : null;
     },
@@ -404,7 +411,7 @@ export function createConversationEditor({
 
     change: (change) => {
       leave();
-      queue.change(change);
+      return queue.change(change);
     },
 
     remove: (lineId) => {
@@ -465,6 +472,8 @@ export function createConversationEditor({
       onlyIf: [],
       makesTrue: [],
       goesToId: null,
+      difficulty: null,
+      outcome: place.outcome ?? null,
     };
   }
 }

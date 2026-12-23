@@ -41,21 +41,32 @@ function VoiceNotes({ line }: { line: ConversationLine }) {
   const { characters, projectSlug } = useConversation();
   const { speaker } = line;
   if (!speaker) return null;
-  const notes = characters.find((c) => c.id === speaker.id)?.voiceNotes?.trim();
+  const known = characters.find((c) => c.id === speaker.id);
+  const type = known?.customType;
+  const notes = known?.voiceNotes?.trim();
   return (
     <div className="space-y-2 border-t pt-4">
-      <h3 className="font-sans text-sm font-medium tracking-normal">
-        How {speaker.name} talks
-      </h3>
-      <p className="text-sm whitespace-pre-wrap text-muted-foreground">
-        {notes ? (
-          <InlineReferences projectSlug={projectSlug} text={notes} />
-        ) : (
-          "No voice notes yet. You can write them on the character's page."
-        )}
-      </p>
+      {known && !type && (
+        <>
+          <h3 className="font-sans text-sm font-medium tracking-normal">
+            How {speaker.name} talks
+          </h3>
+          <p className="text-sm whitespace-pre-wrap text-muted-foreground">
+            {notes ? (
+              <InlineReferences projectSlug={projectSlug} text={notes} />
+            ) : (
+              "No voice notes yet. You can write them on the character's page."
+            )}
+          </p>
+        </>
+      )}
       <Link
-        href={entityPath(projectSlug, "CHARACTER", null, speaker.slug)}
+        href={entityPath(
+          projectSlug,
+          type ? "ITEM" : "CHARACTER",
+          type?.slug ?? null,
+          speaker.slug,
+        )}
         className="text-[13px] text-link underline underline-offset-2 hover:text-foreground"
       >
         Open {speaker.name}
@@ -121,7 +132,7 @@ export function LinePanel({
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Goes to</p>
           <p className="text-sm text-muted-foreground">
-            {target?.text ?? "A line that is gone"}
+            {target ? target.text || "Unnamed section" : "A line that is gone"}
           </p>
           <Button
             variant="outline"
@@ -133,7 +144,13 @@ export function LinePanel({
       ) : (
         <Field
           id={`${id}-text`}
-          label={line.kind === "ENDING" ? "Name of the ending" : name}
+          label={
+            line.kind === "ENDING"
+              ? "Name of the ending"
+              : line.kind === "CHECK"
+                ? "What they roll"
+                : name
+          }
         >
           <Textarea
             id={`${id}-text`}
@@ -143,6 +160,21 @@ export function LinePanel({
             }
             onBlur={editor.flush}
             className={line.kind === "LINE" ? "min-h-24" : "min-h-10"}
+          />
+        </Field>
+      )}
+
+      {line.kind === "CHECK" && (
+        <Field id={`${id}-difficulty`} label="What it has to reach">
+          <Input
+            id={`${id}-difficulty`}
+            value={typed?.difficulty ?? line.difficulty ?? ""}
+            placeholder="Such as 13"
+            maxLength={CONVERSATION_TEXT_LIMITS.difficulty}
+            onChange={(event) =>
+              editor.type(line.id, { difficulty: event.target.value })
+            }
+            onBlur={editor.flush}
           />
         </Field>
       )}

@@ -244,6 +244,12 @@ const sheetOnWiki: FieldSpec = {
   on: "Showed the sheet on the public wiki",
   off: "Hid the sheet from the public wiki",
 };
+const actsAsCharacter: FieldSpec = {
+  type: "switch",
+  label: "Are characters",
+  on: "Marked the type as characters",
+  off: "Stopped marking the type as characters",
+};
 
 /**
  * Fields in the order each record shows them. Fields of a model that are not
@@ -414,6 +420,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     description: long("Description"),
     fieldSchema: { type: "fieldSchema" },
     showSheetOnWiki: sheetOnWiki,
+    actsAsCharacter,
   },
   Tag: { name: short("Name"), color: short("Color") },
   Map: {

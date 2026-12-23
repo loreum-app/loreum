@@ -1,7 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { MapPin, MoreHorizontal, Trash2, Users, X } from "lucide-react";
+import Link from "next/link";
+import {
+  MapPin,
+  MessagesSquare,
+  MoreHorizontal,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import type {
   Quest,
   QuestNode,
@@ -10,7 +18,7 @@ import type {
   UpdateQuestRequest,
   WorldKind,
 } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { Combobox } from "@loreum/ui/combobox";
 import {
   DropdownMenu,
@@ -41,8 +49,10 @@ import { PhraseField } from "@/components/quests/phrase-field";
 import { ShowQuestDialog } from "@/components/quests/show-quest-dialog";
 import type { KnowledgeStore } from "@/lib/knowledge-store";
 import { audienceLabel, playedAtTable, roleLabel } from "@/lib/members";
+import { conversationHref } from "@/lib/quests/api";
 import { QUEST_STATUS_LABELS, QUEST_STATUSES } from "@/lib/quests/list";
 import type { QuestChoices } from "@/lib/quests/use-quest-choices";
+import { cn } from "@/lib/utils";
 
 const placeIcon = (
   <MapPin aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -210,6 +220,15 @@ export function CardPanel({
           autoFocus={focusTitle}
           onSave={(title) => change({ title })}
         />
+      )}
+      {node.conversation && (
+        <Link
+          href={conversationHref(phrases.projectSlug, node.conversation.slug)}
+          className={cn(buttonVariants({ variant: "outline" }), "w-full")}
+        >
+          <MessagesSquare />
+          Open conversation
+        </Link>
       )}
       <DraftText
         id={`description-${node.id}`}
@@ -432,7 +451,7 @@ export function QuestDetailsPanel({
           noun="quest giver"
           icon={quest.giver && <PersonAvatar person={quest.giver} />}
           selected={quest.giver}
-          choices={choices.characters}
+          choices={choices.givers}
           readOnly={readOnly}
           onChange={(giverId) => onChange({ giverId })}
         />

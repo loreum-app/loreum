@@ -14,6 +14,7 @@ import {
   fetchPhrases,
   fetchQuest,
 } from "@/lib/quests/conversations-api";
+import { charactersFirst, isCharacter } from "@/lib/quests/people";
 import { useRecordAddress } from "@/lib/use-record-address";
 import { useRouteParams } from "@/lib/use-route-params";
 
@@ -23,7 +24,7 @@ type CharacterEntity = Entity & {
 };
 
 function toCharacter(entity: CharacterEntity): SpeakingCharacter {
-  const { id, name, slug, imageUrl, imageCrop, character } = entity;
+  const { id, name, slug, imageUrl, imageCrop, character, item } = entity;
   return {
     id,
     name,
@@ -31,6 +32,7 @@ function toCharacter(entity: CharacterEntity): SpeakingCharacter {
     imageUrl,
     imageCrop,
     voiceNotes: character?.voiceNotes ?? null,
+    customType: item?.itemType ?? null,
   };
 }
 
@@ -52,11 +54,11 @@ async function loadConversation(
   load: Load & { status: "ready" };
   characters: SpeakingCharacter[];
 }> {
-  const [conversation, phrases, characters] = await Promise.all([
+  const [conversation, phrases, entities] = await Promise.all([
     fetchConversation(projectSlug, conversationSlug),
     fetchPhrases(projectSlug),
     api<CharacterEntity[]>(
-      `/projects/${encodeURIComponent(projectSlug)}/entities?type=CHARACTER`,
+      `/projects/${encodeURIComponent(projectSlug)}/entities`,
     ),
   ]);
   const found = await Promise.all(
@@ -71,7 +73,7 @@ async function loadConversation(
   const quests = found.filter((quest) => quest !== null);
   return {
     load: { status: "ready", conversation, quests, phrases },
-    characters: characters.map(toCharacter),
+    characters: charactersFirst(entities.filter(isCharacter)).map(toCharacter),
   };
 }
 

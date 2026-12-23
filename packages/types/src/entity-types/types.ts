@@ -230,6 +230,11 @@ export interface ItemType {
    * values. While off, the wiki shows the summary fields only.
    */
   showSheetOnWiki: boolean;
+  /**
+   * Whether its records are characters, such as droids or creatures: they can
+   * speak in conversations, give quests, and appear on a quest's cards.
+   */
+  actsAsCharacter: boolean;
   createdAt: string;
   updatedAt: string;
 }

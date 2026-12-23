@@ -24,6 +24,7 @@ import {
 } from "@loreum/ui/dialog";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
 import type { ItemType, ItemTypeWithCount } from "@loreum/types";
 import { EntityTypeIconPicker } from "@/components/entity-type-icon-picker";
@@ -35,7 +36,7 @@ import { designerPath } from "@/lib/sheet-designer";
 
 export type EditableEntityType = Pick<
   ItemType,
-  "id" | "name" | "slug" | "description" | "icon" | "color"
+  "id" | "name" | "slug" | "description" | "icon" | "color" | "actsAsCharacter"
 >;
 
 interface DeletionImpact {
@@ -56,6 +57,8 @@ interface EditEntityTypeDialogProps {
   otherTypes: EditableEntityType[];
   /** Open straight on the delete confirmation instead of the edit form. */
   startWithDelete?: boolean;
+  /** The world has quests, where a type's records can act as characters. */
+  hasQuests: boolean;
   onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
 }
@@ -67,6 +70,7 @@ export function EditEntityTypeDialog({
   entityType,
   otherTypes,
   startWithDelete = false,
+  hasQuests,
   onUpdated,
   onDeleted,
 }: EditEntityTypeDialogProps) {
@@ -82,6 +86,7 @@ export function EditEntityTypeDialog({
             entityType={entityType}
             otherTypes={otherTypes}
             startWithDelete={startWithDelete}
+            hasQuests={hasQuests}
             onUpdated={onUpdated}
             onDeleted={onDeleted}
             close={() => onOpenChange(false)}
@@ -97,6 +102,7 @@ interface EntityTypeFormProps {
   entityType: EditableEntityType;
   otherTypes: EditableEntityType[];
   startWithDelete: boolean;
+  hasQuests: boolean;
   onUpdated: (previousSlug: string, entityType: ItemTypeWithCount) => void;
   onDeleted: (slug: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -109,6 +115,7 @@ function EntityTypeForm({
   entityType,
   otherTypes,
   startWithDelete,
+  hasQuests,
   onUpdated,
   onDeleted,
   onDirtyChange,
@@ -118,6 +125,9 @@ function EntityTypeForm({
   const [description, setDescription] = useState(entityType.description ?? "");
   const [icon, setIcon] = useState(entityType.icon ?? "");
   const [color, setColor] = useState(pickerColor(entityType.color));
+  const [actsAsCharacter, setActsAsCharacter] = useState(
+    entityType.actsAsCharacter,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(startWithDelete);
   const [error, setError] = useState<string | null>(null);
@@ -126,7 +136,8 @@ function EntityTypeForm({
     name !== entityType.name ||
     description !== (entityType.description ?? "") ||
     icon !== (entityType.icon ?? "") ||
-    color !== pickerColor(entityType.color);
+    color !== pickerColor(entityType.color) ||
+    actsAsCharacter !== entityType.actsAsCharacter;
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
@@ -148,6 +159,7 @@ function EntityTypeForm({
             description: description.trim(),
             icon: icon.trim(),
             color,
+            actsAsCharacter,
           }),
         },
       );
@@ -226,6 +238,26 @@ function EntityTypeForm({
             />
           </div>
         </div>
+        {hasQuests && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="space-y-1">
+              <Label htmlFor="eet-characters">These are characters</Label>
+              <p
+                id="eet-characters-hint"
+                className="text-sm text-muted-foreground"
+              >
+                They can speak in conversations, give quests, and appear on a
+                quest&apos;s cards.
+              </p>
+            </div>
+            <Switch
+              id="eet-characters"
+              aria-describedby="eet-characters-hint"
+              checked={actsAsCharacter}
+              onCheckedChange={setActsAsCharacter}
+            />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
           <p className="text-sm text-muted-foreground">
             Fields such as stats, units, and sections that every entry in this

@@ -140,7 +140,9 @@ function questNode(
  * What leaves a card. A conversation card has one path per ending of its
  * conversation, in the order the endings are read, with the text and
  * conditions of the ending's line; one that was never connected has no row.
- * A row whose ending is gone is left out.
+ * A row whose ending is gone is left out. The path without an ending, for a
+ * conversation that ends any other way, comes last. It is always listed while
+ * the conversation has no endings, so the card can lead somewhere.
  */
 function pathsFrom(
   node: QuestRow["nodes"][number],
@@ -149,7 +151,7 @@ function pathsFrom(
 ): QuestPath[] {
   const stored = rows.filter((path) => path.fromNodeId === node.id);
   if (!node.conversation) return stored;
-  return (outlines.get(node.conversation.id)?.endings ?? []).map(
+  const endings = (outlines.get(node.conversation.id)?.endings ?? []).map(
     (ending, index) => {
       const row = stored.find((path) => path.endingLineId === ending.id);
       return {
@@ -164,6 +166,21 @@ function pathsFrom(
       };
     },
   );
+  const otherwise = stored.find((path) => path.endingLineId === null);
+  if (!otherwise && endings.length > 0) return endings;
+  return [
+    ...endings,
+    {
+      id: otherwise?.id ?? null,
+      fromNodeId: node.id,
+      toNodeId: otherwise?.toNodeId ?? null,
+      label: "",
+      onlyIf: [],
+      makesTrue: [],
+      sortOrder: endings.length,
+      endingLineId: null,
+    },
+  ];
 }
 
 export async function questView(db: Tx, row: QuestRow): Promise<Quest> {

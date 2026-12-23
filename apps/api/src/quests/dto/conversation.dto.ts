@@ -16,13 +16,17 @@ import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   QUEST_LIMITS,
+  type CheckOutcome,
   type ConversationLineChange,
   type ConversationLineInput,
   type ConversationLineKind,
   type CreateConversationRequest,
   type UpdateConversationRequest,
 } from "@loreum/types";
-import { ConversationLineKind as LineKinds } from "../../../generated/prisma/client";
+import {
+  CheckOutcome as CheckOutcomes,
+  ConversationLineKind as LineKinds,
+} from "../../../generated/prisma/client";
 import { PROSE_MAX } from "../../common/prose-limits";
 import { QUEST_FIELD_LIMITS, QUEST_POSITION_LIMIT } from "../field-limits";
 
@@ -93,7 +97,8 @@ export class ConversationLineInputDto implements ConversationLineInput {
 
   @ApiPropertyOptional({
     maxLength: PROSE_MAX,
-    description: "What is said, or an ENDING's name; a JUMP has none",
+    description:
+      "What is said, the name of an ENDING or a SECTION, or what a CHECK tests; a JUMP has none",
   })
   @ValidateIf((_, value) => value !== undefined)
   @IsString()
@@ -129,12 +134,32 @@ export class ConversationLineInputDto implements ConversationLineInput {
 
   @ApiPropertyOptional({
     nullable: true,
-    description: "Id of the LINE a JUMP continues at",
+    description: "Id of the LINE or SECTION a JUMP continues at",
   })
   @IsOptional()
   @IsString()
   @MinLength(1)
   goesToId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "13",
+    description: "What a CHECK has to reach",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(QUEST_FIELD_LIMITS.difficulty)
+  difficulty?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: CheckOutcomes,
+    description:
+      "For a line that follows a CHECK: whether it follows a pass or a fail",
+  })
+  @IsOptional()
+  @IsIn(Object.values(CheckOutcomes))
+  outcome?: CheckOutcome | null;
 }
 
 export class ConversationLineChangeDto implements ConversationLineChange {

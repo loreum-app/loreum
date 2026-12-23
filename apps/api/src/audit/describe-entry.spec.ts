@@ -1222,6 +1222,19 @@ describe("describeEntry", () => {
       ).toBe("Showed the sheet on the public wiki");
     });
 
+    it("says a type was marked as characters", () => {
+      expect(
+        describeEntry(
+          update(
+            "ItemType",
+            { name: "Droids", actsAsCharacter: false },
+            { name: "Droids", actsAsCharacter: true },
+          ),
+          noContext,
+        ).summary,
+      ).toBe("Marked the type as characters");
+    });
+
     it("reports nothing for entries written before the switch existed", () => {
       expect(
         describeEntry(

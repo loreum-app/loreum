@@ -83,8 +83,14 @@ function lineText(line: ConversationLine, all: ConversationLine[]): string {
       return `Ending: ${line.text}`;
     case "JUMP":
       return `Continues at: ${all.find((l) => l.id === line.goesToId)?.text ?? ""}`;
+    case "CHECK":
+      return `Check: ${[line.text, line.difficulty].filter(Boolean).join(" ")}`;
+    case "SECTION":
+      return `Section: ${line.text}`;
   }
 }
+
+const OUTCOMES = { PASS: "On a pass, ", FAIL: "On a fail, " };
 
 /** A conversation as one document, each line indented under the one it follows. */
 export function conversationText(conversation: Conversation): string {
@@ -92,7 +98,7 @@ export function conversationText(conversation: Conversation): string {
   const lines = conversation.lines.map((line) => {
     const level = line.parentId ? depth.get(line.parentId)! + 1 : 0;
     depth.set(line.id, level);
-    return `${"  ".repeat(level)}- ${lineText(line, conversation.lines)}${conditions(line)}`;
+    return `${"  ".repeat(level)}- ${line.outcome ? OUTCOMES[line.outcome] : ""}${lineText(line, conversation.lines)}${conditions(line)}`;
   });
   return (
     `# ${conversation.name}` +

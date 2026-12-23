@@ -413,6 +413,10 @@ note and needs a maintenance window.
        invalid index before running the migrations again.
      - `20270101000300_content_references_quest_keys` validates the two
        foreign keys, without blocking reads or writes.
+     - `20270101000400_conversation_checks_and_sections` adds two kinds of
+       conversation line and two nullable columns for them.
+     - `20270101000500_character_types` adds `item_types.actsAsCharacter`,
+       false by default.
   2. When the previous slot has drained, set `QUESTS_ENABLED=true` in
      `/opt/loreum-shared/env/api.env` and restart the live slot's API
      (`pm2 restart loreum-api-<slot> --update-env`), which drops requests

@@ -28,6 +28,7 @@ export function SpeakerField({
       options={people.map((person) => ({
         value: person.id,
         label: person.name,
+        sublabel: characters.find((c) => c.id === person.id)?.customType?.name,
       }))}
       value={speaker?.id ?? ""}
       onValueChange={setSpeaker}

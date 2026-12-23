@@ -802,6 +802,7 @@ export const FIFTH_EDITION_CAMPAIGN: WorldTemplate = {
       fields: CREATURE_FIELDS,
       // Stat blocks stay with the GM until they choose otherwise, as NPCs' do.
       showSheetOnWiki: false,
+      actsAsCharacter: true,
     },
     sessionsType("QUEST"),
   ],

@@ -43,6 +43,8 @@ export function lineFixture(
     onlyIf: [],
     makesTrue: [],
     goesToId: null,
+    difficulty: null,
+    outcome: null,
     ...fields,
   };
 }

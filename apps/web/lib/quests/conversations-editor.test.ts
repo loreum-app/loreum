@@ -241,19 +241,32 @@ describe("a new line", () => {
     ]);
   });
 
-  it("can become another kind while it is empty", async () => {
+  it("follows the outcome of a check it was added to", async () => {
     const { editor, server } = setup(
-      conversationFixture({ lines: [lineFixture("LINE", "a", null, "Hm")] }),
+      conversationFixture({
+        lines: [
+          lineFixture("LINE", "a", null, "Hm"),
+          lineFixture("CHECK", "roll", "a", "Charisma"),
+        ],
+      }),
     );
-    const id = editor.addLine("REPLY", { parentId: "a" })!;
-    editor.setNewLineKind("ENDING");
-    editor.type(id, { text: "Leaves" });
+    const id = editor.addLine("LINE", { parentId: "roll", outcome: "FAIL" })!;
+    expect(editor.getSnapshot().tree.byId.get(id)?.outcome).toBe("FAIL");
+    editor.type(id, { text: "No." });
     editor.leave();
     await editor.idle();
     expect(server.sent).toEqual([
       {
         lines: [
-          { id, kind: "ENDING", text: "Leaves", parentId: "a", sortOrder: 0 },
+          {
+            id,
+            kind: "LINE",
+            text: "No.",
+            speakerId: "fenn",
+            parentId: "roll",
+            sortOrder: 1,
+            outcome: "FAIL",
+          },
         ],
       },
     ]);
@@ -457,12 +470,86 @@ describe("saving", () => {
     expect(editor.getSnapshot().failed).toEqual([]);
   });
 
+  it("saves what a check has to reach, and clears it when emptied", async () => {
+    const { editor, server } = setup(
+      conversationFixture({
+        lines: [
+          lineFixture("LINE", "a", null, "Hm"),
+          lineFixture("CHECK", "roll", "a", "Charisma"),
+        ],
+      }),
+    );
+    editor.type("roll", { difficulty: " 13 " });
+    editor.leave();
+    editor.type("roll", { difficulty: "" });
+    editor.leave();
+    await editor.idle();
+    expect(server.sent).toEqual([
+      { lines: [{ id: "roll", difficulty: "13" }] },
+      { lines: [{ id: "roll", difficulty: null }] },
+    ]);
+  });
+
+  it("clears the text of a check and a section when emptied", async () => {
+    const { editor, server, textOf } = setup(
+      conversationFixture({
+        lines: [
+          lineFixture("SECTION", "part", null, "The bell"),
+          lineFixture("LINE", "a", "part", "Hm"),
+          lineFixture("CHECK", "roll", "a", "Charisma"),
+        ],
+      }),
+    );
+    editor.type("roll", { text: "" });
+    editor.leave();
+    editor.type("part", { text: " " });
+    editor.leave();
+    await editor.idle();
+    expect(server.sent).toEqual([
+      { lines: [{ id: "roll", text: "" }] },
+      { lines: [{ id: "part", text: "" }] },
+    ]);
+    expect([textOf("roll"), textOf("part")]).toEqual(["", ""]);
+  });
+
+  it("names a moved line's outcome again on a retry, though the outcome is the same", async () => {
+    const lines = [
+      lineFixture("LINE", "a", null, "Hm"),
+      lineFixture("CHECK", "one", "a", "Charisma"),
+      lineFixture("LINE", "yes", "one", "Fine.", { outcome: "PASS" }),
+    ];
+    const { editor, server } = setup(conversationFixture({ lines }));
+    const change = {
+      lines: [
+        {
+          id: "two",
+          kind: "CHECK" as const,
+          parentId: "one",
+          sortOrder: 0,
+          outcome: "PASS" as const,
+        },
+      ],
+    };
+    editor.change(change);
+    await editor.idle();
+    server.failNext(new ApiError(503, null, "Try again."));
+    editor.change({ lines: [{ id: "yes", parentId: "two", outcome: "PASS" }] });
+    await editor.idle();
+    editor.retry(editor.getSnapshot().failed[0]!.id);
+    await editor.idle();
+    expect(server.sent.at(-1)).toEqual({
+      lines: [{ id: "yes", parentId: "two", outcome: "PASS" }],
+    });
+  });
+
   it("doesn't add a jump to a conversation that is full", async () => {
     const lines = Array.from({ length: 1000 }, (_, i) =>
       lineFixture("LINE", `l${i}`, null, "x", { sortOrder: i }),
     );
     const { editor, server } = setup(conversationFixture({ lines }));
-    expect(editor.addJump({ parentId: "l3" }, "l1")).toBeNull();
+    expect(
+      editor.insert({ kind: "JUMP", goesToId: "l1" }, { parentId: "l3" }),
+    ).toBeNull();
     await editor.idle();
     expect(server.sent).toEqual([]);
     expect(editor.getSnapshot().notice?.message).toBe(

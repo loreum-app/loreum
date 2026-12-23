@@ -52,6 +52,7 @@ export class EntityTypesService {
           icon: dto.icon,
           color: dto.color,
           showSheetOnWiki: dto.showSheetOnWiki,
+          actsAsCharacter: dto.actsAsCharacter,
           fieldSchema: fieldSchemaJson(
             await prepareFieldSchema(
               tx,
@@ -132,6 +133,9 @@ export class EntityTypesService {
       if (dto.color !== undefined) data.color = dto.color;
       if (dto.showSheetOnWiki !== undefined) {
         data.showSheetOnWiki = dto.showSheetOnWiki;
+      }
+      if (dto.actsAsCharacter !== undefined) {
+        data.actsAsCharacter = dto.actsAsCharacter;
       }
       if (dto.fieldSchema !== undefined) {
         // Keys and reference targets already stored are kept as they are,

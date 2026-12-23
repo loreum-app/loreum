@@ -3,10 +3,13 @@
 import {
   ArrowDown,
   ArrowUp,
-  CornerUpLeft,
+  CornerDownRight,
+  Dices,
   Flag,
   MessageSquarePlus,
   MoreHorizontal,
+  MoveRight,
+  PanelTop,
   Reply,
   Trash2,
   type LucideIcon,
@@ -20,28 +23,42 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@loreum/ui/dropdown-menu";
-import { childrenOf, kindsAllowedAfter } from "@/lib/quests/conversations-tree";
+import {
+  besideLine,
+  holdsAlternatives,
+  kindsAllowedAt,
+  moveUnderChange,
+} from "@/lib/quests/conversations-tree";
 import { useConversation } from "./editor-context";
 
-/** What can be added after a line, as its menu and buttons name it. */
-export const ADDITIONS: Record<
-  ConversationLineKind,
+/** What can be added after a line, as its menu names it. */
+const ADDITIONS: Record<
+  Exclude<ConversationLineKind, "SECTION">,
   { label: string; icon: LucideIcon }
 > = {
   REPLY: { label: "Add a reply", icon: Reply },
   LINE: { label: "Add a line after it", icon: MessageSquarePlus },
+  CHECK: { label: "Roll a check after it", icon: Dices },
   ENDING: { label: "End here", icon: Flag },
-  JUMP: { label: "Go to another line", icon: CornerUpLeft },
+  JUMP: { label: "Go to another line", icon: CornerDownRight },
 };
 
-/** Adds a line of any kind after another; a jump first asks where to. */
-export function useAddAfter() {
-  const { add, startPick } = useConversation();
-  return (kind: ConversationLineKind, parentId: string | null) => {
-    const place = { parentId };
-    if (kind === "JUMP") startPick({ kind: "new", place });
-    else add(kind, place);
-  };
+/** Offers to move a reply, once the menu is open, if it can answer another line. */
+function MoveReplyItem({ line }: { line: ConversationLine }) {
+  const { snapshot, startPick } = useConversation();
+  const { tree } = snapshot;
+  const canMove = snapshot.lines.some(
+    (other) => moveUnderChange(tree, line.id, other.id) !== null,
+  );
+  if (!canMove) return null;
+  return (
+    <DropdownMenuItem
+      onClick={() => startPick({ kind: "move", replyId: line.id })}
+    >
+      <MoveRight />
+      Move to another line
+    </DropdownMenuItem>
+  );
 }
 
 /** Everything that can be done to a line, for the mouse, touch, and keyboard. */
@@ -56,12 +73,31 @@ export function LineMenu({
   className?: string;
   tabIndex?: number;
 }) {
-  const { snapshot, move, requestDelete, startPick } = useConversation();
-  const addAfter = useAddAfter();
-  const siblings = childrenOf(snapshot.tree, line.parentId);
-  const place = siblings.findIndex((sibling) => sibling.id === line.id);
+  const {
+    snapshot,
+    add,
+    addCheck,
+    makeSection,
+    move,
+    requestDelete,
+    startPick,
+  } = useConversation();
+  const { tree } = snapshot;
+  const beside = besideLine(tree, line);
+  const place = beside.indexOf(line);
   const isNew = snapshot.newLineId === line.id;
-  const additions = isNew ? [] : kindsAllowedAfter(snapshot.tree, line.id);
+  const after = { parentId: line.id };
+  // A section holds alternative lines, and has a menu of its own.
+  const additions = (isNew ? [] : kindsAllowedAt(tree, after)).filter(
+    (kind) => kind !== "SECTION",
+  );
+  const addAfter = (kind: (typeof additions)[number]) => {
+    if (kind === "JUMP") startPick({ kind: "new", place: after });
+    else if (kind === "CHECK") addCheck(after);
+    else add(kind, after);
+  };
+  const canBeSection =
+    !isNew && line.kind === "LINE" && !holdsAlternatives(tree, line.parentId);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -81,10 +117,7 @@ export function LineMenu({
         {additions.map((kind) => {
           const { label: text, icon: Icon } = ADDITIONS[kind];
           return (
-            <DropdownMenuItem
-              key={kind}
-              onClick={() => addAfter(kind, line.id)}
-            >
+            <DropdownMenuItem key={kind} onClick={() => addAfter(kind)}>
               <Icon />
               {text}
             </DropdownMenuItem>
@@ -94,11 +127,18 @@ export function LineMenu({
           <DropdownMenuItem
             onClick={() => startPick({ kind: "change", jumpId: line.id })}
           >
-            <CornerUpLeft />
+            <CornerDownRight />
             Choose another line
           </DropdownMenuItem>
         )}
-        {!isNew && siblings.length > 1 && (
+        {canBeSection && (
+          <DropdownMenuItem onClick={() => makeSection(line.id)}>
+            <PanelTop />
+            Make a section from here
+          </DropdownMenuItem>
+        )}
+        {!isNew && line.kind === "REPLY" && <MoveReplyItem line={line} />}
+        {!isNew && beside.length > 1 && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -109,7 +149,7 @@ export function LineMenu({
               Move up
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={place === siblings.length - 1}
+              disabled={place === beside.length - 1}
               onClick={() => move(line.id, 1)}
             >
               <ArrowDown />

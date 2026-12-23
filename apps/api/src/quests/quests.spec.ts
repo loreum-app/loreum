@@ -221,7 +221,11 @@ describe("Quests (integration)", () => {
     });
 
     it.each([
-      ["giverId", "LOCATION", "is not a character in this world."],
+      [
+        "giverId",
+        "LOCATION",
+        "is not a character or an organization in this world.",
+      ],
       ["locationId", "CHARACTER", "is not a location in this world."],
     ])("refuses a %s of another type", async (field, type, reason) => {
       const other = await world.entity(type, "Harbor");
@@ -231,6 +235,72 @@ describe("Quests (integration)", () => {
         .expect(400);
 
       expect(res.body.message).toBe(`${field} "${other.id}" ${reason}`);
+    });
+
+    it("lets an organization give a quest", async () => {
+      const guild = await world.entity("ORGANIZATION", "Miners' Guild");
+
+      const res = await world
+        .call("post", "/quests", { name: "Relay", giverId: guild.id })
+        .expect(201);
+
+      expect(res.body.giver.name).toBe("Miners' Guild");
+    });
+
+    it("lets a record give a quest once its type is marked as characters", async () => {
+      const type = await world
+        .call("post", "/entity-types", { name: "Droids" })
+        .expect(201);
+      expect(type.body.actsAsCharacter).toBe(false);
+      const droid = await world.entity("ITEM", "K-7", {
+        item: { itemTypeId: type.body.id },
+      });
+      const quest = { name: "Relay", giverId: droid.id };
+      await world.call("post", "/quests", quest).expect(400);
+
+      const marked = await world
+        .call("patch", "/entity-types/droids", { actsAsCharacter: true })
+        .expect(200);
+
+      expect(marked.body.actsAsCharacter).toBe(true);
+      const res = await world.call("post", "/quests", quest).expect(201);
+      expect(res.body.giver.name).toBe("K-7");
+    });
+
+    it("keeps a droid as the giver, but takes no other, once droids stop being characters", async () => {
+      const type = await world
+        .call("post", "/entity-types", {
+          name: "Droids",
+          actsAsCharacter: true,
+        })
+        .expect(201);
+      const item = { itemTypeId: type.body.id };
+      const droid = await world.entity("ITEM", "K-7", { item });
+      const other = await world.entity("ITEM", "R-1", { item });
+      await world
+        .call("post", "/quests", { name: "Relay", giverId: droid.id })
+        .expect(201);
+      await world
+        .call("patch", "/entity-types/droids", { actsAsCharacter: false })
+        .expect(200);
+
+      const kept = await world
+        .call("patch", "/quests/relay", {
+          status: "ACTIVE",
+          giverId: droid.id,
+        })
+        .expect(200);
+      const refused = await world
+        .call("patch", "/quests/relay", { giverId: other.id })
+        .expect(400);
+
+      expect(kept.body).toMatchObject({
+        status: "ACTIVE",
+        giver: { name: "K-7" },
+      });
+      expect(refused.body.message).toBe(
+        `giverId "${other.id}" is not a character or an organization in this world.`,
+      );
     });
 
     it.each([
@@ -322,6 +392,45 @@ describe("Quests (integration)", () => {
         "Mira",
         "Orrin",
       ]);
+    });
+
+    it("keeps a card's droid, but adds no other, once droids stop being characters", async () => {
+      const type = await world
+        .call("post", "/entity-types", {
+          name: "Droids",
+          actsAsCharacter: true,
+        })
+        .expect(201);
+      const item = { itemTypeId: type.body.id };
+      const droid = await world.entity("ITEM", "K-7", { item });
+      const other = await world.entity("ITEM", "R-1", { item });
+      const mira = await world.entity("CHARACTER", "Mira");
+      const quest = await createQuest("Relay");
+      await changeFlow(quest.slug, {
+        nodes: [
+          {
+            id: ARRIVE,
+            kind: "STEP",
+            title: "Arrive",
+            characterIds: [droid.id],
+          },
+        ],
+      }).expect(200);
+      await world
+        .call("patch", "/entity-types/droids", { actsAsCharacter: false })
+        .expect(200);
+      const appear = (...characterIds: string[]) =>
+        changeFlow(quest.slug, { nodes: [{ id: ARRIVE, characterIds }] });
+
+      const kept = await appear(droid.id, mira.id).expect(200);
+      const refused = await appear(droid.id, other.id).expect(400);
+
+      expect(
+        kept.body.nodes[0].characters.map((c: { name: string }) => c.name),
+      ).toEqual(["K-7", "Mira"]);
+      expect(refused.body.message).toBe(
+        `characterIds "${other.id}" is not a character in this world.`,
+      );
     });
 
     it("leads incoming paths nowhere when their card is deleted", async () => {
@@ -485,6 +594,41 @@ describe("Quests (integration)", () => {
           sortOrder: 1,
           endingLineId: REFUSES,
         },
+      ]);
+    });
+
+    it("gives a conversation without endings one path of its own, which can be connected", async () => {
+      const conversation = await world
+        .call("post", "/conversations", { name: "Small talk" })
+        .expect(201);
+      const quest = await createQuest("Relay");
+      const added = await changeFlow(quest.slug, {
+        nodes: [
+          {
+            id: TALK,
+            kind: "CONVERSATION",
+            conversationId: conversation.body.id,
+          },
+          { id: PEACE, kind: "ENDING", title: "Peace", y: 200 },
+        ],
+      }).expect(200);
+      const otherwise = {
+        id: null,
+        fromNodeId: TALK,
+        toNodeId: null,
+        label: "",
+        onlyIf: [],
+        makesTrue: [],
+        sortOrder: 0,
+        endingLineId: null,
+      };
+      expect(added.body.paths).toEqual([otherwise]);
+
+      const connected = await changeFlow(quest.slug, {
+        paths: [{ id: ON, fromNodeId: TALK, toNodeId: PEACE }],
+      }).expect(200);
+      expect(connected.body.paths).toEqual([
+        { ...otherwise, id: ON, toNodeId: PEACE },
       ]);
     });
 

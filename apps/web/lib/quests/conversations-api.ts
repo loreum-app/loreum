@@ -3,7 +3,11 @@ import { api, apiWithHistoryEntry } from "@/lib/api";
 import type { ConversationChange } from "./conversations-changes";
 
 /** The longest texts the API accepts, in characters. */
-export const CONVERSATION_TEXT_LIMITS = { name: 200, direction: 200 } as const;
+export const CONVERSATION_TEXT_LIMITS = {
+  name: 200,
+  direction: 200,
+  difficulty: 50,
+} as const;
 
 const world = (projectSlug: string) =>
   `/projects/${encodeURIComponent(projectSlug)}`;

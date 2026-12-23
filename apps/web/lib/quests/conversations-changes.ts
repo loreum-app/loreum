@@ -59,6 +59,8 @@ export const CONVERSATION_ROWS: ChangeRows<Conversation, ConversationChange> = {
     const { parentId, goesToId } = input as ConversationLineInput;
     return [parentId, goesToId];
   },
+  // The API clears a moved line's outcome unless the move names it.
+  goesWith: { outcome: "parentId" },
 };
 
 /** The text an author typed in a change, to show while it isn't saved. */
@@ -66,7 +68,11 @@ export function typedInConversation(change: ConversationChange): string[] {
   const texts =
     "details" in change
       ? [change.details.name, change.details.notes]
-      : (change.lines ?? []).flatMap((line) => [line.text, line.direction]);
+      : (change.lines ?? []).flatMap((line) => [
+          line.text,
+          line.direction,
+          line.difficulty,
+        ]);
   return texts.filter((text) => !!text) as string[];
 }
 

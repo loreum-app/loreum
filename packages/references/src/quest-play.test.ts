@@ -33,6 +33,7 @@ const row = (
   onlyIf: [],
   makesTrue: [],
   goesToId: null,
+  outcome: null,
   ...fields,
 });
 const line = (
@@ -55,6 +56,10 @@ const ending = (
 ) => row("ENDING", id, parentId, text, fields);
 const jump = (id: string, parentId: string | null, goesToId: string | null) =>
   row("JUMP", id, parentId, "", { goesToId });
+const check = (id: string, parentId: string, text: string) =>
+  row("CHECK", id, parentId, text);
+const section = (id: string, text: string, sortOrder = 0) =>
+  row("SECTION", id, null, text, { sortOrder });
 
 const conversation = (id: string, lines: PlayLine[]): PlayConversation => ({
   id,
@@ -154,7 +159,11 @@ const play = (script: PlayScript, ...choices: string[]): PlayState =>
 
 const said = (state: PlayState) =>
   state.transcript.map((entry) =>
-    entry.kind === "card" ? `[${entry.nodeId}]` : entry.text,
+    entry.kind === "card"
+      ? `[${entry.nodeId}]`
+      : entry.kind === "check"
+        ? entry.outcome
+        : entry.text,
   );
 
 describe("trying a conversation", () => {
@@ -434,6 +443,191 @@ describe("lines that lead nowhere or in a circle", () => {
       line(`l${i}`, i === 0 ? null : `l${i - 1}`, `${i}`),
     );
     assert.equal(startPlay(talk(lines)).transcript.length, 1000);
+  });
+});
+
+describe("a line that nothing follows", () => {
+  const script = talk([
+    line("hurt", null, "I got hurt."),
+    reply("what", "hurt", "What happened?"),
+    line("monster", "what", "The Monster got me."),
+    reply("where", "monster", "Where is it?"),
+    line("woods", "where", "In the woods."),
+    reply("bye", "hurt", "Goodbye.", { sortOrder: 1 }),
+    ending("leave", "bye", "You leave"),
+  ]);
+
+  it("goes back to the replies the person chose from", () => {
+    const state = play(script, "What happened?", "Where is it?");
+    assert.deepEqual(state.position, {
+      kind: "replies",
+      nodeId: null,
+      conversationId: "c",
+      lineId: "monster",
+    });
+    assert.equal(said(state).at(-1), "In the woods.");
+  });
+
+  it("offers the replies above once one of these was tried", () => {
+    const kinds = (state: PlayState) =>
+      playOptions(script, state).map((option) => option.kind);
+    assert.deepEqual(kinds(play(script, "What happened?")), ["reply"]);
+
+    const tried = play(script, "What happened?", "Where is it?");
+    assert.deepEqual(kinds(tried), ["reply", "back"]);
+    assert.deepEqual(labels(script, choosePlayOption(script, tried, "back")), [
+      "What happened?",
+      "Goodbye.",
+    ]);
+  });
+});
+
+describe("skill checks", () => {
+  const script = talk([
+    line("hurt", null, "I got hurt."),
+    reply("truth", "hurt", "Tell me the truth."),
+    check("charisma", "truth", "Charisma"),
+    line("fine", "charisma", "Fine. I took the bell.", { outcome: "PASS" }),
+    ending("confesses", "fine", "Johnny confesses"),
+    line("told", "charisma", "I told you everything!", { outcome: "FAIL" }),
+  ]);
+
+  it("asks whether the check passed", () => {
+    assert.deepEqual(
+      playOptions(script, play(script, "Tell me the truth.")).map((o) => [
+        o.kind,
+        o.key,
+      ]),
+      [
+        ["outcome", "PASS"],
+        ["outcome", "FAIL"],
+      ],
+    );
+  });
+
+  it("goes on with what follows a pass", () => {
+    const state = choosePlayOption(
+      script,
+      play(script, "Tell me the truth."),
+      "PASS",
+    );
+    assert.deepEqual(said(state).slice(2), [
+      "PASS",
+      "Fine. I took the bell.",
+      "Johnny confesses",
+    ]);
+  });
+
+  it("goes back to the replies after a fail that leads nowhere else", () => {
+    const state = choosePlayOption(
+      script,
+      play(script, "Tell me the truth."),
+      "FAIL",
+    );
+    assert.equal(said(state).at(-1), "I told you everything!");
+    assert.deepEqual(labels(script, state), ["Tell me the truth."]);
+  });
+
+  it("stops when nobody has written that outcome yet", () => {
+    const unwritten = talk([
+      line("a", null, "Hm."),
+      check("c1", "a", "Luck"),
+      line("b", "c1", "Lucky.", { outcome: "PASS" }),
+    ]);
+    assert.deepEqual(
+      choosePlayOption(unwritten, startPlay(unwritten), "FAIL").position,
+      {
+        kind: "finished",
+        result: { kind: "nothing-follows", lineId: "c1", nodeId: null },
+      },
+    );
+  });
+});
+
+describe("sections", () => {
+  const lines = [
+    section("gate", "At the gate"),
+    line("stop", "gate", "Nobody comes in."),
+    reply("who", "stop", "Who is your boss?"),
+    jump("to-mara", "who", "mara"),
+    section("mara", "Asking about Mara", 1),
+    line("runs", "mara", "Mara runs this town."),
+    reply("in", "runs", "About getting in..."),
+    jump("to-gate", "in", "gate"),
+  ];
+
+  it("starts at the first section when no line stands outside one", () => {
+    assert.deepEqual(said(startPlay(talk(lines))), ["Nobody comes in."]);
+  });
+
+  it("starts at the lines outside a section when there are some", () => {
+    assert.deepEqual(
+      said(startPlay(talk([line("hello", null, "Hello."), ...lines]))),
+      ["Hello."],
+    );
+  });
+
+  it("goes to a section and back, saying its first line each time", () => {
+    assert.deepEqual(
+      said(play(talk(lines), "Who is your boss?", "About getting in...")),
+      [
+        "Nobody comes in.",
+        "Who is your boss?",
+        "Mara runs this town.",
+        "About getting in...",
+        "Nobody comes in.",
+      ],
+    );
+  });
+
+  it("stops when sections lead to each other with no reply on the way", () => {
+    const state = startPlay(
+      talk([
+        section("a", "A"),
+        line("a1", "a", "One."),
+        jump("a2", "a1", "b"),
+        section("b", "B", 1),
+        line("b1", "b", "Two."),
+        jump("b2", "b1", "a"),
+      ]),
+    );
+    assert.deepEqual(state.position, {
+      kind: "finished",
+      result: { kind: "circle", lineId: "a1", nodeId: null },
+    });
+  });
+});
+
+describe("a conversation card's path for ending any other way", () => {
+  const otherwise = path("p-other", "talk", "fly");
+  const nodes = QUEST_NODES;
+
+  it("is followed when nothing follows the conversation's last line", () => {
+    const script = quest(
+      nodes,
+      [otherwise],
+      [conversation("fenn", [line("a", null, "Good luck.")])],
+    );
+    assert.deepEqual(said(startPlay(script)), [
+      "[talk]",
+      "Good luck.",
+      "[fly]",
+    ]);
+  });
+
+  it("is followed from an ending that isn't connected", () => {
+    const script = quest(nodes, [otherwise]);
+    assert.equal(said(play(script, "Find someone else.")).at(-1), "[fly]");
+  });
+
+  it("lets the person leave from the conversation's replies", () => {
+    const script = quest(nodes, [otherwise]);
+    const state = startPlay(script);
+    assert.equal(playOptions(script, state).at(-1)?.kind, "leave");
+    assert.equal(
+      said(choosePlayOption(script, state, "leave")).at(-1),
+      "[fly]",
+    );
   });
 });
 

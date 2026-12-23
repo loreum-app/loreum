@@ -28,13 +28,24 @@ export function AddCardMenu({
   );
 }
 
+/** A point on the screen, as pointer events give it. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+/** Places a menu at a point instead of beside a trigger. */
+export const anchorAt = (point: ScreenPoint) => ({
+  getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0),
+});
+
 /** The same menu, opened at a point on the screen. Closed without a point. */
 export function AddCardMenuAt({
   point,
   onAdd,
   onClose,
 }: {
-  point: { x: number; y: number } | null;
+  point: ScreenPoint | null;
   onAdd: (kind: QuestNodeKind) => void;
   onClose: () => void;
 }) {
@@ -45,9 +56,7 @@ export function AddCardMenuAt({
     >
       <DropdownMenuContent
         aria-label="Add a card"
-        anchor={{
-          getBoundingClientRect: () => new DOMRect(point?.x, point?.y, 0, 0),
-        }}
+        anchor={anchorAt(point ?? { x: 0, y: 0 })}
         className="w-44"
       >
         <CardKindItems onAdd={onAdd} />
@@ -56,7 +65,12 @@ export function AddCardMenuAt({
   );
 }
 
-function CardKindItems({ onAdd }: { onAdd: (kind: QuestNodeKind) => void }) {
+/** The kinds of card, as items of a menu. */
+export function CardKindItems({
+  onAdd,
+}: {
+  onAdd: (kind: QuestNodeKind) => void;
+}) {
   return CARD_KINDS.map(({ kind, label, icon: Icon }) => (
     <DropdownMenuItem key={kind} onClick={() => onAdd(kind)}>
       <Icon />

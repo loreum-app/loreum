@@ -1844,6 +1844,10 @@ function linesView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
         return `Ending: ${text}`;
       case "JUMP":
         return `Jump to: ${textOf(byId.get(line.goesToId))}`;
+      case "CHECK":
+        return `Check: ${text}${line.difficulty ? ` ${String(line.difficulty)}` : ""}`;
+      case "SECTION":
+        return `Section: ${text}`;
       default:
         return line.speakerId
           ? `${labelOf(snapshot, line.speakerId)}: ${text}`
@@ -1856,7 +1860,12 @@ function linesView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
     lineTexts: lines.map((line) => textDigest(String(line.text))),
     lineDirections: digestOf(lines.map((line) => [line.id, line.direction])),
     lineOrder: digestOf(
-      lines.map((line) => [line.id, line.parentId, line.sortOrder]),
+      lines.map((line) => [
+        line.id,
+        line.parentId,
+        line.sortOrder,
+        line.outcome,
+      ]),
     ),
     conditions: digestOf(
       lines.map((line) => [line.id, line.onlyIf, line.makesTrue]),

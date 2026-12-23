@@ -84,6 +84,8 @@ const PHRASES: QuestPhrase[] = [
 ];
 
 const CONVERSATION_PATH = "/projects/reach/conversations/fenn-asks-for-help";
+const DROIDS = { id: "type-1", name: "Droids", slug: "droids" };
+const DROID = { ...FENN, id: "k7", name: "K-7", slug: "k-7" };
 let saved: Conversation;
 let sent: ConversationLineChange[];
 
@@ -99,10 +101,26 @@ function serve(conversation: Conversation) {
     if (path === "/projects/reach/quests/the-quiet-relay") {
       return questFixture();
     }
-    if (path === "/projects/reach/entities?type=CHARACTER") {
+    if (path === "/projects/reach/entities") {
       return [
-        { ...FENN, character: { voiceNotes: "Answers with a price." } },
-        { ...SABLE, character: { voiceNotes: null } },
+        {
+          ...FENN,
+          type: "CHARACTER",
+          character: { voiceNotes: "Answers with a price." },
+        },
+        { ...SABLE, type: "CHARACTER", character: { voiceNotes: null } },
+        {
+          ...DROID,
+          type: "ITEM",
+          item: { itemType: { ...DROIDS, actsAsCharacter: true } },
+        },
+        {
+          ...DROID,
+          id: "sword",
+          name: "Talking Sword",
+          type: "ITEM",
+          item: { itemType: { ...DROIDS, actsAsCharacter: false } },
+        },
       ];
     }
     return {};
@@ -179,7 +197,7 @@ describe("reading a conversation", () => {
   it("shows who talks, the replies, and what follows each ending in the quest", async () => {
     await openReady();
     expect(screen.getByText("Odo Fenn and the party")).toBeInTheDocument();
-    expect(screen.getByText("Goes back to the replies above")).toBeVisible();
+    expect(screen.getByText("Back to the replies")).toBeVisible();
     expect(screen.getByRole("link", { name: "Job refused" })).toHaveAttribute(
       "href",
       "/projects/reach/quests/the-quiet-relay",
@@ -187,9 +205,10 @@ describe("reading a conversation", () => {
     expect(
       screen.getAllByRole("link", { name: "Fly to Relay Nine" }),
     ).toHaveLength(2);
-    expect(
-      screen.getByRole("link", { name: "Show in flowchart" }),
-    ).toHaveAttribute("href", "/projects/reach/quests/the-quiet-relay");
+    expect(screen.getByRole("link", { name: "Show in quest" })).toHaveAttribute(
+      "href",
+      "/projects/reach/quests/the-quiet-relay",
+    );
   });
 
   it("offers each quest's flowchart when several quests use the conversation", async () => {
@@ -201,7 +220,7 @@ describe("reading a conversation", () => {
         ],
       }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Show in flowchart" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show in quest" }));
     expect(
       (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
     ).toEqual(["The Quiet Relay", "Old Debts"]);
@@ -283,7 +302,7 @@ describe("reading a conversation", () => {
 });
 
 describe("writing a conversation from the keyboard", () => {
-  it("goes from a line to a reply, its answer, an ending, and the next reply with Enter", async () => {
+  it("adds replies with Enter and answers them with Ctrl+Enter", async () => {
     await openReady({
       conversation: conversationFixture({ lines: [], quests: [] }),
     });
@@ -293,19 +312,13 @@ describe("writing a conversation from the keyboard", () => {
     write("Who goes there?");
     expect(document.activeElement).toHaveAccessibleName("Reply");
     write("A friend.");
+    write("Nobody.", { key: "Enter", ctrlKey: true });
     expect(document.activeElement).toHaveAccessibleName("Line");
-    write("Then come in.");
-    // Enter on the empty reply makes it a line, then an ending.
-    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
-    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
-    expect(document.activeElement).toHaveAccessibleName("Ending");
-    write("Goes in");
-    expect(document.activeElement).toHaveAccessibleName("Reply");
-    write("Nobody.");
-    await waitFor(() => expect(sent).toHaveLength(5));
+    write("Then I’ll wait.", { key: "Escape" });
+    await waitFor(() => expect(sent).toHaveLength(4));
 
-    const byText = new Map(saved.lines.map((line) => [line.text, line]));
-    const under = (text: string) => byText.get(text)?.id;
+    const under = (text: string) =>
+      saved.lines.find((line) => line.text === text)?.id;
     expect(
       saved.lines.map(({ kind, text, parentId, sortOrder }) => ({
         kind,
@@ -322,30 +335,26 @@ describe("writing a conversation from the keyboard", () => {
         sortOrder: 0,
       },
       {
-        kind: "LINE",
-        text: "Then come in.",
-        parentId: under("A friend."),
-        sortOrder: 0,
-      },
-      {
-        kind: "ENDING",
-        text: "Goes in",
-        parentId: under("Then come in."),
-        sortOrder: 0,
-      },
-      {
         kind: "REPLY",
         text: "Nobody.",
         parentId: under("Who goes there?"),
         sortOrder: 1,
       },
+      {
+        kind: "LINE",
+        text: "Then I’ll wait.",
+        parentId: under("Nobody."),
+        sortOrder: 0,
+      },
     ]);
   });
 
-  it("starts another reply with Ctrl+Enter and removes it with Backspace", async () => {
+  it("keeps an empty new reply on Enter and removes it with Backspace", async () => {
     await openReady();
     fireEvent.focus(field(/^Reply: We’ll go/));
-    write("We’ll go now.", { key: "Enter", ctrlKey: true });
+    write("We’ll go now.");
+    expect(document.activeElement).toHaveAccessibleName("Reply");
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
     expect(document.activeElement).toHaveAccessibleName("Reply");
     fireEvent.keyDown(document.activeElement!, { key: "Backspace" });
     expect(document.activeElement).toHaveValue("We’ll go now.");
@@ -374,6 +383,210 @@ describe("writing a conversation from the keyboard", () => {
   });
 });
 
+describe("who speaks", () => {
+  it("offers records of types marked as characters, and no others", async () => {
+    await openReady();
+    fireEvent.focus(field(/^Line by Odo Fenn: Relay Nine/));
+    fireEvent.click(await screen.findByLabelText("Speaker"));
+    expect(await screen.findByText("K-7")).toBeVisible();
+    expect(screen.getByText("Droids")).toBeVisible();
+    expect(screen.queryByText("Talking Sword")).toBeNull();
+  });
+});
+
+describe("a line put in before the replies", () => {
+  it("offers no reply until it has text", async () => {
+    await openReady({
+      conversation: conversationFixture({
+        lines: [
+          lineFixture("LINE", "a", null, "Hello."),
+          lineFixture("REPLY", "r", "a", "What?"),
+        ],
+      }),
+    });
+    fireEvent.focus(field(/^Line by Odo Fenn: Hello/));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Actions for Line by Odo Fenn: H/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Add a line after it" }),
+    );
+    expect(screen.queryByRole("button", { name: "Add reply" })).toBeNull();
+    write("Listen.", { key: "Escape" });
+    expect(
+      await screen.findByRole("button", { name: "Add reply" }),
+    ).toBeVisible();
+  });
+});
+
+describe("moving a reply from its menu", () => {
+  const LINES = [
+    lineFixture("LINE", "a", null, "Hello."),
+    lineFixture("REPLY", "r", "a", "What?"),
+    lineFixture("LINE", "b", "r", "The bell."),
+    lineFixture("REPLY", "s", "a", "Goodbye.", { sortOrder: 1 }),
+  ];
+  const startMoving = async () => {
+    await openReady({ conversation: conversationFixture({ lines: LINES }) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Reply: Goodbye." }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Move to another line" }),
+    );
+  };
+
+  it("offers only the lines it can answer, and puts it there", async () => {
+    await startMoving();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    const targets = screen.getAllByRole("button", { name: /^Move under/ });
+    expect(targets.map((t) => t.getAttribute("aria-label"))).toEqual([
+      "Move under Line by Odo Fenn: The bell.",
+    ]);
+    fireEvent.click(targets[0]!);
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { lines: [{ id: "s", parentId: "b", sortOrder: 0 }] },
+      ]),
+    );
+    expect(
+      screen.queryByText("Choose the line this reply answers."),
+    ).toBeNull();
+  });
+});
+
+describe("what happens next", () => {
+  const ASKED = [
+    lineFixture("LINE", "a", null, "I need help."),
+    lineFixture("REPLY", "truth", "a", "Tell me the truth."),
+  ];
+  const lineOf = (kind: string) =>
+    saved.lines.find((line) => line.kind === kind);
+
+  it("rolls a check whose pass and fail each lead somewhere", async () => {
+    await openReady({ conversation: conversationFixture({ lines: ASKED }) });
+    fireEvent.click(screen.getByRole("button", { name: "Roll a check" }));
+    expect(document.activeElement).toHaveAccessibleName("What they roll");
+    write("Charisma");
+    expect(document.activeElement).toHaveAccessibleName("What it has to reach");
+    write("13");
+    write("Fine. I took it.", { key: "Escape" });
+    const fail = screen.getByRole("group", { name: "Fail" });
+    fireEvent.click(
+      within(fail).getByRole("button", { name: "Back to the replies" }),
+    );
+    await waitFor(() => expect(lineOf("JUMP")).toBeDefined());
+
+    const check = lineOf("CHECK")!;
+    expect(check).toMatchObject({
+      parentId: "truth",
+      text: "Charisma",
+      difficulty: "13",
+    });
+    expect(
+      saved.lines
+        .filter((line) => line.parentId === check.id)
+        .map(({ kind, text, outcome, goesToId }) => ({
+          kind,
+          text,
+          outcome,
+          goesToId,
+        })),
+    ).toEqual([
+      {
+        kind: "LINE",
+        text: "Fine. I took it.",
+        outcome: "PASS",
+        goesToId: null,
+      },
+      { kind: "JUMP", text: "", outcome: "FAIL", goesToId: "a" },
+    ]);
+    expect(within(fail).getByText("Back to the replies")).toBeVisible();
+  });
+
+  it("goes to a new section, in one change, and names it", async () => {
+    await openReady({ conversation: conversationFixture({ lines: ASKED }) });
+    fireEvent.click(screen.getByRole("button", { name: "Go to a section" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "New section" }),
+    );
+    expect(document.activeElement).toHaveAccessibleName("Section name");
+    write("The bell", { key: "Enter" });
+    write("It called something.", { key: "Escape" });
+    await waitFor(() => expect(saved.lines).toHaveLength(5));
+
+    const section = lineOf("SECTION")!;
+    expect(sent[0]!.lines?.map((line) => line.kind)).toEqual([
+      "SECTION",
+      "JUMP",
+    ]);
+    expect(section.text).toBe("The bell");
+    expect(lineOf("JUMP")).toMatchObject({
+      parentId: "truth",
+      goesToId: section.id,
+    });
+    expect(saved.lines.at(-1)).toMatchObject({
+      text: "It called something.",
+      parentId: section.id,
+    });
+    expect(screen.getByText("Starts here")).toBeVisible();
+    expect(screen.queryByText("Nothing goes here yet")).toBeNull();
+  });
+
+  it("puts the first lines into a section when they are given a name", async () => {
+    await openReady();
+    fireEvent.click(screen.getByRole("button", { name: "Add section" }));
+    expect(screen.getByText("Nothing goes here yet")).toBeVisible();
+    const start = screen.getByPlaceholderText("Start");
+    fireEvent.change(start, { target: { value: "First meeting" } });
+    fireEvent.blur(start);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      lines: [
+        {
+          id: expect.any(String),
+          kind: "SECTION",
+          text: "First meeting",
+          parentId: null,
+          sortOrder: -1,
+        },
+        { id: "relay", parentId: expect.any(String) },
+      ],
+    });
+  });
+});
+
+describe("the flowchart", () => {
+  it("shows the same lines as the outline, and edits them", async () => {
+    await openReady();
+    const texts = () =>
+      screen
+        .getAllByRole("textbox")
+        .map((line) => line.getAttribute("aria-label"));
+    const outline = texts();
+    const nesting = () =>
+      screen.getAllByRole("textbox").map((line) => {
+        const own = line.closest("li")!;
+        const above = own.parentElement!.closest("li");
+        return above
+          ?.querySelector("[role=textbox]")
+          ?.getAttribute("aria-label");
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Flowchart" }));
+    expect(texts()).toEqual(outline);
+    const by = (text: string) => outline.findIndex((l) => l?.includes(text));
+    expect(nesting()[by("We’ll go")]).toBe(outline[by("Relay Nine")]);
+    expect(nesting()[by("Dock four")]).toBe(outline[by("We’ll go")]);
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
+
+    fireEvent.focus(field(/^Reply: We’ll go/));
+    write("We’ll go now.", { key: "Escape" });
+    await waitFor(() =>
+      expect(sent).toEqual([{ lines: [{ id: "go", text: "We’ll go now." }] }]),
+    );
+  });
+});
+
 describe("the side panel", () => {
   const panel = () =>
     screen.getByRole("complementary", { name: "Selected line" });
@@ -388,6 +601,19 @@ describe("the side panel", () => {
     expect(
       within(panel()).getByRole("link", { name: "Open Odo Fenn" }),
     ).toHaveAttribute("href", "/projects/reach/entities/characters/odo-fenn");
+  });
+
+  it("offers no voice notes for a speaker who is no longer a character", async () => {
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path: string, init) =>
+      path === "/projects/reach/entities" ? [] : answer(path, init),
+    );
+    await openReady();
+    fireEvent.focus(field(/^Line by Odo Fenn: Sable Orr/));
+    expect(
+      within(panel()).getByRole("link", { name: "Open Odo Fenn" }),
+    ).toBeVisible();
+    expect(within(panel()).queryByText(/voice notes/i)).toBeNull();
   });
 
   it("edits the same text as the line itself", async () => {
@@ -464,7 +690,10 @@ describe("jumps", () => {
         ],
       }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Go to another line" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to a section" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Choose a line" }),
+    );
     expect(
       screen.getByText("Choose the line the conversation goes on from."),
     ).toBeVisible();
@@ -486,7 +715,7 @@ describe("jumps", () => {
         },
       ]),
     );
-    expect(screen.getByText("Goes back to the replies above")).toBeVisible();
+    expect(screen.getByText("Back to the replies")).toBeVisible();
   });
 });
 

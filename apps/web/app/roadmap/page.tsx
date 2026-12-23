@@ -510,7 +510,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Dialogue editor",
         description:
-          "Conversation trees with speakers, conditions, and branching",
+          "Conversations with speakers, conditions, skill checks, and sections, as an outline or a flowchart",
         status: "done",
       },
     ],

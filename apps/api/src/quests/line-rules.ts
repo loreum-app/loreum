@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import {
   QUEST_LIMITS,
+  type CheckOutcome,
   type ConversationLineChange,
   type ConversationLineInput,
   type ConversationLineKind,
@@ -20,6 +21,8 @@ export interface TreeLine {
   onlyIf: string[];
   makesTrue: string[];
   goesToId: string | null;
+  difficulty: string | null;
+  outcome: CheckOutcome | null;
 }
 
 type TreePosition = Pick<TreeLine, "id" | "parentId" | "sortOrder">;
@@ -139,6 +142,10 @@ function lineFields(input: ConversationLineInput): Partial<TreeLine> {
       makesTrue: storedPhrases(input.makesTrue),
     }),
     ...(input.goesToId !== undefined && { goesToId: input.goesToId }),
+    ...(input.difficulty !== undefined && {
+      difficulty: input.difficulty?.trim() || null,
+    }),
+    ...(input.outcome !== undefined && { outcome: input.outcome }),
   };
 }
 
@@ -158,6 +165,8 @@ function newLine(input: ConversationLineInput): TreeLine {
     onlyIf: [],
     makesTrue: [],
     goesToId: null,
+    difficulty: null,
+    outcome: null,
     ...lineFields(input),
   };
 }
@@ -171,7 +180,14 @@ function changedLine(
       `The line "${current.id}" is a ${current.kind} and keeps its kind.`,
     );
   }
-  return { ...current, ...lineFields(input) };
+  // A line moved away from a check no longer follows its pass or fail.
+  const moved =
+    input.parentId !== undefined && input.parentId !== current.parentId;
+  return {
+    ...current,
+    ...(moved && { outcome: null }),
+    ...lineFields(input),
+  };
 }
 
 /**
@@ -214,10 +230,12 @@ function assertTree(lines: readonly TreeLine[]): void {
   for (const line of lines) assertLine(line, byId);
   for (const [parentId, children] of childrenByParent(lines)) {
     if (parentId === null) {
-      const other = children.find((line) => line.kind !== "LINE");
+      const other = children.find(
+        (line) => line.kind !== "LINE" && line.kind !== "SECTION",
+      );
       if (other) {
         throw new BadRequestException(
-          `A conversation starts with a LINE, so the ${other.kind} "${other.id}" needs a parentId.`,
+          `A conversation starts with a LINE or a SECTION, so the ${other.kind} "${other.id}" needs a parentId.`,
         );
       }
       continue;
@@ -246,14 +264,36 @@ function assertLine(line: TreeLine, byId: ReadonlyMap<string, TreeLine>): void {
     if (line.text) {
       throw new BadRequestException(`The JUMP "${line.id}" can't have text.`);
     }
-    if (line.goesToId === null || byId.get(line.goesToId)?.kind !== "LINE") {
+    const target = byId.get(line.goesToId ?? "")?.kind;
+    if (target !== "LINE" && target !== "SECTION") {
       throw new BadRequestException(
-        `The JUMP "${line.id}" needs a goesToId that is a LINE of this conversation.`,
+        `The JUMP "${line.id}" needs a goesToId that is a LINE or SECTION of this conversation.`,
       );
     }
   } else if (line.goesToId !== null) {
     throw new BadRequestException(
       `The ${line.kind} "${line.id}" can't have a goesToId; only a JUMP continues at another line.`,
+    );
+  }
+  if (line.difficulty !== null && line.kind !== "CHECK") {
+    throw new BadRequestException(
+      `The ${line.kind} "${line.id}" can't have a difficulty; only a CHECK does.`,
+    );
+  }
+  if (
+    line.kind === "SECTION" &&
+    (line.parentId !== null || line.onlyIf.length || line.makesTrue.length)
+  ) {
+    throw new BadRequestException(
+      `The SECTION "${line.id}" only has a name, so it can't have a parentId or conditions.`,
+    );
+  }
+  const followsCheck = byId.get(line.parentId ?? "")?.kind === "CHECK";
+  if (followsCheck !== (line.outcome !== null)) {
+    throw new BadRequestException(
+      followsCheck
+        ? `The ${line.kind} "${line.id}" follows a CHECK, so it needs an outcome.`
+        : `The ${line.kind} "${line.id}" can't have an outcome; only a line that follows a CHECK does.`,
     );
   }
 }
@@ -266,17 +306,34 @@ function assertFollows(parent: TreeLine, children: readonly TreeLine[]): void {
     );
   }
   const replies = children.filter((line) => line.kind === "REPLY").length;
+  if (parent.kind === "SECTION") {
+    if (children.some((line) => line.kind !== "LINE")) {
+      throw new BadRequestException(
+        `The SECTION "${parent.id}" can only be followed by a LINE, or by several that are alternatives.`,
+      );
+    }
+    return;
+  }
+  if (parent.kind === "CHECK") {
+    const outcomes = new Set(children.map((line) => line.outcome));
+    if (replies || outcomes.size < children.length) {
+      throw new BadRequestException(
+        `The CHECK "${parent.id}" can be followed by one LINE, ENDING, JUMP, or CHECK for a pass, and one for a fail.`,
+      );
+    }
+    return;
+  }
   if (parent.kind === "REPLY") {
     if (children.length > 1 || replies) {
       throw new BadRequestException(
-        `The REPLY "${parent.id}" can be followed by one LINE, ENDING, or JUMP.`,
+        `The REPLY "${parent.id}" can be followed by one LINE, ENDING, JUMP, or CHECK.`,
       );
     }
     return;
   }
   if (replies !== children.length && children.length > 1) {
     throw new BadRequestException(
-      `The LINE "${parent.id}" can be followed by replies, or by one LINE, ENDING, or JUMP.`,
+      `The LINE "${parent.id}" can be followed by replies, or by one LINE, ENDING, JUMP, or CHECK.`,
     );
   }
 }

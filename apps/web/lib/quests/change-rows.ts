@@ -29,6 +29,11 @@ export interface ChangeRows<Saved, Change> {
   savedRow: (saved: Saved, id: string) => object | undefined;
   /** The other rows an input refers to. */
   refersTo: (input: RowInput) => (string | null | undefined)[];
+  /**
+   * Fields that say more about another field of the same input, each with
+   * that field. They are kept and dropped together with it.
+   */
+  goesWith?: Readonly<Record<string, string>>;
 }
 
 /** Rewrites a list of inputs, for `rewrite`. */
@@ -172,7 +177,11 @@ export function withoutSuperseded<Saved, Change>(
       if (rows.creates(input)) return input;
       const replaced = fields.get(input.id);
       return replaced
-        ? withoutFields(input, (field) => replaced.has(field))
+        ? withoutFields(
+            input,
+            (field) =>
+              replaced.has(field) || replaced.has(rows.goesWith?.[field] ?? ""),
+          )
         : input;
     },
     (id) => !deleted.has(id),
@@ -198,9 +207,14 @@ export function remaining<Saved, Change>(
       const row = rows.savedRow(saved, input.id);
       if (!row) return input;
       const values = new Map<string, unknown>(Object.entries(row));
-      return withoutFields(input, (field, value) =>
-        sameValue(value, values.get(field)),
-      );
+      const given = new Map<string, unknown>(Object.entries(input));
+      const done = (field: string) =>
+        sameValue(given.get(field), values.get(field));
+      return withoutFields(input, (field) => {
+        const main = rows.goesWith?.[field];
+        const needed = main !== undefined && given.has(main) && !done(main);
+        return done(field) && !needed;
+      });
     },
     (id) => rows.savedRow(saved, id) !== undefined,
   );

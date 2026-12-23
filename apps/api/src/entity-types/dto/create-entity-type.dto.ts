@@ -65,4 +65,13 @@ export class CreateEntityTypeDto implements CreateItemTypeRequest {
   @IsOptional()
   @IsBoolean()
   showSheetOnWiki?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Whether the type's records are characters, such as droids: they can speak in conversations, give quests, and appear on a quest's cards. Off by default.",
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  actsAsCharacter?: boolean;
 }

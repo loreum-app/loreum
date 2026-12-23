@@ -24,16 +24,22 @@ export const COLUMN_STEP = 280;
 /** Space left between two cards placed one above the other. */
 export const CARD_GAP = 40;
 
-/** The key of the only path a step has. */
-const STEP_KEY = "next";
+/**
+ * The key of the only path a step has, and of a conversation's path for when
+ * it ends any other way.
+ */
+const NEXT_KEY = "next";
+
+/** What a conversation's path for any other way is called beside endings. */
+const OTHERWISE = "Any other way";
 
 /** Names one path on the flowchart, whether or not it has been saved. */
 export interface PathKey {
   nodeId: string;
   /**
    * "next" for a step, the path's id for a choice's option, and the ending
-   * line's id for a conversation. It stays the same when the path is first
-   * connected.
+   * line's id for a conversation, or "next" when it ends any other way. It
+   * stays the same when the path is first connected.
    */
   key: string;
 }
@@ -43,7 +49,7 @@ export interface PathRow extends PathKey {
   /** Null until the path is first connected. */
   pathId: string | null;
   endingLineId: string | null;
-  /** Empty for a step. */
+  /** Empty for a step, and for a conversation with no endings. */
   label: string;
   onlyIf: string[];
   makesTrue: string[];
@@ -94,6 +100,56 @@ function rowFrom(nodeId: string, key: string, path: QuestPath): PathRow {
   };
 }
 
+const unsavedNext = (nodeId: string): PathRow => ({
+  key: NEXT_KEY,
+  nodeId,
+  pathId: null,
+  endingLineId: null,
+  label: "",
+  onlyIf: [],
+  makesTrue: [],
+  toNodeId: null,
+});
+
+/**
+ * What leaves a conversation: a path per ending, then the one for when it ends
+ * any other way, which is the only way on while it has no endings.
+ */
+function allConversationRows(
+  nodeId: string,
+  paths: readonly QuestPath[],
+): PathRow[] {
+  const endings = paths.flatMap((path) =>
+    path.endingLineId === null
+      ? []
+      : [rowFrom(nodeId, path.endingLineId, path)],
+  );
+  const saved = paths.find((path) => path.endingLineId === null);
+  const otherwise = saved
+    ? rowFrom(nodeId, NEXT_KEY, saved)
+    : unsavedNext(nodeId);
+  if (endings.length === 0) return [otherwise];
+  return [...endings, { ...otherwise, label: OTHERWISE }];
+}
+
+/** Whether a path is a conversation's optional one, beside its endings. */
+export const isOtherwise = (row: PathRow) =>
+  row.key === NEXT_KEY && row.label === OTHERWISE;
+
+const pathsFrom = (quest: Pick<Quest, "paths">, nodeId: string) =>
+  quest.paths
+    .filter((path) => path.fromNodeId === nodeId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+/**
+ * Every path a conversation's panel can connect. pathRows leaves out the one
+ * for any other way beside endings until it leads somewhere.
+ */
+export const conversationRows = (
+  quest: Pick<Quest, "paths">,
+  nodeId: string,
+): PathRow[] => allConversationRows(nodeId, pathsFrom(quest, nodeId));
+
 /** The paths that leave a card, in the order it shows them. */
 export function pathRows(
   quest: Pick<Quest, "nodes" | "paths">,
@@ -101,39 +157,32 @@ export function pathRows(
 ): PathRow[] {
   const node = quest.nodes.find((n) => n.id === nodeId);
   if (!node) return [];
-  const paths = quest.paths
-    .filter((path) => path.fromNodeId === nodeId)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const paths = pathsFrom(quest, nodeId);
   switch (node.kind) {
     case "ENDING":
       return [];
     case "STEP": {
       const path = paths[0];
-      if (path) return [rowFrom(nodeId, STEP_KEY, path)];
-      return [
-        {
-          key: STEP_KEY,
-          nodeId,
-          pathId: null,
-          endingLineId: null,
-          label: "",
-          onlyIf: [],
-          makesTrue: [],
-          toNodeId: null,
-        },
-      ];
+      return [path ? rowFrom(nodeId, NEXT_KEY, path) : unsavedNext(nodeId)];
     }
     case "CHOICE":
       return paths.flatMap((path) =>
         path.id === null ? [] : [rowFrom(nodeId, path.id, path)],
       );
     case "CONVERSATION":
-      return paths.flatMap((path) =>
-        path.endingLineId === null
-          ? []
-          : [rowFrom(nodeId, path.endingLineId, path)],
+      return allConversationRows(nodeId, paths).filter(
+        (row) => !isOtherwise(row) || row.toNodeId !== null,
       );
   }
+}
+
+/**
+ * The single unnamed path of a step, or of a conversation without endings.
+ * Its card shows it beside the title.
+ */
+export function onlyPath(rows: readonly PathRow[]): PathRow | undefined {
+  const [row] = rows;
+  return rows.length === 1 && row?.key === NEXT_KEY ? row : undefined;
 }
 
 /** Points a path at a card, or at nothing. Creates the path when it is new. */
@@ -282,7 +331,8 @@ export function cardHeight(quest: Quest, node: QuestNode): number {
   const rows =
     node.kind === "CHOICE" || node.kind === "CONVERSATION"
       ? pathRows(quest, node.id).reduce(
-          (height, row) => height + (row.onlyIf.length > 0 ? 54 : 37),
+          (height, row, _index, all) =>
+            onlyPath(all) ? 0 : height + (row.onlyIf.length > 0 ? 54 : 37),
           0,
         )
       : 0;
@@ -436,7 +486,7 @@ export function applyFlowChange(
         path.id === input.id ||
         (path.id === null &&
           path.fromNodeId === input.fromNodeId &&
-          path.endingLineId === input.endingLineId),
+          path.endingLineId === (input.endingLineId ?? null)),
     );
     paths = put(paths, at, applyPath(paths[at], input));
   }

@@ -8,9 +8,13 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { MapPin, Plus, Users } from "lucide-react";
+import { MapPin, MoreHorizontal, Plus, Users } from "lucide-react";
 import type { QuestNode, QuestNodeKind } from "@loreum/types";
-import { AddCardMenu } from "@/components/quests/add-card-menu";
+import {
+  AddCardMenu,
+  type ScreenPoint,
+} from "@/components/quests/add-card-menu";
+import { hasCardMenu } from "@/components/quests/canvas/card-menu";
 import { cardKind } from "@/components/quests/icons";
 import { People } from "@/components/quests/person-avatar";
 import { PathConditions } from "@/components/quests/quest-card-list";
@@ -19,6 +23,7 @@ import { referenceWords } from "@/lib/article-outline";
 import {
   CARD_WIDTH,
   cardTitle,
+  onlyPath,
   pathLabel,
   type PathKey,
   type PathRow,
@@ -43,7 +48,12 @@ export type CardNodeType = Node<
 export const CardActions = createContext<{
   openPath: (path: PathKey) => void;
   addNext: (kind: QuestNodeKind, from: PathRow) => void;
-}>({ openPath: () => undefined, addNext: () => undefined });
+  openMenu: (nodeId: string, point: ScreenPoint) => void;
+}>({
+  openPath: () => undefined,
+  addNext: () => undefined,
+  openMenu: () => undefined,
+});
 
 function PathStart({
   row,
@@ -93,6 +103,29 @@ function NextButton({ row }: { row: PathRow }) {
   );
 }
 
+/** Opens the menu a right click opens, for touch and for finding it. */
+function MenuButton({ node, active }: { node: QuestNode; active: boolean }) {
+  const { openMenu } = useContext(CardActions);
+  return (
+    <button
+      type="button"
+      aria-label={`Actions for ${cardTitle(node)}`}
+      aria-haspopup="menu"
+      onClick={(event) => {
+        event.stopPropagation();
+        const { left, bottom } = event.currentTarget.getBoundingClientRect();
+        openMenu(node.id, { x: left, y: bottom });
+      }}
+      className={cn(
+        "nodrag nopan -my-1 -mr-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring",
+        !active && "opacity-0 group-hover/card:opacity-100",
+      )}
+    >
+      <MoreHorizontal aria-hidden className="size-3.5" />
+    </button>
+  );
+}
+
 export const CardNode = memo(function CardNode({
   id,
   data,
@@ -101,7 +134,7 @@ export const CardNode = memo(function CardNode({
   const { openPath } = useContext(CardActions);
   const { icon: Icon, label } = cardKind(node.kind);
   const ending = node.kind === "ENDING";
-  const step = node.kind === "STEP" ? rows[0] : undefined;
+  const next = onlyPath(rows);
 
   // The library measures connection points when a card first shows, so it is
   // told when a row is added, moved, or changes height after that. Telling it
@@ -121,7 +154,7 @@ export const CardNode = memo(function CardNode({
     <div
       style={{ width: CARD_WIDTH, boxShadow: active ? "var(--glow)" : "none" }}
       className={cn(
-        "relative border text-left text-card-foreground",
+        "group/card relative border text-left text-card-foreground",
         ending
           ? "min-h-[106px] rounded-[22px] border-input bg-secondary"
           : "rounded-[11px] bg-card",
@@ -144,11 +177,12 @@ export const CardNode = memo(function CardNode({
         >
           <Icon aria-hidden className="size-[13px]" />
           {label}
-          {step?.toNodeId === null && !readOnly && (
-            <span className="ml-auto">
-              <NextButton row={step} />
-            </span>
-          )}
+          <span className="ml-auto flex items-center gap-1">
+            {next?.toNodeId === null && !readOnly && <NextButton row={next} />}
+            {hasCardMenu(node, readOnly) && (
+              <MenuButton node={node} active={active} />
+            )}
+          </span>
         </div>
         <p className="line-clamp-2 font-display text-[14.5px] leading-5 font-semibold tracking-[-0.01em] break-words">
           {cardTitle(node)}
@@ -163,33 +197,34 @@ export const CardNode = memo(function CardNode({
             <People people={node.conversation.speakers} />
           </div>
         )}
-        {step && (node.location || node.characters.length > 0) && (
-          <div className="mt-2 flex gap-1.5">
-            {node.location && (
-              <QuestChip className="min-w-0 shrink">
-                <MapPin aria-hidden className="shrink-0" />
-                <span className="truncate">{node.location.name}</span>
-              </QuestChip>
-            )}
-            {node.characters.length > 0 && (
-              <QuestChip>
-                <Users aria-hidden />
-                {node.characters.length}
-                <span className="sr-only"> characters</span>
-              </QuestChip>
-            )}
-          </div>
-        )}
+        {node.kind === "STEP" &&
+          (node.location || node.characters.length > 0) && (
+            <div className="mt-2 flex gap-1.5">
+              {node.location && (
+                <QuestChip className="min-w-0 shrink">
+                  <MapPin aria-hidden className="shrink-0" />
+                  <span className="truncate">{node.location.name}</span>
+                </QuestChip>
+              )}
+              {node.characters.length > 0 && (
+                <QuestChip>
+                  <Users aria-hidden />
+                  {node.characters.length}
+                  <span className="sr-only"> characters</span>
+                </QuestChip>
+              )}
+            </div>
+          )}
       </div>
-      {step && (
+      {next && (
         <PathStart
-          row={step}
-          open={openKey === step.key}
+          row={next}
+          open={openKey === next.key}
           readOnly={readOnly}
           top={TITLE_LINE}
         />
       )}
-      {!step &&
+      {!next &&
         rows.map((row) => (
           <div
             key={row.key}

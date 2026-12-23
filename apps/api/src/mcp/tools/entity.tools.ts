@@ -106,6 +106,14 @@ const customFieldsSchema = z
     `Values for project-defined custom fields, keyed by field key (get_entity_field_schema for keys and types). ${FIELD_VALUE_RULES}`,
   );
 
+/** Marks a custom type's records as characters. */
+export const actsAsCharacterArg = z
+  .boolean()
+  .optional()
+  .describe(
+    "Whether the type's records are characters, such as droids or creatures (off by default). true lets them speak in conversations, give quests, and appear on a quest's cards.",
+  );
+
 /** One field definition, shared by the built-in and custom type schema tools. */
 /** The per-type switch that shows or hides a type's sheet on the public wiki. */
 export const showSheetOnWikiArg = z
