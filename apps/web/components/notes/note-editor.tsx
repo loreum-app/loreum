@@ -43,6 +43,7 @@ export function NoteEditor({
   note,
   canWriteParty,
   isAuthor,
+  previewing = false,
   onSaved,
   onDeleted,
 }: {
@@ -53,6 +54,8 @@ export function NoteEditor({
   canWriteParty: boolean;
   /** The owner or an Author/GM, who can add session notes to the world. */
   isAuthor: boolean;
+  /** An author is viewing the world as a player, who `note` then answers for. */
+  previewing?: boolean;
   onSaved: (note: MemberNoteView) => void;
   onDeleted: (noteId: string) => void;
 }) {
@@ -71,8 +74,11 @@ export function NoteEditor({
 
   const editable = note === null || note.canEdit;
   const { user } = useAuth();
-  // Only the writer changes who reads a note.
-  const isWriter = note === null || note.author.userId === user?.id;
+  // Only the writer changes who reads a note. The previewed player isn't the
+  // signed-in user, but a player may delete only the notes they wrote.
+  const isWriter =
+    note === null ||
+    (previewing ? note.canDelete : note.author.userId === user?.id);
   // The writer and the world's authors change a note's session; others who
   // may edit a party session note change its text only.
   const canEditSession = isWriter || isAuthor;

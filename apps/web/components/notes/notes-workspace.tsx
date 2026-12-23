@@ -14,6 +14,7 @@ import { noteAudienceLabel } from "@/lib/comments";
 import { playedAtTable } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { NoteEditor } from "./note-editor";
+import { PrivateNotesHidden } from "./private-notes-hidden";
 import { formatSessionDate } from "./notes-list-section";
 
 type Filter = "all" | "session" | "mine";
@@ -37,6 +38,7 @@ export function NotesWorkspace({
   const projectSlug = membership.world.slug;
   const kind = membership.world.kind;
   const isAuthor = membership.role !== "PLAYER";
+  const { viewingAs } = membership;
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -167,6 +169,9 @@ export function NotesWorkspace({
               ))}
             </ul>
           )}
+          {viewingAs && filter !== "session" && (
+            <PrivateNotesHidden playerName={viewingAs.name} />
+          )}
         </div>
         <div className="min-w-0">
           {creating || shown ? (
@@ -178,6 +183,7 @@ export function NotesWorkspace({
               note={creating ? null : shown}
               canWriteParty={data?.canWriteParty ?? false}
               isAuthor={isAuthor}
+              previewing={viewingAs !== null}
               onSaved={(saved) => {
                 setOpen(saved);
                 show(`note=${encodeURIComponent(saved.id)}`);

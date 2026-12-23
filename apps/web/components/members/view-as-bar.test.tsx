@@ -49,14 +49,16 @@ describe("ViewAsBar", () => {
     render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Viewing as Mira (Kael)",
+      "Viewing as Mira (Kael). Nothing you do here is saved.",
     );
   });
 
   it("names a player without characters on their own", () => {
     render(<ViewAsBar projectSlug="saltmere" membership={previewOf([])} />);
 
-    expect(screen.getByRole("status")).toHaveTextContent(/^Viewing as Mira$/);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^Viewing as Mira\. Nothing you do here is saved\.$/,
+    );
   });
 
   it("stops viewing as the player and reloads the world on Stop", async () => {

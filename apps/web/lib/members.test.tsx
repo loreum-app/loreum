@@ -139,7 +139,7 @@ describe("useWorldAccess", () => {
     });
   });
 
-  it("lets nobody edit anything while an author views the world as a player", () => {
+  it("shows an author viewing the world as a player the controls that player has", () => {
     expect(
       accessFor(
         "dana",
@@ -156,7 +156,7 @@ describe("useWorldAccess", () => {
       readOnly: false,
       viewingAs: { memberId: "member-mira", name: "Mira" },
       canAuthor: false,
-      playerCharacterIds: [],
+      playerCharacterIds: ["kael"],
     });
   });
 

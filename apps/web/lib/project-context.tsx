@@ -57,8 +57,8 @@ export function useCanAuthor(): boolean {
 /**
  * Whether the signed-in person may edit a character: an author may edit any,
  * and a player their assigned characters, in the parts the API accepts from
- * them. Nobody may while viewing the world as a player or in a read-only
- * world. Matches canEditCharacter in lib/members.ts.
+ * them. An author viewing the world as a player gets that player's answer,
+ * and the API refuses to save. Nobody may in a read-only world. Matches canEditCharacter in lib/members.ts.
  */
 export function useCanEditCharacter(characterId: string): boolean {
   const ctx = useContext(ProjectContext);

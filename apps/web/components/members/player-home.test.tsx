@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MyWorldMembership } from "@loreum/types";
 import { PlayerHome } from "./player-home";
 
@@ -25,7 +25,49 @@ function playerIn(
   };
 }
 
+const { answer } = vi.hoisted(() => ({
+  answer: (path: string): unknown =>
+    path.includes("/notes")
+      ? { notes: [], canWrite: true, canWriteParty: true }
+      : [],
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(async (path: string) => answer(path)),
+}));
+
 describe("PlayerHome", () => {
+  it("tells an author viewing as the player that private notes are hidden, without saying whether there are any", async () => {
+    render(
+      <PlayerHome
+        membership={{
+          ...playerIn("TABLETOP", []),
+          viewingAs: { memberId: "member-mira", name: "Mira" },
+        }}
+      />,
+    );
+
+    expect(
+      await screen.findByText("No notes shared with the party or the GM."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Private notes are hidden. Only Mira can see whether they have any.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("You haven't written any notes yet.")).toBeNull();
+  });
+
+  it("doesn't mention hidden notes to the player", async () => {
+    render(<PlayerHome membership={playerIn("TABLETOP", [])} />);
+
+    expect(
+      await screen.findByText("You haven't written any notes yet."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Private notes are hidden/)).toBeNull();
+  });
+
   it("lists the player's characters as links to their pages", () => {
     render(
       <PlayerHome

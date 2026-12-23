@@ -303,9 +303,10 @@ export default function MembersDocsPage() {
         player&apos;s actions menu and choose <Ui>View as</Ui> and their name.
         The workspace then shows the world as that player reads it, pictures
         included, under a bar that says <Ui>Viewing as</Ui> and the
-        player&apos;s name and characters. Nothing can be changed while you view
-        as a player, and their private notes stay hidden. Choose <Ui>Stop</Ui>{" "}
-        in the bar to return to your own view.
+        player&apos;s name and characters. You see the same buttons and forms as
+        the player, but nothing you do is saved. Their private notes stay
+        hidden, and the pages that list notes say so. Choose <Ui>Stop</Ui> in
+        the bar to return to your own view.
       </P>
 
       <H2 id="comments">Comments</H2>

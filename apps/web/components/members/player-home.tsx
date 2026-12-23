@@ -29,6 +29,7 @@ export function PlayerHome({ membership }: { membership: MyWorldMembership }) {
       <MyNotesSection
         projectSlug={membership.world.slug}
         kind={membership.world.kind}
+        previewedPlayer={membership.viewingAs?.name ?? null}
       />
       <RecentCommentsSection
         projectSlug={membership.world.slug}

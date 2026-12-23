@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
-import type { CommentThreadsResponse } from "@loreum/types";
+import { VIEW_AS_HEADER, type CommentThreadsResponse } from "@loreum/types";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -355,6 +355,42 @@ describe("Comments", () => {
   });
 
   describe("editing and deleting", () => {
+    it("shows a GM viewing the world as a player what that player could do, and saves nothing", async () => {
+      const miras = await comment(mira, "Can Kael know the duke?");
+      const ravis = await comment(gm, "Roll for it");
+
+      const res = await as(gm, "get", onKael())
+        .set(VIEW_AS_HEADER, mira.memberId)
+        .expect(200);
+      const rights = (res.body as CommentThreadsResponse).threads.map((t) => ({
+        id: t.id,
+        canEdit: t.canEdit,
+        canDelete: t.canDelete,
+        canResolve: t.canResolve,
+      }));
+      const byId = new Map(rights.map((r) => [r.id, r]));
+      expect(byId.get(miras)).toEqual({
+        id: miras,
+        canEdit: true,
+        canDelete: true,
+        canResolve: true,
+      });
+      expect(byId.get(ravis)).toEqual({
+        id: ravis,
+        canEdit: false,
+        canDelete: false,
+        canResolve: false,
+      });
+
+      await as(gm, "patch", comments(`/${miras}`))
+        .set(VIEW_AS_HEADER, mira.memberId)
+        .send({ body: "Changed" })
+        .expect(403);
+      expect((await threadsSeenBy(mira)).map((t) => t.text)).toContain(
+        "Mira: Can Kael know the duke?",
+      );
+    });
+
     it("lets only the writer edit a comment", async () => {
       const id = await comment(mira, "Typo hre");
 

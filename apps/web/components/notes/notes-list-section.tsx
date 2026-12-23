@@ -27,6 +27,7 @@ export function NotesListSection({
   empty,
   detail,
   action,
+  footer,
 }: {
   projectSlug: string;
   label: string;
@@ -37,6 +38,8 @@ export function NotesListSection({
   /** The line under a note's title. */
   detail: (note: MemberNoteView) => string;
   action?: React.ReactNode;
+  /** Shown under the list, or under what stands in for it. */
+  footer?: React.ReactNode;
 }) {
   const [notes, setNotes] = useState<MemberNoteView[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -89,6 +92,7 @@ export function NotesListSection({
           ))}
         </ul>
       )}
+      {footer}
     </SignalPanel>
   );
 }

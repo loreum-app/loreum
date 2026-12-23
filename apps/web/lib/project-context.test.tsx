@@ -126,12 +126,11 @@ describe("useCanEditCharacter", () => {
     expect(inWorld(() => useCanEditCharacter("orrin"), member())).toBe(false);
   });
 
-  it("keeps an author viewing as the player from editing the player's character", () => {
-    expect(
-      inWorld(
-        () => useCanEditCharacter("kael"),
-        member({ viewingAs: { memberId: "member-mira", name: "Mira" } }),
-      ),
-    ).toBe(false);
+  it("answers an author viewing as the player as it answers the player", () => {
+    const preview = member({
+      viewingAs: { memberId: "member-mira", name: "Mira" },
+    });
+    expect(inWorld(() => useCanEditCharacter("kael"), preview)).toBe(true);
+    expect(inWorld(() => useCanEditCharacter("orrin"), preview)).toBe(false);
   });
 });

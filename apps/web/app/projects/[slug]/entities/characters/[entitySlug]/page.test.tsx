@@ -194,11 +194,18 @@ describe("character page for a player", () => {
     expect(editControls()).toEqual([]);
   });
 
-  it("shows no edit controls while an author views the world as the player", async () => {
+  it("shows an author viewing the world as the player the player's edit controls", async () => {
     renderPage(player([MARA], { memberId: "member-mira", name: "Mira" }));
     await screen.findByRole("heading", { level: 1, name: "Mara Vell" });
 
-    expect(editControls()).toEqual([]);
+    expect(editControls()).toEqual([
+      "Edit name and summary",
+      "Edit other names",
+      "Edit images",
+      "Edit description",
+      "Edit backstory",
+      "Edit secrets",
+    ]);
   });
 });
 

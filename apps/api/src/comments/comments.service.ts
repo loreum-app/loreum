@@ -350,8 +350,9 @@ function targetRef(row: Pick<Comment, "targetModel" | "targetId">): RecordRef {
   return { model: row.targetModel as RecordRef["model"], id: row.targetId };
 }
 
+/** Viewing the world as a player answers as that player would see it. */
 function isWriter(viewer: WorldViewer, comment: Comment): boolean {
-  return comment.authorUserId === viewer.principal.userId;
+  return comment.authorUserId === readerUserId(viewer);
 }
 
 function assertCanComment(abilities: ViewerAbilities): void {
