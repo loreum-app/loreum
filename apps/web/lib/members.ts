@@ -37,6 +37,11 @@ export function setupLabel(kind: WorldKind): string {
   return playedAtTable(kind) ? "Game setup" : "Reader setup";
 }
 
+/** Everyone a world is shown to, as "players" or "readers". */
+export function audienceLabel(kind: WorldKind): string {
+  return `${WORLD_KIND_RULES[kind].player.toLowerCase()}s`;
+}
+
 /** "a GM", "an Author", "a Player", "a Reader". */
 export function withArticle(label: string): string {
   return /^[AEIOU]/.test(label) ? `an ${label}` : `a ${label}`;

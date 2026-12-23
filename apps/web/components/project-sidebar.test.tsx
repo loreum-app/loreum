@@ -1,8 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MyWorldMembership, Project } from "@loreum/types";
 import { SidebarProvider } from "@loreum/ui/sidebar";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { BuiltInTypeColorsValueProvider } from "@/lib/built-in-type-colors-context";
 import { CustomTypesValueProvider } from "@/lib/custom-types-context";
 import { MembershipProvider } from "@/lib/members";
@@ -84,10 +84,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderSidebar(member: MyWorldMembership) {
+function renderSidebar(member: MyWorldMembership, project = SALTMERE) {
   render(
     <MembershipProvider value={member}>
-      <ProjectProvider value={{ project: SALTMERE, setProject: vi.fn() }}>
+      <ProjectProvider value={{ project, setProject: vi.fn() }}>
         <CustomTypesValueProvider
           value={{
             types: [],
@@ -176,5 +176,34 @@ describe("ProjectSidebar", () => {
     expect(screen.queryByRole("link", { name: "Storyboard" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add new type" })).toBeNull();
+  });
+
+  it("shows Quests once the server answers that it has them", async () => {
+    renderSidebar(membership("PLAYER"));
+
+    expect(await screen.findByRole("link", { name: "Quests" })).toHaveAttribute(
+      "href",
+      "/projects/saltmere/quests",
+    );
+  });
+
+  it("leaves Quests out when the server answers that it has none", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.endsWith("/quests")) throw new ApiError(404, null, "Not found");
+      return [] as never;
+    });
+    renderSidebar(membership("OWNER"));
+
+    await vi.waitFor(() =>
+      expect(api).toHaveBeenCalledWith("/projects/saltmere/quests"),
+    );
+    await act(async () => undefined);
+    expect(screen.queryByRole("link", { name: "Quests" })).toBeNull();
+  });
+
+  it("doesn't ask for quests in a story world", () => {
+    renderSidebar(membership("OWNER"), { ...SALTMERE, kind: "STORY" });
+
+    expect(api).not.toHaveBeenCalledWith("/projects/saltmere/quests");
   });
 });
