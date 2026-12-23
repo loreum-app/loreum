@@ -35,28 +35,29 @@ export type ChartChange =
       shift: EraShiftRequest;
     };
 
-export interface UndoStacks {
+/** The stacks of an editor whose changes are `C`; the chart's by default. */
+export interface UndoStacks<C = ChartChange> {
   /** Changes that can be undone, the latest last. */
-  done: ChartChange[];
+  done: C[];
   /** Undone changes that can be redone, the latest undone last. */
-  undone: ChartChange[];
+  undone: C[];
 }
 
 export const EMPTY_STACKS: UndoStacks = { done: [], undone: [] };
 
-/** How many changes the chart remembers. */
+/** How many changes an editor remembers. */
 export const UNDO_LIMIT = 100;
 
 /** Records a new change. A new change discards what could be redone. */
-export function recordChange(
-  stacks: UndoStacks,
-  change: ChartChange,
-): UndoStacks {
+export function recordChange<C>(
+  stacks: UndoStacks<C>,
+  change: C,
+): UndoStacks<C> {
   return { done: [...stacks.done, change].slice(-UNDO_LIMIT), undone: [] };
 }
 
 /** Moves the latest change to the redo stack, after it was undone. */
-export function markUndone(stacks: UndoStacks): UndoStacks {
+export function markUndone<C>(stacks: UndoStacks<C>): UndoStacks<C> {
   const change = stacks.done.at(-1);
   if (!change) return stacks;
   return {
@@ -90,11 +91,11 @@ export function markRedone(
 }
 
 /** Forgets the latest change, after undoing it failed (history refused it). */
-export function dropLatestDone(stacks: UndoStacks): UndoStacks {
+export function dropLatestDone<C>(stacks: UndoStacks<C>): UndoStacks<C> {
   return { ...stacks, done: stacks.done.slice(0, -1) };
 }
 
 /** Forgets the latest undone change, after redoing it failed. */
-export function dropLatestUndone(stacks: UndoStacks): UndoStacks {
+export function dropLatestUndone<C>(stacks: UndoStacks<C>): UndoStacks<C> {
   return { ...stacks, undone: stacks.undone.slice(0, -1) };
 }
