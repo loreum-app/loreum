@@ -25,7 +25,6 @@ import type {
   Quest,
   QuestEntityRef,
   QuestPhrase,
-  UpdateConversationRequest,
 } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import {
@@ -42,21 +41,26 @@ import {
 } from "@loreum/ui/sheet";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
+import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { clearDraft, draftKey, readDraft, writeDraft } from "@/lib/drafts";
 import { playedAtTable } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
+import { isUnsavedChanges, type QueueNotice } from "@/lib/quests/change-queue";
 import {
+  conversationHref,
+  deleteConversation,
   fetchConversation,
   questHref,
-  saveLines,
+  saveConversation,
   undoHistoryEntry,
-  updateConversation,
 } from "@/lib/quests/conversations-api";
 import {
+  isLineChange,
+  typedInConversation,
+} from "@/lib/quests/conversations-changes";
+import {
   createConversationEditor,
-  isLineChanges,
   type ConversationEditor as ConversationEditorState,
-  type EditorNotice,
 } from "@/lib/quests/conversations-editor";
 import {
   currentPhrases,
@@ -76,6 +80,7 @@ import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { PersonAvatar } from "../person-avatar";
 import { TryConversation } from "../try-it/try-conversation";
+import { UnsavedChanges } from "../unsaved-changes";
 import { ConversationDetailsDialog } from "./conversation-details-dialog";
 import { ConversationTree } from "./conversation-tree";
 import {
@@ -91,14 +96,6 @@ import { LINE_KINDS } from "./line-text-field";
 /** Below this width the side panel is a sheet. */
 const WIDE = "(min-width: 1024px)";
 
-/** An open conversation: its editor, and what the editor looks up as it saves. */
-interface Session {
-  editor: ConversationEditorState;
-  people: Map<string, QuestEntityRef>;
-  /** Renames the conversation, and saves to its new address from then on. */
-  rename: (change: UpdateConversationRequest) => Promise<Conversation>;
-}
-
 /**
  * Starts an editor that saves to the API and keeps unsaved changes in this
  * browser. It has no ties to a component, so its saves finish after the page
@@ -109,33 +106,23 @@ function openSession(
   projectSlug: string,
   conversation: Conversation,
   readOnly: boolean,
-): Session {
+): { editor: ConversationEditorState; people: Map<string, QuestEntityRef> } {
   const key = draftKey(projectId, conversation.id, "lines");
   const draft = readOnly ? undefined : readDraft(key);
   const people = new Map<string, QuestEntityRef>();
-  let slug = conversation.slug;
   const editor = createConversationEditor({
     conversation,
     speakerOf: (id) => people.get(id) ?? null,
-    draft: isLineChanges(draft) ? draft : undefined,
+    draft: isUnsavedChanges(draft, isLineChange) ? draft : [],
     storage: {
-      saveLines: (change) => saveLines(projectSlug, slug, change),
+      save: (slug, change) => saveConversation(projectSlug, slug, change),
       undo: (entryId) => undoHistoryEntry(projectSlug, entryId),
-      reload: () => fetchConversation(projectSlug, slug),
+      reload: (slug) => fetchConversation(projectSlug, slug),
       writeDraft: (changes) => writeDraft(key, changes),
       clearDraft: () => clearDraft(key),
     },
   });
-  const rename = async (change: UpdateConversationRequest) => {
-    editor.leave();
-    // The saves waiting go to the address the conversation has now.
-    await editor.idle();
-    const saved = await updateConversation(projectSlug, slug, change);
-    slug = saved.slug;
-    editor.replaceSaved(saved);
-    return saved;
-  };
-  return { editor, people, rename };
+  return { editor, people };
 }
 
 export interface ConversationEditorProps {
@@ -150,9 +137,9 @@ export interface ConversationEditorProps {
     name: string,
     onCreated: (character: SpeakingCharacter) => void,
   ) => void;
-  /** Its name was saved, which can change its address. */
-  onRenamed: (conversation: Conversation) => void;
-  onDelete: () => Promise<void>;
+  /** Shows its address after a rename (see useRecordAddress). */
+  followAddress: (slug: string, href: string) => void;
+  onDeleted: () => void;
 }
 
 /**
@@ -166,12 +153,12 @@ export function ConversationEditor({
   phrases: loadedPhrases,
   characters,
   createCharacter,
-  onRenamed,
-  onDelete,
+  followAddress,
+  onDeleted,
 }: ConversationEditorProps) {
   const { project } = useProject();
   const readOnly = useWorldReadOnly();
-  const [{ editor, people, rename }] = useState(() =>
+  const [{ editor, people }] = useState(() =>
     openSession(project.id, projectSlug, loaded, readOnly),
   );
   const snapshot = useSyncExternalStore(
@@ -200,7 +187,14 @@ export function ConversationEditor({
 
   // Leaving the page saves what is still being typed.
   useEffect(() => () => editor.leave(), [editor]);
-  useUnsavedChangesGuard(failed !== null, editor.discardFailed);
+  useUnsavedChangesGuard(failed.length > 0, editor.discardAll);
+
+  const { name, slug } = snapshot.conversation;
+  useBreadcrumbLabel(name);
+  useEffect(
+    () => followAddress(slug, conversationHref(projectSlug, slug)),
+    [followAddress, projectSlug, slug],
+  );
 
   /** Shows the replies above a line, and the line's own while it is new. */
   const expandTo = useCallback(
@@ -286,7 +280,8 @@ export function ConversationEditor({
   const finishPick = (lineId: string) => {
     if (!pick) return;
     if (pick.kind === "new") {
-      select(editor.addJump(pick.place, lineId), { focus: true });
+      const jumpId = editor.addJump(pick.place, lineId);
+      if (jumpId) select(jumpId, { focus: true });
     } else {
       editor.update(pick.jumpId, { goesToId: lineId });
       select(pick.jumpId, { focus: true });
@@ -309,9 +304,6 @@ export function ConversationEditor({
     () => currentPhrases(loadedPhrases, conversation),
     [loadedPhrases, conversation],
   );
-
-  const saveDetails = async (change: UpdateConversationRequest) =>
-    onRenamed(await rename(change));
 
   const context: ConversationContextValue = {
     projectSlug,
@@ -359,20 +351,12 @@ export function ConversationEditor({
             onEditDetails={() => setDialog("details")}
             onDelete={() => setDialog("delete")}
           />
-          {failed && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-2 border-b border-destructive/40 px-4 py-2 text-sm text-destructive md:px-7"
-            >
-              <span className="min-w-0 flex-1">{failed.message}</span>
-              <Button size="sm" variant="outline" onClick={editor.retry}>
-                Save them again
-              </Button>
-              <Button size="sm" variant="ghost" onClick={editor.discardFailed}>
-                Discard them
-              </Button>
-            </div>
-          )}
+          <UnsavedChanges
+            groups={failed}
+            typedIn={typedInConversation}
+            onRetry={editor.retry}
+            onDiscard={editor.discard}
+          />
           {pick && (
             <div
               role="status"
@@ -441,7 +425,7 @@ export function ConversationEditor({
           projectSlug={projectSlug}
           conversation={snapshot.conversation}
           onClose={() => setDialog(null)}
-          onSave={saveDetails}
+          onSave={editor.saveDetails}
         />
       )}
       <ConfirmDeleteDialog
@@ -450,7 +434,12 @@ export function ConversationEditor({
         title={`Delete "${conversation.name}"?`}
         description="The conversation and all its lines are deleted. You can restore it from History."
         confirmLabel="Delete conversation"
-        onConfirm={onDelete}
+        onConfirm={async () => {
+          await editor.removeConversation((current) =>
+            deleteConversation(projectSlug, current),
+          );
+          onDeleted();
+        }}
       />
       <DeleteLineDialog
         lineId={deleting}
@@ -704,7 +693,7 @@ function Notice({
   onUndo,
   onDismiss,
 }: {
-  notice: EditorNotice;
+  notice: QueueNotice;
   onUndo: () => void;
   onDismiss: () => void;
 }) {

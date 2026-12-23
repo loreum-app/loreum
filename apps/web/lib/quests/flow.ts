@@ -465,35 +465,3 @@ export function applyFlowChange(
     stepCount: nodes.length - endingCount,
   };
 }
-
-/**
- * Whether a waiting change uses a card or path that a failed change would
- * have created, so it can't be saved either. `quest` is the quest without
- * the failed change.
- */
-export function dependsOn(
-  change: QuestFlowChange,
-  failed: QuestFlowChange,
-  quest: Quest,
-): boolean {
-  const saved = new Set<string | null>([
-    ...quest.nodes.map((node) => node.id),
-    ...quest.paths.map((path) => path.id),
-  ]);
-  const missing = new Set(
-    [...(failed.nodes ?? []), ...(failed.paths ?? [])]
-      .map((input) => input.id)
-      .filter((id) => !saved.has(id)),
-  );
-  const uses = [
-    ...(change.nodes ?? []).map((node) => node.id),
-    ...(change.paths ?? []).flatMap((path) => [
-      path.id,
-      path.fromNodeId,
-      path.toNodeId,
-    ]),
-    ...(change.deleteNodeIds ?? []),
-    ...(change.deletePathIds ?? []),
-  ];
-  return uses.some((id) => id != null && missing.has(id));
-}

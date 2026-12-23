@@ -54,6 +54,7 @@ export function PickerRow({
   onChange,
   readOnly,
   noun,
+  emptyMessage = `No ${noun} matches.`,
 }: {
   id: string;
   label: string;
@@ -65,6 +66,8 @@ export function PickerRow({
   readOnly: boolean;
   /** Such as "place", for the search and clear text. */
   noun: string;
+  /** Shown when the list has nothing to offer. */
+  emptyMessage?: string;
 }) {
   if (readOnly && !selected) return null;
   const listed = choices.some((choice) => choice.value === selected?.id);
@@ -86,7 +89,7 @@ export function PickerRow({
             onValueChange={(value) => onChange(value || null)}
             placeholder="Add"
             searchPlaceholder={`Search for a ${noun}...`}
-            emptyMessage={`No ${noun} matches.`}
+            emptyMessage={emptyMessage}
             clearLabel={`Clear ${noun}`}
             className={inlinePickerClass}
           />

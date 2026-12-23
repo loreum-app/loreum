@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Conversation, ConversationLineChange } from "@loreum/types";
+import type { Conversation } from "@loreum/types";
 import { ApiError } from "@/lib/api";
 import {
   createConversationEditor,
+  type ConversationEditor,
   type ConversationStorage,
 } from "./conversations-editor";
-import { applyLineChange } from "./conversations-tree";
+import type { UnsavedChange } from "./change-queue";
+import {
+  applyConversationChange,
+  typedInConversation,
+  type ConversationChange,
+} from "./conversations-changes";
 import {
   FENN,
   SABLE,
@@ -16,13 +22,13 @@ import {
 /** An API that applies changes in memory and answers when told to. */
 function fakeServer(start: Conversation = conversationFixture()) {
   let conversation = start;
-  const sent: ConversationLineChange[] = [];
+  const sent: ConversationChange[] = [];
   const undone: string[] = [];
   const before = new Map<string, Conversation>();
   let gate: Promise<void> = Promise.resolve();
   let failNext: Error | null = null;
   const storage: ConversationStorage = {
-    saveLines: async (change) => {
+    save: async (_slug, change) => {
       sent.push(change);
       await gate;
       if (failNext) {
@@ -32,13 +38,10 @@ function fakeServer(start: Conversation = conversationFixture()) {
       }
       const historyEntryId = `entry-${sent.length}`;
       before.set(historyEntryId, conversation);
-      conversation = {
-        ...conversation,
-        lines: applyLineChange(conversation.lines, change, (id) =>
-          id === SABLE.id ? SABLE : FENN,
-        ),
-      };
-      return { conversation, historyEntryId };
+      conversation = applyConversationChange(conversation, change, (id) =>
+        id === SABLE.id ? SABLE : FENN,
+      );
+      return { data: conversation, historyEntryId };
     },
     undo: async (entryId) => {
       undone.push(entryId);
@@ -53,6 +56,10 @@ function fakeServer(start: Conversation = conversationFixture()) {
     sent,
     undone,
     saved: () => conversation,
+    /** Another author's change. */
+    setSaved: (next: Conversation) => {
+      conversation = next;
+    },
     failNext: (error: Error) => {
       failNext = error;
     },
@@ -67,7 +74,10 @@ function fakeServer(start: Conversation = conversationFixture()) {
   };
 }
 
-function setup(start?: Conversation, draft?: ConversationLineChange[]) {
+function setup(
+  start?: Conversation,
+  draft?: UnsavedChange<ConversationChange>[],
+) {
   const server = fakeServer(start);
   const editor = createConversationEditor({
     conversation: server.saved(),
@@ -261,79 +271,278 @@ describe("saving", () => {
     expect(server.sent).toHaveLength(1);
     release();
     await editor.idle();
-    expect(server.sent.map((change) => change.lines![0]!.text)).toEqual([
-      "One",
-      "Two",
-    ]);
+    expect(server.sent.flatMap(typedInConversation)).toEqual(["One", "Two"]);
     expect(textOf("go")).toBe("Two");
     expect(editor.getSnapshot().saving).toBe(false);
   });
 
-  it("rolls back a failed save with the changes waiting after it, and says why", async () => {
+  it("takes back only a refused change and what needs it, and saves the rest", async () => {
     const { editor, server, textOf } = setup();
-    server.failNext(new ApiError(400, null, "That line can't follow a reply."));
+    server.failNext(new ApiError(400, null, "That character is gone."));
+    const release = server.hold();
+    const reply = editor.addLine("REPLY", { parentId: "relay" })!;
+    editor.type(reply, { text: "Who else knows?" });
+    editor.flush();
+    const answer = editor.addLine("LINE", { parentId: reply })!;
+    editor.type(answer, { text: "Nobody." });
+    editor.flush();
+    editor.change({ lines: [{ id: "go", text: "Later" }] });
+    release();
+    await editor.idle();
+
+    expect(textOf("go")).toBe("Later");
+    expect(server.saved().lines.find((l) => l.id === "go")?.text).toBe("Later");
+    expect(textOf(reply)).toBeUndefined();
+    const { failed } = editor.getSnapshot();
+    expect(
+      failed.map(({ message, changes }) => ({
+        message,
+        texts: changes.flatMap(({ change }) => typedInConversation(change)),
+      })),
+    ).toEqual([
+      {
+        message: "Couldn't save your latest changes. That character is gone.",
+        texts: ["Who else knows?", "Nobody."],
+      },
+    ]);
+    editor.discard(failed[0]!.id);
+    expect(editor.getSnapshot().failed).toEqual([]);
+    expect(textOf("go")).toBe("Later");
+  });
+
+  it("keeps two refused changes apart, so one can be discarded alone", async () => {
+    const { editor, server } = setup();
+    const save = server.storage.save;
+    server.storage.save = async (slug, change) =>
+      "lines" in change && change.lines?.some((line) => line.id !== "dock")
+        ? Promise.reject(new ApiError(400, null, "No."))
+        : save(slug, change);
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    editor.change({ lines: [{ id: "refuse", text: "Two" }] });
+    editor.change({ lines: [{ id: "dock", text: "Three" }] });
+    await editor.idle();
+    expect(
+      editor
+        .getSnapshot()
+        .failed.map((group) => group.changes.map(({ change }) => change)),
+    ).toEqual([
+      [{ lines: [{ id: "go", text: "One" }] }],
+      [{ lines: [{ id: "refuse", text: "Two" }] }],
+    ]);
+    expect(server.saved().lines.find((l) => l.id === "dock")?.text).toBe(
+      "Three",
+    );
+  });
+
+  it("drops a refused text that a later change replaced", async () => {
+    const { editor, server, textOf } = setup();
+    server.failNext(new ApiError(400, null, "No."));
     editor.change({ lines: [{ id: "go", text: "One" }] });
     editor.change({ lines: [{ id: "go", text: "Two" }] });
     await editor.idle();
-    expect(textOf("go")).toBe("We’ll go.");
-    expect(server.sent).toHaveLength(1);
-    expect(editor.getSnapshot().failed).toEqual({
-      changes: [
-        { lines: [{ id: "go", text: "One" }] },
-        { lines: [{ id: "go", text: "Two" }] },
-      ],
-      message:
-        "Couldn't save your latest changes: That line can't follow a reply.",
-    });
+    expect(textOf("go")).toBe("Two");
+    expect(editor.getSnapshot().failed).toEqual([]);
   });
 
-  it("makes the failed changes again, in order, on a second try", async () => {
+  it("keeps back every waiting change when no answer comes, and makes them again in order", async () => {
     const { editor, server, textOf } = setup();
     server.failNext(new TypeError("Failed to fetch"));
     editor.change({ lines: [{ id: "go", text: "One" }] });
-    editor.type("go", { text: "Two" });
+    editor.change({ lines: [{ id: "dock", text: "Two" }] });
     await editor.idle();
-    expect(editor.getSnapshot().failed?.message).toBe(
-      "Couldn't save your latest changes. Check your connection and try again.",
+    expect(textOf("go")).toBe("We’ll go.");
+    const [group, ...others] = editor.getSnapshot().failed;
+    expect(others).toEqual([]);
+    expect(group).toMatchObject({
+      message:
+        "Couldn't save your latest changes. Check your connection and try again.",
+      changes: [
+        { change: { lines: [{ id: "go", text: "One" }] } },
+        { change: { lines: [{ id: "dock", text: "Two" }] } },
+      ],
+    });
+    editor.retry(group!.id);
+    await editor.idle();
+    expect(textOf("go")).toBe("One");
+    expect(textOf("dock")).toBe("Two");
+    expect(editor.getSnapshot().failed).toEqual([]);
+  });
+
+  it("doesn't call a change unsaved when it was saved and only the answer was lost", async () => {
+    const { editor, server, textOf } = setup();
+    const save = server.storage.save;
+    server.storage.save = async (slug, change) => {
+      await save(slug, change);
+      throw new TypeError("Failed to fetch");
+    };
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    await editor.idle();
+    expect(textOf("go")).toBe("One");
+    expect(editor.getSnapshot().failed).toEqual([]);
+  });
+
+  it("doesn't add a jump to a conversation that is full", async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) =>
+      lineFixture("LINE", `l${i}`, null, "x", { sortOrder: i }),
     );
-    editor.retry();
+    const { editor, server } = setup(conversationFixture({ lines }));
+    expect(editor.addJump({ parentId: "l3" }, "l1")).toBeNull();
     await editor.idle();
-    expect(textOf("go")).toBe("Two");
-    expect(editor.getSnapshot().failed).toBeNull();
-    expect(server.saved().lines.find((l) => l.id === "go")?.text).toBe("Two");
+    expect(server.sent).toEqual([]);
+    expect(editor.getSnapshot().notice?.message).toBe(
+      "A conversation holds at most 1,000 lines.",
+    );
+  });
+});
+
+describe("the name and notes", () => {
+  it("are saved after the lines before them and undone in the same order", async () => {
+    const { editor, server, textOf } = setup();
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    await editor.saveDetails({ name: "Fenn begs" });
+    expect(server.sent).toEqual([
+      { lines: [{ id: "go", text: "One" }] },
+      { details: { name: "Fenn begs" } },
+    ]);
+    editor.undo();
+    editor.undo();
+    await editor.idle();
+    expect(server.undone).toEqual(["entry-2", "entry-1"]);
+    expect(editor.getSnapshot().conversation.name).toBe("Fenn asks for help");
+    expect(textOf("go")).toBe("We’ll go.");
+  });
+
+  it("leave a refused name to the form that sent it", async () => {
+    const { editor, server } = setup();
+    server.failNext(new ApiError(400, null, "Too long."));
+    await expect(editor.saveDetails({ name: "x" })).rejects.toThrow(
+      "Too long.",
+    );
+    expect(editor.getSnapshot().failed).toEqual([]);
+    expect(editor.getSnapshot().conversation.name).toBe("Fenn asks for help");
+  });
+});
+
+describe("deleting the conversation", () => {
+  it("waits for the changes before it, and keeps nothing in the browser after", async () => {
+    const { editor, server } = setup();
+    const release = server.hold();
+    const requests: string[] = [];
+    editor.change({ lines: [{ id: "go", text: "One" }] });
+    const removed = editor.removeConversation(async (slug) => {
+      requests.push(`${slug} after ${server.sent.length} save`);
+    });
+    editor.type("dock", { text: "Never mind" });
+    release();
+    await removed;
+    expect(requests).toEqual(["fenn-asks-for-help after 1 save"]);
+    vi.mocked(server.storage.writeDraft).mockClear();
+    editor.type("dock", { text: "Still here" });
+    editor.leave();
+    await editor.idle();
+    expect(server.sent).toHaveLength(1);
+    expect(server.storage.writeDraft).not.toHaveBeenCalled();
+    expect(server.storage.clearDraft).toHaveBeenCalled();
   });
 });
 
 describe("unsaved work kept in the browser", () => {
+  const unsent = (change: ConversationChange) => ({ change, sent: false });
+  const offered = (editor: ConversationEditor) =>
+    editor
+      .getSnapshot()
+      .failed.map(({ message, changes }) => [
+        message,
+        changes.map(({ change }) => change),
+      ]);
+  const FROM_LAST_VISIT = "Some changes from your last visit weren't saved.";
+
   it("is stored until it is saved, and then removed", async () => {
     const { editor, server } = setup();
     editor.type("go", { text: "One" });
     expect(server.storage.writeDraft).toHaveBeenLastCalledWith([
-      { lines: [{ id: "go", text: "One" }] },
+      unsent({ lines: [{ id: "go", text: "One" }] }),
     ]);
     editor.flush();
     expect(server.storage.clearDraft).not.toHaveBeenCalled();
     await editor.idle();
+    expect(server.storage.writeDraft).toHaveBeenLastCalledWith([
+      { change: { lines: [{ id: "go", text: "One" }] }, sent: true },
+    ]);
     expect(server.storage.clearDraft).toHaveBeenCalled();
   });
 
   it("is offered again on the next visit without being saved by itself", async () => {
-    const { editor, server, textOf } = setup(undefined, [
-      { lines: [{ id: "go", text: "One" }] },
-    ]);
+    const change = { lines: [{ id: "go", text: "One" }] };
+    const { editor, server, textOf } = setup(undefined, [unsent(change)]);
     expect(textOf("go")).toBe("We’ll go.");
-    expect(editor.getSnapshot().failed?.message).toBe(
-      "Some changes from your last visit weren't saved.",
-    );
-    editor.retry();
+    expect(offered(editor)).toEqual([[FROM_LAST_VISIT, [change]]]);
+    editor.retry(editor.getSnapshot().failed[0]!.id);
     await editor.idle();
-    expect(server.sent).toEqual([{ lines: [{ id: "go", text: "One" }] }]);
+    expect(server.sent).toEqual([change]);
+  });
+
+  it("isn't offered where the conversation already has it", () => {
+    const { editor } = setup(undefined, [
+      // Saved, and then replaced by the text after it.
+      { change: { lines: [{ id: "go", text: "We’ll" }] }, sent: true },
+      { change: { lines: [{ id: "go", text: "We’ll go." }] }, sent: true },
+      // Saved, and moved by another author since.
+      {
+        change: {
+          lines: [
+            { id: "dock", kind: "LINE", parentId: "ask", sortOrder: 7 },
+            { id: "takes", parentId: "ask" },
+          ],
+        },
+        sent: true,
+      },
+      { change: { deleteLineIds: ["deleted-before"] }, sent: true },
+      unsent({ lines: [{ id: "half", text: "All now.", sortOrder: 0 }] }),
+    ]);
+    expect(offered(editor)).toEqual([
+      [FROM_LAST_VISIT, [{ lines: [{ id: "half", text: "All now." }] }]],
+    ]);
+  });
+
+  it("says when a line it would add may have been deleted, apart from the rest", () => {
+    const sentLine: ConversationChange = {
+      lines: [{ id: "new-1", kind: "REPLY", parentId: "relay", text: "Who?" }],
+    };
+    const underIt: ConversationChange = {
+      lines: [{ id: "new-2", kind: "LINE", parentId: "new-1", text: "Me." }],
+    };
+    const other: ConversationChange = {
+      lines: [{ id: "new-3", kind: "REPLY", parentId: "relay", text: "Why?" }],
+    };
+    const { editor } = setup(undefined, [
+      { change: sentLine, sent: true },
+      unsent(underIt),
+      unsent(other),
+    ]);
+    expect(offered(editor)).toEqual([
+      [FROM_LAST_VISIT, [other]],
+      [
+        "Some of what you added on your last visit isn't here. It wasn't saved, or it was deleted since. Saving it again adds it.",
+        [sentLine, underIt],
+      ],
+    ]);
+  });
+
+  it("keeps the text typed into a line that was deleted since", () => {
+    const change = { lines: [{ id: "gone", text: "My best line" }] };
+    const { editor } = setup(undefined, [unsent(change)]);
+    expect(offered(editor)).toEqual([
+      ["Something these changes are for no longer exists.", [change]],
+    ]);
   });
 
   it("is removed when the author discards it", () => {
-    const { editor, server } = setup(undefined, [{ deleteLineIds: ["go"] }]);
-    editor.discardFailed();
-    expect(editor.getSnapshot().failed).toBeNull();
+    const { editor, server } = setup(undefined, [
+      unsent({ deleteLineIds: ["go"] }),
+    ]);
+    editor.discardAll();
+    expect(editor.getSnapshot().failed).toEqual([]);
     expect(server.storage.clearDraft).toHaveBeenCalled();
   });
 });
@@ -377,6 +586,40 @@ describe("undo and redo", () => {
     expect(editor.getSnapshot().canRedo).toBe(false);
   });
 
+  it("keeps what is written while an undo takes its line away", async () => {
+    const { editor, server } = setup();
+    const reply = editor.addLine("REPLY", { parentId: "relay" })!;
+    editor.type(reply, { text: "Who else knows?" });
+    editor.flush();
+    await editor.idle();
+    const release = server.hold();
+    const undo = server.storage.undo;
+    server.storage.undo = async (entryId) => {
+      await undo(entryId);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    editor.undo();
+    editor.change({ lines: [{ id: reply, text: "Who else?" }] });
+    const answer = editor.addLine("LINE", { parentId: reply })!;
+    editor.type(answer, { text: "Nobody." });
+    release();
+    await vi.advanceTimersByTimeAsync(20);
+    await editor.idle();
+    expect(server.sent).toHaveLength(1);
+    expect(editor.getSnapshot().newLineId).toBeNull();
+    expect(
+      editor.getSnapshot().failed.map(({ message, changes }) => ({
+        message,
+        texts: changes.flatMap(({ change }) => typedInConversation(change)),
+      })),
+    ).toEqual([
+      {
+        message: "Something these changes are for no longer exists.",
+        texts: ["Who else?", "Nobody."],
+      },
+    ]);
+  });
+
   it("restores a deleted branch from the notice's Undo", async () => {
     const { editor, server } = setup();
     editor.remove("double");
@@ -401,7 +644,7 @@ describe("undo and redo", () => {
     await editor.idle();
     expect(editor.getSnapshot().notice).toMatchObject({
       tone: "error",
-      message: "Couldn't undo that change: It changed since.",
+      message: "Couldn't undo that change. It changed since.",
     });
     expect(editor.getSnapshot().canUndo).toBe(false);
   });

@@ -444,6 +444,9 @@ export function QuestDetailsPanel({
             }
           }
           choices={choices.parts}
+          emptyMessage={
+            choices.workCount === 0 ? "This world has no works yet." : undefined
+          }
           readOnly={readOnly}
           onChange={(chapterId) => onChange({ chapterId })}
         />

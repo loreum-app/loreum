@@ -1,11 +1,6 @@
-import type {
-  Conversation,
-  ConversationLineChange,
-  Quest,
-  QuestPhrase,
-  UpdateConversationRequest,
-} from "@loreum/types";
+import type { Conversation, Quest, QuestPhrase } from "@loreum/types";
 import { api, apiWithHistoryEntry } from "@/lib/api";
+import type { ConversationChange } from "./conversations-changes";
 
 /** The longest texts the API accepts, in characters. */
 export const CONVERSATION_TEXT_LIMITS = { name: 200, direction: 200 } as const;
@@ -31,17 +26,6 @@ export function fetchPhrases(projectSlug: string): Promise<QuestPhrase[]> {
   return api(`${world(projectSlug)}/quests/phrases`);
 }
 
-export function updateConversation(
-  projectSlug: string,
-  slug: string,
-  change: UpdateConversationRequest,
-): Promise<Conversation> {
-  return api(conversationRoute(projectSlug, slug), {
-    method: "PATCH",
-    body: JSON.stringify(change),
-  });
-}
-
 /** Refused, with the quests' names, while a quest uses the conversation. */
 export function deleteConversation(
   projectSlug: string,
@@ -50,17 +34,22 @@ export function deleteConversation(
   return api(conversationRoute(projectSlug, slug), { method: "DELETE" });
 }
 
-/** Saves a change to the lines as one history entry. */
-export async function saveLines(
+/** Saves one change, and names the history entry it recorded. */
+export function saveConversation(
   projectSlug: string,
   slug: string,
-  change: ConversationLineChange,
-): Promise<{ conversation: Conversation; historyEntryId: string | null }> {
-  const { data, historyEntryId } = await apiWithHistoryEntry<Conversation>(
-    `${conversationRoute(projectSlug, slug)}/lines`,
-    { method: "PATCH", body: JSON.stringify(change) },
-  );
-  return { conversation: data, historyEntryId };
+  change: ConversationChange,
+): Promise<{ data: Conversation; historyEntryId: string | null }> {
+  const route = conversationRoute(projectSlug, slug);
+  return "details" in change
+    ? apiWithHistoryEntry(route, {
+        method: "PATCH",
+        body: JSON.stringify(change.details),
+      })
+    : apiWithHistoryEntry(`${route}/lines`, {
+        method: "PATCH",
+        body: JSON.stringify(change),
+      });
 }
 
 export async function undoHistoryEntry(
