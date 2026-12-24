@@ -5,8 +5,10 @@ import type { Tx } from "../audit/record-snapshot";
 import { resolveEntitySlug } from "../entities/entity-slugs";
 import { secretRowsWhere, type SecretsShown } from "../entities/shown-secrets";
 import {
+  calendarUpTo,
   loadStoryCutoff,
   namesAsOf,
+  type CalendarReach,
   type StoryCutoff,
   type WorldCutoff,
 } from "../projects/story-cutoff";
@@ -99,7 +101,7 @@ const ENTITY_LINK_KEYS = [
   "character",
 ] as const;
 
-/** End fields left open on a record that runs past the story cutoff. */
+/** Stored end fields left open on a record that runs past the story cutoff. */
 const END_KEYS = [
   "endDate",
   "endDateValue",
@@ -123,6 +125,17 @@ function isPlainObject(value: Json): value is Record<string, unknown> {
   }
   const proto = Object.getPrototypeOf(value) as object | null;
   return proto === Object.prototype || proto === null;
+}
+
+/** Whether a response object holds a world's calendar settings as stored. */
+function isCalendarReach(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & CalendarReach {
+  return (
+    ["timelineEnd", "mapRangeStart", "mapRangeEnd"] satisfies Array<
+      keyof CalendarReach
+    >
+  ).every((key) => value[key] === null || typeof value[key] === "number");
 }
 
 /** Which characters' sheets a tabletop game's GM lets its players see. */
@@ -1157,7 +1170,8 @@ export class Visibility {
    * dropped when they join a hidden one, and anything that belongs to or
    * links a hidden entity is dropped. `secrets` is removed except on the
    * reader's own characters, `secret` flags and author-only text are
-   * removed, ends past the story cutoff read as open, and entities carry
+   * removed, ends past the story cutoff read as open, a world's calendar
+   * settings stop at the cutoff, and entities carry
    * the name they go by at the cutoff. Each secret section's marker becomes
    * its words when the reader may see it, and nothing when not, and the
    * authors' `sections` lists are removed. Throws NotFoundException when the
@@ -1274,6 +1288,7 @@ export class Visibility {
       }
       out[key] = this.walk(child, shown);
     }
+    if (isCalendarReach(out)) Object.assign(out, calendarUpTo(out, hidden));
     if (id) {
       if (
         hidden.openEvents.has(id) ||
@@ -1282,6 +1297,14 @@ export class Visibility {
         hidden.openNames.has(id)
       ) {
         for (const key of END_KEYS) if (key in out) out[key] = null;
+      }
+      // The API's shape of a name or relationship. The events and eras of
+      // maps have an `end` too, which already stops at the cutoff.
+      if (hidden.openRelationships.has(id) || hidden.openNames.has(id)) {
+        if ("end" in out) out.end = null;
+        if (isPlainObject(out.period)) {
+          out.period = { ...out.period, end: null };
+        }
       }
       const renamed = hidden.asOf.get(id);
       if (renamed) {

@@ -1,7 +1,12 @@
 import { BadRequestException } from "@nestjs/common";
 import { slugify } from "../common/utils/slug";
 import type { Tx } from "../audit/record-snapshot";
-import { entityNamesInclude, nameAt, periodOf } from "../entities/entity-names";
+import {
+  entityNamesInclude,
+  nameAt,
+  nameBounds,
+  periodOf,
+} from "../entities/entity-names";
 import { loadEntityLives } from "../entities/entity-life";
 import type { Period } from "@loreum/references";
 import {
@@ -181,6 +186,43 @@ export function prepareCutoff(
   return { publicUntilDate: date, publicUntilValue: null };
 }
 
+/**
+ * The owner's opening range for the time sliders of the relationship map and
+ * of maps, ending no later than the cutoff so the slider doesn't show how
+ * far the story runs. A range that starts after the cutoff is left out.
+ */
+export function mapRangeUpTo(
+  range: { start: number; end: number } | null,
+  cutoff: number | null,
+): { start: number; end: number } | null {
+  if (!range || cutoff === null) return range;
+  if (range.start >= cutoff) return null;
+  return { start: range.start, end: Math.min(range.end, cutoff) };
+}
+
+/** A world's calendar settings that say how far its story runs. */
+export interface CalendarReach {
+  timelineEnd: number | null;
+  mapRangeStart: number | null;
+  mapRangeEnd: number | null;
+}
+
+/** The calendar settings as readers with this cutoff see them. */
+export function calendarUpTo(
+  { timelineEnd, mapRangeStart, mapRangeEnd }: CalendarReach,
+  { at }: Pick<StoryCutoff, "at">,
+): CalendarReach {
+  const mapRange =
+    mapRangeStart !== null && mapRangeEnd !== null
+      ? mapRangeUpTo({ start: mapRangeStart, end: mapRangeEnd }, at)
+      : null;
+  return {
+    timelineEnd: timelineEnd === null ? null : Math.min(timelineEnd, at),
+    mapRangeStart: mapRange?.start ?? null,
+    mapRangeEnd: mapRange?.end ?? null,
+  };
+}
+
 const after = (position: number | null, at: number) =>
   position !== null && position > at;
 
@@ -280,17 +322,18 @@ export async function loadStoryCutoff(
   }
   for (const name of names) {
     const period = periodOf(name, mode);
-    if (!period) continue;
-    if (!name.secret) {
+    if (period && !name.secret) {
       const periods = publicPeriods.get(name.entityId) ?? [];
       publicPeriods.set(name.entityId, [...periods, period]);
     }
-    if (after(period.start, at)) {
+    // Each end by itself: one is hidden though the other can't be placed.
+    const bounds = nameBounds(name, mode);
+    if (after(bounds.start, at)) {
       cutoff.names.add(name.id);
       continue;
     }
-    if (after(period.end, at)) cutoff.openNames.add(name.id);
-    if (name.secret) continue;
+    if (after(bounds.end, at)) cutoff.openNames.add(name.id);
+    if (!period || name.secret) continue;
     const list = datedNames.get(name.entityId) ?? [];
     list.push({
       id: name.id,

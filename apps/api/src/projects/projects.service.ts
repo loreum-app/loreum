@@ -7,7 +7,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { cutoffLabel, prepareCutoff } from "./story-cutoff";
+import { calendarUpTo, cutoffLabel, prepareCutoff } from "./story-cutoff";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
@@ -177,6 +177,9 @@ export class ProjectsService {
       where: { id: projectId },
       include: { playersNowEvent: { select: boundEventSelect } },
     });
+    const calendar = reader.hidden
+      ? { ...project, ...calendarUpTo(project, reader.hidden) }
+      : project;
     // A player sees none of the storyboard.
     const storyboardShown = reader.audience !== "player";
     const [
@@ -227,21 +230,21 @@ export class ProjectsService {
       timeline: {
         mode: project.timelineMode,
         start: project.timelineStart,
-        end: project.timelineEnd,
+        end: calendar.timelineEnd,
         labelPrefix: project.timelineLabelPrefix,
         labelSuffix: project.timelineLabelSuffix,
         beforeZeroPrefix: project.timelineBeforeZeroPrefix,
         beforeZeroSuffix: project.timelineBeforeZeroSuffix,
         zeroSide: project.timelineZeroSide,
         publicUntil: cutoffLabel(project),
-        mapRange: storedMapRange(project),
+        mapRange: storedMapRange(calendar),
         ...(reader.audience === "author" && {
           playersNow: momentView(
             storedPlayersNow(project),
             statusCalendarOf(project),
           ),
         }),
-        dateGuide: timelineDateGuide(project),
+        dateGuide: timelineDateGuide(calendar),
       },
       counts: {
         entities,

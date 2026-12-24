@@ -127,7 +127,7 @@ describe("What players can derive (integration)", () => {
         type: "ITEM",
         name: "Hidden Blade",
         secret: true,
-        item: { itemTypeId: weaponsId, fields: { damage: 77 } },
+        item: { itemTypeId: weaponsId, fields: { damage: 7_340_129_655 } },
       })
       .expect(201);
     const kael = await as(owner, "post", world("/entities"))
@@ -190,7 +190,7 @@ describe("What players can derive (integration)", () => {
       const text = JSON.stringify(message);
 
       expect(message?.result?.isError).toBeFalsy();
-      expect(text).not.toContain("77");
+      expect(text).not.toContain("7340129655");
     });
   });
 
@@ -1357,6 +1357,81 @@ describe("What players can derive (integration)", () => {
         "bay-map",
       ]);
     });
+  });
+
+  describe("dates past the story cutoff", () => {
+    beforeEach(async () => {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: {
+          publicUntilDate: "1500-01-01",
+          timelineStart: 1000,
+          timelineEnd: 1800,
+          mapRangeStart: 1200,
+          mapRangeEnd: 1700,
+        },
+      });
+    });
+
+    it("show a player a calendar that stops at the cutoff, and authors the whole one", async () => {
+      const calendarFor = async (session: Session) => {
+        const [project, config] = await Promise.all([
+          as(session, "get", world("")).expect(200),
+          as(session, "get", world("/timeline-config")).expect(200),
+        ]);
+        return [project.body, config.body].map((body) => [
+          body.timelineEnd,
+          body.mapRangeStart,
+          body.mapRangeEnd,
+        ]);
+      };
+
+      expect(await calendarFor(player)).toEqual([
+        [1500, 1200, 1500],
+        [1500, 1200, 1500],
+      ]);
+      expect(await calendarFor(owner)).toEqual([
+        [1800, 1200, 1700],
+        [1800, 1200, 1700],
+      ]);
+    });
+
+    it.each([
+      ["full list", (name: object) => ({ names: [name] })],
+      ["patch", (name: object) => ({ namesPatch: { update: [name] } })],
+    ])(
+      "are kept when a player saves their character's names as they read them in a %s",
+      async (_form, change) => {
+        const { id } = await prisma.entityName.create({
+          data: {
+            entityId: kaelId,
+            name: "Captain",
+            slug: "captain",
+            position: 0,
+            startDate: "1400-01-01",
+            endDate: "1650-01-01",
+          },
+        });
+        const read = await as(player, "get", world("/entities/kael")).expect(
+          200,
+        );
+        const [name] = read.body.names;
+
+        await as(player, "patch", world("/entities/kael"))
+          .send(change({ ...name, name: "Harbor Captain" }))
+          .expect(200);
+
+        const stored = await prisma.entityName.findUniqueOrThrow({
+          where: { id },
+        });
+        expect(name.end).toBeNull();
+        expect([stored.name, stored.startDate, stored.endDate]).toEqual([
+          "Harbor Captain",
+          "1400-01-01",
+          "1650-01-01",
+        ]);
+      },
+    );
   });
 
   describe("order", () => {
