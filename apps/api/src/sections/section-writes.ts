@@ -37,6 +37,13 @@ export interface SaveSectionsInput {
   sections: readonly SecretSectionInput[] | null | undefined;
   /** Who saves the text. */
   writer: Visibility;
+  /**
+   * For a text that authors edit together, whose document knows every section
+   * the text has. A section that is neither listed nor marked was removed
+   * from it: the marker isn't put back, and the row stays until the caller
+   * deletes it, so that undoing the removal keeps who can read the section.
+   */
+  keepRemovedRows?: boolean;
 }
 
 /**
@@ -246,7 +253,7 @@ export function changesSections(changes: SectionChanges): boolean {
 export async function planAuthorSections(
   db: Db,
   config: AppConfig,
-  { model, recordId, sections }: AuthorSections,
+  { model, recordId, sections, keepRemovedRows = false }: AuthorSections,
   sent: SectionTexts,
   stored: Texts,
 ): Promise<SectionChanges> {
@@ -258,7 +265,11 @@ export async function planAuthorSections(
   const wanted = new Map((sections ?? []).map((row) => [row.id, row]));
   const marked = {
     ...stored,
-    ...withKeptMarkers(sent, stored, (id) => known.has(id) && !wanted.has(id)),
+    ...withKeptMarkers(
+      sent,
+      stored,
+      (id) => !keepRemovedRows && known.has(id) && !wanted.has(id),
+    ),
   };
   const fieldOf = fieldsOfSections(marked, known, wanted);
   const texts: SectionTexts = {};

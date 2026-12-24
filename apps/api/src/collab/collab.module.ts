@@ -6,7 +6,9 @@ import { CollabGateway } from "./collab-gateway";
 import { CollabLimits } from "./collab-limits";
 import { CollabRooms } from "./collab-rooms";
 import { CollabTickets } from "./collab-tickets.service";
-import { NoRoomDocuments, RoomDocuments } from "./room-documents";
+import { TextDocuments } from "./documents/text-documents";
+import { TextDocumentsModule } from "./documents/text-documents.module";
+import { RoomDocuments } from "./room-documents";
 
 /**
  * Writing together: tickets, the socket, and its rooms. AccessChanges and
@@ -14,6 +16,7 @@ import { NoRoomDocuments, RoomDocuments } from "./room-documents";
  * billing, which this module depends on, use them.
  */
 @Module({
+  imports: [TextDocumentsModule],
   controllers: [CollabController],
   providers: [
     CoEditingEnabledGuard,
@@ -22,7 +25,7 @@ import { NoRoomDocuments, RoomDocuments } from "./room-documents";
     CollabLimits,
     CollabRooms,
     CollabTickets,
-    { provide: RoomDocuments, useClass: NoRoomDocuments },
+    { provide: RoomDocuments, useExisting: TextDocuments },
   ],
   exports: [CollabGateway],
 })

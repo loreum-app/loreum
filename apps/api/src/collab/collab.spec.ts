@@ -27,6 +27,7 @@ import {
   socketUrl,
   upgradeStatus,
   WEB_ORIGIN,
+  sharedText,
   type InMemoryRoomDocuments,
 } from "../test/collab";
 import { cleanDatabase } from "../test/helpers";
@@ -91,7 +92,7 @@ describe("Writing together", () => {
       data: { projectId, title: "Tides", slug: "tides", content: "" },
     });
     articleId = row.id;
-    article = { model: "LoreArticle", id: articleId, field: "content" };
+    article = sharedText("LoreArticle", articleId, "content");
     articleRecord = { model: "LoreArticle", id: articleId };
   });
 

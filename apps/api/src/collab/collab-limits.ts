@@ -55,6 +55,11 @@ export class CollabLimits {
   saveAfterMs = 2_000;
   saveAtLeastMs = 10_000;
   saveRetryMs = 10_000;
+  /**
+   * How often every open text is compared with its record. A change that is
+   * announced reaches the text at once.
+   */
+  refreshMs = 30_000;
 
   slotPollMs = 2_000;
   /**

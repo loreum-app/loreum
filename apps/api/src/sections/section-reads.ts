@@ -186,21 +186,70 @@ export async function authorSections(
  * the end of the field for a section whose marker the text has lost. That
  * happens when a release older than 0.15.0 saves the text; the marker lets
  * the author see the words and put them where they belong, or delete them.
+ *
+ * A section that authors just removed from a text they edit together also has
+ * no marker while its room is open. It counts as deleted, so it is left out.
  */
 export async function withAuthorSections<T extends { id: string }>(
   db: Db,
   model: SectionModel,
   records: readonly T[],
 ): Promise<(T & { sections: AuthorSection[] })[]> {
-  const byRecord = await authorSections(
-    db,
-    model,
-    records.map((record) => record.id),
-  );
+  const ids = records.map((record) => record.id);
+  const byRecord = await authorSections(db, model, ids);
+  const removed = [...byRecord.values()].some((sections) => sections.length)
+    ? await sectionsBeingRemoved(db, model, ids)
+    : new Set<string>();
   return records.map((record) => {
-    const sections = byRecord.get(record.id) ?? [];
+    const present = markersOf(model, record);
+    const sections = (byRecord.get(record.id) ?? []).filter(
+      ({ id }) => !removed.has(id) || present.has(id),
+    );
     return { ...record, ...withLostMarkers(model, record, sections), sections };
   });
+}
+
+/** One record's texts and sections as withAuthorSections gives them. */
+export async function authorSectionsOf(
+  db: Db,
+  model: SectionModel,
+  record: { id: string } & Record<string, string | null>,
+): Promise<{
+  texts: Record<string, string | null>;
+  sections: AuthorSection[];
+}> {
+  const [read] = await withAuthorSections(db, model, [record]);
+  const { sections, ...texts } = read!;
+  return { texts: texts as Record<string, string | null>, sections };
+}
+
+/**
+ * The sections of these records that authors removed from an open text, and
+ * whose rows go when its room closes (see TextDocument.removedSectionIds). A
+ * text can have one again that this still names.
+ */
+export async function sectionsBeingRemoved(
+  db: Db,
+  model: string,
+  recordIds: readonly string[],
+): Promise<Set<string>> {
+  const rows = await db.textDocument.findMany({
+    where: {
+      model,
+      targetId: { in: [...recordIds] },
+      removedSectionIds: { isEmpty: false },
+    },
+    select: { removedSectionIds: true },
+  });
+  return new Set(rows.flatMap((row) => row.removedSectionIds));
+}
+
+/** The ids of the sections that the record's texts have markers for. */
+function markersOf(model: SectionModel, record: object): Set<string> {
+  const texts = record as Record<string, string | null | undefined>;
+  return new Set(
+    sectionFieldsOf(model).flatMap((field) => markerIds(texts[field])),
+  );
 }
 
 /**

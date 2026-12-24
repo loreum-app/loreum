@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Header,
   NotFoundException,
@@ -17,6 +18,7 @@ import {
 } from "@nestjs/swagger";
 import {
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
@@ -24,7 +26,9 @@ import {
 } from "class-validator";
 import {
   COLLAB_MODELS,
+  COLLAB_SCHEMA_VERSION,
   type CollabModel,
+  type CollabTextRefusal,
   type CollabTicket,
   type CollabTicketRequest,
 } from "@loreum/types";
@@ -38,7 +42,19 @@ import { CoEditingEnabledGuard } from "./co-editing.guard";
 import { CollabAccess } from "./collab-access";
 import { CollabGateway } from "./collab-gateway";
 import { CollabTickets } from "./collab-tickets.service";
-import { type Room, roomName, textFieldsOf } from "./room";
+import {
+  isTextRoom,
+  type Room,
+  roomName,
+  textFieldsOf,
+  type TextRoom,
+} from "./room";
+import {
+  RoomDocuments,
+  RoomGone,
+  TextFromLaterRelease,
+  TextTooComplex,
+} from "./room-documents";
 
 export class CollabTicketDto implements CollabTicketRequest {
   @ApiProperty({ enum: COLLAB_MODELS })
@@ -54,6 +70,13 @@ export class CollabTicketDto implements CollabTicketRequest {
   @IsString()
   @MaxLength(50)
   field?: string;
+
+  @ApiPropertyOptional({
+    description: `The version of the shared content that the page knows, now ${COLLAB_SCHEMA_VERSION}. Required with "field".`,
+  })
+  @IsOptional()
+  @IsInt()
+  schemaVersion?: number;
 }
 
 /**
@@ -70,6 +93,7 @@ export class CollabController {
     private readonly access: CollabAccess,
     private readonly tickets: CollabTickets,
     private readonly gateway: CollabGateway,
+    private readonly documents: RoomDocuments,
   ) {}
 
   @WorldAccess("read-all")
@@ -87,6 +111,7 @@ export class CollabController {
     if (field !== null && !textFieldsOf(model).includes(field)) {
       throw new BadRequestException(`${model} has no shared text "${field}"`);
     }
+    if (field !== null) assertSameSchema(dto.schemaVersion);
     if (!(await this.gateway.accepts())) {
       throw new ServiceUnavailableException("Try again in a moment.");
     }
@@ -94,16 +119,58 @@ export class CollabController {
     if (!(await this.access.recordExists(room))) {
       throw new NotFoundException("Record not found");
     }
+    const epoch = isTextRoom(room) ? await this.openText(room) : null;
     const ticket = this.tickets.issue({
       userId: user.id,
       sessionId: user.sessionId,
       projectId: room.projectId,
       room,
+      epoch,
     });
     return {
       room: roomName(room),
       ticket,
       mode: this.access.modeOf(viewer),
+      epoch,
     };
   }
+
+  private async openText(room: TextRoom): Promise<string> {
+    try {
+      return await this.documents.open(room);
+    } catch (error) {
+      if (error instanceof RoomGone) {
+        throw new NotFoundException("Record not found");
+      }
+      if (error instanceof TextTooComplex) {
+        throw textRefused(
+          "too_complex",
+          "This text is too complex to edit together.",
+        );
+      }
+      if (error instanceof TextFromLaterRelease) {
+        throw new ServiceUnavailableException("Try again in a moment.");
+      }
+      throw error;
+    }
+  }
+}
+
+function assertSameSchema(version: number | undefined): void {
+  if (version === undefined) {
+    throw new BadRequestException("Send schemaVersion with field.");
+  }
+  if (version !== COLLAB_SCHEMA_VERSION) {
+    throw textRefused(
+      "schema_changed",
+      "Loreum was updated. Reload the page to go on writing.",
+    );
+  }
+}
+
+function textRefused(
+  error: CollabTextRefusal,
+  message: string,
+): ConflictException {
+  return new ConflictException({ statusCode: 409, error, message });
 }

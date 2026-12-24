@@ -55,6 +55,13 @@ export class MaintenanceListener implements OnModuleInit {
       { name: "plan-limits", data: {} },
     );
 
+    // Deletes the shared documents of records that are gone (TextDocuments).
+    await this.maintenanceQueue.upsertJobScheduler(
+      "text-document-sweep-scheduler",
+      { pattern: "45 3 * * *" }, // 03:45 UTC daily
+      { name: "text-document-sweep", data: {} },
+    );
+
     this.logger.log("Registered maintenance job schedulers");
   }
 }

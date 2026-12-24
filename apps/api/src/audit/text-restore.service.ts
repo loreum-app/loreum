@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { countWords } from "@loreum/references";
 import type {
   HistoryText,
   RestorePreview,
@@ -12,6 +11,7 @@ import type {
 } from "@loreum/types";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
+import { sectionsBeingRemoved } from "../sections/section-reads";
 import {
   isSectionModel,
   markerIds,
@@ -36,8 +36,8 @@ import {
   type RecordSnapshot,
   recordRowOf,
   type Tx,
-  updateRecordRow,
 } from "./record-snapshot";
+import { writeRecordTexts } from "./record-texts";
 import { digestsById, sectionDigests } from "./section-digests";
 import { textsOfVersion } from "./version-texts";
 import { textDigest } from "./view-text";
@@ -65,6 +65,11 @@ interface SectionPlan {
   current: SecretSectionInput[];
   /** Sections kept in a restored text that had them elsewhere in the version. */
   staying: string[];
+  /**
+   * Sections that come back whose rows still exist: authors removed them from
+   * a text that is open now, and undoing that would need the rows.
+   */
+  revived: string[];
 }
 
 /** Puts a record's text back to how a history entry left it. */
@@ -118,22 +123,18 @@ export class TextRestoreService {
       const before = await ledger.capture(projectId, model, targetId, "update");
       // Read under the record's lock: automatic saves can extend the entry.
       const plan = await this.plan(tx, projectId, entryId, model, before);
-      const data: Record<string, unknown> = { ...plan.texts };
       if (plan.sections) {
-        const { model, changes } = plan.sections;
+        const { model, changes, revived } = plan.sections;
         await writeSectionChanges(
           tx,
           { projectId, model, recordId: targetId },
           changes,
         );
         await tx.knowledgeGrant.deleteMany({
-          where: { sectionId: { in: reworded(changes) } },
+          where: { sectionId: { in: [...reworded(changes), ...revived] } },
         });
       }
-      if (model === "Scene" && "content" in data) {
-        data.wordCount = countWords(String(data.content ?? ""));
-      }
-      await updateRecordRow(tx, model, targetId, data);
+      await writeRecordTexts(tx, model, targetId, plan.texts);
       await ledger.record({
         projectId,
         operation: "UPDATE",
@@ -233,12 +234,17 @@ export class TextRestoreService {
       sent,
       stored,
     );
+    const removed = await sectionsBeingRemoved(tx, model, [version.targetId]);
+    const present = new Set(Object.values(stored).flatMap(markerIds));
     return {
       model,
       changes,
       replaced: pickTexts(stored, Object.keys(sent)),
       current,
       staying: others.filter(({ id }) => known.has(id)).map(({ id }) => id),
+      revived: wanted
+        .filter(({ id }) => removed.has(id) && !present.has(id))
+        .map(({ id }) => id),
     };
   }
 }
@@ -258,11 +264,11 @@ function previewOf({ sections }: RestorePlan): RestorePreview {
       exposed: [],
     };
   }
-  const { model, changes, replaced, current, staying } = sections;
+  const { model, changes, replaced, current, staying, revived } = sections;
   return {
     sections: {
-      reworded: reworded(changes).length,
-      returning: changes.created.length,
+      reworded: reworded(changes).filter((id) => !revived.includes(id)).length,
+      returning: changes.created.length + revived.length,
       removed: changes.deleted.length,
       staying: staying.length,
     },

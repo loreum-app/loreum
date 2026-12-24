@@ -16,6 +16,7 @@ import {
   eventually,
   openSocket,
   upgradeStatus,
+  sharedText,
   type InMemoryRoomDocuments,
 } from "../test/collab";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -81,7 +82,7 @@ describe("Co-editing sockets during a deploy", () => {
     const row = await prisma.loreArticle.create({
       data: { projectId: project.id, title: "T", slug: "t", content: "" },
     });
-    article = { model: "LoreArticle", id: row.id, field: "content" };
+    article = sharedText("LoreArticle", row.id, "content");
   }
 
   const health = async () =>

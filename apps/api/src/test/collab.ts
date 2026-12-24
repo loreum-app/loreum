@@ -4,19 +4,25 @@ import {
   HocuspocusProviderWebsocket,
 } from "@hocuspocus/provider";
 import type { INestApplication } from "@nestjs/common";
-import type {
-  CollabAwarenessState,
-  CollabNotice,
-  CollabPerson,
-  CollabTicket,
-  CollabTicketRequest,
+import type { TestingModuleBuilder } from "@nestjs/testing";
+import {
+  COLLAB_SCHEMA_VERSION,
+  type CollabAwarenessState,
+  type CollabNotice,
+  type CollabPerson,
+  type CollabTicket,
+  type CollabTicketRequest,
 } from "@loreum/types";
 import { expect, vi } from "vitest";
 import { WebSocket } from "ws";
 import * as Y from "yjs";
 import { CollabLimits } from "../collab/collab-limits";
 import { type TextRoom, roomName } from "../collab/room";
-import { RoomDocuments, RoomGone } from "../collab/room-documents";
+import {
+  RoomDocuments,
+  RoomGone,
+  type SaveResult,
+} from "../collab/room-documents";
 import { createTestApp } from "./helpers";
 import type { Session } from "./world-members";
 
@@ -33,19 +39,23 @@ export class InMemoryRoomDocuments extends RoomDocuments {
   failure: Error | null = null;
   failedSaves = 0;
 
-  load(room: TextRoom, document: Y.Doc): Promise<void> {
+  open(): Promise<string> {
+    return Promise.resolve("in-memory");
+  }
+
+  load(room: TextRoom, document: Y.Doc): Promise<string> {
     const name = roomName(room);
     if (this.gone.has(name)) return Promise.reject(new RoomGone());
     const update = this.stored.get(name);
     if (update) Y.applyUpdate(document, update);
-    return Promise.resolve();
+    return this.open();
   }
 
   save(
     room: TextRoom,
     document: Y.Doc,
     contributorIds: string[],
-  ): Promise<void> {
+  ): Promise<SaveResult> {
     const name = roomName(room);
     if (this.gone.has(name)) return Promise.reject(new RoomGone());
     if (this.failure) {
@@ -56,6 +66,10 @@ export class InMemoryRoomDocuments extends RoomDocuments {
     const before = this.stored.get(name);
     this.stored.set(name, before ? Y.mergeUpdates([before, update]) : update);
     this.contributors.push(contributorIds);
+    return Promise.resolve({ unsaved: null, separated: [] });
+  }
+
+  refresh(): Promise<void> {
     return Promise.resolve();
   }
 
@@ -77,17 +91,25 @@ export class InMemoryRoomDocuments extends RoomDocuments {
 /** The API with co-editing on, its texts in memory, and these limits. */
 export async function createCollabApp(limits: Partial<CollabLimits> = {}) {
   const documents = new InMemoryRoomDocuments();
+  const test = await createCoEditingApp(limits, (builder) =>
+    builder.overrideProvider(RoomDocuments).useValue(documents),
+  );
+  return { ...test, documents };
+}
+
+/** The API with co-editing on, as it stores texts, and these limits. */
+export async function createCoEditingApp(
+  limits: Partial<CollabLimits> = {},
+  override = (builder: TestingModuleBuilder) => builder,
+) {
   process.env.CO_EDITING_ENABLED = "true";
   try {
-    const test = await createTestApp({
+    return await createTestApp({
       override: (builder) =>
-        builder
-          .overrideProvider(RoomDocuments)
-          .useValue(documents)
+        override(builder)
           .overrideProvider(CollabLimits)
           .useValue(Object.assign(new CollabLimits(), limits)),
     });
-    return { ...test, documents };
   } catch (error) {
     delete process.env.CO_EDITING_ENABLED;
     throw error;
@@ -235,6 +257,15 @@ export class CollabRoomTab {
       .filter(([clientId]) => clientId !== document.clientID)
       .map(([, state]) => state as CollabAwarenessState);
   }
+}
+
+/** What a page of this release sends to join a text. */
+export function sharedText(
+  model: CollabTicketRequest["model"],
+  id: string,
+  field: string,
+): CollabTicketRequest {
+  return { model, id, field, schemaVersion: COLLAB_SCHEMA_VERSION };
 }
 
 /** Opens tabs in an app and closes them all at the end of a test. */

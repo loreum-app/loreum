@@ -22,6 +22,7 @@ import {
   openSocket,
   upgradeStatus,
   waitingParts,
+  sharedText,
   type InMemoryRoomDocuments,
 } from "../test/collab";
 import { cleanDatabase } from "../test/helpers";
@@ -97,7 +98,7 @@ describe("Limits on the co-editing socket", () => {
     const row = await prisma.loreArticle.create({
       data: { projectId, title, slug: title, content: "" },
     });
-    return { model: "LoreArticle", id: row.id, field: "content" };
+    return sharedText("LoreArticle", row.id, "content");
   }
 
   it("closes a socket that sends too many messages", async () => {

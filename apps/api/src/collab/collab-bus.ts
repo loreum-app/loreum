@@ -1,5 +1,9 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import Redis from "ioredis";
+import {
+  RECORDS_CHANGED_CHANNEL,
+  type RecordsChanged,
+} from "../audit/record-changes";
 import { AppConfig } from "../config/app.config";
 import { SharedRedis } from "../redis/shared-redis";
 import type { AccessChange } from "./access-changes";
@@ -23,6 +27,7 @@ type Handler<T extends Topic> = (message: CollabMessages[T]) => void;
 export class CollabBus implements OnModuleDestroy {
   private readonly logger = new Logger(CollabBus.name);
   private readonly handlers = new Map<Topic, Set<Handler<Topic>>>();
+  private recordHandler: ((change: RecordsChanged) => void) | null = null;
   private readonly reconnectHandlers = new Set<() => void>();
   private readonly prefix: string;
   /** A connection that subscribes can do nothing else, so it is separate. */
@@ -55,11 +60,13 @@ export class CollabBus implements OnModuleDestroy {
     const known = this.handlers.get(topic) ?? new Set();
     known.add(handler as Handler<Topic>);
     this.handlers.set(topic, known);
-    this.connect()
-      .subscribe(this.prefix + topic)
-      .catch((error: Error) =>
-        this.logger.error(`Could not subscribe to ${topic}: ${error.message}`),
-      );
+    this.listenTo(this.prefix + topic);
+  }
+
+  /** Calls `handler` with the records that each committed change touched. */
+  subscribeRecords(handler: (change: RecordsChanged) => void): void {
+    this.recordHandler = handler;
+    this.listenTo(RECORDS_CHANGED_CHANNEL);
   }
 
   /** Calls `handler` when messages may have been missed: Redis is back. */
@@ -71,6 +78,16 @@ export class CollabBus implements OnModuleDestroy {
     this.subscriber?.disconnect();
   }
 
+  private listenTo(channel: string): void {
+    this.connect()
+      .subscribe(channel)
+      .catch((error: Error) =>
+        this.logger.error(
+          `Could not subscribe to ${channel}: ${error.message}`,
+        ),
+      );
+  }
+
   private connect(): Redis {
     if (this.subscriber) return this.subscriber;
     // Unlike SharedRedis, commands wait for the connection: a subscription
@@ -80,12 +97,16 @@ export class CollabBus implements OnModuleDestroy {
       maxRetriesPerRequest: null,
     });
     subscriber.on("error", () => undefined);
-    subscriber.on("message", (channel: string, body: string) =>
+    subscriber.on("message", (channel: string, body: string) => {
+      if (channel === RECORDS_CHANGED_CHANNEL) {
+        this.recordHandler?.(JSON.parse(body) as RecordsChanged);
+        return;
+      }
       this.deliver(
         channel.slice(this.prefix.length) as Topic,
         JSON.parse(body) as CollabMessages[Topic],
-      ),
-    );
+      );
+    });
     let connectedBefore = false;
     subscriber.on("ready", () => {
       if (connectedBefore) this.reconnectHandlers.forEach((call) => call());

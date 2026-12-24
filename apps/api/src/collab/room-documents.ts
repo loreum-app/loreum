@@ -1,18 +1,41 @@
-import { Injectable } from "@nestjs/common";
+import type { CollabUnsavedReason } from "@loreum/types";
 import type { Doc } from "yjs";
 import type { TextRoom } from "./room";
+
+/** What a save did with the document. */
+export interface SaveResult {
+  /**
+   * Why readers don't see the changes, when the text can't be saved as it is.
+   * The changes are stored all the same, and the next save that fits holds
+   * them. Null when the text was saved.
+   */
+  unsaved: CollabUnsavedReason | null;
+  /** Secret sections that this save gave a new id, and shared with nobody. */
+  separated: string[];
+}
 
 /**
  * Loads and stores the documents of text rooms. One process calls save for a
  * room one call at a time, but another process may have the same room open, so
  * an implementation merges with what is stored and never overwrites it.
+ *
+ * Any method but closed can throw RoomGone, and save and refresh can throw
+ * RoomRestarted. After any other error the document stays in memory and the
+ * call is made again later.
  */
 export abstract class RoomDocuments {
   /**
-   * Fills `document`, which is empty, when the room opens. Throws RoomGone
-   * when the record no longer exists.
+   * The epoch of the text's document, which is made first when the text has
+   * none (see CollabTicket.epoch). Throws TextTooComplex and
+   * TextFromLaterRelease.
    */
-  abstract load(room: TextRoom, document: Doc): Promise<void>;
+  abstract open(room: TextRoom): Promise<string>;
+
+  /**
+   * Fills `document`, which is empty, when the room opens. Resolves to its
+   * epoch.
+   */
+  abstract load(room: TextRoom, document: Doc): Promise<string>;
 
   /**
    * Stores the live document, and resolves once that is committed: people are
@@ -23,20 +46,24 @@ export abstract class RoomDocuments {
    *
    * `contributorIds` are the users whose changes this save is the first to
    * store, in the order they last typed.
-   *
-   * Throws RoomGone when the text can never be stored. After any other error
-   * the document stays in memory and the save is tried again.
    */
   abstract save(
     room: TextRoom,
     document: Doc,
     contributorIds: string[],
-  ): Promise<void>;
+  ): Promise<SaveResult>;
+
+  /**
+   * Merges into the open `document` what was written to the text outside it:
+   * by a form, MCP, an undo, a rename, or another process. Does nothing when
+   * nothing was.
+   */
+  abstract refresh(room: TextRoom, document: Doc): Promise<void>;
 
   /**
    * Called after the last person left and this process dropped the document,
-   * once it was stored or after save threw RoomGone. The room may be open in
-   * another process, or have opened again here.
+   * once it was stored or after save or refresh ended the room. The room may
+   * be open in another process, or have opened again here.
    */
   abstract closed(room: TextRoom): Promise<void>;
 }
@@ -55,18 +82,14 @@ export const SERVER_CHANGE = { source: "local", skipStoreHooks: true } as const;
 export class RoomGone extends Error {}
 
 /**
- * Refuses every text room, so nobody types into a text that no code stores.
- * Rooms of records work.
+ * The open document can't be merged with the stored one any more, which has
+ * another epoch or can't be read by this release. What the open one held is
+ * stored apart. The room closes, and people connect again.
  */
-@Injectable()
-export class NoRoomDocuments extends RoomDocuments {
-  load(): Promise<void> {
-    return Promise.reject(new Error("Storing co-edited texts is not built"));
-  }
-  save(): Promise<void> {
-    return this.load();
-  }
-  closed(): Promise<void> {
-    return Promise.resolve();
-  }
-}
+export class RoomRestarted extends Error {}
+
+/** A later release stored the document, with content this one may not know. */
+export class TextFromLaterRelease extends Error {}
+
+/** The text can't be shown with formatting, so it is edited in its form. */
+export class TextTooComplex extends Error {}

@@ -91,13 +91,20 @@ export class CollabGateway
     this.bus.subscribe("access-changed", (change) => {
       void this.accessChanged(change);
     });
-    this.bus.onReconnect(() => void this.accessChanged("missed"));
+    this.bus.subscribeRecords((change) => {
+      void this.rooms.refreshRecords(change);
+    });
+    this.bus.onReconnect(() => {
+      void this.accessChanged("missed");
+      void this.rooms.refreshAll();
+    });
     await this.followSlot();
     this.every(limits.heartbeatMs, () => {
       for (const socket of this.sockets) socket.heartbeat();
     });
     this.every(limits.accessCheckMs, () => this.checkAccess(() => true));
     this.every(limits.saveRetryMs, () => this.rooms.retryFailedSaves());
+    this.every(limits.refreshMs, () => this.rooms.refreshAll());
     if (this.config.deploymentSlot) {
       this.every(limits.slotPollMs, () => this.followSlot());
     }
@@ -256,10 +263,8 @@ export class CollabGateway
     name: string,
   ): Promise<Seat> {
     if (!this.accepting) throw new JoinRefused("unavailable");
-    const { room, userId, sessionId, projectId } = await this.tickets.redeem(
-      ticket,
-      name,
-    );
+    const { room, epoch, userId, sessionId, projectId } =
+      await this.tickets.redeem(ticket, name);
     // Everything a socket does is counted against one person and ends with
     // one session.
     if (
@@ -270,7 +275,11 @@ export class CollabGateway
       throw new JoinRefused("ticket");
     }
     this.assertBelowLimits(socket, userId, name);
-    const seat = newSeat(socket, { userId, sessionId, projectId }, room, name);
+    const seat = newSeat(
+      socket,
+      { userId, sessionId, projectId },
+      { room, name, epoch },
+    );
     // From here on, access changes are recorded on the seat.
     socket.session = { userId, sessionId };
     socket.seats.add(seat);
@@ -517,14 +526,12 @@ export class CollabGateway
 function newSeat(
   socket: CollabSocket,
   session: Seat["session"],
-  room: Room,
-  name: string,
+  joined: { room: Room; name: string; epoch: string | null },
 ): Seat {
   return {
     socket,
     session,
-    room,
-    name,
+    ...joined,
     state: "checking",
     announced: [],
     person: null,

@@ -17,6 +17,20 @@ export const COLLAB_TEXT_FIELDS = {
   Work: ["synopsis"],
 } as const satisfies Partial<Record<CollabModel, readonly string[]>>;
 
+/**
+ * The name of the text in its Yjs document: `doc.getXmlFragment(...)`, and the
+ * `field` of TipTap's Collaboration extension.
+ */
+export const COLLAB_FRAGMENT = "text";
+
+/**
+ * Which kinds of content a shared text can hold. Raise it when an editor of
+ * the release before would delete or refuse something that this release's
+ * editor writes. A browser with another number can't join a text, and an API
+ * doesn't open a text that a later release stored.
+ */
+export const COLLAB_SCHEMA_VERSION = 1;
+
 /** The records that have a room of their own. A style guide's id is its world's. */
 export const COLLAB_MODELS = [
   "Entity",
@@ -40,7 +54,19 @@ export interface CollabTicketRequest {
   id: string;
   /** The text to edit (COLLAB_TEXT_FIELDS), or absent for the record's room. */
   field?: string;
+  /** The page's own COLLAB_SCHEMA_VERSION. Required with `field`. */
+  schemaVersion?: number;
 }
+
+/**
+ * Why a text can't be edited together, as `error` of a 409 answer to a ticket
+ * request:
+ * - schema_changed: the page is from another release. Ask for a reload, and
+ *   merge nothing.
+ * - too_complex: the text can't be shown with formatting. Edit it in the
+ *   record's own form, which is what saves it.
+ */
+export type CollabTextRefusal = "schema_changed" | "too_complex";
 
 /**
  * Lets the signed-in person join one room, once, within a minute. `room` is
@@ -51,6 +77,13 @@ export interface CollabTicket {
   room: string;
   ticket: string;
   mode: CollabMode;
+  /**
+   * Which document the text has; null for a record's room. A copy kept from
+   * another epoch has no history in common with it, so merging the two would
+   * repeat the text: show that copy as a recovered draft. Compare it before
+   * the copy is loaded into a document that joins.
+   */
+  epoch: string | null;
 }
 
 /** One connection in a room. Someone with two tabs open is there twice. */
@@ -71,11 +104,23 @@ export interface CollabPerson {
  *   number. A save that fails is tried again with a new number. Changes made
  *   before the first sync count as acknowledged once that sync is, which is
  *   when the provider reports no unsynced changes.
+ * - unsaved, in place of "saved": the server keeps the changes, also after a
+ *   restart, but readers don't see them, because the text is too long
+ *   ("too_long"), can't be converted ("too_complex"), or the API refuses it
+ *   ("refused"), such as a new secret section over the limit. They are saved
+ *   with the first later save that fits.
+ * - sections-separated: a save gave these secret sections, by id, a new
+ *   identity, because each was a copy of another section or lost its own.
+ *   Nobody has been given access to them yet.
  */
 export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
   | { type: "saving"; save: number }
-  | { type: "saved"; save: number };
+  | { type: "saved"; save: number }
+  | { type: "unsaved"; save: number; reason: CollabUnsavedReason }
+  | { type: "sections-separated"; ids: string[] };
+
+export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";
 
 /**
  * A person's awareness state as others receive it. The server writes `user`
@@ -90,8 +135,9 @@ export interface CollabAwarenessState {
 export const COLLAB_CLOSE = {
   /**
    * Connect again with new tickets: the API is restarting or moving to
-   * another release, or the client sent a change that builds on one the
-   * server doesn't have, which the sync of a new connection repairs.
+   * another release, the text was started again (its new ticket has another
+   * epoch), or the client sent a change that builds on one the server doesn't
+   * have, which the sync of a new connection repairs.
    */
   restart: 1012,
   /**

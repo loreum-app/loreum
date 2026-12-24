@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { BullModule } from "@nestjs/bullmq";
 import { AppConfig } from "../config/app.config";
 import { ImagesModule } from "../images/images.module";
+import { TextDocumentsModule } from "../collab/documents/text-documents.module";
 import { OAuthModule } from "../oauth/oauth.module";
 import { CurrentInviteEmails } from "../members/invite-email";
 import { WorldDigests } from "../notifications/world-digests";
@@ -52,6 +53,7 @@ import { QueueWorkerGate } from "./queue-worker-gate";
     // so processors can call their service methods
     ImagesModule,
     OAuthModule,
+    TextDocumentsModule,
   ],
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)

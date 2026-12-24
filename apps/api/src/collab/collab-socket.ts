@@ -22,6 +22,8 @@ export interface Seat {
   readonly session: CollabSession;
   readonly room: Room;
   readonly name: string;
+  /** The document that the ticket was made for; null in a record's room. */
+  readonly epoch: string | null;
   /**
    * checking: access is being looked up; joining: it was granted and the
    * document is loading; joined: in the room.

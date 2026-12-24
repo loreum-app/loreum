@@ -16,10 +16,20 @@ export default defineConfig({
   resolve: {
     alias: {
       "generated/prisma": path.resolve(__dirname, "./generated/prisma"),
-      // Tests run from source so CI needs no package build step.
+      // Tests run from source. Only the Markdown thread (markdown-thread.ts)
+      // is started by Node itself and needs the built packages.
       "@loreum/references": path.resolve(
         __dirname,
         "../../packages/references/src/index.ts",
+      ),
+      // The longer name first: the first alias that matches is used.
+      "@loreum/rich-text/shared": path.resolve(
+        __dirname,
+        "../../packages/rich-text/src/shared.ts",
+      ),
+      "@loreum/rich-text": path.resolve(
+        __dirname,
+        "../../packages/rich-text/src/index.ts",
       ),
       "@loreum/types": path.resolve(
         __dirname,

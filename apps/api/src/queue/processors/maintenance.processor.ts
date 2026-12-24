@@ -12,6 +12,7 @@ import {
   EdgeCachePurger,
   PurgeImageCache,
 } from "../../images/edge-cache-purger";
+import { TextDocuments } from "../../collab/documents/text-documents";
 import { ladderBackoff } from "../retry-ladder";
 import { OAuthClientsService } from "../../oauth/oauth-clients.service";
 
@@ -34,6 +35,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private alertRecipients: OperatorRecipients,
     private planLimits: PlanLimitsService,
     private complimentaryPlans: ComplimentaryPlansService,
+    private textDocuments: TextDocuments,
   ) {
     super();
   }
@@ -75,6 +77,12 @@ export class MaintenanceProcessor extends WorkerHost {
         case "oauth-client-prune": {
           const pruned = await this.oauthClients.pruneUnusedDynamicClients();
           this.logger.log(`Deleted ${pruned} unused OAuth clients`);
+          break;
+        }
+
+        case "text-document-sweep": {
+          const deleted = await this.textDocuments.sweep();
+          this.logger.log(`Deleted ${deleted} documents of deleted records`);
           break;
         }
 

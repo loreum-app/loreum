@@ -11,13 +11,20 @@ import {
   COLLAB_CLOSE,
   type CollabNotice,
   type CollabPerson,
+  type CollabRefusal,
 } from "@loreum/types";
+import type { RecordsChanged } from "../audit/record-changes";
 import { reportServerError } from "../common/filters/error-reporting.filter";
 import { enforceIdentity } from "./awareness-identity";
 import { CollabLimits } from "./collab-limits";
 import type { ClientConnection, CollabSocket, Seat } from "./collab-socket";
 import { isTextRoom, JoinRefused, roomOf, type TextRoom } from "./room";
-import { RoomDocuments, RoomGone } from "./room-documents";
+import {
+  RoomDocuments,
+  RoomGone,
+  RoomRestarted,
+  type SaveResult,
+} from "./room-documents";
 
 /** The y-protocols sync message types that beforeSync reports. */
 const SYNC_STEP_1 = 0;
@@ -36,13 +43,17 @@ interface Context {
 /** What this process keeps about an open text, next to its document. */
 interface OpenText {
   room: TextRoom;
+  epoch: string;
   /** The document's size when stored, or a little more. */
   bytes: number;
   /** Who typed since the last save, in the order they last did. */
   contributors: Set<string>;
   saves: number;
-  /** save threw RoomGone. */
-  gone: boolean;
+  /**
+   * Set once the room closed for good (RoomGone) or to open again with
+   * another document (RoomRestarted). It is no longer stored.
+   */
+  ended: "gone" | "restarted" | null;
 }
 
 /** Decides who joins, and is told when a room could not be opened. */
@@ -66,6 +77,8 @@ export class CollabRooms {
   private readonly logger = new Logger("Collab");
   private readonly server: Hocuspocus<Context>;
   private readonly texts = new WeakMap<Doc, OpenText>();
+  /** Rooms dropped from memory whose last work isn't finished. */
+  private readonly closing = new Set<Promise<void>>();
   private keeper: RoomKeeper | null = null;
 
   constructor(
@@ -114,19 +127,36 @@ export class CollabRooms {
     );
   }
 
+  /** Merges what was written to these records into their open texts. */
+  async refreshRecords({ projectId, records }: RecordsChanged): Promise<void> {
+    const changed = new Set(records.map(({ model, id }) => `${model}/${id}`));
+    await this.refreshRooms(
+      ({ room }) =>
+        room.projectId === projectId && changed.has(`${room.model}/${room.id}`),
+    );
+  }
+
+  /** The same for every open text, as the news of a change can be missed. */
+  refreshAll(): Promise<void> {
+    return this.refreshRooms(() => true);
+  }
+
   /**
    * Stores and drops every room, after their sockets were closed. Resolves to
    * the number still open when `timeoutMs` passed.
    */
   async settle(timeoutMs: number): Promise<number> {
     const deadline = Date.now() + timeoutMs;
-    while (this.size > 0 && Date.now() < deadline) {
-      await Promise.race([
-        this.saveAll(),
-        wait(deadline - Date.now(), undefined, { ref: false }),
+    const orDeadline = (work: Promise<unknown>) =>
+      Promise.race([
+        work,
+        wait(Math.max(0, deadline - Date.now()), undefined, { ref: false }),
       ]);
+    while (this.size > 0 && Date.now() < deadline) {
+      await orDeadline(this.saveAll());
       if (this.size > 0) await wait(SETTLE_MS);
     }
+    await orDeadline(Promise.all(this.closing));
     return this.size;
   }
 
@@ -158,9 +188,11 @@ export class CollabRooms {
         // Only after the ticket was accepted, so that nobody else learns
         // that the record existed.
         const existing = this.server.documents.get(documentName);
-        if (existing && this.texts.get(existing)?.gone) {
+        const open = existing && this.texts.get(existing);
+        const refusal = open && refusalFor(open, seat);
+        if (refusal) {
           context.socket.seats.delete(seat);
-          throw new JoinRefused("gone");
+          throw new JoinRefused(refusal);
         }
         connectionConfig.readOnly =
           !isTextRoom(seat.room) || seat.person?.mode !== "edit";
@@ -170,8 +202,9 @@ export class CollabRooms {
       onLoadDocument: async ({ document, documentName, context }) => {
         const { room } = context.seat;
         if (!isTextRoom(room)) return;
+        let epoch: string;
         try {
-          await this.documents.load(room, document);
+          epoch = await this.documents.load(room, document);
         } catch (error) {
           this.keeper?.loadFailed(documentName);
           if (error instanceof RoomGone) throw new JoinRefused("gone");
@@ -184,18 +217,30 @@ export class CollabRooms {
         );
         this.texts.set(document, {
           room,
+          epoch,
           bytes: encodeStateAsUpdate(document).byteLength,
           contributors: new Set(),
           saves: 0,
-          gone: false,
+          ended: null,
         });
       },
 
       connected: async ({ connection, context }) => {
         const { seat, socket } = context;
         if (!socket.seats.has(seat)) return;
+        const { document } = connection;
+        const text = this.texts.get(document);
+        // People who joined while the document loaded can have tickets for
+        // the one before it.
+        if (text && text.epoch !== seat.epoch) {
+          restart(socket);
+          return;
+        }
         seat.state = "joined";
-        this.announceRoster(connection.document);
+        this.announceRoster(document);
+        // What was written to the text while it loaded was announced before
+        // the room was open.
+        if (text) void this.refresh(document);
       },
 
       onDisconnect: async ({ document, context }) => {
@@ -207,10 +252,12 @@ export class CollabRooms {
         if (context.socket.discarding) throw new Discarded();
         // Someone who joined in the instant the room was being dropped holds
         // a document that is no longer saved. They connect again.
-        if (this.server.documents.get(documentName) !== document) {
-          context.socket.close(COLLAB_CLOSE.restart, "room reopened", {
-            discard: true,
-          });
+        const text = this.texts.get(document);
+        if (
+          this.server.documents.get(documentName) !== document ||
+          (text && text.epoch !== context.seat.epoch)
+        ) {
+          restart(context.socket);
           throw new Discarded();
         }
       },
@@ -274,11 +321,12 @@ export class CollabRooms {
       afterUnloadDocument: async ({ documentName }) => {
         const room = roomOf(documentName);
         if (!isTextRoom(room)) return;
-        try {
-          await this.documents.closed(room);
-        } catch (error) {
-          this.reportFailure("close", room, error);
-        }
+        const closing = this.documents
+          .closed(room)
+          .catch((error) => this.reportFailure("close", room, error));
+        this.closing.add(closing);
+        await closing;
+        this.closing.delete(closing);
       },
     });
   }
@@ -309,18 +357,16 @@ export class CollabRooms {
 
   private async save(document: Document): Promise<void> {
     const text = this.texts.get(document);
-    if (!text || text.gone) return;
+    if (!text || text.ended) return;
     const contributors = [...text.contributors];
     text.contributors.clear();
     const save = ++text.saves;
     broadcast(document, { type: "saving", save });
+    let result: SaveResult;
     try {
-      await this.documents.save(text.room, document, contributors);
+      result = await this.documents.save(text.room, document, contributors);
     } catch (error) {
-      if (error instanceof RoomGone) {
-        this.closeGone(document, text);
-        return;
-      }
+      if (this.ends(document, text, error)) return;
       text.contributors = new Set(
         [...contributors, ...text.contributors].filter(
           (id, index, all) => all.lastIndexOf(id) === index,
@@ -329,7 +375,36 @@ export class CollabRooms {
       this.reportFailure("save", text.room, error);
       throw new SaveFailed();
     }
-    broadcast(document, { type: "saved", save });
+    const { unsaved, separated } = result;
+    broadcast(
+      document,
+      unsaved
+        ? { type: "unsaved", save, reason: unsaved }
+        : { type: "saved", save },
+    );
+    if (separated.length) {
+      broadcast(document, { type: "sections-separated", ids: separated });
+    }
+  }
+
+  private async refreshRooms(matches: (text: OpenText) => boolean) {
+    // One after another, so that many rooms don't use up the database's
+    // connections.
+    for (const document of [...this.server.documents.values()]) {
+      const text = this.texts.get(document);
+      if (text && matches(text)) await this.refresh(document);
+    }
+  }
+
+  private async refresh(document: Document): Promise<void> {
+    const text = this.texts.get(document);
+    if (!text || text.ended) return;
+    try {
+      await this.documents.refresh(text.room, document);
+    } catch (error) {
+      if (this.ends(document, text, error)) return;
+      this.reportFailure("refresh", text.room, error);
+    }
   }
 
   /** Stores the document now if it has changes that are not stored. */
@@ -349,13 +424,20 @@ export class CollabRooms {
     }
   }
 
-  private closeGone(document: Document, text: OpenText): void {
-    text.gone = true;
-    for (const seat of seatsIn(document)) {
-      seat.socket.close(COLLAB_CLOSE.accessChanged, "access changed", {
-        discard: true,
-      });
+  /** Closes the room when `error` says its document is of no more use. */
+  private ends(document: Document, text: OpenText, error: unknown): boolean {
+    if (error instanceof RoomGone) text.ended = "gone";
+    else if (error instanceof RoomRestarted) text.ended = "restarted";
+    else return false;
+    for (const { socket } of seatsIn(document)) {
+      if (text.ended === "restarted") restart(socket);
+      else {
+        socket.close(COLLAB_CLOSE.accessChanged, "access changed", {
+          discard: true,
+        });
+      }
     }
+    return true;
   }
 
   private announceRoster(document: Document): void {
@@ -413,6 +495,19 @@ function dropWaitingParts({ store }: Doc): number {
   store.pendingStructs = null;
   store.pendingDs = null;
   return bytes;
+}
+
+/** Why nobody gets into the open text with this seat, or null. */
+function refusalFor(text: OpenText, seat: Seat): CollabRefusal | null {
+  if (text.ended === "gone") return "gone";
+  // Until its document is dropped, which its last save delays.
+  if (text.ended === "restarted") return "unavailable";
+  return text.epoch === seat.epoch ? null : "ticket";
+}
+
+/** Makes the client connect again; nothing more it sent is applied. */
+function restart(socket: CollabSocket): void {
+  socket.close(COLLAB_CLOSE.restart, "document changed", { discard: true });
 }
 
 function seatsIn(document: Document): Seat[] {

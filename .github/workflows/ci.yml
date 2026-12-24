@@ -77,6 +77,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter api db:generate
+      - name: Build the packages that the API's Markdown thread loads
+        run: pnpm --filter "@loreum/rich-text..." --filter @loreum/types build
       - name: Push schema to test database
         run: npx prisma db push --accept-data-loss
         working-directory: apps/api
