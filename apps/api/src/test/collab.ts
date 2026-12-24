@@ -150,10 +150,14 @@ export class CollabTab {
     });
   }
 
-  /** Joins a room; resolves once in it, or with the reason it was refused. */
+  /**
+   * Joins a room; resolves once in it, or with the reason it was refused.
+   * `whenAdmitted` runs before the document's first sync.
+   */
   async join(
     { room, ticket }: Pick<CollabTicket, "room" | "ticket">,
     document = new Y.Doc(),
+    whenAdmitted: () => void = () => undefined,
   ): Promise<CollabRoomTab> {
     const provider = new HocuspocusProvider({
       websocketProvider: this.connection,
@@ -162,6 +166,7 @@ export class CollabTab {
       document,
     });
     this.rooms.push(provider);
+    provider.on("authenticated", whenAdmitted);
     const joined = new CollabRoomTab(provider, room);
     const settled = Promise.race([
       new Promise<void>((resolve) => provider.on("synced", () => resolve())),
@@ -203,6 +208,11 @@ export class CollabRoomTab {
 
   type(text: string): void {
     this.shared.insert(this.shared.length, text);
+  }
+
+  /** Sends a Yjs update that this tab's own document may not contain. */
+  sendUpdate(update: Uint8Array): void {
+    this.provider.documentUpdateHandler(update, null);
   }
 
   get text(): string {
@@ -274,6 +284,12 @@ export function collabTabs(
   }
 
   return { open, ticket, join, closeAll };
+}
+
+/** The parts of a document, sent or stored, that wait for a missing one. */
+export function waitingParts(document: Y.Doc) {
+  const { pendingStructs, pendingDs } = document.store;
+  return { inserts: pendingStructs, deletions: pendingDs };
 }
 
 /** Waits until `check` passes. */

@@ -19,7 +19,7 @@ import { AppConfig } from "../config/app.config";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { readLiveSlot } from "../queue/live-slot";
 import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
-import type { AccessChange } from "./access-changes";
+import type { AccessAnnouncement } from "./access-changes";
 import { CollabAccess, type CollabGrant } from "./collab-access";
 import { CollabBus } from "./collab-bus";
 import { CollabLimits } from "./collab-limits";
@@ -89,9 +89,9 @@ export class CollabGateway
     const { limits } = this;
     this.rooms.keepWith(this);
     this.bus.subscribe("access-changed", (change) => {
-      void this.checkAccess(seatsConcerned(change));
+      void this.accessChanged(change);
     });
-    this.bus.onReconnect(() => void this.checkAccess(() => true));
+    this.bus.onReconnect(() => void this.accessChanged("missed"));
     await this.followSlot();
     this.every(limits.heartbeatMs, () => {
       for (const socket of this.sockets) socket.heartbeat();
@@ -271,22 +271,12 @@ export class CollabGateway
     }
     this.assertBelowLimits(socket, userId, name);
     const seat = newSeat(socket, { userId, sessionId, projectId }, room, name);
-    // From here on, an access change marks the seat as outdated.
+    // From here on, access changes are recorded on the seat.
     socket.session = { userId, sessionId };
     socket.seats.add(seat);
     try {
-      const grant = await this.currentGrant(seat);
-      if (!grant) throw new JoinRefused("access");
+      await this.grantAccess(seat);
       if (!this.accepting) throw new JoinRefused("unavailable");
-      seat.ownerId = grant.ownerId;
-      seat.person = {
-        connectionId: randomUUID(),
-        userId,
-        name: grant.name,
-        avatarUrl: grant.avatarUrl,
-        mode: grant.mode,
-      };
-      seat.state = "joining";
       return seat;
     } catch (error) {
       socket.seats.delete(seat);
@@ -322,13 +312,32 @@ export class CollabGateway
     }
   }
 
-  /** What the seat's session may do, checked after the latest change. */
-  private async currentGrant(seat: Seat): Promise<CollabGrant | null> {
+  /**
+   * Gives the seat what its session may do, checked again when a change that
+   * concerns it was announced during the check. Throws JoinRefused when that
+   * is nothing.
+   */
+  private async grantAccess(seat: Seat): Promise<void> {
     for (;;) {
-      seat.outdated = false;
+      seat.announced = [];
       seat.confirmedAt = Date.now();
       const grant = await this.access.check(seat.session);
-      if (!seat.outdated) return grant;
+      if (!grant) throw new JoinRefused("access");
+      // The check tells whose world it is, so only now is it known whether a
+      // change to an owner's worlds concerns the seat.
+      seat.ownerId = grant.ownerId;
+      if (seat.announced.some((change) => concerns(change, seat))) continue;
+      // No await between the line above and this one: from here on, a change
+      // checks the seat like those of everyone in a room.
+      seat.person = {
+        connectionId: randomUUID(),
+        userId: seat.session.userId,
+        name: grant.name,
+        avatarUrl: grant.avatarUrl,
+        mode: grant.mode,
+      };
+      seat.state = "joining";
+      return;
     }
   }
 
@@ -336,21 +345,25 @@ export class CollabGateway
   // Losing access
   // -------------------------------------------------------------------------
 
+  private async accessChanged(change: AccessAnnouncement): Promise<void> {
+    for (const seat of this.seats()) {
+      if (seat.state === "checking") seat.announced.push(change);
+    }
+    await this.checkAccess((seat) => concerns(change, seat));
+  }
+
   /**
    * Checks again what the people in the matching seats may do, and closes the
    * sockets of those who lost access or whose mode changed. They then ask for
-   * new tickets, which say what is left.
+   * new tickets, which say what is left. Leaves out joins whose first check
+   * isn't finished; see grantAccess.
    */
   private async checkAccess(matches: (seat: Seat) => boolean): Promise<void> {
     const groups = new Map<string, Seat[]>();
     for (const seat of this.seats()) {
-      if (seat.state === "checking") {
-        // Its owner isn't known yet, so any change may concern it.
-        seat.outdated = true;
-      } else if (matches(seat)) {
-        const key = `${seat.session.sessionId} ${seat.session.projectId}`;
-        groups.set(key, [...(groups.get(key) ?? []), seat]);
-      }
+      if (seat.state === "checking" || !matches(seat)) continue;
+      const key = `${seat.session.sessionId} ${seat.session.projectId}`;
+      groups.set(key, [...(groups.get(key) ?? []), seat]);
     }
     // One after another, so that a full check doesn't use up the database's
     // connections.
@@ -513,20 +526,21 @@ function newSeat(
     room,
     name,
     state: "checking",
-    outdated: false,
+    announced: [],
     person: null,
     ownerId: null,
     confirmedAt: 0,
+    sync: "awaited",
     awarenessClient: null,
   };
 }
 
-function seatsConcerned(change: AccessChange): (seat: Seat) => boolean {
-  if ("projectId" in change) {
-    return (seat) => seat.session.projectId === change.projectId;
-  }
-  if ("ownerId" in change) return (seat) => seat.ownerId === change.ownerId;
-  return (seat) => seat.session.userId === change.userId;
+/** Whether a change may have altered what the seat's session may do. */
+function concerns(change: AccessAnnouncement, seat: Seat): boolean {
+  if (change === "missed") return true;
+  if ("projectId" in change) return seat.session.projectId === change.projectId;
+  if ("ownerId" in change) return seat.ownerId === change.ownerId;
+  return seat.session.userId === change.userId;
 }
 
 function isCollabRequest(req: IncomingMessage): boolean {

@@ -172,6 +172,7 @@ sequenceDiagram
 - `AccessChanges.publish` announces over Redis that a member, plan, session, or world changed, and every API process checks the sockets concerned at once. A check of all sockets every 30 seconds covers a lost announcement.
 - The server writes each person's name into their presence. A client can send only its own cursor.
 - `RoomDocuments` is the interface for loading and storing a document. A document stays in memory until its save succeeds, also after everyone left. Until an implementation exists, text rooms refuse everyone and record rooms work.
+- A document never keeps changes that build on ones it doesn't have, because Yjs would go through them again for every later change. The server drops them during a client's first sync, which repeats them, and closes the socket for a new sync after it.
 - `CollabLimits` holds the limits on messages, sockets, rooms, and document size.
 - When its blue/green slot stops being live, a process stores its texts and closes its sockets (see "Co-editing sockets" in DEPLOYMENT.md).
 - Record rooms will also carry notices of changes made elsewhere, in place of a separate event stream.

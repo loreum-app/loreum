@@ -68,7 +68,9 @@ export interface CollabPerson {
  *   receiving connection.
  * - saving, then saved: every change the server had acknowledged on this
  *   socket when "saving" arrived is stored once "saved" arrives with the same
- *   number. A save that fails is tried again with a new number.
+ *   number. A save that fails is tried again with a new number. Changes made
+ *   before the first sync count as acknowledged once that sync is, which is
+ *   when the provider reports no unsynced changes.
  */
 export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
@@ -86,7 +88,11 @@ export interface CollabAwarenessState {
 
 /** Codes the server closes a socket with, besides the WebSocket standard's. */
 export const COLLAB_CLOSE = {
-  /** The API is restarting or moving to another release: connect again. */
+  /**
+   * Connect again with new tickets: the API is restarting or moving to
+   * another release, or the client sent a change that builds on one the
+   * server doesn't have, which the sync of a new connection repairs.
+   */
   restart: 1012,
   /**
    * What this person may do here changed, or the record is gone. Ask for new

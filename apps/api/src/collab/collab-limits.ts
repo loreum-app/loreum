@@ -24,7 +24,11 @@ export class CollabLimits {
   /** Unsent output kept for a client that reads too slowly. */
   outputBytes = 8 * MB;
 
-  /** A text's stored state. 100,000 characters typed by hand take about 0.2 MB. */
+  /**
+   * A text's stored state. 100,000 characters typed by hand take about 0.2 MB.
+   * Changes that wait for a missing one have no limit of their own, because a
+   * room never keeps any (see CollabRooms).
+   */
   roomBytes = 3 * MB;
   connectionsPerRoom = 50;
   roomsPerSocket = 10;

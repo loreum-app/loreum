@@ -2,10 +2,11 @@ import { setTimeout as wait } from "timers/promises";
 import { Injectable, Logger } from "@nestjs/common";
 import {
   Hocuspocus,
+  isTransactionOrigin,
   type Document,
   type WebSocketLike,
 } from "@hocuspocus/server";
-import { encodeStateAsUpdate, type Doc } from "yjs";
+import { encodeStateAsUpdate, type Doc, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
   type CollabNotice,
@@ -148,16 +149,19 @@ export class CollabRooms {
         context,
         connectionConfig,
       }) => {
-        const existing = this.server.documents.get(documentName);
-        if (existing && this.texts.get(existing)?.gone) {
-          throw new JoinRefused("gone");
-        }
         if (!this.keeper) throw new JoinRefused("unavailable");
         const seat = await this.keeper.admit(
           context.socket,
           token,
           documentName,
         );
+        // Only after the ticket was accepted, so that nobody else learns
+        // that the record existed.
+        const existing = this.server.documents.get(documentName);
+        if (existing && this.texts.get(existing)?.gone) {
+          context.socket.seats.delete(seat);
+          throw new JoinRefused("gone");
+        }
         connectionConfig.readOnly =
           !isTextRoom(seat.room) || seat.person?.mode !== "edit";
         return { seat };
@@ -174,6 +178,10 @@ export class CollabRooms {
           this.reportFailure("load", room, error);
           throw new JoinRefused("unavailable");
         }
+        dropWaitingParts(document);
+        document.on("afterTransaction", ({ origin }: Transaction) =>
+          this.keepNoneWaiting(document, origin),
+        );
         this.texts.set(document, {
           room,
           bytes: encodeStateAsUpdate(document).byteLength,
@@ -212,14 +220,13 @@ export class CollabRooms {
         if (!text) return;
         const { socket, seat } = context;
         const mayType = seat.person?.mode === "edit";
-        // Both make the server go through the whole document, and an update
-        // goes through what still waits for a missing one.
-        const work =
-          type === SYNC_STEP_1 || (type === SYNC_STEP_2 && !mayType)
-            ? text.bytes
-            : (document.store.pendingStructs?.update.byteLength ?? 0);
-        if (!socket.spend(work)) throw new Discarded();
+        // Both make the server go through the whole document.
+        const readsAll =
+          type === SYNC_STEP_1 || (type === SYNC_STEP_2 && !mayType);
+        if (readsAll && !socket.spend(text.bytes)) throw new Discarded();
         if (type === SYNC_STEP_1 || !mayType) return;
+        if (type === SYNC_STEP_2) seat.sync = "answering";
+        else if (seat.sync === "answering") seat.sync = "answered";
         if (text.bytes + payload.byteLength <= limits.roomBytes) return;
         // The count only grows, while deleting text makes the document
         // smaller, so count again before refusing.
@@ -274,6 +281,30 @@ export class CollabRooms {
         }
       },
     });
+  }
+
+  /**
+   * Drops the parts of the last change that build on changes the document
+   * doesn't have. Yjs would keep them without a limit, and go through them
+   * again for every later change, whoever makes it.
+   *
+   * A client sends such parts when someone types between joining and the first
+   * sync, after writing offline. Its answer to the server's sync request then
+   * repeats everything the server lacks, so nothing is lost. After that
+   * answer, messages arrive in the order they were made and a change never
+   * lacks an earlier one. A client that sends one anyway must connect again,
+   * which repeats the sync.
+   */
+  private keepNoneWaiting(document: Document, origin: unknown): void {
+    const bytes = dropWaitingParts(document);
+    if (bytes === 0) return;
+    if (!isTransactionOrigin(origin) || origin.source !== "connection") return;
+    const { seat, socket } = origin.connection.context as Context;
+    // Yjs decoded them and encoded them again.
+    socket.spend(bytes);
+    if (seat.sync === "answered") {
+      socket.close(COLLAB_CLOSE.restart, "out of sync");
+    }
   }
 
   private async save(document: Document): Promise<void> {
@@ -369,6 +400,19 @@ class SaveFailed extends Error {
   constructor() {
     super("The save failed; it will be tried again");
   }
+}
+
+/**
+ * Makes a document forget the changes that wait for ones it doesn't have.
+ * Returns their size in bytes.
+ */
+function dropWaitingParts({ store }: Doc): number {
+  const bytes =
+    (store.pendingStructs?.update.byteLength ?? 0) +
+    (store.pendingDs?.byteLength ?? 0);
+  store.pendingStructs = null;
+  store.pendingDs = null;
+  return bytes;
 }
 
 function seatsIn(document: Document): Seat[] {

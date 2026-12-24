@@ -6,6 +6,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
@@ -13,7 +14,7 @@ import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { WebSocket } from "ws";
 import * as Y from "yjs";
-import type { CollabTicketRequest } from "@loreum/types";
+import { VIEW_AS_HEADER, type CollabTicketRequest } from "@loreum/types";
 import { PlanLimitsService } from "../billing/plan-limits.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
@@ -34,6 +35,11 @@ import {
   type Member,
   type Session,
 } from "../test/world-members";
+import { VIEW_AS_WRITE_REFUSED } from "../world-access/world-viewer";
+import { AccessChanges, type AccessChange } from "./access-changes";
+import { CollabAccess } from "./collab-access";
+import { CollabBus } from "./collab-bus";
+import { CollabRooms } from "./collab-rooms";
 
 describe("Writing together", () => {
   let app: INestApplication;
@@ -217,6 +223,18 @@ describe("Writing together", () => {
         .set("Cookie", owner.cookie)
         .send(article)
         .expect(403);
+    });
+
+    it("refuses an owner who is viewing the world as a player", async () => {
+      const res = await askTicket(owner, article).set(
+        VIEW_AS_HEADER,
+        player.memberId,
+      );
+
+      expect({ status: res.status, message: res.body.message }).toEqual({
+        status: 403,
+        message: VIEW_AS_WRITE_REFUSED,
+      });
     });
 
     it("refuses a record of another world", async () => {
@@ -406,6 +424,123 @@ describe("Writing together", () => {
         process.env.BILLING_ENABLED = "false";
       }
     });
+  });
+
+  describe("access that changes during a join", () => {
+    /**
+     * Makes the next access check read the database and then wait with its
+     * answer until `release` is called.
+     */
+    function holdNextCheck() {
+      const access = module.get(CollabAccess, { strict: false });
+      const check = access.check.bind(access);
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let reached!: () => void;
+      const waiting = new Promise<void>((resolve) => (reached = resolve));
+      const spy = vi
+        .spyOn(access, "check")
+        .mockImplementationOnce(async (who) => {
+          const grant = await check(who);
+          reached();
+          await released;
+          return grant;
+        });
+      return { spy, waiting, release };
+    }
+
+    /** Announces a change; resolves once this process has received it. */
+    async function announce(change: AccessChange): Promise<void> {
+      const received = new Promise<void>((resolve) =>
+        module
+          .get(CollabBus, { strict: false })
+          .subscribe("access-changed", (other) => {
+            if (JSON.stringify(other) === JSON.stringify(change)) resolve();
+          }),
+      );
+      await module.get(AccessChanges, { strict: false }).publish(change);
+      await received;
+    }
+
+    it("checks a join once while the access of others changes", async () => {
+      const ticket = await tabs.ticket(author, slug, article);
+      const { spy, waiting, release } = holdNextCheck();
+      try {
+        const joining = tabs.open().join(ticket);
+        await waiting;
+        await announce({ projectId: "another-world" });
+        await announce({ ownerId: "another-owner" });
+        await announce({ userId: owner.userId });
+        release();
+
+        expect((await joining).refusal).toBeNull();
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each([
+      ["the world", () => ({ projectId })],
+      ["the world's owner", () => ({ ownerId: owner.userId })],
+      ["the person", () => ({ userId: author.userId })],
+    ])(
+      "refuses someone who lost access during the join, announced for %s",
+      async (_what, change) => {
+        const ticket = await tabs.ticket(author, slug, article);
+        const { spy, waiting, release } = holdNextCheck();
+        try {
+          const joining = tabs.open().join(ticket);
+          await waiting;
+          await prisma.worldMember.delete({ where: { id: author.memberId } });
+          await announce(change());
+          release();
+
+          expect((await joining).refusal).toBe("access");
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+  });
+
+  it("drops what someone sent before losing access and the server had not applied", async () => {
+    const dana = await tabs.join(owner, slug, article);
+    const ravi = await tabs.join(author, slug, article);
+    ravi.type("Kept. ");
+    await eventually(() => expect(dana.text).toBe("Kept. "));
+
+    // Holds the next message that the server has received.
+    const { extensions } = module.get(CollabRooms, { strict: false })["server"]
+      .configuration;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reached!: () => void;
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    const hold = {
+      beforeHandleMessage: () => {
+        reached();
+        return released;
+      },
+    };
+    extensions.unshift(hold);
+    try {
+      ravi.type("Too late. ");
+      await waiting;
+      await fixture
+        .as(owner, "delete", `/v1/projects/${slug}/members/${author.memberId}`)
+        .expect(204);
+      await ravi.tab.closed;
+    } finally {
+      extensions.splice(extensions.indexOf(hold), 1);
+      release();
+    }
+    dana.type("Hers.");
+
+    await eventually(() =>
+      expect(documents.textOf(dana.room)).toBe("Kept. Hers."),
+    );
+    expect(dana.text).toBe("Kept. Hers.");
   });
 
   describe("identity", () => {

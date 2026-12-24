@@ -1851,7 +1851,7 @@ Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the tok
 - A refused ticket gives the reason `ticket`, `access`, `gone`, `full`, or `unavailable`.
 - Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save.
 - In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
-- Close codes: 1012, the server restarts, so connect again with new tickets; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
+- Close codes: 1012, connect again with new tickets, because the server restarts or lacks a change that the client's last one builds on; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
 
 ---
 

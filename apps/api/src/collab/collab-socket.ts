@@ -1,6 +1,7 @@
 import type { Hocuspocus, WebSocketLike } from "@hocuspocus/server";
 import { WebSocket, type RawData } from "ws";
 import { COLLAB_CLOSE, type CollabPerson } from "@loreum/types";
+import type { AccessAnnouncement } from "./access-changes";
 import type { CollabSession } from "./collab-access";
 import type { CollabLimits } from "./collab-limits";
 import type { Room } from "./room";
@@ -26,14 +27,20 @@ export interface Seat {
    * document is loading; joined: in the room.
    */
   state: "checking" | "joining" | "joined";
-  /** Access changed while it was being looked up, so the answer may be old. */
-  outdated: boolean;
+  /** What was announced while access was being looked up. */
+  announced: AccessAnnouncement[];
   /** The person as others in the room see them; null until access is granted. */
   person: CollabPerson | null;
   /** The world's owner, for changes to all of an owner's worlds. */
   ownerId: string | null;
   /** When access was last confirmed, in milliseconds since the epoch. */
   confirmedAt: number;
+  /**
+   * Whether the client sent everything the server lacks, in answer to its
+   * sync request: not yet, in the message being applied, or before it. After
+   * that, its changes never lack an earlier one.
+   */
+  sync: "awaited" | "answering" | "answered";
   /** The one awareness client this connection speaks for. */
   awarenessClient: number | null;
 }

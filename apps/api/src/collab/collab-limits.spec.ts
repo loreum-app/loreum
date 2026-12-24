@@ -10,21 +10,25 @@ import {
 } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import * as Y from "yjs";
 import type { CollabTicketRequest } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
+import { SharedRedis } from "../redis/shared-redis";
 import {
   collabTabs,
   createCollabApp,
   eventually,
   openSocket,
   upgradeStatus,
+  waitingParts,
   type InMemoryRoomDocuments,
 } from "../test/collab";
 import { cleanDatabase } from "../test/helpers";
 import { worldMembersFixture, type Session } from "../test/world-members";
 import { CollabAccess } from "./collab-access";
 import { CollabLimits } from "./collab-limits";
+import { CollabRooms } from "./collab-rooms";
 
 /** The limits every test starts with; some lower others for themselves. */
 const lowered: CollabLimits = {
@@ -164,6 +168,177 @@ describe("Limits on the co-editing socket", () => {
     expect((await tab.closed).code).toBe(4429);
   });
 
+  describe("a text whose record is gone, before the server drops it", () => {
+    let room: string;
+    let ticket: string;
+    let drop: () => Promise<void>;
+
+    beforeEach(async () => {
+      ({ room, ticket } = await tabs.ticket(owner, slug, article));
+      const server = module.get(CollabRooms, { strict: false })["server"];
+      const unload = vi.spyOn(server, "unloadDocument").mockResolvedValue(null);
+      const dana = await tabs.join(owner, slug, article);
+      const document = server.documents.get(room)!;
+      documents.gone.add(room);
+      dana.type("Too late");
+      await dana.tab.closed;
+      drop = async () => {
+        unload.mockRestore();
+        await server.unloadDocument(document);
+      };
+    });
+
+    afterEach(() => drop());
+
+    it("refuses a bad ticket as one, and counts it", async () => {
+      const tab = tabs.open();
+      const refusals = [];
+      for (let i = 0; i < 4; i += 1) {
+        refusals.push((await tab.join({ room, ticket: "nonsense" })).refusal);
+      }
+      void tab.join({ room, ticket: "nonsense" });
+
+      expect(refusals).toEqual(["ticket", "ticket", "ticket", "ticket"]);
+      expect((await tab.closed).code).toBe(4429);
+    });
+
+    it("tells the holder of a ticket that it is gone, and lets them join elsewhere", async () => {
+      Object.assign(limits, { roomsPerSocket: 1 });
+      const tab = tabs.open();
+
+      const gone = await tab.join({ room, ticket });
+      const other = await tab.join(
+        await tabs.ticket(owner, slug, await newArticle("waves")),
+      );
+
+      expect([gone.refusal, other.refusal]).toEqual(["gone", null]);
+    });
+  });
+
+  describe("changes that build on ones the server doesn't have", () => {
+    const nothing = { inserts: null, deletions: null };
+
+    /** Each change made while typing `words` one after another. */
+    function draft(...words: string[]) {
+      const document = new Y.Doc();
+      const updates: Uint8Array[] = [];
+      document.on("update", (update: Uint8Array) => updates.push(update));
+      const text = document.getText("text");
+      words.forEach((word) => text.insert(text.length, word));
+      return { document, text, updates };
+    }
+
+    /** Deletions of text that nobody else has. */
+    function unknownDeletions(count = 200): Uint8Array {
+      const { text, updates } = draft("a".repeat(2 * count));
+      for (let i = 0; i < count; i += 1) text.delete(i, 1);
+      return Y.mergeUpdates(updates.slice(1));
+    }
+
+    it("accepts what someone types and deletes between joining and the first sync", async () => {
+      const offline = draft("Written offline. ");
+      const tab = tabs.open();
+      const joined = await tab.join(
+        await tabs.ticket(owner, slug, article),
+        offline.document,
+        () => {
+          offline.text.delete(7, 8);
+          offline.text.insert(offline.text.length, "Then online.");
+        },
+      );
+
+      await eventually(() =>
+        expect(documents.textOf(joined.room)).toBe("Written. Then online."),
+      );
+      joined.type(" Still here.");
+      await eventually(() =>
+        expect(documents.textOf(joined.room)).toBe(
+          "Written. Then online. Still here.",
+        ),
+      );
+    });
+
+    it.each([
+      ["insertions", () => draft("First. ", "Second.").updates[1]!],
+      ["deletions", unknownDeletions],
+    ])(
+      "closes the socket that sends such %s, and keeps nothing of them",
+      async (_what, change) => {
+        const dana = await tabs.join(owner, slug, article);
+        const other = await tabs.join(owner, slug, article);
+
+        dana.sendUpdate(change());
+
+        expect(await dana.tab.closed).toEqual({
+          code: 1012,
+          reason: "out of sync",
+        });
+        other.type("Hers");
+        await eventually(() =>
+          expect(documents.textOf(other.room)).toBe("Hers"),
+        );
+        const late = await tabs.join(owner, slug, article);
+        const stored = new Y.Doc();
+        Y.applyUpdate(stored, documents.stored.get(other.room)!);
+        expect(waitingParts(late.provider.document)).toEqual(nothing);
+        expect(waitingParts(stored)).toEqual(nothing);
+      },
+    );
+
+    it("has everything once the client that was out of order connects again", async () => {
+      const { document, updates } = draft("First. ", "Second.");
+      const dana = await tabs.join(owner, slug, article);
+      dana.sendUpdate(updates[1]!);
+      await dana.tab.closed;
+
+      const again = await tabs.join(owner, slug, article, document);
+
+      await eventually(() =>
+        expect(documents.textOf(again.room)).toBe("First. Second."),
+      );
+    });
+
+    it("keeps nothing of them from a first sync, and lets the person type", async () => {
+      const incomplete = new Y.Doc();
+      Y.applyUpdate(incomplete, unknownDeletions());
+      const dana = await tabs.join(owner, slug, article, incomplete);
+
+      dana.type("Fine");
+
+      await eventually(() => expect(documents.textOf(dana.room)).toBe("Fine"));
+      const late = await tabs.join(owner, slug, article);
+      expect(waitingParts(late.provider.document)).toEqual(nothing);
+    });
+
+    it("drops them from a stored text", async () => {
+      const { room } = await tabs.ticket(owner, slug, article);
+      documents.stored.set(
+        room,
+        Y.mergeUpdates([draft("Kept").updates[0]!, unknownDeletions()]),
+      );
+
+      const dana = await tabs.join(owner, slug, article);
+
+      expect(dana.text).toBe("Kept");
+      expect(waitingParts(dana.provider.document)).toEqual(nothing);
+    });
+
+    it("counts them as work of the socket that sent them", async () => {
+      const incomplete = new Y.Doc();
+      // Large next to the ticket and the other messages of a join.
+      const change = unknownDeletions(2_000);
+      Y.applyUpdate(incomplete, change);
+      Object.assign(limits, {
+        byteBurst: change.byteLength * 1.5,
+        bytesPerSecond: 1,
+      });
+      const tab = tabs.open();
+      void tab.join(await tabs.ticket(owner, slug, article), incomplete);
+
+      expect(await tab.closed).toEqual({ code: 4429, reason: "limit" });
+    });
+  });
+
   it("does not let a text grow past its limit, and keeps what was there", async () => {
     const dana = await tabs.join(owner, slug, article);
     dana.type("a".repeat(6_000));
@@ -223,6 +398,30 @@ describe("Limits on the co-editing socket", () => {
     await tabs.join(owner, slug, article);
 
     expect(await upgradeStatus(openSocket(app))).toBe(503);
+  });
+
+  it("refuses connections from one address past the limit for a minute", async () => {
+    Object.assign(limits, { connectsPerAddressPerMinute: 2 });
+    const redis = module.get(SharedRedis, { strict: false });
+    const count = "throttle:collab:127.0.0.1";
+    const throttleSetting = process.env.THROTTLE_DISABLED;
+    process.env.THROTTLE_DISABLED = "false";
+    await redis.del(count);
+    const sockets = [];
+    try {
+      const statuses = [];
+      for (let i = 0; i < 3; i += 1) {
+        const socket = openSocket(app);
+        sockets.push(socket);
+        statuses.push(await upgradeStatus(socket));
+      }
+
+      expect(statuses).toEqual([101, 101, 429]);
+    } finally {
+      process.env.THROTTLE_DISABLED = throttleSetting;
+      await redis.del(count);
+      sockets.forEach((socket) => socket.terminate());
+    }
   });
 
   it("keeps an idle tab connected, and cuts one that stopped answering", async () => {

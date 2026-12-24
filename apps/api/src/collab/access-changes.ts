@@ -8,6 +8,9 @@ import { CollabBus } from "./collab-bus";
 export type AccessChange =
   { projectId: string } | { ownerId: string } | { userId: string };
 
+/** What a process hears: a change, or that it may have missed some. */
+export type AccessAnnouncement = AccessChange | "missed";
+
 /**
  * Announces that someone's access to a world may have changed, so that every
  * API process checks the sockets concerned at once and closes those that lost
