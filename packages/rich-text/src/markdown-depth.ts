@@ -6,11 +6,19 @@ import { RichTextError } from "./errors.js";
  * How deeply a text is nested. Converting calls itself for each level, so a
  * text beyond the limit is refused before it is converted. The Markdown
  * parser is slow for such a text, and for some it overflows the stack, so
- * what looks nested is found before it is parsed in full.
+ * what looks nested is found before it is parsed in full. So are marks that
+ * the parser searches the rest of a paragraph for in vain, each time again.
  */
 
 export function tooDeep(): RichTextError {
   return new RichTextError("too-complex", "The text is nested too deeply");
+}
+
+export function tooManyOpenMarks(): RichTextError {
+  return new RichTextError(
+    "too-complex",
+    "The text has too many marks that nothing closes",
+  );
 }
 
 const NESTED_MARKDOWN = new Set([
@@ -25,6 +33,8 @@ const NESTED_MARKDOWN = new Set([
 ]);
 
 const NESTED_BLOCKS = new Set(["blockquote", "bulletList", "orderedList"]);
+/** The marks that Markdown writes around text; it writes each as one level. */
+const NESTED_MARKS = new Set(["bold", "italic", "strike", "link"]);
 
 /** Whether blocks and formatting are nested more than `limit` levels deep. */
 export function isTreeDeeper(tree: Mdast.Root, limit: number): boolean {
@@ -39,13 +49,14 @@ export function isTreeDeeper(tree: Mdast.Root, limit: number): boolean {
   return false;
 }
 
-/** Whether the blocks of `doc` are nested more than `limit` levels deep. */
+/** Whether isTreeDeeper will say so of the Markdown for `doc`. */
 export function isDocumentDeeper(doc: PMNode, limit: number): boolean {
   const open: [PMNode, number][] = [[doc, 0]];
   for (let next = open.pop(); next; next = open.pop()) {
     const [node, around] = next;
-    if (node.isTextblock || node.isLeaf) continue;
-    const depth = around + (NESTED_BLOCKS.has(node.type.name) ? 1 : 0);
+    const marks = node.marks.filter(({ type }) => NESTED_MARKS.has(type.name));
+    const depth =
+      around + marks.length + (NESTED_BLOCKS.has(node.type.name) ? 1 : 0);
     if (depth > limit) return true;
     node.forEach((child) => open.push([child, depth]));
   }
@@ -93,6 +104,48 @@ export function cutDeepLines(text: string, limit: number): string | null {
   return found ? cut : null;
 }
 
+const BLANK_LINE = /\n[ \t]*\r?\n/;
+
+/** Characters the parser may search in vain for the ends of tags: a second. */
+const SEARCHED_CHARACTERS = 5_000_000;
+/** Marks it may search in vain for the partners of others: a second. */
+const SEARCHED_MARKS = 1_000_000;
+
+/**
+ * Whether comments and declarations that never end, such as "<!-- <!--",
+ * would take the parser long. It reads the paragraph to its end for each.
+ */
+export function hasManyOpenComments(text: string): boolean {
+  let searched = 0;
+  for (const paragraph of text.split(BLANK_LINE)) {
+    const missing = new Set<string>();
+    const starts = /\\.|<!--|<!\[CDATA\[|<![a-z]|<\?/gi;
+    for (
+      let found = starts.exec(paragraph);
+      found;
+      found = starts.exec(paragraph)
+    ) {
+      const [start] = found;
+      if (start[0] === "\\") continue;
+      let end = ">";
+      if (start === "<!--") end = "-->";
+      else if (start === "<?") end = "?>";
+      else if (start.length > 3) end = "]]>";
+      const at = missing.has(end)
+        ? -1
+        : paragraph.indexOf(end, starts.lastIndex);
+      if (at !== -1) {
+        starts.lastIndex = at + end.length;
+        continue;
+      }
+      missing.add(end);
+      searched += paragraph.length - found.index;
+      if (searched > SEARCHED_CHARACTERS) return true;
+    }
+  }
+  return false;
+}
+
 interface Opened {
   mark: string;
   count: number;
@@ -102,10 +155,12 @@ interface Opened {
 
 /**
  * Whether pairs of "*", "_", "~" and brackets seem nested more than `limit`
- * levels deep in one paragraph. Marks without a partner don't count.
+ * levels deep in one paragraph. Marks without a partner count only when there
+ * are so many, as in "*a_ *a_", that parsing takes long.
  */
 export function hasDeepFormatting(text: string, limit: number): boolean {
   let opened: Opened[] = [];
+  let searched = 0;
   const waiting = new Map<string, number>();
   const push = (one: Opened) => {
     opened.push(one);
@@ -141,6 +196,10 @@ export function hasDeepFormatting(text: string, limit: number): boolean {
     if (mark === "[" || mark === "]")
       [opens, closes] = [mark === "[", mark === "]"];
     const partner = mark === "]" ? "[" : mark;
+    if (closes && mark !== "]" && !waiting.get(partner)) {
+      searched += opened.length;
+      if (searched > SEARCHED_MARKS) return true;
+    }
     while (closes && count > 0 && waiting.get(partner)) {
       let inside = 0;
       let last = pop();

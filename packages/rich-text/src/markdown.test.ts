@@ -3,6 +3,7 @@ import { Editor, getSchema, type JSONContent } from "@tiptap/core";
 import { documentExtensions, richTextSchema } from "./schema.js";
 import {
   MARKDOWN_LIMITS,
+  assertParseable,
   loadMarkdown,
   parseMarkdown,
   serializeMarkdown,
@@ -705,6 +706,42 @@ describe("a text with more table cells than are shown as tables", () => {
   }, 30_000);
 });
 
+describe("checking that what is written can be opened again", () => {
+  const { nesting, openTablePipes } = MARKDOWN_LIMITS;
+  const check = (
+    text: string,
+    options?: { tables: boolean },
+    bodies: string[] = [],
+  ) =>
+    assertParseable(
+      text,
+      bodies.map((body) => section(FEAST, body)),
+      options,
+    );
+  const table = `| a |\n| - |\n${"| b |\n".repeat(openTablePipes / 2)}`;
+
+  it("says that the tables are too large for a document with tables", () => {
+    const tooManyCells = expect.objectContaining({
+      reason: "too-complex",
+      message: "The tables have too many cells",
+    });
+    expect(() => check(table, { tables: true })).toThrow(tooManyCells);
+    expect(() => check("a", { tables: true }, [table])).toThrow(tooManyCells);
+    expect(() => check(table, { tables: false })).not.toThrow();
+  });
+
+  it("says that a text or a section is nested too deeply", () => {
+    const deep = `${">".repeat(nesting)}*a*`;
+    const nestedTooDeeply = expect.objectContaining({
+      reason: "too-complex",
+      message: "The text is nested too deeply",
+    });
+    expect(() => check(deep)).toThrow(nestedTooDeeply);
+    expect(() => check("a", undefined, [deep])).toThrow(nestedTooDeeply);
+    expect(() => check(`${">".repeat(nesting)}a`)).not.toThrow();
+  });
+});
+
 describe("a text that is nested very deeply", () => {
   const tooComplex = expect.objectContaining({
     name: "RichTextError",
@@ -737,6 +774,42 @@ describe("a text that is nested very deeply", () => {
     30_000,
   );
 
+  it.each([
+    ["comments that never end", "a ", "<!-- "],
+    ["declarations that never end", "a ", "<!A "],
+    ["instructions that never end", "a ", "<? "],
+    ["marks without partners", "", "*a_ "],
+  ])(
+    "is refused quickly when it has very many %s",
+    (_, start, mark) => {
+      const began = performance.now();
+      expect(() => parse(start + mark.repeat(20_000))).toThrow(tooComplex);
+      expect(performance.now() - began).toBeLessThan(1000);
+      const some = start + mark.repeat(300);
+      const snapshot = parse(some);
+      expect(serializeMarkdown(snapshot.doc, snapshot)).toBe(some);
+    },
+    30_000,
+  );
+
+  it("agrees with what is written on how deep a text may be nested", () => {
+    const { blockquote, doc, paragraph } = richTextSchema.nodes;
+    const { bold, italic, strike, link } = richTextSchema.marks;
+    const marks = [bold, italic, strike, link].map((type) =>
+      type!.create(type === link ? { href: "/a" } : null),
+    );
+    for (let count = 0; count <= marks.length; count++)
+      for (const depth of [nesting - count, nesting - count + 1]) {
+        const words = richTextSchema.text("a", marks.slice(0, count));
+        let block = paragraph!.create(null, words);
+        for (let i = 0; i < depth; i++) block = blockquote!.create(null, block);
+        const nested = doc!.create(null, block);
+        if (depth + count > nesting)
+          expect(() => serializeMarkdown(nested)).toThrow(tooComplex);
+        else expect(parse(serializeMarkdown(nested)).doc.eq(nested)).toBe(true);
+      }
+  }, 30_000);
+
   it("is refused when only the indentation shows the depth", () => {
     expect(() => parse(indented(nesting + 1))).toThrow(tooComplex);
     expect(() =>
@@ -756,6 +829,11 @@ describe("a text that is nested very deeply", () => {
     ],
     ["many separate words in italics", "*a* ".repeat(500)],
     ["many stars that close nothing", "*a ".repeat(500)],
+    [
+      "many comments in fenced code",
+      `\`\`\`\n${"<!-- ".repeat(20_000)}\n\`\`\``,
+    ],
+    ["many comments that end", "a <!-- b --> ".repeat(5000)],
     ["many brackets in code", `\`${"[".repeat(300)}${"]".repeat(300)}\``],
   ])("opens and saves %s", (_, source) => {
     const snapshot = parse(source);
@@ -765,6 +843,7 @@ describe("a text that is nested very deeply", () => {
   it.each([
     [">", ">".repeat(300)],
     ["*", `${"*a ".repeat(201)}${"b* ".repeat(201)}c`],
+    ["<!--", `a${" <!--".repeat(5000)}`],
   ])("can hold as many typed %s as someone likes", (_, typed) => {
     const doc = write([paragraph(text(typed))]);
     expect(parse(doc).doc.toJSON()).toEqual({

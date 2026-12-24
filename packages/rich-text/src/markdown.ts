@@ -23,9 +23,11 @@ import { markAttributes } from "./inline-marks.js";
 import {
   cutDeepLines,
   hasDeepFormatting,
+  hasManyOpenComments,
   isDocumentDeeper,
   isTreeDeeper,
   tooDeep,
+  tooManyOpenMarks,
 } from "./markdown-depth.js";
 import {
   isSectionId,
@@ -118,14 +120,15 @@ function parserWithout(...constructs: string[]) {
 }
 
 const parserWithoutTables = parserWithout("table");
-const parserWithoutFormatting = parserWithout(
-  "table",
+const FORMATTING = [
   "attention",
   "strikethrough",
   "labelStartImage",
   "labelStartLink",
   "labelEnd",
-);
+];
+const parserWithoutFormatting = parserWithout("table", ...FORMATTING);
+const parserWithoutTags = parserWithout("table", ...FORMATTING, "htmlText");
 
 /**
  * Bounds on what a text is converted to. A short text can stand for a huge
@@ -600,15 +603,10 @@ function countPipes(text: string): number {
   );
 }
 
-/** Throws when `text` is nested so deeply that parsing it is slow or fails. */
-function assertNotTooDeep(text: string) {
-  const { nesting } = MARKDOWN_LIMITS;
-  const cut = cutDeepLines(text, nesting);
-  if (cut !== null && isTreeDeeper(parserWithoutFormatting.parse(cut), nesting))
-    throw tooDeep();
-  if (!hasDeepFormatting(text, nesting)) return;
-  // The marks may be code, which only the parser can tell.
-  const open: Mdast.Nodes[] = [parserWithoutFormatting.parse(text)];
+/** Each paragraph of a text as typed, with "x" for what is not plain words. */
+function paragraphsOf(text: string, tree: Mdast.Root): string[] {
+  const paragraphs: string[] = [];
+  const open: Mdast.Nodes[] = [tree];
   for (let node = open.pop(); node; node = open.pop()) {
     if (!("children" in node)) continue;
     if (node.type !== "paragraph" && node.type !== "heading") {
@@ -620,8 +618,34 @@ function assertNotTooDeep(text: string) {
         ? text.slice(child.position!.start.offset, child.position!.end.offset)
         : "x",
     );
-    if (hasDeepFormatting(words.join(""), nesting)) throw tooDeep();
+    paragraphs.push(words.join(""));
   }
+  return paragraphs;
+}
+
+/**
+ * Throws when `text` is nested so deeply, or has so many marks that nothing
+ * closes, that parsing it is slow or fails. What looks like marks may be code,
+ * which only a parser can tell, so a text that seems too complex is parsed
+ * without them first.
+ */
+function assertNotTooComplex(text: string) {
+  const { nesting } = MARKDOWN_LIMITS;
+  const cut = cutDeepLines(text, nesting);
+  if (cut !== null && isTreeDeeper(parserWithoutTags.parse(cut), nesting))
+    throw tooDeep();
+  if (
+    hasManyOpenComments(text) &&
+    paragraphsOf(text, parserWithoutTags.parse(text)).some(hasManyOpenComments)
+  )
+    throw tooManyOpenMarks();
+  if (
+    hasDeepFormatting(text, nesting) &&
+    paragraphsOf(text, parserWithoutFormatting.parse(text)).some((paragraph) =>
+      hasDeepFormatting(paragraph, nesting),
+    )
+  )
+    throw tooDeep();
 }
 
 export interface ParseOptions {
@@ -632,6 +656,47 @@ export interface ParseOptions {
    * turn its tables into plain lines.
    */
   tables?: boolean;
+}
+
+/** Whether to read the tables of a text; throws when it has too many cells. */
+function readsTables(
+  source: string,
+  sections: readonly DraftSection[] | null,
+  tables: boolean | undefined,
+): boolean {
+  const { tablePipes, openTablePipes } = MARKDOWN_LIMITS;
+  const pipes = [source, ...(sections ?? []).map(({ body }) => body)].reduce(
+    (sum, text) => sum + countPipes(text),
+    0,
+  );
+  if (tables && pipes > openTablePipes)
+    throw new RichTextError("too-complex", "The tables have too many cells");
+  return tables ?? pipes <= tablePipes;
+}
+
+/** The syntax tree of a text; throws when it is nested too deeply. */
+function parseTree(tokens: Tokenized, tables: boolean): Mdast.Root {
+  assertNotTooComplex(tokens.text);
+  const tree = (tables ? parser : parserWithoutTables).parse(tokens.text);
+  if (isTreeDeeper(tree, MARKDOWN_LIMITS.nesting)) throw tooDeep();
+  return tree;
+}
+
+/**
+ * Throws the RichTextError that parseMarkdown would throw for the same text,
+ * sections and options. A document can hold more than its Markdown may, such
+ * as a table that grew while it was open, so check what is written before
+ * storing it as the only copy. It takes about as long as parsing. The message
+ * says whether the tables or the nesting are too much.
+ */
+export function assertParseable(
+  source: string,
+  sections: readonly DraftSection[] | null = null,
+  { tables }: ParseOptions = {},
+): void {
+  const read = readsTables(source, sections, tables);
+  for (const text of [source, ...(sections ?? []).map(({ body }) => body)])
+    parseTree(tokenize(text), read);
 }
 
 /**
@@ -647,15 +712,11 @@ export function parseMarkdown(
   sections: readonly DraftSection[] | null = null,
   { tables }: ParseOptions = {},
 ): MarkdownSnapshot {
-  const { tableCells, tablePipes, openTablePipes } = MARKDOWN_LIMITS;
-  const pipes = [source, ...(sections ?? []).map(({ body }) => body)].reduce(
-    (sum, text) => sum + countPipes(text),
-    0,
-  );
-  if (tables && pipes > openTablePipes)
-    throw new RichTextError("too-complex", "The tables have too many cells");
   return parseWithin(
-    { cells: tableCells, tables: tables ?? pipes <= tablePipes },
+    {
+      cells: MARKDOWN_LIMITS.tableCells,
+      tables: readsTables(source, sections, tables),
+    },
     schema,
     source,
     sections,
@@ -669,11 +730,7 @@ function parseWithin(
   sections: readonly DraftSection[] | null,
 ): MarkdownSnapshot {
   const tokens = tokenize(source);
-  assertNotTooDeep(tokens.text);
-  const tree = (context.tables ? parser : parserWithoutTables).parse(
-    tokens.text,
-  );
-  if (isTreeDeeper(tree, MARKDOWN_LIMITS.nesting)) throw tooDeep();
+  const tree = parseTree(tokens, context.tables);
   const builder = new DocumentBuilder(schema, source, tokens, context);
   const sectionType = sections && schema.nodes[SECTION];
   const byId = new Map(
