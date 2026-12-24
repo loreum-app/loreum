@@ -105,8 +105,11 @@ export interface QuestCanvasProps {
   onDelete: () => void;
   onChange: (change: QuestFlowChange, done?: string) => void;
   onConnect: (row: PathRow, toNodeId: string | null) => void;
-  /** Adds a card at a point, or after a path, beside its card or at a point. */
+  /** Adds a card exactly at a point. */
   onAddAt: (kind: QuestNodeKind, at: Point) => void;
+  /** Adds a card at the first free place at or below a point. */
+  onAddNear: (kind: QuestNodeKind, near: Point) => void;
+  /** Adds a card after a path: exactly at a point, or beside the path's card. */
   onAddNext: (kind: QuestNodeKind, from: PathRow, at?: Point) => void;
   deadEndCount: number;
   onShowDeadEnd: () => void;
@@ -150,6 +153,7 @@ function Canvas({
   onChange,
   onConnect,
   onAddAt,
+  onAddNear,
   onAddNext,
   deadEndCount,
   onShowDeadEnd,
@@ -417,7 +421,7 @@ function Canvas({
       x: box.left + box.width / 2,
       y: box.top + box.height / 2,
     });
-    onAddAt(kind, { x: center.x - CARD_WIDTH / 2, y: center.y - 60 });
+    onAddNear(kind, { x: center.x - CARD_WIDTH / 2, y: center.y - 60 });
   };
 
   const openMenu = useCallback(

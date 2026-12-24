@@ -139,9 +139,14 @@ function Notice({ editor }: { editor: QuestEditing }) {
 }
 
 /** A card waiting for its conversation to be picked. */
-type PendingCard =
-  | { from: PathRow; at?: { x: number; y: number } }
-  | { from?: undefined; at: { x: number; y: number } };
+interface PendingCard {
+  /** The path that leads to it. */
+  from?: PathRow;
+  /** The exact place the person chose. */
+  at?: { x: number; y: number };
+  /** Without a chosen place, where to look for a free one: beside the path's card unless given. */
+  near?: { x: number; y: number };
+}
 
 /** Edits one quest: its flowchart, or the same cards as a list, and a panel. */
 export function QuestEditor({
@@ -216,13 +221,13 @@ export function QuestEditor({
   ) => {
     const { from } = where;
     const source = quest.nodes.find((node) => node.id === from?.nodeId);
-    const at = where.at ?? {
+    const near = where.near ?? {
       x: (source?.x ?? 0) + COLUMN_STEP,
       y: source?.y ?? 0,
     };
     const added = addCard({
       kind,
-      ...freePosition(quest, at),
+      ...(where.at ?? freePosition(quest, near)),
       conversationId,
       from,
     });
@@ -241,7 +246,7 @@ export function QuestEditor({
   /** From the list, where no place on the flowchart is in view. */
   const addAtEnd = (kind: QuestNodeKind) =>
     add(kind, {
-      at: {
+      near: {
         x: Math.max(-COLUMN_STEP, ...quest.nodes.map((n) => n.x)) + COLUMN_STEP,
         y: quest.nodes.length ? Math.min(...quest.nodes.map((n) => n.y)) : 0,
       },
@@ -552,6 +557,7 @@ export function QuestEditor({
               onChange={changeFlow}
               onConnect={connectPath}
               onAddAt={(kind, at) => add(kind, { at })}
+              onAddNear={(kind, near) => add(kind, { near })}
               onAddNext={addNext}
               deadEndCount={nowhere.length}
               onShowDeadEnd={showDeadEnd}
