@@ -67,6 +67,20 @@ export interface ManuscriptWrite {
   /** "replace" swaps the whole text; "append" adds to the end. */
   mode: "replace" | "append";
   draftStatus?: SceneDraftStatus;
+  /** The text it was written from; see UpdateSceneDto. */
+  baseContentHash?: string;
+}
+
+/** Refuses a save that began from another text than the stored one. */
+function assertSameContent(
+  stored: string | null,
+  baseContentHash: string | undefined,
+): void {
+  if (baseContentHash === undefined || contentHash(stored) === baseContentHash)
+    return;
+  throw new ConflictException(
+    "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
+  );
 }
 
 const plotPointInclude = {
@@ -1512,11 +1526,7 @@ export class StoryboardService {
             where: { id },
             select: { content: true },
           });
-          if (contentHash(stored.content) !== dto.baseContentHash) {
-            throw new ConflictException(
-              "This scene's text changed since you opened it, in another tab or through MCP. Copy your changes, reload the scene, and merge them.",
-            );
-          }
+          assertSameContent(stored.content, dto.baseContentHash);
         }
         await assertTimelineEventInProject(tx, projectId, dto.timelineEventId);
 
@@ -1688,6 +1698,7 @@ export class StoryboardService {
         where: { id },
         select: { content: true },
       });
+      assertSameContent(stored.content, write.baseContentHash);
       const content =
         write.mode === "append" && stored.content
           ? `${stored.content.trimEnd()}\n\n${write.content.trimStart()}`
