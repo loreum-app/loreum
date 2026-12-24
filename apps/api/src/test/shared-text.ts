@@ -93,24 +93,15 @@ export function deleteItem(document: Y.Doc, index: number, item: number): void {
   (fragmentOf(document).get(index) as Y.XmlElement).delete(item, 1);
 }
 
-/** A table whose cells all say "x". */
-export function table(rows: number, columns: number): Y.XmlElement {
-  const elementOf = (name: string, children: Y.XmlElement[]) => {
-    const element = new Y.XmlElement(name);
-    element.insert(0, children);
-    return element;
-  };
-  return elementOf(
-    "table",
-    Array.from({ length: rows }, (_, row) =>
-      elementOf(
-        "tableRow",
-        Array.from({ length: columns }, () =>
-          elementOf(row === 0 ? "tableHeader" : "tableCell", [paragraph("x")]),
-        ),
-      ),
-    ),
-  );
+/** Words inside this many quotes, each in the one before. */
+export function nestedQuotes(words: string, depth: number): Y.XmlElement {
+  let block = paragraph(words);
+  for (let level = 0; level < depth; level += 1) {
+    const quote = new Y.XmlElement("blockquote");
+    quote.insert(0, [block]);
+    block = quote;
+  }
+  return block;
 }
 
 /** Ctrl+Z for what is done in this copy from now on. */

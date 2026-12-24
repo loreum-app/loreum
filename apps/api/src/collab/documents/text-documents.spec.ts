@@ -43,7 +43,7 @@ import {
   paragraph,
   paragraphWithLink,
   section,
-  table,
+  nestedQuotes,
   typeAfter,
   undoOf,
 } from "../../test/shared-text";
@@ -357,28 +357,23 @@ describe("Storing texts that are written together", () => {
       const tides = await addTides("Start.");
       const hers = await open(tides);
 
-      addBlock(hers.document, table(100, 160));
+      addBlock(hers.document, nestedQuotes("Deep.", 201));
 
-      // Reading a table this large takes several seconds.
-      const eventuallyRead = (check: () => void | Promise<void>) =>
-        vi.waitFor(check, { timeout: 20_000, interval: 50 });
-      await eventuallyRead(() =>
+      await eventually(() =>
         expect(hers.notices).toContainEqual({
           type: "unsaved",
           save: 1,
           reason: "too_complex",
-          message: "The tables have too many cells",
+          message: "The text is nested too deeply",
         }),
       );
       expect(await storedContent()).toBe("Start.");
       typeAfter(hers.document, "Start", "ed");
       deleteBlock(hers.document, 1);
 
-      await eventuallyRead(async () =>
-        expect(await storedContent()).toBe("Started."),
-      );
+      await becomes("Started.");
       await eventually(() => expect(saves(hers)).toBeGreaterThan(0));
-    }, 60_000);
+    });
 
     it("repairs what is typed while a save is running", async () => {
       const tides = await addTides(text("Start.", "- one\n- two"));
@@ -1307,7 +1302,10 @@ describe("Storing texts that are written together", () => {
 
         write(his.document);
 
-        expect((await his.tab.closed).code).toBe(1012);
+        expect(await his.tab.closed).toEqual({
+          code: 1012,
+          reason: "content removed",
+        });
         await eventually(async () =>
           expect(await storedContent()).toMatch(/^Started\./),
         );
