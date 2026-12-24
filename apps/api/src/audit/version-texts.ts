@@ -1,5 +1,10 @@
 import type { HistoryText } from "@loreum/types";
-import { isSectionModel, markerIds } from "../sections/section-text";
+import {
+  isSectionModel,
+  markerIds,
+  sectionFieldsOf,
+  type SectionModel,
+} from "../sections/section-text";
 import { fieldLabel } from "./describe-entry";
 
 /** The long texts of each kind of record that can be restored from history. */
@@ -68,8 +73,8 @@ function fieldsWithChangedSections(
   after: View,
 ): Set<string> {
   if (!isSectionModel(model)) return new Set();
-  const was = digestsById(fields, before);
-  const is = digestsById(fields, after);
+  const was = digestsById(model, before);
+  const is = digestsById(model, after);
   return new Set(
     fields.filter((field) =>
       markerIds(after[field] as string | null).some((id) =>
@@ -88,13 +93,15 @@ function fieldsWithChangedSections(
  * sections' ids (see sectionsView) without naming them, and the texts' markers
  * name the ids. Null when a section has no marker or a marker no section.
  */
-function digestsById(
-  fields: readonly string[],
-  view: View,
+export function digestsById(
+  model: SectionModel,
+  view: unknown,
 ): Map<string, string> | null {
   const ids = [
     ...new Set(
-      fields.flatMap((field) => markerIds(view[field] as string | null)),
+      sectionFieldsOf(model).flatMap((field) =>
+        markerIds((view as View | null)?.[field] as string | null),
+      ),
     ),
   ].sort((a, b) => a.localeCompare(b));
   const digests = sectionDigests(view);

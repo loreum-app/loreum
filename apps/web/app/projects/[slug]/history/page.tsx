@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
+import { fetchHistory } from "@/lib/history";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -62,13 +63,11 @@ export default function HistoryPage() {
 
   useEffect(() => {
     let stale = false;
-    const qs = new URLSearchParams({
-      limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
-    });
-    if (filterModel !== "all") qs.set("targetModel", filterModel);
-
-    api<HistoryListResponse>(`/projects/${params.slug}/history?${qs}`)
+    fetchHistory(params.slug, {
+      targetModel: filterModel === "all" ? undefined : filterModel,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
       .then((res) => {
         if (stale) return;
         setData(res);

@@ -122,6 +122,21 @@ export interface HistoryEntry {
   changes: HistoryChange[];
 }
 
+/**
+ * GET /projects/:slug/history/:id/restore: how many of the record's secret
+ * sections restoring the entry would change now.
+ */
+export interface RestorePreview {
+  sections: {
+    /** Get the words they had then, and are shared with nobody. */
+    reworded: number;
+    /** Were deleted since, and come back shared with nobody. */
+    returning: number;
+    /** Were added since, and are deleted. */
+    removed: number;
+  };
+}
+
 export interface HistoryListResponse {
   entries: HistoryEntry[];
   total: number;

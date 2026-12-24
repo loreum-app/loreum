@@ -14,8 +14,11 @@ import type { HistoryEntry } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { type Session, worldMembersFixture } from "../test/world-members";
+import { PLAYER_UNDO_REFUSED } from "../world-access/player-edits";
 import { AuditLedgerService } from "./audit-ledger.service";
+import { lockRecord } from "./record-snapshot";
 
 /*
  * Sittings: automatic saves of one text that extend one history entry. The
@@ -308,6 +311,21 @@ describe("Sittings (integration)", () => {
     ).rejects.toThrow("sitting");
   });
 
+  it("refuses a sitting that doesn't say how the record was before it", async () => {
+    await expect(
+      ledger.transact({ type: "user", id: dana.userId }, (_tx, writer) =>
+        writer.record({
+          projectId,
+          operation: "UPDATE",
+          model: "LoreArticle",
+          targetId: articleId,
+          sitting: { contributorUserIds: [] },
+        }),
+      ),
+    ).rejects.toThrow("sitting");
+    expect(await updates()).toEqual([]);
+  });
+
   describe("undoing a sitting", () => {
     it("puts back the text from before its first save", async () => {
       await autosave(dana, "One.");
@@ -489,6 +507,37 @@ describe("Sittings (integration)", () => {
       expect(list.body).toEqual({ entries: [], total: 0 });
       await api(ravi, "get", `/history/${entryId}`).expect(404);
       await api(ravi, "post", `/history/${entryId}/undo`).expect(404);
+    });
+
+    it("refuses their undo when someone else joins the sitting while it waits", async () => {
+      const entryId = await sharedSitting([ravi, ravi]);
+      const { targetId } = await prisma.ledgerEntry.findUniqueOrThrow({
+        where: { id: entryId },
+      });
+      // Dana's save has the record locked and has already joined the entry.
+      const saving = await heldTransaction(prisma, async (tx) => {
+        await lockRecord(tx, { projectId, model: "Entity", targetId });
+        await tx.ledgerEntry.update({
+          where: { id: entryId },
+          data: { contributorUserIds: [ravi.userId, dana.userId] },
+        });
+      });
+
+      const undoing = api(ravi, "post", `/history/${entryId}/undo`).then(
+        (res) => res,
+      );
+      await sessionsWait(prisma);
+      await saving.commit();
+
+      const res = await undoing;
+      expect([res.status, res.body.message]).toEqual([
+        409,
+        PLAYER_UNDO_REFUSED,
+      ]);
+      const kael = await prisma.entity.findUniqueOrThrow({
+        where: { id: targetId },
+      });
+      expect(kael.backstory).toBe("Draft 1");
     });
 
     it("lists and undoes a sitting only they wrote in", async () => {

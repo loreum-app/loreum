@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import type { HistoryEntry } from "@loreum/types";
+import { useEffect, useState } from "react";
+import type { HistoryEntry, RestorePreview } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -61,22 +61,35 @@ function RestoreTextContent({
 }: RestoreTextDialogProps & { entry: HistoryEntry }) {
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<RestorePreview | null>(null);
+  const path = `/projects/${projectSlug}/history/${entry.id}/restore`;
+
+  useEffect(() => {
+    let stale = false;
+    api<RestorePreview>(path)
+      .then((res) => !stale && setPreview(res))
+      .catch((err) => {
+        if (stale) return;
+        setError(
+          err instanceof ApiError ? err.message : "Couldn't check this version",
+        );
+      });
+    return () => {
+      stale = true;
+    };
+  }, [path]);
 
   const texts = entry.restorableTexts.map(({ field, label }) => {
     const stored = entry.afterData?.[field];
     return { field, label, text: typeof stored === "string" ? stored : "" };
   });
-  const hasSections = texts.some(({ text }) =>
-    text.split("\n").some((line) => markerId(line) !== null),
-  );
+  const effects = preview ? sectionEffects(preview) : [];
 
   const restore = async () => {
     setRestoring(true);
     setError(null);
     try {
-      await api(`/projects/${projectSlug}/history/${entry.id}/restore`, {
-        method: "POST",
-      });
+      await api(path, { method: "POST" });
       onRestored();
       onClose();
     } catch (err) {
@@ -108,12 +121,15 @@ function RestoreTextContent({
         </section>
       ))}
 
-      {hasSections && (
-        <p className="text-sm text-muted-foreground">
-          Its secret sections are restored too. People you shared a section with
-          after this version lose access if its words change, and a section
-          deleted since then comes back shared with nobody.
-        </p>
+      {effects.length > 0 && (
+        <ul
+          aria-label="Secret sections"
+          className="list-disc space-y-1 pl-5 text-sm text-muted-foreground"
+        >
+          {effects.map((effect) => (
+            <li key={effect}>{effect}</li>
+          ))}
+        </ul>
       )}
 
       {error && (
@@ -126,13 +142,38 @@ function RestoreTextContent({
         <Button variant="outline" onClick={onClose} disabled={restoring}>
           Cancel
         </Button>
-        <Button onClick={restore} disabled={restoring}>
+        <Button onClick={restore} disabled={restoring || !preview}>
           <RotateCcw className="mr-1 h-4 w-4" />
           {restoring ? "Restoring..." : "Restore"}
         </Button>
       </DialogFooter>
     </DialogContent>
   );
+}
+
+/** What a restore does to the secret sections, one sentence for each effect. */
+function sectionEffects({ sections }: RestorePreview): string[] {
+  const { reworded, returning, removed } = sections;
+  const count = (n: number) => `${n} secret section${n === 1 ? "" : "s"}`;
+  return [
+    ...(reworded
+      ? [
+          reworded === 1
+            ? `${count(1)} gets its earlier words back and will be shared with nobody.`
+            : `${count(reworded)} get their earlier words back and will be shared with nobody.`,
+        ]
+      : []),
+    ...(returning
+      ? [
+          `${count(returning)} deleted since then ${returning === 1 ? "comes" : "come"} back, shared with nobody.`,
+        ]
+      : []),
+    ...(removed
+      ? [
+          `${count(removed)} added since then ${removed === 1 ? "is" : "are"} removed from the text.`,
+        ]
+      : []),
+  ];
 }
 
 /** The text with each secret section's marker line in plain words. */

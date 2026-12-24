@@ -1604,17 +1604,21 @@ One entry, in the shape above. A player gets 404 for an entry that isn't theirs.
 
 Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights. Undoing an entry that automatic saves extended reverses all of its saves, whoever made them.
 
+#### `GET /projects/:projectSlug/history/:id/restore` - Built
+
+What restoring the entry would do to the record's secret sections now, as `{ sections: { reworded, returning, removed } }`: how many get the words they had then, how many come back after being deleted, and how many are removed because they were added since. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below, except that the version already being the current text is reported only by the `POST`.
+
 #### `POST /projects/:projectSlug/history/:id/restore` - Built
 
 Puts the texts an entry changed back to the version it left, and returns the new entry. Authors/GMs only; the route takes no body. The restore is a change like any other, so the text it replaces stays in the history and can be undone or restored in turn. Only the texts in `restorableTexts` change; the record's other fields keep their values.
 
-[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change is no longer shared with people it was shared with after that version, and a section that was deleted since comes back shared with nobody. A section added since is removed from the text.
+[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change is then shared with nobody, and so is a section that was deleted since. A section whose words stay the same stays shared as it is. A section added since is removed from the text. Undoing the restore brings back the replaced sections and whom they were shared with.
 
 | Status | When                                                                                                                                          |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400    | The entry changed no text that can be restored.                                                                                               |
 | 404    | The history no longer has the entry, or it belongs to another world.                                                                          |
-| 409    | The version is the current text, the record no longer exists, or the history no longer has the words of one of the version's secret sections. |
+| 409    | The version is the current text, the record no longer exists, or the history can't tell which words one of the version's secret sections had. |
 
 ---
 

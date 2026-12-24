@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ApiError, onWorldWrite } from "@/lib/api";
+import { fetchHistory } from "@/lib/history";
 import { isKnowledgePath } from "@/lib/knowledge";
 import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -48,14 +49,12 @@ export function HistorySection({
 
   useEffect(() => {
     let stale = false;
-    const qs = new URLSearchParams({
+    fetchHistory(projectSlug, {
       targetModel,
       targetId,
-      limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
-    });
-
-    api<HistoryListResponse>(`/projects/${projectSlug}/history?${qs}`)
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
       .then((res) => {
         if (stale) return;
         setData(res);

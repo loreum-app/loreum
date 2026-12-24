@@ -343,6 +343,12 @@ note and needs a maintenance window.
   sections were changed by an undo made in 0.16.0 can't always be restored:
   0.17.0 refuses when the history lacks a section's words.
 
+  0.16.0 also deletes old history by when an entry began, so it can delete an
+  entry that later saves extended while it keeps older changes. An incremental
+  export whose cursor is from before those saves then leaves the change out
+  without an error. After a rollback, run a full export of each world that is
+  backed up incrementally, and use its cursor from then on.
+
 - **0.16.0, map layers:** Expand-only migrations and no maintenance window.
   Until `MAP_LAYERS_ENABLED` is on, the API refuses to make a layer secret.
   Other changes to layers and regions work, and a layer that is already

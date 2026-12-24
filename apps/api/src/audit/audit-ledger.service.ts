@@ -22,11 +22,13 @@ import { VisibilityVersions } from "../world-access/visibility-versions";
 import {
   isPlayerEditableChange,
   PLAYER_SNAPSHOT_KEYS,
+  PLAYER_UNDO_REFUSED,
 } from "../world-access/player-edits";
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -147,7 +149,7 @@ export interface LedgerRecordInput {
    * entry when that entry is a sitting still open (see sittings.ts) and the
    * record is as the entry left it, and starts a new sitting otherwise. Only
    * for an UPDATE of one record, outside a batch or operation, that renames
-   * nothing.
+   * nothing and passes `before`, without which it can't be extended.
    */
   sitting?: {
     /**
@@ -1099,13 +1101,6 @@ export class AuditLedgerService {
   }
 
   /**
-   * Reverses the change an entry recorded and appends an UNDO entry, in one
-   * transaction. The entry is claimed with a conditional update first, so of
-   * two concurrent undo requests exactly one reverses the change. Undoing the
-   * first entry of an operation (a rename) also reverses the rest of it (the
-   * reference rewrites); every part is checked before anything changes.
-   */
-  /**
    * Throws unless a player may undo the entry: it opens its operation (or
    * stands alone), they alone made every entry of the operation, and each one is
    * an update of a character they may still
@@ -1115,12 +1110,13 @@ export class AuditLedgerService {
    * as an Author/GM that changed a status is refused, and one that changed
    * only the backstory undoes the way a player's own edit would.
    */
-  async assertPlayerMayUndo(
+  private async assertPlayerMayUndo(
+    db: Tx,
     projectId: string,
     entryId: string,
-    player: { userId: string; ownCharacterIds: ReadonlySet<string> },
+    player: UndoingPlayer,
   ): Promise<void> {
-    const entry = await this.prisma.ledgerEntry.findFirst({
+    const entry = await db.ledgerEntry.findFirst({
       where: { id: entryId, projectId },
       select: {
         operationId: true,
@@ -1142,7 +1138,7 @@ export class AuditLedgerService {
         "Players can undo only their own changes to their characters",
       );
     }
-    const group = await this.prisma.ledgerEntry.findMany({
+    const group = await db.ledgerEntry.findMany({
       where: {
         projectId,
         OR: [{ id: entryId }, { operationId: entry.operationId ?? entryId }],
@@ -1192,15 +1188,41 @@ export class AuditLedgerService {
     }
   }
 
-  async undo(viewer: WorldViewer, entryId: string, actor: AuditContext) {
+  /**
+   * Reverses the change an entry recorded and appends an UNDO entry, in one
+   * transaction. The entry is claimed with a conditional update first, so of
+   * two concurrent undo requests exactly one reverses the change. Undoing the
+   * first entry of an operation (a rename) also reverses the rest of it (the
+   * reference rewrites); every part is checked before anything changes.
+   *
+   * Pass `player` when a player undoes: only a change assertPlayerMayUndo
+   * accepts is undone. Any later refusal can name a record changed since that
+   * they can't see, so it becomes PLAYER_UNDO_REFUSED.
+   */
+  async undo(
+    viewer: WorldViewer,
+    entryId: string,
+    actor: AuditContext,
+    player?: UndoingPlayer,
+  ) {
     const projectId = viewer.project.id;
+    if (player) {
+      await this.assertPlayerMayUndo(this.prisma, projectId, entryId, player);
+    }
     // An undo can rename the world or change its visibility; the wiki pages
     // of the address it had then need their own refresh (see afterCommit).
     const wikiBefore = await this.prisma.project.findUnique({
       where: { id: projectId },
       select: { slug: true, visibility: true },
     });
-    const result = await this.undoEntry(viewer, entryId, actor);
+    const result = await this.undoEntry(viewer, entryId, actor, player).catch(
+      (error: unknown) => {
+        if (player && error instanceof HttpException) {
+          throw new ConflictException(PLAYER_UNDO_REFUSED);
+        }
+        throw error;
+      },
+    );
     // An undo writes its entries directly, not through record; afterCommit
     // finds its world by the transaction's entries and refreshes it.
     if (wikiBefore && wikiBefore.visibility !== "PRIVATE") {
@@ -1222,6 +1244,7 @@ export class AuditLedgerService {
     viewer: WorldViewer,
     entryId: string,
     actor: AuditContext,
+    player: UndoingPlayer | undefined,
   ) {
     const projectId = viewer.project.id;
     const retained = await this.retainedFilter(projectId);
@@ -1266,6 +1289,11 @@ export class AuditLedgerService {
       ]);
       for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
+      }
+      // Again under the lock: someone else's automatic save may have joined
+      // the entry since the first check.
+      if (player) {
+        await this.assertPlayerMayUndo(tx, projectId, entryId, player);
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
@@ -1892,6 +1920,12 @@ async function renameOf(
 
 type EntryRow = Awaited<ReturnType<Tx["ledgerEntry"]["findFirstOrThrow"]>>;
 
+/** A player who undoes a change, and the characters they play. */
+export interface UndoingPlayer {
+  userId: string;
+  ownCharacterIds: ReadonlySet<string>;
+}
+
 /** What the history never shows of an entry. */
 const ENTRY_OMIT = { restoreData: true, sittingOpenedAt: true } as const;
 
@@ -1935,6 +1969,7 @@ function assertCanBeSitting(
 ): void {
   if (
     input.operation !== "UPDATE" ||
+    !input.before ||
     !canHaveSittings(input.model) ||
     inOperation ||
     input.operationId !== undefined ||

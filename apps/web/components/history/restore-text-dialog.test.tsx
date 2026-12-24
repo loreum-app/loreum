@@ -1,5 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { HistoryEntry } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import { HistorySection } from "@/components/history-section";
@@ -43,14 +49,21 @@ const entry: HistoryEntry = {
 
 const RESTORE = "/projects/saltmere/history/entry1/restore";
 let restore: () => Promise<unknown>;
+let preview: () => Promise<unknown>;
+
+const sections = (reworded: number, returning: number, removed: number) => ({
+  sections: { reworded, returning, removed },
+});
 
 beforeEach(() => {
   restore = async () => entry;
+  preview = async () => sections(0, 0, 0);
   vi.mocked(api)
     .mockReset()
-    .mockImplementation(async (path) =>
-      path === RESTORE ? restore() : { entries: [entry], total: 1 },
-    );
+    .mockImplementation(async (path, init) => {
+      if (path !== RESTORE) return { entries: [entry], total: 1 };
+      return init?.method === "POST" ? restore() : preview();
+    });
 });
 
 const posts = () =>
@@ -69,12 +82,13 @@ async function openDialog(onUndone = vi.fn()) {
   return screen.findByRole("dialog", { name: "Restore this version?" });
 }
 
-const confirm = (dialog: HTMLElement) =>
-  fireEvent.click(
-    [...dialog.querySelectorAll("button")].find(
-      (button) => button.textContent === "Restore",
-    )!,
-  );
+const restoreButton = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: "Restore" });
+
+async function confirm(dialog: HTMLElement) {
+  await waitFor(() => expect(restoreButton(dialog)).toBeEnabled());
+  fireEvent.click(restoreButton(dialog));
+}
 
 it("shows the version and its writers, and restores nothing until confirmed", async () => {
   const dialog = await openDialog();
@@ -83,7 +97,6 @@ it("shows the version and its writers, and restores nothing until confirmed", as
   expect(screen.getByRole("region", { name: "Content" })).toHaveTextContent(
     "The tide comes in. [Secret section]",
   );
-  expect(dialog).toHaveTextContent("Its secret sections are restored too.");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(posts()).toEqual([]);
@@ -93,12 +106,12 @@ it("restores the version once confirmed, then reloads the history and the page",
   const onUndone = vi.fn();
   const dialog = await openDialog(onUndone);
 
-  confirm(dialog);
+  await confirm(dialog);
 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(posts()).toEqual([[RESTORE, { method: "POST" }]]);
   expect(onUndone).toHaveBeenCalledOnce();
-  await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(4));
 });
 
 it("keeps the dialog open with the reason when the version can't be restored", async () => {
@@ -107,10 +120,52 @@ it("keeps the dialog open with the reason when the version can't be restored", a
   };
   const dialog = await openDialog();
 
-  confirm(dialog);
+  await confirm(dialog);
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "This version is the current text.",
   );
   expect(dialog).toBeInTheDocument();
+});
+
+it("says what happens to each secret section before it can be confirmed", async () => {
+  let answer!: (value: unknown) => void;
+  preview = () => new Promise((resolve) => (answer = resolve));
+  const dialog = await openDialog();
+  expect(restoreButton(dialog)).toBeDisabled();
+
+  answer(sections(2, 1, 1));
+
+  await waitFor(() => expect(restoreButton(dialog)).toBeEnabled());
+  const list = within(dialog).getByRole("list", { name: "Secret sections" });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "2 secret sections get their earlier words back and will be shared with nobody.",
+    "1 secret section deleted since then comes back, shared with nobody.",
+    "1 secret section added since then is removed from the text.",
+  ]);
+});
+
+it("says nothing about secret sections when the restore changes none", async () => {
+  const dialog = await openDialog();
+
+  await waitFor(() => expect(restoreButton(dialog)).toBeEnabled());
+
+  expect(within(dialog).queryByRole("list")).toBeNull();
+  expect(dialog).not.toHaveTextContent("shared with nobody");
+});
+
+it("doesn't offer to restore a version the server says it can't", async () => {
+  preview = async () => {
+    throw new ApiError(409, null, "This version can't be restored.");
+  };
+  const dialog = await openDialog();
+
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "This version can't be restored.",
+  );
+  expect(restoreButton(dialog)).toBeDisabled();
 });

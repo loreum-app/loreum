@@ -86,10 +86,13 @@ export default function ChangeHistoryDocsPage() {
         replaces stays in the history. Only Authors/GMs can restore a text.
       </P>
       <P>
-        Secret sections come back with the words they had in that version.
-        People you shared a section with after that version lose access if its
-        words change, and a section deleted since then comes back shared with
-        nobody.
+        Secret sections go back to that version too. A section that gets its
+        earlier words back, or that was deleted since then, is shared with
+        nobody until you share it again. A section whose words stay the same
+        stays shared as it is. A section you added after that version is removed
+        from the text. The confirmation says which of these will happen, and
+        undoing the restore brings back the sections it replaced and whom you
+        shared them with.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

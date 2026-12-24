@@ -7,15 +7,13 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
-  HttpException,
-  ConflictException,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
+import type { RestorePreview } from "@loreum/types";
 import { AuditLedgerService } from "./audit-ledger.service";
-import { PLAYER_UNDO_REFUSED } from "../world-access/player-edits";
 import { auditContextFromUser } from "./audit.types";
 import { TextRestoreService } from "./text-restore.service";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -101,22 +99,15 @@ export class AuditController {
     @Param("id") id: string,
   ) {
     const player = await this.playerScope(viewer);
-    if (player) {
-      await this.auditLedger.assertPlayerMayUndo(viewer.project.id, id, {
+    const undone = await this.auditLedger.undo(
+      viewer,
+      id,
+      auditContextFromUser(user),
+      player && {
         userId: player.userId,
         ownCharacterIds: player.visibility.ownCharacters,
-      });
-    }
-    const undone = await this.auditLedger
-      .undo(viewer, id, auditContextFromUser(user))
-      .catch((error: unknown) => {
-        // A refusal can name a record changed since, which may be one the
-        // player can't see (a link rewritten by their rename).
-        if (player && error instanceof HttpException) {
-          throw new ConflictException(PLAYER_UNDO_REFUSED);
-        }
-        throw error;
-      });
+      },
+    );
     // A player gets the entry as their history shows it (findOne), through
     // the same field allow-list.
     const [entry] = await this.auditLedger.withoutHiddenPronouns(
@@ -132,6 +123,18 @@ export class AuditController {
       ],
     );
     return entry;
+  }
+
+  @WorldAccess("author")
+  @Get(":id/restore")
+  @ApiOperation({
+    summary: "What restoring an entry's texts would do to secret sections",
+  })
+  previewRestore(
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+  ): Promise<RestorePreview> {
+    return this.textRestore.preview(viewer.project.id, id);
   }
 
   @WorldAccess("author")

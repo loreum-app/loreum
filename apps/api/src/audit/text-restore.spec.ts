@@ -13,6 +13,7 @@ import type { HistoryEntry } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { VisibilityVersions } from "../world-access/visibility-versions";
 import {
   type Member,
   type Session,
@@ -376,6 +377,91 @@ describe("Restoring an older version of a text (integration)", () => {
       expect(await storedTides()).toBe("Open again.");
     });
 
+    it("gives each section its own words when two sections had each other's", async () => {
+      const both = (first: string, second: string) =>
+        saveTides({
+          content: text("Open.", marker("heir"), marker("map")),
+          sections: [
+            heir(first),
+            { id: id("map"), field: "content", body: second },
+          ],
+        });
+      await both("Red.", "Blue.");
+      const [redBlue] = await historyOf(tides);
+      await both("Blue.", "Red.");
+      const [blueRed] = await historyOf(tides);
+      await both("Now.", "Then.");
+      const words = async () =>
+        (await storedSections()).map((section) => section.body);
+
+      await restore(redBlue!.id).expect(200);
+      expect(await words()).toEqual(["Red.", "Blue."]);
+      await restore(blueRed!.id).expect(200);
+      expect(await words()).toEqual(["Blue.", "Red."]);
+    });
+
+    it("changes nothing when the history doesn't say which words a section had", async () => {
+      // A section without its marker: the version's digests can't be told
+      // apart by the text's markers.
+      const [article] = await prisma.loreArticle.findMany({
+        where: { projectId },
+      });
+      await prisma.textSection.create({
+        data: {
+          id: id("lost"),
+          projectId,
+          loreArticleId: article!.id,
+          field: "content",
+          body: "Vela is the heir.",
+        },
+      });
+      await saveTides({ content: text("Opened.", marker("heir")) });
+      const [version] = await historyOf(tides);
+      await saveTides({ sections: [heir("Vela is the heir.")] });
+      await saveTides({ content: text("Closed.", marker("heir")) });
+
+      const res = await restore(version!.id).expect(409);
+
+      expect(res.body.message).toBe(
+        "This version can't be restored: the history doesn't say which words one of its secret sections had.",
+      );
+      expect(await storedTides()).toContain("Closed.");
+    });
+
+    it("says beforehand what a restore does to the secret sections", async () => {
+      const version = await withHeir();
+      const preview = async (entryId: string) =>
+        (await api(dana, "get", `/history/${entryId}/restore`).expect(200))
+          .body;
+      await saveTides({ content: text("Opened.", marker("heir")) });
+      expect(await preview(version.id)).toEqual({
+        sections: { reworded: 0, returning: 0, removed: 0 },
+      });
+
+      await saveTides({
+        content: text("Opened.", marker("heir"), marker("map")),
+        sections: [
+          heir("There is an heir."),
+          { id: id("map"), field: "content", body: "The map." },
+        ],
+      });
+      expect(await preview(version.id)).toEqual({
+        sections: { reworded: 1, returning: 0, removed: 1 },
+      });
+
+      await saveTides({
+        content: "Open.",
+        sections: [
+          heir("There is an heir."),
+          { id: id("map"), field: "content", body: "The map." },
+        ],
+      });
+      expect(await preview(version.id)).toEqual({
+        sections: { reworded: 0, returning: 1, removed: 0 },
+      });
+      expect(await storedTides()).toBe("Open.");
+    });
+
     describe("read by a player", () => {
       let mira: Member;
 
@@ -383,23 +469,76 @@ describe("Restoring an older version of a text (integration)", () => {
         mira = await fixture.join(dana, slug, "PLAYER", "Mira");
       });
 
-      const share = () =>
+      const share = (grant: object) =>
         prisma.knowledgeGrant.create({
-          data: {
-            projectId,
-            sectionId: id("heir"),
-            audience: "MEMBER",
-            memberId: mira.memberId,
-          },
+          data: { projectId, sectionId: id("heir"), ...grant } as never,
         });
-      const read = async () =>
-        (await api(mira, "get", "/lore/tides").expect(200)).body
+      const read = async (session: Session = mira) =>
+        (await api(session, "get", "/lore/tides").expect(200)).body
           .content as string;
+      /** A version made while the section was already shared. */
+      const versionSharedWith = async (grant: object) => {
+        await share(grant);
+        await saveTides({ content: text("Opened.", marker("heir")) });
+        return (await historyOf(tides))[0]!;
+      };
+      const reword = (body: string) => saveTides({ sections: [heir(body)] });
 
-      it("stops sharing a section with someone it was shared with after those words were replaced", async () => {
+      it("shares a section with nobody once its words change, until the restore is undone", async () => {
         const version = await withHeir();
-        await saveTides({ sections: [heir("There is an heir.")] });
-        await share();
+        await reword("There is an heir.");
+        await share({ audience: "MEMBER", memberId: mira.memberId });
+        expect(await read()).toContain("There is an heir.");
+
+        const restored = await restore(version.id).expect(200);
+
+        expect(await read()).not.toContain("heir");
+        expect(await prisma.knowledgeGrant.count()).toBe(0);
+        await api(dana, "post", `/history/${restored.body.id}/undo`).expect(
+          200,
+        );
+        expect(await read()).toContain("There is an heir.");
+      });
+
+      it("keeps sharing a section whose words don't change", async () => {
+        const version = await withHeir();
+        await share({ audience: "ALL_PLAYERS" });
+        await saveTides({ content: text("Closed.", marker("heir")) });
+
+        await restore(version.id).expect(200);
+
+        expect(await read()).toContain("Open.");
+        expect(await read()).toContain("Kael is the heir.");
+      });
+
+      // In each case the section was shared before its words were replaced, and
+      // the reader is someone who could never read the replaced words.
+
+      it("doesn't show replaced words to a player who joined later", async () => {
+        const version = await versionSharedWith({ audience: "ALL_PLAYERS" });
+        await reword("There is an heir.");
+        const noor = await fixture.join(dana, slug, "PLAYER", "Noor");
+        expect(await read(noor)).toContain("There is an heir.");
+
+        await restore(version.id).expect(200);
+
+        expect(await read(noor)).not.toContain("heir");
+      });
+
+      it("doesn't show replaced words to the player a character was given to later", async () => {
+        const kael = await api(dana, "post", "/entities", {
+          type: "CHARACTER",
+          name: "Kael",
+        }).expect(201);
+        const entityId = kael.body.id as string;
+        const version = await versionSharedWith({
+          audience: "CHARACTER",
+          characterId: entityId,
+        });
+        await reword("There is an heir.");
+        await prisma.characterAssignment.create({
+          data: { projectId, entityId, memberId: mira.memberId },
+        });
         expect(await read()).toContain("There is an heir.");
 
         await restore(version.id).expect(200);
@@ -407,20 +546,53 @@ describe("Restoring an older version of a text (integration)", () => {
         expect(await read()).not.toContain("heir");
       });
 
-      it("keeps sharing a section with someone who could read those words", async () => {
-        await share();
-        await saveTides({ content: text("Opened.", marker("heir")) });
+      it("doesn't show words written and replaced while a player was removed to that player", async () => {
+        await share({ audience: "ALL_PLAYERS" });
+        await api(dana, "delete", `/members/${mira.memberId}`).expect(204);
+        await reword("Kael fled.");
         const [version] = await historyOf(tides);
-        await saveTides({ sections: [heir("There is an heir.")] });
-        // The version changed only the open text; the one before the section
-        // changed is restored with its words.
-        await saveTides({
-          content: text("Closed.", marker("heir")),
-        });
+        await reword("There is an heir.");
+        const link = await api(dana, "post", "/members/invites", {
+          role: "PLAYER",
+          email: mira.email,
+          expiresInDays: 7,
+        }).expect(201);
+        const token = new URL(link.body.url).pathname.split("/").pop()!;
+        await fixture
+          .as(mira, "post", `/v1/invites/${token}/accept`)
+          .expect(201);
+        expect(await read()).toContain("There is an heir.");
 
         await restore(version!.id).expect(200);
 
-        expect(await read()).toContain("Kael is the heir.");
+        expect(await read()).not.toContain("Kael fled.");
+      });
+
+      it("doesn't show words replaced before the players' present reached the section", async () => {
+        const event = await prisma.timelineEvent.create({
+          data: { projectId, name: "The crowning", date: "300", sortOrder: 1 },
+        });
+        await prisma.project.update({
+          where: { id: projectId },
+          data: { playersNowSet: true, playersNowDate: "200" },
+        });
+        const version = await versionSharedWith({
+          audience: "ALL_PLAYERS",
+          fromSet: true,
+          fromEventId: event.id,
+        });
+        expect(await read()).not.toContain("heir");
+        await reword("There is an heir.");
+        await prisma.project.update({
+          where: { id: projectId },
+          data: { playersNowDate: null, playersNowEventId: event.id },
+        });
+        await module.get(VisibilityVersions).changed(projectId);
+        expect(await read()).toContain("There is an heir.");
+
+        await restore(version.id).expect(200);
+
+        expect(await read()).not.toContain("heir");
       });
 
       it("refuses the player, whatever the entry", async () => {
@@ -431,6 +603,14 @@ describe("Restoring an older version of a text (integration)", () => {
         const missing = await restore("no-such-entry", mira).expect(403);
 
         expect(real.body).toEqual(missing.body);
+        for (const entryId of [version.id, "no-such-entry"]) {
+          const preview = await api(
+            mira,
+            "get",
+            `/history/${entryId}/restore`,
+          ).expect(403);
+          expect(preview.body).toEqual(real.body);
+        }
         expect(await storedTides()).toContain("Now.");
       });
     });
