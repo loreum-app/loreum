@@ -193,7 +193,7 @@ export function TextTogether({
           message={openingMessage(state).text}
           stuck={openingMessage(state).problem}
           onRetry={text.connectNow}
-          onUseForm={onUseForm}
+          onUseForm={() => leave(onUseForm)}
         />
       )}
 
@@ -252,7 +252,7 @@ export function TextTogether({
                 variant="ghost"
                 onClick={() => {
                   // Markdown that can't be written has to be changed first.
-                  if (text.writeWords() === null) onDone();
+                  if (text.writeWords() === null) leave(onDone);
                 }}
               >
                 Close anyway

@@ -30,6 +30,7 @@ import {
   TIDES,
   typeParagraph,
 } from "@/lib/testing/co-editing-server";
+import { UnsavedChangesDialog } from "../unsaved-changes-dialog";
 import { EditedTogether } from "./edited-together";
 // Loaded before the first test, whose time the download would count against.
 import "./text-together";
@@ -114,6 +115,7 @@ function show({
             </section>
           )}
         </EditedTogether>
+        <UnsavedChangesDialog />
       </ProjectProvider>
     </MembershipProvider>,
   );
@@ -344,6 +346,34 @@ describe("when a save doesn't get through", () => {
       "Readers don't see your last changes yet. You can close the text and go on later.",
     );
     press("Close anyway");
+
+    await screen.findByText("Read view");
+  });
+
+  it("asks before closing the text while only the page has some of the words", async () => {
+    show();
+    const editor = await openEditor();
+    type(editor, "Gulls cry.");
+    await waitFor(() => expect(server.text).toContain("Gulls cry."));
+    act(() =>
+      server.typeElsewhere((document) => {
+        const fragment = document.getXmlFragment(COLLAB_FRAGMENT);
+        fragment.delete(fragment.length - 1, 1);
+      }),
+    );
+    await wordsToCopy();
+    server.unsaved = { reason: "too_long", message: "This text is too long." };
+    type(editor, "Too much.");
+    await waitFor(() => expect(server.text).toContain("Too much."));
+    press("Done");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Close anyway" }),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    expect((await wordsToCopy()).value).toBe("Gulls cry.");
+    press("Close anyway");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
 
     await screen.findByText("Read view");
   });

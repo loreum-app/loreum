@@ -36,7 +36,10 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
-import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import {
+  confirmNavigation,
+  useUnsavedChangesGuard,
+} from "@/lib/unsaved-changes";
 import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -306,9 +309,17 @@ export default function WriteScenePage() {
     );
   }, [base, params.sceneId]);
 
+  // Set once the text is saved. The effect runs after the render in which its
+  // guard went, so it asks only about words that no save covers.
+  const [destination, setDestination] = useState<{ href: string } | null>(null);
+  useEffect(() => {
+    if (destination) confirmNavigation(() => router.push(destination.href));
+  }, [destination, router]);
   const goTo = async (sceneId: string) => {
     if (await save()) {
-      router.push(`${base}/works/${params.workSlug}/scenes/${sceneId}`);
+      setDestination({
+        href: `${base}/works/${params.workSlug}/scenes/${sceneId}`,
+      });
     }
   };
 
