@@ -92,7 +92,7 @@ const show = async (props: Partial<Parameters<typeof WorldProvider>[0]> = {}) =>
     </WorldProvider>,
   );
 const button = (name: string) => screen.getByRole("button", { name });
-const choose = async (field: string, option: string) => {
+const choose = async (field: string, option: string | RegExp) => {
   fireEvent.click(await screen.findByLabelText(field));
   fireEvent.click(await screen.findByRole("button", { name: option }));
 };
@@ -172,7 +172,7 @@ describe("the voice and translation page", () => {
       screen.queryByRole("button", { name: "Download spreadsheet" }),
     ).toBeNull();
 
-    await choose("Language", "French fr");
+    await choose("Language", /^French/);
 
     expect(
       await screen.findByText(/5 translated, 1 out of date\./),

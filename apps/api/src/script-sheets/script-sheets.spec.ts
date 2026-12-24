@@ -15,7 +15,6 @@ const SWEAR = clientId("lineswear");
 const THANKS = clientId("linethanks");
 const TIDE = clientId("linetide");
 const LEAVES = clientId("lineleaves");
-const HUM = clientId("linehum");
 const ARRIVE = clientId("cardarrive");
 const TALK = clientId("cardtalk");
 const DECIDE = clientId("carddecide");

@@ -174,6 +174,16 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Credential management: a connection must not revoke connections.",
   "POST projects/:slug/export/image-links":
     "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
+  "POST projects/:projectSlug/script-sheets/marks":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "POST projects/:projectSlug/script-sheets/translations/review":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "POST projects/:projectSlug/script-sheets/translations":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "DELETE projects/:projectSlug/script-sheets/recorded":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
+  "DELETE projects/:projectSlug/script-sheets/languages/:language":
+    "Voice scripts and translations are spreadsheet files that MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
   "PUT me/profile": "Account-level: the owner's public profile.",
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",
