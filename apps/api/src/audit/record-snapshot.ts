@@ -708,6 +708,47 @@ function mainRowOf(snapshot: RecordSnapshot): Row {
   return row;
 }
 
+/** The record's own row, without its extension or links. */
+export function recordRowOf(
+  snapshot: RecordSnapshot,
+): Readonly<Record<string, unknown>> {
+  return mainRowOf(snapshot);
+}
+
+/** "lore article": what messages call this kind of record. */
+export function recordNoun(model: LedgerModel): string {
+  return NOUN[MAIN_TABLE[model]][0];
+}
+
+/** Writes fields of the record's own row. The caller holds its lock. */
+export async function updateRecordRow(
+  tx: Tx,
+  model: LedgerModel,
+  targetId: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  const table = MAIN_TABLE[model];
+  await db(tx, table).updateMany({
+    where: { [singleKey(table)]: targetId },
+    data,
+  });
+}
+
+/** Which of these records of one kind still exist. */
+export async function existingRecords(
+  tx: Tx,
+  model: LedgerModel,
+  targetIds: string[],
+): Promise<Set<string>> {
+  const table = MAIN_TABLE[model];
+  const key = singleKey(table);
+  const rows = await db(tx, table).findMany({
+    where: { [key]: { in: targetIds } },
+    select: { [key]: true },
+  });
+  return new Set(rows.map((row) => String(row[key])));
+}
+
 function keyWhere(table: Table, row: Row): Row {
   return Object.fromEntries(TABLE_KEY[table].map((k) => [k, row[k]]));
 }
@@ -2995,6 +3036,73 @@ async function restoreInPlace(
       ],
     },
   });
+}
+
+/**
+ * The record as it was before an entry that another change is about to
+ * extend: what the entry's undo writes back (`replaced`), and for everything
+ * the entry left alone, the record as the new change found it (`found`).
+ */
+export function stateBefore(
+  replaced: RecordSnapshot,
+  found: RecordSnapshot,
+): RecordSnapshot {
+  const sets = ownedSets(found.model, found.targetId);
+  const rows: TableRows = { ...found.rows };
+  for (const [name, list] of Object.entries(replaced.rows)) {
+    const table = name as Table;
+    const [row] = list ?? [];
+    // Restore data leaves out some columns that a change didn't move (see
+    // compactForStorage).
+    rows[table] =
+      table in sets || !row ? list : [{ ...found.rows[table]?.[0], ...row }];
+  }
+  return {
+    ...replaced,
+    rows,
+    labels: { ...found.labels, ...replaced.labels },
+  };
+}
+
+/** Whether two history views of a record are the same, however stored. */
+export function sameView(a: unknown, b: unknown): boolean {
+  // Postgres orders the keys of stored JSON its own way.
+  const canonical = (value: unknown) =>
+    JSON.stringify(value ?? null, (_key, inner: unknown) =>
+      inner && typeof inner === "object" && !Array.isArray(inner)
+        ? Object.fromEntries(
+            Object.entries(inner).sort(([x], [y]) => (x < y ? -1 : 1)),
+          )
+        : inner,
+    );
+  return canonical(a) === canonical(b);
+}
+
+/**
+ * The secret sections an undo replaced, as restore data for its UNDO entry:
+ * the only place their words are kept, for restoring the version that was
+ * undone. Null when the undo left them alone or the record is gone.
+ */
+export function sectionsReplaced(
+  before: RecordSnapshot | null,
+  after: RecordSnapshot | null,
+): RecordSnapshot | null {
+  const was = before?.rows.textSection;
+  if (!before || !after || !was?.length) return null;
+  if (
+    canonicalRows({ textSection: was }) ===
+    canonicalRows({ textSection: after.rows.textSection ?? [] })
+  ) {
+    return null;
+  }
+  return {
+    model: before.model,
+    targetId: before.targetId,
+    rows: { textSection: was },
+    cascade: {},
+    pointers: [],
+    labels: {},
+  };
 }
 
 /** Rows keyed by id, in a form that compares equal for the same content. */

@@ -106,6 +106,40 @@ describe("Change history retention on the Free plan (integration)", () => {
     expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(100);
   });
 
+  it("keeps an entry that automatic saves extended after the oldest kept change", async () => {
+    await seed(110, 0, "recent");
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000);
+    const sitting = (targetId: string, lastChangedAt: Date) => ({
+      projectId,
+      operation: "UPDATE" as const,
+      targetModel: "LoreArticle",
+      targetId,
+      actorType: "user",
+      actorId: userId,
+      createdAt: minutesAgo(8 * 24 * 60),
+      sittingOpenedAt: minutesAgo(8 * 24 * 60),
+      lastChangedAt,
+    });
+    await prisma.ledgerEntry.createMany({
+      data: [
+        sitting("went-on", minutesAgo(1)),
+        sitting("ended", minutesAgo(8 * 24 * 60 - 200)),
+      ],
+    });
+
+    const { entries } = await ledger.findByProject(projectId, { limit: 200 });
+    const pruned = await ledger.pruneForProject(projectId);
+
+    const kept = (targetIds: string[]) =>
+      targetIds.filter((targetId) => !targetId.startsWith("recent"));
+    expect(entries).toHaveLength(111);
+    expect(kept(entries.map((entry) => entry.targetId))).toEqual(["went-on"]);
+    expect(pruned).toBe(1);
+    const left = await prisma.ledgerEntry.findMany({ where: { projectId } });
+    expect(kept(left.map((entry) => entry.targetId))).toEqual(["went-on"]);
+  });
+
   it("keeps everything inside the window when that is more than 100", async () => {
     await seed(300, 1, "week");
     await seed(40, 20, "old");

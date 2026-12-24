@@ -17,6 +17,7 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { AuditLedgerService } from "./audit-ledger.service";
 import { PLAYER_UNDO_REFUSED } from "../world-access/player-edits";
 import { auditContextFromUser } from "./audit.types";
+import { TextRestoreService } from "./text-restore.service";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
@@ -26,7 +27,10 @@ import { readerUserId, type WorldViewer } from "../world-access/world-viewer";
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class AuditController {
-  constructor(private auditLedger: AuditLedgerService) {}
+  constructor(
+    private auditLedger: AuditLedgerService,
+    private textRestore: TextRestoreService,
+  ) {}
 
   /** A player's view of the history: their own entries they may still see. */
   private async playerScope(viewer: WorldViewer) {
@@ -125,6 +129,30 @@ export class AuditController {
               player,
             )
           : undone,
+      ],
+    );
+    return entry;
+  }
+
+  @WorldAccess("author")
+  @Post(":id/restore")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Restore the texts a ledger entry changed to how it left them",
+  })
+  async restore(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+  ) {
+    const [entry] = await this.auditLedger.withoutHiddenPronouns(
+      viewer.project.id,
+      [
+        await this.textRestore.restore(
+          viewer.project.id,
+          id,
+          auditContextFromUser(user),
+        ),
       ],
     );
     return entry;

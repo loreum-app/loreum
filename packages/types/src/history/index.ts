@@ -65,6 +65,12 @@ export interface HistoryPerson {
   name: string;
 }
 
+/** A long text of a record: its field in the snapshots, and its label. */
+export interface HistoryText {
+  field: string;
+  label: string;
+}
+
 /** An entry of GET /projects/:slug/history. */
 export interface HistoryEntry {
   id: string;
@@ -89,6 +95,23 @@ export interface HistoryEntry {
    * recorded and its user, key, or connection was deleted.
    */
   person: HistoryPerson | null;
+  /**
+   * Everyone whose changes the entry holds, in the order they joined in: the
+   * people who wrote in a text while its automatic saves extended the entry,
+   * or `person` alone. Accounts deleted since are left out.
+   */
+  contributors: HistoryPerson[];
+  /**
+   * When automatic saves last extended the entry; null for a change made once,
+   * at createdAt.
+   */
+  lastChangedAt: string | null;
+  /**
+   * The texts POST .../history/:id/restore puts back to how this entry left
+   * them. Empty when the entry changed no text, is the record's latest, or the
+   * record is gone, and always for a player.
+   */
+  restorableTexts: HistoryText[];
   /** Flat display snapshots of the record before and after the change. */
   beforeData: Record<string, unknown> | null;
   afterData: Record<string, unknown> | null;

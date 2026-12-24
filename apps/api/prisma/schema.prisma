@@ -1955,6 +1955,16 @@ model LedgerEntry {
   /// key or connection. Null on entries written before the column existed.
   actorUserId String?
 
+  /// Set on an entry that automatic saves of one text extend (a sitting):
+  /// when the first of them was made. Null on every other entry.
+  sittingOpenedAt    DateTime?
+  /// When a sitting's latest save was made. Null on every other entry, whose
+  /// change was made at createdAt.
+  lastChangedAt      DateTime?
+  /// Everyone whose changes a sitting holds, each once, actorUserId included.
+  /// Empty on every other entry, whose one author is actorUserId.
+  contributorUserIds String[]  @default([])
+
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, createdAt])

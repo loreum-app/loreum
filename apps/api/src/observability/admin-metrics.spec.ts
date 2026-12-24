@@ -141,6 +141,37 @@ describe("Admin metrics (integration)", () => {
     });
   }
 
+  it("counts everyone who wrote in one history entry as someone who made changes", async () => {
+    const admin = await signInAdmin();
+    const [ada, ben] = await Promise.all(
+      ["ada", "ben"].map((name) =>
+        createAuthenticatedUser(prisma, module, {
+          email: `${name}@example.com`,
+        }),
+      ),
+    );
+    const world = await prisma.project.create({
+      data: { name: "Shared", slug: "shared", ownerId: ada!.user.id },
+    });
+    await prisma.ledgerEntry.create({
+      data: {
+        projectId: world.id,
+        operation: "UPDATE",
+        targetModel: "LoreArticle",
+        targetId: "tides",
+        actorType: "user",
+        actorId: ada!.user.id,
+        actorUserId: ada!.user.id,
+        contributorUserIds: [ada!.user.id, ben!.user.id],
+        createdAt: new Date(NOW.getTime() - 60 * 60_000),
+      },
+    });
+
+    const res = await getMetrics(admin.cookie).expect(200);
+
+    expect(res.body.usersWhoMadeChanges.last7Days.current).toBe(2);
+  });
+
   it("refuses an anonymous request with 401", async () => {
     await getMetrics().expect(401);
   });

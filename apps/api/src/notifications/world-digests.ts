@@ -14,6 +14,7 @@ import { AppConfig } from "../config/app.config";
 import { OutboundMail, type OutgoingMessage } from "../mail/outbound-mail";
 import { isAuthorRole } from "../members/member-abilities";
 import { PrismaService } from "../prisma/prisma.service";
+import { SITTING_MAX_MS } from "../audit/sittings";
 import {
   readableRecords,
   recordKey,
@@ -517,9 +518,12 @@ export class WorldDigests {
   }
 
   /**
-   * Changes other people made. An author reads the whole history, so every
-   * operation counts. A player or reader has no history of others' changes,
-   * so only those to what they can read count (see readerSeesChange).
+   * Changes other people made. An entry that automatic saves extended counts
+   * once, when its last save was made, for everyone but a person who wrote it
+   * alone; who saved it when isn't kept, so all its other writers count. An
+   * author reads the whole history, so every operation counts. A player or
+   * reader has no history of others' changes, so only those to what they can
+   * read count (see readerSeesChange).
    */
   private async newChanges(
     viewer: WorldViewer,
@@ -527,30 +531,51 @@ export class WorldDigests {
   ): Promise<{ changes: number; changedBy: number }> {
     const me = viewer.principal.userId;
     const projectId = viewer.project.id;
+    // The earliest an entry changed after during.gt can have been made, which
+    // lets both queries use the index on createdAt.
+    const madeAfter = new Date(during.gt.getTime() - SITTING_MAX_MS);
     if (isAuthorRole(viewer)) {
       const [row] = await this.prisma.$queryRaw<
         { changes: number; changedBy: number }[]
       >`
-        SELECT COUNT(DISTINCT COALESCE("operationId", "id"))::int AS "changes",
-          COUNT(DISTINCT "actorUserId")::int AS "changedBy"
-        FROM "ledger_entries"
-        WHERE "projectId" = ${projectId}
-          AND "createdAt" > ${during.gt} AND "createdAt" <= ${during.lte}
-          AND "actorUserId" <> ${me}`;
+        SELECT COUNT(DISTINCT COALESCE(l."operationId", l."id"))::int AS "changes",
+          COUNT(DISTINCT writer."userId")::int AS "changedBy"
+        FROM "ledger_entries" l
+        CROSS JOIN LATERAL unnest(
+          CASE WHEN cardinality(l."contributorUserIds") > 0
+            THEN l."contributorUserIds" ELSE ARRAY[l."actorUserId"] END
+        ) AS writer("userId")
+        WHERE l."projectId" = ${projectId}
+          AND l."createdAt" > ${madeAfter} AND l."createdAt" <= ${during.lte}
+          AND COALESCE(l."lastChangedAt", l."createdAt") > ${during.gt}
+          AND COALESCE(l."lastChangedAt", l."createdAt") <= ${during.lte}
+          AND writer."userId" <> ${me}`;
       return row!;
     }
     const entries = await this.prisma.ledgerEntry.findMany({
       where: {
         projectId,
-        createdAt: during,
         targetModel: { in: READER_CHANGE_MODELS },
-        // Also leaves out entries without a person.
-        actorUserId: { not: me },
+        OR: [
+          {
+            createdAt: during,
+            lastChangedAt: null,
+            // Also leaves out entries without a person.
+            actorUserId: { not: me },
+          },
+          {
+            createdAt: { gt: madeAfter, lte: during.lte },
+            lastChangedAt: during,
+            // Each writer is listed once, so this is someone who wrote alone.
+            NOT: { contributorUserIds: { equals: [me] } },
+          },
+        ],
       },
       select: {
         id: true,
         operationId: true,
         actorUserId: true,
+        contributorUserIds: true,
         targetModel: true,
         targetId: true,
         beforeData: true,
@@ -572,7 +597,13 @@ export class WorldDigests {
     );
     return {
       changes: new Set(seen.map((entry) => entry.operationId ?? entry.id)).size,
-      changedBy: new Set(seen.map((entry) => entry.actorUserId)).size,
+      changedBy: new Set(
+        seen
+          .flatMap(({ actorUserId, contributorUserIds }) =>
+            contributorUserIds.length ? contributorUserIds : [actorUserId],
+          )
+          .filter((userId) => userId !== me),
+      ).size,
     };
   }
 }

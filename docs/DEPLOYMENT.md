@@ -328,6 +328,21 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.17.0, history sittings:** An expand-only migration and no maintenance
+  window. `20270216000000_ledger_sittings` adds `contributorUserIds`,
+  `lastChangedAt`, and `sittingOpenedAt` to `ledger_entries`, without
+  rewriting the table. It gives up after waiting 5 seconds for a lock, and
+  then changes nothing. If it fails with "canceling statement due to lock
+  timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270216000000_ledger_sittings`
+  and then the migrations again.
+
+  0.16.0 ignores the new columns, so after a rollback a history entry that
+  several people wrote names only the person who began it, and shows that
+  person the others' changes when they are a player. A text whose secret
+  sections were changed by an undo made in 0.16.0 can't always be restored:
+  0.17.0 refuses when the history lacks a section's words.
+
 - **0.16.0, map layers:** Expand-only migrations and no maintenance window.
   Until `MAP_LAYERS_ENABLED` is on, the API refuses to make a layer secret.
   Other changes to layers and regions work, and a layer that is already

@@ -1355,7 +1355,8 @@ export class ProjectExportService {
    * A fingerprint of the project as this snapshot sees it, the same for a
    * full and an incremental request, so a client that has applied its last
    * export can send that export's ETag with its new cursor. A write recorded
-   * in history changes the set of entries the snapshot sees, and the counts
+   * in history adds an entry to those the snapshot sees, or gives the entry it
+   * extends (an automatic save) its own transaction id, and the counts
    * and last-update times catch writes that history does not record, such
    * as image uploads and stored resized copies. The set is digested whole,
    * not by its newest entry, so a write whose transaction commits late, with
@@ -1370,7 +1371,8 @@ export class ProjectExportService {
     const inProject = { projectId };
     const [history] = await tx.$queryRaw<{ entries: number; digest: string }[]>`
       SELECT count(*)::int AS entries,
-             coalesce(bit_xor(hashtextextended(id, 0)), 0)::text AS digest
+             coalesce(bit_xor(hashtextextended(
+               concat_ws(':', id, "xactId"), 0)), 0)::text AS digest
         FROM ledger_entries
        WHERE "projectId" = ${projectId}`;
     const project = await tx.project.findUniqueOrThrow({

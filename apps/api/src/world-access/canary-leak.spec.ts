@@ -5,6 +5,7 @@ import { DiscoveryService } from "@nestjs/core";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
 import { ApiKeysService } from "../api-keys/api-keys.service";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   cleanDatabase,
@@ -20,8 +21,9 @@ import { WORLD_ACCESS, type WorldRouteAccess } from "./world-access.decorator";
  * kind, the `secrets` field, secret other names and status changes, what
  * the story cutoff hides, relationships that are secret or reach a secret
  * record, a secret record's gallery caption, text that links to a hidden
- * record, the authors' history, secret sections in every field that can hold
- * one, comments and notes about hidden records, and a map's secret layer with
+ * record, the authors' history, a history entry the player and an author both
+ * wrote in, secret sections in every field that can hold one and one restored
+ * from history, comments and notes about hidden records, and a map's secret layer with
  * a pin, routes, and a region on it. Grants of those records to
  * someone else, or from a point in the story the players haven't reached,
  * change none of that. The test then calls every GET route found in the route table
@@ -865,6 +867,36 @@ describe("Canary leak test (integration)", () => {
         })),
       });
     };
+    // A draft of the player's character that the player began while an author
+    // and the owner went on with, extending one history entry. Its words are
+    // gone from the character since.
+    for (const [writer, backstory] of [
+      [player, "Kael grew up at sea."],
+      [owner, `Kael is the ${CANARY} obsidian heir.`],
+    ] as const) {
+      await module
+        .get(AuditLedgerService)
+        .transact({ type: "user", id: writer.userId }, async (tx, ledger) => {
+          const before = await ledger.capture(
+            projectId,
+            "Entity",
+            kael.id,
+            "update",
+          );
+          await tx.entity.update({
+            where: { id: kael.id },
+            data: { backstory },
+          });
+          await ledger.record({
+            projectId,
+            operation: "UPDATE",
+            model: "Entity",
+            targetId: kael.id,
+            before,
+            sitting: { contributorUserIds: [] },
+          });
+        });
+    }
     await sectioned("/entities/vela", ["description"], "vela");
     await sectioned("/entities/vela", ["backstory", "notes"], "vela");
     await sectioned(
@@ -873,6 +905,23 @@ describe("Canary leak test (integration)", () => {
       "kael",
     );
     await sectioned("/lore/harbor-tales", ["content"], "tales");
+    // Replaced by open text, then restored with its section.
+    const withSection = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, targetModel: "LoreArticle", operation: "UPDATE" },
+      orderBy: { sequence: "desc" },
+    });
+    const { sections } = (
+      await as(owner, "get", `${world}/lore/harbor-tales`).expect(200)
+    ).body as { sections: { id: string; field: string; body: string }[] };
+    await patch("/lore/harbor-tales", {
+      content: "Sailors whisper of [[Hidden Ally]].",
+      sections: sections.map(({ id, field, body }) => ({ id, field, body })),
+    });
+    await as(
+      owner,
+      "post",
+      `${world}/history/${withSection.id}/restore`,
+    ).expect(200);
     await sectioned(`/timeline/${harvest.id}`, ["description"], "harvest");
     // Known only to someone else, or later than the players' present.
     for (const { id } of await prisma.textSection.findMany({
@@ -1229,6 +1278,23 @@ describe("Canary leak test (integration)", () => {
       otherPlayer: [false, false],
     });
     expect(tool.text).toContain(SECTION_WORD);
+  });
+
+  it("answers a player's restore of any history entry alike, changing nothing", async () => {
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { projectId },
+      select: { id: true },
+    });
+    const restore = (entryId: string) =>
+      as(player, "post", `/v1/projects/${slug}/history/${entryId}/restore`);
+    const missing = await restore("no-such-entry").expect(403);
+    for (const { id } of entries) {
+      const res = await restore(id).expect(403);
+      expect(res.body).toEqual(missing.body);
+    }
+    expect(await prisma.ledgerEntry.count({ where: { projectId } })).toBe(
+      entries.length,
+    );
   });
 
   it("shows the public no canary and nothing revealed to players through any public wiki route", async () => {
