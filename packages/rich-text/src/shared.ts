@@ -1,7 +1,7 @@
 import type { AnyExtension } from "@tiptap/core";
 import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
-import { prosemirrorToYXmlFragment, ySyncPluginKey } from "@tiptap/y-tiptap";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type { XmlFragment } from "yjs";
 import { SECTION } from "./secret-sections.js";
 import { RichTextError } from "./errors.js";
@@ -11,6 +11,8 @@ import {
   assertShareable,
   readChildren,
 } from "./shared-content.js";
+import { SharedEditing } from "./shared-editing.js";
+import { writeShared } from "./shared-write.js";
 
 export { SHARED_DOCUMENT_LIMITS } from "./shared-content.js";
 export {
@@ -37,16 +39,24 @@ function isSharedChange(tr: Transaction): boolean {
 export function sharedDocumentExtensions({
   sections,
 }: Pick<DocumentOptions, "sections"> = {}): AnyExtension[] {
-  return documentExtensions({ sections, isSharedChange });
+  return [...documentExtensions({ sections, isSharedChange }), SharedEditing];
 }
 
 /**
- * Makes `fragment` hold `doc`, a document of the shared schema. Throws
- * RichTextError, and writes nothing, when `doc` is too large to share.
+ * Makes `fragment` hold `doc`, a document of the shared schema read from
+ * Markdown. Only what differs is written, down to the words, so what other
+ * authors change at the same time is kept, and a secret section's element is
+ * only ever used for the section with its id. Empty paragraphs, which
+ * Markdown can't hold, stay.
+ *
+ * What the fragment has and `doc` doesn't is deleted. So write into a copy
+ * that holds the text `doc` was changed from, and merge the update into the
+ * document that authors have open. Throws RichTextError, and writes nothing,
+ * when `doc` is too large to share.
  */
 export function writeSharedDocument(fragment: XmlFragment, doc: PMNode): void {
   assertShareable(doc);
-  prosemirrorToYXmlFragment(doc, fragment);
+  writeShared(fragment, doc, { keepEmptyParagraphs: true });
 }
 
 /**

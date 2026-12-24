@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Editor } from "@tiptap/core";
+import { Editor } from "@tiptap/core";
+import { Collaboration } from "@tiptap/extension-collaboration";
 import * as Y from "yjs";
 import { serializeSections } from "./markdown.js";
 import { sectionMarker, type DraftSection } from "./section-markers.js";
@@ -7,6 +8,7 @@ import {
   SHARED_DOCUMENT_LIMITS,
   readSharedDocument,
   repairSharedDocument,
+  sharedDocumentExtensions,
   writeSharedDocument,
 } from "./shared.js";
 import { FEAST, FEAST_LINE, section } from "./test-samples.js";
@@ -297,6 +299,18 @@ describe("two secret sections with one id", () => {
 
 describe("an author's editor on a damaged document", () => {
   const editorText = (editor: Editor) => editor.state.doc.textContent;
+
+  it("can't be opened in a way that would delete damaged content", () => {
+    expect(
+      () =>
+        new Editor({
+          extensions: [
+            ...sharedDocumentExtensions(),
+            Collaboration.configure({ document: new Y.Doc(), field: FIELD }),
+          ],
+        }),
+    ).toThrow("onInvalidContent");
+  });
 
   it("deletes nothing, waits for the repair, and then can be used", () => {
     const { state } = store("Before\n\n- one\n- two");
