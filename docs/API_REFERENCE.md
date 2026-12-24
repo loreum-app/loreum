@@ -1892,7 +1892,7 @@ Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the tok
 
 - A refused ticket gives the reason `ticket`, `access`, `gone`, `full`, or `unavailable`.
 - Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save. Once "saved" arrives, everyone who reads the record reads the changes.
-- `{ type: "unsaved", save, reason }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. The server keeps the changes, also after a restart, and the next save that fits holds them.
+- `{ type: "unsaved", save, reason, message }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. `message` says it in words for the authors. The server keeps the changes, also after a restart, and the next save that fits holds them.
 - `{ type: "sections-separated", ids }`: these secret sections got a new id, because each was a copy of another section or was pasted from another text. Nobody has access to them yet.
 - In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
 - Close codes: 1012, connect again with new tickets, because the server restarts, the text's document was started again under another epoch, or the server lacks a change that the client's last one builds on; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.

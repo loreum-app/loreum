@@ -108,7 +108,8 @@ export interface CollabPerson {
  *   restart, but readers don't see them, because the text is too long
  *   ("too_long"), can't be converted ("too_complex"), or the API refuses it
  *   ("refused"), such as a new secret section over the limit. They are saved
- *   with the first later save that fits.
+ *   with the first later save that fits. `message` says it to the authors in
+ *   a sentence.
  * - sections-separated: a save gave these secret sections, by id, a new
  *   identity, because each was a copy of another section or lost its own.
  *   Nobody has been given access to them yet.
@@ -117,7 +118,12 @@ export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
   | { type: "saving"; save: number }
   | { type: "saved"; save: number }
-  | { type: "unsaved"; save: number; reason: CollabUnsavedReason }
+  | {
+      type: "unsaved";
+      save: number;
+      reason: CollabUnsavedReason;
+      message: string;
+    }
   | { type: "sections-separated"; ids: string[] };
 
 export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";

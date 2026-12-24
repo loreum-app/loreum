@@ -8,10 +8,13 @@ import {
   it,
   vi,
 } from "vitest";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { ForbiddenException, type INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import * as Y from "yjs";
+import { repairSharedDocument } from "@loreum/rich-text/shared";
 import {
+  COLLAB_FRAGMENT,
   COLLAB_SCHEMA_VERSION,
   type CollabTicketRequest,
   type HistoryEntry,
@@ -50,6 +53,7 @@ import {
 } from "../../test/world-members";
 import { WikiRevalidationService } from "../../wiki-revalidation/wiki-revalidation.service";
 import { CollabRooms } from "../collab-rooms";
+import { sharedSchema } from "./markdown-worker";
 import { TextDocuments } from "./text-documents";
 
 const id = (name: string) => name.padEnd(24, "0");
@@ -332,6 +336,7 @@ describe("Storing texts that are written together", () => {
           type: "unsaved",
           save: 1,
           reason: "too_long",
+          message: "A text can have at most 100,000 characters.",
         }),
       );
       expect(saves(hers)).toBe(0);
@@ -356,6 +361,7 @@ describe("Storing texts that are written together", () => {
           type: "unsaved",
           save: 1,
           reason: "too_complex",
+          message: "The tables have too many cells",
         }),
       );
       expect(await storedContent()).toBe("Start.");
@@ -364,6 +370,27 @@ describe("Storing texts that are written together", () => {
 
       await becomes("Started.");
       await eventually(() => expect(saves(hers)).toBeGreaterThan(0));
+    });
+
+    it("repairs what is typed while a save is running", async () => {
+      const tides = await addTides(text("Start.", "- one\n- two"));
+      const { documents, room, live } = await openDirectly(tides);
+      typeAfter(live, "Start", "ed");
+
+      const saving = documents.save(room, live, [dana.userId]);
+      // Two authors who each delete one item leave a list without any.
+      deleteItem(live, 1, 1);
+      deleteItem(live, 1, 0);
+      await saving;
+
+      expect(await storedContent()).toBe(text("Started.", "- one\n- two"));
+      const { changed } = repairSharedDocument(
+        live.getXmlFragment(COLLAB_FRAGMENT),
+        sharedSchema(true),
+      );
+      expect(changed).toBe(false);
+      await documents.save(room, live, [dana.userId]);
+      expect(await storedContent()).not.toMatch(/one|two/);
     });
 
     it("says nothing is saved while the database fails, and saves the words later", async () => {
@@ -550,6 +577,29 @@ describe("Storing texts that are written together", () => {
       expect((await storedDocument()).version).toBe(version + 1);
     });
 
+    describe.each(["save", "refresh"] as const)("found by a %s", (by) => {
+      it.each([
+        ["before", "two", "one two hello three [[four]] five six"],
+        ["after", "five", "one two three [[four]] five hello six"],
+      ])(
+        "that links a word leaves unsaved words %s it in their place",
+        async (_side, typedAt, expected) => {
+          const tides = await addTides("one two three four five six");
+          const { documents, room, live } = await openDirectly(tides);
+          typeAfter(live, typedAt, " hello");
+          await prisma.loreArticle.update({
+            where: { id: tides.id },
+            data: { content: "one two three [[four]] five six" },
+          });
+
+          if (by === "refresh") await documents.refresh(room, live);
+          await documents.save(room, live, [dana.userId]);
+
+          expect(await storedContent()).toBe(expected);
+        },
+      );
+    });
+
     it("is kept when it commits while a save waits for the record", async () => {
       const tides = await addTides();
       const hers = await open(tides);
@@ -628,6 +678,33 @@ describe("Storing texts that are written together", () => {
         expect(blocksOf(hers.document)).toEqual(both);
         expect(blocksOf(his.document)).toEqual(both);
       });
+    });
+
+    it("keeps what one process couldn't save while a save of the other waits for the record", async () => {
+      const tides = await addTides();
+      const { documents, room, live } = await openDirectly(tides);
+      const other = new Y.Doc();
+      Y.applyUpdate(other, Y.encodeStateAsUpdate(live));
+      typeAfter(other, "Boats wait", " outside");
+      const keeping = await heldTransaction(prisma, async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`LoreArticle:${projectId}:${tides.id}`}))`;
+        await tx.textDocument.updateMany({
+          data: {
+            unsavedState: new Uint8Array(Y.encodeStateAsUpdate(other)),
+            unsavedByIds: [ravi.userId],
+          },
+        });
+      });
+      typeAfter(live, "comes in", " fast");
+
+      const saving = documents.save(room, live, [dana.userId]);
+      await sessionsWait(prisma);
+      await keeping.commit();
+      await saving;
+
+      expect(await storedContent()).toBe(
+        text("The tide comes in fast.", "Boats wait outside."),
+      );
     });
 
     it("makes one document when both open the text for the first time", async () => {
@@ -781,6 +858,46 @@ describe("Storing texts that are written together", () => {
       expect(stored.content).toBe(
         text("Open.", `<!-- loreum:section ${pasted.id} -->`),
       );
+    });
+
+    it("gives a pasted section a new id when a section with its id is saved elsewhere at the same moment", async () => {
+      const tides = await addTides("Open.");
+      const { documents, room, live } = await openDirectly(tides);
+      addBlock(live, section(heir.id, "Changed words."));
+      const elsewhere = await heldTransaction(prisma, async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`LoreArticle:${projectId}:${tides.id}`}))`;
+        const other = await tx.loreArticle.create({
+          data: {
+            projectId,
+            title: "Heirs",
+            slug: "heirs",
+            content: marker("heir"),
+          },
+        });
+        await tx.textSection.create({
+          data: {
+            ...heir,
+            projectId,
+            field: "content",
+            loreArticleId: other.id,
+            knowledgeGrants: { create: { audience: "ALL_PLAYERS" } },
+          },
+        });
+      });
+
+      const saving = documents.save(room, live, [dana.userId]);
+      await sessionsWait(prisma);
+      await elsewhere.commit();
+      const { separated } = await saving;
+
+      const rows = await storedSections();
+      expect(rows).toHaveLength(2);
+      expect(rows).toContainEqual({ ...heir, sharedWith: ["ALL_PLAYERS"] });
+      expect(rows).toContainEqual({
+        id: separated[0],
+        body: "Changed words.",
+        sharedWith: [],
+      });
     });
 
     it("shares a restored section with nobody, though it was only just removed", async () => {
@@ -949,6 +1066,53 @@ describe("Storing texts that are written together", () => {
       const changed = [...lines];
       changed[500] = changed[500]!.replace("Line 500", "Line 500 now");
       await becomes(text(...changed));
+    });
+
+    it("gives a pasted section of another record a new id", async () => {
+      await api(dana, "post", "/lore", {
+        title: "Heirs",
+        content: marker("heir"),
+        sections: [{ id: id("heir"), body: "Kael.", field: "content" }],
+      }).expect(201);
+      const tides = await addTides(text(...lines));
+      const { documents, room, live } = await openDirectly(tides);
+      addBlock(live, section(id("heir"), "Pasted."));
+
+      const { separated } = await documents.save(room, live, [dana.userId]);
+
+      expect(separated).toEqual([expect.not.stringMatching(id("heir"))]);
+      const rows = await storedSections();
+      expect(rows).toHaveLength(2);
+      expect(rows).toContainEqual({
+        id: id("heir"),
+        body: "Kael.",
+        sharedWith: [],
+      });
+      expect(rows).toContainEqual({
+        id: separated[0],
+        body: "Pasted.",
+        sharedWith: [],
+      });
+    });
+
+    it("that is slow to write as Markdown doesn't hold up the API while it is saved", async () => {
+      const { documents, room, live } = await openDirectly(
+        await addTides("Start."),
+      );
+      const words = "<!-- ".repeat(12_000);
+      addBlock(live, paragraph(words));
+      const delay = monitorEventLoopDelay({ resolution: 10 });
+      delay.enable();
+      // The first tick only starts the clock.
+      await eventually(() => expect(delay.count).toBeGreaterThan(0));
+      const started = performance.now();
+
+      const { unsaved } = await documents.save(room, live, [dana.userId]);
+
+      delay.disable();
+      const took = performance.now() - started;
+      expect(unsaved).toBeNull();
+      expect(delay.max / 1e6).toBeLessThan(took / 3);
     });
   });
 

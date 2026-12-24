@@ -2,6 +2,12 @@ import type { CollabUnsavedReason } from "@loreum/types";
 import type { Doc } from "yjs";
 import type { TextRoom } from "./room";
 
+/** Why a text can't be saved, with a sentence for its authors. */
+export interface Unsaved {
+  reason: CollabUnsavedReason;
+  message: string;
+}
+
 /** What a save did with the document. */
 export interface SaveResult {
   /**
@@ -9,7 +15,7 @@ export interface SaveResult {
    * The changes are stored all the same, and the next save that fits holds
    * them. Null when the text was saved.
    */
-  unsaved: CollabUnsavedReason | null;
+  unsaved: Unsaved | null;
   /** Secret sections that this save gave a new id, and shared with nobody. */
   separated: string[];
 }

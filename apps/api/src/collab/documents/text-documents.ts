@@ -4,33 +4,20 @@ import {
   ForbiddenException,
   Injectable,
 } from "@nestjs/common";
-import {
-  newSectionId,
-  RichTextError,
-  SECTION,
-  serializeMarkdown,
-  serializeSections,
-  type MarkdownSnapshot,
-} from "@loreum/rich-text";
-import {
-  readSharedDocument,
-  repairSharedDocument,
-} from "@loreum/rich-text/shared";
+import { newSectionId, RichTextError } from "@loreum/rich-text";
+import { repairSharedDocument } from "@loreum/rich-text/shared";
 import {
   CLIENT_ID_PATTERN,
   COLLAB_FRAGMENT,
   COLLAB_SCHEMA_VERSION,
   SECTION_LIMITS,
-  type CollabUnsavedReason,
 } from "@loreum/types";
 import {
   applyUpdate,
   Doc,
   encodeStateAsUpdate,
-  encodeStateVector,
+  encodeStateVectorFromUpdate,
   mergeUpdates,
-  XmlElement,
-  type XmlFragment,
 } from "yjs";
 import type { Prisma } from "../../../generated/prisma/client";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
@@ -60,9 +47,14 @@ import {
   SERVER_CHANGE,
   TextFromLaterRelease,
   TextTooComplex,
+  type Unsaved,
 } from "../room-documents";
 import { MarkdownThread } from "./markdown-thread";
-import { sharedSchema } from "./markdown-worker";
+import {
+  type ReadResult,
+  sharedSchema,
+  type SharedText,
+} from "./markdown-worker";
 import {
   canHaveSections,
   markersByField,
@@ -105,8 +97,8 @@ interface OpenDocument {
   epoch: string;
   /** The row's version that the document has everything of. */
   version: number;
-  /** The Markdown that blocks nobody changed are written back with. */
-  snapshot: MarkdownSnapshot | null;
+  /** The text that blocks nobody changed are written back from. */
+  base: RecordText;
   /** Sections with a new id that authors were not told about yet. */
   separated: Set<string>;
   /** The last save or refresh of the document; the next waits for it. */
@@ -155,7 +147,7 @@ export class TextDocuments extends RoomDocuments {
     this.documents.set(document, {
       epoch: row.epoch,
       version: row.version,
-      snapshot: null,
+      base: syncedOf(row),
       separated: new Set(),
       turn: Promise.resolve(),
     });
@@ -183,7 +175,7 @@ export class TextDocuments extends RoomDocuments {
     return this.inTurn(document, async (open) => {
       let row: Row;
       try {
-        row = await this.upToDate(room);
+        row = await this.upToDate(room, encodeStateAsUpdate(document));
       } catch (error) {
         if (!cannotMerge(error)) throw error;
         await this.keep(room, open, encodeStateAsUpdate(document), []);
@@ -199,7 +191,7 @@ export class TextDocuments extends RoomDocuments {
       if (stored?.epoch !== open.epoch) return;
       applyUpdate(document, stored.state, SERVER_CHANGE);
       open.version = stored.version;
-      open.snapshot = null;
+      open.base = syncedOf(stored);
       this.repairIfPossible(room, document, REPAIR);
     });
   }
@@ -262,14 +254,17 @@ export class TextDocuments extends RoomDocuments {
   // Keeping the stored document up to date with the record
   // -------------------------------------------------------------------------
 
-  /** The text's row, made or brought up to date first when it has to be. */
-  private async upToDate(room: TextRoom): Promise<Row> {
+  /**
+   * The text's row, made or brought up to date first when it has to be (see
+   * reconcile for `live`).
+   */
+  private async upToDate(room: TextRoom, live?: Uint8Array): Promise<Row> {
     const [text, row] = await this.peek(room);
     if (row && sameText(syncedOf(row), text)) return row;
     await this.parse(room, text, row?.tables);
     return this.prisma.$transaction(async (tx) => {
       await lockRoom(tx, room);
-      const current = await this.reconcile(tx, room);
+      const current = await this.reconcile(tx, room, live);
       if (!current) throw new RoomGone();
       return current;
     }, TRANSACTION);
@@ -289,10 +284,17 @@ export class TextDocuments extends RoomDocuments {
 
   /**
    * Applies to the stored document what was written to the record's text
-   * outside it, or makes the document. The caller holds the record's lock.
-   * Resolves to null when the record is gone.
+   * outside it, or makes the document. `live` is the document as authors have
+   * it open here: what they typed and nobody saved yet then keeps its place.
+   * The change is the same only for the same `live`, so it reaches a document
+   * once it is committed and never before. The caller holds the record's
+   * lock. Resolves to null when the record is gone.
    */
-  private async reconcile(tx: Tx, room: TextRoom): Promise<FullRow | null> {
+  private async reconcile(
+    tx: Tx,
+    room: TextRoom,
+    live?: Uint8Array,
+  ): Promise<FullRow | null> {
     const text = await readRecordText(tx, room);
     if (!text) return null;
     const row = await findRow(tx, room);
@@ -300,14 +302,9 @@ export class TextDocuments extends RoomDocuments {
       assertKnownSchema(row);
       if (sameText(syncedOf(row), text)) return row;
     }
-    const snapshot = await this.parse(room, text, row?.tables);
-    const written = await this.change(
-      room,
-      row?.state ?? EMPTY_STATE,
-      snapshot,
-    );
+    const written = await this.apply(room, text, row, live);
     const data = {
-      state: bytes(row ? mergeUpdates([row.state, written]) : written),
+      state: written.state,
       schemaVersion: COLLAB_SCHEMA_VERSION,
       ...syncedData(text),
     };
@@ -326,36 +323,47 @@ export class TextDocuments extends RoomDocuments {
         targetId,
         field,
         epoch: randomUUID(),
-        tables: snapshot.tables,
+        tables: written.tables,
       },
     });
   }
 
-  /** Throws TextTooComplex. */
+  /**
+   * Parses a text before the caller takes the lock, under which `apply` then
+   * finds it parsed. Throws TextTooComplex.
+   */
   private async parse(
     room: TextRoom,
-    { text, sections }: RecordText,
+    text: RecordText,
     tables: boolean | undefined,
-  ): Promise<MarkdownSnapshot> {
+  ): Promise<void> {
     try {
-      return await this.markdown.parse({
-        text,
-        sections: canHaveSections(room) ? sections : null,
-        tables,
-      });
+      const written = sharedTextOf(room, text);
+      await this.markdown.convert({ kind: "write", written, tables });
     } catch (error) {
       throw outsideError(error);
     }
   }
 
-  /** Throws TextTooComplex. */
-  private async change(
+  /**
+   * The stored document with a text applied that was written outside it, or a
+   * new document of the text. Throws TextTooComplex.
+   */
+  private async apply(
     room: TextRoom,
-    state: Uint8Array,
-    snapshot: MarkdownSnapshot,
-  ): Promise<Uint8Array> {
+    text: RecordText,
+    stored: Pick<FullRow, "state" | "tables"> | null,
+    live?: Uint8Array,
+  ): Promise<{ state: Uint8Array<ArrayBuffer>; tables: boolean }> {
     try {
-      return await this.markdown.change(state, snapshot, canHaveSections(room));
+      const { state, tables } = await this.markdown.convert({
+        kind: "write",
+        written: sharedTextOf(room, text),
+        tables: stored?.tables,
+        state: stored?.state ?? EMPTY_STATE,
+        live: stored ? live : undefined,
+      });
+      return { state: bytes(state!), tables };
     } catch (error) {
       throw outsideError(error);
     }
@@ -374,18 +382,20 @@ export class TextDocuments extends RoomDocuments {
   ): Promise<SaveResult> {
     try {
       const saved = await this.commit(room, live, open, contributorIds);
-      applyUpdate(document, missingIn(document, saved.copy), SERVER_CHANGE);
+      applyUpdate(document, saved.changes, SERVER_CHANGE);
       open.version = saved.version;
-      open.snapshot = saved.snapshot;
+      open.base = saved.base;
       const separated = [...new Set([...open.separated, ...saved.separated])];
       open.separated.clear();
+      // What was typed during the save can need a repair of its own.
+      this.repairIfPossible(room, document, REPAIR);
       return { unsaved: null, separated };
     } catch (error) {
       if (error instanceof ForbiddenException) throw new RoomGone();
-      const reason = unsavedReason(error);
-      if (reason) {
+      const unsaved = unsavedBecause(error);
+      if (unsaved) {
         const kept = await this.keep(room, open, live, contributorIds);
-        if (kept) return { unsaved: reason, separated: [] };
+        if (kept) return { unsaved, separated: [] };
         throw new RoomRestarted();
       }
       if (error instanceof RichTextError) {
@@ -410,45 +420,47 @@ export class TextDocuments extends RoomDocuments {
     open: OpenDocument,
     contributorIds: string[],
   ): Promise<{
-    copy: Doc;
+    changes: Uint8Array;
     version: number;
-    snapshot: MarkdownSnapshot;
+    base: RecordText;
     separated: string[];
   }> {
     const { projectId, id, field } = room;
     const model: LedgerModel = room.model;
-    // Parses a text that was changed outside the room before taking the lock;
-    // the parse is then kept for reconcile.
-    const [text, peeked] = await this.peek(room);
-    if (!peeked || peeked.version !== open.version || !open.snapshot) {
-      await this.parse(room, text, peeked?.tables);
-    }
+    const baseOf = (row: Row) =>
+      row.version === open.version ? open.base : syncedOf(row);
+    // Converting a long text can take seconds, so it is done before taking
+    // the lock, and again under it when the row changed in between.
+    await this.upToDate(room, live);
+    const early = await findRow(this.prisma, room);
+    if (!early) throw new RoomGone();
+    assertKnownSchema(early);
+    if (early.epoch !== open.epoch) throw new OtherEpoch();
+    const merged = await this.merge(
+      this.prisma,
+      room,
+      early,
+      live,
+      baseOf(early),
+    );
     const audit = await this.actor(room, contributorIds);
     return this.ledger.transact(audit, async (tx, ledger) => {
       const before = await ledger.capture(projectId, model, id, "update");
-      const row = await this.reconcile(tx, room);
+      const row = await this.reconcile(tx, room, live);
       if (!row) throw new RoomGone();
       if (row.epoch !== open.epoch) throw new OtherEpoch();
       const synced = syncedOf(row);
-      const snapshot =
-        row.version === open.version && open.snapshot
-          ? open.snapshot
-          : await this.parse(room, synced, row.tables);
-
-      const copy = new Doc();
-      for (const state of [row.state, row.unsavedState, live]) {
-        if (state) applyUpdate(copy, state);
-      }
-      const fragment = copy.getXmlFragment(COLLAB_FRAGMENT);
-      const schema = sharedSchema(canHaveSections(room));
-      const repaired = repairSharedDocument(fragment, schema);
-      const separated = [
-        ...repaired.separated.map((section) => section.id),
-        ...(await separateForeignSections(tx, room, fragment)),
-      ];
-      const next = textOf(fragment, room, snapshot);
+      const base = baseOf(row);
+      // In between, another process can also have stored changes that it
+      // couldn't save, or a section elsewhere can have taken an id.
+      const isCurrent =
+        row.version === early.version &&
+        sameBytes(row.unsavedState, early.unsavedState) &&
+        !(await newIdsForForeign(tx, room, merged.next.sections)).length;
+      const { state, next, changes, separated } = isCurrent
+        ? merged
+        : await this.merge(tx, room, row, live, base);
       assertFits(next, synced);
-      await this.assertOpensAgain(room, next, row.tables);
 
       if (!sameText(next, synced)) {
         await this.write(tx, room, next);
@@ -473,7 +485,7 @@ export class TextDocuments extends RoomDocuments {
       const { version } = await tx.textDocument.update({
         where: { model_targetId_field: { model, targetId: id, field } },
         data: {
-          state: bytes(encodeStateAsUpdate(copy)),
+          state: bytes(state),
           schemaVersion: COLLAB_SCHEMA_VERSION,
           ...syncedData(next),
           removedSectionIds,
@@ -484,25 +496,41 @@ export class TextDocuments extends RoomDocuments {
         },
         select: { version: true },
       });
-      return { copy, version, snapshot, separated };
+      return { changes, version, base, separated };
     });
   }
 
   /**
-   * Throws RichTextError when the text can't be parsed as this document. A
-   * document can be within the limits while its Markdown is not, such as one
-   * with a large table, and once stored it would fail every later save.
+   * The stored document with the live one merged in and repaired, and the
+   * text it holds. Throws RichTextError, with the reason "too-complex" when
+   * the text could not be opened again.
    */
-  private async assertOpensAgain(
+  private async merge(
+    db: Tx,
     room: TextRoom,
-    { text, sections }: RecordText,
-    tables: boolean,
-  ): Promise<void> {
-    await this.markdown.parse({
-      text,
-      sections: canHaveSections(room) ? sections : null,
-      tables,
-    });
+    row: FullRow,
+    live: Uint8Array,
+    base: RecordText,
+  ): Promise<Omit<ReadResult, "text" | "sections"> & { next: RecordText }> {
+    const task = {
+      kind: "read" as const,
+      states: [row.state, row.unsavedState, live].filter(
+        (state) => state !== null,
+      ),
+      base: sharedTextOf(room, base),
+      tables: row.tables,
+      liveVector: encodeStateVectorFromUpdate(live),
+    };
+    let read = await this.markdown.convert({ ...task, newIds: [] });
+    const newIds = await newIdsForForeign(db, room, read.sections);
+    if (newIds.length) read = await this.markdown.convert({ ...task, newIds });
+    const { state, changes, text, sections, separated } = read;
+    return {
+      state,
+      changes,
+      next: { text, sections: shownSections(text, sections) },
+      separated: [...new Set([...separated, ...newIds.map(([, to]) => to)])],
+    };
   }
 
   /**
@@ -628,14 +656,13 @@ export class TextDocuments extends RoomDocuments {
         });
         return;
       }
-      const snapshot = await this.parse(room, saved, undefined);
+      const started = await this.apply(room, saved, null);
       await tx.textDocument.update({
         where: { id: row.id },
         data: {
           epoch: randomUUID(),
           schemaVersion: COLLAB_SCHEMA_VERSION,
-          tables: snapshot.tables,
-          state: bytes(await this.change(room, EMPTY_STATE, snapshot)),
+          ...started,
           ...syncedData(saved),
           unsavedState: null,
           unsavedByIds: [],
@@ -749,7 +776,11 @@ function cannotMerge(error: unknown): boolean {
 }
 
 /** The text can't be saved because it is longer than the API accepts. */
-class TooLong extends Error {}
+class TooLong extends Error {
+  constructor(what: string, limit: number) {
+    super(`${what} can have at most ${limit.toLocaleString("en")} characters.`);
+  }
+}
 
 function assertKnownSchema({ schemaVersion }: Row): void {
   if (schemaVersion > COLLAB_SCHEMA_VERSION) throw new TextFromLaterRelease();
@@ -780,14 +811,21 @@ function syncedData({ text, sections }: RecordText) {
   };
 }
 
-/** The update that brings `document` everything that `copy` has. */
-function missingIn(document: Doc, copy: Doc): Uint8Array {
-  return encodeStateAsUpdate(copy, encodeStateVector(document));
+/** The text as MarkdownThread takes it. */
+function sharedTextOf(
+  room: TextRoom,
+  { text, sections }: RecordText,
+): SharedText {
+  return { text, sections: canHaveSections(room) ? sections : null };
 }
 
 /** Yjs' updates as Prisma takes them. */
 function bytes(update: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(update);
+}
+
+function sameBytes(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  return a && b ? Buffer.compare(a, b) === 0 : a === b;
 }
 
 function joined(
@@ -806,77 +844,56 @@ function outsideError(error: unknown): unknown {
 }
 
 /** Why the text can't be saved as it is; null for every other error. */
-function unsavedReason(error: unknown): CollabUnsavedReason | null {
-  if (error instanceof TooLong) return "too_long";
-  if (error instanceof BadRequestException) return "refused";
+function unsavedBecause(error: unknown): Unsaved | null {
+  const { message } = error as Error;
+  if (error instanceof TooLong) return { reason: "too_long", message };
+  if (error instanceof BadRequestException)
+    return { reason: "refused", message };
   return error instanceof RichTextError && error.reason === "too-complex"
-    ? "too_complex"
+    ? { reason: "too_complex", message }
     : null;
-}
-
-/** The Markdown and the sections of a repaired document. */
-function textOf(
-  fragment: XmlFragment,
-  room: TextRoom,
-  snapshot: MarkdownSnapshot,
-): RecordText {
-  const doc = readSharedDocument(fragment, sharedSchema(canHaveSections(room)));
-  const text = serializeMarkdown(doc, snapshot);
-  return {
-    text,
-    sections: shownSections(text, serializeSections(doc, text, snapshot)),
-  };
 }
 
 /** A text already over the limit can still be saved unless it grows. */
 function assertFits(next: RecordText, stored: RecordText): void {
   const before = new Map(stored.sections.map(({ id, body }) => [id, body]));
-  const fits =
-    next.text.length <= Math.max(PROSE_MAX, stored.text.length) &&
-    next.sections.every(
-      ({ id, body }) =>
-        body.length <=
-        Math.max(SECTION_LIMITS.bodyLength, before.get(id)?.length ?? 0),
-    );
-  if (!fits) throw new TooLong();
+  if (next.text.length > Math.max(PROSE_MAX, stored.text.length)) {
+    throw new TooLong("A text", PROSE_MAX);
+  }
+  const limit = SECTION_LIMITS.bodyLength;
+  for (const { id, body } of next.sections) {
+    if (body.length > Math.max(limit, before.get(id)?.length ?? 0)) {
+      throw new TooLong("A secret section", limit);
+    }
+  }
 }
 
 /**
- * Gives a new id to each section of the document whose id stands for a
- * section of another record or another text, or can't be stored: it was pasted
- * from there. Under its old id it would take that section's place, or be
- * refused. Returns the new ids. Nobody is given access to them.
+ * New ids for the document's sections whose id stands for a section of
+ * another record or another text, or can't be stored: they were pasted from
+ * there. Under its old id such a section would take the other's place, or be
+ * refused. Nobody is given access to the new ones.
  */
-async function separateForeignSections(
-  tx: Tx,
+async function newIdsForForeign(
+  db: Tx,
   room: TextRoom,
-  fragment: XmlFragment,
-): Promise<string[]> {
-  if (!canHaveSections(room)) return [];
-  const sections = fragment
-    .toArray()
-    .filter((node): node is XmlElement => node instanceof XmlElement)
-    .filter((node) => node.nodeName === SECTION)
-    .map((node) => ({ node, id: String(node.getAttribute("id")) }));
-  if (!sections.length) return [];
-  const rows = await tx.textSection.findMany({
+  sections: readonly TextSectionBody[],
+): Promise<[id: string, newId: string][]> {
+  if (!canHaveSections(room) || !sections.length) return [];
+  const rows = await db.textSection.findMany({
     where: { id: { in: sections.map(({ id }) => id) } },
     select: { id: true, field: true, entityId: true, loreArticleId: true },
   });
   const rowOf = new Map(rows.map((row) => [row.id, row]));
-  const marked = await markersByField(tx, room);
-  const added: string[] = [];
-  for (const { node, id } of sections) {
+  const marked = await markersByField(db, room);
+  const isOwn = (id: string) => {
+    if (!CLIENT_ID_PATTERN.test(id)) return false;
     const row = rowOf.get(id);
-    const isOwn =
-      CLIENT_ID_PATTERN.test(id) &&
-      (!row ||
-        (row[SECTION_SOURCE[room.model]] === room.id &&
-          (row.field === room.field || !marked.get(row.field)?.has(id))));
-    if (isOwn) continue;
-    const newId = newSectionId();
-    node.setAttribute("id", newId);
-    added.push(newId);
-  }
-  return added;
+    if (!row) return true;
+    if (row[SECTION_SOURCE[room.model]] !== room.id) return false;
+    return row.field === room.field || !marked.get(row.field)?.has(id);
+  };
+  return sections
+    .filter(({ id }) => !isOwn(id))
+    .map(({ id }) => [id, newSectionId()]);
 }

@@ -378,9 +378,7 @@ export class CollabRooms {
     const { unsaved, separated } = result;
     broadcast(
       document,
-      unsaved
-        ? { type: "unsaved", save, reason: unsaved }
-        : { type: "saved", save },
+      unsaved ? { type: "unsaved", save, ...unsaved } : { type: "saved", save },
     );
     if (separated.length) {
       broadcast(document, { type: "sections-separated", ids: separated });
