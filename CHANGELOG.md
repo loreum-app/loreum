@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-24
+
+Fixes for what players and readers can see after an undo and past a story cutoff.
+
+### Fixes
+
+- When an undo brings back something secret or its older words, only you and your co-authors can read it until you share it again.
+- Undo names the secrets it stops sharing.
+- A player can undo renaming their character to a name with a colon.
+- What comes after a world's story cutoff stays hidden from readers and players in more places.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.

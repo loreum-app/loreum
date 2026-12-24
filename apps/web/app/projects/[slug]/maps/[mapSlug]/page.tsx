@@ -17,6 +17,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapViewer, type MapEditing } from "@/components/maps/map-viewer";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import { undoHistoryEntry } from "@/lib/history";
 import { audienceLabel } from "@/lib/members";
 import {
   useOffersSecretMapLayers,
@@ -145,10 +146,8 @@ export default function MapPage() {
     if (!entryId || busy.current) return;
     busy.current = true;
     try {
-      await api(`/projects/${slug}/history/${entryId}/undo`, {
-        method: "POST",
-      });
-      setNotice("Undone.");
+      const notices = await undoHistoryEntry(slug, entryId);
+      setNotice(["Undone.", ...notices].join(" "));
     } catch (error) {
       setNotice(`Couldn't undo that change. ${failureMessage(error)}`);
     } finally {

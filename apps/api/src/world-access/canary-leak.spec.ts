@@ -31,6 +31,10 @@ import { WORLD_ACCESS, type WorldRouteAccess } from "./world-access.decorator";
  * signed out against the public wiki; and every MCP read tool the player's
  * connection lists. No response may contain the canary.
  *
+ * A year after the story cutoff, HIDDEN_YEAR, is where every hidden date of the
+ * world is: what starts then is hidden, and what ends then reads as still
+ * running, so no response may hold that year or an age counted from it.
+ *
  * Other words mark what is revealed to some readers only (see REVEALED), and
  * each reader's responses are checked for the words they weren't told.
  */
@@ -51,6 +55,17 @@ const HIDDEN_WORD = "obsidian";
 const PREP = "zqxprep";
 /** A corner of a region's borders after a secret event, in no text. */
 const SECRET_CORNER = 0.73219;
+/** The year of every date the story cutoff hides. */
+const HIDDEN_YEAR = 7391;
+/** The year the harbor master is born, whose death is in HIDDEN_YEAR. */
+const BIRTH_YEAR = 1100;
+/**
+ * HIDDEN_YEAR as a date, a position, or a label, or the age reached in it. It
+ * is a number of its own, so digits inside an id or a hash don't count.
+ */
+const HIDDEN_DATE = new RegExp(
+  `(?<![\\w.-])(${HIDDEN_YEAR}|${HIDDEN_YEAR - BIRTH_YEAR})(?!\\w)`,
+);
 /** Words in secret records that grants show to some readers. */
 const REVEALED = {
   /** Known to the player's character. */
@@ -149,6 +164,8 @@ describe("Canary leak test (integration)", () => {
   let memberId: string;
   /** Another player, whom nothing but what all players know was revealed to. */
   let otherPlayer: Session;
+  /** A character of the player's whose names end in HIDDEN_YEAR. */
+  let ownDatedId: string;
   /** An event before the players' present. */
   let harvestId: string;
   /** A picture only the words of secret sections show. */
@@ -194,8 +211,13 @@ describe("Canary leak test (integration)", () => {
         body = body.replace(new RegExp(escapeRegExp(form), "gi"), "");
       }
     }
-    for (const word of [...words, String(SECRET_CORNER)]) {
-      const index = body.toLowerCase().indexOf(word);
+    const found = [
+      ...[...words, String(SECRET_CORNER)].map((word) =>
+        body.toLowerCase().indexOf(word),
+      ),
+      body.search(HIDDEN_DATE),
+    ];
+    for (const index of found) {
       if (index >= 0) {
         leaks.push(
           `${where}: …${body.slice(Math.max(0, index - 80), index + 40)}…`,
@@ -326,7 +348,7 @@ describe("Canary leak test (integration)", () => {
         projectId,
         name: "Zqxcanary Future Battle",
         description: `${CANARY} obsidian after the cutoff`,
-        date: "1800-01-01",
+        date: `${HIDDEN_YEAR}-01-01`,
         sortOrder: 3,
       },
     });
@@ -377,7 +399,7 @@ describe("Canary leak test (integration)", () => {
           slug: "elder-name",
           position: 0,
           startDate: "1000-01-01",
-          endDate: "2000-01-01",
+          endDate: `${HIDDEN_YEAR}-01-01`,
         },
         {
           entityId: later.id,
@@ -385,7 +407,7 @@ describe("Canary leak test (integration)", () => {
           slug: "early-name",
           position: 0,
           startDate: "1000-01-01",
-          endDate: "2000-01-01",
+          endDate: `${HIDDEN_YEAR}-01-01`,
         },
       ],
     });
@@ -406,9 +428,112 @@ describe("Canary leak test (integration)", () => {
         },
       ],
     });
+    // Records everyone sees that run past the cutoff, each with its end in
+    // the hidden year: as a date, at a hidden event, and at an event that
+    // starts before the cutoff and ends after it.
+    const hiddenDate = `${HIDDEN_YEAR}-03-05`;
+    const reign = await prisma.era.create({
+      data: {
+        projectId,
+        name: "Long Reign",
+        slug: "long-reign",
+        startDate: 1000,
+        endDate: HIDDEN_YEAR,
+      },
+    });
+    const harbor = await entity({ type: "LOCATION", name: "Old Harbor" });
+    const inlet = await entity({ type: "LOCATION", name: "Inlet" });
+    const voyage = await prisma.timelineEvent.create({
+      data: {
+        projectId,
+        name: "Voyage",
+        date: "1400-01-01",
+        endDate: hiddenDate,
+        sortOrder: 2,
+        eraId: reign.id,
+        locationId: harbor.id,
+        travelledFromId: inlet.id,
+      },
+    });
+    await prisma.timelineEventEntity.createMany({
+      data: [vela.id, kael.id].map((entityId) => ({
+        projectId,
+        timelineEventId: voyage.id,
+        entityId,
+      })),
+    });
+    await post("/lore", {
+      title: "The Voyage Log",
+      content: "Written on deck.",
+      timelineEventId: voyage.id,
+    });
+    const guild = await entity({ type: "ORGANIZATION", name: "Dockers" });
+    const ends = [
+      { date: hiddenDate },
+      { eventId: battle.id },
+      { eventId: voyage.id },
+    ];
+    for (const [index, end] of ends.entries()) {
+      await post("/relationships", {
+        sourceEntitySlug: kael.slug,
+        targetEntitySlug: vela.slug,
+        label: `Sails with ${index}`,
+        targetLabel: `Sails with ${index}`,
+        start: { date: "1200-01-01" },
+        end,
+      });
+    }
+    await post("/relationships", {
+      kind: "membership",
+      sourceEntitySlug: vela.slug,
+      targetEntitySlug: guild.slug,
+      label: "Member of",
+      targetLabel: "Has member",
+      start: { date: "1200-01-01" },
+      end: { date: hiddenDate },
+    });
+    // One goes by such a name at the cutoff; the other is the player's own.
+    const regent = await entity({ name: "Regent" });
+    const oren = await entity({ name: "Oren" });
+    ownDatedId = oren.id;
+    await prisma.entityName.createMany({
+      data: [regent, oren].flatMap(({ id }, person) =>
+        [
+          { endDate: hiddenDate },
+          { endEventId: battle.id },
+          { endEventId: voyage.id },
+          // A start the calendar can't place, and an end it can.
+          { startDate: "Long ago", endDate: hiddenDate },
+        ].map((end, index) => ({
+          entityId: id,
+          name: `Salt Title ${person}${index}`,
+          slug: `salt-title-${person}${index}`,
+          position: index,
+          startDate: "1200-01-01",
+          ...end,
+        })),
+      ),
+    });
+    await prisma.entityStatus.createMany({
+      data: [
+        { status: "Born", date: `${BIRTH_YEAR}-01-01` },
+        { status: "Deceased", date: hiddenDate },
+      ].map((status, index) => ({
+        entityId: vela.id,
+        position: index + 2,
+        ...status,
+      })),
+    });
     await prisma.project.update({
       where: { id: projectId },
-      data: { publicUntilDate: "1500-01-01", visibility: "PUBLIC" },
+      data: {
+        publicUntilDate: "1500-01-01",
+        visibility: "PUBLIC",
+        timelineStart: 1000,
+        timelineEnd: HIDDEN_YEAR,
+        mapRangeStart: 1000,
+        mapRangeEnd: HIDDEN_YEAR,
+      },
     });
 
     // A secret entity's picture, captioned.
@@ -430,8 +555,12 @@ describe("Canary leak test (integration)", () => {
       },
     });
     memberId = member.id;
-    await prisma.characterAssignment.create({
-      data: { projectId, entityId: kael.id, memberId },
+    await prisma.characterAssignment.createMany({
+      data: [kael.id, ownDatedId].map((entityId) => ({
+        projectId,
+        entityId,
+        memberId,
+      })),
     });
 
     // Comments and notes about hidden records.
@@ -512,7 +641,7 @@ describe("Canary leak test (integration)", () => {
         name: "Zqxcanary Vader",
         slug: "zqxcanary-vader",
         position: 0,
-        startDate: "1800-01-01",
+        startDate: `${HIDDEN_YEAR}-01-01`,
       },
     });
     // The storyboard, which players don't see.

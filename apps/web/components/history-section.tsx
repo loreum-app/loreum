@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ApiError, onWorldWrite } from "@/lib/api";
+import { undoHistoryEntry } from "@/lib/history";
 import { isKnowledgePath } from "@/lib/knowledge";
 import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -10,6 +11,7 @@ import { History } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { UndoNotices } from "@/components/history/undo-notices";
 
 const PAGE_SIZE = 10;
 
@@ -38,6 +40,7 @@ export function HistorySection({
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -90,9 +93,7 @@ export function HistorySection({
     setUndoing(true);
     setUndoError(null);
     try {
-      await api(`/projects/${projectSlug}/history/${previewEntry.id}/undo`, {
-        method: "POST",
-      });
+      setNotices(await undoHistoryEntry(projectSlug, previewEntry.id));
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
       onUndone?.();
@@ -140,6 +141,7 @@ export function HistorySection({
         </Link>
       }
     >
+      <UndoNotices notices={notices} onDismiss={() => setNotices([])} />
       <div className="space-y-2">
         {data.entries.map((entry) => (
           <div key={entry.id} className="rounded-md border px-3 py-2">
@@ -184,6 +186,7 @@ export function HistorySection({
       </div>
 
       <UndoPreviewDialog
+        projectSlug={projectSlug}
         entry={previewEntry}
         open={previewEntry !== null}
         onOpenChange={(isOpen) => !isOpen && setPreviewEntry(null)}

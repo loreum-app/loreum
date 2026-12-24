@@ -530,7 +530,7 @@ describe("Secret sections (integration)", () => {
   });
 
   describe("undo", () => {
-    it("restores the text and the section's words, and keeps its grants", async () => {
+    it("restores the text and the section's words, shared with nobody", async () => {
       await saveHeir();
       const before = [await storedKael(), await storedSections()];
       await grantHeir();
@@ -544,7 +544,7 @@ describe("Secret sections (integration)", () => {
       await undoLatest(owner);
 
       expect([await storedKael(), await storedSections()]).toEqual(before);
-      expect(await prisma.knowledgeGrant.count()).toBe(1);
+      expect(await prisma.knowledgeGrant.count()).toBe(0);
     });
 
     it("restores a deleted section with its marker", async () => {
@@ -923,23 +923,24 @@ describe("Secret sections (integration)", () => {
       );
     });
 
-    it("comes back with its grants when its deletion, or its record's, is undone", async () => {
+    it("comes back shared with nobody when its deletion, or its record's, is undone", async () => {
       await reveal("heir", [toMira()]);
 
       await patchKael(owner, {
         description: "Gone.",
         sections: [heirListed],
       }).expect(200);
-      const deleted = await prisma.knowledgeGrant.count();
       await undoLatest(owner);
       const sectionUndone = await descriptionFor(player);
+      await reveal("heir", [toMira()]);
+      const sharedAgain = await descriptionFor(player);
       await as(owner, "delete", "/entities/kael").expect(204);
       await undoLatest(owner);
 
-      expect(deleted).toBe(0);
-      expect(sectionUndone).toBe(KAEL_TOLD);
-      expect(await descriptionFor(player)).toBe(KAEL_TOLD);
-      expect(await prisma.knowledgeGrant.count()).toBe(1);
+      expect(sectionUndone).toBe(KAEL);
+      expect(sharedAgain).toBe(KAEL_TOLD);
+      expect(await descriptionFor(player)).toBe(KAEL);
+      expect(await prisma.knowledgeGrant.count()).toBe(0);
     });
 
     it("is kept, as is one they can't see, when the player edits around both, and can't be changed by them", async () => {

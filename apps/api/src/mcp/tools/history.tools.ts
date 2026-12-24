@@ -96,7 +96,7 @@ export function registerHistoryTools(
     {
       title: "Undo a change",
       description:
-        "Undo one entry of the world's history (an id from list_history, or the historyEntryId a write tool returns), as the web app's history page does. Undoing a delete restores the record with its links; undoing a create deletes the record; undoing an update puts the earlier values back. Undoing the entry that opens an action (its id equals its operationId, such as a write tool call) undoes every change in it. The undo is refused when the record changed after the entry (undo the later change first), when it was already undone, or when the entry can't be undone. The undo is itself recorded in history and returned; it can't be undone in turn. Confirm with the user before undoing changes you didn't make in this conversation.",
+        "Undo one entry of the world's history (an id from list_history, or the historyEntryId a write tool returns), as the web app's history page does. Undoing a delete restores the record with its links; undoing a create deletes the record; undoing an update puts the earlier values back. A secret section, name, status change, or record that gets earlier words back, or comes back after it was deleted, is shared with nobody until an author shares it again; notices names what is no longer shared, so tell the user. Undoing the entry that opens an action (its id equals its operationId, such as a write tool call) undoes every change in it. The undo is refused when the record changed after the entry (undo the later change first), when it was already undone, or when the entry can't be undone. The undo is itself recorded in history and returned; it can't be undone in turn. Confirm with the user before undoing changes you didn't make in this conversation.",
       access: "write",
       // A player undoes their own changes to their characters.
       roles: "players",
@@ -125,9 +125,12 @@ export function registerHistoryTools(
           }
           throw error;
         });
-      return shapeEntry(
-        await ledger.findById(ctx.projectId, undo.id, await playerScope()),
+      const entry = await ledger.findById(
+        ctx.projectId,
+        undo.id,
+        await playerScope(),
       );
+      return { ...shapeEntry(entry), notices: undo.notices };
     },
   );
 }

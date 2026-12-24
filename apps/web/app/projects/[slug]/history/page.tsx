@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import { api, ApiError } from "@/lib/api";
+import { undoHistoryEntry } from "@/lib/history";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -15,6 +16,7 @@ import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { UndoNotices } from "@/components/history/undo-notices";
 
 const PAGE_SIZE = 50;
 
@@ -54,6 +56,7 @@ export default function HistoryPage() {
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -98,9 +101,7 @@ export default function HistoryPage() {
     setUndoing(entryId);
     setUndoError(null);
     try {
-      await api(`/projects/${params.slug}/history/${entryId}/undo`, {
-        method: "POST",
-      });
+      setNotices(await undoHistoryEntry(params.slug, entryId));
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -158,6 +159,8 @@ export default function HistoryPage() {
           </span>
         )}
       </div>
+
+      <UndoNotices notices={notices} onDismiss={() => setNotices([])} />
 
       {loadError ? (
         <div
@@ -226,6 +229,7 @@ export default function HistoryPage() {
         </>
       )}
       <UndoPreviewDialog
+        projectSlug={params.slug}
         entry={previewEntry}
         open={!!previewEntry}
         onOpenChange={(open) => {
