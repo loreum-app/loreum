@@ -9,6 +9,7 @@ import {
   vi,
 } from "vitest";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ForbiddenException, type INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import * as Y from "yjs";
@@ -1672,6 +1673,75 @@ describe("Storing texts that are written together", () => {
       Y.applyUpdate(kept, unsavedState!);
       expect(blocksOf(kept)).toEqual(["Started."]);
       finish();
+    });
+  });
+
+  describe("many texts at once", () => {
+    it("leave database connections to ordinary requests while they are saved and opened", async () => {
+      const documents = blue.module.get(TextDocuments);
+      const rooms = await Promise.all(
+        Array.from({ length: 24 }, async (_, index) => {
+          const { id: recordId } = await prisma.loreArticle.create({
+            data: {
+              projectId,
+              title: `Tide ${index}`,
+              slug: `tide-${index}`,
+              content: "The tide comes in.",
+            },
+          });
+          return {
+            projectId,
+            model: "LoreArticle",
+            id: recordId,
+            field: "content",
+          } as const;
+        }),
+      );
+      const written = rooms.slice(0, 12);
+      const lives = await Promise.all(
+        written.map(async (room) => {
+          const live = new Y.Doc();
+          await documents.load(room, live, dana.userId);
+          typeAfter(live, "comes in", " fast");
+          return live;
+        }),
+      );
+      const contents = async () =>
+        (
+          await prisma.loreArticle.findMany({
+            where: { projectId },
+            select: { content: true },
+          })
+        ).map(({ content }) => content);
+
+      // Every save and every first opening now waits for a record's lock.
+      const elsewhere = await heldTransaction(
+        green.prisma,
+        (tx) => tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtext('LoreArticle:' || ${projectId} || ':' || id))
+          FROM lore_articles WHERE "projectId" = ${projectId}`,
+      );
+      const working = Promise.all([
+        ...written.map((room, index) =>
+          documents.save(room, lives[index]!, [dana.userId]),
+        ),
+        ...rooms.slice(12).map((room) => documents.open(room, dana.userId)),
+      ]);
+      await sessionsWait(green.prisma, 6);
+      const meanwhile = await Promise.race([
+        contents(),
+        sleep(2_000, "no answer"),
+      ]);
+      await elsewhere.commit();
+      await working;
+
+      expect(meanwhile).toEqual(rooms.map(() => "The tide comes in."));
+      expect((await contents()).sort()).toEqual(
+        [
+          ...rooms.slice(12).map(() => "The tide comes in."),
+          ...written.map(() => "The tide comes in fast."),
+        ].sort(),
+      );
     });
   });
 

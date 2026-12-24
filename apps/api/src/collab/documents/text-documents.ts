@@ -53,6 +53,7 @@ import {
   TextTooComplex,
   type Unsaved,
 } from "../room-documents";
+import { DatabaseTurns } from "./database-turns";
 import { MarkdownBusy, MarkdownThread } from "./markdown-thread";
 import {
   type ReadResult,
@@ -92,6 +93,13 @@ const REMOVED_SECTIONS_KNOWN_MS = 365 * DAY_MS;
  * between the conversion and taking its record's lock.
  */
 const TRIES = 5;
+/**
+ * How many of the process's database connections (DATABASE_POOL_SIZE, 10 by
+ * default) saves and refreshes use at once, and how many people who open a
+ * text do. The rest stay free for ordinary requests.
+ */
+const SAVING_CONNECTIONS = 4;
+const OPENING_CONNECTIONS = 2;
 /** Saves of one document that fail in a row before its authors are told. */
 const FAILURES_BEFORE_TELLING = 3;
 /** Twice what a room can hold: the newest damaged state and one before it. */
@@ -155,12 +163,19 @@ interface OpenDocument {
  * Converting a text can take seconds, so it is done without a transaction. The
  * result is stored under the record's lock, and only when the text and its row
  * are still what was converted. Otherwise all of it is done again.
+ *
+ * Opening, saving, and refreshing take turns at the database (see
+ * DatabaseTurns), and hold none during a conversion. Storing texts unsaved
+ * while the process stops takes none, since it has little time and no
+ * requests to answer.
  */
 @Injectable()
 export class TextDocuments extends RoomDocuments {
   private readonly documents = new WeakMap<Doc, OpenDocument>();
   /** The documents that rooms of this process have open, by room name. */
   private readonly inRooms = new Map<string, Doc>();
+  private readonly saving = new DatabaseTurns(SAVING_CONNECTIONS);
+  private readonly opening = new DatabaseTurns(OPENING_CONNECTIONS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -175,7 +190,7 @@ export class TextDocuments extends RoomDocuments {
   async open(room: TextRoom, userId: string): Promise<string> {
     const document = this.inRooms.get(roomName(room));
     const live = document && encodeStateAsUpdate(document);
-    return (await this.upToDate(room, [userId], live)).epoch;
+    return (await this.upToDate(this.opening, room, [userId], live)).epoch;
   }
 
   async load(
@@ -183,8 +198,8 @@ export class TextDocuments extends RoomDocuments {
     document: Doc,
     userId: string,
   ): Promise<LoadedText> {
-    await this.upToDate(room, [userId]);
-    const row = await findRow(this.prisma, room);
+    await this.upToDate(this.opening, room, [userId]);
+    const row = await this.opening.take(() => findRow(this.prisma, room));
     if (!row) throw new RoomGone();
     assertKnownSchema(row);
     applyUpdate(document, row.state, SERVER_CHANGE);
@@ -234,15 +249,17 @@ export class TextDocuments extends RoomDocuments {
       const live = encodeStateAsUpdate(document);
       let row: Row;
       try {
-        row = await this.upToDate(room, open.people, live);
+        row = await this.upToDate(this.saving, room, open.people, live);
         if (row.epoch !== open.epoch) throw new OtherEpoch();
       } catch (error) {
         if (!cannotMerge(error)) throw error;
-        await this.keep(room, open, encodeStateAsUpdate(document), []);
+        await this.saving.take(() =>
+          this.keep(room, open, encodeStateAsUpdate(document), []),
+        );
         throw new RoomRestarted();
       }
       if (row.version === open.version) return;
-      const stored = await findRow(this.prisma, room);
+      const stored = await this.saving.take(() => findRow(this.prisma, room));
       // A row of another epoch is found by the next refresh.
       if (stored?.epoch !== open.epoch) return;
       applyUpdate(document, stored.state, SERVER_CHANGE);
@@ -277,32 +294,34 @@ export class TextDocuments extends RoomDocuments {
 
   async unshared(room: TextRoom): Promise<string[]> {
     if (!canHaveSections(room)) return [];
-    const row = await this.prisma.textDocument.findUnique({
-      where: keyOf(room),
-      select: { unsharedSectionIds: true },
+    return this.saving.take(async () => {
+      const row = await this.prisma.textDocument.findUnique({
+        where: keyOf(room),
+        select: { unsharedSectionIds: true },
+      });
+      if (!row?.unsharedSectionIds.length) return [];
+      const { model, id, field } = room;
+      const sections = await this.prisma.textSection.findMany({
+        where: {
+          id: { in: row.unsharedSectionIds },
+          [SECTION_SOURCE[model]]: id,
+          field,
+        },
+        select: { id: true, _count: { select: { knowledgeGrants: true } } },
+        orderBy: { id: "asc" },
+      });
+      const shared = sections.filter((row) => row._count.knowledgeGrants > 0);
+      // An author who takes a reader away later knows of it.
+      if (shared.length) {
+        await this.sectionsSeen(
+          room,
+          shared.map((row) => row.id),
+        );
+      }
+      return sections
+        .filter((row) => row._count.knowledgeGrants === 0)
+        .map((row) => row.id);
     });
-    if (!row?.unsharedSectionIds.length) return [];
-    const { model, id, field } = room;
-    const sections = await this.prisma.textSection.findMany({
-      where: {
-        id: { in: row.unsharedSectionIds },
-        [SECTION_SOURCE[model]]: id,
-        field,
-      },
-      select: { id: true, _count: { select: { knowledgeGrants: true } } },
-      orderBy: { id: "asc" },
-    });
-    const shared = sections.filter((row) => row._count.knowledgeGrants > 0);
-    // An author who takes a reader away later knows of it.
-    if (shared.length) {
-      await this.sectionsSeen(
-        room,
-        shared.map((row) => row.id),
-      );
-    }
-    return sections
-      .filter((row) => row._count.knowledgeGrants === 0)
-      .map((row) => row.id);
   }
 
   async sectionsSeen(room: TextRoom, ids: string[]): Promise<void> {
@@ -435,48 +454,51 @@ export class TextDocuments extends RoomDocuments {
    * so it reaches an open document once it is committed and never before.
    */
   private async upToDate(
+    turns: DatabaseTurns,
     room: TextRoom,
     people: readonly string[],
     live?: Uint8Array,
   ): Promise<Row> {
     for (let tries = 0; tries < TRIES; tries++) {
-      const [text, row] = await this.peek(room);
+      const [text, row] = await turns.take(() => this.peek(room));
       if (row && sameText(syncedOf(row), text)) return row;
-      const written = await this.apply(room, text, row, people, live);
-      const stored = await this.prisma.$transaction(async (tx) => {
-        await lockRoom(tx, room);
-        const [now, current] = await readBoth(tx, room);
-        if (!now) throw new RoomGone();
-        if (current?.version !== row?.version || !sameText(now, text)) {
-          return null;
-        }
-        const { state, tables } = written;
-        const data = {
-          state,
-          schemaVersion: COLLAB_SCHEMA_VERSION,
-          ...syncedData(text),
-        };
-        if (current) {
-          return tx.textDocument.update({
-            where: { id: current.id },
-            data: { ...data, version: { increment: 1 } },
+      const written = await this.apply(turns, room, text, row, people, live);
+      const stored = await turns.take(() =>
+        this.prisma.$transaction(async (tx) => {
+          await lockRoom(tx, room);
+          const [now, current] = await readBoth(tx, room);
+          if (!now) throw new RoomGone();
+          if (current?.version !== row?.version || !sameText(now, text)) {
+            return null;
+          }
+          const { state, tables } = written;
+          const data = {
+            state,
+            schemaVersion: COLLAB_SCHEMA_VERSION,
+            ...syncedData(text),
+          };
+          if (current) {
+            return tx.textDocument.update({
+              where: { id: current.id },
+              data: { ...data, version: { increment: 1 } },
+              select: ROW,
+            });
+          }
+          const { projectId, model, id: targetId, field } = room;
+          return tx.textDocument.create({
+            data: {
+              ...data,
+              projectId,
+              model,
+              targetId,
+              field,
+              epoch: randomUUID(),
+              tables,
+            },
             select: ROW,
           });
-        }
-        const { projectId, model, id: targetId, field } = room;
-        return tx.textDocument.create({
-          data: {
-            ...data,
-            projectId,
-            model,
-            targetId,
-            field,
-            epoch: randomUUID(),
-            tables,
-          },
-          select: ROW,
-        });
-      }, TRANSACTION);
+        }, TRANSACTION),
+      );
       if (stored) return stored;
     }
     throw new TextBusy();
@@ -495,6 +517,7 @@ export class TextDocuments extends RoomDocuments {
    * new document of the text. Throws TextTooComplex.
    */
   private async apply(
+    turns: DatabaseTurns,
     room: TextRoom,
     text: RecordText,
     row: Row | null,
@@ -503,10 +526,12 @@ export class TextDocuments extends RoomDocuments {
   ): Promise<{ state: Uint8Array<ArrayBuffer>; tables: boolean }> {
     const stored =
       row &&
-      (await this.prisma.textDocument.findUnique({
-        where: { id: row.id },
-        select: { state: true },
-      }));
+      (await turns.take(() =>
+        this.prisma.textDocument.findUnique({
+          where: { id: row.id },
+          select: { state: true },
+        }),
+      ));
     try {
       const { state, tables } = await this.markdown.convert(
         {
@@ -559,7 +584,9 @@ export class TextDocuments extends RoomDocuments {
       // Another release wrote content this one doesn't know, or the record's
       // own text can't be shared any more.
       if (error instanceof RichTextError || cannotMerge(error)) {
-        await this.keep(room, open, live, contributorIds);
+        await this.saving.take(() =>
+          this.keep(room, open, live, contributorIds),
+        );
         throw new RoomRestarted();
       }
       open.failures += 1;
@@ -577,7 +604,9 @@ export class TextDocuments extends RoomDocuments {
     contributorIds: readonly string[],
     unsaved: Unsaved,
   ): Promise<Unsaved> {
-    const kept = await this.keep(room, open, live, contributorIds, unsaved);
+    const kept = await this.saving.take(() =>
+      this.keep(room, open, live, contributorIds, unsaved),
+    );
     if (!kept) throw new RoomRestarted();
     return unsaved;
   }
@@ -593,20 +622,31 @@ export class TextDocuments extends RoomDocuments {
     contributorIds: string[],
   ): Promise<{ changes: Uint8Array; version: number; base: RecordText }> {
     for (let tries = 0; tries < TRIES; tries++) {
-      await this.upToDate(room, open.people, live);
-      const row = await findRow(this.prisma, room);
+      await this.upToDate(this.saving, room, open.people, live);
+      const row = await this.saving.take(() => findRow(this.prisma, room));
       if (!row) throw new RoomGone();
       assertKnownSchema(row);
       if (row.epoch !== open.epoch) throw new OtherEpoch();
       const base = row.version === open.version ? open.base : syncedOf(row);
       const merged = await this.merge(room, row, live, base, open.people);
       assertFits(merged.next, syncedOf(row));
-      const audit = await this.actor(room, contributorIds);
       const earlier = [...open.separated];
       const separated = [...earlier, ...merged.separated];
       try {
-        const version = await this.ledger.transact(audit, (tx, ledger) =>
-          this.store(tx, ledger, room, row, merged, separated, contributorIds),
+        const version = await this.saving.take(async () =>
+          this.ledger.transact(
+            await this.actor(room, contributorIds),
+            (tx, ledger) =>
+              this.store(
+                tx,
+                ledger,
+                room,
+                row,
+                merged,
+                separated,
+                contributorIds,
+              ),
+          ),
         );
         for (const id of earlier) open.separated.delete(id);
         return { changes: merged.changes, version, base };
@@ -705,7 +745,11 @@ export class TextDocuments extends RoomDocuments {
     const convert = (more: Pick<ReadTask, "newIds"> & Partial<ReadTask>) =>
       this.markdown.convert({ ...task, ...more }, people);
     let read = await convert({ newIds: [] });
-    const newIds = await newIdsForForeign(this.prisma, room, read.sections);
+    const newIds = read.sections.length
+      ? await this.saving.take(() =>
+          newIdsForForeign(this.prisma, room, read.sections),
+        )
+      : [];
     if (newIds.length) read = await convert({ newIds });
 
     // A section that comes back is written anew, and its Markdown can then
@@ -750,16 +794,18 @@ export class TextDocuments extends RoomDocuments {
     const known = new Set(base.sections.map(({ id }) => id));
     const added = sections.map(({ id }) => id).filter((id) => !known.has(id));
     if (!added.length) return [];
-    return this.prisma.removedSection.findMany({
-      where: {
-        id: { in: added },
-        model: room.model,
-        recordId: room.id,
-        body: { not: "" },
-      },
-      select: { id: true, body: true },
-      orderBy: { id: "asc" },
-    });
+    return this.saving.take(() =>
+      this.prisma.removedSection.findMany({
+        where: {
+          id: { in: added },
+          model: room.model,
+          recordId: room.id,
+          body: { not: "" },
+        },
+        select: { id: true, body: true },
+        orderBy: { id: "asc" },
+      }),
+    );
   }
 
   /**
@@ -899,44 +945,48 @@ export class TextDocuments extends RoomDocuments {
     live: Uint8Array,
   ): Promise<void> {
     for (let tries = 0; tries < TRIES; tries++) {
-      const [text, row] = await this.peek(room);
+      const [text, row] = await this.saving.take(() => this.peek(room));
       if (!row) throw new RoomGone();
       // Another process with the same document may have started again. While
       // the saved text is too complex, no document is opened (see open).
       const started =
         row.epoch === open.epoch
-          ? await this.apply(room, text, null, open.people).catch((error) => {
-              if (error instanceof TextTooComplex) return null;
-              throw error;
-            })
+          ? await this.apply(this.saving, room, text, null, open.people).catch(
+              (error) => {
+                if (error instanceof TextTooComplex) return null;
+                throw error;
+              },
+            )
           : null;
-      const done = await this.prisma.$transaction(async (tx) => {
-        await lockRoom(tx, room);
-        const saved = await readRecordText(tx, room);
-        const current = await findRow(tx, room);
-        if (!saved || !current) throw new RoomGone();
-        if (current.version !== row.version || !sameText(saved, text)) {
-          return false;
-        }
-        await this.keepDamaged(tx, row.id, [
-          started && current.unsavedState,
-          live,
-        ]);
-        if (!started) return true;
-        await tx.textDocument.update({
-          where: { id: row.id },
-          data: {
-            epoch: randomUUID(),
-            schemaVersion: COLLAB_SCHEMA_VERSION,
-            ...started,
-            ...syncedData(saved),
-            ...NOTHING_UNSAVED,
-            version: { increment: 1 },
-          },
-          select: { id: true },
-        });
-        return true;
-      }, TRANSACTION);
+      const done = await this.saving.take(() =>
+        this.prisma.$transaction(async (tx) => {
+          await lockRoom(tx, room);
+          const saved = await readRecordText(tx, room);
+          const current = await findRow(tx, room);
+          if (!saved || !current) throw new RoomGone();
+          if (current.version !== row.version || !sameText(saved, text)) {
+            return false;
+          }
+          await this.keepDamaged(tx, row.id, [
+            started && current.unsavedState,
+            live,
+          ]);
+          if (!started) return true;
+          await tx.textDocument.update({
+            where: { id: row.id },
+            data: {
+              epoch: randomUUID(),
+              schemaVersion: COLLAB_SCHEMA_VERSION,
+              ...started,
+              ...syncedData(saved),
+              ...NOTHING_UNSAVED,
+              version: { increment: 1 },
+            },
+            select: { id: true },
+          });
+          return true;
+        }, TRANSACTION),
+      );
       if (done) return;
     }
     throw new TextBusy();
