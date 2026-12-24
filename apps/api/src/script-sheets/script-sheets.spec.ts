@@ -1,7 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { ScriptSheetSummary, TranslationReview } from "@loreum/types";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import pg from "pg";
 import type { Response } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -137,7 +137,11 @@ describe("Voice scripts and translation sheets (integration)", () => {
 
   /** The rows of a file by their column titles, without empty cells. */
   async function rowsIn(file: Buffer): Promise<Row[]> {
-    const [heading, ...rows] = await readXlsx(file, { maxRows: 1000 });
+    const [heading, ...rows] = await readXlsx(
+      file,
+      { maxRows: 1000 },
+      { userId: "a test", signal: new AbortController().signal },
+    );
     const textOf = (cell: object | undefined) =>
       (cell as { text: string }).text;
     return rows.map(({ cells }) =>
@@ -312,6 +316,23 @@ describe("Voice scripts and translation sheets (integration)", () => {
     });
   });
 
+  describe("notes too long for a script", () => {
+    it("are shortened, which the cell says", async () => {
+      const notes = "Dry. ".repeat(8_000);
+      await world
+        .call("patch", `/entities/${mara.slug}`, {
+          character: { voiceNotes: notes },
+        })
+        .expect(200);
+
+      const [halt] = await sheet({ speaker: mara.id });
+
+      expect(halt!["How they speak"]).toBe(
+        `${notes.slice(0, 4_000)}… (shortened, see the character's page)`,
+      );
+    });
+  });
+
   describe("what changed since a mark", () => {
     it("shows new, changed, and removed lines with the older text", async () => {
       expect((await mark()).body).toEqual({ saved: 4 });
@@ -387,6 +408,56 @@ describe("Voice scripts and translation sheets (integration)", () => {
         "The story changed since this page showed it. Look at it again, then repeat this.",
       );
       expect((await summary()).hasRecorded).toBe(false);
+    });
+
+    it("refuses a mark of a downloaded sheet when a line changed after the download", async () => {
+      const file = await download("/script-sheets/file").expect(200);
+      const version = file.headers["loreum-sheet-version"];
+      expect(version).toBe((await summary()).version);
+      const changes = await download("/script-sheets/file?rows=changes");
+      expect(changes.headers["loreum-sheet-version"]).toBe(version);
+      await reword(HALT, "Stop.");
+
+      await world.call("post", "/script-sheets/marks", { version }).expect(409);
+
+      expect((await summary()).hasRecorded).toBe(false);
+    });
+
+    it("lists a line that another speaker got as removed for the first speaker", async () => {
+      await mark();
+      await changeLines("at-the-gate", {
+        lines: [{ id: THANKS, speakerId: null }],
+      });
+
+      const removed = await sheet({ speaker: mara.id, rows: "changes" });
+      expect(
+        only(removed, "Id", "Change", "Speaker", "Line", "Older line"),
+      ).toEqual([[THANKS, "Removed", "Mara Voss", "", "Thank you."]]);
+      expect((await summary({ speaker: mara.id })).counts).toMatchObject({
+        texts: 1,
+        changed: 0,
+        removed: 1,
+      });
+      expect(
+        only(await sheet({ rows: "changes" }), "Id", "Change", "Speaker"),
+      ).toEqual([[THANKS, "Changed speaker", "Narrator"]]);
+
+      await mark({ speaker: mara.id });
+      expect(await sheet({ speaker: mara.id, rows: "changes" })).toEqual([]);
+      expect(
+        only(await sheet({ rows: "changes" }), "Id", "Change", "Speaker"),
+      ).toEqual([[THANKS, "New", "Narrator"]]);
+    });
+
+    it("keeps the translation of a line that another speaker got", async () => {
+      await save(await french([[THANKS, "Thank you.", "Merci."]]));
+      await changeLines("at-the-gate", {
+        lines: [{ id: THANKS, speakerId: null }],
+      });
+
+      await mark({ language: "fr", speaker: mara.id });
+
+      expect((await summary({ language: "fr" })).counts.translated).toBe(1);
     });
 
     it("lists the lines of a deleted conversation until the next mark", async () => {
@@ -543,6 +614,24 @@ describe("Voice scripts and translation sheets (integration)", () => {
       ]);
     });
 
+    it("shows the original that an older translation was made from", async () => {
+      await save(await french([[THANKS, "Thank you.", "Merci."]]));
+      await reword(THANKS, "Thank you, stranger.");
+      await mark({ language: "fr" });
+
+      const older = async () =>
+        only(
+          (await sheet({ language: "fr" })).filter(({ Id }) => Id === THANKS),
+          "Change",
+          "Older original",
+          "Older translation",
+        );
+
+      expect(await older()).toEqual([["", "Thank you.", "Merci."]]);
+      await reword(THANKS, "Many thanks.");
+      expect(await older()).toEqual([["Changed text", "Thank you.", "Merci."]]);
+    });
+
     it("keeps an up-to-date translation when an older sheet comes back", async () => {
       await reword(THANKS, "Thank you, stranger.");
       await save(
@@ -630,6 +719,37 @@ describe("Voice scripts and translation sheets (integration)", () => {
       expect(
         await prisma.scriptText.findMany({ where: { textId: THANKS } }),
       ).toEqual([]);
+    });
+
+    it("is found behind a sheet of the translator's own, and reads past a formula in a blank row", async () => {
+      const cell = (text: string) =>
+        `<c t="inlineStr"><is><t>${text}</t></is></c>`;
+      const own = await french([]);
+      const parts = unzipSync(own);
+      const xml = (rows: string) =>
+        strToU8(`<worksheet><sheetData>${rows}</sheetData></worksheet>`);
+      const file = Buffer.from(
+        zipSync({
+          ...parts,
+          "xl/workbook.xml": strToU8(
+            '<workbook xmlns:r="r"><sheets><sheet r:id="notes"/><sheet r:id="lines"/></sheets></workbook>',
+          ),
+          "xl/_rels/workbook.xml.rels": strToU8(
+            '<Relationships><Relationship Id="notes" Target="worksheets/notes.xml"/><Relationship Id="lines" Target="worksheets/sheet1.xml"/></Relationships>',
+          ),
+          "xl/worksheets/notes.xml": xml(`<row>${cell("My notes")}</row>`),
+          "xl/worksheets/sheet1.xml": xml(
+            `<row>${["Id", "Original", "Translation (fr)"].map(cell).join("")}</row>` +
+              `<row>${[THANKS, "Thank you.", "Merci."].map(cell).join("")}</row>` +
+              '<row><c r="A3"><f>A2</f></c><c r="C3"><f>COUNTA(C1:C2)</f><v>2</v></c></row>',
+          ),
+        }),
+      );
+
+      expect(await review(file)).toMatchObject({
+        added: { count: 1 },
+        empty: 0,
+      });
     });
 
     it.each([

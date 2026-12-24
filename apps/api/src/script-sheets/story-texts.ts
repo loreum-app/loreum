@@ -51,7 +51,7 @@ export interface StoryTexts {
   trackId: string | null;
   /** In the order they are read, each with its row. */
   texts: (StoryText & { stored: StoredText | null })[];
-  /** Rows whose text is gone. */
+  /** Rows whose text is gone, or for a speaker's script, said by another. */
   removed: StoredText[];
 }
 
@@ -179,6 +179,10 @@ export async function* readStoryTexts(
 ): AsyncGenerator<StoryTexts> {
   const { language = "", speaker, quest, conversation, beforeTracks } = options;
   const prefixes = await loadPrefixes(tx, projectId);
+  // Of a line that changed hands, the first speaker's script says that it was
+  // removed. A translation doesn't depend on who speaks.
+  const wentToAnother = (row: StoryTexts["texts"][number]) =>
+    !language && !covers(row) && row.stored !== null && covers(row.stored);
   const covers = (row: { speakerKey: string }) =>
     speaker === undefined || row.speakerKey === speaker;
   const used = new Set(
@@ -239,7 +243,10 @@ export async function* readStoryTexts(
         source,
         trackId: track?.id ?? null,
         texts: current.filter(covers),
-        removed: [...stored.values()].filter(covers),
+        removed: [
+          ...current.filter(wentToAnother).map((text) => text.stored!),
+          ...[...stored.values()].filter(covers),
+        ],
       };
     }
   }

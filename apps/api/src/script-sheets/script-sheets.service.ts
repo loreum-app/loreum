@@ -39,11 +39,15 @@ import {
   readTranslationSheet,
   type SheetTranslation,
 } from "./translation-sheet";
+import type { ReadFor } from "./read-xlsx";
 import { MAX_CELL_LENGTH, writeXlsx, type SheetColumn } from "./xlsx";
 import { safeFileName } from "../projects/export/file-names";
 
 /** The most text one sheet holds, so that one request can't fill the memory. */
 const MAX_SHEET_CHARACTERS = 30_000_000;
+
+/** The most of the notes on a speaker that each of their rows repeats. */
+const MAX_NOTES_LENGTH = 4_000;
 
 const CHANGED_SINCE =
   "The story changed since this page showed it. Look at it again, then repeat this.";
@@ -123,11 +127,14 @@ export class ScriptSheetsService {
     });
   }
 
-  /** The .xlsx file of a voice script, or of a translation sheet. */
+  /**
+   * The .xlsx file of a voice script, or of a translation sheet, and the
+   * version of the set it was made from, for marking just that.
+   */
   async sheet(
     projectId: string,
     options: ScriptSheetOptions & { changesOnly: boolean; secrets: boolean },
-  ): Promise<Buffer> {
+  ): Promise<{ file: Buffer; version: string }> {
     const { language, changesOnly, secrets } = options;
     const recording = language === undefined;
     return this.snapshot(async (tx) => {
@@ -144,7 +151,7 @@ export class ScriptSheetsService {
         ? voiceColumns({
             ...shared,
             voiceNotesOf: (key) =>
-              secrets ? (speakers.get(key)?.voiceNotes ?? "") : "",
+              secrets ? shortened(speakers.get(key)?.voiceNotes ?? "") : "",
           })
         : translationColumns(shared);
       const parts = readStoryTexts(tx, projectId, {
@@ -153,10 +160,12 @@ export class ScriptSheetsService {
         nameOf: (key) => nameOf(key) || "Someone",
       });
 
+      const version = createHash("sha256");
       const rowsOf = async function* () {
         let count = 0;
         let characters = 0;
         for await (const part of parts) {
+          addToVersion(version, part);
           for (const line of sheetLines(part, {
             recording,
             secrets,
@@ -183,11 +192,12 @@ export class ScriptSheetsService {
           }
         }
       };
-      return writeXlsx(
+      const file = await writeXlsx(
         recording ? "Voice script" : "Translation",
         columns,
         rowsOf(),
       );
+      return { file, version: version.digest("hex") };
     });
   }
 
@@ -248,8 +258,12 @@ export class ScriptSheetsService {
   }
 
   /** What saving an uploaded sheet would do. Changes nothing. */
-  async review(projectId: string, file: Buffer): Promise<TranslationReview> {
-    const sheet = await readTranslationSheet(file);
+  async review(
+    projectId: string,
+    file: Buffer,
+    reader: ReadFor,
+  ): Promise<TranslationReview> {
+    const sheet = await readTranslationSheet(file, reader);
     return this.snapshot(async (tx) => {
       await assertRoomForLanguage(tx, projectId, sheet.language);
       const { review } = await this.compare(tx, projectId, sheet);
@@ -262,9 +276,10 @@ export class ScriptSheetsService {
     projectId: string,
     file: Buffer,
     options: { version: string; mismatched: boolean },
+    reader: ReadFor,
     audit?: AuditContext,
   ) {
-    const sheet = await readTranslationSheet(file);
+    const sheet = await readTranslationSheet(file, reader);
     const { language } = sheet;
     return this.write(projectId, language, audit, async (tx, ledger) => {
       const speakers = await loadSpeakers(tx, projectId);
@@ -725,6 +740,11 @@ function sharedColumns({ nameOf }: { nameOf: NameOf }) {
   } satisfies Record<string, Column>;
 }
 
+const shortened = (notes: string) =>
+  notes.length > MAX_NOTES_LENGTH
+    ? `${notes.slice(0, MAX_NOTES_LENGTH)}… (shortened, see the character's page)`
+    : notes;
+
 const olderText = (line: SheetLine) =>
   isChanged(line) && line.stored?.sentText !== line.text
     ? (line.stored?.sentText ?? "")
@@ -780,6 +800,11 @@ function translationColumns(options: {
   const { language } = options;
   const rightToLeft = readsRightToLeft(language);
   const shared = sharedColumns(options);
+  /** A translation of another original than the current one. */
+  const older = ({ stored, text }: SheetLine) =>
+    stored?.translation != null && stored.translatedFrom !== text
+      ? stored
+      : null;
   const isTranslated = ({ stored, text }: SheetLine) =>
     stored?.translation != null && stored.translatedFrom === text;
   return [
@@ -796,13 +821,17 @@ function translationColumns(options: {
       rightToLeft,
       value: (line) => (isTranslated(line) ? line.stored!.translation! : ""),
     },
-    { title: "Older original", width: 40, value: olderText },
+    {
+      title: "Older original",
+      width: 40,
+      // Beside an older translation, the text it was made from.
+      value: (line) => older(line)?.translatedFrom ?? olderText(line),
+    },
     {
       title: "Older translation",
       width: 40,
       rightToLeft,
-      value: (line) =>
-        isTranslated(line) ? "" : (line.stored?.translation ?? ""),
+      value: (line) => older(line)?.translation ?? "",
     },
     shared.direction,
     shared.conditions,

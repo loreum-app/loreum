@@ -1,13 +1,32 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { describe, expect, it } from "vitest";
-import { readXlsx } from "./read-xlsx";
+import type { HttpException } from "@nestjs/common";
+import { beforeAll, describe, expect, it } from "vitest";
+import { readXlsx as readFor, type ReadFor } from "./read-xlsx";
 import { writeXlsx } from "./xlsx";
-import type { SheetRow } from "./xlsx-reader";
+import type { ReadOptions, SheetRow } from "./xlsx-reader";
 
 const columns = [
   { title: "Id", width: 20 },
   { title: "Text", width: 40 },
 ];
+
+let people = 0;
+/** Reads a file for someone, by default a new person each time. */
+const readXlsx = (
+  file: Uint8Array,
+  options: ReadOptions,
+  { limitMs, ...reader }: Partial<ReadFor> & { limitMs?: number } = {},
+) =>
+  readFor(
+    file,
+    options,
+    {
+      userId: `person-${++people}`,
+      signal: new AbortController().signal,
+      ...reader,
+    },
+    { limitMs },
+  );
 
 const plain = (rows: SheetRow[]) =>
   rows.map(({ number, cells }) => [number, ...cells.values()]);
@@ -214,7 +233,7 @@ describe("Spreadsheet files", () => {
       const file = await writeXlsx("Lines", columns, [["a", "b"]]);
 
       await expect(
-        readXlsx(file, { maxRows: 10 }, { limitMs: 0 }),
+        readXlsx(file, { maxRows: 10 }, { limitMs: 1 }),
       ).rejects.toThrow(TOO_LARGE);
     });
 
@@ -231,6 +250,86 @@ describe("Spreadsheet files", () => {
         "2 rows",
       ]);
     });
+
+    it("counts the text of every sheet that is searched", async () => {
+      // One text of 1 MB, five times in the first row of each of ten sheets.
+      const row = `<row>${'<c t="s"><v>0</v></c>'.repeat(5)}</row>`;
+      const ids = Array.from({ length: 10 }, (_, index) => index);
+      const file = workbook("", {
+        "xl/sharedStrings.xml": `<sst><si><t>${"a".repeat(MB)}</t></si></sst>`,
+        "xl/workbook.xml": `<workbook xmlns:r="r"><sheets>${ids.map((id) => `<sheet r:id="s${id}"/>`).join("")}</sheets></workbook>`,
+        "xl/_rels/workbook.xml.rels": `<Relationships>${ids.map((id) => `<Relationship Id="s${id}" Target="s${id}.xml"/>`).join("")}</Relationships>`,
+        ...Object.fromEntries(
+          ids.map((id) => [
+            `xl/s${id}.xml`,
+            `<worksheet><sheetData>${row}</sheetData></worksheet>`,
+          ]),
+        ),
+      });
+
+      await expect(
+        readXlsx(file, { maxRows: 10, titles: ["Id"] }),
+      ).rejects.toThrow(TOO_LARGE);
+    });
+  });
+
+  describe("sent by many people at once", () => {
+    const BUSY =
+      "Loreum is reading other uploads right now. Try again in a moment.";
+    let file: Uint8Array;
+    beforeAll(async () => {
+      file = await writeXlsx("Lines", columns, [["a", "b"]]);
+    });
+    const read = (reader: Parameters<typeof readXlsx>[2] = {}) =>
+      readXlsx(file, { maxRows: 10 }, reader).then(
+        (rows) => rows.length,
+        (error: HttpException) => [error.getStatus(), error.message],
+      );
+    /** Reads that fill both places, and as many more as may wait. */
+    const fill = (waiting: number) =>
+      Array.from({ length: 2 + waiting }, () => read());
+
+    it("are refused while the most that may wait are waiting", async () => {
+      const others = fill(8);
+
+      expect(await read()).toEqual([503, BUSY]);
+
+      expect(await Promise.all(others)).toEqual(Array(10).fill(2));
+      expect(await read()).toBe(2);
+    }, 60_000);
+
+    it("are read one at a time for each person", async () => {
+      const first = read({ userId: "odalys" });
+
+      expect(await read({ userId: "odalys" })).toEqual([
+        429,
+        "Another file of yours is still being read. Wait for it to finish, then try again.",
+      ]);
+
+      expect(await first).toBe(2);
+      expect(await read({ userId: "odalys" })).toBe(2);
+    });
+
+    it("are dropped when they waited too long, which counts in the time limit", async () => {
+      const others = fill(0);
+
+      expect(await read({ limitMs: 20 })).toEqual([503, BUSY]);
+
+      await Promise.all(others);
+    });
+
+    it("are dropped when their request closes, and make room", async () => {
+      const closing = new AbortController();
+      const others = fill(7);
+      const dropped = read({ userId: "odalys", signal: closing.signal });
+      expect(await read()).toEqual([503, BUSY]);
+
+      closing.abort();
+
+      expect(await dropped).toEqual([400, "The upload stopped."]);
+      expect(await read({ userId: "odalys" })).toBe(2);
+      await Promise.all(others);
+    }, 60_000);
   });
 
   describe("with several sheets", () => {

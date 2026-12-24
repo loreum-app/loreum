@@ -23,8 +23,8 @@ export interface ReadOptions {
   /** Rows after the first one, which holds the titles. */
   maxRows: number;
   /**
-   * Titles that the wanted sheet has in its first row. Without a sheet that
-   * has them all, the first sheet is read.
+   * Titles that the wanted sheet has in its first row. When none of the first
+   * SHEETS_SEARCHED sheets has them all, the first sheet is read.
    */
   titles?: readonly string[];
 }
@@ -34,8 +34,13 @@ export class WorkbookRefused extends Error {}
 
 /** The most that the parts of a workbook that are read unpack to, together. */
 const MAX_UNPACKED_BYTES = 100 * 1024 * 1024;
-/** The most text that the cells of a sheet hold, in UTF-16 units. */
+/**
+ * The most text that is read from the cells of a workbook, in UTF-16 units,
+ * over all the sheets that are looked at.
+ */
 const MAX_CHARACTERS = 40_000_000;
+/** How many sheets are searched for the wanted titles. */
+export const SHEETS_SEARCHED = 20;
 /** Columns past this are ignored. */
 const MAX_COLUMNS = 60;
 /** How much XML is parsed at a time. */
@@ -55,10 +60,11 @@ export function readSheet(
   const archive = openArchive(file);
   const paths = sheetPaths(archive);
   const shared = sharedStrings(archive.read("xl/sharedStrings.xml"));
+  const budget = { characters: MAX_CHARACTERS };
   const read = (path: string, firstOnly: boolean) => {
     const sheet = archive.read(path);
     if (!sheet) throw refused(NOT_A_WORKBOOK);
-    return sheetRows(sheet, shared, { maxRows, firstOnly });
+    return sheetRows(sheet, shared, { maxRows, budget, firstOnly });
   };
   const isWanted = (path: string) => {
     const [first] = read(path, true);
@@ -70,7 +76,9 @@ export function readSheet(
     return titles.every((title) => found.has(title));
   };
   const wanted =
-    titles.length && paths.length > 1 ? paths.find(isWanted) : undefined;
+    titles.length && paths.length > 1
+      ? paths.slice(0, SHEETS_SEARCHED).find(isWanted)
+      : undefined;
   return read(wanted ?? paths[0]!, false);
 }
 
@@ -260,10 +268,13 @@ function sharedStrings(bytes: Uint8Array | undefined): string[] {
 function sheetRows(
   bytes: Uint8Array,
   shared: readonly string[],
-  { maxRows, firstOnly = false }: { maxRows: number; firstOnly?: boolean },
+  {
+    maxRows,
+    budget,
+    firstOnly,
+  }: { maxRows: number; budget: { characters: number }; firstOnly: boolean },
 ): SheetRow[] {
   const rows: SheetRow[] = [];
-  let characters = 0;
   let number = 0;
   let cells = new Map<number, Cell>();
   let column = -1;
@@ -315,8 +326,8 @@ function sheetRows(
           const cell = cellOf({ type, value, formula }, shared);
           if (!cell) break;
           // Cells can share one long text, so a small file can hold many.
-          if ("text" in cell) characters += cell.text.length;
-          if (characters > MAX_CHARACTERS) throw refused(TOO_LARGE);
+          if ("text" in cell) budget.characters -= cell.text.length;
+          if (budget.characters < 0) throw refused(TOO_LARGE);
           cells.set(column, cell);
           break;
         }

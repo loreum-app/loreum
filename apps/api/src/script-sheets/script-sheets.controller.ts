@@ -48,6 +48,8 @@ import {
   ScriptSheetQueryDto,
 } from "./dto/script-sheet.dto";
 import { languageCode } from "./languages";
+import { SHEET_VERSION_HEADER } from "./sheet-version-header";
+import type { ReadFor } from "./read-xlsx";
 import { ScriptSheetsService } from "./script-sheets.service";
 
 const XLSX =
@@ -75,6 +77,14 @@ function uploaded(file: { buffer: Buffer } | undefined): Buffer {
     throw new BadRequestException("Choose the .xlsx file of the filled sheet.");
   }
   return file.buffer;
+}
+
+/** Whose upload is read. The signal aborts when the request closes. */
+function readFor(user: AuthUser, res: Response): ReadFor {
+  const closed = new AbortController();
+  res.once("close", () => closed.abort());
+  if (res.destroyed) closed.abort();
+  return { userId: user.id, signal: closed.signal };
 }
 
 /** Sheets hold the whole story, so only authors read them. */
@@ -112,7 +122,7 @@ export class ScriptSheetsController {
   ): Promise<void> {
     const { rows, secrets, ...options } = query;
     const { id, slug } = viewer.project;
-    const file = await this.sheets.sheet(id, {
+    const { file, version } = await this.sheets.sheet(id, {
       ...options,
       changesOnly: rows === "changes",
       secrets: secrets !== "omit",
@@ -123,6 +133,7 @@ export class ScriptSheetsController {
     res.setHeader("Content-Type", XLSX);
     res.setHeader("Content-Disposition", attachment(slug, suffix, "xlsx"));
     res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader(SHEET_VERSION_HEADER, version);
     res.end(file);
   }
 
@@ -163,10 +174,16 @@ export class ScriptSheetsController {
   })
   @SheetUpload()
   review(
+    @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @UploadedFile() file: { buffer: Buffer } | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<TranslationReview> {
-    return this.sheets.review(viewer.project.id, uploaded(file));
+    return this.sheets.review(
+      viewer.project.id,
+      uploaded(file),
+      readFor(user, res),
+    );
   }
 
   @WorldAccess("author")
@@ -191,6 +208,7 @@ export class ScriptSheetsController {
         viewer.project.id,
         uploaded(file),
         { version: dto.version, mismatched: dto.mismatched === "include" },
+        readFor(user, res),
         auditContextFromUser(user),
       ),
     );

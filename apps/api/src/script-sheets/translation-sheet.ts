@@ -2,7 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { SCRIPT_SHEET_LIMITS } from "@loreum/types";
 import { languageCode } from "./languages";
 import { MAX_CELL_LENGTH } from "./xlsx";
-import { readXlsx } from "./read-xlsx";
+import { readXlsx, type ReadFor } from "./read-xlsx";
 import type { Cell, SheetRow } from "./xlsx-reader";
 
 /** A filled row of an uploaded translation sheet. */
@@ -27,16 +27,23 @@ const PROBLEM: Record<Extract<Cell, { problem: string }>["problem"], string> = {
  * filled in. The columns are found by their headings, in any order, and other
  * columns are ignored. Refuses what can't be read with the row's number.
  */
-export async function readTranslationSheet(file: Buffer): Promise<{
+export async function readTranslationSheet(
+  file: Buffer,
+  reader: ReadFor,
+): Promise<{
   language: string;
   rows: SheetTranslation[];
   /** How many rows have no translation. */
   empty: number;
 }> {
-  const [heading, ...rows] = await readXlsx(file, {
-    maxRows: SCRIPT_SHEET_LIMITS.rows,
-    titles: ["Id", "Original"],
-  });
+  const [heading, ...rows] = await readXlsx(
+    file,
+    {
+      maxRows: SCRIPT_SHEET_LIMITS.rows,
+      titles: ["Id", "Original"],
+    },
+    reader,
+  );
   const columns = columnsOf(heading);
   const seen = new Map<string, number>();
   const translations: SheetTranslation[] = [];
@@ -45,6 +52,7 @@ export async function readTranslationSheet(file: Buffer): Promise<{
     const read = (column: keyof typeof columns.at, title: string) =>
       textIn(row, columns.at[column], title);
     // A formula left in an empty row says nothing about any text.
+    if (!Object.values(columns.at).some((at) => holdsWords(row, at))) continue;
     const id = read("id", "Id").trim();
     const translation = read("translation", columns.title);
     if (!id) {
@@ -107,6 +115,11 @@ function columnsOf(heading: SheetRow | undefined) {
     );
   }
   return { language, title, at: { id, original, translation } };
+}
+
+function holdsWords(row: SheetRow, column: number): boolean {
+  const cell = row.cells.get(column);
+  return cell !== undefined && "text" in cell && cell.text.trim() !== "";
 }
 
 function textIn(row: SheetRow, column: number, title: string): string {

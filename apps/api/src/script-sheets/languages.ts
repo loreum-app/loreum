@@ -31,9 +31,16 @@ export const IsLanguage = () =>
     },
   });
 
+interface TextInfo {
+  direction?: string;
+}
+
 export function readsRightToLeft(code: string): boolean {
-  const locale = new Intl.Locale(code) as Intl.Locale & {
-    getTextInfo?: () => { direction: string };
+  // Node 22 gives this as a property, and later versions as a method.
+  const locale = new Intl.Locale(code) as {
+    getTextInfo?: () => TextInfo;
+    textInfo?: TextInfo;
   };
-  return locale.getTextInfo?.().direction === "rtl";
+  const info = locale.getTextInfo?.() ?? locale.textInfo;
+  return info?.direction === "rtl";
 }
