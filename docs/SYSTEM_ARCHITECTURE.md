@@ -55,7 +55,6 @@ graph TB
     subgraph Data
         PG[(PostgreSQL 18)]
         REDIS[(Redis 7)]
-        OS[(OpenSearch 2.14)]
     end
 
     subgraph External
@@ -73,7 +72,6 @@ graph TB
 
     API --> PG
     API --> REDIS
-    API --> OS
     API -- "Enqueue jobs" --> REDIS
     WORKERS -- "Process jobs" --> REDIS
     WORKERS -- "Call domain services" --> PG
@@ -95,11 +93,10 @@ graph TB
 | **NestJS API**        | REST API. Auth (Google OAuth + JWT), CRUD for all domain models, Swagger docs at `/docs`.                                                                                                                                                                                                                                                                                                         |
 | **SSE stream**        | **Planned.** One-way server-to-client events (entity/storyboard update notifications) over Server-Sent Events, served by the NestJS process. Chosen for one-directional push: cookie auth works with `EventSource`, reconnection is built in, and it is plain HTTP through Cloudflare. Not yet implemented.                                                                                       |
 | **WebSocket Gateway** | **Planned.** Reserved for genuinely bidirectional traffic: collaborative editing via the Yjs CRDT provider and presence. Runs inside the NestJS process. Not yet implemented.                                                                                                                                                                                                                     |
-| **BullMQ Workers**    | Async job processing — search indexing, email dispatch, AI tasks. Centralized QueueModule; domain modules emit events, processors call domain services.                                                                                                                                                                                                                                           |
+| **BullMQ Workers**    | Async job processing: email dispatch, reference and image jobs, and the first fill of the search index. Centralized QueueModule; domain modules emit events, processors call domain services.                                                                                                                                                                                                     |
 | **MCP Endpoint**      | Model Context Protocol server for AI assistants. Stateless Streamable HTTP endpoint at `/v1/mcp/:projectSlug` inside the NestJS process (SDK v2). Tools call domain services directly with the project pinned by the credential. Authenticated by OAuth 2.1 access tokens (Loreum is its own authorization server: `/.well-known/oauth-authorization-server`, `/v1/oauth/*`) or project API keys. |
-| **PostgreSQL**        | Primary data store. Prisma ORM with migrations.                                                                                                                                                                                                                                                                                                                                                   |
+| **PostgreSQL**        | Primary data store. Prisma ORM with migrations. Search uses its full text matching and pg_trgm: triggers write the `search_entries` table in the transaction that changes a record (see `docs/superpowers/specs/2026-12-24-workspace-search.md`).                                                                                                                                                 |
 | **Redis**             | BullMQ job queue, session cache, rate limiting.                                                                                                                                                                                                                                                                                                                                                   |
-| **OpenSearch**        | Full-text search across entities, lore articles, timeline events.                                                                                                                                                                                                                                                                                                                                 |
 
 ### Frontend dependencies
 
@@ -121,21 +118,15 @@ sequenceDiagram
     participant Web as Next.js
     participant API as NestJS API
     participant DB as PostgreSQL
-    participant Queue as Redis/BullMQ
-    participant Worker as Worker
-    participant OS as OpenSearch
 
     Author->>Web: Fill entity form, submit
     Web->>API: POST /v1/projects/:slug/entities
     API->>API: Validate JWT, check project ownership
     API->>DB: Insert entity + generate slug
+    DB->>DB: Triggers write the search index
     DB-->>API: Entity created
-    API->>Queue: Enqueue search index job
     API-->>Web: 201 Created (entity JSON)
     Web-->>Author: Entity page rendered
-
-    Queue-->>Worker: Pick up index job
-    Worker->>OS: Index entity document
 ```
 
 Once the SSE stream exists, the API will also emit `entity:updated` to subscribed clients after the insert.
@@ -250,7 +241,6 @@ graph TB
     subgraph "Managed Services"
         PG[(PostgreSQL 18<br/>+ Backups)]
         REDIS[(Redis 7)]
-        OS[(OpenSearch 2.14)]
         R2["Cloudflare R2<br/>File Storage"]
         EMAIL_SVC["Cloudflare Email<br/>(SMTP)"]
         STRIPE_SVC["Stripe<br/>Billing"]
@@ -263,7 +253,6 @@ graph TB
 
     NEST --> PG
     NEST --> REDIS
-    NEST --> OS
     NEST --> R2
     NEST --> EMAIL_SVC
     NEST --> STRIPE_SVC
@@ -279,7 +268,7 @@ graph TB
 | **MCP**         | @modelcontextprotocol/server + node (SDK v2) | Streamable HTTP endpoint at `/v1/mcp/:project`, OAuth 2.1 AS, in API process |
 | **Database**    | PostgreSQL 18                                | Prisma ORM, single migration-managed schema                                  |
 | **Cache/Queue** | Redis 7                                      | BullMQ jobs, session store, rate limiting                                    |
-| **Search**      | OpenSearch 2.14                              | Full-text indexing of all content                                            |
+| **Search**      | PostgreSQL full text and pg_trgm             | One index table, written by triggers                                         |
 | **Storage**     | Cloudflare R2                                | Entity images, file uploads                                                  |
 | **Email**       | Cloudflare Email Service, over SMTP          | Operator alerts                                                              |
 | **Billing**     | Stripe                                       | Checkout sessions, webhooks, subscription management                         |
@@ -294,4 +283,4 @@ docker compose up -d
 pnpm dev
 ```
 
-This runs PostgreSQL, Redis, and OpenSearch in Docker. The API (3021, MCP at `/v1/mcp/<project>`) and web app (3020) run natively via Turborepo.
+This runs PostgreSQL and Redis in Docker, and an OpenSearch container that nothing uses. The API (3021, MCP at `/v1/mcp/<project>`) and web app (3020) run natively via Turborepo.

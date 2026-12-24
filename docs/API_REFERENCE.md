@@ -1282,6 +1282,44 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 ---
 
+### Search
+
+#### `GET /projects/:projectSlug/search` - Built
+
+Finds the records of a world by their names and texts, best match first. Members and API keys with read access may call it. Everything the caller may not see is left out before results are ranked, counted, and limited, so players and an author using "view as" get only what that person can open.
+
+| Query Param  | Type   | Notes                                                                                                                                                                                                                                    |
+| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`          | string | Up to 200 chars; the first 8 words count. A record matches when it has all of them; the beginning of a word is enough. Case and accents don't matter. Empty lists records in order                                                       |
+| `types`      | string | Comma-separated kinds: `entity`, `lore`, `quest`, `conversation`, `timeline`, `era`, `scene`, `chapter`, `work`, `plotline`, `plot_point`, `plot_structure`, `map`, `relationship`, `note`, `tag`, `style_guide`. None means all of them |
+| `entityType` | string | Only entities of this built-in type                                                                                                                                                                                                      |
+| `itemType`   | string | Only items of the custom type with this slug, or `none`                                                                                                                                                                                  |
+| `limit`      | int    | 1 to 100, default 25                                                                                                                                                                                                                     |
+| `offset`     | int    | Results to leave out first, for the next page                                                                                                                                                                                            |
+
+```json
+{
+  "query": "ferr",
+  "results": [
+    {
+      "kind": "scene",
+      "id": "cuid",
+      "name": "Fog on the ferry",
+      "detail": "Act one › The crossing",
+      "parentSlug": "act-one",
+      "excerpt": "The ferry bell rang twice.",
+      "marks": { "name": [[11, 15]], "excerpt": [[4, 8]] }
+    }
+  ],
+  "total": 1,
+  "counts": { "scene": 1 }
+}
+```
+
+`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. A query that takes longer than 3 seconds is refused with 503.
+
+---
+
 ### Lore Articles
 
 **Prefix:** `/projects/:projectSlug/lore`
@@ -1929,7 +1967,7 @@ Read (all credentials):
 | Tool                                 | Input                                      | Returns                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_project`                        | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                                              |
-| `search_project`                     | `query`, `types?`, `limit?`                | Entities, lore, timeline events, scenes, quests, and conversations with excerpts                                                                                                                                                                                                                                                  |
+| `search_project`                     | `query`, `types?`, `limit?`                | Every kind of record in the world, best match first, with excerpts. See [Search](#search)                                                                                                                                                                                                                                         |
 | `list_entities`                      | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                                            |
 | `get_entity`                         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                                           |
 | `get_entity_field_schema`            | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                                   |
@@ -2148,7 +2186,6 @@ Features referenced in the MCP tools or product spec that don't have REST endpoi
 
 | Gap                    | Notes                                                                                                                                                                                                                                                   |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, scenes, quests, and conversations. OpenSearch is the long-term backend                                                              |
 | `Scene.styleNotes`     | Field not yet in schema                                                                                                                                                                                                                                 |
 | `Character.voiceNotes` | Field not yet in schema                                                                                                                                                                                                                                 |
 | Pagination             | Two list endpoints page: `GET /projects/:slug/history` takes `limit` (50 by default, at most 200) and `offset` and returns `{ entries, total }`, and `GET /worlds` takes `limit` and `offset` and returns `nextOffset`. Other lists return every record |

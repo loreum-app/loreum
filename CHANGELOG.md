@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Features
+
+- Search your whole world with Ctrl+K, or on a search page with filters.
+
 ## [0.16.2] - 2026-12-24
 
 A corrected Compare page and an updated roadmap.

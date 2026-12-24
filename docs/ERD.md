@@ -302,7 +302,7 @@ Base model for all world objects. Uses single-table inheritance with a `type` di
 | `notes`        | String? (Text)  | Author's private notes                                                          |
 | `imageUrl`     | String?         | Shown image: the profile image's URL, or an external URL (see EntityImage)      |
 | `attributes`   | Json            | `{}` default. Custom attributes, validated against EntitySchema.attributeSchema |
-| `searchVector` | tsvector?       | Postgres full-text search                                                       |
+| `searchVector` | tsvector?       | Unused; see SearchEntry                                                         |
 | `createdAt`    | DateTime        |                                                                                 |
 | `updatedAt`    | DateTime        |                                                                                 |
 
@@ -493,7 +493,7 @@ Wiki-style article. Linked to entities and tagged independently.
 | `content`           | String (Text) | Markdown now, rich text (TipTap JSON) later                        |
 | `category`          | String?       | Grouping label                                                     |
 | `parentArticleId`\* | String?       | _Planned._ FK -> LoreArticle (self-ref, for article hierarchy/TOC) |
-| `searchVector`      | tsvector?     | Postgres full-text search                                          |
+| `searchVector`      | tsvector?     | Unused; see SearchEntry                                            |
 | `createdAt`         | DateTime      |                                                                    |
 | `updatedAt`         | DateTime      |                                                                    |
 
@@ -1199,4 +1199,4 @@ How the current schema evolves to the full schema.
 | **Join tables**      | Composite PK `@@id([fkA, fkB])`, no separate `id` column                                                       |
 | **Table names**      | Snake_case via `@@map()` - Prisma models are PascalCase, DB tables are snake_case                              |
 | **Text fields**      | `@db.Text` for any field likely to exceed 255 chars                                                            |
-| **Full-text search** | `tsvector` columns on Entity and LoreArticle, maintained via triggers                                          |
+| **Full-text search** | `search_entries` (SearchEntry): a row per piece of text, written by triggers                                   |
