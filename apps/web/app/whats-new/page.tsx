@@ -7,6 +7,14 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.16.1",
+    date: "December 2026",
+    title: "Reliable long wiki pages",
+    highlights: [
+      "Wiki pages with many linked texts, such as a long timeline, load reliably",
+    ],
+  },
+  {
     version: "0.16.0",
     date: "December 2026",
     title: "Map layers, regions, and plot structures",

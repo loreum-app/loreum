@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-23
+
+A fix for public wiki pages with many linked texts.
+
+### Fixes
+
+- Wiki pages with many linked texts, such as a long timeline, load reliably.
+
 ## [0.16.0] - 2026-12-23
 
 Map layers, regions whose borders change over the story, and plot structures.
