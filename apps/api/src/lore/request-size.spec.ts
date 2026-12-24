@@ -5,7 +5,7 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
-import { PROSE_MAX } from "./prose-limits";
+import { PROSE_MAX } from "../common/prose-limits";
 
 describe("REST request bodies (integration)", () => {
   let test: Awaited<ReturnType<typeof createTestApp>>;
