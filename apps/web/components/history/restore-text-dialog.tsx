@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { markerId } from "@loreum/rich-text/section-markers";
 import type { HistoryEntry, RestorePreview } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -13,7 +14,6 @@ import {
 } from "@loreum/ui/dialog";
 import { RotateCcw } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { markerId } from "@/lib/text-sections";
 import {
   actorDisplay,
   formatHistoryDate,
