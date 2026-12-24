@@ -69,10 +69,18 @@ After commit it publishes the new version on Redis, and any other process with t
 **Spike before anything else (WP0):**
 
 - every fixture in `markdown.test.ts` and `secret-sections.test.ts` survives Markdown → Yjs → Markdown unchanged;
-- **bold or linked `[[references]]`** keep their marks. Yjs bindings have historically dropped marks on non-text nodes, so this is the likeliest failure. If it fails, store the marks as node attributes;
+- **bold or linked `[[references]]`** keep their marks. The binding stores marks for text only, so the shared schema stores them as one attribute per kind of mark and rebuilds the nodes with them;
 - code inside bold, which relies on `Code.extend({ excludes: "" })`;
 - the API can load the ESM-only `unified` packages;
 - conversion time for 100,000 characters, since it blocks the API's event loop.
+
+**Rules from the round-trip work:**
+
+- Parsing dominates the cost: about 0.2 s for 100,000 characters of prose and 2.6 s for dense formatting. Keep the parsed snapshot in memory for each open text, and parse large texts in a worker thread.
+- Read a shared document with `readSharedDocument`, which refuses content that doesn't fit the schema. The binding's own reader deletes it.
+- Load Yjs and `@loreum/rich-text` with static imports in the API, so there is one copy of Yjs.
+- Two authors who move one secret section at the same moment can leave two sections with one id. A save must repair this and keep both bodies.
+- Two authors typing at once in a text of one block must both keep their words.
 
 **Editor changes:**
 
@@ -104,6 +112,7 @@ After commit it publishes the new version on Redis, and any other process with t
 
 - Correctness never depends on one process: saves merge under the record lock.
 - `live-slot` changes before `traffic-slot`, by up to 30 s. An old slot that stops being live waits 45 s, saves its rooms, closes sockets with "service restart", and refuses joins. Clients reconnect with random delay. A reverted switch cancels the timer.
+- The installed `loreum-deploy` comes from the live release and does not build `packages/rich-text`. Deploy 0.17.0 with its own copy of the script.
 - During the overlap, text syncs between slots at each save; cursors don't.
 - `shutDown` gains a first step: save rooms, close sockets, then `server.close`.
 - `/v1/health` reports open rooms. No Caddy change is expected.
@@ -146,12 +155,12 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 
 **Dependencies (pin exactly):**
 
-| Package                                                                       | Reason                                                  |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `yjs`, `y-protocols`                                                          | Merging and presence                                    |
-| `@tiptap/extension-collaboration`, `-collaboration-caret`, `@tiptap/y-tiptap` | Editor binding; the extensions must match TipTap 3.34.0 |
-| `@hocuspocus/server`, `/provider`, `ws`                                       | Transport                                               |
-| `y-indexeddb`                                                                 | Offline copy                                            |
+| Package                                                                       | Reason                                                                                             |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `yjs`, `y-protocols`                                                          | Merging and presence                                                                               |
+| `@tiptap/extension-collaboration`, `-collaboration-caret`, `@tiptap/y-tiptap` | Editor binding; the extensions must match TipTap 3.34.0, while `y-tiptap` has its own version line |
+| `@hocuspocus/server`, `/provider`, `ws`                                       | Transport                                                                                          |
+| `y-indexeddb`                                                                 | Offline copy                                                                                       |
 
 ## 11. Tests
 
