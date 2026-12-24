@@ -19,6 +19,7 @@ import {
   typeParagraph,
 } from "@/lib/testing/co-editing-server";
 import {
+  COPY_TIMES,
   countUnsavedTexts,
   forgetCopies,
   keepCopy,
@@ -36,6 +37,7 @@ let server: CoEditingServer;
 const views: (() => void)[] = [];
 const usualTimes = { ...TIMES };
 const usualSocketTimes = { ...SOCKET_TIMES };
+const usualCopyTimes = { ...COPY_TIMES };
 
 beforeEach(() => {
   server = new CoEditingServer("The tide turns.");
@@ -56,6 +58,7 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve));
   Object.assign(TIMES, usualTimes);
   Object.assign(SOCKET_TIMES, usualSocketTimes);
+  Object.assign(COPY_TIMES, usualCopyTimes);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -681,6 +684,137 @@ it("sets changes aside that the server refuses with every new connection", async
       null,
     ]),
   );
+});
+
+it("goes on with the document when the server only restarts, however often", async () => {
+  const text = await open();
+  await isSaved(text);
+  server.savesFail = true;
+  type(text, "Typed on.");
+  const { document } = text.getState().open!;
+
+  for (let restarts = 0; restarts < 6; restarts += 1) {
+    const { ticketRequests } = server;
+    server.closeAll(1012);
+    await vi.waitFor(() =>
+      expect(server.ticketRequests).toBeGreaterThan(ticketRequests),
+    );
+    await until(text, ({ connection }) => connection === "open");
+  }
+
+  expect(text.getState().open!.document).toBe(document);
+  expect(setAside(text)).toEqual([]);
+  server.savesFail = false;
+  server.save();
+  await isSaved(text);
+  expect(server.text).toBe("The tide turns.\n\nTyped on.");
+});
+
+it("waits longer each time while the server keeps saying that access changed", async () => {
+  Object.assign(SOCKET_TIMES, { firstRetryMs: 60, longestRetryMs: 5_000 });
+  vi.spyOn(Math, "random").mockReturnValue(1);
+  const text = await open();
+  const closedAt: number[] = [];
+  const askedAt: number[] = [];
+
+  for (let closes = 0; closes < 3; closes += 1) {
+    const { ticketRequests } = server;
+    closedAt.push(performance.now());
+    server.closeAll(4403);
+    await vi.waitFor(
+      () => expect(server.ticketRequests).toBe(ticketRequests + 1),
+      { interval: 5 },
+    );
+    askedAt.push(performance.now());
+    await until(text, ({ connection }) => connection === "open");
+  }
+
+  const waits = closedAt.map((at, index) => askedAt[index]! - at);
+  expect(waits[1]).toBeGreaterThanOrEqual(115);
+  expect(waits[2]).toBeGreaterThanOrEqual(235);
+});
+
+describe("copies in a browser whose database is slow or never answers", () => {
+  /** Holds back every answer about copies until `answer` is called. */
+  function holdReads() {
+    const waiting: (() => void)[] = [];
+    const getAll = IDBIndex.prototype.getAll;
+    const held = vi
+      .spyOn(IDBIndex.prototype, "getAll")
+      .mockImplementation(function (this: IDBIndex, query) {
+        const { objectStore } = this;
+        const request = {} as IDBRequest<unknown[]>;
+        const { transaction } = objectStore;
+        const real = getAll.call(this, query);
+        real.onsuccess = () =>
+          Object.defineProperty(request, "result", { value: real.result });
+        let complete: (() => void) | null = null;
+        Object.defineProperty(transaction, "oncomplete", {
+          set: (listener: () => void) => {
+            complete = listener;
+          },
+        });
+        waiting.push(() => complete?.());
+        return request;
+      });
+    return {
+      answer: () => waiting.splice(0).forEach((one) => one()),
+      count: () => waiting.length,
+      stop: () => held.mockRestore(),
+    };
+  }
+
+  it("shows the earlier words once when the text reconnects meanwhile", async () => {
+    const earlier = new Doc();
+    applyUpdate(earlier, server.stored);
+    typeParagraph(earlier, "From yesterday.");
+    await keepCopy({
+      editor: "closed-dana",
+      userId: "dana",
+      place: TIDES,
+      epoch: "of an earlier document",
+      state: encodeStateAsUpdate(earlier),
+      at: 1,
+    });
+    const reads = holdReads();
+    const text = openSharedText(TIDES, "dana");
+    views.push(text.view());
+    await vi.waitFor(() => expect(reads.count()).toBe(1));
+    server.closeAll(1012);
+    await vi.waitFor(() => expect(reads.count()).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    reads.answer();
+
+    await until(text, ({ connection }) => connection === "open");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    reads.stop();
+    expect(setAside(text)).toEqual([
+      {
+        words: "The tide turns.\n\nFrom yesterday.",
+        reason: "earlier",
+        kept: true,
+      },
+    ]);
+  });
+
+  it("opens the text without them after a while", async () => {
+    COPY_TIMES.answerMs = 30;
+    await keepCopy({
+      editor: "closed-dana",
+      userId: "dana",
+      place: TIDES,
+      epoch: "first",
+      state: server.stored,
+      at: 1,
+    });
+    const reads = holdReads();
+
+    const text = await open();
+
+    reads.stop();
+    expect(shown(text)).toBe("The tide turns.");
+  });
 });
 
 it("keeps the words and waits longer each time while the server is busy", async () => {

@@ -5,6 +5,7 @@ import {
   type WebSocketLike,
 } from "@hocuspocus/server";
 import {
+  COLLAB_CONTENT_REMOVED,
   COLLAB_FRAGMENT,
   type CollabNotice,
   type CollabPerson,
@@ -66,11 +67,11 @@ export class PageSocket extends EventTarget {
     this.closeWith(1000);
   }
 
-  closeWith(code: number): void {
+  closeWith(code: number, reason = ""): void {
     if (this.readyState === PageSocket.CLOSED) return;
     this.readyState = PageSocket.CLOSED;
     this.onServerClose?.(code);
-    this.dispatchEvent(Object.assign(new Event("close"), { code, reason: "" }));
+    this.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
   }
 }
 
@@ -111,7 +112,7 @@ export class CoEditingServer {
   noticesOnJoining: CollabNotice[] = [];
   /** The sections that authors said they have seen. */
   seen: string[] = [];
-  /** Refuses each change with this word in it by restarting its sender. */
+  /** Removes each change with this word in it, and says so to its sender. */
   refusedWord: string | null = null;
   /** The stored text's Yjs state. */
   stored: Uint8Array;
@@ -174,8 +175,8 @@ export class CoEditingServer {
   }
 
   /** Closes every connection with `code`. */
-  closeAll(code: number): void {
-    for (const socket of [...this.sockets]) socket.closeWith(code);
+  closeAll(code: number, reason?: string): void {
+    for (const socket of [...this.sockets]) socket.closeWith(code, reason);
   }
 
   goOffline(): void {
@@ -254,7 +255,7 @@ export class CoEditingServer {
           this.refusedWord &&
           new TextDecoder().decode(payload).includes(this.refusedWord)
         ) {
-          this.closeAll(1012);
+          this.closeAll(1012, COLLAB_CONTENT_REMOVED);
           throw new Error();
         }
         return Promise.resolve();

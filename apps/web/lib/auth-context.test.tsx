@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { AuthProvider, useAuth } from "./auth-context";
-import { keepCopy, leftCopies } from "./co-editing/kept-copies";
+import { COPY_TIMES, keepCopy, leftCopies } from "./co-editing/kept-copies";
 
 function SignedInAs() {
   const { user, loading, logout } = useAuth();
@@ -62,7 +62,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 
+const usualCopyTimes = { ...COPY_TIMES };
+
 afterEach(() => {
+  Object.assign(COPY_TIMES, usualCopyTimes);
   vi.unstubAllGlobals();
 });
 
@@ -111,6 +114,19 @@ describe("signing out", () => {
     expect((await leftCopies("u2")).map(({ editor }) => editor)).toEqual([
       "another",
     ]);
+  });
+
+  it("signs out and removes the drafts when the browser's database never answers", async () => {
+    COPY_TIMES.answerMs = 20;
+    vi.stubGlobal("indexedDB", { open: () => ({}) });
+    storeDrafts();
+    await renderSignedIn();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Loreum" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByText("Signed out")).toBeInTheDocument();
+    expect(Object.keys({ ...window.localStorage })).toEqual(["loreum-theme"]);
   });
 
   it("keeps the drafts and the session when the question is cancelled", async () => {

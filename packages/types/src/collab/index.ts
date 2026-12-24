@@ -171,8 +171,9 @@ export const COLLAB_CLOSE = {
    * Connect again with new tickets: the API is restarting or moving to
    * another release, the text was started again (its new ticket has another
    * epoch), or the client sent a change that builds on one the server doesn't
-   * have or that holds content no editor writes, which the server removed.
-   * The sync of a new connection repairs both.
+   * have, which the sync of a new connection repairs. The reason
+   * COLLAB_CONTENT_REMOVED tells the one case where the change itself is at
+   * fault.
    */
   restart: 1012,
   /**
@@ -185,6 +186,13 @@ export const COLLAB_CLOSE = {
   /** Too many messages, too much work, or too many refused tickets. */
   limit: 4429,
 } as const;
+
+/**
+ * The reason beside COLLAB_CLOSE.restart when the server removed content that
+ * no editor writes from this client's last change. A client whose every sync
+ * is answered with it can't get its changes saved by connecting again.
+ */
+export const COLLAB_CONTENT_REMOVED = "content removed";
 
 /**
  * Why a room refused a ticket, as the provider's `authenticationFailed`

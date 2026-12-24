@@ -2,6 +2,7 @@ import { HocuspocusProvider } from "@hocuspocus/provider";
 import { applyUpdate, Doc, getState, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
+  COLLAB_CONTENT_REMOVED,
   COLLAB_SCHEMA_VERSION,
   type CollabMode,
   type CollabNotice,
@@ -150,10 +151,10 @@ export interface SharedTextState {
 
 export const TIMES = {
   /**
-   * After this many restarts in a row while the server lacks changes, the
-   * changes themselves must be what it doesn't take.
+   * After the server removed something from this many syncs in a row, it won't
+   * take the document as it is here.
    */
-  restarts: 4,
+  removals: 4,
   /** The server saves at least every 10 s. */
   lateMs: 30_000,
 };
@@ -211,8 +212,8 @@ export class SharedText {
   /** Changes with every connection, so that a late answer is ignored. */
   private attempt = 0;
   private failures = 0;
-  /** Restarts in a row that found changes the server lacks. */
-  private restarts = 0;
+  /** Times in a row that the server removed something this tab sent. */
+  private removals = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private joinTimer: ReturnType<typeof setTimeout> | null = null;
   private steadyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -480,7 +481,7 @@ export class SharedText {
       // Also when the server closes the room and leaves the socket open.
       onClose: ({ event }) => {
         if (this.joined === joined && !this.dropping)
-          this.disconnected(joined, event.code);
+          this.disconnected(joined, event);
       },
       onSynced: () => {
         if (this.joined === joined) void this.synced(joined);
@@ -550,34 +551,38 @@ export class SharedText {
     this.joinTimer = null;
     this.steadyTimer = setTimeout(() => {
       this.failures = 0;
-      this.restarts = 0;
+      this.removals = 0;
     }, SOCKET_TIMES.steadyMs);
     if (!joined.loaded) {
       const copies = await this.copiesOfThisText();
       // Without the connection, the next one starts here again.
       if (this.joined !== joined || !joined.provider.synced) return;
-      this.takeOver(joined, copies);
+      // That one can also have finished before this one.
+      if (!joined.loaded) this.takeOver(joined, copies);
       joined.loaded = true;
     }
     this.update({ connection: "open" });
   }
 
   /** The server or the network closed the connection. */
-  private disconnected(joined: Joined, code: number): void {
-    const { unsavedEdits } = this;
+  private disconnected(
+    joined: Joined,
+    { code, reason }: { code: number; reason: string },
+  ): void {
     this.lostConnection(joined);
-    if (code === COLLAB_CLOSE.accessChanged) void this.connect();
-    else if (code === COLLAB_CLOSE.tooLarge || code === MESSAGE_TOO_BIG) {
+    if (code === COLLAB_CLOSE.accessChanged && this.failures === 0) {
+      // The answer to the ticket request usually says what changed.
+      this.failures = 1;
+      void this.connect();
+    } else if (code === COLLAB_CLOSE.tooLarge || code === MESSAGE_TOO_BIG) {
       this.startAgain("too-large");
       this.retry("connecting");
     } else if (code === COLLAB_CLOSE.limit) this.retry("limited");
     else if (code === COLLAB_CLOSE.restart) {
-      // The server also closes with this code when it removed something from
-      // the last change. If every sync sends that again, connecting doesn't
-      // help.
-      this.restarts = unsavedEdits ? this.restarts + 1 : 0;
-      if (this.restarts >= TIMES.restarts) {
-        this.restarts = 0;
+      // Every sync sends removed content again, so connecting doesn't help.
+      if (reason === COLLAB_CONTENT_REMOVED) this.removals += 1;
+      if (this.removals >= TIMES.removals) {
+        this.removals = 0;
         this.startAgain("not-accepted");
       }
       this.retry("restarting");

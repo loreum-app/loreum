@@ -10,6 +10,7 @@ import {
 import { encodeStateAsUpdate, type Doc, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
+  COLLAB_CONTENT_REMOVED,
   type CollabNotice,
   type CollabPerson,
   type CollabRefusal,
@@ -440,7 +441,9 @@ export class CollabRooms {
       return;
     }
     const { socket } = origin.connection.context as Context;
-    socket.close(COLLAB_CLOSE.restart, "unknown content", { discard: true });
+    socket.close(COLLAB_CLOSE.restart, COLLAB_CONTENT_REMOVED, {
+      discard: true,
+    });
   }
 
   private async save(document: Document): Promise<void> {
