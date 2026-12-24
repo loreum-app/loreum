@@ -126,7 +126,7 @@ export class ReferencesService {
       ),
     );
     const shownNames = await this.prisma.entityName.findMany({
-      where: { entity: { projectId }, ...reader.where.entityName() },
+      where: { entity: { projectId }, ...reader.where.knownName() },
       select: { entityId: true, name: true },
     });
     const shownKeys = new Set(
