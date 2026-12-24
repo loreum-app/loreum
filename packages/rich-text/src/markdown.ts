@@ -1361,26 +1361,29 @@ function readBack(
   }
 }
 
+type WrittenForm = Pick<MarkdownSnapshot, "style" | "tables">;
+
+/** Markdown for a block, with Markdown's escaping. */
+function writeEscaped(block: PMNode, form: WrittenForm): string {
+  const tree = blockToMdast(block);
+  return tree ? stringify([tree], form, false) : "";
+}
+
+/** Whether the escaped Markdown for a block has the same words. */
+function keepsWords(block: PMNode, form: WrittenForm): boolean {
+  const text = writeEscaped(block, form);
+  const read = readBack(text, block.type.schema, form.tables);
+  return !read || wordsOf(read) === wordsOf([block]);
+}
+
 /**
- * Writes a block with Markdown's escaping. Some things have no Markdown even
- * so: "**a.**" is not bold in front of a letter, and a line that starts with
- * a tag can end the paragraph. A line whose words would change is written
- * with spaces for its line breaks or without its formatting.
+ * `block` as it can be written with escaping. Some things have no Markdown
+ * even so: "**a.**" is not bold in front of a letter, and a line that starts
+ * with a tag can end the paragraph. A line whose words would change gets
+ * spaces for its line breaks or loses its formatting.
  */
-function escapedBlock(
-  block: PMNode,
-  form: Pick<MarkdownSnapshot, "style" | "tables">,
-): string {
-  const write = (node: PMNode) => {
-    const tree = blockToMdast(node);
-    return tree ? stringify([tree], form, false) : "";
-  };
-  const keepsWords = (node: PMNode, text: string) => {
-    const read = readBack(text, node.type.schema, form.tables);
-    return !read || wordsOf(read) === wordsOf([node]);
-  };
-  const written = write(block);
-  if (keepsWords(block, written)) return written;
+function escapable(block: PMNode, form: WrittenForm): PMNode {
+  if (keepsWords(block, form)) return block;
   const simpler = mapLines(block, (line) => {
     const oneLine = withWritableBreaks(line, true);
     const forms = [
@@ -1389,11 +1392,13 @@ function escapedBlock(
       withoutFormatting(line),
       withoutFormatting(oneLine),
     ];
-    return forms.find((node) => keepsWords(node, write(node))) ?? line;
+    return forms.find((node) => keepsWords(node, form)) ?? line;
   });
-  const rewritten = write(simpler);
-  return keepsWords(simpler, rewritten) ? rewritten : written;
+  return keepsWords(simpler, form) ? simpler : block;
 }
+
+const escapedBlock = (block: PMNode, form: WrittenForm) =>
+  writeEscaped(escapable(block, form), form);
 
 /**
  * Writes changed blocks. Text is first written exactly as typed; if that
@@ -1618,7 +1623,7 @@ function writeBlocks(
   );
   if (adjacentLists) {
     const all = children
-      .map(blockToMdast)
+      .map((child) => blockToMdast(escapable(child, { style, tables })))
       .filter((b): b is Mdast.RootContent => b !== null);
     const written = stringify(all, { style, tables }, false);
     return lineEndings(written, newline) + trailing;

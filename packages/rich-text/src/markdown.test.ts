@@ -345,6 +345,16 @@ describe("a line break", () => {
     ).toBe("foo <div>");
   });
 
+  it("becomes a space before raw HTML in two neighbouring lists as well", () => {
+    const item = list(
+      paragraph(text("foo"), br(), {
+        type: "markdownInline",
+        attrs: { source: "<div>" },
+      }),
+    );
+    expect(write([item, item])).toBe("- foo <div>\n\n* foo <div>");
+  });
+
   it.each(["[foo\\\n](/a)", "[\\\n](/a)", "One\n\n[\\\n](/a)"])(
     "at the end of a link is returned as written: %j",
     (source) => {
