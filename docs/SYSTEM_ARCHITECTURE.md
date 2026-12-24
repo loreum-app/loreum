@@ -46,8 +46,7 @@ graph TB
 
     subgraph Application
         API["NestJS API<br/>(port 3021)"]
-        SSE["SSE stream (planned)<br/>one-way notifications"]
-        WS["WebSocket Gateway (planned)<br/>bidirectional collab"]
+        WS["Co-editing socket<br/>(/v1/collab, same process)"]
         WORKERS["BullMQ Workers<br/>(same process)"]
         MCP["MCP Endpoint + OAuth AS<br/>(/v1/mcp/:project, same process)"]
     end
@@ -67,8 +66,8 @@ graph TB
     end
 
     WEB -- "REST API" --> API
-    WEB -. "Notifications (planned, SSE)" .-> SSE
-    WEB -. "Yjs CRDT sync (planned, WebSocket)" .-> WS
+    WEB -. "Yjs updates (editor planned)" .-> WS
+    WS -- "Tickets, access changes" --> REDIS
     MCP -- "Domain services (in-process)" --> API
 
     API --> PG
@@ -93,8 +92,7 @@ graph TB
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Next.js Frontend**  | SSR/CSR web app. Auth UI, project workspace, entity editor, relationship galaxy, timeline, storyboard.                                                                                                                                                                                                                                                                                            |
 | **NestJS API**        | REST API. Auth (Google OAuth + JWT), CRUD for all domain models, Swagger docs at `/docs`.                                                                                                                                                                                                                                                                                                         |
-| **SSE stream**        | **Planned.** One-way server-to-client events (entity/storyboard update notifications) over Server-Sent Events, served by the NestJS process. Chosen for one-directional push: cookie auth works with `EventSource`, reconnection is built in, and it is plain HTTP through Cloudflare. Not yet implemented.                                                                                       |
-| **WebSocket Gateway** | **Planned.** Reserved for genuinely bidirectional traffic: collaborative editing via the Yjs CRDT provider and presence. Runs inside the NestJS process. Not yet implemented.                                                                                                                                                                                                                     |
+| **Co-editing socket** | Hocuspocus behind `/v1/collab`, inside the NestJS process, off unless `CO_EDITING_ENABLED` is on. Holds the open rooms and their Yjs documents, who is in each room, and their cursors. See 3b.                                                                                                                                                                                                   |
 | **BullMQ Workers**    | Async job processing — search indexing, email dispatch, AI tasks. Centralized QueueModule; domain modules emit events, processors call domain services.                                                                                                                                                                                                                                           |
 | **MCP Endpoint**      | Model Context Protocol server for AI assistants. Stateless Streamable HTTP endpoint at `/v1/mcp/:projectSlug` inside the NestJS process (SDK v2). Tools call domain services directly with the project pinned by the credential. Authenticated by OAuth 2.1 access tokens (Loreum is its own authorization server: `/.well-known/oauth-authorization-server`, `/v1/oauth/*`) or project API keys. |
 | **PostgreSQL**        | Primary data store. Prisma ORM with migrations.                                                                                                                                                                                                                                                                                                                                                   |
@@ -138,53 +136,45 @@ sequenceDiagram
     Worker->>OS: Index entity document
 ```
 
-Once the SSE stream exists, the API will also emit `entity:updated` to subscribed clients after the insert.
+### 3b. Writing Together
 
-### 3b. Real-Time Collaboration (Planned — Yjs)
-
-Collaborative editing uses Yjs CRDTs over WebSocket, the one place a bidirectional connection is warranted. The Yjs document state lives in memory on the server while a session is active, and persists to PostgreSQL when the last client disconnects (or periodically). Notification events are a separate concern on a separate transport: they go one way, server to client, over the SSE stream.
+The owner and Authors/GMs of a world edit a text together over one WebSocket (`apps/api/src/collab`). Each text is a room with its own Yjs document, which merges concurrent typing, and each record has a room without a text that shows who has it open. The editor in the web app is not built yet.
 
 ```mermaid
 sequenceDiagram
-    actor Author1 as Author A
-    actor Author2 as Author B
-    participant Web1 as Browser A (Yjs)
-    participant Web2 as Browser B (Yjs)
-    participant WS as WebSocket Gateway<br/>(y-websocket provider)
-    participant DB as PostgreSQL
+    participant Web as Browser
+    participant API as NestJS API
+    participant Room as Co-editing socket<br/>(Hocuspocus)
+    participant Redis
+    participant Store as RoomDocuments
 
-    Note over Web1,DB: Session start — load document
-    Web1->>WS: Connect to doc room
-    WS->>DB: Load Yjs document state
-    DB-->>WS: Stored CRDT snapshot
-    WS-->>Web1: Sync initial state
-
-    Web2->>WS: Connect to doc room
-    WS-->>Web2: Sync initial state
-
-    Note over Web1,Web2: Concurrent editing
-    Author1->>Web1: Type in description field
-    Web1->>WS: Yjs update (binary diff)
-    WS-->>Web2: Broadcast update
-    Web2-->>Author2: Field updates live
-
-    Author2->>Web2: Edit a different field
-    Web2->>WS: Yjs update (binary diff)
-    WS-->>Web1: Broadcast update
-    Web1-->>Author1: Field updates live
-
-    Note over WS,DB: Periodic + on disconnect
-    WS->>DB: Persist merged CRDT state
+    Web->>API: POST /v1/projects/:slug/collab/tickets
+    API->>API: Session, CSRF token, role, record
+    API-->>Web: Ticket for one room, valid once for 60 s
+    Web->>Room: Open /v1/collab, send the ticket
+    Room->>Redis: Mark the ticket as used
+    Room->>Room: Check session and role again
+    Room->>Store: Load the document, if the room is new
+    Room-->>Web: Text, who is here, their cursors
+    Web->>Room: Yjs updates
+    Room-->>Web: Everyone else's updates
+    Room->>Store: Save 2 s after typing stops, at least every 10 s
+    Room-->>Web: Saved
+    API->>Redis: Someone's access changed
+    Redis-->>Room: Check those sockets again
+    Room-->>Web: Close (4403) if access was lost
 ```
 
 **Key design decisions:**
 
-- **Yjs** handles conflict resolution — no OT server logic needed
-- **y-websocket** provider on the NestJS gateway manages document rooms
-- Each entity/lore article/scene is a separate Yjs document
-- Rich text fields use Yjs bindings for the editor (TipTap + `y-prosemirror` or similar)
-- Simple fields (name, tags) use `Y.Map` — last-write-wins is fine at field granularity
-- Notification events (`entity:updated`, etc.) still fire over the SSE stream for clients not in the editing session (dashboards, entity lists)
+- A ticket replaces the session cookie on the socket. Validating a session can rotate its token, and a socket can't store the new cookie dependably. The upgrade request must also carry the web app's exact origin.
+- Players never join. They are refused by role before the record is looked up, so a refusal says nothing about secret sections.
+- `AccessChanges.publish` announces over Redis that a member, plan, session, or world changed, and every API process checks the sockets concerned at once. A check of all sockets every 30 seconds covers a lost announcement.
+- The server writes each person's name into their presence. A client can send only its own cursor.
+- `RoomDocuments` is the interface for loading and storing a document. A document stays in memory until its save succeeds, also after everyone left. Until an implementation exists, text rooms refuse everyone and record rooms work.
+- `CollabLimits` holds the limits on messages, sockets, rooms, and document size.
+- When its blue/green slot stops being live, a process stores its texts and closes its sockets (see "Co-editing sockets" in DEPLOYMENT.md).
+- Record rooms will also carry notices of changes made elsewhere, in place of a separate event stream.
 
 ### 3c. AI Query via MCP
 
@@ -275,7 +265,7 @@ graph TB
 | --------------- | -------------------------------------------- | ---------------------------------------------------------------------------- |
 | **DNS + CDN**   | Cloudflare                                   | Tunnel for origin protection, R2 for file uploads                            |
 | **Frontend**    | Next.js 16                                   | Server-rendered, port 3020                                                   |
-| **API**         | NestJS                                       | REST + BullMQ workers, port 3021; SSE and WebSocket planned                  |
+| **API**         | NestJS                                       | REST + BullMQ workers, port 3021, co-editing WebSocket                       |
 | **MCP**         | @modelcontextprotocol/server + node (SDK v2) | Streamable HTTP endpoint at `/v1/mcp/:project`, OAuth 2.1 AS, in API process |
 | **Database**    | PostgreSQL 18                                | Prisma ORM, single migration-managed schema                                  |
 | **Cache/Queue** | Redis 7                                      | BullMQ jobs, session store, rate limiting                                    |

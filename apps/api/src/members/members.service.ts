@@ -34,6 +34,7 @@ import {
   type OpenedMemberNotice,
   PlanLimitsService,
 } from "../billing/plan-limits.service";
+import { AccessChanges } from "../collab/access-changes";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import { hashSecret } from "../oauth/tokens";
@@ -127,6 +128,7 @@ export class MembersService {
     private limits: RedisThrottlerStorage,
     private codes: InviteCodes,
     private visibilityVersions: VisibilityVersions,
+    private accessChanges: AccessChanges,
   ) {}
 
   /** The members page: everyone in the world, live invites, and the plan's limits. */
@@ -684,6 +686,7 @@ export class MembersService {
         opened,
       };
     });
+    await this.accessChanges.publish({ ownerId });
     await this.notifyIfOpened(ownerId, opened);
     return accepted;
   }
@@ -828,6 +831,7 @@ export class MembersService {
         opened,
       };
     });
+    await this.accessChanges.publish({ ownerId: project.ownerId });
     await this.notifyIfOpened(project.ownerId, opened);
     return view;
   }
@@ -903,6 +907,7 @@ export class MembersService {
       return this.planLimits.settleMembers(tx, project.ownerId);
     });
     await this.visibilityVersions.changed(project.id);
+    await this.accessChanges.publish({ ownerId: project.ownerId });
     await this.notifyIfOpened(project.ownerId, opened);
   }
 

@@ -431,7 +431,7 @@ Components are built as embeddable panels (not page-level), enabling this tabbed
 
 Real-time collaboration via Yjs (CRDT):
 
-- Tiptap → y-prosemirror → Yjs → NestJS WebSocket gateway → other clients
+- Tiptap → y-prosemirror → Yjs → Hocuspocus in the NestJS API → other clients
 - Presence indicators (cursors, who's editing)
 - Conflict-free merging, no lock-out
 - Document state persisted to Postgres
@@ -568,8 +568,7 @@ Loreum is hosted at `loreum.app`. The codebase is open source, but self-hosting 
 | Graph       | three + React Three Fiber     | 3D relationship map, loaded only on the relationship pages   |
 | Rich Text   | Tiptap (ProseMirror)          | WYSIWYG, JSON doc storage, wiki-linking, collaboration-ready |
 | Collab Sync | Yjs (CRDT)                    | Real-time conflict-free editing via WebSocket                |
-| SSE         | NestJS `@Sse()` (planned)     | One-way real-time events: update notifications               |
-| WebSocket   | NestJS Gateway (planned)      | Bidirectional only: Yjs document relay, presence             |
+| WebSocket   | Hocuspocus in the NestJS API  | Co-editing: Yjs documents and presence                       |
 | i18n        | TBD (next-intl or similar)    | UI translation, locale-aware formatting                      |
 | Testing     | Jest + Supertest              | Unit, integration, e2e                                       |
 | Monorepo    | Turborepo + pnpm              | Shared types, parallel builds                                |

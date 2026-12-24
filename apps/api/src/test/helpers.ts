@@ -1,4 +1,8 @@
-import { Test, TestingModule } from "@nestjs/testing";
+import {
+  Test,
+  type TestingModule,
+  type TestingModuleBuilder,
+} from "@nestjs/testing";
 import {
   INestApplication,
   RequestMethod,
@@ -30,10 +34,12 @@ import { InMemoryImageStorage } from "./in-memory-image-storage";
 /**
  * Boots a full NestJS app for integration tests.
  * Uses the real AppModule with a test database. Image storage is held in
- * memory unless a test passes its own (the R2 integration test does).
+ * memory unless a test passes its own (the R2 integration test does), and
+ * `override` replaces other providers.
  */
 export async function createTestApp(options?: {
   imageStorage?: ImageStorage;
+  override?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 }): Promise<{
   app: INestApplication;
   prisma: PrismaService;
@@ -43,12 +49,12 @@ export async function createTestApp(options?: {
   assertTestDatabase();
 
   const imageStorage = options?.imageStorage ?? new InMemoryImageStorage();
-  const module = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [AppModule],
   })
     .overrideProvider(IMAGE_STORAGE)
-    .useValue(imageStorage)
-    .compile();
+    .useValue(imageStorage);
+  const module = await (options?.override?.(builder) ?? builder).compile();
 
   const app = module.createNestApplication<NestExpressApplication>();
   installClientIp(app, app.get(AppConfig).trustedProxies);

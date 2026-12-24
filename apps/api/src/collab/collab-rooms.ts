@@ -1,0 +1,382 @@
+import { setTimeout as wait } from "timers/promises";
+import { Injectable, Logger } from "@nestjs/common";
+import {
+  Hocuspocus,
+  type Document,
+  type WebSocketLike,
+} from "@hocuspocus/server";
+import { encodeStateAsUpdate, type Doc } from "yjs";
+import {
+  COLLAB_CLOSE,
+  type CollabNotice,
+  type CollabPerson,
+} from "@loreum/types";
+import { reportServerError } from "../common/filters/error-reporting.filter";
+import { enforceIdentity } from "./awareness-identity";
+import { CollabLimits } from "./collab-limits";
+import type { ClientConnection, CollabSocket, Seat } from "./collab-socket";
+import { isTextRoom, JoinRefused, roomOf, type TextRoom } from "./room";
+import { RoomDocuments, RoomGone } from "./room-documents";
+
+/** The y-protocols sync message types that beforeSync reports. */
+const SYNC_STEP_1 = 0;
+const SYNC_STEP_2 = 1;
+
+/** How often waiting for every room to be stored looks again. */
+const SETTLE_MS = 500;
+
+/** What Hocuspocus keeps for each connection and passes to the hooks. */
+interface Context {
+  socket: CollabSocket;
+  /** Set by onAuthenticate, so present in every hook after it. */
+  seat: Seat;
+}
+
+/** What this process keeps about an open text, next to its document. */
+interface OpenText {
+  room: TextRoom;
+  /** The document's size when stored, or a little more. */
+  bytes: number;
+  /** Who typed since the last save, in the order they last did. */
+  contributors: Set<string>;
+  saves: number;
+  /** save threw RoomGone. */
+  gone: boolean;
+}
+
+/** Decides who joins, and is told when a room could not be opened. */
+export interface RoomKeeper {
+  /**
+   * The seat that a ticket gives its holder in the room `name`. Throws
+   * JoinRefused.
+   */
+  admit(socket: CollabSocket, ticket: string, name: string): Promise<Seat>;
+  /** The document didn't load, so nobody waiting for it gets in. */
+  loadFailed(name: string): void;
+}
+
+/**
+ * The open rooms of this process and their documents, on Hocuspocus. Loads
+ * and saves through RoomDocuments, stamps everyone's identity on their
+ * presence, and keeps a document in memory until it is stored.
+ */
+@Injectable()
+export class CollabRooms {
+  private readonly logger = new Logger("Collab");
+  private readonly server: Hocuspocus<Context>;
+  private readonly texts = new WeakMap<Doc, OpenText>();
+  private keeper: RoomKeeper | null = null;
+
+  constructor(
+    private readonly documents: RoomDocuments,
+    private readonly limits: CollabLimits,
+  ) {
+    this.server = this.createServer();
+  }
+
+  /** Sets who decides about joins; all are refused before. */
+  keepWith(keeper: RoomKeeper): void {
+    this.keeper = keeper;
+  }
+
+  /** Rooms with a document in memory, including those without people. */
+  get size(): number {
+    return this.server.documents.size;
+  }
+
+  connect(socket: CollabSocket, ws: WebSocketLike): ClientConnection {
+    // Hocuspocus hands the request to its hooks and keeps it; none of them
+    // reads it, so it doesn't get the real one with its cookies.
+    const request = new Request("http://collab.invalid/");
+    return this.server.handleConnection(ws, request, { socket } as Context);
+  }
+
+  /**
+   * Stores every text with unsaved changes. A save that fails is logged and
+   * tried again later.
+   */
+  async saveAll(): Promise<void> {
+    await Promise.all(
+      [...this.server.documents.values()].map((document) =>
+        this.saveNow(document),
+      ),
+    );
+  }
+
+  /** Tries again to store the texts whose last save failed. */
+  async retryFailedSaves(): Promise<void> {
+    await Promise.all(
+      [...this.server.failedStores.keys()].map((name) => {
+        const document = this.server.documents.get(name);
+        return document && this.saveNow(document);
+      }),
+    );
+  }
+
+  /**
+   * Stores and drops every room, after their sockets were closed. Resolves to
+   * the number still open when `timeoutMs` passed.
+   */
+  async settle(timeoutMs: number): Promise<number> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.size > 0 && Date.now() < deadline) {
+      await Promise.race([
+        this.saveAll(),
+        wait(deadline - Date.now(), undefined, { ref: false }),
+      ]);
+      if (this.size > 0) await wait(SETTLE_MS);
+    }
+    return this.size;
+  }
+
+  private createServer(): Hocuspocus<Context> {
+    const { limits } = this;
+    return new Hocuspocus<Context>({
+      quiet: true,
+      // Sockets answer the heartbeat, so this only finds a broken one.
+      timeout: limits.heartbeatMs * 3,
+      authenticationTimeout: limits.joinMs,
+      debounce: limits.saveAfterMs,
+      maxDebounce: limits.saveAtLeastMs,
+      maxUnauthenticatedQueueSize: limits.messageBytes,
+      maxUnauthenticatedQueueMessages: 200,
+      maxPendingDocuments: limits.roomsPerSocket,
+
+      onAuthenticate: async ({
+        token,
+        documentName,
+        context,
+        connectionConfig,
+      }) => {
+        const existing = this.server.documents.get(documentName);
+        if (existing && this.texts.get(existing)?.gone) {
+          throw new JoinRefused("gone");
+        }
+        if (!this.keeper) throw new JoinRefused("unavailable");
+        const seat = await this.keeper.admit(
+          context.socket,
+          token,
+          documentName,
+        );
+        connectionConfig.readOnly =
+          !isTextRoom(seat.room) || seat.person?.mode !== "edit";
+        return { seat };
+      },
+
+      onLoadDocument: async ({ document, documentName, context }) => {
+        const { room } = context.seat;
+        if (!isTextRoom(room)) return;
+        try {
+          await this.documents.load(room, document);
+        } catch (error) {
+          this.keeper?.loadFailed(documentName);
+          if (error instanceof RoomGone) throw new JoinRefused("gone");
+          this.reportFailure("load", room, error);
+          throw new JoinRefused("unavailable");
+        }
+        this.texts.set(document, {
+          room,
+          bytes: encodeStateAsUpdate(document).byteLength,
+          contributors: new Set(),
+          saves: 0,
+          gone: false,
+        });
+      },
+
+      connected: async ({ connection, context }) => {
+        const { seat, socket } = context;
+        if (!socket.seats.has(seat)) return;
+        seat.state = "joined";
+        this.announceRoster(connection.document);
+      },
+
+      onDisconnect: async ({ document, context }) => {
+        context.socket.seats.delete(context.seat);
+        this.announceRoster(document);
+      },
+
+      beforeHandleMessage: async ({ documentName, document, context }) => {
+        if (context.socket.discarding) throw new Discarded();
+        // Someone who joined in the instant the room was being dropped holds
+        // a document that is no longer saved. They connect again.
+        if (this.server.documents.get(documentName) !== document) {
+          context.socket.close(COLLAB_CLOSE.restart, "room reopened", {
+            discard: true,
+          });
+          throw new Discarded();
+        }
+      },
+
+      beforeSync: async ({ type, payload, document, context }) => {
+        const text = this.texts.get(document);
+        if (!text) return;
+        const { socket, seat } = context;
+        const mayType = seat.person?.mode === "edit";
+        // Both make the server go through the whole document, and an update
+        // goes through what still waits for a missing one.
+        const work =
+          type === SYNC_STEP_1 || (type === SYNC_STEP_2 && !mayType)
+            ? text.bytes
+            : (document.store.pendingStructs?.update.byteLength ?? 0);
+        if (!socket.spend(work)) throw new Discarded();
+        if (type === SYNC_STEP_1 || !mayType) return;
+        if (text.bytes + payload.byteLength <= limits.roomBytes) return;
+        // The count only grows, while deleting text makes the document
+        // smaller, so count again before refusing.
+        if (!socket.spend(text.bytes)) throw new Discarded();
+        text.bytes = encodeStateAsUpdate(document).byteLength;
+        if (text.bytes + payload.byteLength <= limits.roomBytes) return;
+        socket.close(COLLAB_CLOSE.tooLarge, "text too large", {
+          discard: true,
+        });
+        throw new Discarded();
+      },
+
+      beforeHandleAwareness: async ({
+        states,
+        removedClients,
+        context,
+        document,
+      }) => {
+        if (!context) return;
+        enforceIdentity(
+          context.seat,
+          seatsIn(document).filter((seat) => seat !== context.seat),
+          states,
+          removedClients,
+        );
+      },
+
+      onChange: async ({ document, update, connection }) => {
+        const text = this.texts.get(document);
+        if (!text) return;
+        text.bytes += update.byteLength;
+        const seat = (connection?.context as Context | undefined)?.seat;
+        if (!seat) return;
+        text.contributors.delete(seat.session.userId);
+        text.contributors.add(seat.session.userId);
+      },
+
+      onStoreDocument: ({ document }) => this.save(document),
+
+      beforeUnloadDocument: async ({ documentName }) => {
+        // Hocuspocus would drop a document whose last save failed.
+        if (this.server.failedStores.has(documentName)) throw new Discarded();
+      },
+
+      afterUnloadDocument: async ({ documentName }) => {
+        const room = roomOf(documentName);
+        if (!isTextRoom(room)) return;
+        try {
+          await this.documents.closed(room);
+        } catch (error) {
+          this.reportFailure("close", room, error);
+        }
+      },
+    });
+  }
+
+  private async save(document: Document): Promise<void> {
+    const text = this.texts.get(document);
+    if (!text || text.gone) return;
+    const contributors = [...text.contributors];
+    text.contributors.clear();
+    const save = ++text.saves;
+    broadcast(document, { type: "saving", save });
+    try {
+      await this.documents.save(text.room, document, contributors);
+    } catch (error) {
+      if (error instanceof RoomGone) {
+        this.closeGone(document, text);
+        return;
+      }
+      text.contributors = new Set(
+        [...contributors, ...text.contributors].filter(
+          (id, index, all) => all.lastIndexOf(id) === index,
+        ),
+      );
+      this.reportFailure("save", text.room, error);
+      throw new SaveFailed();
+    }
+    broadcast(document, { type: "saved", save });
+  }
+
+  /** Stores the document now if it has changes that are not stored. */
+  private async saveNow(document: Document): Promise<void> {
+    const { debouncer, failedStores } = this.server;
+    const id = `onStoreDocument-${document.name}`;
+    const failed = failedStores.get(document.name);
+    if (debouncer.isDebounced(id)) await debouncer.executeNow(id);
+    else if (debouncer.isCurrentlyExecuting(id)) {
+      await document.saveMutex.waitForUnlock();
+    } else if (failed) {
+      await this.server.storeDocumentHooks(
+        document,
+        { ...failed, document },
+        true,
+      );
+    }
+  }
+
+  private closeGone(document: Document, text: OpenText): void {
+    text.gone = true;
+    for (const seat of seatsIn(document)) {
+      seat.socket.close(COLLAB_CLOSE.accessChanged, "access changed", {
+        discard: true,
+      });
+    }
+  }
+
+  private announceRoster(document: Document): void {
+    const people = seatsIn(document)
+      .map((seat) => seat.person)
+      .filter((person): person is CollabPerson => person !== null);
+    for (const connection of document.getConnections()) {
+      const you = (connection.context as Context).seat.person?.connectionId;
+      if (!you) continue;
+      connection.sendStateless(
+        JSON.stringify({ type: "roster", you, people } satisfies CollabNotice),
+      );
+    }
+  }
+
+  /**
+   * Reports what kind of error it was and never its message, which for a failed
+   * query can hold the text.
+   */
+  private reportFailure(what: string, room: TextRoom, error: unknown): void {
+    const { name, code } = error as Error & { code?: string };
+    const failure = `Could not ${what} ${room.model} ${room.id} ${room.field}: ${name}${code ? ` ${code}` : ""}`;
+    this.logger.error(failure);
+    reportServerError(new Error(failure));
+  }
+}
+
+/**
+ * Stops Hocuspocus from handling a message or dropping a document. Its
+ * message is empty because Hocuspocus logs errors that have one.
+ */
+class Discarded extends Error {
+  constructor() {
+    super();
+    // For a message it logs the error anyway, and a stack says nothing here.
+    this.stack = "its socket was closed";
+  }
+}
+
+/** Makes Hocuspocus keep the document. The cause is already logged. */
+class SaveFailed extends Error {
+  constructor() {
+    super("The save failed; it will be tried again");
+  }
+}
+
+function seatsIn(document: Document): Seat[] {
+  return document
+    .getConnections()
+    .map((connection) => (connection.context as Context).seat);
+}
+
+function broadcast(document: Document, notice: CollabNotice): void {
+  document.broadcastStateless(JSON.stringify(notice));
+}

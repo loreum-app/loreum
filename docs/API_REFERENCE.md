@@ -1,6 +1,6 @@
 # API Reference
 
-Complete reference for the Loreum REST API and MCP tools, plus the planned real-time events.
+Complete reference for the Loreum REST API and MCP tools, and the co-editing socket.
 
 **Status key:** Built = implemented and functional | Planned = defined in spec, not yet built
 
@@ -204,9 +204,12 @@ Health check. No authentication required.
 ```json
 {
   "status": "healthy",
-  "checks": { "database": "ok" }
+  "checks": { "database": "ok" },
+  "queueWorkers": "running"
 }
 ```
+
+While `CO_EDITING_ENABLED` is on, the response also has `coEditing`: `{ state, rooms, sockets }` (see DEPLOYMENT.md).
 
 #### `GET /ready` - Built
 
@@ -1831,16 +1834,24 @@ Returns `{ plotlines: [...], works: [...] }`. A plotline leaves out the plot poi
 
 ---
 
-## Real-time Events (Planned)
+## Writing together
 
-Nothing below is implemented yet. The transport decision is made: one-way server-to-client events use **Server-Sent Events** (an `EventSource`-compatible `text/event-stream` endpoint under `/v1`, authenticated by the same session cookie), and **WebSockets are reserved for bidirectional collaboration** (Yjs document sync, presence). The endpoint path and event payloads will be defined with the first event.
+While `CO_EDITING_ENABLED` is off, the route answers 404 and the socket doesn't exist. Only signed-in sessions of the owner and Authors/GMs can use either; API keys and AI connections can't. The types are in `packages/types/src/collab`.
 
-| Event                  | Transport | Description                               | Status  |
-| ---------------------- | --------- | ----------------------------------------- | ------- |
-| `entity:updated`       | SSE       | An entity was modified                    | Planned |
-| `entity:deleted`       | SSE       | An entity was deleted                     | Planned |
-| `storyboard:updated`   | SSE       | A storyboard scene was modified           | Planned |
-| `relationship:updated` | SSE       | A relationship was added/modified/removed | Planned |
+#### `POST /projects/:projectSlug/collab/tickets` - Built
+
+`{ model, id, field? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, or `StyleGuide`, whose `id` is the world's.
+
+**Response:** `{ room, ticket, mode }`. The ticket admits this session to this room once, within 60 seconds. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets.
+
+#### `WebSocket /collab` - Built
+
+Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the token, and one socket can join several rooms. The request must come from the web app's origin (403 otherwise). It is refused with 429 after too many connections from one address, and with 503 while this server is not accepting sockets or is full.
+
+- A refused ticket gives the reason `ticket`, `access`, `gone`, `full`, or `unavailable`.
+- Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save.
+- In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
+- Close codes: 1012, the server restarts, so connect again with new tickets; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
 
 ---
 
@@ -2113,6 +2124,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `OAUTH_ALLOWED_REDIRECT_URIS`                                           | -                        | Extra redirect URIs accepted for any client (comma separated)                                                                                                               |
 | `BILLING_ENABLED`                                                       | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                                                            |
 | `COLLABORATION_ENABLED`                                                 | `false`                  | World members, invite links, comments, notes, and secret records. Off, those routes answer 404 and the owner is a world's only role. See DEPLOYMENT.md before turning it on |
+| `CO_EDITING_ENABLED`                                                    | `false`                  | The co-editing socket and its tickets. See DEPLOYMENT.md before turning it on                                                                                               |
 | `QUESTS_ENABLED`                                                        | `false`                  | Quests and conversations. Off, their routes answer 404 and their MCP tools aren't registered. See DEPLOYMENT.md before turning it on                                        |
 | `SECRET_SECTIONS_ENABLED`                                               | `false`                  | Creating [secret sections](#secret-sections). Off, only creating is refused; turn it on once the previous deploy color has drained.                                         |
 | `MAP_LAYERS_ENABLED`                                                    | `false`                  | Making a [map layer](#map-layers-and-regions) secret. Off, only that is refused; turn it on once the previous deploy color has drained.                                     |
@@ -2139,6 +2151,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `ABUSE_THROTTLED_PER_5_MIN`                                             | `100`                    | Refused requests from one client in 5 minutes that raise an alert                                                                                                           |
 | `ABUSE_IMAGE_GIB_PER_HOUR`                                              | `5`                      | GiB of images sent to one client in an hour that raise an alert                                                                                                             |
 | `ABUSE_EXPORTS_PER_DAY`                                                 | `50`                     | Exports requested by one client in a day that raise an alert                                                                                                                |
+| `ABUSE_SOCKET_REFUSALS_PER_5_MIN`                                       | `50`                     | Co-editing sockets of one client refused or closed over a limit in 5 minutes that raise an alert                                                                            |
 
 ---
 

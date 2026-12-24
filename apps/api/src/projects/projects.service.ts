@@ -28,6 +28,7 @@ import {
   PURGE_IMAGE_CACHE_EVENT,
   PurgeImageCache,
 } from "../images/edge-cache-purger";
+import { AccessChanges } from "../collab/access-changes";
 import {
   ImagesService,
   lockProjectImageObjectKeys,
@@ -133,6 +134,7 @@ export class ProjectsService {
     private liveCredentials: LiveCredentials,
     private events: EventEmitter2,
     private config: AppConfig,
+    private accessChanges: AccessChanges,
   ) {}
 
   /** Without a `kind`, a world is a story. */
@@ -417,6 +419,7 @@ export class ProjectsService {
           imageIds: images.map((image) => image.id),
         };
       });
+    await this.accessChanges.publish({ projectId: project.id });
     await this.liveCredentials.remove(credentialHashes);
     if (project.visibility !== "PRIVATE") {
       void this.wikiRevalidation.worldChanged(project.slug);
