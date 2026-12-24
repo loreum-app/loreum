@@ -33,6 +33,7 @@ import { AuthUser } from "../auth/types/jwt.types";
 import {
   BillingService,
   type CheckoutPlan,
+  type ShownPlan,
   MAX_STORAGE_ADDON_BLOCKS,
   MAX_TEAM_SEATS,
 } from "./billing.service";
@@ -47,8 +48,20 @@ class IntervalDto {
   interval!: BillingInterval;
 }
 
+/**
+ * The plan and billing period the page showed when the owner chose a change,
+ * so it isn't charged at a price they didn't see.
+ */
+class ShownPlanDto {
+  @IsIn(["PRO", "TEAM"])
+  currentPlan!: "PRO" | "TEAM";
+
+  @IsIn(["month", "year"])
+  currentInterval!: BillingInterval;
+}
+
 /** A number of Team seats, the owner's included. */
-class SeatsDto {
+class SeatsDto extends ShownPlanDto {
   @IsInt()
   @Min(1)
   @Max(MAX_TEAM_SEATS)
@@ -85,7 +98,7 @@ class CheckoutDto extends IntervalDto {
   returnTo?: string;
 }
 
-class StorageAddonDto {
+class StorageAddonDto extends ShownPlanDto {
   @IsInt()
   @Min(0)
   @Max(MAX_STORAGE_ADDON_BLOCKS)
@@ -162,7 +175,10 @@ export class BillingController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Set the number of 10 GB storage add-on blocks" })
   storageAddon(@User() user: AuthUser, @Body() dto: StorageAddonDto) {
-    return this.billing.setStorageAddon(user.id, dto.blocks, dto.currentBlocks);
+    return this.billing.setStorageAddon(user.id, dto.blocks, {
+      ...shownPlan(dto),
+      blocks: dto.currentBlocks,
+    });
   }
 
   @Put("seats")
@@ -170,7 +186,10 @@ export class BillingController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Set the number of Team seats" })
   seats(@User() user: AuthUser, @Body() dto: ChangeSeatsDto) {
-    return this.billing.setSeats(user.id, dto.seats, dto.currentSeats);
+    return this.billing.setSeats(user.id, dto.seats, {
+      ...shownPlan(dto),
+      seats: dto.currentSeats,
+    });
   }
 
   @Put("team")
@@ -178,7 +197,7 @@ export class BillingController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Move a paid Pro plan to Team" })
   team(@User() user: AuthUser, @Body() dto: SeatsDto) {
-    return this.billing.upgradeToTeam(user.id, dto.seats);
+    return this.billing.upgradeToTeam(user.id, dto.seats, shownPlan(dto));
   }
 
   @Put("interval")
@@ -224,6 +243,10 @@ export class BillingController {
     );
     return { received: true };
   }
+}
+
+function shownPlan(dto: ShownPlanDto): ShownPlan {
+  return { plan: dto.currentPlan, interval: dto.currentInterval };
 }
 
 function checkoutPlan({ plan = "PRO", seats }: CheckoutDto): CheckoutPlan {

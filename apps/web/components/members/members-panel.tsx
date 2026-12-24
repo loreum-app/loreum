@@ -34,6 +34,7 @@ import {
 import { cn } from "@/lib/utils";
 import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
+import type { ShowBilling } from "@/lib/billing";
 import {
   AddSeatButton,
   SeatControls,
@@ -75,6 +76,7 @@ export function MembersPanel() {
   const [resent, setResent] = useState<CreatedInvite | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [keepError, setKeepError] = useState<string | null>(null);
+  const [seatRefusal, setSeatRefusal] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -359,13 +361,20 @@ export function MembersPanel() {
     await load();
   };
 
+  const showSeats: ShowBilling = async (billing, refusal) => {
+    await load();
+    // Without Team the page has no seat controls left to say it.
+    const onTeam = billing.subscription?.plan === "TEAM";
+    setSeatRefusal(refusal !== undefined && !onTeam ? refusal : null);
+  };
+
   // Only the owner of a plan bought through Stripe changes its seats.
   const paidSeats =
     allowance && hasSeats && isOwner && allowance.billingInterval
       ? {
           ...planSeats(allowance),
           interval: allowance.billingInterval,
-          onChange: load,
+          onChange: showSeats,
         }
       : null;
 
@@ -404,6 +413,11 @@ export function MembersPanel() {
           kind={world.kind}
           chooser={isOwner ? null : firstName(owner.name)}
         />
+      )}
+      {seatRefusal && (
+        <p role="alert" className="text-sm text-destructive">
+          {seatRefusal}
+        </p>
       )}
       {keepError && (
         <p role="alert" className="text-sm text-destructive">

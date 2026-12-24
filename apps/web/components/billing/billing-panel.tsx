@@ -14,8 +14,10 @@ import { formatBytes } from "@/lib/images";
 import {
   changeStorage,
   formatBillingDate,
+  moveToTeam,
   openBillingPortal,
   planName,
+  type ShowBilling,
 } from "@/lib/billing";
 import { roleLabel } from "@/lib/members";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
@@ -41,6 +43,7 @@ export function BillingPanel({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const subscription = billing?.subscription;
 
   const manage = async () => {
     setOpening(true);
@@ -53,6 +56,14 @@ export function BillingPanel({
       );
       setOpening(false);
     }
+  };
+
+  // After a refusal, the control for seats or for the move to Team is gone
+  // when the account turns out to be on another plan, so the panel says why.
+  const showSeats: ShowBilling = (next, refusal) => {
+    const samePlan = next.subscription?.plan === billing?.subscription?.plan;
+    setError(refusal !== undefined && !samePlan ? refusal : null);
+    onChange(next);
   };
 
   return (
@@ -94,16 +105,20 @@ export function BillingPanel({
                 </p>
               )}
               <PlanDescription billing={billing} onChange={onChange} />
-              <TeamSeats billing={billing} onChange={onChange} />
+              <TeamSeats billing={billing} onChange={showSeats} />
               <ImageStorageMeter usage={billing.imageStorage} />
-              {billing.subscription && billing.limits.addonBlockBytes && (
-                <StorageAddon
-                  blocks={billing.subscription.addonBlocks}
-                  blockBytes={billing.limits.addonBlockBytes}
-                  yearly={billing.subscription.billingInterval === "year"}
-                  onChange={onChange}
-                />
-              )}
+              {subscription &&
+                subscription.plan !== "FREE" &&
+                subscription.billingInterval &&
+                billing.limits.addonBlockBytes && (
+                  <StorageAddon
+                    blocks={subscription.addonBlocks}
+                    blockBytes={billing.limits.addonBlockBytes}
+                    plan={subscription.plan}
+                    interval={subscription.billingInterval}
+                    onChange={onChange}
+                  />
+                )}
               {billing.billingEnabled && (
                 <div className="mt-5 flex flex-wrap gap-3 border-t pt-4">
                   {billing.canManageBilling && (
@@ -286,7 +301,7 @@ function TeamSeats({
   onChange,
 }: {
   billing: BillingSummary;
-  onChange: (billing: BillingSummary) => void;
+  onChange: ShowBilling;
 }) {
   const { teamSeats, subscription, planSource } = billing;
   const section = "mt-5 space-y-2 border-t pt-4 text-sm";
@@ -334,7 +349,7 @@ function MoveToTeam({
   onChange,
 }: {
   interval: "month" | "year";
-  onChange: (billing: BillingSummary) => void;
+  onChange: ShowBilling;
 }) {
   const [seats, setSeats] = useState(2);
   const [confirming, setConfirming] = useState(false);
@@ -373,12 +388,10 @@ function MoveToTeam({
           title="Move to Team?"
           confirmLabel="Move to Team"
           onOpenChange={setConfirming}
-          onConfirm={async () =>
-            onChange(
-              await api<BillingSummary>("/billing/team", {
-                method: "PUT",
-                body: JSON.stringify({ seats }),
-              }),
+          onConfirm={() =>
+            moveToTeam(
+              { seats, currentPlan: "PRO", currentInterval: interval },
+              onChange,
             )
           }
         >
@@ -431,14 +444,17 @@ function ImageStorageMeter({ usage }: { usage: ImageStorageUsage }) {
 function StorageAddon({
   blocks,
   blockBytes,
-  yearly,
+  plan,
+  interval,
   onChange,
 }: {
   blocks: number;
   blockBytes: number;
-  yearly: boolean;
+  plan: "PRO" | "TEAM";
+  interval: "month" | "year";
   onChange: (billing: BillingSummary) => void;
 }) {
+  const yearly = interval === "year";
   const [wanted, setWanted] = useState(blocks);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -449,7 +465,12 @@ function StorageAddon({
     setError(null);
     try {
       await changeStorage(
-        { blocks: wanted, currentBlocks: blocks },
+        {
+          blocks: wanted,
+          currentBlocks: blocks,
+          currentPlan: plan,
+          currentInterval: interval,
+        },
         (billing) => {
           setWanted(billing.subscription?.addonBlocks ?? 0);
           onChange(billing);

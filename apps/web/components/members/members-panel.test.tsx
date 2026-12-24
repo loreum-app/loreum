@@ -634,7 +634,12 @@ describe("MembersPanel", () => {
           "/billing/seats",
           {
             method: "PUT",
-            body: JSON.stringify({ seats: 4, currentSeats: 3 }),
+            body: JSON.stringify({
+              seats: 4,
+              currentSeats: 3,
+              currentPlan: "TEAM",
+              currentInterval: "month",
+            }),
           },
         ],
       ]);
@@ -664,10 +669,17 @@ describe("MembersPanel", () => {
       await waitFor(() =>
         expect(mockedApi).toHaveBeenCalledWith("/billing/seats", {
           method: "PUT",
-          body: JSON.stringify({ seats: 3, currentSeats: 4 }),
+          body: JSON.stringify({
+            seats: 3,
+            currentSeats: 4,
+            currentPlan: "TEAM",
+            currentInterval: "year",
+          }),
         }),
       );
     });
+
+    const MONTHLY_TEAM = { currentPlan: "TEAM", currentInterval: "month" };
 
     /**
      * The page shows `shown` seats besides the owner's while the plan has
@@ -682,13 +694,13 @@ describe("MembersPanel", () => {
             total = actual;
             throw new ApiError(
               409,
-              { error: "seats_changed" },
-              "Your plan's seats changed.",
+              { error: "plan_changed" },
+              "Your plan changed.",
             );
           }
           return undefined;
         }
-        if (path === "/billing/me") return undefined;
+        if (path === "/billing/me") return { subscription: { plan: "TEAM" } };
         if (path === "/projects/saltmere/members") {
           return teamPlan({ authorSeats: { used, total } });
         }
@@ -710,24 +722,94 @@ describe("MembersPanel", () => {
       );
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-        "Your plan's seats changed.",
+        "Your plan changed.",
       );
       expect(dialog).toHaveTextContent("from $36 a month to $24 a month");
       const sent = () =>
         mockedApi.mock.calls
           .filter(([path]) => path === "/billing/seats")
           .map(([, options]) => JSON.parse(String(options?.body)));
-      expect(sent()).toEqual([{ seats: 4, currentSeats: 5 }]);
+      expect(sent()).toEqual([{ seats: 4, currentSeats: 5, ...MONTHLY_TEAM }]);
 
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Remove seat" }),
       );
       await waitFor(() =>
         expect(sent()).toEqual([
-          { seats: 4, currentSeats: 5 },
-          { seats: 2, currentSeats: 3 },
+          { seats: 4, currentSeats: 5, ...MONTHLY_TEAM },
+          { seats: 2, currentSeats: 3, ...MONTHLY_TEAM },
         ]),
       );
+    });
+
+    /** Refuses every seat change; the page then loads `after`. */
+    function serveRefusal(
+      before: WorldMembersResponse,
+      after: WorldMembersResponse,
+      plan: "PRO" | "TEAM",
+    ) {
+      let current = before;
+      mockedApi.mockImplementation(async (path) => {
+        if (path === "/billing/seats") {
+          current = after;
+          throw new ApiError(
+            409,
+            { error: "plan_changed" },
+            "Your plan changed.",
+          );
+        }
+        if (path === "/billing/me") return { subscription: { plan } };
+        if (path === "/projects/saltmere/members") return current;
+        return [];
+      });
+    }
+
+    it("shows the yearly price before a seat is bought when billing was switched elsewhere", async () => {
+      const authorSeats = { used: 1, total: 2 };
+      serveRefusal(
+        teamPlan({ authorSeats }),
+        teamPlan({ authorSeats, billingInterval: "year" }),
+        "TEAM",
+      );
+      renderPanel();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add a seat" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("from $36 a month to $48 a month");
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
+
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "Your plan changed.",
+      );
+      expect(dialog).toHaveTextContent("from $360 a year to $480 a year");
+    });
+
+    it("says why when the plan is no longer Team and has no seats to show", async () => {
+      serveRefusal(
+        teamPlan({ authorSeats: { used: 0, total: 2 } }),
+        teamPlan({
+          plan: "PRO",
+          includesAuthors: false,
+          authorSeats: { used: 0, total: 0 },
+        }),
+        "PRO",
+      );
+      renderPanel();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add a seat" }),
+      );
+      fireEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Add seat",
+        }),
+      );
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Your plan changed.",
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     it("offers no seat to remove once the current numbers show every seat in use", async () => {
@@ -761,7 +843,7 @@ describe("MembersPanel", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-        "Your plan's seats changed.",
+        "Your plan changed.",
       );
       expect(dialog).toHaveTextContent("from $48 a month to $60 a month");
     });

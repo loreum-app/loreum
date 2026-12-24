@@ -36,6 +36,13 @@ export const MAX_TEAM_SEATS = 100;
 /** The plan a checkout buys. Only Team has a number of seats to choose. */
 export type CheckoutPlan = { plan: "PRO" } | { plan: "TEAM"; seats: number };
 
+/**
+ * The plan and billing period the owner was looking at when they chose a
+ * change. They decide its price, so once the subscription has others the
+ * change is refused (see planChanged).
+ */
+export type ShownPlan = Pick<PlanItem, "plan" | "interval">;
+
 const TEAM_NOT_SOLD = "The Team plan isn't on sale here.";
 /**
  * For a change that costs more: it is invoiced at once, waits for the
@@ -202,13 +209,16 @@ export class BillingService {
 
   /**
    * Sets how many storage add-on blocks a paid subscription has, at the
-   * add-on price of the plan's interval. `shown` is the number the owner was
-   * looking at when they chose; an outdated one is refused and a repeated
-   * request changes nothing, as in setSeats. More blocks are invoiced at
-   * once, prorated, and take effect only once paid; fewer are credited
-   * against the next invoice.
+   * add-on price of the plan's interval. An outdated `shown` is refused
+   * and a repeated request changes nothing, as in setSeats. More blocks are
+   * invoiced at once, prorated, and take effect only once paid; fewer are
+   * credited against the next invoice.
    */
-  async setStorageAddon(userId: string, blocks: number, shown: number) {
+  async setStorageAddon(
+    userId: string,
+    blocks: number,
+    shown: ShownPlan & { blocks: number },
+  ) {
     if (
       !Number.isInteger(blocks) ||
       blocks < 0 ||
@@ -223,14 +233,9 @@ export class BillingService {
       "change your storage",
       ({ planItem, addonItem }, settings) => {
         const have = addonItem?.quantity ?? 0;
+        if (!isShown(planItem, shown)) return planChanged(planItem, have);
         if (blocks === have) return null;
-        if (shown !== have) {
-          return new ConflictException({
-            statusCode: HttpStatus.CONFLICT,
-            error: "storage_changed",
-            message: `Your extra storage changed since this page loaded, so nothing was changed now. It has ${have === 1 ? "1 block" : `${have} blocks`}. Choose the number again.`,
-          });
-        }
+        if (shown.blocks !== have) return planChanged(planItem, have);
         const price = pricesFor(planItem.interval, settings).addon;
         const items: Stripe.SubscriptionUpdateParams.Item[] =
           blocks === 0
@@ -250,29 +255,32 @@ export class BillingService {
 
   /**
    * Sets how many seats a Team subscription has, the owner's included.
-   * `shown` is the number the owner was looking at when they chose: once the
-   * subscription has another, the change is refused, since adding to an old
-   * number could remove seats and removing from it could buy them. A
-   * subscription that already has `seats` is left as it is, so a repeated
+   * `shown` is what the owner was looking at when they chose: once the
+   * subscription differs, the change is refused, since adding to an old
+   * number could remove seats, removing from it could buy them, and another
+   * billing period has another price. A subscription that already has
+   * `seats` on the plan and period shown is left as it is, so a repeated
    * request succeeds without a second charge. More seats are invoiced at
    * once, prorated, and can be used once paid; fewer are credited against
    * the next invoice, and can't go below the seats people are using.
    */
-  async setSeats(userId: string, seats: number, shown: number) {
+  async setSeats(
+    userId: string,
+    seats: number,
+    shown: ShownPlan & { seats: number },
+  ) {
     return this.changeSubscription(
       userId,
       "change your seats",
-      async ({ planItem }, _settings, tx) => {
+      async ({ planItem, addonItem }, _settings, tx) => {
+        const blocks = addonItem?.quantity ?? 0;
+        if (!isShown(planItem, shown)) return planChanged(planItem, blocks);
         if (planItem.plan !== "TEAM") {
           throw new ConflictException("Seats need the Team plan.");
         }
         if (seats === planItem.quantity) return null;
-        if (shown !== planItem.quantity) {
-          return new ConflictException({
-            statusCode: HttpStatus.CONFLICT,
-            error: "seats_changed",
-            message: `Your plan's seats changed since this page loaded, so nothing was changed now. It has ${planItem.quantity}. Check the new price, then try again.`,
-          });
+        if (shown.seats !== planItem.quantity) {
+          return planChanged(planItem, blocks);
         }
         const items = [{ id: planItem.id, quantity: seats }];
         if (seats > planItem.quantity) return { items, ...ONCE_PAID };
@@ -293,13 +301,23 @@ export class BillingService {
   /**
    * Moves a Pro subscription to Team with `seats` seats, at Team's price for
    * the interval it is billed at. The difference is invoiced at once, and
-   * the account is on Team once it is paid.
+   * the account is on Team once it is paid. An outdated `shown` is refused,
+   * unless the subscription is what the request asked for already: then it
+   * is a repeat, and succeeds without a second charge.
    */
-  async upgradeToTeam(userId: string, seats: number) {
+  async upgradeToTeam(userId: string, seats: number, shown: ShownPlan) {
     return this.changeSubscription(
       userId,
       "move you to Team",
-      ({ planItem }, settings) => {
+      ({ planItem, addonItem }, settings) => {
+        const moved =
+          planItem.plan === "TEAM" &&
+          planItem.quantity === seats &&
+          planItem.interval === shown.interval;
+        if (moved) return null;
+        if (!isShown(planItem, shown)) {
+          return planChanged(planItem, addonItem?.quantity ?? 0);
+        }
         if (planItem.plan === "TEAM") {
           throw new ConflictException(
             "You're already on the Team plan. Change its number of seats instead.",
@@ -795,6 +813,30 @@ function complimentaryCheckoutMessage(complimentary: {
       })}`
     : "";
   return `You're on a complimentary ${plan} plan${until}, so there's nothing to pay for. You can subscribe once it ends.`;
+}
+
+function isShown(planItem: PlanItem, shown: ShownPlan): boolean {
+  return planItem.plan === shown.plan && planItem.interval === shown.interval;
+}
+
+/**
+ * Refuses a change chosen from an outdated page. The web app knows it by its
+ * `error` code, and loads the plan again before it shows the message.
+ */
+function planChanged(planItem: PlanItem, blocks: number): ConflictException {
+  const seats =
+    planItem.plan === "TEAM"
+      ? `${planItem.quantity} ${planItem.quantity === 1 ? "seat" : "seats"} and `
+      : "";
+  const storage =
+    blocks === 0
+      ? "no extra storage"
+      : `${blocks} ${blocks === 1 ? "block" : "blocks"} of extra storage`;
+  return new ConflictException({
+    statusCode: HttpStatus.CONFLICT,
+    error: "plan_changed",
+    message: `Your plan changed since this page loaded, so nothing was changed now. It's ${planItem.plan === "TEAM" ? "Team" : "Pro"}, billed ${planItem.interval === "year" ? "yearly" : "monthly"}, with ${seats}${storage}. Check the price, then try again.`,
+  });
 }
 
 function idOf(value: string | { id: string }): string {

@@ -174,7 +174,17 @@ describe("BillingPanel", () => {
 
     await waitFor(() => expect(onChange).toHaveBeenCalled());
     expect(apiCalls).toEqual([
-      ["/billing/team", { method: "PUT", body: JSON.stringify({ seats: 3 }) }],
+      [
+        "/billing/team",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            seats: 3,
+            currentPlan: "PRO",
+            currentInterval: "month",
+          }),
+        },
+      ],
     ]);
   });
 
@@ -287,27 +297,109 @@ describe("BillingPanel", () => {
     ]);
   });
 
+  /** The account page: it shows whatever summary the panel hands back. */
+  function AccountPage({ loaded }: { loaded: BillingSummary }) {
+    const [billing, setBilling] = useState(loaded);
+    return (
+      <BillingPanel
+        billing={billing}
+        onChange={setBilling}
+        checkoutReturned={false}
+      />
+    );
+  }
+
+  /** The API refuses a change, and `now` is the plan the account has. */
+  function refuseFor(now: BillingSummary) {
+    answer = (path) => {
+      if (path === "/billing/me") return now;
+      throw new ApiError(409, { error: "plan_changed" }, "Your plan changed.");
+    };
+  }
+
+  async function confirmMoveToTeam() {
+    render(<AccountPage loaded={summary({ teamAvailable: true })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move to Team" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Team with 2 seats is $24 a month");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Move to Team" }),
+    );
+    return dialog;
+  }
+
+  it("shows Team's yearly price before the move when billing was switched elsewhere", async () => {
+    refuseFor(
+      summary({
+        teamAvailable: true,
+        subscription: { ...summary({}).subscription!, billingInterval: "year" },
+      }),
+    );
+
+    const dialog = await confirmMoveToTeam();
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Your plan changed.",
+    );
+    expect(dialog).toHaveTextContent("Team with 2 seats is $240 a year");
+    expect(apiCalls.map(([path]) => path)).toEqual([
+      "/billing/team",
+      "/billing/me",
+    ]);
+  });
+
+  it("says the move didn't happen when the account is already on Team", async () => {
+    refuseFor(
+      summary({
+        plan: "TEAM",
+        teamAvailable: true,
+        teamSeats: { used: 1, total: 4 },
+        subscription: { ...summary({}).subscription!, plan: "TEAM" },
+      }),
+    );
+
+    await confirmMoveToTeam();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your plan changed.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("1 of 4 used")).toBeInTheDocument();
+  });
+
   describe("extra storage", () => {
+    it("shows the yearly price before a block is bought when billing was switched elsewhere", async () => {
+      refuseFor(
+        summary({
+          subscription: {
+            ...summary({}).subscription!,
+            billingInterval: "year",
+          },
+        }),
+      );
+      render(<AccountPage loaded={summary({})} />);
+      expect(screen.getByText(/\$2 a month each/)).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/^Extra storage/), {
+        target: { value: "1" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Your plan changed.",
+      );
+      expect(screen.getByText(/\$20 a year each/)).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Extra storage/)).toHaveValue(0);
+    });
+
     const withBlocks = (addonBlocks: number) =>
       summary({
         subscription: { ...summary({}).subscription!, addonBlocks },
       });
 
-    /** The account page: it shows whatever summary the panel hands back. */
-    function AccountPage({ blocks }: { blocks: number }) {
-      const [billing, setBilling] = useState(withBlocks(blocks));
-      return (
-        <BillingPanel
-          billing={billing}
-          onChange={setBilling}
-          checkoutReturned={false}
-        />
-      );
-    }
-
     it("sends the blocks the page showed with the new number", async () => {
       answer = () => withBlocks(4);
-      render(<AccountPage blocks={5} />);
+      render(<AccountPage loaded={withBlocks(5)} />);
 
       fireEvent.change(screen.getByLabelText(/^Extra storage/), {
         target: { value: "4" },
@@ -322,7 +414,12 @@ describe("BillingPanel", () => {
           "/billing/storage-addon",
           {
             method: "PUT",
-            body: JSON.stringify({ blocks: 4, currentBlocks: 5 }),
+            body: JSON.stringify({
+              blocks: 4,
+              currentBlocks: 5,
+              currentPlan: "PRO",
+              currentInterval: "month",
+            }),
           },
         ],
       ]);
@@ -333,18 +430,18 @@ describe("BillingPanel", () => {
         if (path === "/billing/me") return withBlocks(3);
         throw new ApiError(
           409,
-          { error: "storage_changed" },
-          "Your extra storage changed.",
+          { error: "plan_changed" },
+          "Your plan changed.",
         );
       };
-      render(<AccountPage blocks={5} />);
+      render(<AccountPage loaded={withBlocks(5)} />);
 
       const field = screen.getByLabelText(/^Extra storage/);
       fireEvent.change(field, { target: { value: "4" } });
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Your extra storage changed.",
+        "Your plan changed.",
       );
       expect(field).toHaveValue(3);
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();

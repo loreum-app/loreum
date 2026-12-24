@@ -25,38 +25,56 @@ export async function startCheckout(
   window.location.assign(url);
 }
 
+/** The plan and billing period a page shows. */
+export interface ShownPlan {
+  currentPlan: "PRO" | "TEAM";
+  currentInterval: BillingInterval;
+}
+
 /**
- * Sets the number of Team seats. `currentSeats` is the number the page
- * shows; the API refuses the change when the plan has another by now. The
- * page then gets the current numbers through `onChange` before this throws
- * the refusal, so the owner decides again from them.
+ * Shows the account's current billing, and may load the rest of the page
+ * again. `refusal` is set when a change was refused because the page was
+ * outdated. The control that asked shows it too, unless the plan the
+ * account has now doesn't offer that control.
  */
+export type ShowBilling = (
+  billing: BillingSummary,
+  refusal?: string,
+) => void | Promise<void>;
+
+/** Sets the number of Team seats (see changeFromShown). */
 export function changeSeats(
-  change: { seats: number; currentSeats: number },
+  change: ShownPlan & { seats: number; currentSeats: number },
   onChange: ShowBilling,
 ): Promise<void> {
-  return changeFromShown("/billing/seats", change, "seats_changed", onChange);
+  return changeFromShown("/billing/seats", change, onChange);
 }
 
-/** Sets the number of storage blocks, refused and reloaded like changeSeats. */
+/** Sets the number of storage blocks (see changeFromShown). */
 export function changeStorage(
-  change: { blocks: number; currentBlocks: number },
+  change: ShownPlan & { blocks: number; currentBlocks: number },
   onChange: ShowBilling,
 ): Promise<void> {
-  return changeFromShown(
-    "/billing/storage-addon",
-    change,
-    "storage_changed",
-    onChange,
-  );
+  return changeFromShown("/billing/storage-addon", change, onChange);
 }
 
-type ShowBilling = (billing: BillingSummary) => void | Promise<void>;
+/** Moves a paid Pro plan to Team (see changeFromShown). */
+export function moveToTeam(
+  change: ShownPlan & { seats: number },
+  onChange: ShowBilling,
+): Promise<void> {
+  return changeFromShown("/billing/team", change, onChange);
+}
 
+/**
+ * Sends a change along with the plan the page shows. The API refuses it when
+ * the account's plan, billing period, or numbers are others by now. The page
+ * then gets the current ones through `onChange` before this throws the
+ * refusal, so the owner decides again from them.
+ */
 async function changeFromShown(
   path: string,
-  change: object,
-  outdated: "seats_changed" | "storage_changed",
+  change: ShownPlan,
   onChange: ShowBilling,
 ): Promise<void> {
   try {
@@ -67,27 +85,27 @@ async function changeFromShown(
       }),
     );
   } catch (error) {
-    if (isRefusedAs(error, outdated)) await reload(onChange);
+    if (isPlanChanged(error)) await reload(onChange, error.message);
     throw error;
   }
 }
 
-function isRefusedAs(error: unknown, code: string): boolean {
+function isPlanChanged(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&
     error.status === 409 &&
-    (error.body as { error?: unknown } | null)?.error === code
+    (error.body as { error?: unknown } | null)?.error === "plan_changed"
   );
 }
 
 /**
- * Gives the page the current numbers. When they can't be loaded, the page
- * keeps the old ones: the refusal shown next names the current number, and
- * the API refuses another change made from the old ones.
+ * Gives the page the current plan. When it can't be loaded, the page keeps
+ * the old one: the refusal shown next describes the current plan, and the
+ * API refuses another change made from the old one.
  */
-async function reload(onChange: ShowBilling): Promise<void> {
+async function reload(onChange: ShowBilling, refusal: string): Promise<void> {
   try {
-    await onChange(await api<BillingSummary>("/billing/me"));
+    await onChange(await api<BillingSummary>("/billing/me"), refusal);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
   }

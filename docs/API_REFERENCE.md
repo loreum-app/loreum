@@ -237,9 +237,11 @@ Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP 
 `GET /billing/availability` returns `{ checkout, team }`: whether Pro and Team can be bought on this server. `teamSeats: { used, total }` in `GET /billing/me` counts the owner's own seat, and is null on a plan without seats; `teamAvailable` says whether Team is on sale. These routes change what an account pays for, and answer 404 while billing is off:
 
 - `POST /billing/checkout` takes `{ interval, plan?, seats?, returnTo? }`. `plan` is `PRO` (the default) or `TEAM`, and Team needs `seats`, from 1 to 100. 409 when Team isn't on sale or the account already pays for a plan.
-- `PUT /billing/team` takes `{ seats }` and moves a paid Pro plan to Team at the same interval.
-- `PUT /billing/seats` takes `{ seats, currentSeats }`: the new total, and the total the owner was shown. When the plan has another total by now, nothing changes and the answer is 409 with `error: "seats_changed"`; when it already has `seats`, the request succeeds without a charge. More seats are charged at once and work once paid (402 when the payment fails); fewer are credited to the next invoice, and refused with 409 below the seats in use.
-- `PUT /billing/storage-addon` takes `{ blocks, currentBlocks }` and treats an outdated or repeated request the same way, with `error: "storage_changed"`. It and `PUT /billing/interval` work on Pro and Team.
+- `PUT /billing/team` takes `{ seats, currentPlan, currentInterval }` and moves a paid Pro plan to Team at the same interval.
+- `PUT /billing/seats` takes `{ seats, currentSeats, currentPlan, currentInterval }`, where `seats` is the new total. More seats are charged at once and work once paid (402 when the payment fails); fewer are credited to the next invoice, and refused with 409 below the seats in use.
+- `PUT /billing/storage-addon` takes `{ blocks, currentBlocks, currentPlan, currentInterval }`, where `blocks` is the new number. It and `PUT /billing/interval` work on Pro and Team.
+
+The `current` fields say what the owner was shown: `currentPlan` is `PRO` or `TEAM`, and `currentInterval` is `month` or `year`. When the subscription differs from them, nothing changes and the answer is 409 with `error: "plan_changed"`. A repeat of a request that already took effect succeeds without a charge.
 
 ---
 

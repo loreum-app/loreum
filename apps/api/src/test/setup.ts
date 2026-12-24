@@ -10,6 +10,10 @@ import {
   installOverlappingQueryGuard,
   takeOverlappingQueries,
 } from "./overlapping-query-guard";
+import {
+  installStripeNetworkGuard,
+  takeBlockedStripeRequests,
+} from "./stripe-network-guard";
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "test-jwt-secret-at-least-32-characters-long";
@@ -56,6 +60,22 @@ installOverlappingQueryGuard();
 afterEach(failOnOverlappingQueries);
 // Registered before the file's own hooks, so it runs after all of them.
 afterAll(failOnOverlappingQueries);
+
+// Fails any test, or a file's hooks, that calls Stripe without a stub. The
+// request is never sent.
+installStripeNetworkGuard();
+afterEach(failOnStripeRequests);
+afterAll(failOnStripeRequests);
+
+function failOnStripeRequests(): void {
+  const blocked = takeBlockedStripeRequests();
+  if (blocked.length > 0) {
+    throw new AggregateError(
+      blocked,
+      blocked.map((error) => error.message).join("\n"),
+    );
+  }
+}
 
 function failOnOverlappingQueries(): void {
   const overlaps = takeOverlappingQueries();

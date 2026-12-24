@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import type { BillingSummary } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { type BillingInterval, changeSeats } from "@/lib/billing";
+import {
+  type BillingInterval,
+  changeSeats,
+  type ShowBilling,
+} from "@/lib/billing";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
 import { ConfirmMemberDialog } from "@/components/members/member-dialogs";
 
@@ -11,8 +14,23 @@ interface SeatPlan {
   /** Seats of the owner's paid Team plan, the owner's own included. */
   total: number;
   interval: BillingInterval;
-  /** Shows the new numbers; may load the rest of the page again. */
-  onChange: (billing: BillingSummary) => void | Promise<void>;
+  onChange: ShowBilling;
+}
+
+/** Asks for `change` more seats, or fewer, than the page shows. */
+function changeSeatsBy(
+  change: 1 | -1,
+  { total, interval, onChange }: SeatPlan,
+): Promise<void> {
+  return changeSeats(
+    {
+      seats: total + change,
+      currentSeats: total,
+      currentPlan: "TEAM",
+      currentInterval: interval,
+    },
+    onChange,
+  );
 }
 
 /** Adds one seat to a paid Team plan, after showing the new price. */
@@ -34,9 +52,7 @@ export function AddSeatButton({ total, interval, onChange }: SeatPlan) {
           title="Add a seat?"
           confirmLabel="Add seat"
           onOpenChange={setOpen}
-          onConfirm={() =>
-            changeSeats({ seats: total + 1, currentSeats: total }, onChange)
-          }
+          onConfirm={() => changeSeatsBy(1, { total, interval, onChange })}
         >
           <p>
             Your plan goes from {teamPrice(total, interval)} to{" "}
@@ -83,9 +99,7 @@ export function SeatControls({
           title="Remove a seat?"
           confirmLabel={total > used ? "Remove seat" : null}
           onOpenChange={setRemoving}
-          onConfirm={() =>
-            changeSeats({ seats: total - 1, currentSeats: total }, onChange)
-          }
+          onConfirm={() => changeSeatsBy(-1, { total, interval, onChange })}
         >
           {total > used ? (
             <p>
