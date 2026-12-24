@@ -258,3 +258,5 @@ export * from "./formula";
 export * from "./sheet-values";
 export * from "./map-positions";
 export * from "./quest-play";
+export * from "./story-facts";
+export * from "./story-check";

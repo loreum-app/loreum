@@ -7,14 +7,29 @@
  * returns a new one that keeps the state before it, so going back one step
  * returns to exactly what was true then. Starting again is startPlay.
  *
- * Conditions are short phrases. One that something in the world makes true is
- * tracked: an option that needs it is closed until it holds. Any other, such
- * as "Persuasion 14 or higher", is a note: it is shown, and the person
- * decides.
+ * Conditions are about story facts (see story-facts.ts). A fact that something
+ * in the world changes is tracked: an option that needs it is closed until its
+ * conditions hold. Any other, such as "Persuasion 14 or higher", is decided
+ * outside the story: when its starting value doesn't meet a condition, the
+ * condition is a note. It is shown, and the person decides.
+ *
+ * What can follow a line or a card is decided by whatFollows, jumpLandsAt,
+ * leadsAfterEnding, leadsOtherwise, and offeredPaths, which the story checker
+ * uses too.
  *
  * The input types name only the fields used here, so the API's quests and
  * conversations can be passed as they are.
  */
+
+import {
+  applyOutcome,
+  conditionHolds,
+  factPhrase,
+  type FactCondition,
+  type FactOutcome,
+  type FactRef,
+  type FactValue,
+} from "./story-facts";
 
 export interface PlayLine {
   id: string;
@@ -22,8 +37,8 @@ export interface PlayLine {
   sortOrder: number;
   kind: "LINE" | "REPLY" | "ENDING" | "JUMP" | "CHECK" | "SECTION";
   text: string;
-  onlyIf: readonly string[];
-  makesTrue: readonly string[];
+  conditions: readonly FactCondition[];
+  outcomes: readonly FactOutcome[];
   /** The LINE or SECTION a JUMP continues at. */
   goesToId: string | null;
   /** Whether a line that follows a CHECK follows a pass or a fail. */
@@ -42,7 +57,7 @@ export interface PlayNode {
   x: number;
   y: number;
   conversation: { id: string } | null;
-  makesTrue: readonly string[];
+  outcomes: readonly FactOutcome[];
 }
 
 export interface PlayPath {
@@ -50,8 +65,8 @@ export interface PlayPath {
   fromNodeId: string;
   toNodeId: string | null;
   label: string;
-  onlyIf: readonly string[];
-  makesTrue: readonly string[];
+  conditions: readonly FactCondition[];
+  outcomes: readonly FactOutcome[];
   sortOrder: number;
   endingLineId: string | null;
 }
@@ -66,13 +81,13 @@ export type PlaySource = (
     }
 ) & {
   /**
-   * Phrases that other quests and conversations of the world make true. They
-   * are tracked, though nothing in this play-through makes them hold.
+   * Ids of the facts that other quests and conversations of the world change.
+   * They are tracked, though nothing in this play-through changes them.
    */
-  madeTrueElsewhere?: readonly string[];
+  changedElsewhere?: readonly string[];
 };
 
-interface IndexedConversation {
+export interface IndexedConversation {
   lines: ReadonlyMap<string, PlayLine>;
   /** Children in order, by parent; the opening lines are under null. */
   children: ReadonlyMap<string | null, readonly PlayLine[]>;
@@ -88,7 +103,7 @@ export interface PlayScript {
   paths: ReadonlyMap<string, readonly PlayPath[]>;
   /** Where a quest can start: more than one when the person must say. */
   startNodeIds: readonly string[];
-  /** The keys of the phrases that something makes true. */
+  /** The ids of the facts that something changes. */
   tracked: ReadonlySet<string>;
 }
 
@@ -100,7 +115,7 @@ export type PlayEntry =
       conversationId: string;
       lineId: string;
       text: string;
-      /** The line's conditions that are notes. */
+      /** The line's conditions that are notes, in words. */
       notes: readonly string[];
     }
   | {
@@ -111,8 +126,8 @@ export type PlayEntry =
     }
   | { kind: "choice"; nodeId: string; text: string }
   | { kind: "check"; lineId: string; outcome: "PASS" | "FAIL" }
-  /** A phrase that became true. */
-  | { kind: "fact"; text: string };
+  /** A fact whose value changed. */
+  | { kind: "fact"; fact: FactRef; value: FactValue };
 
 /** Why a play-through stopped. */
 export type PlayResult =
@@ -151,16 +166,23 @@ export type PlayPosition =
     }
   | { kind: "finished"; result: PlayResult };
 
+/** A fact with its value at a point of a play-through. */
+export interface FactNow {
+  fact: FactRef;
+  value: FactValue;
+}
+
 export interface PlayState {
   position: PlayPosition;
-  /** The phrases that have become true, as first written. */
-  facts: readonly string[];
+  /** The facts that changed, by id, in the order they first did. */
+  facts: ReadonlyMap<string, FactNow>;
   transcript: readonly PlayEntry[];
   /** The state before the latest choice; null at the start. */
   previous: PlayState | null;
 }
 
 export interface PlayCondition {
+  /** The condition in words. */
   text: string;
   /** Tracked conditions close an option; the rest are notes. */
   tracked: boolean;
@@ -190,15 +212,6 @@ export interface PlayOption {
   chosenBefore: boolean;
 }
 
-/** Phrases match when their keys are equal. */
-export function phraseKey(phrase: string): string {
-  return phrase.trim().toLowerCase();
-}
-
-export function samePhrase(a: string, b: string): boolean {
-  return phraseKey(a) === phraseKey(b);
-}
-
 const inOrder = (a: { sortOrder: number }, b: { sortOrder: number }) =>
   a.sortOrder - b.sortOrder;
 
@@ -213,7 +226,7 @@ function groupBy<K, T>(items: Iterable<T>, keyOf: (item: T) => K): Map<K, T[]> {
   return groups;
 }
 
-function indexConversation(
+export function indexConversation(
   conversation: PlayConversation,
 ): IndexedConversation {
   return {
@@ -255,11 +268,11 @@ export function playScript(source: PlaySource): PlayScript {
   const conversations = single ? [source.conversation] : source.conversations;
   const nodes = single ? [] : source.quest.nodes;
   const paths = single ? [] : source.quest.paths;
-  const madeTrue = [
+  const changed = [
     ...conversations.flatMap((conversation) => conversation.lines),
     ...nodes,
     ...paths,
-  ].flatMap((part) => part.makesTrue);
+  ].flatMap((part) => part.outcomes.map((outcome) => outcome.fact.id));
   return {
     conversationId: single ? source.conversation.id : null,
     conversations: new Map(
@@ -268,21 +281,26 @@ export function playScript(source: PlaySource): PlayScript {
     nodes: new Map(nodes.map((node) => [node.id, node])),
     paths: groupBy([...paths].sort(inOrder), (path) => path.fromNodeId),
     startNodeIds: findStarts(nodes, paths),
-    tracked: new Set(
-      [...madeTrue, ...(source.madeTrueElsewhere ?? [])].map(phraseKey),
-    ),
+    tracked: new Set([...changed, ...(source.changedElsewhere ?? [])]),
   };
 }
 
 /** The conditions that don't hold, in the order they are written. */
 function unmetConditions(
   script: PlayScript,
-  facts: readonly string[],
-  onlyIf: readonly string[],
+  facts: ReadonlyMap<string, FactNow>,
+  conditions: readonly FactCondition[],
 ): PlayCondition[] {
-  return onlyIf
-    .filter((phrase) => !facts.some((fact) => samePhrase(fact, phrase)))
-    .map((text) => ({ text, tracked: script.tracked.has(phraseKey(text)) }));
+  return conditions
+    .filter((condition) => {
+      const { fact } = condition;
+      const value = facts.get(fact.id)?.value ?? fact.startValue;
+      return !conditionHolds(value, condition);
+    })
+    .map((condition) => ({
+      text: factPhrase(condition),
+      tracked: script.tracked.has(condition.fact.id),
+    }));
 }
 
 const trackedTexts = (conditions: readonly PlayCondition[]) =>
@@ -291,7 +309,7 @@ const noteTexts = (conditions: readonly PlayCondition[]) =>
   conditions.filter((c) => !c.tracked).map((c) => c.text);
 
 /** The nearest line above a line that offers replies. */
-function repliesAbove(
+export function repliesAbove(
   conversation: IndexedConversation,
   lineId: string | null,
 ): string | null {
@@ -312,16 +330,66 @@ const offersReplies = (conversation: IndexedConversation, lineId: string) =>
  * Where a conversation starts: null for the lines without a parent, or its
  * first section when there are none.
  */
-function startOf(conversation: IndexedConversation): string | null {
+export function startOf(conversation: IndexedConversation): string | null {
   const top = conversation.children.get(null) ?? [];
   if (top.some((line) => line.kind !== "SECTION")) return null;
   return top[0]?.id ?? null;
 }
 
 /** Where a card leads when its conversation ends in no way it names. */
-const leadsOtherwise = (script: PlayScript, nodeId: string | null) =>
+export const leadsOtherwise = (script: PlayScript, nodeId: string | null) =>
   script.paths.get(nodeId ?? "")?.find((path) => path.endingLineId === null)
     ?.toNodeId ?? null;
+
+/** Where a card leads when its conversation reaches an ending. */
+export const leadsAfterEnding = (
+  script: PlayScript,
+  nodeId: string,
+  endingId: string,
+) =>
+  script.paths.get(nodeId)?.find((path) => path.endingLineId === endingId)
+    ?.toNodeId ?? leadsOtherwise(script, nodeId);
+
+/** The ways on a card offers: every option of a choice, and a step's one path. */
+export function offeredPaths(
+  script: PlayScript,
+  node: PlayNode,
+): readonly PlayPath[] {
+  const paths = script.paths.get(node.id) ?? [];
+  if (node.kind === "CHOICE") return paths;
+  // A step whose path leads nowhere yet offers nothing.
+  return paths.slice(0, 1).filter((path) => path.toNodeId !== null);
+}
+
+/** What comes after a line, or at the start for null. */
+export type Following =
+  /** The person picks one of these. */
+  | { kind: "replies"; replies: readonly PlayLine[] }
+  /** The first whose conditions hold is next. */
+  | { kind: "lines"; lines: readonly PlayLine[] }
+  | { kind: "nothing" };
+
+/** After a check, `outcome` says which way it went. */
+export function whatFollows(
+  conversation: IndexedConversation,
+  afterId: string | null,
+  outcome: "PASS" | "FAIL" | null = null,
+): Following {
+  const next = (conversation.children.get(afterId) ?? []).filter(
+    (line) =>
+      line.kind !== "SECTION" &&
+      (line.outcome === null || line.outcome === outcome),
+  );
+  const replies = next.filter((line) => line.kind === "REPLY");
+  if (replies.length > 0) return { kind: "replies", replies };
+  return next.length > 0 ? { kind: "lines", lines: next } : { kind: "nothing" };
+}
+
+/** Where a jump continues; null when its line is gone. */
+export const jumpLandsAt = (
+  conversation: IndexedConversation,
+  jump: PlayLine,
+): PlayLine | null => conversation.lines.get(jump.goesToId ?? "") ?? null;
 
 /** Whether `ancestorId` is on the way from the line up to its opening line. */
 function isAbove(
@@ -364,6 +432,13 @@ export function returnsToReplies(
   return jump !== undefined && jumpsBackToReplies(conversation, jump);
 }
 
+/**
+ * How often a line or card may come round without a choice in between before
+ * the play-through stops. A line that adds to a number can come round with a
+ * new value each time.
+ */
+const MOST_ROUNDS = 1000;
+
 /** Where following lines led: a state that waits or stopped, or a card. */
 type Followed = { state: PlayState } | { toNodeId: string };
 
@@ -373,20 +448,21 @@ type Followed = { state: PlayState } | { toNodeId: string };
  * changes.
  */
 class Run {
-  private readonly facts: string[];
+  private readonly facts: Map<string, FactNow>;
   private readonly transcript: PlayEntry[];
   /**
-   * The lines and cards reached since the latest choice, each with how much
-   * was true then. Facts only grow, so coming to one again with the same
-   * number of them would repeat for ever.
+   * The lines and cards reached since the latest choice, each with every
+   * fact's value then. Coming to one again with the same values would repeat
+   * for ever.
    */
   private readonly reached = new Set<string>();
+  private readonly rounds = new Map<string, number>();
 
   constructor(
     private readonly script: PlayScript,
     private readonly from: PlayState | null,
   ) {
-    this.facts = [...(from?.facts ?? [])];
+    this.facts = new Map(from?.facts);
     this.transcript = [...(from?.transcript ?? [])];
   }
 
@@ -394,11 +470,14 @@ class Run {
     this.transcript.push(entry);
   }
 
-  makeTrue(phrases: readonly string[]): void {
-    for (const text of phrases) {
-      if (this.facts.some((fact) => samePhrase(fact, text))) continue;
-      this.facts.push(text);
-      this.record({ kind: "fact", text });
+  apply(outcomes: readonly FactOutcome[]): void {
+    for (const outcome of outcomes) {
+      const { fact } = outcome;
+      const before = this.facts.get(fact.id)?.value ?? fact.startValue;
+      const value = applyOutcome(before, outcome);
+      if (value === before) continue;
+      this.facts.set(fact.id, { fact, value });
+      this.record({ kind: "fact", fact, value });
     }
   }
 
@@ -432,7 +511,7 @@ class Run {
         return this.finish({ kind: "circle", lineId: null, nodeId: node.id });
       }
       this.record({ kind: "card", nodeId: node.id });
-      this.makeTrue(node.makesTrue);
+      this.apply(node.outcomes);
       if (node.kind === "ENDING") {
         return this.finish({ kind: "quest-ending", nodeId: node.id });
       }
@@ -445,12 +524,7 @@ class Run {
   }
 
   private waitAtCard(node: PlayNode): PlayState {
-    const paths = this.script.paths.get(node.id) ?? [];
-    const leadsOn =
-      node.kind === "CHOICE"
-        ? paths.length > 0
-        : paths[0] !== undefined && paths[0].toNodeId !== null;
-    return leadsOn
+    return offeredPaths(this.script, node).length > 0
       ? this.stopAt({ kind: "card", nodeId: node.id })
       : this.finish({
           kind: "nothing-follows",
@@ -476,12 +550,8 @@ class Run {
     };
     let parentId = afterId ?? startOf(conversation);
     for (;;) {
-      const children = (conversation.children.get(parentId) ?? []).filter(
-        (child) =>
-          child.kind !== "SECTION" &&
-          (child.outcome === null || child.outcome === outcome),
-      );
-      if (children.some((child) => child.kind === "REPLY")) {
+      const following = whatFollows(conversation, parentId, outcome);
+      if (following.kind === "replies") {
         return {
           state: this.stopAt({
             kind: "replies",
@@ -491,6 +561,7 @@ class Run {
           }),
         };
       }
+      const children = following.kind === "lines" ? following.lines : [];
       const next = children.find((line) => this.missing([line]).length === 0);
       if (!next) {
         const lineId = this.repliesToReturnTo(conversation, parentId, nodeId);
@@ -510,7 +581,7 @@ class Run {
           : { state: this.finish(this.whyNone(children, parentId, nodeId)) };
       }
       if (next.kind === "CHECK") {
-        this.makeTrue(next.makesTrue);
+        this.apply(next.outcomes);
         return {
           state: this.stopAt({
             kind: "check",
@@ -525,8 +596,8 @@ class Run {
       }
       let line = next;
       if (next.kind === "JUMP") {
-        this.makeTrue(next.makesTrue);
-        const target = conversation.lines.get(next.goesToId ?? "");
+        this.apply(next.outcomes);
+        const target = jumpLandsAt(conversation, next);
         if (!target) {
           return {
             state: this.finish({
@@ -584,26 +655,26 @@ class Run {
     return null;
   }
 
-  /** Records a line or a reply, and makes its phrases true. */
+  /** Records a line or a reply, and applies its outcomes. */
   say(kind: "line" | "reply", conversationId: string, line: PlayLine): void {
     this.record({
       kind,
       conversationId,
       lineId: line.id,
       text: line.text,
-      notes: noteTexts(unmetConditions(this.script, this.facts, line.onlyIf)),
+      notes: noteTexts(
+        unmetConditions(this.script, this.facts, line.conditions),
+      ),
     });
-    this.makeTrue(line.makesTrue);
+    this.apply(line.outcomes);
   }
 
   /** The tracked conditions of the lines that don't hold, each once. */
   private missing(lines: readonly PlayLine[]): string[] {
     const missing = lines.flatMap((line) =>
-      trackedTexts(unmetConditions(this.script, this.facts, line.onlyIf)),
+      trackedTexts(unmetConditions(this.script, this.facts, line.conditions)),
     );
-    return missing.filter(
-      (text, i) => missing.findIndex((m) => samePhrase(m, text)) === i,
-    );
+    return missing.filter((text, i) => missing.indexOf(text) === i);
   }
 
   private whyNone(
@@ -629,16 +700,13 @@ class Run {
       lineId: ending.id,
       text: ending.text,
     });
-    this.makeTrue(ending.makesTrue);
+    this.apply(ending.outcomes);
     if (nodeId === null) {
       return {
         state: this.finish({ kind: "conversation-ending", lineId: ending.id }),
       };
     }
-    const toNodeId = this.script.paths
-      .get(nodeId)
-      ?.find((path) => path.endingLineId === ending.id)?.toNodeId;
-    const next = toNodeId ?? leadsOtherwise(this.script, nodeId);
+    const next = leadsAfterEnding(this.script, nodeId, ending.id);
     return next
       ? { toNodeId: next }
       : {
@@ -661,8 +729,11 @@ class Run {
   }
 
   private comesRound(place: string): boolean {
-    const key = `${this.facts.length}:${place}`;
-    if (this.reached.has(key)) return true;
+    const round = (this.rounds.get(place) ?? 0) + 1;
+    this.rounds.set(place, round);
+    const values = [...this.facts].map(([id, { value }]) => [id, value]);
+    const key = JSON.stringify([place, values]);
+    if (round > MOST_ROUNDS || this.reached.has(key)) return true;
     this.reached.add(key);
     return false;
   }
@@ -696,10 +767,10 @@ export function playOptions(
     kind: PlayOption["kind"],
     key: string,
     label: string,
-    onlyIf: readonly string[],
+    conditions: readonly FactCondition[],
     chosenBefore: boolean,
   ): PlayOption => {
-    const unmet = unmetConditions(script, state.facts, onlyIf);
+    const unmet = unmetConditions(script, state.facts, conditions);
     return {
       key,
       kind,
@@ -722,7 +793,7 @@ export function playOptions(
         return paths
           .slice(0, 1)
           .map((path) =>
-            option("continue", path.id ?? "0", "", path.onlyIf, false),
+            option("continue", path.id ?? "0", "", path.conditions, false),
           );
       }
       return paths.map((path, index) =>
@@ -730,7 +801,7 @@ export function playOptions(
           "choice",
           path.id ?? String(index),
           path.label,
-          path.onlyIf,
+          path.conditions,
           transcript.some(
             (entry) =>
               entry.kind === "choice" &&
@@ -749,7 +820,7 @@ export function playOptions(
             "reply",
             line.id,
             line.text,
-            line.onlyIf,
+            line.conditions,
             transcript.some(
               (entry) => entry.kind === "reply" && entry.lineId === line.id,
             ),
@@ -800,7 +871,7 @@ export function choosePlayOption(
         text: path.label,
       });
     }
-    run.makeTrue(path.makesTrue);
+    run.apply(path.outcomes);
     return run.enterNode(path.toNodeId, position.nodeId);
   }
   const { conversationId, nodeId } = position;
