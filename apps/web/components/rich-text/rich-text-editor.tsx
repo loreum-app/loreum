@@ -27,6 +27,7 @@ import {
   InlineImage,
   MissingSection,
   Reference,
+  RichTextError,
   SECTION,
   SecretSection,
   deleteAcrossSections,
@@ -35,6 +36,7 @@ import {
   markerIds,
   onOneSide,
   parseMarkdown,
+  sectionsInText,
   serializeMarkdown,
   serializeSections,
   type DraftSection,
@@ -187,19 +189,26 @@ function imageFiles(files: FileList | null | undefined): File[] {
 
 // ── Extensions ──
 
+function plainSlice(schema: Schema, text: string): Slice {
+  const paragraphs = text
+    .split(/\r?\n/)
+    .map((line) =>
+      schema.nodes.paragraph!.create(null, line ? schema.text(line) : null),
+    );
+  return new Slice(Fragment.from(paragraphs), 1, 1);
+}
+
 /** Pasted plain text is Markdown: it keeps its formatting and references. */
 function markdownSlice(schema: Schema, text: string, plain: boolean): Slice {
-  if (plain) {
-    const paragraphs = text
-      .split(/\r?\n/)
-      .map((line) =>
-        schema.nodes.paragraph!.create(null, line ? schema.text(line) : null),
-      );
-    return new Slice(Fragment.from(paragraphs), 1, 1);
-  }
+  if (plain) return plainSlice(schema, text);
   // A marker pasted as text stands for no section here.
   const sections = schema.nodes[SECTION] ? [] : null;
-  return Slice.maxOpen(parseMarkdown(schema, text, sections).doc.content);
+  try {
+    return Slice.maxOpen(parseMarkdown(schema, text, sections).doc.content);
+  } catch (error) {
+    if (error instanceof RichTextError) return plainSlice(schema, text);
+    throw error;
+  }
 }
 
 const NO_HOOKS: EditorHooks = {
@@ -496,6 +505,10 @@ function MarkdownEditor({
   const offersSections = useOffersSecretSections() && sectioned;
 
   const [mode, setMode] = useState<"rich" | "source">("rich");
+  // The text can't be shown with formatting, only as Markdown.
+  const [tooComplex, setTooComplex] = useState(false);
+  // The value from which a change was made that can't be written as Markdown.
+  const [unsavedFrom, setUnsavedFrom] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<SuggestionState | null>(null);
   const [link, setLink] = useState<LinkState | null>(null);
   const [uploads, setUploads] = useState(0);
@@ -555,8 +568,16 @@ function MarkdownEditor({
   const current = reportKey(value, sections);
   useEffect(() => {
     if (!editor || mode !== "rich" || current === reportedRef.current) return;
-    snapshotRef.current = loadMarkdown(editor, value, sections);
-    reportedRef.current = current;
+    try {
+      snapshotRef.current = loadMarkdown(editor, value, sections);
+      reportedRef.current = current;
+    } catch (error) {
+      if (!(error instanceof RichTextError)) throw error;
+      // Only loading a text into the editor tells whether it can be shown.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTooComplex(true);
+      setMode("source");
+    }
   }, [editor, value, sections, current, mode]);
 
   // A <label htmlFor={id}> names the editor and focuses it when clicked.
@@ -751,10 +772,19 @@ function MarkdownEditor({
         const snapshot = snapshotRef.current;
         if (reportedRef.current === null || !snapshot) return;
         const { doc } = current.state;
-        const markdown = serializeMarkdown(doc, snapshot);
-        const written = sectioned
-          ? serializeSections(doc, markdown, snapshot)
-          : null;
+        let markdown: string;
+        let written: DraftSection[] | null;
+        try {
+          markdown = serializeMarkdown(doc, snapshot);
+          written = sectioned
+            ? serializeSections(doc, markdown, snapshot)
+            : null;
+        } catch (error) {
+          if (!(error instanceof RichTextError)) throw error;
+          setUnsavedFrom(reportedRef.current);
+          return;
+        }
+        setUnsavedFrom(null);
         const report = reportKey(markdown, written);
         if (report === reportedRef.current) return;
         reportedRef.current = report;
@@ -787,6 +817,7 @@ function MarkdownEditor({
     setLink(null);
     // Leaving source mode reloads the editor from the edited text.
     if (mode === "source") reportedRef.current = null;
+    else setTooComplex(false);
     setMode(mode === "rich" ? "source" : "rich");
   };
 
@@ -839,11 +870,20 @@ function MarkdownEditor({
             mode !== "rich" && "hidden",
           )}
         />
+        {mode === "source" && tooComplex && (
+          <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">
+            This text is too complex to show with formatting. You can edit it
+            here as Markdown.
+          </p>
+        )}
         {mode === "source" && sectioned && markerIds(value).length > 0 && (
           <p className="px-3 pt-2 text-xs text-muted-foreground">
             Each line that starts with <code>&lt;!-- loreum:section</code> holds
             the place of a secret section. Deleting the line deletes the
-            section. To edit its text, switch Markdown off.
+            section.{" "}
+            {tooComplex
+              ? "You can edit the text of each section below."
+              : "To edit its text, switch Markdown off."}
           </p>
         )}
         {mode === "source" && (
@@ -857,9 +897,43 @@ function MarkdownEditor({
             onValueChange={(text) => onValueChange(text, [...(sections ?? [])])}
             rows={Math.max(rows, 3)}
             placeholder={placeholder}
-            autoFocus
+            // Someone who switches to Markdown goes on typing.
+            autoFocus={autoFocus || !tooComplex}
             className="min-h-0 flex-1 rounded-t-none border-0 font-mono text-sm focus-visible:ring-0 dark:bg-transparent"
           />
+        )}
+        {mode === "source" &&
+          tooComplex &&
+          sectionsInText(value, sections ?? []).map((section, i) => (
+            <div key={section.id} className="border-t">
+              <p className="px-3 pt-2 text-xs text-muted-foreground">
+                Secret section {i + 1}
+              </p>
+              <ReferenceSourceTextarea
+                projectSlug={projectSlug}
+                aria-label={`Secret section ${i + 1}`}
+                value={section.body}
+                onValueChange={(body) =>
+                  onValueChange(
+                    value,
+                    (sections ?? []).map((one) =>
+                      one.id === section.id ? { ...one, body } : one,
+                    ),
+                  )
+                }
+                rows={3}
+                className="rounded-t-none border-0 font-mono text-sm focus-visible:ring-0 dark:bg-transparent"
+              />
+            </div>
+          ))}
+        {unsavedFrom === current && mode === "rich" && (
+          <p
+            role="alert"
+            className="border-t px-3 py-1.5 text-xs text-destructive"
+          >
+            Your last changes can&apos;t be saved, because the text has too many
+            lists or quotes inside one another. Undo the last change to go on.
+          </p>
         )}
 
         {onUploadImage && (

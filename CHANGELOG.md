@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixes
+
+- A text that is too complex to show with formatting opens as Markdown.
+- Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
+- A line above a nested list with an empty first item no longer turns into a heading.
+
 ## [0.16.0] - 2026-12-23
 
 Map layers, regions whose borders change over the story, and plot structures.
