@@ -2004,6 +2004,8 @@ Counters belong to one API process: give each process its own
 
 **Alerts.** The API counts, per credential or IP and across processes,
 refused requests (5 minutes), image bytes sent (1 hour), and exports (1 day).
+Markdown and game data exports count only once their project's daily limit
+refuses them.
 The first time a client reaches a limit in a window, a message such as
 "Possible abuse: bearer:1a2b3c4d... was refused by the rate limiter
 repeatedly" is logged, emailed to the operator alert recipients (see

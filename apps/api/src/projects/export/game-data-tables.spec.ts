@@ -5,6 +5,7 @@ import {
   distinctNames,
   factId,
   FIXED_TABLES,
+  namesByAge,
   type GameColumn,
 } from "./game-data-tables";
 
@@ -45,7 +46,7 @@ describe("column names", () => {
       fallback: "Field",
       reserved,
     });
-    return keys.map((key) => given.get(key));
+    return keys.map((key) => given.get(key)!.name);
   };
 
   it("makes names every engine's language accepts", () => {
@@ -60,6 +61,37 @@ describe("column names", () => {
     expect(first).toMatch(/^HitPoints_[0-9a-f]{8}$/);
     expect(second).toMatch(/^Hitpoints_[0-9a-f]{8}$/);
     expect(names(["hitpoints", "hit_points"])).toEqual([second, first]);
+  });
+});
+
+describe("names by age", () => {
+  const names = (keys: string[]) => [
+    ...namesByAge(keys, {
+      keyOf: (key) => key,
+      fallback: "Type",
+      reserved: ["Characters"],
+    }).values(),
+  ];
+
+  it("keeps an older name when a later one would be the same", () => {
+    expect(names(["foo-bar"])).toEqual([{ name: "FooBar", clashes: false }]);
+    expect(names(["foo-bar", "foobar"])).toEqual([
+      { name: "FooBar", clashes: false },
+      {
+        name: expect.stringMatching(/^Foobar_[0-9a-f]{8}$/),
+        clashes: true,
+      },
+    ]);
+  });
+
+  it("keeps clear of reserved names", () => {
+    expect(names(["characters", "characters-type"])).toEqual([
+      { name: "CharactersType", clashes: false },
+      {
+        name: expect.stringMatching(/^CharactersType_[0-9a-f]{8}$/),
+        clashes: true,
+      },
+    ]);
   });
 });
 

@@ -12,12 +12,12 @@ import { loadPrefixes } from "../../references/reference-index";
 import { Visibility } from "../../world-access/visibility";
 import {
   completeRow,
-  distinctNames,
   FACTS,
   FIELDS,
   FIXED_TABLES,
   GAME_DATA_FORMAT,
   GAME_DATA_VERSION,
+  namesByAge,
   RECORDS,
   tableSchema,
   type GameColumn,
@@ -65,6 +65,8 @@ interface RecordType {
   label: string;
   /** Set for the world's own types. */
   typeId: string | null;
+  /** Whether an older type has the name its table would have. */
+  clashes: boolean;
   where: Prisma.EntityWhereInput;
   ownColumns: GameColumn[];
   schema: FieldDefinition[];
@@ -85,6 +87,7 @@ const recordSelect = {
   secret: true,
   summary: true,
   description: true,
+  backstory: true,
   secrets: true,
   notes: true,
   character: { select: { voiceNotes: true } },
@@ -202,16 +205,12 @@ export async function writeGameData(
         table,
         recordRows(tx, projectId, { types, secrets, prefixes }),
       );
-    } else if (table === FIELDS) {
-      await writeTable(
-        table,
-        sheets.map((sheet) => sheet.fields),
-      );
-    } else {
+    } else if (table !== FIELDS) {
       await writeTable(table, storyRows(tx, projectId, table, facts, story));
     }
   }
 
+  const clashes: GameDataWarning[] = [];
   const warnings: GameDataWarning[] = [];
   let warningCount = 0;
   const warn = (warning: GameDataWarning) => {
@@ -228,6 +227,27 @@ export async function writeGameData(
     }
   }
 
+  // Only what is about a table that has rows: a type with secret records
+  // alone looks the same as one with none.
+  const isWritten = (table: unknown) =>
+    written.some(({ name }) => name === table);
+  await writeTable(
+    FIELDS,
+    sheets.map(({ fields }) => fields.filter((row) => isWritten(row.Table))),
+  );
+  for (const { type, clashes: columns } of sheets) {
+    if (type.clashes) {
+      clashes.push({
+        table: type.sheet,
+        row: "",
+        column: "",
+        message: `An older type would have the same table name as ${type.label}, so this one has a code.`,
+      });
+    }
+    clashes.push(...columns);
+  }
+  const writtenClashes = clashes.filter(({ table }) => isWritten(table));
+
   const manifest = {
     format: GAME_DATA_FORMAT,
     version: GAME_DATA_VERSION,
@@ -235,8 +255,8 @@ export async function writeGameData(
     world: { id: project.id, name: project.name, slug: project.slug },
     containsSecrets: secrets,
     tables: written,
-    warnings,
-    warningCount,
+    warnings: [...writtenClashes, ...warnings].slice(0, MAX_WARNINGS),
+    warningCount: writtenClashes.length + warningCount,
   };
   await zip.file("manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
 }
@@ -249,9 +269,9 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
   );
   const custom = await tx.itemType.findMany({
     where: { projectId },
-    orderBy: byId,
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  const names = distinctNames(custom, {
+  const names = namesByAge(custom, {
     keyOf: (type) => type.slug,
     fallback: "Type",
     reserved: ["Characters", "Locations", "Organizations", "Untyped"],
@@ -261,6 +281,7 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       sheet: "Sheet_Characters",
       label: "Characters",
       typeId: null,
+      clashes: false,
       where: { type: "CHARACTER" },
       ownColumns: [
         text("Species", "The character's species."),
@@ -275,6 +296,7 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       sheet: "Sheet_Locations",
       label: "Locations",
       typeId: null,
+      clashes: false,
       where: { type: "LOCATION" },
       ownColumns: [
         text("Region", "The region it is in."),
@@ -286,6 +308,7 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       sheet: "Sheet_Organizations",
       label: "Organizations",
       typeId: null,
+      clashes: false,
       where: { type: "ORGANIZATION" },
       ownColumns: [
         {
@@ -300,9 +323,10 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       schema: builtIn.get("ORGANIZATION") ?? [],
     },
     ...custom.map((type): RecordType => ({
-      sheet: `Sheet_${names.get(type)!}`,
+      sheet: `Sheet_${names.get(type)!.name}`,
       label: type.name,
       typeId: type.id,
+      clashes: names.get(type)!.clashes,
       where: { type: "ITEM", item: { itemTypeId: type.id } },
       ownColumns: [],
       schema: readFieldSchema(type.fieldSchema),
@@ -311,6 +335,7 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       sheet: "Sheet_Untyped",
       label: "Entries without a type",
       typeId: null,
+      clashes: false,
       where: {
         type: "ITEM",
         OR: [{ item: null }, { item: { itemTypeId: null } }],
@@ -423,6 +448,7 @@ async function* recordRows(
         Kind: row.kind ?? "",
         Summary: written(row.summary),
         Description: written(row.description),
+        Backstory: written(row.backstory),
         Secret: row.secret,
         Secrets: secret(row.secrets),
         Notes: secret(row.notes),

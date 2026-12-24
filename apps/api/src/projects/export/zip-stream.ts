@@ -5,8 +5,11 @@ import { strToU8, Zip, ZipDeflate } from "fflate";
  * and the library writes no ZIP64 records.
  */
 export const MAX_ZIP_FILES = 65_535;
-/** Sizes and offsets in the format are 32 bits. */
-const MAX_ZIP_BYTES = 0xffff_ffff;
+/**
+ * Sizes and offsets in the format are 32 bits, and the largest value marks a
+ * ZIP64 archive.
+ */
+const MAX_ZIP_BYTES = 0xffff_fffe;
 
 /** One file of an archive, written in parts. */
 export interface ZipFile {
@@ -29,6 +32,8 @@ export class ZipStream {
   constructor(
     private readonly sink: { write(chunk: Uint8Array): Promise<void> },
     private readonly modifiedAt: Date,
+    /** The most bytes one file holds before compression. */
+    private readonly maxFileBytes = MAX_ZIP_BYTES,
   ) {
     this.zip = new Zip((error, chunk) => {
       if (error) this.failure = error;
@@ -48,10 +53,16 @@ export class ZipStream {
     const entry = new ZipDeflate(path, { level: 6 });
     entry.mtime = this.modifiedAt;
     this.zip.add(entry);
+    let size = 0;
     return {
-      write: (text) => {
-        entry.push(strToU8(text));
-        return this.flush();
+      write: async (text) => {
+        const bytes = strToU8(text);
+        size += bytes.length;
+        if (size > this.maxFileBytes) {
+          throw new Error("A file in an export archive is too large");
+        }
+        entry.push(bytes);
+        await this.flush();
       },
       close: () => {
         entry.push(new Uint8Array(0), true);

@@ -2,7 +2,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { ZipStream } from "./zip-stream";
 
-function collected() {
+function collected(maxFileBytes?: number) {
   const chunks: Uint8Array[] = [];
   const zip = new ZipStream(
     {
@@ -12,6 +12,7 @@ function collected() {
       },
     },
     new Date("2026-05-01T12:00:00Z"),
+    maxFileBytes,
   );
   return { zip, bytes: () => Buffer.concat(chunks) };
 }
@@ -47,6 +48,17 @@ describe("ZipStream", () => {
     }
 
     expect(bytes().length).toBeGreaterThan(100_000);
+  });
+
+  it("refuses a file larger than its limit before compression, however small it is after", async () => {
+    const { zip } = collected(1000);
+    await zip.file("a.txt", "a".repeat(1000));
+    const large = zip.open("large.txt");
+    await large.write("a".repeat(600));
+
+    await expect(large.write("a".repeat(401))).rejects.toThrow(
+      "A file in an export archive is too large",
+    );
   });
 
   it("refuses two files with one path", async () => {

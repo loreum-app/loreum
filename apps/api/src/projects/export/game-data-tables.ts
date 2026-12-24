@@ -314,6 +314,7 @@ export const RECORDS: GameTable = {
     text("Kind", "The kind of character, place, or organization, if any."),
     text("Summary", "Markdown."),
     text("Description", "Markdown."),
+    text("Backstory", "Markdown."),
     boolean("Secret", "Whether the record is marked secret in Loreum."),
     text("Secrets", "Its secrets. Empty when secrets are left out."),
     text("Notes", "The writer's notes. Empty when secrets are left out."),
@@ -429,11 +430,17 @@ export function pascalName(key: string, fallback: string): string {
   return /^[0-9]/.test(name) ? `${fallback}${name}` : name;
 }
 
+/** A name, and whether it has a hash because another item would share it. */
+export interface DistinctName {
+  name: string;
+  clashes: boolean;
+}
+
 /**
  * Names for `items` that differ from each other and from `reserved` even
- * without regard to case, as Unreal Engine compares them. A name does not
- * depend on the order of the items: each of those that would clash gets a
- * hash of its own key.
+ * without regard to case, as Unreal Engine compares them. For items with no
+ * lasting order: each of those that would clash gets a hash of its own key,
+ * so a name changes when an item it clashes with is added or removed.
  */
 export function distinctNames<T>(
   items: readonly T[],
@@ -444,7 +451,7 @@ export function distinctNames<T>(
     /** Every name an item uses when it is called `base`. */
     namesOf?: (item: T, base: string) => string[];
   },
-): Map<T, string> {
+): Map<T, DistinctName> {
   const { keyOf, fallback, reserved, namesOf = (_, base) => [base] } = options;
   const lower = (item: T, base: string) =>
     namesOf(item, base).map((name) => name.toLowerCase());
@@ -460,11 +467,39 @@ export function distinctNames<T>(
     }
   }
   return new Map(
-    [...bases].map(([item, base]) => [
-      item,
-      lower(item, base).some((name) => uses.get(name)! > 1 || taken.has(name))
-        ? `${base}_${shortHash(keyOf(item))}`
-        : base,
-    ]),
+    [...bases].map(([item, base]) => {
+      const clashes = lower(item, base).some(
+        (name) => uses.get(name)! > 1 || taken.has(name),
+      );
+      const name = clashes ? `${base}_${shortHash(keyOf(item))}` : base;
+      return [item, { name, clashes }];
+    }),
+  );
+}
+
+/**
+ * As distinctNames, for items given oldest first: the oldest of those that
+ * would clash keeps the plain name, so adding an item changes no other's.
+ */
+export function namesByAge<T>(
+  items: readonly T[],
+  options: {
+    keyOf: (item: T) => string;
+    fallback: string;
+    reserved: readonly string[];
+  },
+): Map<T, DistinctName> {
+  const { keyOf, fallback, reserved } = options;
+  const reservedNames = new Set(reserved.map((name) => name.toLowerCase()));
+  const taken = new Set(reservedNames);
+  return new Map(
+    items.map((item) => {
+      let base = pascalName(keyOf(item), fallback);
+      if (reservedNames.has(base.toLowerCase())) base += fallback;
+      const clashes = taken.has(base.toLowerCase());
+      const name = clashes ? `${base}_${shortHash(keyOf(item))}` : base;
+      taken.add(name.toLowerCase());
+      return [item, { name, clashes }];
+    }),
   );
 }

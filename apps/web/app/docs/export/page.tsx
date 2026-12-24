@@ -61,7 +61,9 @@ export default function ExportDocsPage() {
         Each table is a list of rows with the same columns. A row&apos;s{" "}
         <Code>Name</Code> is its id, which stays the same when you rename the
         character or quest, so a new export updates your game&apos;s data
-        without breaking links between tables.
+        without breaking links between tables. When you add a field whose column
+        would have the same name as another&apos;s, both columns get new names,
+        and <Code>manifest.json</Code> lists them under <Code>warnings</Code>.
       </P>
       <DefinitionTable
         head={["Tables", "What they hold"]}
@@ -87,8 +89,10 @@ export default function ExportDocsPage() {
       <P>
         Leaving secrets out removes secret records and their sheets, secret
         sections, the secrets field, voice notes, and all notes. Quests and
-        conversations stay, including those your players can&apos;t see yet. If
-        you wrote about a secret in other text, that text stays as you wrote it.
+        conversations stay, including those your players can&apos;t see yet, and
+        so do sheets you hide from players. If you wrote about a secret in other
+        text, that text stays as you wrote it, and a link to a secret record
+        still shows the record&apos;s current name.
       </P>
 
       <H3 id="unreal">Unreal Engine</H3>

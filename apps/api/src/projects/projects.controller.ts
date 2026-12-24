@@ -22,7 +22,11 @@ import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { SessionOnly } from "../auth/decorators/session-only.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { ProjectsService } from "./projects.service";
-import { ProjectExportService } from "./project-export.service";
+import {
+  isArchiveLimitRefusal,
+  ProjectExportService,
+  type ArchiveFormat,
+} from "./project-export.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
@@ -88,7 +92,8 @@ export class ProjectsController {
     @Res() res: Response,
   ) {
     const { project } = viewer;
-    this.countExport(req);
+    this.metrics.exports.inc();
+    void this.abuse.record("export", trackerOf(req));
 
     await this.exportService.write(
       project.id,
@@ -97,9 +102,30 @@ export class ProjectsController {
     );
   }
 
-  private countExport(req: Request) {
+  /**
+   * Archives have a daily limit of their own, so only a request past it
+   * counts as possible abuse: using what a project is allowed never does.
+   */
+  private async sendArchive(
+    user: AuthUser,
+    viewer: WorldViewer,
+    options: { format: ArchiveFormat; secrets: boolean },
+    req: Request,
+    res: Response,
+  ) {
     this.metrics.exports.inc();
-    void this.abuse.record("export", trackerOf(req));
+    try {
+      await this.exportService.writeArchive(
+        viewer.project.id,
+        { ...options, caller: user.id },
+        res,
+      );
+    } catch (error) {
+      if (isArchiveLimitRefusal(error)) {
+        void this.abuse.record("export", trackerOf(req));
+      }
+      throw error;
+    }
   }
 
   @WorldAccess("admin")
@@ -116,10 +142,11 @@ export class ProjectsController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    this.countExport(req);
-    await this.exportService.writeArchive(
-      viewer.project.id,
-      { format: "markdown", caller: user.id, secrets: true },
+    await this.sendArchive(
+      user,
+      viewer,
+      { format: "markdown", secrets: true },
+      req,
       res,
     );
   }
@@ -139,14 +166,11 @@ export class ProjectsController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    this.countExport(req);
-    await this.exportService.writeArchive(
-      viewer.project.id,
-      {
-        format: "game-data",
-        caller: user.id,
-        secrets: query.secrets !== "omit",
-      },
+    await this.sendArchive(
+      user,
+      viewer,
+      { format: "game-data", secrets: query.secrets !== "omit" },
+      req,
       res,
     );
   }

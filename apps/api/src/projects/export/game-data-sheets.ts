@@ -23,10 +23,15 @@ import {
  * row holds no rows.
  */
 
-/** A value that could not be written, listed in the export's manifest. */
+/**
+ * A value that could not be written, or a name that has a code because two
+ * would be the same, listed in the export's manifest.
+ */
 export interface GameDataWarning {
   table: string;
+  /** Empty for a name. */
   row: string;
+  /** Empty for a table's name. */
   column: string;
   message: string;
 }
@@ -134,48 +139,71 @@ function isCalculated(entry: unknown): entry is CalculatedValue {
   return typeof entry === "object" && entry !== null && "display" in entry;
 }
 
-/** What a field's columns hold, or the reason they hold nothing. */
+/** What each of a field's columns holds; undefined where it has no value. */
+interface CellValues {
+  values: (GameValue | undefined)[];
+  /** Why the column at `index` has no value, when something is wrong. */
+  problems?: { index: number; message: string }[];
+}
+
+const noValue = (message?: string): CellValues => ({
+  values: [],
+  problems: message ? [{ index: 0, message }] : [],
+});
+
 function cellValues(
   cell: Cell,
   raw: unknown,
   calculated: unknown,
   record: SheetRecord,
-): { values: GameValue[] } | { empty: true; problem?: string } {
+): CellValues {
+  if (cell.type === "pool") return poolValues(raw, calculated);
   if (cell.type === "calculated") {
-    if (!isCalculated(calculated)) return { empty: true };
-    if (calculated.error) return { empty: true, problem: calculated.error };
+    if (!isCalculated(calculated)) return noValue();
+    if (calculated.error) return noValue(calculated.error);
     const { value, display } = calculated;
-    if (value === null || value === "") return { empty: true };
+    if (value === null || value === "") return noValue();
     return {
       values: [typeof value === "string" ? 0 : Number(value), display],
     };
   }
   const { value, legacy } = readFieldValue(cell, raw);
-  if (isEmptyFieldValue(value)) return { empty: true };
-  if (legacy) {
-    return { empty: true, problem: `The stored value isn't a ${cell.type}.` };
-  }
-  if (cell.type === "pool") {
-    const pool = value as PoolValue;
-    const max =
-      calculated !== null &&
-      typeof calculated === "object" &&
-      "max" in calculated &&
-      isCalculated(calculated.max)
-        ? calculated.max.value
-        : null;
-    return {
-      values: [pool.current, pool.max ?? (typeof max === "number" ? max : 0)],
-    };
-  }
+  if (isEmptyFieldValue(value)) return noValue();
+  if (legacy) return noValue(`The stored value isn't a ${cell.type}.`);
   if (cell.type === "entity_ref") {
     const link = value as string;
     if (record.hasLink(link)) return { values: [link] };
     return record.isLeftOut(link)
-      ? { empty: true }
-      : { empty: true, problem: "The linked record no longer exists." };
+      ? noValue()
+      : noValue("The linked record no longer exists.");
   }
   return { values: [value as GameValue] };
+}
+
+/** A pool's current value and maximum, either of which can be missing. */
+function poolValues(raw: unknown, calculated: unknown): CellValues {
+  const problems: { index: number; message: string }[] = [];
+  const { value, legacy } = readFieldValue({ type: "pool" }, raw);
+  if (legacy) {
+    problems.push({ index: 0, message: "The stored value isn't a pool." });
+  }
+  const pool = legacy ? null : (value as PoolValue | null);
+  let max = pool?.max;
+  if (
+    max === undefined &&
+    typeof calculated === "object" &&
+    calculated !== null &&
+    "max" in calculated &&
+    isCalculated(calculated.max)
+  ) {
+    const { value: computed, error } = calculated.max;
+    if (typeof computed === "number") max = computed;
+    else if (error) problems.push({ index: 1, message: error });
+    else if (computed !== null && computed !== "") {
+      problems.push({ index: 1, message: "The maximum isn't a number." });
+    }
+  }
+  return { values: [pool?.current, max], problems };
 }
 
 /** Writes the columns of `cells` into `row`; returns the empty ones. */
@@ -189,15 +217,15 @@ function fillCells<C extends Cell>(
   const unset: string[] = [];
   for (const { cell, columns } of cells) {
     const { raw, calculated } = read(cell);
-    const result = cellValues(cell, raw, calculated, record);
-    if ("values" in result) {
-      columns.forEach((column, index) => {
-        row[column.name] = result.values[index]!;
-      });
-      continue;
+    const { values, problems = [] } = cellValues(cell, raw, calculated, record);
+    columns.forEach((column, index) => {
+      const value = values[index];
+      if (value === undefined) unset.push(column.name);
+      else row[column.name] = value;
+    });
+    for (const { index, message } of problems) {
+      problem(columns[index]!.name, message);
     }
-    unset.push(...columns.map((column) => column.name));
-    if (result.problem) problem(columns[0]!.name, result.problem);
   }
   return unset;
 }
@@ -209,11 +237,25 @@ function named<C extends Cell>(cells: readonly C[], reserved: string[]) {
     reserved,
     namesOf: columnNames,
   });
-  return cells.map((cell) => ({
-    cell,
-    base: names.get(cell)!,
-    columns: columnsOf(cell, names.get(cell)!),
-  }));
+  return cells.map((cell) => {
+    const { name: base, clashes } = names.get(cell)!;
+    return { cell, base, clashes, columns: columnsOf(cell, base) };
+  });
+}
+
+/** A warning for each field whose name has a code, on its first column. */
+function clashWarnings(
+  table: string,
+  cells: readonly { cell: Cell; clashes: boolean; columns: GameColumn[] }[],
+): GameDataWarning[] {
+  return cells
+    .filter(({ clashes }) => clashes)
+    .map(({ cell, columns }) => ({
+      table,
+      row: "",
+      column: columns[0]!.name,
+      message: `Another field would have the same column name as ${cell.key}, so each has a code.`,
+    }));
 }
 
 /** A row of the Fields table. */
@@ -237,6 +279,14 @@ function fieldRow(
   };
 }
 
+interface SheetTables {
+  tables: SheetTable[];
+  /** The rows of the Fields table for all of them. */
+  fields: GameRow[];
+  /** A warning for each name that has a code, under the table it is in. */
+  clashes: GameDataWarning[];
+}
+
 /** The tables of one type's sheet: its own, then one per table field. */
 export function sheetTables(sheet: {
   name: string;
@@ -244,7 +294,7 @@ export function sheetTables(sheet: {
   label: string;
   ownColumns: readonly GameColumn[];
   schema: readonly FieldDefinition[];
-}): { tables: SheetTable[]; fields: GameRow[] } {
+}): SheetTables {
   const fixed: GameColumn[] = [
     NAME,
     { name: "DisplayName", type: "text", description: "The record's name." },
@@ -264,6 +314,7 @@ export function sheetTables(sheet: {
   const fields = cells.flatMap(({ cell, columns }) =>
     columns.map((column) => fieldRow(sheet.name, column, cell, cell)),
   );
+  const clashes = clashWarnings(sheet.name, cells);
   const main: SheetTable = {
     table: {
       name: sheet.name,
@@ -300,19 +351,29 @@ export function sheetTables(sheet: {
   };
   const children = all
     .filter(({ cell }) => cell.type === "table")
-    .map(({ cell: field, base }) => {
-      const child = childTable(sheet, field, `${sheet.name}_${base}`);
+    .map(({ cell: field, base, clashes: renamed }) => {
+      const name = `${sheet.name}_${base}`;
+      const child = childTable(sheet, field, name);
       fields.push(...child.fields);
+      if (renamed) {
+        clashes.push({
+          table: name,
+          row: "",
+          column: "",
+          message: `Another field would have the same name as ${field.key}, so each has a code.`,
+        });
+      }
+      clashes.push(...child.clashes);
       return child.table;
     });
-  return { tables: [main, ...children], fields };
+  return { tables: [main, ...children], fields, clashes };
 }
 
 function childTable(
   sheet: { name: string; label: string },
   field: FieldDefinition,
   name: string,
-): { table: SheetTable; fields: GameRow[] } {
+): { table: SheetTable; fields: GameRow[]; clashes: GameDataWarning[] } {
   const fixed: GameColumn[] = [
     {
       name: "Name",
@@ -340,6 +401,7 @@ function childTable(
     fields: cells.flatMap(({ cell, columns }) =>
       columns.map((column) => fieldRow(name, column, cell, field)),
     ),
+    clashes: clashWarnings(name, cells),
     table: {
       table: {
         name,

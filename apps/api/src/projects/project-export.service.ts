@@ -26,12 +26,18 @@ import { ZipStream } from "./export/zip-stream";
 export const EXPORT_FORMAT = "loreum-export";
 export const EXPORT_VERSION = 1;
 
-/** Exports one API process streams at once; more get 503. */
+/** JSON exports one API process streams at once; more get 503. */
 export const MAX_CONCURRENT_EXPORTS = 2;
-// A caller, or a project, has one export running at a time, so one caller
-// cannot take every slot. Each process keeps its own running exports, and
-// each running export also holds a Redis lease per caller and per project so
-// other processes see it.
+/**
+ * ZIP archives one API process streams at once, apart from the JSON exports,
+ * so a slow download never makes a backup fail. Each running export or
+ * archive holds one database connection and about a page of rows.
+ */
+export const MAX_CONCURRENT_ARCHIVES = 2;
+// A caller, or a project, has one JSON export and one archive running at a
+// time, so one caller cannot take every slot. Each process keeps its own
+// running exports, and each running export also holds a Redis lease per
+// caller and per project so other processes see it.
 
 // Rows read per query while streaming.
 const ROW_BATCH = 500;
@@ -74,6 +80,26 @@ export type ExportRefusalCode =
   | "too_many_files"
   | "cursor_too_old"
   | "cursor_invalid";
+
+/** The running exports of one kind in this process, and their limit. */
+interface RunningExports {
+  max: number;
+  count: number;
+  callers: Set<string>;
+  projects: Set<string>;
+  /** Starts the Redis keys of their leases. */
+  leasePrefix: string;
+}
+
+function runningExports(max: number, leasePrefix: string): RunningExports {
+  return {
+    max,
+    count: 0,
+    callers: new Set(),
+    projects: new Set(),
+    leasePrefix,
+  };
+}
 
 /** The Redis keys and the most starts of one kind of limited export. */
 interface StartLimit {
@@ -626,10 +652,14 @@ async function holderIdsOf(
 @Injectable()
 export class ProjectExportService {
   private readonly logger = new Logger("ProjectExport");
-  /** Exports this process is streaming, and their callers and projects. */
-  private running = 0;
-  private readonly callers = new Set<string>();
-  private readonly projects = new Set<string>();
+  private readonly jsonExports = runningExports(
+    MAX_CONCURRENT_EXPORTS,
+    "export:running",
+  );
+  private readonly archives = runningExports(
+    MAX_CONCURRENT_ARCHIVES,
+    "export:archive-running",
+  );
 
   constructor(
     private readonly prisma: PrismaService,
@@ -666,8 +696,13 @@ export class ProjectExportService {
     if (since === null && !options.ifNoneMatch) {
       await this.checkFullExportLimits(projectId, res, { countStart: false });
     }
-    const outcome = await this.stream(projectId, options, res, (tx, out) =>
-      this.writeFromSnapshot(tx, projectId, since, options, res, out),
+    const outcome = await this.stream(
+      this.jsonExports,
+      projectId,
+      options,
+      res,
+      (tx, out) =>
+        this.writeFromSnapshot(tx, projectId, since, options, res, out),
     );
     // A full export counts against the day's allowance once its whole body
     // has gone out; one that stops before then only counts as a start.
@@ -679,8 +714,8 @@ export class ProjectExportService {
   /**
    * Writes a project to `res` as a ZIP archive: Markdown files to read, or
    * the tables of docs/GAME_DATA_EXPORT.md. It runs as a full export does,
-   * from one snapshot and under the same limits on running exports, and
-   * counts against its own format's starts.
+   * from one snapshot and with the same time limit, but in the archives' own
+   * slots, and counts against its own format's starts.
    */
   async writeArchive(
     projectId: string,
@@ -694,72 +729,82 @@ export class ProjectExportService {
     res: Response,
   ): Promise<void> {
     const { format, caller } = options;
-    await this.stream(projectId, options, res, async (tx, out) => {
-      const project = await tx.project.findUniqueOrThrow({
-        where: { id: projectId },
-        include: { styleGuide: true },
-      });
-      const noteWhere = exportedNotes(projectId, caller);
-      if (
-        format === "markdown" &&
-        (await markdownRecordCount(tx, projectId, noteWhere)) >
-          MAX_MARKDOWN_RECORDS
-      ) {
-        throw exportRefusal(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          "too_many_files",
-          "This world has more records than one ZIP file can hold. Export it as JSON.",
+    await this.stream(
+      this.archives,
+      projectId,
+      options,
+      res,
+      async (tx, out) => {
+        const project = await tx.project.findUniqueOrThrow({
+          where: { id: projectId },
+          include: { styleGuide: true },
+        });
+        const noteWhere = exportedNotes(projectId, caller);
+        if (
+          format === "markdown" &&
+          (await markdownRecordCount(tx, projectId, noteWhere)) >
+            MAX_MARKDOWN_RECORDS
+        ) {
+          throw exportRefusal(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "too_many_files",
+            "This world has more records than one ZIP file can hold. Export it as JSON.",
+          );
+        }
+        const limits = await this.startLimits(
+          projectId,
+          archiveLimit(projectId, format),
+          Date.now(),
+          { claimStart: true },
         );
-      }
-      const limits = await this.startLimits(
-        projectId,
-        archiveLimit(projectId, format),
-        Date.now(),
-        { claimStart: true },
-      );
-      if (limits.state === "refused") {
-        throw archiveRefused(res, format, limits.waitMs);
-      }
-      res
-        .status(200)
-        .setHeader("Content-Type", "application/zip")
-        .setHeader("Cache-Control", "private, no-store")
-        .setHeader(
-          "Content-Disposition",
-          attachment(project.slug, format, "zip"),
-        );
-      const exportedAt = new Date();
-      const zip = new ZipStream(out, exportedAt);
-      if (format === "markdown") {
-        await writeMarkdown(tx, project, { exportedAt, noteWhere }, zip);
-      } else {
-        await writeGameData(
-          tx,
-          project,
-          { exportedAt, secrets: options.secrets },
-          zip,
-        );
-      }
-      await zip.end();
-    });
+        if (limits.state === "refused") {
+          throw archiveRefused(res, format, limits.waitMs);
+        }
+        res
+          .status(200)
+          .setHeader("Content-Type", "application/zip")
+          .setHeader("Cache-Control", "private, no-store")
+          .setHeader(
+            "Content-Disposition",
+            attachment(project.slug, format, "zip"),
+          );
+        const exportedAt = new Date();
+        const zip = new ZipStream(out, exportedAt);
+        if (format === "markdown") {
+          await writeMarkdown(tx, project, { exportedAt, noteWhere }, zip);
+        } else {
+          await writeGameData(
+            tx,
+            project,
+            { exportedAt, secrets: options.secrets },
+            zip,
+          );
+        }
+        await zip.end();
+      },
+    );
   }
 
   /**
-   * Runs one export and ends its response: takes a slot and the caller's and
-   * the project's leases, and calls `body` in a snapshot with a writer that
+   * Runs one export and ends its response: takes a slot of its kind and the
+   * caller's and the project's leases, and calls `body` in a snapshot with a writer that
    * stops at the time limit. Returns what `body` did, or undefined for an
    * export that failed after its response began, whose connection is closed.
    */
   private async stream<T>(
+    running: RunningExports,
     projectId: string,
     options: { caller: string; deadlineMs?: number },
     res: Response,
     body: (tx: Tx, out: ExportWriter) => Promise<T>,
   ): Promise<T | undefined> {
-    if (this.callers.has(options.caller) || this.projects.has(projectId)) {
-      throw stillRunning(res, this.callers.has(options.caller));
+    if (
+      running.callers.has(options.caller) ||
+      running.projects.has(projectId)
+    ) {
+      throw stillRunning(res, running.callers.has(options.caller));
     }
-    if (this.running >= MAX_CONCURRENT_EXPORTS) {
+    if (running.count >= running.max) {
       res.setHeader("Retry-After", "30");
       throw exportRefusal(
         HttpStatus.SERVICE_UNAVAILABLE,
@@ -767,9 +812,9 @@ export class ProjectExportService {
         "Too many exports are running on this server. Try again in a minute.",
       );
     }
-    this.running += 1;
-    this.callers.add(options.caller);
-    this.projects.add(projectId);
+    running.count += 1;
+    running.callers.add(options.caller);
+    running.projects.add(projectId);
     const limitMs = options.deadlineMs ?? EXPORT_TIMEOUT_MS;
     const lease = randomUUID();
     let outcome: T | undefined;
@@ -781,6 +826,7 @@ export class ProjectExportService {
         lease,
         limitMs + LEASE_MARGIN_MS,
         res,
+        running.leasePrefix,
       );
       const out = new ExportWriter(res, Date.now() + limitMs);
       res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
@@ -794,11 +840,16 @@ export class ProjectExportService {
     } finally {
       // Freed before the response ends, so a client that has the whole body
       // and starts its next export at once never finds this one running.
-      this.running -= 1;
-      this.callers.delete(options.caller);
-      this.projects.delete(projectId);
+      running.count -= 1;
+      running.callers.delete(options.caller);
+      running.projects.delete(projectId);
       // Also after a take whose answer was lost: Redis may have taken it.
-      await this.releaseLease(projectId, options.caller, lease);
+      await this.releaseLease(
+        projectId,
+        options.caller,
+        lease,
+        running.leasePrefix,
+      );
     }
     if (failure) {
       this.endFailed(projectId, res, failure.error);
@@ -1338,6 +1389,7 @@ export class ProjectExportService {
     token: string,
     ttlMs: number,
     res: Response,
+    prefix: string,
   ): Promise<void> {
     let held: number;
     try {
@@ -1345,8 +1397,8 @@ export class ProjectExportService {
       held = (await this.redis.eval(
         TAKE_LEASE,
         2,
-        callerLeaseKey(caller),
-        projectLeaseKey(projectId),
+        callerLeaseKey(prefix, caller),
+        projectLeaseKey(prefix, projectId),
         token,
         ttlMs,
       )) as number;
@@ -1363,14 +1415,19 @@ export class ProjectExportService {
    * Gives back the lease taken under `token`; compare-and-delete, so never
    * one another export holds.
    */
-  private async releaseLease(projectId: string, caller: string, token: string) {
+  private async releaseLease(
+    projectId: string,
+    caller: string,
+    token: string,
+    prefix: string,
+  ) {
     try {
       if (!this.redis.ready) return;
       await this.redis.eval(
         RELEASE_LEASE,
         2,
-        callerLeaseKey(caller),
-        projectLeaseKey(projectId),
+        callerLeaseKey(prefix, caller),
+        projectLeaseKey(prefix, projectId),
         token,
       );
     } catch (error) {
@@ -1671,12 +1728,12 @@ for _, key in ipairs(KEYS) do
 end
 return 0`;
 
-function callerLeaseKey(caller: string): string {
-  return `export:running:caller:${caller}`;
+function callerLeaseKey(prefix: string, caller: string): string {
+  return `${prefix}:caller:${caller}`;
 }
 
-function projectLeaseKey(projectId: string): string {
-  return `export:running:project:${projectId}`;
+function projectLeaseKey(prefix: string, projectId: string): string {
+  return `${prefix}:project:${projectId}`;
 }
 
 function fullExportStartsKey(projectId: string): string {
@@ -1744,6 +1801,14 @@ function archiveRefused(
     "download_limit_used",
     `A project can be exported as ${format === "markdown" ? "Markdown" : "game data"} ${MAX_ARCHIVE_STARTS[format]} times a day, and this one has used them.`,
   );
+}
+
+/** Whether an archive was refused because its project used the day's. */
+export function isArchiveLimitRefusal(error: unknown): boolean {
+  if (!(error instanceof HttpException)) return false;
+  const body = error.getResponse();
+  const code: ExportRefusalCode = "download_limit_used";
+  return typeof body === "object" && "error" in body && body.error === code;
 }
 
 function cursorTooOld(): HttpException {

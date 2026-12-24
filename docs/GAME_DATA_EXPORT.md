@@ -14,40 +14,40 @@ schemas/Sheet_Creatures.schema.json
 
 `manifest.json` lists the tables that have rows. A table with none has no file, because Unreal Engine refuses to import an empty array. Each table has a [JSON Schema](https://json-schema.org/draft/2020-12) that describes its columns.
 
-| Manifest field    | Meaning                                                                                                          |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `format`          | Always `loreum-game-data`                                                                                        |
-| `version`         | The version of the layout, now `1`. See [Versions](#versions)                                                    |
-| `exportedAt`      | When the export was made                                                                                         |
-| `world`           | The world's `id`, `name`, and `slug`                                                                             |
-| `containsSecrets` | Whether the export has the world's secrets. See [Secrets](#secrets)                                              |
-| `tables`          | Each table's `name`, `file`, `schema`, and `rows`. A sheet also has its `type`, and `typeId` for a type you made |
-| `warnings`        | Values that could not be written, each with its `table`, `row`, `column`, and `message`. Lists 1,000 at most     |
-| `warningCount`    | How many there are in all                                                                                        |
+| Manifest field    | Meaning                                                                                                                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`          | Always `loreum-game-data`                                                                                                                                                                 |
+| `version`         | The version of the layout, now `1`. See [Versions](#versions)                                                                                                                             |
+| `exportedAt`      | When the export was made                                                                                                                                                                  |
+| `world`           | The world's `id`, `name`, and `slug`                                                                                                                                                      |
+| `containsSecrets` | Whether the export has the world's secrets. See [Secrets](#secrets)                                                                                                                       |
+| `tables`          | Each table's `name`, `file`, `schema`, and `rows`. A sheet also has its `type`, and `typeId` for a type you made                                                                          |
+| `warnings`        | Values that could not be written, and names that have a code (see [Names](#names)), each with its `table`, `row`, `column`, and `message`. `row` is empty for a name. Lists 1,000 at most |
+| `warningCount`    | How many there are in all                                                                                                                                                                 |
 
 ## Tables
 
-| Table                  | One row per                                                             |
-| ---------------------- | ----------------------------------------------------------------------- |
-| `Quests`               | Quest, with its giver, place, and reward                                |
-| `QuestSteps`           | Step, choice, conversation, or ending of a quest                        |
-| `QuestPaths`           | Way from one step to the next                                           |
-| `Conversations`        | Conversation                                                            |
-| `ConversationLines`    | Line, reply, check, jump, section, or ending of a conversation          |
-| `Conditions`           | Fact that a path or line needs                                          |
-| `Outcomes`             | Fact that a step, path, or line changes                                 |
-| `Facts`                | Fact that a condition or outcome names                                  |
-| `Records`              | Character, place, organization, or entry of your own types              |
-| `Fields`               | Column of a sheet that comes from one of your fields, with its label    |
-| `Sheet_<Type>`         | Record of that type, with a column for each field                       |
-| `Sheet_<Type>_<Field>` | Row of a table field on that type's sheet, such as a creature's attacks |
+| Table                  | One row per                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `Quests`               | Quest, with its giver, place, and reward                                            |
+| `QuestSteps`           | Step, choice, conversation, or ending of a quest                                    |
+| `QuestPaths`           | Way from one step to the next                                                       |
+| `Conversations`        | Conversation                                                                        |
+| `ConversationLines`    | Line, reply, check, jump, section, or ending of a conversation                      |
+| `Conditions`           | Fact that a path or line needs                                                      |
+| `Outcomes`             | Fact that a step, path, or line changes                                             |
+| `Facts`                | Fact that a condition or outcome names                                              |
+| `Records`              | Character, place, organization, or entry of your own types                          |
+| `Sheet_<Type>`         | Record of that type, with a column for each field                                   |
+| `Sheet_<Type>_<Field>` | Row of a table field on that type's sheet, such as a creature's attacks             |
+| `Fields`               | Column of a sheet in this export that comes from one of your fields, with its label |
 
 - **Rows.** `Name` is the row's id and is unique in its table, ignoring case. Every row has every column.
 - **Columns.** A column has one type in every row. No value is `null`: text and ids are `""`, numbers are `0`, and lists are `[]` when empty.
 - **References.** A column ending in `Id` or `Ids` holds the `Name` of rows in another table. The schema says which.
 - **Renaming.** Renaming a character, quest, or field label changes no id and no column. A fact's id is made from its words, so changing the words makes another fact. Renaming one of your own types renames its sheet's table and file; the manifest's `typeId` stays the same.
 - **Order.** Rows are sorted by the id of the record they belong to, so two exports compare well in version control. Use `SortOrder` for the order a player sees.
-- **Text.** `Summary` and `Description` are Markdown. Links such as `[[Mira|the ferryman]]` become the words they show.
+- **Text.** `Summary`, `Description`, and `Backstory` are Markdown. Links such as `[[Mira|the ferryman]]` become the words they show.
 
 ### Playing a quest
 
@@ -104,8 +104,25 @@ The columns of a sheet come from the fields you designed for the type, named aft
 | Table                                     | None. Its rows are in `Sheet_<Type>_<Field>`, which name the record in `RecordId`        |              |
 
 - Percentages are fractions: 25% is `0.25`.
-- `Unset` lists the columns a record has no value for, so an empty number can be told from `0`.
-- A field whose name the table already uses gets `Field` after it, such as `NameField`. Two fields whose names differ only in underscores or capitals each get a short code after them.
+- `Unset` lists the columns a record has no value for, so an empty number can be told from `0`. A calculated value or pool maximum whose formula fails is listed there and in the manifest's `warnings`.
+
+### Names
+
+A field whose name the table already uses gets `Field` after it, such as `NameField`. When two names would still be the same, ignoring case, a short code tells them apart, such as `HitPoints_1a2b3c4d`, and the manifest's `warnings` name each one that has a code.
+
+- **Fields.** Every field whose columns would share a name gets a code. This happens with keys that differ only in underscores or capitals, such as `hit_points` and `hitpoints`, and with a key that spells out another field's column:
+  - a pool `hp` and a field `hp_max`
+  - a link `patron` and a field `patron_id`
+  - a calculated field `initiative` and a field `initiative_text`
+  - the fields `name` and `name_field`
+- **Types.** The oldest type keeps the plain name, and only the newer ones get a code.
+
+An existing name changes in these cases:
+
+- You add a field whose column would have the same name as an existing field's. Both columns then have a code, and so do the file and rows of a table field.
+- You remove such a field. The one that is left loses its code.
+- You delete or rename the older of two types that share a name. The oldest one left takes the plain name.
+- You rename an older type so that it shares a newer one's name. The newer one then gets a code.
 
 ## Secrets
 
@@ -114,8 +131,13 @@ An export with secrets has everything the world's owner can read. Without them, 
 - records marked secret, with their sheets
 - secret sections of text
 - the secrets, notes, and voice notes of every record, and the notes of quests and conversations
+- `Fields` rows of sheets that have no rows left
 
-An id that would name a left-out record is empty. A line whose speaker was left out has `SpeakerLeftOut` set. Quests and conversations are always exported, also those not shown to players, and words you wrote about a secret in other text stay as you wrote them.
+An id that would name a left-out record is empty. A line whose speaker was left out has `SpeakerLeftOut` set. These stay in the export:
+
+- quests and conversations, also those not shown to players
+- sheets that you hide from players
+- words you wrote about a secret in other text. A link to a secret record there still shows that record's current name.
 
 ## Unreal Engine
 
@@ -322,6 +344,8 @@ struct FLoreumRecordsRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FText Description;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText Backstory;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool Secret = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FString Secrets;
@@ -434,6 +458,17 @@ public class QuestRow
 }
 
 [Serializable]
+public class RecordRow
+{
+    public string Name;
+    public string DisplayName;
+    public string SheetTable;
+    public string Summary;
+    public string Description;
+    public string Backstory;
+}
+
+[Serializable]
 public class LoreumTable<T>
 {
     public T[] Rows;
@@ -443,6 +478,7 @@ public class LoreumTable<T>
 }
 
 // QuestRow[] quests = LoreumTable<QuestRow>.Read(questsFile);
+// RecordRow[] records = LoreumTable<RecordRow>.Read(recordsFile);
 ```
 
 Read columns such as `Kind` as `string`, because `JsonUtility` stores an enum as a number. See Unity's guide to [JSON serialization](https://docs.unity3d.com/6000.0/Documentation/Manual/json-serialization.html).
@@ -460,6 +496,8 @@ func read_table(path: String) -> Dictionary:
 	return by_name
 
 # var quests := read_table("res://tables/Quests.json")
+# var records := read_table("res://tables/Records.json")
+# var backstory: String = records[quests[quest_id]["GiverId"]]["Backstory"]
 ```
 
 Every number reads as a `float`, so use `int()` where you need a whole number. Add `*.json` to the non-resource files in the export preset's Resources tab, or the exported game won't have the tables. See Godot's guides to [`JSON`](https://docs.godotengine.org/en/stable/classes/class_json.html) and [exporting](https://docs.godotengine.org/en/stable/tutorials/export/exporting_projects.html).

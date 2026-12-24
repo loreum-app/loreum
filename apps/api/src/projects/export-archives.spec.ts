@@ -1,8 +1,20 @@
+import { randomUUID } from "crypto";
+import { EventEmitter } from "events";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import type { Response as ExpressResponse } from "express";
 import { strFromU8, unzipSync } from "fflate";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
 import {
@@ -11,7 +23,11 @@ import {
   createTestApp,
 } from "../test/helpers";
 import { clientId } from "../test/quest-world";
-import { MAX_ARCHIVE_STARTS } from "./project-export.service";
+import {
+  MAX_ARCHIVE_STARTS,
+  MAX_CONCURRENT_ARCHIVES,
+  ProjectExportService,
+} from "./project-export.service";
 
 type Row = Record<string, unknown> & { Name: string };
 
@@ -306,10 +322,10 @@ describe("Markdown and game data exports (integration)", () => {
         ["Outcomes", 2],
         ["Facts", 3],
         ["Records", 3],
-        ["Fields", 12],
         ["Sheet_Characters", 2],
         ["Sheet_Creatures", 1],
         ["Sheet_Creatures_Attacks", 1],
+        ["Fields", 12],
       ]);
       expect(Object.keys(archive).sort()).toEqual(
         [
@@ -552,6 +568,201 @@ describe("Markdown and game data exports (integration)", () => {
       }
     });
 
+    it("writes a backstory as it writes a description, with its secret sections only when secrets are included", async () => {
+      await prisma.entity.update({
+        where: { id: ids.mira },
+        data: {
+          backstory:
+            "Born on [[Location:Ferry House|the ferry]].\n\n<!-- loreum:section sectionpast000000000 -->",
+        },
+      });
+      await prisma.textSection.create({
+        data: {
+          id: "sectionpast000000000",
+          projectId,
+          entityId: ids.mira,
+          field: "backstory",
+          body: "She drowned once.",
+        },
+      });
+
+      const all = await files("game-data");
+      const open = await files("game-data?secrets=omit");
+
+      expect(row(all, "Records", ids.mira!)!.Backstory).toBe(
+        "Born on the ferry.\n\nShe drowned once.",
+      );
+      expect(row(open, "Records", ids.mira!)!.Backstory).toBe(
+        "Born on the ferry.",
+      );
+    });
+
+    it("keeps a type's table when a type with the same table name is added later, and warns about the new one", async () => {
+      const add = async (name: string, slug: string, createdAt: string) => {
+        const type = await prisma.itemType.create({
+          data: { projectId, name, slug, createdAt: new Date(createdAt) },
+        });
+        await entity("ITEM", `one-of-${slug}`, {
+          item: { create: { itemTypeId: type.id } },
+        });
+        return type.id;
+      };
+      const tables = async () => {
+        const manifest = JSON.parse(
+          (await files("game-data"))["manifest.json"]!,
+        );
+        return {
+          names: new Map<string, string>(
+            manifest.tables.map((entry: { typeId?: string; name: string }) => [
+              entry.typeId,
+              entry.name,
+            ]),
+          ),
+          warnings: manifest.warnings as { table: string }[],
+        };
+      };
+      const older = await add("Sea things", "sea-things", "2026-01-01");
+      expect((await tables()).names.get(older)).toBe("Sheet_SeaThings");
+
+      const newer = await add("Seathings", "seathings", "2026-01-02");
+      const { names, warnings } = await tables();
+
+      expect(names.get(older)).toBe("Sheet_SeaThings");
+      expect(names.get(newer)).toMatch(/^Sheet_Seathings_[0-9a-f]{8}$/);
+      expect(
+        warnings.filter(({ table }) => table === names.get(newer)),
+      ).toEqual([
+        {
+          table: names.get(newer),
+          row: "",
+          column: "",
+          message:
+            "An older type would have the same table name as Seathings, so this one has a code.",
+        },
+      ]);
+    });
+
+    async function setCreature(
+      fieldSchema: object[],
+      fields: Record<string, unknown>,
+    ) {
+      await prisma.itemType.updateMany({
+        where: { projectId, slug: "creatures" },
+        data: { fieldSchema },
+      });
+      await prisma.item.update({
+        where: { entityId: ids.eel },
+        data: { fields: fields as object },
+      });
+    }
+
+    it("warns about each field whose column has a code because another's would be the same", async () => {
+      await setCreature(
+        [
+          { key: "hp", label: "Health", type: "pool" },
+          { key: "hp_max", label: "Most health", type: "number" },
+          { key: "speed", label: "Speed", type: "number" },
+        ],
+        { hp: { current: 3, max: 4 }, hp_max: 5, speed: 6 },
+      );
+
+      const archive = await files("game-data");
+
+      const [eel] = table(archive, "Sheet_Creatures");
+      const pool = Object.keys(eel!).find((name) => name.endsWith("Current"));
+      const most = Object.keys(eel!).find((name) => /^HpMax_/.test(name));
+      expect(pool).toMatch(/^Hp_[0-9a-f]{8}Current$/);
+      expect(eel).toMatchObject({ [pool!]: 3, [most!]: 5, Speed: 6 });
+      expect(JSON.parse(archive["manifest.json"]!).warnings).toEqual(
+        [
+          { column: pool, key: "hp" },
+          { column: most, key: "hp_max" },
+        ].map(({ column, key }) => ({
+          table: "Sheet_Creatures",
+          row: "",
+          column,
+          message: `Another field would have the same column name as ${key}, so each has a code.`,
+        })),
+      );
+    });
+
+    it("lists a pool's maximum as unset, with a warning, when its formula fails", async () => {
+      await setCreature(
+        [
+          { key: "level", label: "Level", type: "number" },
+          {
+            key: "hp",
+            label: "Health",
+            type: "pool",
+            maxFormula: "10 / level",
+          },
+        ],
+        { level: 0, hp: { current: 3 } },
+      );
+
+      const archive = await files("game-data");
+
+      expect(table(archive, "Sheet_Creatures")).toMatchObject([
+        { Unset: ["HpMax"], HpCurrent: 3, HpMax: 0 },
+      ]);
+      expect(JSON.parse(archive["manifest.json"]!).warnings).toEqual([
+        {
+          table: "Sheet_Creatures",
+          row: ids.eel,
+          column: "HpMax",
+          message: expect.stringMatching(/\w/),
+        },
+      ]);
+    });
+
+    it("writes a pool's calculated maximum when it has no current value", async () => {
+      await setCreature(
+        [{ key: "hp", label: "Health", type: "pool", maxFormula: "10 + 2" }],
+        {},
+      );
+
+      const archive = await files("game-data");
+
+      expect(table(archive, "Sheet_Creatures")).toMatchObject([
+        { Unset: ["HpCurrent"], HpCurrent: 0, HpMax: 12 },
+      ]);
+    });
+
+    it("shows a type whose records are all secret as it shows one with none", async () => {
+      const type = await prisma.itemType.create({
+        data: {
+          projectId,
+          name: "Phantoms",
+          slug: "phantoms",
+          fieldSchema: [{ key: "chill", label: "Chill", type: "number" }],
+        },
+      });
+      const withoutTime = (archive: Record<string, string>) => ({
+        ...archive,
+        "manifest.json": archive["manifest.json"]!.replace(
+          /"exportedAt": "[^"]*"/,
+          "",
+        ),
+      });
+      const none = await files("game-data?secrets=omit");
+      await entity("ITEM", "wraith", {
+        secret: true,
+        item: { create: { itemTypeId: type.id, fields: { chill: 3 } } },
+      });
+
+      const allSecret = await files("game-data?secrets=omit");
+
+      expect(withoutTime(allSecret)).toEqual(withoutTime(none));
+      const tables = JSON.parse(allSecret["manifest.json"]!).tables.map(
+        ({ name }: { name: string }) => name,
+      );
+      expect(
+        table(allSecret, "Fields").filter(
+          (field) => !tables.includes(field.Table),
+        ),
+      ).toEqual([]);
+    });
+
     it("refuses a secrets value it doesn't know", async () => {
       await get("game-data?secrets=none").expect(400);
     });
@@ -733,6 +944,107 @@ Hoarse voice.
       expect(archive["works/low-water/01-the-pier.md"]).toBe(
         "# Chapter 1: The pier\n\n## Dawn\n\n### Text\n\nFog.\n",
       );
+    });
+  });
+
+  describe("running archives", () => {
+    /** A client that takes the headers and then reads nothing. */
+    function stalledResponse() {
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        headersSent: false,
+        setHeader: () => res,
+        setTimeout: () => res,
+        status: () => res,
+        write: () => {
+          res.headersSent = true;
+          return false;
+        },
+        end: () => res,
+        destroy: () => {
+          if (res.destroyed) return;
+          res.destroyed = true;
+          res.emit("close");
+        },
+      });
+      return res;
+    }
+
+    it("leave a backup of the same world by the same person free to run, up to their own limit", async () => {
+      const service = app.get(ProjectExportService);
+      const worlds = [{ id: projectId, caller: owner.id }];
+      for (let i = 1; i < MAX_CONCURRENT_ARCHIVES; i += 1) {
+        const other = await prisma.project.create({
+          data: { name: `W${i}`, slug: `w-${i}`, ownerId: owner.id },
+        });
+        worlds.push({ id: other.id, caller: `caller-${i}` });
+      }
+      const stalled = worlds.map(({ id, caller }) => {
+        const res = stalledResponse();
+        const done = service.writeArchive(
+          id,
+          { format: "game-data", caller, secrets: true },
+          res as unknown as ExpressResponse,
+        );
+        return { res, done };
+      });
+      try {
+        await vi.waitFor(() =>
+          expect(stalled.every(({ res }) => res.headersSent)).toBe(true),
+        );
+
+        await get("").expect(200);
+        const sameWorld = await get("markdown").expect(429);
+        expect(JSON.parse(String(sameWorld.body)).error).toBe("export_running");
+        const another = await prisma.project.create({
+          data: { name: "Third", slug: "third", ownerId: owner.id },
+        });
+        await expect(
+          service.writeArchive(
+            another.id,
+            { format: "markdown", caller: "someone", secrets: true },
+            stalledResponse() as unknown as ExpressResponse,
+          ),
+        ).rejects.toMatchObject({ response: { error: "server_busy" } });
+      } finally {
+        stalled.forEach(({ res }) => res.destroy());
+        await Promise.all(stalled.map(({ done }) => done));
+      }
+      await get("markdown").expect(200);
+    });
+  });
+
+  describe("abuse alerts", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    });
+
+    it("stay quiet while archives are within the daily limit, and are raised by requests past it", async () => {
+      vi.stubEnv("ABUSE_EXPORTS_PER_DAY", "2");
+      vi.stubEnv("ALERT_WEBHOOK_URL", "https://alerts.example.test/hook");
+      const webhook = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(() => Promise.resolve(new Response("ok")));
+      const redis = app.get(SharedRedis);
+      // Every test here is one client to the monitor, so start its day again.
+      const counted = await redis.keys("abuse:export:*");
+      if (counted.length) await redis.del(...counted);
+      const key = `export:archive-starts:markdown:${projectId}`;
+      await redis.zadd(
+        key,
+        ...Array.from({ length: MAX_ARCHIVE_STARTS.markdown - 3 }, () => [
+          Date.now() - 1000,
+          randomUUID(),
+        ]).flat(),
+      );
+
+      for (let i = 0; i < 3; i += 1) await get("markdown").expect(200);
+      expect(webhook).not.toHaveBeenCalled();
+
+      await get("markdown").expect(429);
+      await get("markdown").expect(429);
+      await vi.waitFor(() => expect(webhook).toHaveBeenCalledTimes(1));
     });
   });
 

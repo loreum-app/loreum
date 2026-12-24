@@ -1742,10 +1742,16 @@ describe("Project export (integration)", () => {
           projectId: string,
           caller: string,
           token: string,
+          prefix: string,
         ): Promise<void>;
       };
 
-      await service.releaseLease(projectId, owner.userId, "this-export");
+      await service.releaseLease(
+        projectId,
+        owner.userId,
+        "this-export",
+        "export:running",
+      );
 
       expect(await redis.mget(...keys)).toEqual([
         "another-export",
