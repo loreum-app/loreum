@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Features
+
+- A story grid shows a work's scenes against its characters, plotlines, or places, and who or what is missing for long.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.

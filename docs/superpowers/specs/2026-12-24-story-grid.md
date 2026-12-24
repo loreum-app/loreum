@@ -25,7 +25,7 @@ Out of scope: a grid across several works, moving scenes in the grid, notes in c
 
 A plot point linked to a scene counts as its plotline appearing there, also when the scene doesn't list the plotline.
 
-A line runs through a column between its first and last appearance, and is marked where it is absent for ten rows or more. The details below the grid describe the selected cell, scene, or column. For a column they give the number of appearances, the first and last, and the longest absence.
+A line runs through a column between its first and last appearance, and is marked where it is absent for ten rows or more. The details describe the selected cell, scene, or column. For a column they give the number of appearances, the first and last, and the longest absence.
 
 An absence is a run of rows without the column after its first appearance. The run after the last appearance counts too, since that is how a dropped plotline looks. Rows before the first appearance don't count. Filters on rows never change these numbers.
 
@@ -48,5 +48,6 @@ An absence is a run of rows without the column after its first appearance. The r
 - **Size.** Every row and column has a fixed size, so the page calculates which cells are in view and renders only those. This needs no library.
 - **Keyboard.** The grid is one tab stop. Arrow keys, Page Up, Page Down, Home, and End move the selection, also with Ctrl. Space adds or removes, and Enter opens the scene.
 - **Pointer.** The first click selects a cell and a second click changes it, so that a tap while scrolling on a phone changes nothing. The details have a button that does the same.
+- **Details.** They are beside the grid on wide screens and below it on others, and list where the column first and last appears and its longest absence, each of which can be gone to.
 - **Saving.** A change shows at once and requests run one at a time. Undo and redo use the world's history.
 - **Narrow screens.** The scene column is narrower, filters are behind a button, and the header row and scene column stay in place.
