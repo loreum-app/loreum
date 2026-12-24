@@ -53,11 +53,14 @@ import { registerChatGptTools } from "./tools/chatgpt.tools";
 import { registerHistoryTools } from "./tools/history.tools";
 import { registerWriteTools } from "./tools/write.tools";
 import { registerMapTools } from "./tools/map.tools";
+import { registerQuestTools } from "./tools/quest.tools";
 import { registerCommentTools } from "./tools/comment.tools";
 import { CommentsService } from "../comments/comments.service";
 import { NotesService } from "../notes/notes.service";
 import { MapsService } from "../maps/maps.service";
 import { MapViewService } from "../maps/map-view.service";
+import { ConversationsService } from "../quests/conversations.service";
+import { QuestsService } from "../quests/quests.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { Visibility } from "../world-access/visibility";
@@ -101,6 +104,8 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private galleryService: GalleryService,
     private mapsService: MapsService,
     private mapViewService: MapViewService,
+    private questsService: QuestsService,
+    private conversationsService: ConversationsService,
     private remoteImageFetcher: RemoteImageFetcher,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
@@ -186,7 +191,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
           ctx.permissions === "READ_WRITE" && ctx.role === "PLAYER"
             ? "Change a character with the entities tool's update list, and its pictures with the gallery tool. list_history shows the changes you made, and undo_change reverses one. Comment on records with add_comment, and write notes with write_note."
             : ctx.permissions === "READ_WRITE"
-              ? "There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting."
+              ? `There is one write tool per kind of record (entities, relationships, timeline, lore, story, tags, entity_types, gallery, maps, ${this.config.quests.enabled ? "conversations, quests, " : ""}world), each taking lists of changes, and one delete tool for every kind. Make related changes of one kind in one call: it is saved all or nothing as one entry in the world's history. Before creating something, search for it to avoid duplicates. list_history shows the history, and undo_change reverses an entry, including a delete. Still confirm with the user before deleting.`
               : "This connection cannot modify the world; ask the user for a read-write connection if changes are needed.",
         ].join(" "),
       },
@@ -232,6 +237,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
+      questsEnabled: this.config.quests.enabled,
     });
     // ChatGPT's connector contract (`search` / `fetch`) sits right after the
     // orientation tools so every client sees the same stable order.
@@ -241,7 +247,10 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       lore: this.loreService,
       timeline: this.timelineService,
       storyboard: this.storyboardService,
+      quests: this.questsService,
+      conversations: this.conversationsService,
       webUrl: this.config.webUrl,
+      questsEnabled: this.config.quests.enabled,
     });
     registerProjectWriteTools(reg, ctx, {
       projects: this.projectsService,
@@ -257,6 +266,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       ctx,
       this.entitiesService,
       this.entityFieldSchemasService,
+      this.config.quests.enabled,
     );
     registerImageTools(reg, ctx, {
       images: this.imagesService,
@@ -277,6 +287,13 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       mapViews: this.mapViewService,
       worldAccess: this.worldAccess,
     });
+    if (this.config.quests.enabled) {
+      registerQuestTools(reg, ctx, {
+        quests: this.questsService,
+        conversations: this.conversationsService,
+        prisma: this.prisma,
+      });
+    }
     registerHistoryTools(reg, ctx, this.auditLedger, this.worldAccess);
     // After every operation: the write tools run the operations registered
     // above.

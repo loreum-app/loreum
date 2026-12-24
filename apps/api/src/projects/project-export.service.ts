@@ -294,6 +294,34 @@ const SECTIONS: Section[] = [
         include: { placements: AS_STORED, routes: true },
       }),
   },
+  {
+    key: "quests",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.quest.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: {
+          nodes: {
+            orderBy: byId,
+            include: { characters: { orderBy: { entityId: "asc" } } },
+          },
+          paths: { orderBy: byId },
+        },
+      }),
+  },
+  {
+    key: "conversations",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.conversation.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+        include: { lines: { orderBy: byId } },
+      }),
+  },
   // Comments and notes aren't in the world's history, so every export sends
   // them whole. Deleted comments stay, without their text, as the head of
   // their replies.
@@ -338,6 +366,8 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   Scene: "scenes",
   Tag: "tags",
   Map: "maps",
+  Quest: "quests",
+  Conversation: "conversations",
   ItemType: null,
   StyleGuide: null,
   EntityFieldSchema: null,
@@ -350,10 +380,14 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
 
 /**
  * Which export record holds a row of each snapshot table: the section, and
- * the row's column with that record's id. Tables mapped to null are sent
- * whole by every export.
+ * the row's column with that record's id. With `through`, the column names a
+ * row of that table instead, which the same record holds. Tables mapped to
+ * null are sent whole by every export.
  */
-const ROW_HOLDER: Record<Table, { section: string; column: string } | null> = {
+const ROW_HOLDER: Record<
+  Table,
+  { section: string; column: string; through?: Table } | null
+> = {
   entity: { section: "entities", column: "id" },
   character: { section: "entities", column: "entityId" },
   location: { section: "entities", column: "entityId" },
@@ -390,6 +424,16 @@ const ROW_HOLDER: Record<Table, { section: string; column: string } | null> = {
   map: { section: "maps", column: "id" },
   mapPlacement: { section: "maps", column: "mapId" },
   mapRoute: { section: "maps", column: "mapId" },
+  quest: { section: "quests", column: "id" },
+  questNode: { section: "quests", column: "questId" },
+  questNodeCharacter: {
+    section: "quests",
+    column: "nodeId",
+    through: "questNode",
+  },
+  questPath: { section: "quests", column: "questId" },
+  conversation: { section: "conversations", column: "id" },
+  conversationLine: { section: "conversations", column: "conversationId" },
   image: null,
 };
 
@@ -406,7 +450,8 @@ type SnapshotRow = Record<string, unknown>;
 
 /**
  * The rows and cleared pointers in a stored snapshot (see RecordSnapshot):
- * its own rows and cascade, and its pointers. Anything unexpected is read as
+ * its own rows and cascade, and its pointers, with those of quests and
+ * conversations (see StoredRestore.questLinks). Anything unexpected is read as
  * empty rather than trusted.
  */
 function snapshotRows(stored: unknown): {
@@ -417,9 +462,12 @@ function snapshotRows(stored: unknown): {
   const pointers: { table: Table; keys: string[] }[] = [];
   if (!stored || typeof stored !== "object") return { rows, pointers };
   const snapshot = stored as Partial<
-    Record<"rows" | "cascade" | "pointers", unknown>
+    Record<"rows" | "cascade" | "pointers" | "questLinks", unknown>
   >;
-  for (const group of [snapshot.rows, snapshot.cascade]) {
+  const questLinks = (snapshot.questLinks ?? {}) as Partial<
+    Record<"cascade" | "pointers", unknown>
+  >;
+  for (const group of [snapshot.rows, snapshot.cascade, questLinks.cascade]) {
     if (!group || typeof group !== "object") continue;
     for (const [table, list] of Object.entries(group)) {
       if (table in ROW_HOLDER && Array.isArray(list)) {
@@ -427,8 +475,9 @@ function snapshotRows(stored: unknown): {
       }
     }
   }
-  if (Array.isArray(snapshot.pointers)) {
-    for (const pointer of snapshot.pointers as Partial<PointerRestore>[]) {
+  for (const list of [snapshot.pointers, questLinks.pointers]) {
+    if (!Array.isArray(list)) continue;
+    for (const pointer of list as Partial<PointerRestore>[]) {
       if (
         pointer.table &&
         pointer.table in ROW_HOLDER &&
@@ -441,22 +490,41 @@ function snapshotRows(stored: unknown): {
   return { rows, pointers };
 }
 
-async function entityIdsOf(
+/** The records that hold rows known only by their own ids. */
+async function holderIdsOf(
   tx: Tx,
   table: Table,
   ids: string[],
 ): Promise<string[]> {
   const where = { id: { in: ids } };
-  const select = { entityId: true } as const;
-  const rows =
-    table === "entityName"
-      ? await tx.entityName.findMany({ where, select })
-      : table === "entityStatus"
-        ? await tx.entityStatus.findMany({ where, select })
-        : table === "entityFormerSlug"
-          ? await tx.entityFormerSlug.findMany({ where, select })
-          : [];
-  return rows.map((row) => row.entityId);
+  const entityId = { entityId: true } as const;
+  switch (table) {
+    case "entityName":
+      return (await tx.entityName.findMany({ where, select: entityId })).map(
+        (row) => row.entityId,
+      );
+    case "entityStatus":
+      return (await tx.entityStatus.findMany({ where, select: entityId })).map(
+        (row) => row.entityId,
+      );
+    case "entityFormerSlug":
+      return (
+        await tx.entityFormerSlug.findMany({ where, select: entityId })
+      ).map((row) => row.entityId);
+    case "questNode":
+      return (
+        await tx.questNode.findMany({ where, select: { questId: true } })
+      ).map((row) => row.questId);
+    case "conversationLine":
+      return (
+        await tx.conversationLine.findMany({
+          where,
+          select: { conversationId: true },
+        })
+      ).map((row) => row.conversationId);
+    default:
+      return [];
+  }
 }
 
 /** Ends an export mid-stream: the client left, or time ran out. */
@@ -883,18 +951,19 @@ export class ProjectExportService {
     // pointer to it was cleared (a relationship that started at a deleted
     // event). Each counts as a change to the record that holds it.
     const namedRows = new Map<Table, string[]>();
+    const nameRows = (table: Table, ids: string[]) =>
+      namedRows.set(table, [...(namedRows.get(table) ?? []), ...ids]);
     for (const { restoreData } of [...entries, ...undone]) {
       const snapshot = snapshotRows(restoreData);
       for (const [table, rows] of snapshot.rows) {
         const holder = ROW_HOLDER[table];
         if (!holder) continue;
-        add(
-          holder.section,
-          rows.flatMap((row) => {
-            const id = row[holder.column];
-            return typeof id === "string" ? [id] : [];
-          }),
-        );
+        const ids = rows.flatMap((row) => {
+          const id = row[holder.column];
+          return typeof id === "string" ? [id] : [];
+        });
+        if (holder.through) nameRows(holder.through, ids);
+        else add(holder.section, ids);
       }
       for (const pointer of snapshot.pointers) {
         const holder = ROW_HOLDER[pointer.table];
@@ -902,17 +971,15 @@ export class ProjectExportService {
         if (holder.column === "id" || TABLE_KEY_IS_HOLDER.has(pointer.table)) {
           add(holder.section, pointer.keys);
         } else {
-          namedRows.set(pointer.table, [
-            ...(namedRows.get(pointer.table) ?? []),
-            ...pointer.keys,
-          ]);
+          nameRows(pointer.table, pointer.keys);
         }
       }
     }
-    // Pointers on an entity's names, status changes, and former slugs name
-    // those rows by their own id; the export sends them with their entity.
+    // Pointers on an entity's names, status changes, and former slugs, on a
+    // quest's cards, and on a conversation's lines name those rows by their
+    // own id; the export sends them with the record that holds them.
     for (const [table, ids] of namedRows) {
-      add("entities", await entityIdsOf(tx, table, ids));
+      add(ROW_HOLDER[table]!.section, await holderIdsOf(tx, table, ids));
     }
 
     // A reorder changes the position of every child, so all of them are sent.
@@ -1309,6 +1376,16 @@ export class ProjectExportService {
         _max: { updatedAt: true },
       }),
       maps: await tx.map.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      quests: await tx.quest.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      conversations: await tx.conversation.aggregate({
         where: inProject,
         _count: true,
         _max: { updatedAt: true },

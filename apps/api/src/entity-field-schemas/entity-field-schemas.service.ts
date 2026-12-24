@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import type { BuiltInEntityType } from "@loreum/types";
+import { AppConfig } from "../config/app.config";
 import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
 import {
   FieldDefinition,
@@ -18,6 +19,7 @@ export class EntityFieldSchemasService {
   constructor(
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
+    private config: AppConfig,
   ) {}
 
   async getSchema(
@@ -147,12 +149,20 @@ export class EntityFieldSchemasService {
         change.fieldSchema === undefined && change.kinds === undefined;
       const prepared = switchOnly
         ? storedFields
-        : await prepareFieldSchema(tx, projectId, fields, storedFields, kinds, {
-            entityTypeId: entityType,
-            name:
-              BUILT_IN_TYPE_PLURALS[entityType as BuiltInEntityType] ??
-              entityType,
-          });
+        : await prepareFieldSchema(
+            tx,
+            projectId,
+            fields,
+            storedFields,
+            kinds,
+            {
+              entityTypeId: entityType,
+              name:
+                BUILT_IN_TYPE_PLURALS[entityType as BuiltInEntityType] ??
+                entityType,
+            },
+            this.config.quests.enabled,
+          );
       const value = fieldSchemaJson(prepared);
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },

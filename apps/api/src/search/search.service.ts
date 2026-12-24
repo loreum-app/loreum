@@ -1,10 +1,28 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
+import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 
-export const SEARCH_KINDS = ["entity", "lore", "timeline", "scene"] as const;
+export const SEARCH_KINDS = [
+  "entity",
+  "lore",
+  "timeline",
+  "scene",
+  "quest",
+  "conversation",
+] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
+
+/**
+ * The kinds a search finds. While quests are off (QUESTS_ENABLED), a result
+ * for a quest or conversation would lead to a page that answers 404.
+ */
+export function searchKinds(questsEnabled: boolean): SearchKind[] {
+  return SEARCH_KINDS.filter(
+    (kind) => questsEnabled || (kind !== "quest" && kind !== "conversation"),
+  );
+}
 
 /** An item's custom type, as search results describe it. */
 export interface SearchItemType {
@@ -17,10 +35,10 @@ export interface SearchItemType {
 export interface SearchResult {
   kind: SearchKind;
   id: string;
-  /** Present for entities, lore articles (scenes and events are id-addressed). */
+  /** Absent for scenes and events, which are addressed by id. */
   slug?: string;
   name: string;
-  /** Sub-classification: entity type, lore category, event significance, work title. */
+  /** Sub-classification: entity type, lore category, event significance, work title, quest status. */
   detail?: string | null;
   /** Entities only: the item's custom type, or null when it has none. */
   itemType?: SearchItemType | null;
@@ -99,7 +117,10 @@ function entityFilterOf(opts: SearchOptions): Prisma.EntityWhereInput | null {
  */
 @Injectable()
 export class SearchService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private config: AppConfig,
+  ) {}
 
   /**
    * Records matching the query that the reader may see. For a restricted
@@ -120,8 +141,9 @@ export class SearchService {
     const q = opts.q.trim();
     const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
+    const available = searchKinds(this.config.quests.enabled);
     const wants = (k: SearchKind) =>
-      !opts.types?.length || opts.types.includes(k);
+      available.includes(k) && (!opts.types?.length || opts.types.includes(k));
     const entityFilter = entityFilterOf(opts);
     if (entityFilter && !wants("entity")) {
       throw new BadRequestException(
@@ -132,117 +154,184 @@ export class SearchService {
     // Without a query every record matches, listed in each kind's own order.
     const matching = <Where>(fields: Where[]) => (q ? { OR: fields } : {});
 
-    const [entities, lore, events, scenes] = await Promise.all([
-      wants("entity")
-        ? this.prisma.entity.findMany({
-            where: {
-              projectId,
-              ...reader.where.entity(),
-              ...entityFilter,
-              ...matching<Prisma.EntityWhereInput>([
-                ...reader.where.entityNameMatches(contains),
-                { summary: contains },
-                { description: contains },
-                { backstory: contains },
-              ]),
-            },
-            select: {
-              id: true,
-              name: true,
-              slug: true,
-              type: true,
-              summary: true,
-              description: true,
-              backstory: true,
-              names: {
-                where: shownNames,
-                orderBy: { position: "asc" },
-                select: { name: true },
+    // Only authors read conversations, and the rest of a quest's text.
+    const authorOnly = <T>(fields: T[]) => (restricted ? [] : fields);
+
+    const [entities, lore, events, scenes, quests, conversations] =
+      await Promise.all([
+        wants("entity")
+          ? this.prisma.entity.findMany({
+              where: {
+                projectId,
+                ...reader.where.entity(),
+                ...entityFilter,
+                ...matching<Prisma.EntityWhereInput>([
+                  ...reader.where.entityNameMatches(contains),
+                  { summary: contains },
+                  { description: contains },
+                  { backstory: contains },
+                ]),
               },
-              item: {
-                select: {
-                  itemType: {
-                    select: { slug: true, name: true, icon: true, color: true },
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                type: true,
+                summary: true,
+                description: true,
+                backstory: true,
+                names: {
+                  where: shownNames,
+                  orderBy: { position: "asc" },
+                  select: { name: true },
+                },
+                item: {
+                  select: {
+                    itemType: {
+                      select: {
+                        slug: true,
+                        name: true,
+                        icon: true,
+                        color: true,
+                      },
+                    },
                   },
                 },
               },
-            },
-            orderBy: { name: "asc" },
-            take: limit,
-          })
-        : [],
-      wants("lore")
-        ? this.prisma.loreArticle.findMany({
-            where: {
-              projectId,
-              ...reader.where.lore(),
-              ...matching<Prisma.LoreArticleWhereInput>([
-                { title: contains },
-                { content: contains },
-              ]),
-            },
-            select: {
-              id: true,
-              title: true,
-              slug: true,
-              category: { select: { name: true } },
-              content: true,
-            },
-            orderBy: { title: "asc" },
-            take: limit,
-          })
-        : [],
-      wants("timeline")
-        ? this.prisma.timelineEvent.findMany({
-            where: {
-              projectId,
-              ...reader.where.event(),
-              ...matching<Prisma.TimelineEventWhereInput>([
-                { name: contains },
-                { description: contains },
-              ]),
-            },
-            select: {
-              id: true,
-              name: true,
-              date: true,
-              significance: true,
-              description: true,
-            },
-            orderBy: { sortOrder: "asc" },
-            take: limit,
-          })
-        : [],
-      wants("scene")
-        ? this.prisma.scene.findMany({
-            where: {
-              chapter: { work: { projectId } },
-              ...reader.where.scene(),
-              ...matching<Prisma.SceneWhereInput>([
-                { title: contains },
-                { description: contains },
-                { content: contains },
-              ]),
-            },
-            select: {
-              id: true,
-              title: true,
-              description: true,
-              content: true,
-              sequenceNumber: true,
-              chapter: {
-                select: {
-                  id: true,
-                  title: true,
-                  work: { select: { title: true, slug: true } },
+              orderBy: { name: "asc" },
+              take: limit,
+            })
+          : [],
+        wants("lore")
+          ? this.prisma.loreArticle.findMany({
+              where: {
+                projectId,
+                ...reader.where.lore(),
+                ...matching<Prisma.LoreArticleWhereInput>([
+                  { title: contains },
+                  { content: contains },
+                ]),
+              },
+              select: {
+                id: true,
+                title: true,
+                slug: true,
+                category: { select: { name: true } },
+                content: true,
+              },
+              orderBy: { title: "asc" },
+              take: limit,
+            })
+          : [],
+        wants("timeline")
+          ? this.prisma.timelineEvent.findMany({
+              where: {
+                projectId,
+                ...reader.where.event(),
+                ...matching<Prisma.TimelineEventWhereInput>([
+                  { name: contains },
+                  { description: contains },
+                ]),
+              },
+              select: {
+                id: true,
+                name: true,
+                date: true,
+                significance: true,
+                description: true,
+              },
+              orderBy: { sortOrder: "asc" },
+              take: limit,
+            })
+          : [],
+        wants("scene")
+          ? this.prisma.scene.findMany({
+              where: {
+                chapter: { work: { projectId } },
+                ...reader.where.scene(),
+                ...matching<Prisma.SceneWhereInput>([
+                  { title: contains },
+                  { description: contains },
+                  { content: contains },
+                ]),
+              },
+              select: {
+                id: true,
+                title: true,
+                description: true,
+                content: true,
+                sequenceNumber: true,
+                chapter: {
+                  select: {
+                    id: true,
+                    title: true,
+                    work: { select: { title: true, slug: true } },
+                  },
                 },
               },
-            },
-            orderBy: { sequenceNumber: "asc" },
-            take: limit,
-          })
-        : [],
-    ]);
+              orderBy: { sequenceNumber: "asc" },
+              take: limit,
+            })
+          : [],
+        wants("quest")
+          ? this.prisma.quest.findMany({
+              where: {
+                projectId,
+                ...reader.where.quest(),
+                ...matching<Prisma.QuestWhereInput>([
+                  { name: contains },
+                  { summary: contains },
+                  { reward: contains },
+                  ...authorOnly<Prisma.QuestWhereInput>([
+                    { notes: contains },
+                    {
+                      nodes: {
+                        some: {
+                          OR: [{ title: contains }, { description: contains }],
+                        },
+                      },
+                    },
+                  ]),
+                ]),
+              },
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                status: true,
+                summary: true,
+              },
+              orderBy: { name: "asc" },
+              take: limit,
+            })
+          : [],
+        wants("conversation") && !restricted
+          ? this.prisma.conversation.findMany({
+              where: {
+                projectId,
+                ...matching<Prisma.ConversationWhereInput>([
+                  { name: contains },
+                  { notes: contains },
+                  { lines: { some: { text: contains } } },
+                ]),
+              },
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                notes: true,
+                lines: {
+                  where: { text: contains },
+                  orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+                  take: 1,
+                  select: { text: true },
+                },
+              },
+              orderBy: { name: "asc" },
+              take: limit,
+            })
+          : [],
+      ]);
 
     const lower = q.toLowerCase();
     const results: SearchResult[] = [
@@ -283,6 +372,22 @@ export class SearchService {
         name: s.title ?? `Scene ${s.sequenceNumber}`,
         detail: `${s.chapter.work.title} › ${s.chapter.title}`,
         excerpt: excerpt(s.content ?? s.description, q),
+      })),
+      ...quests.map((quest) => ({
+        kind: "quest" as const,
+        id: quest.id,
+        slug: quest.slug,
+        name: quest.name,
+        detail: quest.status,
+        excerpt: excerpt(quest.summary, q),
+      })),
+      ...conversations.map((conversation) => ({
+        kind: "conversation" as const,
+        id: conversation.id,
+        slug: conversation.slug,
+        name: conversation.name,
+        detail: null,
+        excerpt: excerpt(conversation.lines[0]?.text ?? conversation.notes, q),
       })),
     ];
 

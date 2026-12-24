@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import type {
-  CalculatedValues,
-  FieldDefinition,
-  FieldPlacement,
+import {
+  QUEST_REF_TARGET,
+  type CalculatedValues,
+  type FieldDefinition,
+  type FieldPlacement,
 } from "@loreum/types";
 import {
   fieldsPlacedIn,
@@ -64,6 +65,9 @@ export function FieldValue({
           {entity.name}
         </Link>
       );
+    }
+    if (entities && field.entityTypeId === QUEST_REF_TARGET) {
+      return <span className="text-muted-foreground">Deleted record</span>;
     }
     // Still loading, or a legacy name typed before references were ids.
     return <>{entities ? value : "..."}</>;

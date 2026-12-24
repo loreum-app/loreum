@@ -24,7 +24,12 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import type { WorkStatus } from "@loreum/types";
+import {
+  partNouns,
+  WORK_FORMAT_RULES,
+  type WorkFormat,
+  type WorkStatus,
+} from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -87,6 +92,10 @@ import {
   useSectionEdit,
 } from "@/components/workspace/section-edit";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
+import {
+  PartQuests,
+  useQuestsByPart,
+} from "@/components/storyboard/part-quests";
 import { RecordHeader } from "@/components/storyboard/record-header";
 import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
@@ -97,6 +106,10 @@ import {
   SortableRow,
   useReorderSensors,
 } from "@/components/storyboard/sortable";
+import {
+  WORK_FORMATS,
+  WorkFormatIcon,
+} from "@/components/storyboard/work-format";
 import {
   SceneForm,
   sceneCreateBody,
@@ -120,6 +133,7 @@ interface Work {
   slug: string;
   synopsis: string | null;
   status: WorkStatus;
+  format: WorkFormat;
   chronologicalOrder: number;
   releaseOrder: number;
   publishManuscript: boolean;
@@ -133,6 +147,9 @@ const STATUSES: { value: WorkStatus; label: string }[] = [
   { value: "revision", label: "Revision" },
   { value: "complete", label: "Complete" },
 ];
+
+/** The Details panel's form. */
+type WorkDetails = Pick<Work, "status" | "format">;
 
 const statusLabel = (status: WorkStatus) =>
   STATUSES.find((s) => s.value === status)?.label ?? status;
@@ -261,6 +278,10 @@ export default function WorkDetailPage() {
 
   const [work, setWork] = useState<Work | null>(null);
   useBreadcrumbLabel(work?.title);
+  // What this work calls its chapters. Nothing names them until it loads.
+  const format = work?.format ?? "NOVEL";
+  const { part, parts } = WORK_FORMAT_RULES[format];
+  const nouns = partNouns(format);
   const [chapters, setChapters] = useState<Record<string, Chapter>>({});
   const [scenes, setScenes] = useState<Record<string, OutlineScene>>({});
   const outline = useOptimisticOrder<Outline>([]);
@@ -340,6 +361,7 @@ export default function WorkDetailPage() {
     (active, target) => kindOf(active) === kindOf(target),
   );
   const { pickers, dialog: pickerDialog } = useScenePickers(params.slug);
+  const questsByPart = useQuestsByPart(params.slug, project.kind);
 
   const fetchWork = useCallback(async () => {
     const loaded = await api<Work>(`${base}/works/${params.workSlug}`);
@@ -428,7 +450,7 @@ export default function WorkDetailPage() {
     const id = idOf(key);
     if (kindOf(key) === "chapter") {
       const index = outline.order.findIndex((c) => c.chapterId === id);
-      return `chapter ${index + 1}, ${chapters[id]?.title ?? ""}`;
+      return `${nouns.one} ${index + 1}, ${chapters[id]?.title ?? ""}`;
     }
     return `scene ${scenes[id]?.title ?? "Untitled scene"}`;
   };
@@ -551,7 +573,7 @@ export default function WorkDetailPage() {
    * error and keeps its form open.
    */
   const patch = async (
-    body: Partial<Pick<Work, "title" | "synopsis" | "status">>,
+    body: Partial<Pick<Work, "title" | "synopsis" | "status" | "format">>,
   ) => {
     if (!work) return;
     const updated = await api<Work>(`${base}/works/${work.slug}`, {
@@ -559,6 +581,8 @@ export default function WorkDetailPage() {
       body: JSON.stringify(body),
     });
     setWork(updated);
+    // The order history names the work's parts by its format.
+    if (updated.format !== work.format) setHistoryKey((k) => k + 1);
     if (updated.slug !== params.workSlug) {
       router.replace(`${base}/works/${updated.slug}`);
     }
@@ -614,7 +638,9 @@ export default function WorkDetailPage() {
       setNewChapterTitle("");
       setAddingChapter(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't add chapter");
+      setError(
+        err instanceof ApiError ? err.message : `Couldn't add ${nouns.one}`,
+      );
     }
   };
 
@@ -635,7 +661,9 @@ export default function WorkDetailPage() {
       setChapters((prev) => ({ ...prev, [updated.id]: updated }));
       setEditingChapter(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save chapter");
+      setError(
+        err instanceof ApiError ? err.message : `Couldn't save ${nouns.one}`,
+      );
     }
   };
 
@@ -769,7 +797,7 @@ export default function WorkDetailPage() {
       draftKey={sectionKey("title")}
       onSaveTitle={(title) => patch({ title })}
       deleteTitle={`Delete ${work.title}?`}
-      deleteDescription="This removes the work with all its chapters, scenes, and manuscript text. You can restore it from the project history."
+      deleteDescription={`This removes the work with all its ${nouns.many}, scenes, and manuscript text. You can restore it from the project history.`}
       deleteLabel="Delete work"
       onDelete={handleDeleteWork}
       meta={`${statusLabel(work.status)} · ${formatWords(totals.words)}`}
@@ -795,15 +823,15 @@ export default function WorkDetailPage() {
         <WorkDetailsPanel
           work={work}
           facts={[
-            ["Words", totals.words.toLocaleString("en-US")],
-            ["Chapters", outline.order.length],
+            [parts, outline.order.length],
             ["Scenes", totals.scenes],
             ["Final scenes", `${totals.final} of ${totals.scenes}`],
+            ["Words", totals.words.toLocaleString("en-US")],
             ["Release order", work.releaseOrder],
             ["Chronological order", work.chronologicalOrder],
           ]}
           draftKey={sectionKey("details")}
-          onSaveStatus={(status) => patch({ status })}
+          onSave={patch}
           publishing={publishing}
           onTogglePublish={togglePublish}
         />
@@ -821,7 +849,7 @@ export default function WorkDetailPage() {
       />
 
       <WorkspaceSection
-        title="Chapters"
+        title={parts}
         icon={BookOpen}
         count={outline.order.length}
         action={
@@ -838,7 +866,7 @@ export default function WorkDetailPage() {
                 onClick={() => setAddingChapter(true)}
               >
                 <Plus />
-                Add chapter
+                Add {nouns.one}
               </Button>
             )}
           </div>
@@ -853,10 +881,10 @@ export default function WorkDetailPage() {
             }}
           >
             <Input
-              aria-label="New chapter title"
+              aria-label={`New ${nouns.one} title`}
               value={newChapterTitle}
               onChange={(e) => setNewChapterTitle(e.target.value)}
-              placeholder="Chapter title"
+              placeholder={`${part} title`}
               autoFocus
             />
             <Button type="submit" disabled={!newChapterTitle.trim()}>
@@ -880,14 +908,15 @@ export default function WorkDetailPage() {
 
         {shown.length === 0 && !addingChapter ? (
           <div className="rounded-xl border border-dashed py-12 text-center">
-            <p className="mb-1 font-medium">No chapters yet</p>
+            <p className="mb-1 font-medium">No {nouns.many} yet</p>
             <WhenWritable>
               <p className="mb-5 text-sm text-muted-foreground">
-                Add a chapter, then add scenes to it and write them here.
+                Add the first {nouns.one}, then add scenes to it and write them
+                here.
               </p>
               <Button onClick={() => setAddingChapter(true)}>
                 <Plus />
-                Add chapter
+                Add {nouns.one}
               </Button>
             </WhenWritable>
           </div>
@@ -908,12 +937,12 @@ export default function WorkDetailPage() {
               items={chapterIds}
               strategy={verticalListSortingStrategy}
             >
-              <ol className="divide-y rounded-xl border" aria-label="Chapters">
+              <ol className="divide-y rounded-xl border" aria-label={parts}>
                 {shown.map((entry, chapterIndex) => {
                   const chapter = chapters[entry.chapterId];
                   if (!chapter) return null;
                   const open = !collapsed.has(chapter.id);
-                  const title = `Chapter ${chapterIndex + 1}: ${chapter.title}`;
+                  const title = `${part} ${chapterIndex + 1}: ${chapter.title}`;
                   return (
                     <SortableRow
                       key={chapter.id}
@@ -957,7 +986,7 @@ export default function WorkDetailPage() {
                                     })
                                   }
                                   rows={2}
-                                  placeholder="Private notes for this chapter"
+                                  placeholder={`Private notes for this ${nouns.one}`}
                                 />
                               </div>
                               {chapterRestored && <RestoredDraftNote />}
@@ -1007,8 +1036,8 @@ export default function WorkDetailPage() {
                                     open && "rotate-90",
                                   )}
                                 />
-                                <span className="font-mono text-xs text-muted-foreground">
-                                  {String(chapterIndex + 1).padStart(2, "0")}
+                                <span className="shrink-0 text-muted-foreground">
+                                  {part} {chapterIndex + 1}
                                 </span>
                                 <span className="truncate font-medium">
                                   {chapter.title}
@@ -1042,7 +1071,7 @@ export default function WorkDetailPage() {
                                   }
                                 >
                                   <BookOpen />
-                                  Read chapter
+                                  Read {nouns.one}
                                 </DropdownMenuItem>
                                 <WhenWritable>
                                   <DropdownMenuItem
@@ -1057,7 +1086,7 @@ export default function WorkDetailPage() {
                                     }
                                   >
                                     <Pencil />
-                                    Edit chapter
+                                    Edit {nouns.one}
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
                                     variant="destructive"
@@ -1071,7 +1100,7 @@ export default function WorkDetailPage() {
                                     }
                                   >
                                     <Trash2 />
-                                    Delete chapter
+                                    Delete {nouns.one}
                                   </DropdownMenuItem>
                                 </WhenWritable>
                               </RowMenu>
@@ -1157,7 +1186,7 @@ export default function WorkDetailPage() {
                                         otherChapters={shown
                                           .map((c, i) => ({
                                             id: c.chapterId,
-                                            label: `Chapter ${i + 1}: ${chapters[c.chapterId]?.title ?? ""}`,
+                                            label: `${part} ${i + 1}: ${chapters[c.chapterId]?.title ?? ""}`,
                                           }))
                                           .filter(
                                             (c) => c.id !== entry.chapterId,
@@ -1230,6 +1259,11 @@ export default function WorkDetailPage() {
                                   Add scene
                                 </Button>
                               )}
+                              <PartQuests
+                                projectSlug={params.slug}
+                                partTitle={title}
+                                quests={questsByPart.get(chapter.id)}
+                              />
                             </div>
                           )}
                         </div>
@@ -1265,12 +1299,14 @@ export default function WorkDetailPage() {
         description={
           pendingDelete?.kind === "chapter"
             ? pendingDelete.scenes === 0
-              ? "This removes the empty chapter. You can restore it from the project history."
-              : `This removes the chapter and its ${pendingDelete.scenes === 1 ? "scene" : `${pendingDelete.scenes} scenes`}, including their manuscript text. You can restore it from the project history.`
+              ? `This removes the empty ${nouns.one}. You can restore it from the project history.`
+              : `This removes the ${nouns.one} and its ${pendingDelete.scenes === 1 ? "scene" : `${pendingDelete.scenes} scenes`}, including their manuscript text. You can restore it from the project history.`
             : "This removes the scene and its manuscript text. You can restore it from the project history."
         }
         confirmLabel={
-          pendingDelete?.kind === "chapter" ? "Delete chapter" : "Delete scene"
+          pendingDelete?.kind === "chapter"
+            ? `Delete ${nouns.one}`
+            : "Delete scene"
         }
         onConfirm={confirmDelete}
       />
@@ -1280,7 +1316,7 @@ export default function WorkDetailPage() {
 }
 
 /**
- * The rail panel of a work: its status, edited as one section with its Edit
+ * The rail panel of a work: its format and status, edited as one section with its Edit
  * button in the panel's header, then counts the outline determines, then the
  * manuscript's publishing switch, which saves as soon as it is pressed.
  */
@@ -1288,23 +1324,28 @@ function WorkDetailsPanel({
   work,
   facts,
   draftKey,
-  onSaveStatus,
+  onSave,
   publishing,
   onTogglePublish,
 }: {
   work: Work;
-  /** Read-only rows after the status, as label and value. */
+  /** Read-only rows after the format and status, as label and value. */
   facts: [string, React.ReactNode][];
   /** From sectionDraftKey. */
   draftKey: string;
-  onSaveStatus: (status: WorkStatus) => Promise<void>;
+  /** Receives only the fields that changed. */
+  onSave: (changed: Partial<WorkDetails>) => Promise<void>;
   publishing: boolean;
   onTogglePublish: () => void;
 }) {
-  const section = useSectionEdit<WorkStatus>({
+  const section = useSectionEdit<WorkDetails>({
     draftKey,
-    initial: work.status,
-    onSave: onSaveStatus,
+    initial: { status: work.status, format: work.format },
+    onSave: ({ status, format }) =>
+      onSave({
+        ...(status !== work.status && { status }),
+        ...(format !== work.format && { format }),
+      }),
   });
   const factRow = (label: string, value: React.ReactNode) => (
     <div
@@ -1322,15 +1363,55 @@ function WorkDetailsPanel({
       action={<SectionEditButton section={section} label="details" />}
     >
       {section.editing ? (
-        <SectionForm section={section} className="p-4">
+        <SectionForm section={section} className="space-y-4 p-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="work-format">Format</Label>
+            <Select
+              value={section.values.format}
+              onValueChange={(v) =>
+                v &&
+                section.setValues((current) => ({
+                  ...current,
+                  format: v as WorkFormat,
+                }))
+              }
+            >
+              <SelectTrigger
+                id="work-format"
+                aria-describedby="work-format-note"
+                className="w-full"
+              >
+                <SelectValue>
+                  {WORK_FORMAT_RULES[section.values.format].label}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {WORK_FORMATS.map((format) => (
+                  <SelectItem key={format} value={format}>
+                    {WORK_FORMAT_RULES[format].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p id="work-format-note" className="text-xs text-muted-foreground">
+              Changing the format changes what the {partNouns(work.format).many}{" "}
+              are called. Your outline and writing stay as they are.
+            </p>
+          </div>
           <div className="space-y-1.5">
             <Label htmlFor="work-status">Status</Label>
             <Select
-              value={section.values}
-              onValueChange={(v) => v && section.setValues(v as WorkStatus)}
+              value={section.values.status}
+              onValueChange={(v) =>
+                v &&
+                section.setValues((current) => ({
+                  ...current,
+                  status: v as WorkStatus,
+                }))
+              }
             >
               <SelectTrigger id="work-status" className="w-full">
-                <SelectValue>{statusLabel(section.values)}</SelectValue>
+                <SelectValue>{statusLabel(section.values.status)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {STATUSES.map((s) => (
@@ -1344,6 +1425,16 @@ function WorkDetailsPanel({
         </SectionForm>
       ) : (
         <dl className="divide-y text-sm">
+          {factRow(
+            "Format",
+            <span className="inline-flex items-center gap-1.5">
+              <WorkFormatIcon
+                format={work.format}
+                className="size-3.5 text-muted-foreground"
+              />
+              {WORK_FORMAT_RULES[work.format].label}
+            </span>,
+          )}
           {factRow("Status", statusLabel(work.status))}
           {facts.map(([label, value]) => factRow(label, value))}
         </dl>
@@ -1362,7 +1453,7 @@ function WorkDetailsPanel({
         <p className="text-xs text-muted-foreground">
           {work.publishManuscript
             ? "If this world is public, wiki readers can read the prose of every scene in this work."
-            : "The public wiki shows chapter and scene titles and descriptions, never the prose."}
+            : `The public wiki shows ${partNouns(work.format).one} and scene titles and descriptions, never the prose.`}
         </p>
         <WhenWritable>
           <Button

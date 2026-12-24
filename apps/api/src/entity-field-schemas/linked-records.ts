@@ -1,4 +1,5 @@
 import { formulaLinkReads, type LinkedRecord } from "@loreum/references";
+import { QUEST_REF_TARGET } from "@loreum/types";
 import type { Visibility } from "../world-access/visibility";
 import type { Prisma } from "../../generated/prisma/client";
 import {
@@ -6,6 +7,7 @@ import {
   readFieldSchema,
   type FieldDefinition,
   type FieldEntityRef,
+  type LinkedIds,
 } from "./field-schema";
 import { linkedRecordSeenBy } from "./wiki-sheet";
 
@@ -20,16 +22,16 @@ const entityRefSelect = {
 export interface LoadedLinks {
   /** Linked records' fields and values by entity id, for formulas such as `weapon.dps`. */
   links: Map<string, LinkedRecord>;
-  /** Linked entities' names by id, for showing link fields and cells. */
+  /** Linked entities' and quests' names by id, for showing link fields and cells. */
   entities: Map<string, FieldEntityRef>;
 }
 
 /**
  * The records that a sheet's link fields and table link cells point at (see
- * referencedEntityIds for the ids of a record's values), in at most two
- * queries whatever the number of links: one for the linked entities, and,
- * when a formula of `schema` reads through a link, one for the schemas of
- * the built-in types among them. Fields and values are loaded only when a
+ * linkedIds for the ids of a record's values), in at most three queries
+ * whatever the number of links: one for the linked entities, one for the
+ * linked quests, and, when a formula of `schema` reads through a link, one
+ * for the schemas of the built-in types among them. Fields and values are loaded only when a
  * formula reads through a link. A deleted record is simply absent.
  *
  * Every caller states its reader, so calculated values can't read past the
@@ -44,20 +46,25 @@ export async function loadLinkedRecords(
   db: Prisma.TransactionClient,
   projectId: string,
   schema: readonly FieldDefinition[],
-  linkIds: readonly string[],
+  linked: LinkedIds,
   reader: Visibility,
 ): Promise<LoadedLinks> {
-  const ids = [...new Set(linkIds)].filter((id) => !reader.hides(id));
-  if (!ids.length) return { links: new Map(), entities: new Map() };
+  const quests = await loadLinkedQuests(db, projectId, linked.quests, reader);
+  const ids = linked.entities.filter((id) => !reader.hides(id));
+  if (!ids.length) return { links: new Map(), entities: quests };
 
   const where = { projectId, id: { in: ids } };
   const toEntities = (rows: FieldEntityRef[]) =>
-    new Map(
-      rows.map((row) => [
-        row.id,
-        { id: row.id, name: row.name, slug: row.slug, type: row.type },
-      ]),
-    );
+    new Map([
+      ...quests,
+      ...rows.map(
+        (row) =>
+          [
+            row.id,
+            { id: row.id, name: row.name, slug: row.slug, type: row.type },
+          ] as const,
+      ),
+    ]);
   if (formulaLinkReads(schema).length === 0) {
     const rows = await db.entity.findMany({ where, select: entityRefSelect });
     return { links: new Map(), entities: toEntities(rows) };
@@ -121,4 +128,22 @@ export async function loadLinkedRecords(
     links.set(row.id, linkedRecordSeenBy(record, reader, row, sheetShown));
   }
   return { links, entities };
+}
+
+/** The quests with these ids that the reader sees, by id. */
+async function loadLinkedQuests(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  questIds: readonly string[],
+  reader: Visibility,
+): Promise<Map<string, FieldEntityRef>> {
+  const ids = questIds.filter((id) => !reader.hides(id));
+  if (!ids.length) return new Map();
+  const rows = await db.quest.findMany({
+    where: { projectId, id: { in: ids } },
+    select: { id: true, name: true, slug: true },
+  });
+  return new Map(
+    rows.map((row) => [row.id, { ...row, type: QUEST_REF_TARGET }]),
+  );
 }

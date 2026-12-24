@@ -59,7 +59,8 @@ export function slugify(input: string, fallback = FALLBACK_SLUG): string {
 
 /**
  * Generates a unique slug within a project scope.
- * Checks for collisions and appends a counter or random suffix.
+ * Checks for collisions and appends a counter or random suffix. A slug in
+ * `reserved` is never given.
  */
 export async function generateUniqueSlug(
   prisma: Prisma.TransactionClient,
@@ -67,6 +68,7 @@ export async function generateUniqueSlug(
   name: string,
   projectId: string,
   existingId?: string,
+  reserved: ReadonlySet<string> = new Set(),
 ): Promise<string> {
   const baseSlug = slugify(name);
   let slug = baseSlug;
@@ -83,7 +85,7 @@ export async function generateUniqueSlug(
       select: { id: true },
     });
 
-    if (!existing) return slug;
+    if (!existing && !reserved.has(slug)) return slug;
 
     counter++;
     slug = `${baseSlug}-${counter}`;

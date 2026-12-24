@@ -124,7 +124,11 @@ export interface WikiSceneRef {
   chapter: {
     title: string;
     sequenceNumber: number;
-    work: { title: string; slug: string };
+    work: {
+      title: string;
+      slug: string;
+      format: import("../storyboard").WorkFormat;
+    };
   };
 }
 
@@ -369,6 +373,7 @@ export interface WikiStoryboard {
     slug: string;
     synopsis: string | null;
     status: string;
+    format: import("../storyboard").WorkFormat;
     chronologicalOrder: number;
     releaseOrder: number;
     chapters: {
@@ -426,6 +431,7 @@ export interface WikiWorkArticle {
   slug: string;
   synopsis: string | null;
   status: string;
+  format: import("../storyboard").WorkFormat;
   chronologicalOrder: number;
   releaseOrder: number;
   publishManuscript: boolean;

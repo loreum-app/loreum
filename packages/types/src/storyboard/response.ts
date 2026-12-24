@@ -1,4 +1,4 @@
-import { Plotline, PlotPoint, Work, Chapter, Scene } from './types';
+import { Plotline, PlotPoint, Work, Chapter, Scene } from "./types";
 
 export interface PlotlineResponse extends Plotline {}
 export interface PlotlineListResponse {

@@ -5,7 +5,12 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useWorldReadOnly } from "@/lib/project-context";
-import type { SceneDraftStatus } from "@loreum/types";
+import {
+  partNouns,
+  WORK_FORMAT_RULES,
+  type SceneDraftStatus,
+  type WorkFormat,
+} from "@loreum/types";
 import { ArrowLeft, PenLine } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
@@ -14,11 +19,13 @@ import { LoadFailure } from "@/components/load-failure";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
 import { SignalDot } from "@/components/signal-panel";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
+import { countParts } from "@/components/storyboard/work-format";
 
 interface Manuscript {
   id: string;
   title: string;
   slug: string;
+  format: WorkFormat;
   wordCount: number;
   chapters: {
     id: string;
@@ -46,7 +53,8 @@ export default function ManuscriptPage() {
 
 /**
  * A work's scenes assembled into one continuous, read-only manuscript with
- * chapter headings and word counts; `?chapter=<id>` shows one chapter.
+ * chapter headings and word counts; `?chapter=<id>` shows one chapter. The
+ * work's format names the chapters.
  */
 function ManuscriptView() {
   const params = useRouteParams<{ slug: string; workSlug: string }>();
@@ -112,6 +120,8 @@ function ManuscriptView() {
     (sum, c) => sum + c.scenes.length,
     0,
   );
+  const { part } = WORK_FORMAT_RULES[manuscript.format];
+  const nouns = partNouns(manuscript.format);
   const single = chapterId ? manuscript.chapters[0] : null;
 
   return (
@@ -126,7 +136,7 @@ function ManuscriptView() {
         </Link>
         <p className="eyebrow mt-6 flex items-center gap-2.5 text-muted-foreground">
           <SignalDot />
-          {single ? `Chapter ${single.sequenceNumber}` : "Manuscript"}
+          {single ? `${part} ${single.sequenceNumber}` : "Manuscript"}
         </p>
         <h1 className="mt-3 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.08] tracking-[-0.035em]">
           {single ? single.title : manuscript.title}
@@ -136,7 +146,7 @@ function ManuscriptView() {
           {formatWords(manuscript.wordCount)} · {sceneCount}{" "}
           {sceneCount === 1 ? "scene" : "scenes"}
           {!single &&
-            ` · ${manuscript.chapters.length} ${manuscript.chapters.length === 1 ? "chapter" : "chapters"}`}
+            ` · ${countParts(manuscript.format, manuscript.chapters.length)}`}
         </p>
         {single && (
           <Link
@@ -150,7 +160,7 @@ function ManuscriptView() {
 
       {manuscript.chapters.length === 0 && (
         <p className="mt-10 text-muted-foreground">
-          This work has no chapters yet.
+          This work has no {nouns.many} yet.
         </p>
       )}
 
@@ -163,7 +173,7 @@ function ManuscriptView() {
           {!single && (
             <div className="mb-8">
               <p className="eyebrow text-muted-foreground">
-                Chapter {chapter.sequenceNumber} ·{" "}
+                {part} {chapter.sequenceNumber} ·{" "}
                 {formatWords(chapter.wordCount)}
               </p>
               <h2
@@ -180,7 +190,9 @@ function ManuscriptView() {
             </h2>
           )}
           {chapter.scenes.length === 0 && (
-            <p className="text-muted-foreground">No scenes in this chapter.</p>
+            <p className="text-muted-foreground">
+              No scenes in this {nouns.one}.
+            </p>
           )}
           {chapter.scenes.map((scene, i) => {
             const writeHref = `${base}/works/${manuscript.slug}/scenes/${scene.id}`;

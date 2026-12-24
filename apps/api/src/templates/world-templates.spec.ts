@@ -7,8 +7,11 @@ import {
   UpsertFieldSchemaDto,
 } from "../entity-field-schemas/field-schema";
 import type { TemplateField } from "@loreum/types";
-import { FIFTH_EDITION_CAMPAIGN } from "./fifth-edition-campaign";
-import { WORLD_TEMPLATES } from "./world-templates";
+import {
+  FIFTH_EDITION_CAMPAIGN,
+  FIFTH_EDITION_CAMPAIGN_WITHOUT_QUESTS,
+} from "./fifth-edition-campaign";
+import { FANTASY_NOVEL } from "./fantasy-novel";
 import { resolveFields } from "./templates.service";
 
 /** Ids for every custom type a template creates, as applying it would. */
@@ -23,9 +26,15 @@ function problems(dto: object): string[] {
   }).flatMap((error) => JSON.stringify(error.constraints ?? error.children));
 }
 
-describe.each(WORLD_TEMPLATES.map((t) => [t.key, t] as const))(
-  "the %s template",
-  (_key, template) => {
+const TEMPLATES = [
+  FIFTH_EDITION_CAMPAIGN,
+  FIFTH_EDITION_CAMPAIGN_WITHOUT_QUESTS,
+  FANTASY_NOVEL,
+];
+
+describe.each(TEMPLATES.map((t) => [t.key, t.version, t] as const))(
+  "the %s template, version %d",
+  (_key, _version, template) => {
     const typeIds = placeholderIds(template.customTypes.map((t) => t.key));
 
     it("defines custom types that pass the same checks as a request", () => {
@@ -110,17 +119,15 @@ describe("the 5e campaign template's sheets", () => {
   });
 
   it("leaves every other type's fields in the summary", () => {
-    const others = WORLD_TEMPLATES.flatMap((template) => [
+    const others = TEMPLATES.flatMap((template) => [
       ...Object.entries(template.builtInTypes)
         .filter(
-          ([type]) =>
-            !(template === FIFTH_EDITION_CAMPAIGN && type === "CHARACTER"),
+          ([type]) => !(template.key === "5e-campaign" && type === "CHARACTER"),
         )
         .flatMap(([, builtIn]) => builtIn.fields),
       ...template.customTypes
         .filter(
-          (t) =>
-            !(template === FIFTH_EDITION_CAMPAIGN && t.key === "creatures"),
+          (t) => !(template.key === "5e-campaign" && t.key === "creatures"),
         )
         .flatMap((t) => t.fields),
     ]);

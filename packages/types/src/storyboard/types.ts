@@ -1,6 +1,32 @@
 export type WorkStatus =
   "concept" | "outlining" | "drafting" | "revision" | "complete";
 
+/** What a work is. WORK_FORMAT_RULES names its parts. */
+export type WorkFormat = "NOVEL" | "FILM" | "TV_SEASON" | "GAME" | "CAMPAIGN";
+
+export interface WorkFormatRules {
+  /** The format's name. */
+  label: string;
+  /** What one part (a Chapter) is called, and several of them. */
+  part: string;
+  parts: string;
+}
+
+/** What a work's format changes: names only. The API and web app both read it. */
+export const WORK_FORMAT_RULES: Record<WorkFormat, WorkFormatRules> = {
+  NOVEL: { label: "Novel", part: "Chapter", parts: "Chapters" },
+  FILM: { label: "Film", part: "Act", parts: "Acts" },
+  TV_SEASON: { label: "TV season", part: "Episode", parts: "Episodes" },
+  GAME: { label: "Game", part: "Mission", parts: "Missions" },
+  CAMPAIGN: { label: "Campaign", part: "Adventure", parts: "Adventures" },
+};
+
+/** One part and several, as written inside a sentence: "episode", "episodes". */
+export function partNouns(format: WorkFormat): { one: string; many: string } {
+  const { part, parts } = WORK_FORMAT_RULES[format];
+  return { one: part.toLowerCase(), many: parts.toLowerCase() };
+}
+
 /** How far a scene's manuscript has come. */
 export type SceneDraftStatus = "outline" | "drafting" | "revising" | "final";
 
@@ -46,6 +72,7 @@ export interface Work {
   releaseOrder: number;
   synopsis: string | null;
   status: WorkStatus;
+  format: WorkFormat;
   /** Whether the public wiki shows the scenes' manuscript text. */
   publishManuscript: boolean;
   createdAt: string;
@@ -60,6 +87,7 @@ export interface WorkSummary {
   title: string;
   slug: string;
   status: WorkStatus;
+  format: WorkFormat;
   releaseOrder: number;
   chronologicalOrder: number;
 }

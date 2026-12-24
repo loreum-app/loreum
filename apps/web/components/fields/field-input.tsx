@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import type { CalculatedValues, FieldDefinition } from "@loreum/types";
+import {
+  QUEST_REF_TARGET,
+  type CalculatedValues,
+  type FieldDefinition,
+} from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { Textarea } from "@loreum/ui/textarea";
 import { Label } from "@loreum/ui/label";
@@ -75,6 +79,7 @@ const BUILT_IN_REF_NOUNS: Record<string, string> = {
   CHARACTER: "character",
   LOCATION: "location",
   ORGANIZATION: "organization",
+  [QUEST_REF_TARGET]: "quest",
 };
 
 /** The singular noun for an entity_ref field's target, e.g. "starship". */
@@ -380,6 +385,7 @@ export function FieldInput({
         sublabel: e.kind,
       }));
       const resolved = (entities ?? []).some((e) => e.id === text);
+      const quests = target === QUEST_REF_TARGET;
       const labelId = `${id}-label`;
       return (
         <div className="space-y-1" role="group" aria-labelledby={labelId}>
@@ -397,12 +403,19 @@ export function FieldInput({
             value={resolved ? text : ""}
             onValueChange={(v) => onChange(v || null)}
             placeholder={
-              entities === null ? "Loading entities..." : "Choose an entity"
+              entities === null
+                ? `Loading ${quests ? "quests" : "entities"}...`
+                : `Choose ${quests ? "a quest" : "an entity"}`
             }
             searchPlaceholder={`Search ${noun === "entity" ? "entities" : `${noun}s`}...`}
-            emptyMessage="No matching entities."
+            emptyMessage={`No matching ${quests ? "quests" : "entities"}.`}
             clearLabel={`Clear ${field.label.toLowerCase()}`}
-            onCreate={onCreateEntity && ((name) => onCreateEntity(field, name))}
+            // A quest is written on the Quests page.
+            onCreate={
+              !quests && onCreateEntity
+                ? (name) => onCreateEntity(field, name)
+                : undefined
+            }
             createLabel={`New ${noun}`}
             disabled={entities === null}
           />
@@ -410,7 +423,7 @@ export function FieldInput({
             <LegacyNote
               id={noteId}
               value={value}
-              hint="It doesn't match an entity in this world. Choose one to replace it."
+              hint={`It doesn't match ${quests ? "a quest" : "an entity"} in this world. Choose one to replace it.`}
             />
           )}
         </div>

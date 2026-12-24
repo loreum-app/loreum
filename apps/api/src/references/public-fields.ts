@@ -23,6 +23,9 @@ export const PUBLIC_REFERENCE_FIELDS = {
   Work: ["synopsis"],
   Chapter: [],
   Scene: ["description"],
+  // Quests aren't on the public wiki; see PLAYER_REFERENCE_WHERE.
+  Quest: [],
+  Conversation: [],
 } as const satisfies Record<SourceModel, readonly string[]>;
 
 /**
@@ -54,4 +57,13 @@ export const PUBLIC_REFERENCE_WHERE: Prisma.ContentReferenceWhereInput = {
         ...fields.map((field) => ({ field: { startsWith: `${field}.` } })),
       ],
     })),
+};
+
+/**
+ * Restricts a content_references query to fields a player reads: those the
+ * public wiki serves, and a quest's summary. Callers leave out quests that
+ * aren't shown to players, as they do any other hidden source.
+ */
+export const PLAYER_REFERENCE_WHERE: Prisma.ContentReferenceWhereInput = {
+  OR: [PUBLIC_REFERENCE_WHERE, { sourceModel: "Quest", field: "summary" }],
 };

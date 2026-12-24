@@ -37,6 +37,8 @@ const TARGET_MODELS = [
   { value: "WorkOutline", label: "Chapter and scene order" },
   { value: "Chapter", label: "Chapters" },
   { value: "Scene", label: "Scenes" },
+  { value: "Quest", label: "Quests" },
+  { value: "Conversation", label: "Conversations" },
   { value: "Tag", label: "Tags" },
   { value: "StyleGuide", label: "Style guide" },
   { value: "Project", label: "World settings" },

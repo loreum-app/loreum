@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { useProject } from "@/lib/project-context";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
-import type { Work as WorkBase } from "@loreum/types";
+import type { Work as WorkBase, WorkFormat } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -16,6 +16,10 @@ import {
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
+import {
+  DEFAULT_WORK_FORMAT,
+  WorkFormatPicker,
+} from "@/components/storyboard/work-format";
 
 type Work = WorkBase & { _count: { chapters: number } };
 
@@ -32,9 +36,13 @@ export function CreateWorkDialog({
   projectSlug,
   onCreated,
 }: CreateWorkDialogProps) {
+  const { project } = useProject();
+  const defaultFormat = DEFAULT_WORK_FORMAT[project.kind];
   const [title, setTitle] = useState("");
   const [synopsis, setSynopsis] = useState("");
   const [order, setOrder] = useState("1");
+  const [chosenFormat, setChosenFormat] = useState<WorkFormat | null>(null);
+  const format = chosenFormat ?? defaultFormat;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,9 +50,14 @@ export function CreateWorkDialog({
     setTitle("");
     setSynopsis("");
     setOrder("1");
+    setChosenFormat(null);
     setError(null);
   };
-  const dirty = title !== "" || synopsis !== "" || order !== "1";
+  const dirty =
+    title !== "" ||
+    synopsis !== "" ||
+    order !== "1" ||
+    format !== defaultFormat;
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -71,6 +84,7 @@ export function CreateWorkDialog({
             synopsis: synopsis.trim() || undefined,
             chronologicalOrder: orderNum,
             releaseOrder: orderNum,
+            format,
           }),
         },
       );
@@ -89,33 +103,32 @@ export function CreateWorkDialog({
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>New work</DialogTitle>
-            <DialogDescription>
-              Add a work to your story (book, game, screenplay, etc.)
-            </DialogDescription>
           </DialogHeader>
 
           <div className="mt-4 space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="work-title">Title</Label>
-              <Input
-                id="work-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="The Fellowship of the Ring"
-                autoFocus
-              />
+            <div className="flex gap-4">
+              <div className="min-w-0 flex-1 space-y-2">
+                <Label htmlFor="work-title">Title</Label>
+                <Input
+                  id="work-title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="The Fellowship of the Ring"
+                  autoFocus
+                />
+              </div>
+              <div className="w-24 shrink-0 space-y-2">
+                <Label htmlFor="work-order">Order</Label>
+                <Input
+                  id="work-order"
+                  type="number"
+                  value={order}
+                  onChange={(e) => setOrder(e.target.value)}
+                  min="1"
+                />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="work-order">Order</Label>
-              <Input
-                id="work-order"
-                type="number"
-                value={order}
-                onChange={(e) => setOrder(e.target.value)}
-                min="1"
-                className="w-24"
-              />
-            </div>
+            <WorkFormatPicker value={format} onChange={setChosenFormat} />
             <div className="space-y-2">
               <Label htmlFor="work-synopsis">Synopsis</Label>
               <ReferenceTextarea

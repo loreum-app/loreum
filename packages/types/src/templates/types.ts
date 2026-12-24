@@ -1,10 +1,11 @@
 import type { WorldKind } from "../members";
 import type { BuiltInEntityType } from "../entity-types";
-import type { FieldDefinition } from "../entity-types/types";
+import type { FieldDefinition, QUEST_REF_TARGET } from "../entity-types/types";
 import type { ProjectTheme, ProjectVisibility } from "../projects";
 
-/** The built-in or template-made type an entity_ref field offers. */
-export type TemplateRefTarget = BuiltInEntityType | { customType: string };
+/** The built-in or template-made type an entity_ref field offers, or quests. */
+export type TemplateRefTarget =
+  BuiltInEntityType | typeof QUEST_REF_TARGET | { customType: string };
 
 /**
  * A field as a template defines it: a FieldDefinition whose reference target
@@ -28,6 +29,8 @@ export interface TemplateCustomType {
    * and the public wiki. Left out, the sheet is shown.
    */
   showSheetOnWiki?: boolean;
+  /** True when the type's records are characters; see ItemType. */
+  actsAsCharacter?: boolean;
 }
 
 export interface TemplateBuiltInType {

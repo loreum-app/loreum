@@ -6,7 +6,12 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { promoteAfterDelete } from "../storyboard/scene-lists";
-import type { EntityLife, FormerSlug, RelabelInput } from "@loreum/types";
+import {
+  QUEST_REF_TARGET,
+  type EntityLife,
+  type FormerSlug,
+  type RelabelInput,
+} from "@loreum/types";
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
@@ -24,10 +29,10 @@ import {
   describeFields,
   fieldsForKind,
   FieldDefinition,
+  linkedIds,
   mapLinkValues,
   mergeCustomFields,
   readFieldSchema,
-  referencedEntityIds,
   typedLinkCells,
 } from "../entity-field-schemas/field-schema";
 import { assertLinkCellTypes } from "../entity-field-schemas/link-cell-types";
@@ -68,8 +73,10 @@ import {
   assertItemTypeInProject,
   assertMapInProject,
   assertOrganizationInProject,
+  assertQuestsInProject,
   resolveEntityRefs,
   resolveItemTypeRef,
+  resolveQuestRefs,
 } from "../common/utils/project-refs";
 import {
   assertMainNameNotAnOtherName,
@@ -459,7 +466,7 @@ export class EntitiesService {
       db,
       entity.projectId,
       sheet.fields,
-      referencedEntityIds(sheet.fields, sheet.values),
+      linkedIds(sheet.fields, sheet.values),
       visibility,
     );
     const formerSlugs = visibility.restricted
@@ -768,8 +775,9 @@ export class EntitiesService {
    * Merges custom field changes over the current values. Link values, of
    * entity_ref fields and table link cells, may name an entity by id or
    * current slug and are stored as ids, which stay valid when the entity is
-   * renamed. Every link must name an entity in the world, and a table link
-   * cell must name a record of its column's type while that type exists.
+   * renamed. Every link must name an entity in the world, or a quest for a
+   * field or column that refers to quests, and a table link cell must name a
+   * record of its column's type while that type exists.
    */
   private async mergeFieldValues(
     db: Tx,
@@ -780,19 +788,20 @@ export class EntitiesService {
     writer: Visibility,
     kind: string | null = null,
   ): Promise<Prisma.InputJsonValue> {
-    const refs = await resolveEntityRefs(
-      db,
-      projectId,
-      referencedEntityIds(schema, changes),
-    );
+    const written = linkedIds(schema, changes);
+    const entities = await resolveEntityRefs(db, projectId, written.entities);
+    const quests = await resolveQuestRefs(db, projectId, written.quests);
     // A link to a record the writer may not see reads as a link to nothing:
     // it is refused like an unknown slug, with the same message, before any
     // check that could tell the two apart (such as a link cell's type).
-    for (const [ref, id] of refs) if (writer.hides(id)) refs.delete(ref);
+    for (const refs of [entities, quests]) {
+      for (const [ref, id] of refs) if (writer.hides(id)) refs.delete(ref);
+    }
     const resolved = mapLinkValues(
       schema,
       changes,
-      (ref) => refs.get(ref) ?? ref,
+      (ref, target) =>
+        (target === QUEST_REF_TARGET ? quests : entities).get(ref) ?? ref,
     );
     const stored = (current as Record<string, unknown> | null) ?? {};
     // A pool maximum can read through a link, so pools written with a
@@ -803,25 +812,22 @@ export class EntitiesService {
         f.maxFormula !== undefined &&
         changes[f.key] !== undefined,
     );
-    const { links } = checksPoolMax
+    const { links: poolLinks } = checksPoolMax
       ? await loadLinkedRecords(
           db,
           projectId,
           schema,
-          [
-            ...referencedEntityIds(schema, stored),
-            ...referencedEntityIds(schema, resolved),
-          ],
+          linkedIds(schema, stored, resolved),
           writer,
         )
       : { links: undefined };
-    const merged = mergeCustomFields(schema, stored, resolved, kind, { links });
-    await assertEntitiesInProject(
-      db,
-      projectId,
-      referencedEntityIds(schema, resolved),
-      (id) => writer.hides(id),
-    );
+    const merged = mergeCustomFields(schema, stored, resolved, kind, {
+      links: poolLinks,
+    });
+    const links = linkedIds(schema, resolved);
+    const hidden = (id: string) => writer.hides(id);
+    await assertEntitiesInProject(db, projectId, links.entities, hidden);
+    await assertQuestsInProject(db, projectId, links.quests, hidden);
     await assertLinkCellTypes(db, projectId, typedLinkCells(schema, resolved));
     return merged as Prisma.InputJsonValue;
   }
@@ -1165,7 +1171,7 @@ export class EntitiesService {
       this.prisma,
       projectId,
       sheet.fields,
-      referencedEntityIds(sheet.fields, sheet.values),
+      linkedIds(sheet.fields, sheet.values),
       reader,
     );
     return describeFields(sheet.fields, sheet.values, entities, { links });

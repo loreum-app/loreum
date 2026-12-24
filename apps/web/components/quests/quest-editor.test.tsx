@@ -1,0 +1,439 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Quest } from "@loreum/types";
+import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
+import { WorldProvider } from "@/components/quests/test-world";
+import { applyChange } from "@/lib/quests/changes";
+import { quietRelay } from "@/lib/quests/test-fixtures";
+import { QuestEditor } from "./quest-editor";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push }),
+  usePathname: () => "/projects/reach/quests/the-quiet-relay",
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+  apiWithHistoryEntry: vi.fn(),
+}));
+
+const nothing = {
+  entities: new Map(),
+  events: new Map(),
+  conversations: new Map(),
+  parts: new Map(),
+};
+
+let stored: Quest;
+/** The bodies of the changes sent, in order. */
+let sent: unknown[];
+let refusal: ApiError | null;
+
+beforeEach(() => {
+  localStorage.clear();
+  push.mockClear();
+  // A phone, which shows the cards as a list.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width"),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  stored = quietRelay();
+  sent = [];
+  refusal = null;
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (options?.method === "POST") return undefined as never;
+    if (path.endsWith("/the-quiet-relay")) return stored as never;
+    if (path.endsWith("/storyboard")) return { works: [] } as never;
+    if (path.endsWith("/phrases")) {
+      return [
+        {
+          text: "The party has Sable’s cipher",
+          neededBy: [],
+          madeTrueBy: [
+            {
+              kind: "conversation",
+              id: "talk-fenn",
+              name: "Fenn asks for help",
+              slug: "fenn-asks-for-help",
+              part: { id: "line-takes", text: "Takes the job" },
+            },
+          ],
+        },
+      ] as never;
+    }
+    return [] as never;
+  });
+  vi.mocked(apiWithHistoryEntry).mockImplementation(async (path, options) => {
+    const body = JSON.parse(options!.body as string);
+    sent.push(body);
+    if (refusal) throw refusal;
+    stored = applyChange(
+      stored,
+      path.endsWith("/flow")
+        ? { kind: "flow", flow: body }
+        : { kind: "details", details: body },
+      nothing,
+    );
+    return { data: stored as never, historyEntryId: `entry-${sent.length}` };
+  });
+});
+
+async function renderEditor({ readOnly = false } = {}) {
+  render(
+    <WorldProvider readOnly={readOnly}>
+      <QuestEditor initial={stored} followAddress={() => undefined} />
+    </WorldProvider>,
+  );
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(expect.stringContaining("/phrases")),
+  );
+}
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+describe("a quest on a phone", () => {
+  it("lists every card in reading order with where its paths lead", async () => {
+    await renderEditor();
+    const list = screen.getByRole("list", { name: "Cards" });
+    expect(
+      Array.from(list.children, (item) =>
+        within(item as HTMLElement)
+          .getAllByRole("button")
+          .map((row) => row.textContent),
+      ),
+    ).toEqual([
+      [
+        "ConversationFenn asks for help",
+        "Takes the jobleads to Fly to Relay Nine",
+        "Asks for double payOnly if Persuasion 14 or higherleads to Fly to Relay Nine",
+        "Walks awayleads to Job refused",
+      ],
+      ["StepFly to Relay Nine", "Nextleads to The airlock is sealed"],
+      [
+        "ChoiceThe airlock is sealed",
+        "Cut the powerleads to Board in the dark",
+        "Answer the signalOnly if The party has Sable’s cipherleads to Sable on the channel",
+      ],
+      ["StepBoard in the dark", "Nextleads to Relay restored"],
+      [
+        "ConversationSable on the channel",
+        "Gives up the relayleads to Relay restored",
+        "Runsleads to Sable escapes",
+        "Offers a dealleads to Nowhere yet",
+      ],
+      ["EndingJob refused"],
+      ["EndingRelay restored"],
+      ["EndingSable escapes"],
+    ]);
+  });
+
+  it("saves a new title when the person leaves the field", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Fly out" } });
+    expect(sent).toEqual([]);
+    fireEvent.blur(title);
+
+    await waitFor(() =>
+      expect(sent).toEqual([{ nodes: [{ id: "fly", title: "Fly out" }] }]),
+    );
+  });
+
+  it("keeps typed text that couldn't be saved, and saves it on a second try", async () => {
+    refusal = new ApiError(500, null, "");
+    await renderEditor();
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "A long night in the dark" } });
+    fireEvent.blur(title);
+
+    const alert = await screen.findByRole("alert", { hidden: true });
+    expect(alert).toHaveTextContent("A long night in the dark");
+    expect(alert).toHaveTextContent(/^Couldn't save your latest changes\./);
+    refusal = null;
+    fireEvent.click(
+      within(alert).getByRole("button", {
+        name: "Save them again",
+        hidden: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(stored.nodes.find((node) => node.id === "fly")?.title).toBe(
+        "A long night in the dark",
+      ),
+    );
+    expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+  });
+
+  it("saves text after a pause in typing, while the field keeps it", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Step\s?Fly to Relay Nine$/));
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Fly out " } });
+    await waitFor(
+      () =>
+        expect(sent).toEqual([{ nodes: [{ id: "fly", title: "Fly out" }] }]),
+      { timeout: 3000 },
+    );
+    expect(title).toHaveValue("Fly out ");
+  });
+
+  it("shows the quest to players only once that is confirmed, and hides it at once", async () => {
+    stored = { ...stored, shownToPlayers: false };
+    await renderEditor();
+    fireEvent.click(button("Quest details"));
+    const shown = await screen.findByRole("switch");
+
+    fireEvent.click(shown);
+    const dialog = await screen.findByRole("dialog", {
+      name: /^Show "The Quiet Relay" to your/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: /^Show "The Quiet Relay"/ }),
+      ).toBeNull(),
+    );
+    expect(sent).toEqual([]);
+    expect(shown).not.toBeChecked();
+
+    fireEvent.click(shown);
+    fireEvent.click(await screen.findByRole("button", { name: /^Show to / }));
+    await waitFor(() => expect(sent).toEqual([{ shownToPlayers: true }]));
+
+    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { shownToPlayers: true },
+        { shownToPlayers: false },
+      ]),
+    );
+  });
+
+  it("says that the world has no works to be part of", async () => {
+    await renderEditor();
+    fireEvent.click(button("Quest details"));
+    fireEvent.click(await screen.findByLabelText("Part of"));
+    expect(
+      await screen.findByText("This world has no works yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("says where a condition becomes true", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Answer the signal/));
+
+    const place = await screen.findByText(/Becomes true in/);
+    expect(
+      within(place).getByRole("link", { name: "Fenn asks for help" }),
+    ).toHaveAttribute(
+      "href",
+      "/projects/reach/quests/conversations/fenn-asks-for-help",
+    );
+  });
+
+  it("doesn't call a condition a note while the world's phrases can't load", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.endsWith("/phrases")) throw new ApiError(500, null, "");
+      return (path.endsWith("/storyboard") ? { works: [] } : []) as never;
+    });
+    await renderEditor();
+    fireEvent.click(button(/^Asks for double pay/));
+
+    await screen.findByText(/Couldn't load everything to link/);
+    expect(screen.queryByText(/Nothing makes this true/)).toBeNull();
+  });
+
+  it("opens the path that leads nowhere yet, and connects it to a card", async () => {
+    await renderEditor();
+    fireEvent.click(button("1 path leads nowhere yet"));
+    fireEvent.click(await screen.findByRole("button", { name: "Leads to" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Relay restored/ }),
+    );
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          paths: [
+            {
+              id: expect.stringMatching(/^[a-z0-9]{24}$/),
+              fromNodeId: "sable",
+              toNodeId: "restored",
+              endingLineId: "line-deal",
+            },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it("deletes a card and offers to undo it", async () => {
+    await renderEditor();
+    fireEvent.click(button(/^Ending\s?Job refused$/));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete card" }),
+    );
+
+    expect(await screen.findByText("Card deleted.")).toBeInTheDocument();
+    expect(sent).toEqual([{ deleteNodeIds: ["refused"] }]);
+    expect(screen.queryByText("Job refused")).not.toBeInTheDocument();
+    stored = quietRelay();
+    fireEvent.click(
+      within(screen.getByRole("status")).getByRole("button", { name: "Undo" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: /^Ending\s?Job refused$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("puts a card back and says why when it can't be deleted", async () => {
+    refusal = new ApiError(403, null, "This world is read-only.");
+    await renderEditor();
+    fireEvent.click(button(/^Ending\s?Job refused$/));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete card" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't save your latest changes. This world is read-only.",
+    );
+    expect(button(/^Ending\s?Job refused$/)).toBeInTheDocument();
+  });
+
+  it("shows a read-only world's quest without anything to change it", async () => {
+    await renderEditor({ readOnly: true });
+    expect(screen.queryByRole("button", { name: "Add card" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    fireEvent.click(button(/^Answer the signal/));
+
+    const panel = await screen.findByRole("dialog");
+    await within(panel).findByText(/Becomes true in/);
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    expect(
+      within(panel)
+        .getAllByRole("button")
+        .map(
+          (control) =>
+            control.getAttribute("aria-label") ?? control.textContent,
+        ),
+    ).toEqual([
+      "Close panel",
+      "Cut the powerBoard in the dark",
+      "Answer the signal",
+    ]);
+  });
+});
+
+describe("a quest's flowchart", () => {
+  const TALK = "/projects/reach/quests/conversations/fenn-asks-for-help";
+
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("min-width"),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  /** Renders the quest and waits for the canvas, which loads by itself. */
+  async function renderFlowchart(options?: { readOnly?: boolean }) {
+    await renderEditor(options);
+    await waitFor(() => expect(cardOf("Fly to Relay Nine")).not.toBeNull());
+  }
+  /** The card on the canvas; its layout is not measured in a test. */
+  const card = (id: string) =>
+    document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!;
+  const cardOf = (title: string) =>
+    card(quietRelay().nodes.find((node) => node.title === title)!.id);
+  const menuItems = async () =>
+    (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+
+  it("opens a conversation when its card is double-clicked", async () => {
+    await renderFlowchart();
+    fireEvent.doubleClick(cardOf("Fly to Relay Nine"));
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.doubleClick(cardOf("Fenn asks for help"));
+    expect(push.mock.calls).toEqual([[TALK]]);
+  });
+
+  it("deletes the card that was right-clicked", async () => {
+    await renderFlowchart();
+    fireEvent.contextMenu(cardOf("Fly to Relay Nine"));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete card" }),
+    );
+    await waitFor(() => expect(sent).toEqual([{ deleteNodeIds: ["fly"] }]));
+  });
+
+  it("opens the same menu from the card's button", async () => {
+    await renderFlowchart();
+    fireEvent.click(
+      within(cardOf("Fenn asks for help")).getByLabelText(
+        "Actions for Fenn asks for help",
+      ),
+    );
+    expect(await menuItems()).toEqual(["Open conversation", "Delete card"]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open conversation" }),
+    );
+    expect(push.mock.calls).toEqual([[TALK]]);
+  });
+
+  it("offers the kinds of card to add on a right click of empty space", async () => {
+    await renderFlowchart();
+    fireEvent.contextMenu(document.querySelector(".react-flow__pane")!);
+    expect(await menuItems()).toEqual([
+      "Step",
+      "Choice",
+      "Conversation",
+      "Ending",
+    ]);
+  });
+
+  it("puts a new card where the person chose, even with little room above the next card", async () => {
+    await renderFlowchart();
+    // "Job refused" starts at 386, a little below the card's own height.
+    fireEvent.contextMenu(document.querySelector(".react-flow__pane")!, {
+      clientX: 300,
+      clientY: 320,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Step" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // The card's connection point is at the pointer, 38 below its top.
+    expect(sent[0]).toMatchObject({ nodes: [{ x: 300, y: 282 }] });
+  });
+
+  it("has no menu for a reader on a card without a conversation", async () => {
+    await renderFlowchart({ readOnly: true });
+    const step = cardOf("Fly to Relay Nine");
+    // True when nothing took the browser's own menu away.
+    expect(fireEvent.contextMenu(step)).toBe(true);
+    expect(within(step).queryByLabelText(/^Actions for/)).toBeNull();
+  });
+});

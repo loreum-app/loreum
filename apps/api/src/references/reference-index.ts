@@ -26,6 +26,8 @@ export const SOURCE_MODELS = [
   "Work",
   "Chapter",
   "Scene",
+  "Quest",
+  "Conversation",
 ] as const;
 export type SourceModel = (typeof SOURCE_MODELS)[number];
 
@@ -38,6 +40,7 @@ export const RENAMEABLE_MODELS = [
   "LoreArticle",
   "TimelineEvent",
   "ItemType",
+  "Quest",
 ] as const;
 export type RenameableModel = (typeof RENAMEABLE_MODELS)[number];
 
@@ -58,12 +61,14 @@ const SOURCE_FK: Record<SourceModel, string> = {
   Work: "workId",
   Chapter: "chapterId",
   Scene: "sceneId",
+  Quest: "questId",
+  Conversation: "conversationId",
 };
 
 export interface SourceText {
   field: string;
   text: string;
-  /** Not a field the public wiki serves (see PUBLIC_REFERENCE_FIELDS). */
+  /** Only authors read it: neither the public wiki nor a player sees it. */
   isPrivate: boolean;
 }
 
@@ -169,8 +174,58 @@ export async function readSourceTexts(
         }),
         ["description", "content", "styleNotes"],
       );
+    case "Quest": {
+      const row = await db.quest.findUnique({
+        where: { id },
+        select: {
+          summary: true,
+          notes: true,
+          shownToPlayers: true,
+          nodes: {
+            select: { id: true, description: true },
+            orderBy: { id: "asc" },
+          },
+        },
+      });
+      if (!row) return null;
+      return [
+        {
+          field: "summary",
+          text: row.summary ?? "",
+          isPrivate: !row.shownToPlayers,
+        },
+        { field: "notes", text: row.notes ?? "", isPrivate: true },
+        // Each card's description is its own field, "card.<id>".
+        ...row.nodes.map((node) => ({
+          field: `${CARD_FIELD}${node.id}`,
+          text: node.description ?? "",
+          isPrivate: true,
+        })),
+      ];
+    }
+    case "Conversation": {
+      const row = await db.conversation.findUnique({
+        where: { id },
+        select: {
+          notes: true,
+          lines: { select: { id: true, text: true }, orderBy: { id: "asc" } },
+        },
+      });
+      if (!row) return null;
+      return [
+        { field: "notes", text: row.notes ?? "", isPrivate: true },
+        ...row.lines.map((line) => ({
+          field: `${LINE_FIELD}${line.id}`,
+          text: line.text,
+          isPrivate: true,
+        })),
+      ];
+    }
   }
 }
+
+const CARD_FIELD = "card.";
+const LINE_FIELD = "line.";
 
 /** Writes new values for some of a source record's text fields. */
 export async function writeSourceTexts(
@@ -194,6 +249,10 @@ export async function writeSourceTexts(
   }
   if (model === "LoreArticle") {
     await writeLoreArticleTexts(db, id, values);
+    return;
+  }
+  if (model === "Quest" || model === "Conversation") {
+    await writeOwnAndPartTexts(db, model, id, values);
     return;
   }
   const delegate = {
@@ -237,6 +296,34 @@ async function writeLoreArticleTexts(
     data.infobox = infobox.map((fact) => ({ ...fact }));
   }
   await db.loreArticle.update({ where: { id }, data });
+}
+
+/** Writes a quest's or conversation's own texts and those of its parts. */
+async function writeOwnAndPartTexts(
+  db: Db,
+  model: "Quest" | "Conversation",
+  id: string,
+  values: Record<string, string>,
+): Promise<void> {
+  // Set by hand: a change to only a card or a line also changes the record.
+  const own: Record<string, string | Date> = { updatedAt: new Date() };
+  for (const [field, value] of Object.entries(values)) {
+    if (field.startsWith(CARD_FIELD)) {
+      await db.questNode.update({
+        where: { id: field.slice(CARD_FIELD.length) },
+        data: { description: value },
+      });
+    } else if (field.startsWith(LINE_FIELD)) {
+      await db.conversationLine.update({
+        where: { id: field.slice(LINE_FIELD.length) },
+        data: { text: value },
+      });
+    } else {
+      own[field] = value;
+    }
+  }
+  if (model === "Quest") await db.quest.update({ where: { id }, data: own });
+  else await db.conversation.update({ where: { id }, data: own });
 }
 
 function keysOf(target: string): { targetKey: string; nameKey: string | null } {
@@ -302,6 +389,7 @@ const BUILT_IN_PREFIXES: Record<string, PrefixMatcher> = {
   item: { kind: "ITEM" },
   lore: { kind: "LORE" },
   event: { kind: "EVENT" },
+  quest: { kind: "QUEST" },
 };
 
 export interface ProjectPrefixes {
@@ -366,6 +454,11 @@ export function referenceKeySql(column: Prisma.Sql): Prisma.Sql {
 /** Who is resolving: the world's owner sees secret names, the public does not. */
 export interface NameVisibility {
   includeSecretNames: boolean;
+  /**
+   * False where the answer is shown to someone while QUESTS_ENABLED is off:
+   * a link to a quest would lead to a page that answers 404.
+   */
+  includeQuests: boolean;
 }
 
 interface EntityTargetRow {
@@ -441,14 +534,14 @@ async function targetsMatching(
   db: Db,
   projectId: string,
   keys: string[],
-  { includeSecretNames }: NameVisibility,
+  { includeSecretNames, includeQuests }: NameVisibility,
   match: NameMatch,
 ): Promise<Map<string, TargetInfo[]>> {
   const byKey = new Map<string, TargetInfo[]>();
   if (!keys.length) return byKey;
   const unique = [...new Set(keys)];
 
-  const [entities, lore, events] = await Promise.all([
+  const [entities, lore, events, quests] = await Promise.all([
     db.$queryRaw<EntityTargetRow[]>`
       SELECT e."id", e."name", e."slug", e."type"::text AS "type", e."summary", e."imageUrl",
              i."itemTypeId", t."slug" AS "itemTypeSlug", t."name" AS "itemTypeName",
@@ -478,6 +571,13 @@ async function targetsMatching(
       WHERE "projectId" = ${projectId}
         AND ${match.sql(Prisma.sql`"name"`, unique)}
     `,
+    includeQuests
+      ? db.$queryRaw<QuestTargetRow[]>`
+      SELECT "id", "name", "slug", "summary" FROM "quests"
+      WHERE "projectId" = ${projectId}
+        AND ${match.sql(Prisma.sql`"name"`, unique)}
+    `
+      : [],
   ]);
 
   const add = (matchedName: string, info: TargetInfo) => {
@@ -494,6 +594,7 @@ async function targetsMatching(
   for (const e of entities) add(e.matchedName, entityTarget(e));
   for (const a of lore) add(a.title, loreTarget(a));
   for (const ev of events) add(ev.name, eventTarget(ev));
+  for (const quest of quests) add(quest.name, questTarget(quest));
   return byKey;
 }
 
@@ -555,6 +656,29 @@ function eventTarget(ev: {
   };
 }
 
+interface QuestTargetRow {
+  id: string;
+  name: string;
+  slug: string;
+  summary: string | null;
+}
+
+function questTarget(quest: QuestTargetRow): TargetInfo {
+  return {
+    model: "Quest",
+    id: quest.id,
+    name: quest.name,
+    slug: quest.slug,
+    kind: "QUEST",
+    itemTypeId: null,
+    itemTypeSlug: null,
+    itemTypeName: null,
+    summary: quest.summary,
+    imageUrl: null,
+    imageCrop: null,
+  };
+}
+
 /** Most suggestions a reference that names nothing gets. */
 const MAX_SUGGESTIONS = 5;
 /**
@@ -601,7 +725,7 @@ async function suggestTargets(
   db: Db,
   projectId: string,
   readings: Interpretation[],
-  { includeSecretNames }: NameVisibility,
+  { includeSecretNames, includeQuests }: NameVisibility,
 ): Promise<Map<string, TargetInfo[]>> {
   const chosen = new Map<string, Interpretation>();
   for (const reading of readings) {
@@ -629,7 +753,7 @@ async function suggestTargets(
   const distance = (name: Prisma.Sql) =>
     Prisma.sql`abs(char_length(${name}) - char_length(k."key"))`;
 
-  const [entities, lore, events] = await Promise.all([
+  const [entities, lore, events, quests] = await Promise.all([
     db.$queryRaw<(EntityTargetRow & SuggestionRow)[]>`
       SELECT k."id" AS "readingId", s.* FROM ${input}
       CROSS JOIN LATERAL (
@@ -690,6 +814,20 @@ async function suggestTargets(
         LIMIT ${MAX_SUGGESTIONS}
       ) s
     `,
+    includeQuests
+      ? db.$queryRaw<(QuestTargetRow & SuggestionRow)[]>`
+      SELECT k."id" AS "readingId", s.* FROM ${input}
+      CROSS JOIN LATERAL (
+        SELECT "id", "name", "slug", "summary", ${distance(Prisma.sql`"name"`)} AS "distance"
+        FROM "quests"
+        WHERE "projectId" = ${projectId}
+          AND (k."kind" IS NULL OR k."kind" = 'QUEST')
+          AND ${similar(Prisma.sql`"name"`)}
+        ORDER BY "distance", "name", "id"
+        LIMIT ${MAX_SUGGESTIONS}
+      ) s
+    `
+      : [],
   ]);
 
   const found = new Map<string, { info: TargetInfo; distance: number }[]>();
@@ -701,6 +839,9 @@ async function suggestTargets(
   for (const e of entities) add(e.readingId, e.distance, entityTarget(e));
   for (const a of lore) add(a.readingId, a.distance, loreTarget(a));
   for (const ev of events) add(ev.readingId, ev.distance, eventTarget(ev));
+  for (const quest of quests) {
+    add(quest.readingId, quest.distance, questTarget(quest));
+  }
   for (const [key, list] of found) {
     out.set(
       key,

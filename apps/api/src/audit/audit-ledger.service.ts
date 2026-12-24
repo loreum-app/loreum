@@ -50,6 +50,7 @@ import {
   DescribableEntry,
   DescribeContext,
   describeEntry,
+  formatSources,
   EntryDescription,
   entityRefValues,
 } from "./describe-entry";
@@ -93,8 +94,10 @@ import {
   Table,
   tryLockRenames,
   Tx,
+  updateViews,
   viewOf,
 } from "./record-snapshot";
+import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
 export type LedgerChange = "CREATE" | "UPDATE" | "DELETE";
@@ -579,7 +582,7 @@ export class AuditLedgerService {
               { dependents: false },
             );
     const before = input.before ?? null;
-    const beforeView = viewOf(before);
+    const [beforeView, afterView] = updateViews(before, after);
     const reversible =
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null);
@@ -592,7 +595,7 @@ export class AuditLedgerService {
         targetModel: input.model,
         targetId: input.targetId,
         beforeData: json(beforeView),
-        afterData: json(viewOf(after)),
+        afterData: json(afterView),
         restoreData: restoreDataFor(input.operation, before, beforeView, after),
         reversible,
         actorType: actor.type,
@@ -833,15 +836,46 @@ export class AuditLedgerService {
     for (const entry of entries) {
       for (const id of entityRefValues(entry, fieldSchemas)) referenced.add(id);
     }
-    const entities = referenced.size
-      ? await this.prisma.entity.findMany({
-          where: { projectId, id: { in: [...referenced] } },
-          select: { id: true, name: true },
-        })
-      : [];
+    const { workIds, chapterIds } = formatSources(entries);
+    const linked = {
+      where: { projectId, id: { in: [...referenced] } },
+      select: { id: true, name: true },
+    };
+    const [entities, quests, works] = await Promise.all([
+      referenced.size ? this.prisma.entity.findMany(linked) : [],
+      referenced.size ? this.prisma.quest.findMany(linked) : [],
+      workIds.length || chapterIds.length
+        ? this.prisma.work.findMany({
+            where: {
+              projectId,
+              OR: [
+                { id: { in: workIds } },
+                { chapters: { some: { id: { in: chapterIds } } } },
+              ],
+            },
+            select: {
+              id: true,
+              format: true,
+              chapters: {
+                where: { id: { in: chapterIds } },
+                select: { id: true },
+              },
+            },
+          })
+        : [],
+    ]);
     const context: DescribeContext = {
       fieldSchemas,
-      entityNames: new Map(entities.map((e) => [e.id, e.name])),
+      entityNames: new Map(
+        [...entities, ...quests].map((record) => [record.id, record.name]),
+      ),
+      formats: new Map(
+        works.flatMap(({ id, format, chapters }) =>
+          [id, ...chapters.map((c) => c.id)].map(
+            (key) => [key, format] as const,
+          ),
+        ),
+      ),
       usePronouns: project.usePronouns,
     };
     return entries.map((entry) => ({
@@ -979,7 +1013,12 @@ export class AuditLedgerService {
           projectId,
           ...(retained && { AND: [retained] }),
         },
-        select: { targetModel: true, targetId: true, operationId: true },
+        select: {
+          targetModel: true,
+          targetId: true,
+          operationId: true,
+          restoreData: true,
+        },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
       // Undoing a rename changes names and rewrites text like a rename does,
@@ -996,10 +1035,14 @@ export class AuditLedgerService {
         found.operationId === entryId
           ? await tx.ledgerEntry.findMany({
               where: { projectId, operationId: entryId, id: { not: entryId } },
-              select: { targetModel: true, targetId: true },
+              select: { targetModel: true, targetId: true, restoreData: true },
             })
           : [];
-      for (const ref of [found, ...members].sort(compareLockOrder)) {
+      const locked = [found, ...members].flatMap((ref) => [
+        ref,
+        ...conversationsOfCards(ref),
+      ]);
+      for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
@@ -1547,6 +1590,7 @@ function restoreDataFor(
   return compactForStorage(
     restore,
     beforeView,
+    operation === "UPDATE" ? after : null,
   ) as unknown as Prisma.InputJsonValue;
 }
 
@@ -1611,6 +1655,24 @@ export function compareLockOrder(
     (LOCK_RANK[a.targetModel] ?? 0) - (LOCK_RANK[b.targetModel] ?? 0) ||
     a.targetModel.localeCompare(b.targetModel) ||
     (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0)
+  );
+}
+
+/**
+ * The conversations of the cards an undo puts back. An undo locks them as a
+ * flowchart change does, so that deleting one at the same time is either
+ * seen by the undo's checks or refused because the card uses it.
+ */
+function conversationsOfCards(entry: {
+  targetModel: string;
+  restoreData: Prisma.JsonValue;
+}): { targetModel: string; targetId: string }[] {
+  if (entry.targetModel !== "Quest") return [];
+  const restore = entry.restoreData as unknown as StoredRestore | null;
+  return (restore?.rows.questNode ?? []).flatMap(({ conversationId }) =>
+    conversationId
+      ? [{ targetModel: "Conversation", targetId: String(conversationId) }]
+      : [],
   );
 }
 
@@ -1716,9 +1778,6 @@ function nameOfView(data: unknown): string | null {
   const view = data as Record<string, unknown> | null;
   return typeof view?.name === "string" ? view.name : null;
 }
-
-/** A [[link]], with its target and its optional shown text. */
-const LINK = /\[\[([^\]|]+)(\|[^\]]*)?\]\]/g;
 
 /**
  * Whether an entry is only a rewrite of links that a rename from `from` to
@@ -1841,13 +1900,13 @@ async function reverseEntry(
     await reindexRestored(tx, entry.projectId, restore);
   }
 
+  const [beforeView, afterView] = updateViews(
+    current,
+    await captureRecord(tx, ref, { dependents: false }),
+  );
   return tx.ledgerEntry.update({
     where: { id: undoEntry.id },
-    data: {
-      afterData: json(
-        viewOf(await captureRecord(tx, ref, { dependents: false })),
-      ),
-    },
+    data: { beforeData: json(beforeView), afterData: json(afterView) },
     omit: { restoreData: true },
   });
 }
@@ -2068,6 +2127,8 @@ const SOURCE_TABLES: Partial<Record<Table, [SourceModel, string]>> = {
   work: ["Work", "id"],
   chapter: ["Chapter", "id"],
   scene: ["Scene", "id"],
+  quest: ["Quest", "id"],
+  conversation: ["Conversation", "id"],
 };
 
 /** Rebuilds the reference index for every source record an undo put back. */

@@ -1,10 +1,14 @@
 import { formatFieldValue, isTableRows } from "@loreum/references";
-import type {
-  FieldDefinition,
-  TableRow,
-  HistoryChange,
-  HistoryOperation,
-  HistoryRecord,
+import {
+  partNouns,
+  QUEST_REF_TARGET,
+  WORK_FORMAT_RULES,
+  type FieldDefinition,
+  type TableRow,
+  type HistoryChange,
+  type HistoryOperation,
+  type HistoryRecord,
+  type WorkFormat,
 } from "@loreum/types";
 
 /**
@@ -20,6 +24,7 @@ type View = Record<string, unknown>;
 export interface DescribableEntry {
   operation: HistoryOperation;
   targetModel: string;
+  targetId: string;
   beforeData: unknown;
   afterData: unknown;
 }
@@ -30,8 +35,14 @@ export interface DescribeContext {
    * that type, a custom entity type's keyed by its id.
    */
   fieldSchemas: ReadonlyMap<string, FieldDefinition[]>;
-  /** Entity names by id, for entity_ref custom field values. */
+  /** Entity and quest names by id, for entity_ref custom field values. */
   entityNames: ReadonlyMap<string, string>;
+  /**
+   * Formats of works, by the work's id and by the ids of its chapters, for
+   * naming a work's parts. A work that is gone is absent, and its parts are
+   * called chapters.
+   */
+  formats: ReadonlyMap<string, WorkFormat>;
   /** The world's "Use pronouns" setting; while off, pronoun values are not reported. */
   usePronouns: boolean;
 }
@@ -79,7 +90,12 @@ type FieldSpec =
   | { type: "switch"; label: string; on: string; off: string }
   /** A reference stored as `<key>Id`, shown by the name stored under `<key>`. */
   | { type: "ref"; label: string; noun: string }
-  | { type: "list"; label: string; noun: [string, string] }
+  | {
+      type: "list";
+      label: string;
+      noun: [string, string];
+      hiddenWith?: string[];
+    }
   /** A change fully described by `summary`, with no values worth showing. */
   | { type: "other"; label: string; summary: string; hiddenWith?: string[] }
   | { type: "hidden" }
@@ -139,6 +155,12 @@ const WORK_STATUS: Options = {
   revision: "Revision",
   complete: "Complete",
 };
+const WORK_FORMAT: Options = Object.fromEntries(
+  Object.entries(WORK_FORMAT_RULES).map(([format, { label }]) => [
+    format,
+    label,
+  ]),
+);
 const DRAFT_STATUS: Options = {
   outline: "Outline",
   drafting: "Drafting",
@@ -166,6 +188,13 @@ const RELATIONSHIP_KIND: Options = {
   general: "General",
   membership: "Membership",
 };
+const QUEST_STATUS: Options = {
+  PLANNED: "Planned",
+  ACTIVE: "Active",
+  COMPLETED: "Completed",
+  FAILED: "Failed",
+  ABANDONED: "Abandoned",
+};
 const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
 
 const short = (
@@ -179,11 +208,22 @@ const ref = (label: string, noun: string): FieldSpec => ({
   label,
   noun,
 });
-const list = (label: string, one: string, many: string): FieldSpec => ({
+const list = (
+  label: string,
+  one: string,
+  many: string,
+  hiddenWith?: string[],
+): FieldSpec => ({
   type: "list",
   label,
   noun: [one, many],
+  hiddenWith,
 });
+const other = (
+  label: string,
+  summary: string,
+  hiddenWith?: string[],
+): FieldSpec => ({ type: "other", label, summary, hiddenWith });
 const POSITION_LABEL = "Position";
 const position: FieldSpec = {
   type: "other",
@@ -201,6 +241,12 @@ const sheetOnWiki: FieldSpec = {
   label: "Sheet on the public wiki",
   on: "Showed the sheet on the public wiki",
   off: "Hid the sheet from the public wiki",
+};
+const actsAsCharacter: FieldSpec = {
+  type: "switch",
+  label: "Are characters",
+  on: "Marked the type as characters",
+  off: "Stopped marking the type as characters",
 };
 
 /**
@@ -324,6 +370,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     status: short("Status", WORK_STATUS),
     chronologicalOrder: short("Chronological order"),
     releaseOrder: short("Release order"),
+    format: short("Format", WORK_FORMAT),
     publishManuscript: { type: "boolean", label: "Publish manuscript" },
     synopsis: long("Synopsis"),
   },
@@ -354,6 +401,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     description: long("Description"),
     fieldSchema: { type: "fieldSchema" },
     showSheetOnWiki: sheetOnWiki,
+    actsAsCharacter,
   },
   Tag: { name: short("Name"), color: short("Color") },
   Map: {
@@ -377,6 +425,46 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     height: hidden,
     imageUrl: hidden,
     gridSize: hidden,
+  },
+  Quest: {
+    name: short("Name"),
+    status: short("Status", QUEST_STATUS),
+    shownToPlayers: {
+      type: "boolean",
+      label: "Shown to players",
+      summaries: { on: "Showed it to players", off: "Hid it from players" },
+    },
+    giver: ref("Quest giver", "quest giver"),
+    location: ref("Location", "location"),
+    reward: short("Reward"),
+    recommendedLevel: short("Recommended level"),
+    chapter: ref("Part", "part"),
+    summary: long("Summary"),
+    notes: long("Notes"),
+    cards: list("Cards", "card", "cards"),
+    // A new, renamed, or deleted card changes its paths' text and every
+    // digest too, so those are reported only while the cards are the same.
+    paths: list("Paths", "path", "paths", ["cards"]),
+    cardDescriptions: other(
+      "Card description",
+      "Changed a card's description",
+      ["cards"],
+    ),
+    cardLinks: other("Card links", "Changed what a card links to", ["cards"]),
+    cardLayout: other("Layout", "Moved cards", ["cards"]),
+    pathOrder: other("Option order", "Reordered options", ["cards", "paths"]),
+    conditions: other("Conditions", "Changed conditions", ["cards", "paths"]),
+  },
+  Conversation: {
+    name: short("Name"),
+    notes: long("Notes"),
+    lines: list("Lines", "line", "lines"),
+    lineTexts: other("Line text", "Changed a line", ["lines"]),
+    lineDirections: other("Directions", "Changed how a line is said", [
+      "lines",
+    ]),
+    lineOrder: other("Line order", "Moved lines", ["lines"]),
+    conditions: other("Conditions", "Changed conditions", ["lines"]),
   },
   StyleGuide: {
     pov: short("Point of view", POV),
@@ -440,11 +528,12 @@ const MODEL_NOUN: Record<string, string> = {
   Plotline: "plotline",
   PlotPoint: "plot point",
   Work: "work",
-  Chapter: "chapter",
   Scene: "scene",
   ItemType: "entity type",
   Tag: "tag",
   Map: "map",
+  Quest: "quest",
+  Conversation: "conversation",
   StyleGuide: "style guide",
   Project: "project",
   WorkOutline: "work",
@@ -483,7 +572,55 @@ function nameIn(value: unknown): string | null {
   return text(value);
 }
 
-function recordOf(model: string, view: View): HistoryRecord {
+/** The ids that can find the format an entry's parts are named by. */
+function formatKeys(entry: DescribableEntry): string[] {
+  if (entry.targetModel === "WorkOutline") return [entry.targetId];
+  const field =
+    entry.targetModel === "Chapter"
+      ? "workId"
+      : entry.targetModel === "Scene"
+        ? "chapterId"
+        : null;
+  if (!field) return [];
+  return [asView(entry.afterData), asView(entry.beforeData)].flatMap(
+    (view) => text(view?.[field]) ?? [],
+  );
+}
+
+/**
+ * The ids of the works and chapters whose formats the entries need (see
+ * DescribeContext.formats).
+ */
+export function formatSources(entries: DescribableEntry[]): {
+  workIds: string[];
+  chapterIds: string[];
+} {
+  const ids = (scenes: boolean) => [
+    ...new Set(
+      entries
+        .filter((entry) => (entry.targetModel === "Scene") === scenes)
+        .flatMap(formatKeys),
+    ),
+  ];
+  return { workIds: ids(false), chapterIds: ids(true) };
+}
+
+function formatOf(
+  entry: DescribableEntry,
+  context: DescribeContext,
+): WorkFormat {
+  for (const id of formatKeys(entry)) {
+    const format = context.formats.get(id);
+    if (format) return format;
+  }
+  return "NOVEL";
+}
+
+function recordOf(
+  model: string,
+  view: View,
+  format: WorkFormat,
+): HistoryRecord {
   switch (model) {
     case "Entity":
       return {
@@ -502,6 +639,8 @@ function recordOf(model: string, view: View): HistoryRecord {
         name: from && to && label ? `${from} ${label} ${to}` : label,
       };
     }
+    case "Chapter":
+      return { kind: partNouns(format).one, name: text(view.title) };
     case "Scene":
       return { kind: "scene", name: text(view.title) ?? "Untitled scene" };
     case "EntityFieldSchema":
@@ -535,7 +674,8 @@ export function describeEntry(
   if (entry.targetModel === "BuiltInTypeAppearance") {
     return describeTypeColor(entry.operation, before, after);
   }
-  const record = recordOf(entry.targetModel, after ?? before ?? {});
+  const format = formatOf(entry, context);
+  const record = recordOf(entry.targetModel, after ?? before ?? {}, format);
   const subject = subjectOf(record);
 
   switch (entry.operation) {
@@ -558,7 +698,13 @@ export function describeEntry(
           changes: [],
         };
       }
-      const found = diffViews(entry.targetModel, before, after, context);
+      const found = diffViews(
+        entry.targetModel,
+        before,
+        after,
+        context,
+        format,
+      );
       return {
         record,
         summary: `Undid a change to ${subject}`,
@@ -568,7 +714,7 @@ export function describeEntry(
     case "UPDATE": {
       const found =
         before && after
-          ? diffViews(entry.targetModel, before, after, context)
+          ? diffViews(entry.targetModel, before, after, context, format)
           : [];
       return {
         record,
@@ -701,16 +847,28 @@ function hueName(hex: string): string | null {
 
 // ── Diff ──────────────────────────────────────────────────────────────────
 
+/** A model's field specs; a scene's chapter is called what its work calls one. */
+function fieldsOf(
+  model: string,
+  format: WorkFormat,
+): Record<string, FieldSpec> {
+  const specs = FIELDS[model] ?? {};
+  if (model !== "Scene") return specs;
+  const { part } = WORK_FORMAT_RULES[format];
+  return { ...specs, chapter: ref(part, partNouns(format).one) };
+}
+
 function diffViews(
   model: string,
   before: View,
   after: View,
   context: DescribeContext,
+  format: WorkFormat,
 ): Found[] {
-  const outline = diffOutline(model, before, after);
+  const outline = diffOutline(model, before, after, format);
   if (outline) return outline;
 
-  const specs = FIELDS[model] ?? {};
+  const specs = fieldsOf(model, format);
   const changed = (key: string) => !sameValue(before[key], after[key]);
   // A reference is stored as `<name>Id` beside the referenced record's name
   // under `<name>`; it is reported once, under `<name>`.
@@ -1021,8 +1179,8 @@ function schemaKeyOf(key: string, view: View): string | null {
 }
 
 /**
- * The entity ids an Entity entry's entity_ref custom values point at, so the
- * caller can look up their names for the context.
+ * The entity and quest ids an Entity entry's entity_ref custom values point
+ * at, so the caller can look up their names for the context.
  */
 export function entityRefValues(
   entry: DescribableEntry,
@@ -1056,6 +1214,11 @@ export function entityRefValues(
   return ids;
 }
 
+/** How a link to a record that is gone reads, by what the field refers to. */
+function deletedLink(target: string | undefined): string {
+  return target === QUEST_REF_TARGET ? "a deleted quest" : "a deleted entity";
+}
+
 function diffCustomFields(
   key: string,
   before: View,
@@ -1083,14 +1246,14 @@ function diffCustomFields(
     const field = byKey.get(fieldKey);
     const id = `customFields.${fieldKey}`;
     const label = field?.label ?? humanize(fieldKey);
-    const entity = (value: unknown) =>
+    const linked = (value: unknown) =>
       typeof value === "string" && value
-        ? (context.entityNames.get(value) ?? "a deleted entity")
+        ? (context.entityNames.get(value) ?? deletedLink(field?.entityTypeId))
         : null;
     switch (field?.type) {
       case "entity_ref":
         found.push(
-          valueChange(id, label, entity(from[fieldKey]), entity(to[fieldKey])),
+          valueChange(id, label, linked(from[fieldKey]), linked(to[fieldKey])),
         );
         break;
       case "table":
@@ -1145,7 +1308,7 @@ function diffTable(
     const column = columns.find((c) => c.key === key);
     if (column?.type === "entity_ref") {
       return typeof value === "string"
-        ? (context.entityNames.get(value) ?? "a deleted entity")
+        ? (context.entityNames.get(value) ?? deletedLink(column.entityTypeId))
         : null;
     }
     if (column) return formatFieldValue(column, value) || null;
@@ -1784,7 +1947,12 @@ function chapterTitles(chapters: string[]): string[] {
   return chapters.map((c) => c.replace(/ \([^()]*\)$/, ""));
 }
 
-function diffOutline(model: string, before: View, after: View): Found[] | null {
+function diffOutline(
+  model: string,
+  before: View,
+  after: View,
+  format: WorkFormat,
+): Found[] | null {
   const orderChange = (
     field: string,
     label: string,
@@ -1828,16 +1996,17 @@ function diffOutline(model: string, before: View, after: View): Found[] | null {
       const sorted = (items: string[]) => [...items].sort();
       const scenesMoved =
         !chaptersMoved || !sameValue(sorted(from), sorted(to));
+      const parts = partNouns(format).many;
       const what =
         chaptersMoved && scenesMoved
-          ? "chapters and scenes"
+          ? `${parts} and scenes`
           : chaptersMoved
-            ? "chapters"
+            ? parts
             : "scenes";
       const title = text(after.title) ?? text(before.title);
       return orderChange(
         "chapters",
-        "Chapters",
+        WORK_FORMAT_RULES[format].parts,
         title ? `Reordered the ${what} of ${title}` : `Reordered ${what}`,
       );
     }

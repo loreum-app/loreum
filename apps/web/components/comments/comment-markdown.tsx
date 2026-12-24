@@ -50,6 +50,9 @@ function wikiHref(worldSlug: string, target: ReferenceTarget): string {
       return worldPath(worldSlug, `/lore/${target.slug}`);
     case "TimelineEvent":
       return worldPath(worldSlug, `/timeline#event-${target.id}`);
+    case "Quest":
+      // Quests have no wiki page, and the public resolver returns none.
+      return worldPath(worldSlug);
   }
 }
 

@@ -40,6 +40,16 @@ async function idsOf(
         ...page,
         select: { id: true, projectId: true },
       });
+    case "Quest":
+      return prisma.quest.findMany({
+        ...page,
+        select: { id: true, projectId: true },
+      });
+    case "Conversation":
+      return prisma.conversation.findMany({
+        ...page,
+        select: { id: true, projectId: true },
+      });
     case "PlotPoint":
       return (
         await prisma.plotPoint.findMany({

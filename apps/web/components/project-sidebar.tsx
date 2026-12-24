@@ -40,6 +40,8 @@ import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { useBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
 import type { BuiltInEntityType, ItemTypeWithCount } from "@loreum/types";
 import { roleLabel, setupLabel, useMembership } from "@/lib/members";
+import { useQuestsAvailable } from "@/lib/quests/use-quests-available";
+import { QuestIcon } from "@/components/quests/icons";
 import {
   EditEntityTypeDialog,
   type EditableEntityType,
@@ -119,13 +121,17 @@ const builtInTypes: {
   },
 ];
 
-/** `authorsOnly`: the API refuses the section to players. */
+/**
+ * `authorsOnly`: the API refuses the section to players. `quests`: only some
+ * worlds have the section (see useQuestsAvailable).
+ */
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
   { icon: Clock, label: "Timeline", href: "timeline" },
   { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
   { icon: Map, label: "Storyboard", href: "storyboard", authorsOnly: true },
+  { icon: QuestIcon, label: "Quests", href: "quests", quests: true },
 ];
 
 export function ProjectSidebar({
@@ -140,6 +146,7 @@ export function ProjectSidebar({
   // A player, or an author viewing the world as one, sees only the sections
   // the API lets players read.
   const playerView = membership?.role === "PLAYER";
+  const hasQuests = useQuestsAvailable(projectSlug, project.kind);
   const basePath = `/projects/${projectSlug}`;
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -427,7 +434,11 @@ export function ProjectSidebar({
           <SidebarGroupLabel className="eyebrow">World</SidebarGroupLabel>
           <SidebarMenu>
             {otherNav
-              .filter((item) => !(playerView && item.authorsOnly))
+              .filter(
+                (item) =>
+                  !(playerView && item.authorsOnly) &&
+                  (hasQuests || !item.quests),
+              )
               .map((item) => {
                 const fullPath = `${basePath}/${item.href}`;
                 return (
@@ -545,6 +556,7 @@ export function ProjectSidebar({
         entityType={editingType}
         otherTypes={itemTypes.filter((t) => t.id !== editingType?.id)}
         startWithDelete={pendingDelete}
+        hasQuests={hasQuests}
         onUpdated={handleTypeUpdated}
         onDeleted={handleTypeDeleted}
       />

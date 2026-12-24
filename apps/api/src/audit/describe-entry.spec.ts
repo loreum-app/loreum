@@ -11,6 +11,7 @@ const noContext: DescribeContext = {
   fieldSchemas: new Map(),
   entityNames: new Map(),
   usePronouns: true,
+  formats: new Map(),
 };
 
 const ostin = {
@@ -32,7 +33,13 @@ function update(
   beforeData: Record<string, unknown>,
   afterData: Record<string, unknown>,
 ): DescribableEntry {
-  return { operation: "UPDATE", targetModel, beforeData, afterData };
+  return {
+    operation: "UPDATE",
+    targetModel,
+    targetId: "record-1",
+    beforeData,
+    afterData,
+  };
 }
 
 describe("describeEntry", () => {
@@ -43,6 +50,7 @@ describe("describeEntry", () => {
           {
             operation: "CREATE",
             targetModel: "Entity",
+            targetId: "record-1",
             beforeData: null,
             afterData: ostin,
           },
@@ -61,6 +69,7 @@ describe("describeEntry", () => {
           {
             operation: "DELETE",
             targetModel: "Entity",
+            targetId: "record-1",
             beforeData: { id: "loc1", name: "Saltmere", type: "LOCATION" },
             afterData: null,
           },
@@ -79,6 +88,7 @@ describe("describeEntry", () => {
           {
             operation: "CREATE",
             targetModel: "Entity",
+            targetId: "record-1",
             beforeData: null,
             afterData: {
               name: "Box",
@@ -98,6 +108,7 @@ describe("describeEntry", () => {
           {
             operation: "CREATE",
             targetModel: "Relationship",
+            targetId: "record-1",
             beforeData: null,
             afterData: {
               label: "commands",
@@ -126,6 +137,7 @@ describe("describeEntry", () => {
           {
             operation: "CREATE",
             targetModel: "Relationship",
+            targetId: "record-1",
             beforeData: null,
             afterData: {
               label: "commands",
@@ -149,6 +161,7 @@ describe("describeEntry", () => {
           {
             operation: "CREATE",
             targetModel: "StyleGuide",
+            targetId: "record-1",
             beforeData: null,
             afterData: { pov: "first" },
           },
@@ -539,6 +552,7 @@ describe("describeEntry", () => {
       fieldSchemas: new Map([["CHARACTER", schema]]),
       entityNames: new Map([["e-vell", "Mother Vell"]]),
       usePronouns: true,
+      formats: new Map(),
     };
 
     it("uses the schema's labels, entity names, and units", () => {
@@ -1191,6 +1205,19 @@ describe("describeEntry", () => {
       ).toBe("Showed the sheet on the public wiki");
     });
 
+    it("says a type was marked as characters", () => {
+      expect(
+        describeEntry(
+          update(
+            "ItemType",
+            { name: "Droids", actsAsCharacter: false },
+            { name: "Droids", actsAsCharacter: true },
+          ),
+          noContext,
+        ).summary,
+      ).toBe("Marked the type as characters");
+    });
+
     it("reports nothing for entries written before the switch existed", () => {
       expect(
         describeEntry(
@@ -1245,6 +1272,35 @@ describe("describeEntry", () => {
       ).toBe("Reordered the chapters of Book One");
     });
 
+    it("names the parts of a season episodes when they are reordered", () => {
+      expect(
+        describeEntry(
+          {
+            ...update(
+              "WorkOutline",
+              { title: "Season One", chapters: ["Pilot", "Finale"] },
+              { title: "Season One", chapters: ["Finale", "Pilot"] },
+            ),
+            targetId: "work-1",
+          },
+          { ...noContext, formats: new Map([["work-1", "TV_SEASON"]]) },
+        ),
+      ).toEqual({
+        record: { kind: "work", name: "Season One" },
+        summary: "Reordered the episodes of Season One",
+        changes: [
+          {
+            kind: "order",
+            field: "chapters",
+            label: "Episodes",
+            summary: "Reordered the episodes of Season One",
+            before: ["Pilot", "Finale"],
+            after: ["Finale", "Pilot"],
+          },
+        ],
+      });
+    });
+
     it("reports a lore category reorder", () => {
       expect(
         describeEntry(
@@ -1259,6 +1315,86 @@ describe("describeEntry", () => {
     });
   });
 
+  describe("parts of a work", () => {
+    const season: DescribeContext = {
+      ...noContext,
+      formats: new Map([
+        ["work-1", "TV_SEASON"],
+        ["chapter-1", "TV_SEASON"],
+        ["chapter-2", "TV_SEASON"],
+      ]),
+    };
+
+    it("calls a part by its work's word for one", () => {
+      expect(
+        describeEntry(
+          {
+            operation: "DELETE",
+            targetModel: "Chapter",
+            targetId: "chapter-1",
+            beforeData: { title: "Pilot", workId: "work-1" },
+            afterData: null,
+          },
+          season,
+        ),
+      ).toEqual({
+        record: { kind: "episode", name: "Pilot" },
+        summary: "Deleted episode Pilot",
+        changes: [],
+      });
+    });
+
+    it("calls a part a chapter when its work is gone", () => {
+      expect(
+        describeEntry(
+          {
+            operation: "CREATE",
+            targetModel: "Chapter",
+            targetId: "chapter-1",
+            beforeData: null,
+            afterData: { title: "Pilot", workId: "work-1" },
+          },
+          noContext,
+        ).summary,
+      ).toBe("Created chapter Pilot");
+    });
+
+    it("names the part a scene moved to by the work's format", () => {
+      expect(
+        describeEntry(
+          update(
+            "Scene",
+            { title: "Airlock", chapterId: "chapter-1", chapter: "Pilot" },
+            { title: "Airlock", chapterId: "chapter-2", chapter: "Finale" },
+          ),
+          season,
+        ).changes,
+      ).toEqual([
+        {
+          kind: "value",
+          field: "chapter",
+          label: "Episode",
+          summary: "Changed episode from Pilot to Finale",
+          before: "Pilot",
+          after: "Finale",
+        },
+      ]);
+    });
+
+    it("names the formats a work changed between", () => {
+      expect(
+        describeEntry(
+          update(
+            "Work",
+            { title: "Season One", format: "NOVEL" },
+            { title: "Season One", format: "TV_SEASON" },
+          ),
+          noContext,
+        ).summary,
+      ).toBe("Changed format from Novel to TV season");
+    });
+  });
+
   describe("undo entries", () => {
     it("lists what an undo of an update put back", () => {
       expect(
@@ -1266,6 +1402,7 @@ describe("describeEntry", () => {
           {
             operation: "UNDO",
             targetModel: "Entity",
+            targetId: "record-1",
             beforeData: { ...ostin, status: "deceased" },
             afterData: ostin,
           },
@@ -1293,6 +1430,7 @@ describe("describeEntry", () => {
           {
             operation: "UNDO",
             targetModel: "Entity",
+            targetId: "record-1",
             beforeData: ostin,
             afterData: null,
           },
@@ -1304,6 +1442,7 @@ describe("describeEntry", () => {
           {
             operation: "UNDO",
             targetModel: "Entity",
+            targetId: "record-1",
             beforeData: null,
             afterData: ostin,
           },
@@ -1327,6 +1466,7 @@ describe("describeEntry", () => {
           {
             operation: "CREATE",
             targetModel: "BuiltInTypeAppearance",
+            targetId: "record-1",
             beforeData: null,
             afterData: characterColor("#ef4444"),
           },
@@ -1406,6 +1546,7 @@ describe("describeEntry", () => {
           {
             operation: "UNDO",
             targetModel: "BuiltInTypeAppearance",
+            targetId: "record-1",
             beforeData: {
               ...characterColor("#f97316"),
               entityType: "LOCATION",

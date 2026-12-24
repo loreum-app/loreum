@@ -53,6 +53,11 @@ export async function nameOf(
           })
         )?.name ?? null
       );
+    case "Quest":
+      return (
+        (await db.quest.findUnique({ where: { id }, select: { name: true } }))
+          ?.name ?? null
+      );
   }
 }
 
@@ -93,6 +98,8 @@ function ownPrefix(target: TargetInfo): string {
       return "Lore";
     case "EVENT":
       return "Event";
+    case "QUEST":
+      return "Quest";
   }
 }
 
@@ -145,11 +152,13 @@ export async function planRenameRewrites(
     }
   } else {
     // Secret names count: the rewrite keeps the owner's references right.
+    // So do quests, even while they are off, so that links read the same
+    // once they are on again.
     const targets = await targetsByKeys(
       db,
       rename.projectId,
       [referenceKey(rename.to), oldKey],
-      { includeSecretNames: true },
+      { includeSecretNames: true, includeQuests: true },
     );
     const renamed = (targets.get(referenceKey(rename.to)) ?? []).find(
       (t) => t.id === rename.targetId,

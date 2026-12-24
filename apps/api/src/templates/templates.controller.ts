@@ -6,7 +6,7 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateProjectDto } from "../projects/dto/create-project.dto";
 import { TemplatesService } from "./templates.service";
-import { findTemplate, summarize, WORLD_TEMPLATES } from "./world-templates";
+import { summarize } from "./world-templates";
 
 @ApiTags("Templates")
 @Controller("templates")
@@ -18,7 +18,7 @@ export class TemplatesController {
   @Get()
   @ApiOperation({ summary: "List the world templates" })
   findAll() {
-    return WORLD_TEMPLATES.map(summarize);
+    return this.templates.list().map(summarize);
   }
 
   @Get(":key")
@@ -27,7 +27,7 @@ export class TemplatesController {
       "Get a world template: its types, fields, tags, relationships, and calendar",
   })
   findOne(@Param("key") key: string) {
-    return findTemplate(key);
+    return this.templates.find(key);
   }
 
   @Post(":key/worlds")

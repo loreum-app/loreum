@@ -9,7 +9,7 @@
     "build": "tsc",
     "check-types": "tsc --noEmit",
     "dev": "tsc --watch",
-    "test": "tsc -p tsconfig.test.json && node --test test-dist/"
+    "test": "tsc -p tsconfig.test.json && node --test \"test-dist/**/*.test.js\""
   },
   "devDependencies": {
     "@loreum/typescript-config": "workspace:*",

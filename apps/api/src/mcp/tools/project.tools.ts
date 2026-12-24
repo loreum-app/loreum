@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PROJECT_THEMES } from "../../projects/dto/project-theme";
 import { WORLD_KINDS } from "../../projects/dto/update-project.dto";
 import { ProjectsService } from "../../projects/projects.service";
-import { SEARCH_KINDS, SearchService } from "../../search/search.service";
+import { searchKinds, SearchService } from "../../search/search.service";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
 import { BuiltInTypesService } from "../../built-in-types/built-in-types.service";
 import { BUILT_IN_ENTITY_TYPES } from "../../common/utils/built-in-entity-type";
@@ -10,7 +10,11 @@ import {
   TYPE_COLOR_MESSAGE,
   TYPE_COLOR_PATTERN,
 } from "../../common/validation/type-color";
-import { fieldDefinitionSchema, showSheetOnWikiArg } from "./entity.tools";
+import {
+  actsAsCharacterArg,
+  fieldDefinitionSchema,
+  showSheetOnWikiArg,
+} from "./entity.tools";
 import { TagsService } from "../../tags/tags.service";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
@@ -38,8 +42,10 @@ export function registerProjectTools(
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
     tags: TagsService;
+    questsEnabled: boolean;
   },
 ) {
+  const kinds = searchKinds(deps.questsEnabled);
   reg.tool(
     "get_project",
     {
@@ -56,8 +62,7 @@ export function registerProjectTools(
     "search_project",
     {
       title: "Search the world",
-      description:
-        "Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, and story scenes. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.",
+      description: `Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, ${deps.questsEnabled ? "story scenes, quests, and conversations" : "and story scenes"}. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.`,
       access: "read",
       input: z.object({
         query: z
@@ -66,10 +71,10 @@ export function registerProjectTools(
           .max(200)
           .describe("Text to search for (case-insensitive)"),
         types: z
-          .array(z.enum(SEARCH_KINDS))
+          .array(z.enum(kinds))
           .optional()
           .describe(
-            "Restrict to content kinds. Default: all of entity, lore, timeline, scene",
+            `Restrict to content kinds. Default: all of ${kinds.join(", ")}`,
           ),
         limit: limitArg(25, 100),
       }),
@@ -222,6 +227,7 @@ export function registerProjectWriteTools(
         color: typeColorArg.optional(),
         fieldSchema: typeFieldSchemaArg,
         showSheetOnWiki: showSheetOnWikiArg,
+        actsAsCharacter: actsAsCharacterArg,
       }),
     },
     async (input) =>
@@ -232,7 +238,7 @@ export function registerProjectWriteTools(
     "update_entity_type",
     {
       description:
-        "Rename a custom entity type or change its description, icon, color, field schema, or whether the public wiki shows its sheet. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
+        "Rename a custom entity type or change its description, icon, color, field schema, whether the public wiki shows its sheet, or whether its records are characters. Renaming changes the type's slug. Only the fields you pass are changed; fieldSchema replaces the whole schema, and values of removed fields stay on entities until cleared.",
       input: z.object({
         slug: z.string().describe("Current slug of the type to update"),
         name: z.string().min(1).max(50).optional(),
@@ -245,6 +251,7 @@ export function registerProjectWriteTools(
         color: typeColorArg.optional(),
         fieldSchema: typeFieldSchemaArg,
         showSheetOnWiki: showSheetOnWikiArg,
+        actsAsCharacter: actsAsCharacterArg,
       }),
     },
     async ({ slug, ...dto }) =>

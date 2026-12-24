@@ -33,8 +33,12 @@ import {
   type EvaluateOptions,
   type LinkedType,
 } from "@loreum/references";
+import {
+  QUEST_REF_TARGET,
+  WORLD_KIND_RULES,
+  type BuiltInEntityType,
+} from "@loreum/types";
 import type {
-  BuiltInEntityType,
   FieldDefinition,
   FieldPlacement,
   FieldType,
@@ -187,7 +191,7 @@ export class TableColumnDto implements TableColumn {
 
   @ApiPropertyOptional({
     description:
-      'entity_ref columns: the type of record a cell links to, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id or slug (stored as its id)',
+      'entity_ref columns: the type of record a cell links to, "CHARACTER", "LOCATION", "ORGANIZATION", "QUEST" in a world with quests, or a custom type id or slug (stored as its id)',
   })
   @IsOptional()
   @IsString()
@@ -264,7 +268,7 @@ export class FieldDefinitionDto implements FieldDefinition {
 
   @ApiPropertyOptional({
     description:
-      'entity_ref only: the entities the picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", or a custom type id or slug (stored as its id)',
+      'entity_ref only: the records the picker offers, "CHARACTER", "LOCATION", "ORGANIZATION", "QUEST" in a world with quests, or a custom type id or slug (stored as its id)',
   })
   @IsOptional()
   @IsString()
@@ -799,7 +803,9 @@ async function loadLinkableTypes(
   ids?: readonly string[],
 ): Promise<LinkableType[]> {
   const builtIn = BUILT_IN_REF_TYPES.filter((t) => !ids || ids.includes(t));
-  const custom = ids?.filter((id) => !BUILT_IN_REF_TYPES.includes(id));
+  const custom = ids?.filter(
+    (id) => !BUILT_IN_REF_TYPES.includes(id) && id !== QUEST_REF_TARGET,
+  );
   const [schemaRows, itemTypes] = await Promise.all([
     builtIn.length
       ? db.entityFieldSchema.findMany({
@@ -830,7 +836,62 @@ async function loadLinkableTypes(
       name: type.name,
       fields: readFieldSchema(type.fieldSchema),
     })),
+    // Quests have no custom fields, so no formula can read one.
+    ...(ids?.includes(QUEST_REF_TARGET)
+      ? [{ entityTypeId: QUEST_REF_TARGET, name: "Quests", fields: [] }]
+      : []),
   ];
+}
+
+/**
+ * Refuses a new reference to quests in a world that can't have them: its
+ * kind has none, or quests are turned off on this server.
+ */
+async function assertCanReferToQuests(
+  db: Prisma.TransactionClient,
+  projectId: string,
+  questsEnabled: boolean,
+  subject: string,
+): Promise<void> {
+  if (questsEnabled) {
+    const { kind } = await db.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { kind: true },
+    });
+    if (WORLD_KIND_RULES[kind].hasQuests) return;
+  }
+  throw new BadRequestException(
+    `${subject} refers to quests, which this world doesn't have.`,
+  );
+}
+
+/**
+ * The first field or column that refers to quests and didn't in the stored
+ * schema, named for an error message, or null.
+ */
+function newQuestReference(
+  fields: readonly FieldDefinition[],
+  stored: readonly FieldDefinition[],
+): string | null {
+  for (const field of fields) {
+    const before = stored.find((f) => f.key === field.key);
+    if (
+      field.entityTypeId === QUEST_REF_TARGET &&
+      before?.entityTypeId !== QUEST_REF_TARGET
+    ) {
+      return `Field "${field.key}"`;
+    }
+    for (const column of field.columns ?? []) {
+      if (
+        column.entityTypeId === QUEST_REF_TARGET &&
+        before?.columns?.find((c) => c.key === column.key)?.entityTypeId !==
+          QUEST_REF_TARGET
+      ) {
+        return `Column "${column.key}" of table "${field.key}"`;
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -871,7 +932,8 @@ async function assertRemovedFieldsUnread(
  * field or a table column, as an id. An `entityTypeId` may give a custom
  * type's current slug instead of its id, and a legacy `entityTypeSlug` is
  * converted to the built-in type or the project's custom type it names. A new
- * target must be a built-in type or a custom type in the project; a target
+ * target must be a built-in type, a custom type in the project, or
+ * QUEST_REF_TARGET in a world that can have quests; a target
  * already stored for the same field or column is kept even if its type was
  * deleted since, so the schema stays saveable (the picker then offers any
  * entity).
@@ -888,8 +950,14 @@ export async function prepareFieldSchema(
   stored: FieldDefinition[],
   kinds: readonly string[] = [],
   owner?: SchemaOwner,
+  /** Whether quests are on (QUESTS_ENABLED); needed to refer to them. */
+  questsEnabled = false,
 ): Promise<FieldDefinition[]> {
   assertValidFieldSchema(fields, stored);
+  const questReference = newQuestReference(fields, stored);
+  if (questReference !== null) {
+    await assertCanReferToQuests(db, projectId, questsEnabled, questReference);
+  }
   for (const field of fields) {
     if (field.kind !== undefined && !kinds.includes(field.kind.trim())) {
       throw new BadRequestException(
@@ -899,7 +967,9 @@ export async function prepareFieldSchema(
   }
 
   const isCustomTarget = (target: string | undefined) =>
-    target !== undefined && !BUILT_IN_REF_TYPES.includes(target);
+    target !== undefined &&
+    !BUILT_IN_REF_TYPES.includes(target) &&
+    target !== QUEST_REF_TARGET;
   const needsLookup = fields.some(
     (f) =>
       (f.entityTypeSlug !== undefined &&
@@ -920,7 +990,7 @@ export async function prepareFieldSchema(
     storedTarget: string | undefined,
     subject: string,
   ): string => {
-    if (BUILT_IN_REF_TYPES.includes(target)) return target;
+    if (!isCustomTarget(target)) return target;
     if (customTypes.some((t) => t.id === target)) return target;
     const bySlug = customTypes.find((t) => t.slug === target);
     if (bySlug) return bySlug.id;
@@ -1074,7 +1144,7 @@ function checkValue(field: FieldDefinition, value: unknown): string | null {
     case "entity_ref":
       return typeof value === "string" && value.length > 0
         ? null
-        : `must be an entity id, got ${describeValue(value)}`;
+        : `must be ${field.entityTypeId === QUEST_REF_TARGET ? "a quest" : "an entity"} id, got ${describeValue(value)}`;
     case "dice":
       return typeof value === "string" && DICE_PATTERN.test(value.trim())
         ? null
@@ -1415,28 +1485,31 @@ function mergeTable(
 /**
  * Link values in a write, by id or slug, replaced with what `resolve` gives:
  * entity_ref fields and the link cells of tables, in a list of rows or in
- * row changes. Returns new objects; the caller's changes are left as they
+ * row changes. `resolve` also gets what the field or column refers to (its
+ * entityTypeId). Returns new objects; the caller's changes are left as they
  * were.
  */
 export function mapLinkValues(
   schema: readonly FieldDefinition[],
   changes: Record<string, unknown>,
-  resolve: (ref: string) => string,
+  resolve: (ref: string, target: string | undefined) => string,
 ): Record<string, unknown> {
   const byKey = new Map(schema.map((f) => [f.key, f]));
   const mapRow = (field: FieldDefinition, row: unknown): unknown => {
     if (!isPlainObject(row) || !isPlainObject(row.cells)) return row;
-    const links = new Set(
+    const links = new Map(
       (field.columns ?? [])
         .filter((c) => c.type === "entity_ref")
-        .map((c) => c.key),
+        .map((c) => [c.key, c.entityTypeId]),
     );
     return {
       ...row,
       cells: Object.fromEntries(
         Object.entries(row.cells).map(([key, cell]) => [
           key,
-          links.has(key) && typeof cell === "string" ? resolve(cell) : cell,
+          links.has(key) && typeof cell === "string"
+            ? resolve(cell, links.get(key))
+            : cell,
         ]),
       ),
     };
@@ -1445,7 +1518,7 @@ export function mapLinkValues(
     Object.entries(changes).map(([key, value]) => {
       const field = byKey.get(key);
       if (field?.type === "entity_ref" && typeof value === "string") {
-        return [key, resolve(value)];
+        return [key, resolve(value, field.entityTypeId)];
       }
       if (field?.type !== "table") return [key, value];
       if (Array.isArray(value)) {
@@ -1481,8 +1554,8 @@ export interface LinkCell {
 }
 
 /**
- * The link cells a write sets in table columns limited to one type, so the
- * caller can check each linked record is of that type.
+ * The link cells a write sets in table columns limited to one entity type,
+ * so the caller can check each linked entity is of that type.
  */
 export function typedLinkCells(
   schema: readonly FieldDefinition[],
@@ -1492,7 +1565,10 @@ export function typedLinkCells(
   for (const field of schema) {
     if (field.type !== "table") continue;
     const typed = (field.columns ?? []).filter(
-      (c) => c.type === "entity_ref" && c.entityTypeId !== undefined,
+      (c) =>
+        c.type === "entity_ref" &&
+        c.entityTypeId !== undefined &&
+        c.entityTypeId !== QUEST_REF_TARGET,
     );
     if (!typed.length) continue;
     for (const cells of writtenCells(changes[field.key])) {
@@ -1629,38 +1705,46 @@ export function mergeCustomFields(
   return merged;
 }
 
+/** What link values point at: entities, and quests for QUEST_REF_TARGET. */
+export interface LinkedIds {
+  entities: string[];
+  quests: string[];
+}
+
 /**
- * The entity ids that the non-null link values in `values` point at: of
- * entity_ref fields, and of link cells in tables, given as stored rows or as
- * row changes.
+ * What the non-null link values in each of `values` point at: of entity_ref
+ * fields, and of link cells in tables, given as stored rows or as row
+ * changes. Ids, or slugs where a write gives them.
  */
-export function referencedEntityIds(
+export function linkedIds(
   schema: readonly FieldDefinition[],
-  values: Record<string, unknown>,
-): string[] {
-  const ids: string[] = [];
+  ...values: Record<string, unknown>[]
+): LinkedIds {
+  const entities = new Set<string>();
+  const quests = new Set<string>();
+  const add = (link: { entityTypeId?: string }, value: unknown) => {
+    if (typeof value !== "string" || !value) return;
+    (link.entityTypeId === QUEST_REF_TARGET ? quests : entities).add(value);
+  };
   for (const field of schema) {
-    const value = values[field.key];
-    if (field.type === "entity_ref" && typeof value === "string" && value) {
-      ids.push(value);
-    }
-    if (field.type !== "table") continue;
     const links = (field.columns ?? []).filter((c) => c.type === "entity_ref");
-    if (!links.length) continue;
-    for (const cells of writtenCells(value)) {
-      for (const column of links) {
-        const cell = cells[column.key];
-        if (typeof cell === "string" && cell) ids.push(cell);
+    for (const record of values) {
+      const value = record[field.key];
+      if (field.type === "entity_ref") add(field, value);
+      if (field.type !== "table" || !links.length) continue;
+      for (const cells of writtenCells(value)) {
+        for (const column of links) add(column, cells[column.key]);
       }
     }
   }
-  return [...new Set(ids)];
+  return { entities: [...entities], quests: [...quests] };
 }
 
 export interface FieldEntityRef {
   id: string;
   name: string;
   slug: string;
+  /** The entity's type, or QUEST_REF_TARGET for a quest. */
   type: string;
 }
 
@@ -1682,7 +1766,7 @@ export interface DescribedField {
   unit?: string;
   min?: number;
   max?: number;
-  /** For an entity_ref value that resolves to an entity in the project. */
+  /** For an entity_ref value that resolves to an entity or quest in the project. */
   entity?: FieldEntityRef;
   /** A table's rows, in order, each cell described. */
   rows?: DescribedRow[];

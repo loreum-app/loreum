@@ -7,8 +7,8 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
-import type { Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import type { Project, WorldKind } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import WorkDetailPage from "./page";
@@ -43,6 +43,7 @@ const work = {
   slug: "the-drowned-bell",
   synopsis: "A bell rings under the bay.",
   status: "drafting",
+  format: "NOVEL",
   chronologicalOrder: 1,
   releaseOrder: 1,
   publishManuscript: false,
@@ -72,11 +73,19 @@ const project: Project = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+/** Only a game's world has quests. */
+let worldKind: WorldKind = "STORY";
+
 /** Renders inside the project layout, which provides the project. */
 function render(ui: React.ReactElement) {
   return renderInDocument(ui, {
     wrapper: ({ children }) => (
-      <ProjectProvider value={{ project, setProject: () => {} }}>
+      <ProjectProvider
+        value={{
+          project: { ...project, kind: worldKind },
+          setProject: () => {},
+        }}
+      >
         {children}
       </ProjectProvider>
     ),
@@ -146,10 +155,73 @@ async function renderPage() {
 beforeEach(() => {
   window.localStorage.clear();
   route.workSlug = "the-drowned-bell";
+  worldKind = "STORY";
   router.replace.mockReset();
   router.push.mockReset();
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(serve as typeof api);
+});
+
+describe("quests in the outline", () => {
+  const part = (chapterId: string) => ({
+    chapterId,
+    title: "A part",
+    workTitle: "A work",
+    workSlug: "a-work",
+  });
+  const quests = [
+    {
+      id: "q1",
+      name: "First Berth",
+      slug: "first-berth",
+      part: part("chapter-1"),
+    },
+    { id: "q2", name: "Elsewhere", slug: "elsewhere", part: part("chapter-9") },
+    { id: "q3", name: "Unplaced", slug: "unplaced", part: null },
+  ];
+
+  /** Serves the page with `answer` for the world's quests. */
+  function serveQuests(answer: () => Promise<unknown>) {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url === "/projects/reach/quests"
+        ? answer()
+        : serve(url, init)) as typeof api);
+  }
+
+  const questLinks = () =>
+    screen
+      .queryAllByRole("link")
+      .filter((link) => link.getAttribute("href")?.includes("/quests/"))
+      .map((link) => [link.textContent, link.getAttribute("href")]);
+
+  it("shows each part's quests as links to them", async () => {
+    worldKind = "VIDEO_GAME";
+    serveQuests(async () => quests);
+    await renderPage();
+
+    await screen.findByRole("link", { name: "First Berth" });
+    expect(questLinks()).toEqual([
+      ["First Berth", "/projects/reach/quests/first-berth"],
+    ]);
+  });
+
+  it("shows none, and no error, while quests are turned off", async () => {
+    worldKind = "VIDEO_GAME";
+    serveQuests(() => Promise.reject(new ApiError(404, null, "Not found")));
+    await renderPage();
+
+    expect(questLinks()).toEqual([]);
+    expect(screen.queryByText("Quests")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("asks for no quests in a story world", async () => {
+    await renderPage();
+
+    expect(
+      vi.mocked(api).mock.calls.filter(([url]) => url.endsWith("/quests")),
+    ).toEqual([]);
+  });
 });
 
 describe("work page", () => {
@@ -241,6 +313,33 @@ describe("work page", () => {
     expect(screen.getByText("Revision")).toBeInTheDocument();
   });
 
+  it("saves the format from the Details panel alone and renames the work's parts", async () => {
+    await renderPage();
+    expect(
+      screen.getByRole("heading", { name: /^Chapters/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    const format = screen.getByRole("combobox", { name: "Format" });
+    expect(format).toHaveTextContent("Novel");
+    fireEvent.click(format);
+    const season = await screen.findByRole("option", { name: "TV season" });
+    fireEvent.pointerDown(season);
+    fireEvent.click(season);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+    expect(patches()).toEqual([[WORK_URL, { format: "TV_SEASON" }]]);
+    expect(screen.getByText("TV season")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /^Episodes/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Actions for Episode 1: Low Water" }),
+    ).toBeInTheDocument();
+  });
+
   it("publishes the manuscript as soon as the button is pressed", async () => {
     await renderPage();
 
@@ -252,6 +351,78 @@ describe("work page", () => {
 
     expect(patches()).toEqual([[WORK_URL, { publishManuscript: true }]]);
     expect(screen.getByText("Manuscript published")).toBeInTheDocument();
+  });
+});
+
+describe("a game's outline", () => {
+  const serveGame = (chapters: typeof work.chapters) =>
+    vi
+      .mocked(api)
+      .mockImplementation(((url: string, init?: RequestInit) =>
+        url === WORK_URL && !init?.method
+          ? Promise.resolve({ ...work, format: "GAME", chapters })
+          : serve(url, init)) as typeof api);
+
+  it("calls the parts missions, and never chapters", async () => {
+    serveGame([
+      ...work.chapters,
+      { id: "chapter-2", title: "High Tide", sequenceNumber: 2, notes: null },
+    ]);
+    await renderPage();
+
+    expect(screen.getByRole("list", { name: "Missions" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Reorder Mission 1: Low Water" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add mission" }));
+    expect(
+      screen.getByRole("textbox", { name: "New mission title" }),
+    ).toHaveAttribute("placeholder", "Mission title");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Actions for Mission 2: High Tide" }),
+    );
+    expect(
+      (await screen.findAllByRole("menuitem")).map((item) => item.textContent),
+    ).toEqual([
+      "Move up",
+      "Move down",
+      "Read mission",
+      "Edit mission",
+      "Delete mission",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete mission" }));
+    expect(
+      await screen.findByText(
+        "This removes the empty mission. You can restore it from the project history.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/chapter/i);
+  });
+
+  it("announces a mission picked up from the keyboard by its name", async () => {
+    serveGame(work.chapters);
+    await renderPage();
+
+    const handle = screen.getByRole("button", {
+      name: "Reorder Mission 1: Low Water",
+    });
+    await act(async () => {
+      fireEvent.keyDown(handle, { key: " ", code: "Space" });
+    });
+
+    expect(await screen.findByText(/mission 1, Low Water/)).toBeInTheDocument();
+  });
+
+  it("asks for the first mission when there are none", async () => {
+    serveGame([]);
+    await renderPage();
+
+    expect(screen.getByText("No missions yet")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Add the first mission, then add scenes to it and write them here.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 

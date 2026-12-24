@@ -13,6 +13,7 @@ import { UpdateSceneDto } from "../../storyboard/dto/update-scene.dto";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { auditContextFromMcp } from "../../audit/audit.types";
 import { ToolRegistrar, idArg, slugArg, textResult } from "../tool-utils";
+import { WORK_FORMATS } from "../../storyboard/dto/work-format";
 import { SCENE_DRAFT_STATUSES } from "../../storyboard/dto/scene-draft-status";
 import { pageOfText } from "../../storyboard/manuscript-page";
 import { PROSE_MAX } from "../../common/prose-limits";
@@ -26,6 +27,13 @@ const draftStatusArg = z
   .enum(SCENE_DRAFT_STATUSES)
   .describe(
     "How far the scene's prose has come: outline, drafting, revising, or final",
+  );
+
+const workFormatArg = z
+  .enum(WORK_FORMATS)
+  .optional()
+  .describe(
+    "What the work is, which names its parts (chapter records) in the app: NOVEL (chapters), FILM (acts), TV_SEASON (episodes), GAME (missions), or CAMPAIGN (adventures). Changing it keeps the outline and the writing.",
   );
 
 const castSlugs = z
@@ -112,7 +120,7 @@ export function registerStoryboardTools(
     {
       title: "Get work",
       description:
-        "One work (book, script, campaign) with synopsis, status, and ordered chapters, with word counts per chapter and for the whole work. Use list_scenes with a chapter id to read the scenes.",
+        "One work (book, script, campaign) with synopsis, status, format, and ordered chapters, with word counts per chapter and for the whole work. Use list_scenes with a chapter id to read the scenes.",
       access: "read",
       input: z.object({ workSlug: slugArg("work") }),
     },
@@ -346,12 +354,13 @@ export function registerStoryboardTools(
     "create_work",
     {
       description:
-        "Create a work: a book, screenplay, campaign, or other container for chapters and scenes.",
+        "Create a work: a book, screenplay, campaign, or other container for chapters and scenes. Pass format when it is not a novel, the default.",
       references: "Work",
       input: z.object({
         title: z.string().min(1).max(200),
         synopsis: z.string().optional(),
         status: z.enum(WORK_STATUS).optional(),
+        format: workFormatArg,
         chronologicalOrder: z
           .number()
           .int()
@@ -385,13 +394,14 @@ export function registerStoryboardTools(
     "update_work",
     {
       description:
-        "Partially update a work's title, synopsis, status, or manuscript publishing. Only the fields you pass change; renaming changes the work's slug (the response has the current one). publishManuscript true shows the prose of the work's scenes on the world's public wiki, so confirm with the user before turning it on.",
+        "Partially update a work's title, synopsis, status, format, or manuscript publishing. Only the fields you pass change; renaming changes the work's slug (the response has the current one). publishManuscript true shows the prose of the work's scenes on the world's public wiki, so confirm with the user before turning it on.",
       references: "Work",
       input: z.object({
         workSlug: slugArg("work"),
         title: z.string().min(1).max(200).optional(),
         synopsis: z.string().optional(),
         status: z.enum(WORK_STATUS).optional(),
+        format: workFormatArg,
         publishManuscript: z
           .boolean()
           .optional()

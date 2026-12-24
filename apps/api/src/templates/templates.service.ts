@@ -1,18 +1,20 @@
 import { Injectable, Logger } from "@nestjs/common";
-import type {
-  BuiltInEntityType,
-  FieldDefinition,
-  TemplateField,
-  WorldTemplate,
+import {
+  WORLD_KIND_RULES,
+  type BuiltInEntityType,
+  type FieldDefinition,
+  type TemplateField,
+  type WorldTemplate,
 } from "@loreum/types";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { AppConfig } from "../config/app.config";
 import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-schemas.service";
 import { EntityTypesService } from "../entity-types/entity-types.service";
 import { ProjectsService } from "../projects/projects.service";
 import { CreateProjectDto } from "../projects/dto/create-project.dto";
 import { TagsService } from "../tags/tags.service";
-import { findTemplate } from "./world-templates";
+import { findTemplate, worldTemplates } from "./world-templates";
 import { WorldAccessService } from "../world-access/world-access.service";
 import type { WorldViewer } from "../world-access/world-viewer";
 
@@ -34,7 +36,17 @@ export class TemplatesService {
     private tags: TagsService,
     private ledger: AuditLedgerService,
     private worldAccess: WorldAccessService,
+    private config: AppConfig,
   ) {}
+
+  /** The templates as a world of their own kind gets them. */
+  list(): readonly WorldTemplate[] {
+    return worldTemplates(this.config.quests.enabled);
+  }
+
+  find(key: string): WorldTemplate {
+    return findTemplate(key, this.config.quests.enabled);
+  }
 
   /**
    * Creates a world and sets it up from a template. The world's creation
@@ -49,13 +61,13 @@ export class TemplatesService {
     dto: CreateProjectDto,
     audit: AuditContext,
   ) {
-    const template = findTemplate(templateKey);
-    const project = await this.projects.create(
-      userId,
-      // The owner's answer wins; the template's kind is the default.
-      { ...dto, kind: dto.kind ?? template.worldKind },
-      audit,
+    // The owner's answer wins; the template's kind is the default.
+    const kind = dto.kind ?? this.find(templateKey).worldKind;
+    const template = findTemplate(
+      templateKey,
+      this.config.quests.enabled && WORLD_KIND_RULES[kind].hasQuests,
     );
+    const project = await this.projects.create(userId, { ...dto, kind }, audit);
     const viewer = await this.worldAccess.resolveById(
       project.id,
       { userId },
@@ -104,6 +116,7 @@ export class TemplatesService {
               color: type.color,
               fieldSchema: resolveFields(type.fields, typeIds),
               showSheetOnWiki: type.showSheetOnWiki,
+              actsAsCharacter: type.actsAsCharacter,
             },
             audit,
           );

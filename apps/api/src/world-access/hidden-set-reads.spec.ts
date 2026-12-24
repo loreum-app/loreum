@@ -203,6 +203,15 @@ describe("What the public hidden set is read from (integration)", () => {
         timelineEventId: event.id,
       },
     });
+    await prisma.quest.createMany({
+      data: [
+        { projectId, name: "Relay", slug: "relay", shownToPlayers: true },
+        { projectId, name: "Betrayal", slug: "betrayal" },
+      ],
+    });
+    await prisma.conversation.create({
+      data: { projectId, name: "Meeting", slug: "meeting" },
+    });
     await prisma.project.update({
       where: { id: projectId },
       data: { publicUntilDate: "1500-01-01" },
@@ -331,6 +340,15 @@ describe("What the public hidden set is read from (integration)", () => {
         sequenceNumber: 1,
         title: "Turn",
         description: mention,
+      },
+    });
+    await prisma.quest.create({
+      data: {
+        projectId,
+        name: "Relay",
+        slug: "relay",
+        summary: mention,
+        shownToPlayers: true,
       },
     });
     const { spied, read } = recordReads(prisma);

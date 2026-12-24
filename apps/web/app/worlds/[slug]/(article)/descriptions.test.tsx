@@ -199,6 +199,7 @@ describe("Descriptions on wiki pages", () => {
         slug: "episode-iii",
         synopsis: TEXT,
         status: "published",
+        format: "FILM",
         chronologicalOrder: 3,
         releaseOrder: 3,
         publishManuscript: false,

@@ -16,6 +16,7 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 - **Rate limits:** the throttler set up in `app.module.ts` and `common/guards/app-throttler.guard.ts`, with its tiers, Redis counters, and client identity in `throttle/`.
 - **Metrics and operator alerts:** `observability/`, including the admin dashboard's usage figures in `admin-metrics.service.ts`.
 - **Images:** `images/` stores files in R2 through `image-storage.ts`, makes size variants, manages galleries, and checks read access in `image-read.guard.ts`.
+- **Quests and conversations:** `quests/` stores flowcharts and branching conversations, shows players only what is theirs to see, and moves the old D&D quest records. The play-through that Try it uses is `quest-play.ts` in `packages/references`.
 - **Links between records:** `references/` indexes `[[links]]` and rewrites them on rename.
 - **Search:** `search/`, kept current by the search-index queue job.
 - **Custom fields:** `entity-field-schemas/` defines the fields for each entity type. A variant of an existing type, such as droids as a kind of character, is modelled with field schemas before it gets new tables.

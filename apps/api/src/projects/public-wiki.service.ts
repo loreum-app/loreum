@@ -1,4 +1,5 @@
 import { calculatedValues } from "@loreum/references";
+import { partNouns } from "@loreum/types";
 import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import { visiblePronouns } from "../entities/pronouns";
 import {
@@ -25,7 +26,7 @@ import { ProjectsService } from "./projects.service";
 import {
   fieldsForKind,
   readFieldSchema,
-  referencedEntityIds,
+  linkedIds,
 } from "../entity-field-schemas/field-schema";
 import { sheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
@@ -110,7 +111,7 @@ const sceneRef = {
     select: {
       title: true,
       sequenceNumber: true,
-      work: { select: { title: true, slug: true } },
+      work: { select: { title: true, slug: true, format: true } },
     },
   },
 } as const;
@@ -593,7 +594,7 @@ export class PublicWikiService {
       this.prisma,
       project.id,
       fieldSchema,
-      referencedEntityIds(fieldSchema, fieldValues),
+      linkedIds(fieldSchema, fieldValues),
       reader,
     );
     const fieldEntities = [...linkedEntities.values()];
@@ -906,6 +907,7 @@ export class PublicWikiService {
           slug: true,
           synopsis: true,
           status: true,
+          format: true,
           chronologicalOrder: true,
           releaseOrder: true,
           chapters: {
@@ -1031,6 +1033,7 @@ export class PublicWikiService {
         slug: true,
         synopsis: true,
         status: true,
+        format: true,
         chronologicalOrder: true,
         releaseOrder: true,
         publishManuscript: true,
@@ -1212,7 +1215,7 @@ export class PublicWikiService {
             chapter: {
               select: {
                 sequenceNumber: true,
-                work: { select: { title: true, slug: true } },
+                work: { select: { title: true, slug: true, format: true } },
               },
             },
           },
@@ -1284,7 +1287,7 @@ export class PublicWikiService {
           id: scene.id,
           title: scene.title ?? `Scene ${scene.sequenceNumber}`,
           workSlug: scene.chapter.work.slug,
-          label: `${scene.chapter.work.title}, chapter ${scene.chapter.sequenceNumber}`,
+          label: `${scene.chapter.work.title}, ${partNouns(scene.chapter.work.format).one} ${scene.chapter.sequenceNumber}`,
           summary: excerpt(scene.description, 160),
         })),
     ]);

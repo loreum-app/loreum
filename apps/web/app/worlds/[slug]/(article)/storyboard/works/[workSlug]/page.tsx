@@ -3,7 +3,12 @@ import { referenceWords } from "@/lib/article-outline";
 import { ageText } from "@loreum/references";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { WikiOverview, WikiWorkArticle } from "@loreum/types";
+import {
+  partNouns,
+  WORK_FORMAT_RULES,
+  type WikiOverview,
+  type WikiWorkArticle,
+} from "@loreum/types";
 import { plotlinePath, wikiGet, worldPath } from "@/lib/wiki-api";
 import { EntityLink } from "@/components/wiki/entity-link";
 import { EntityThumb } from "@/components/wiki/entity-image";
@@ -54,6 +59,8 @@ export default async function WorkPage({ params }: Props) {
   const [world, work] = await load(slug, workSlug);
   if (!world || !work) notFound();
 
+  const { label: formatLabel, part } = WORK_FORMAT_RULES[work.format];
+  const nouns = partNouns(work.format);
   const sceneCount = work.chapters.reduce(
     (total, chapter) => total + chapter.scenes.length,
     0,
@@ -88,12 +95,13 @@ export default async function WorkPage({ params }: Props) {
         }
       >
         <p className="eyebrow mt-4 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+          <span>{formatLabel}</span>
           <span>{STATUS[work.status] ?? work.status}</span>
           <span>Release order {work.releaseOrder}</span>
           <span>Chronological order {work.chronologicalOrder}</span>
           <span>
             {work.chapters.length}{" "}
-            {work.chapters.length === 1 ? "chapter" : "chapters"}, {sceneCount}{" "}
+            {work.chapters.length === 1 ? nouns.one : nouns.many}, {sceneCount}{" "}
             {sceneCount === 1 ? "scene" : "scenes"}
           </span>
           {manuscript.length > 0 && (
@@ -105,14 +113,14 @@ export default async function WorkPage({ params }: Props) {
       </WikiPageHeader>
 
       {work.chapters.length === 0 && (
-        <p className="py-10 text-muted-foreground">No chapters yet.</p>
+        <p className="py-10 text-muted-foreground">No {nouns.many} yet.</p>
       )}
 
       {work.chapters.map((chapter) => (
         <WikiSection
           key={chapter.id}
           id={`chapter-${chapter.sequenceNumber}`}
-          title={`Chapter ${chapter.sequenceNumber}: ${chapter.title}`}
+          title={`${part} ${chapter.sequenceNumber}: ${chapter.title}`}
           meta={`${chapter.scenes.length} ${chapter.scenes.length === 1 ? "scene" : "scenes"}`}
         >
           {chapter.scenes.length === 0 ? (
@@ -288,7 +296,7 @@ export default async function WorkPage({ params }: Props) {
             {manuscript.map((chapter) => (
               <section key={chapter.id} className="mb-14">
                 <h3 className="mb-6 text-xl tracking-[-0.02em]">
-                  Chapter {chapter.sequenceNumber}: {chapter.title}
+                  {part} {chapter.sequenceNumber}: {chapter.title}
                 </h3>
                 {chapter.scenes.map((scene, i) => (
                   <div key={scene.id}>

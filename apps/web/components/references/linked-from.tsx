@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { Backlink, ReferenceTargetModel } from "@loreum/types";
+import {
+  WORK_FORMAT_RULES,
+  type Backlink,
+  type ReferenceSource,
+  type ReferenceTargetModel,
+} from "@loreum/types";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { Link2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
@@ -20,6 +25,8 @@ const FIELD_LABEL: Record<string, string> = {
   synopsis: "Synopsis",
   styleNotes: "Style notes",
   infobox: "Infobox",
+  card: "Card",
+  line: "Line",
 };
 
 const MODEL_LABEL: Record<string, string> = {
@@ -29,9 +36,18 @@ const MODEL_LABEL: Record<string, string> = {
   Plotline: "Plotline",
   PlotPoint: "Plot point",
   Work: "Work",
-  Chapter: "Chapter",
   Scene: "Scene",
+  Quest: "Quest",
+  Conversation: "Conversation",
 };
+
+/** What a source is; a work's format names its chapters. */
+function sourceLabel({ model, parent }: ReferenceSource): string {
+  if (model === "Chapter") {
+    return WORK_FORMAT_RULES[parent?.format ?? "NOVEL"].part;
+  }
+  return MODEL_LABEL[model] ?? model;
+}
 
 /**
  * Records whose text links here with [[...]]. `reloadKey` refetches, e.g.
@@ -94,14 +110,14 @@ export function LinkedFromSection({
                   {source.title}
                 </Link>
                 <span className="shrink-0 text-xs text-muted-foreground">
-                  {MODEL_LABEL[source.model] ?? source.model}
+                  {sourceLabel(source)}
                   {source.parent ? ` in ${source.parent.title}` : ""}
                 </span>
               </div>
               {mentions.map((mention, i) => (
                 <p key={i} className="mt-1 text-sm text-muted-foreground">
                   <span className="mr-1.5 text-xs font-medium text-foreground/70">
-                    {/* Infobox values are indexed as "infobox.<index>". */}
+                    {/* One of several texts is indexed as "card.<id>". */}
                     {FIELD_LABEL[mention.field.split(".")[0]!] ?? mention.field}
                     :
                   </span>

@@ -43,7 +43,12 @@ const scene = {
     id: "chapter-1",
     title: "Low Water",
     sequenceNumber: 1,
-    work: { id: "work-1", title: "The Drowned Bell", slug: "the-drowned-bell" },
+    work: {
+      id: "work-1",
+      title: "The Drowned Bell",
+      slug: "the-drowned-bell",
+      format: "TV_SEASON",
+    },
   },
   previousScene: null,
   nextScene: null,
@@ -114,6 +119,12 @@ function write(editor: Editor, text: string) {
 }
 
 describe("writing a scene", () => {
+  it("names the scene's part by the work's format", async () => {
+    await renderManuscript();
+
+    expect(screen.getByText("Episode 1 · Low Water")).toBeInTheDocument();
+  });
+
   it("keeps unsaved text in this browser with the scene's project", async () => {
     const editor = await renderManuscript();
     vi.useFakeTimers();

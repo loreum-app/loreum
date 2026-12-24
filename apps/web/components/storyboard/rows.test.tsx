@@ -1,8 +1,36 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { PlotlineRows } from "./rows";
+import { PlotlineRows, WorkRows } from "./rows";
 
 describe("Storyboard rows", () => {
+  it("counts each work's parts by its format", () => {
+    const work = (id: string, format: string, chapters: number) =>
+      ({
+        id,
+        title: id,
+        slug: id,
+        synopsis: null,
+        status: "drafting",
+        format,
+        wordCount: 0,
+        _count: { chapters },
+      }) as Parameters<typeof WorkRows>[0]["works"][number];
+    render(
+      <WorkRows
+        projectSlug="reach"
+        works={[
+          work("low-water", "NOVEL", 1),
+          work("season-one", "TV_SEASON", 8),
+          work("dead-reckoning", "GAME", 0),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("1 chapter")).toBeInTheDocument();
+    expect(screen.getByText("8 episodes")).toBeInTheDocument();
+    expect(screen.getByText("0 missions")).toBeInTheDocument();
+  });
+
   it("shows references in a plotline's description as their words, since the row is a link", () => {
     render(
       <PlotlineRows

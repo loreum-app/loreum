@@ -1,0 +1,71 @@
+/* Unlayered, so these rules win over the xyflow layer. */
+.quest-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-stroke-selected: var(--signal);
+  --xy-connectionline-stroke: var(--signal);
+  --xy-connectionline-stroke-width: 2;
+  --xy-selection-background-color: color-mix(
+    in oklch,
+    var(--signal) 10%,
+    transparent
+  );
+  --xy-selection-border: 1px solid var(--signal);
+  --xy-attribution-background-color: transparent;
+}
+
+.quest-flow .react-flow__attribution a {
+  color: var(--muted-foreground);
+}
+
+.quest-flow .react-flow__node:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+.quest-flow .react-flow__handle {
+  min-width: 0;
+  min-height: 0;
+}
+
+.quest-flow .quest-path-start {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 50%;
+  background: var(--background);
+}
+
+/* A larger area to grab than the circle that is drawn. */
+.quest-flow .quest-path-start.connectable::after {
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  content: "";
+}
+
+.quest-flow .quest-path-start[data-tone="open"] {
+  border-color: var(--signal);
+  border-width: 2px;
+}
+
+.quest-flow .quest-path-start[data-tone="nowhere"] {
+  width: 12px;
+  height: 12px;
+  border: 2px dashed var(--signal);
+}
+
+.quest-flow .quest-path-end {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 50%;
+  background: var(--background);
+}
+
+.quest-flow .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--ring);
+  stroke-width: 3;
+}
