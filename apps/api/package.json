@@ -30,6 +30,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1180.0",
     "@aws-sdk/s3-request-presigner": "3.1180.0",
+    "@hocuspocus/server": "4.11.0",
     "@loreum/references": "workspace:*",
     "@loreum/types": "workspace:*",
     "@modelcontextprotocol/node": "2.1.2",
@@ -71,9 +72,13 @@
     "saxes": "6.0.0",
     "sharp": "0.35.6",
     "stripe": "23.3.0",
+    "ws": "8.23.4",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33",
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "@hocuspocus/provider": "4.11.0",
     "@loreum/typescript-config": "workspace:*",
     "@modelcontextprotocol/client": "2.5.0",
     "@nestjs/cli": "^12.0.0",
@@ -86,6 +91,7 @@
     "@types/passport-oauth2": "^1.8.0",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "@types/ws": "8.18.2",
     "@vitest/coverage-v8": "^5.0.0",
     "eslint": "^10.10.0",
     "nock": "^15.0.7",

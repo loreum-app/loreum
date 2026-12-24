@@ -213,6 +213,15 @@ export class AppConfig {
   }
 
   /**
+   * Writing together: the socket at /v1/collab and its tickets. Off, there is
+   * no route, no upgrade handling, and no Redis subscription. Turned on only
+   * after the previous deploy color is drained (see docs/DEPLOYMENT.md).
+   */
+  get coEditing() {
+    return { enabled: this.configService.get("CO_EDITING_ENABLED") === "true" };
+  }
+
+  /**
    * Creating secret sections. Off, a new one is refused; sections that exist
    * are still read, hidden, and edited. An older release can't undo or export
    * them, so this is turned on only after the previous deploy color is
@@ -544,6 +553,11 @@ export class AppConfig {
         imageBytesPerHour: int("ABUSE_IMAGE_GIB_PER_HOUR", 5) * 1024 ** 3,
         /** Project exports requested by one client within a day. */
         exportsPerDay: int("ABUSE_EXPORTS_PER_DAY", 50),
+        /** Co-editing sockets refused or closed for one client in 5 minutes. */
+        socketRefusalsPerFiveMinutes: int(
+          "ABUSE_SOCKET_REFUSALS_PER_5_MIN",
+          50,
+        ),
       },
     };
   }

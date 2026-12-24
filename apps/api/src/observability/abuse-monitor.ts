@@ -4,7 +4,8 @@ import { describeTracker } from "../common/utils/tracker";
 import { SharedRedis } from "../redis/shared-redis";
 import { OperatorAlerts } from "./operator-alerts";
 
-export type AbuseKind = "throttled" | "image_bytes" | "export";
+export type AbuseKind =
+  "throttled" | "image_bytes" | "export" | "socket_refused";
 
 interface Rule {
   windowSeconds: number;
@@ -71,6 +72,12 @@ export class AbuseMonitor {
           windowSeconds: 24 * 60 * 60,
           threshold: abuse.exportsPerDay,
           what: "requested many project exports",
+        };
+      case "socket_refused":
+        return {
+          windowSeconds: 5 * 60,
+          threshold: abuse.socketRefusalsPerFiveMinutes,
+          what: "was refused on the co-editing socket repeatedly",
         };
     }
   }

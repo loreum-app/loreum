@@ -10,6 +10,7 @@ import {
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { Plan, WorldKind } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { AccessChanges } from "../collab/access-changes";
 import { Clock } from "../common/clock";
 import { AppConfig } from "../config/app.config";
 import type { OutgoingMessage } from "../mail/outbound-mail";
@@ -114,6 +115,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
     private config: AppConfig,
     private clock: Clock,
     private events: EventEmitter2,
+    private accessChanges: AccessChanges,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -217,6 +219,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
         await this.settleMembers(tx, userId),
       ],
     );
+    await this.accessChanges.publish({ ownerId: userId });
     if (opened) await this.sendNotice(userId, opened);
     if (openedMembers) await this.sendMembersNotice(userId, openedMembers);
   }
@@ -494,6 +497,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       });
       await this.settle(tx, userId, now);
     });
+    await this.accessChanges.publish({ ownerId: userId });
   }
 
   /**
@@ -576,6 +580,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
       });
       await this.settleMembers(tx, ownerId);
     });
+    await this.accessChanges.publish({ ownerId });
   }
 
   /** The account's open member notice, or null when its plan covers its members. */

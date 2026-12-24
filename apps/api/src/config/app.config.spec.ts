@@ -37,6 +37,7 @@ describe("AppConfig.observability", () => {
         throttledPerFiveMinutes: 100,
         imageBytesPerHour: 5 * 1024 ** 3,
         exportsPerDay: 50,
+        socketRefusalsPerFiveMinutes: 50,
       },
     });
   });
@@ -52,6 +53,7 @@ describe("AppConfig.observability", () => {
       throttledPerFiveMinutes: 20,
       imageBytesPerHour: 5 * 1024 ** 3,
       exportsPerDay: 50,
+      socketRefusalsPerFiveMinutes: 50,
     });
   });
 

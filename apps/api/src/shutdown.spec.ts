@@ -36,7 +36,7 @@ describe("shutDown", () => {
     });
   }
 
-  it("answers open requests, then pauses the workers, then closes the app", async () => {
+  it("closes the co-editing sockets, answers open requests, then pauses the workers, then closes the app", async () => {
     const events: string[] = [];
     const port = await slowServer(events);
     const response = get(port);
@@ -44,6 +44,7 @@ describe("shutDown", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     await shutDown({
+      sockets: { stop: async () => void events.push("sockets closed") },
       server: server!,
       workers: { stop: async () => void events.push("workers stopped") },
       closeApp: async () => void events.push("app closed"),
@@ -51,6 +52,7 @@ describe("shutDown", () => {
 
     expect(await response).toEqual({ status: 200, body: "done" });
     expect(events).toEqual([
+      "sockets closed",
       "request answered",
       "workers stopped",
       "app closed",
@@ -62,6 +64,7 @@ describe("shutDown", () => {
     const port = await slowServer(events);
 
     await shutDown({
+      sockets: { stop: async () => {} },
       server: server!,
       workers: { stop: async () => {} },
       closeApp: async () => {},

@@ -71,6 +71,12 @@ SECRET_SECTIONS_ENABLED=false
 # Making a map's layer secret. Turn on only after the previous deploy color is
 # drained; see the 0.16.0 upgrade note.
 MAP_LAYERS_ENABLED=false
+# Optional. "true" opens the co-editing socket at /v1/collab, where the owner
+# and Authors/GMs write in one text together. Off by default. See "Co-editing
+# sockets" below.
+# Leave it off until a release note says to turn it on: storing co-edited
+# texts is not built yet, so the socket refuses everyone who opens a text.
+CO_EDITING_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
@@ -1413,7 +1419,26 @@ cat /opt/loreum-shared/traffic-slot > /opt/loreum-shared/live-slot
 connections, finishes its open requests (including MCP tool calls) and
 running queue jobs, then closes its database and Redis connections. PM2
 kills it after 60 seconds (`kill_timeout` in `ecosystem.config.cjs`); a job
-cut off that way is retried.
+cut off that way is retried. With co-editing on, the API first stores every
+open text and closes the sockets, which takes at most 20 seconds.
+
+**Co-editing sockets.** With `CO_EDITING_ENABLED=true`, each API accepts
+WebSockets at `/v1/collab` while `live-slot` names its slot. Caddy forwards
+them without extra configuration, and an open socket stays on the slot it
+connected to when `traffic-slot` changes. Therefore the old slot, 45 seconds
+after it stops being live, stores its open texts, closes its sockets with
+code 1012, and refuses new ones; browsers then connect to the new slot. If
+the deploy script gives the traffic back within that time, nobody is
+disconnected. If it does so later, the slot accepts sockets again as soon as
+it reads the file. A missing or unreadable `live-slot` leaves the sockets as
+they are. `/v1/health` on the old slot's own port shows the progress in
+`coEditing`: `draining`, then `closed` with no rooms or sockets.
+
+`CORS_ORIGIN` must equal the web app's origin exactly, because the API
+refuses a socket from any other origin. Redis is required: without it, no
+ticket can be used, so nobody joins a text. The API also uses Redis to tell
+both slots when someone loses access; a message lost in an outage is made up
+for by a check of every socket each 30 seconds.
 
 **Caches.** Each slot has its own `.next` build and data cache. The API asks
 `WEB_URL` (through Cloudflare and Caddy) to refresh wiki pages, which reaches
@@ -2040,8 +2065,8 @@ Redis outage) an hour, and at most ten alerts an hour in all. Alerts held
 back are listed in one summary at the end of the hour, so a sustained attack
 sends a few messages, not one per window. A Redis outage that ends and starts
 again is a new alert even within the hour. Limits are
-`ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`, and
-`ABUSE_EXPORTS_PER_DAY`.
+`ABUSE_THROTTLED_PER_5_MIN`, `ABUSE_IMAGE_GIB_PER_HOUR`,
+`ABUSE_EXPORTS_PER_DAY`, and `ABUSE_SOCKET_REFUSALS_PER_5_MIN`.
 
 **Email.** Operator alerts are the first email the API sends. It sends
 over SMTP (Cloudflare Email Service in production), as plain text, and
@@ -2184,5 +2209,7 @@ GET /v1/health
 Liveness: answers while the process runs. Returns `status` (`healthy` or
 `degraded`, by whether the database answered), the database check, and
 `queueWorkers`: `running`, or `pausing` and then `paused` in the idle
-blue/green slot. The answer is 200 in every case, so checks must read
-`status`.
+blue/green slot. While `CO_EDITING_ENABLED` is on it also returns
+`coEditing`, with the socket's `state` (`open`, `draining`, `closed`, or
+`stopped`) and the numbers of open `rooms` and `sockets` in this process. The
+answer is 200 in every case, so checks must read `status`.
