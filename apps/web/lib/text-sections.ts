@@ -168,6 +168,23 @@ export function upgradeTextDraft(
   };
 }
 
+/**
+ * A text for its author to copy, with the text of each secret section between
+ * two lines that say so.
+ */
+export function readableText(
+  text: string,
+  sections: readonly DraftSection[],
+): string {
+  return textParts(text, sections)
+    .map((part) =>
+      part.kind === "text"
+        ? part.text
+        : `[Secret section]\n\n${part.section?.body ?? ""}\n\n[End of secret section]`,
+    )
+    .join("\n\n");
+}
+
 /** One stretch of a text: ordinary Markdown, or a section in its place. */
 export type TextPart =
   | { kind: "text"; text: string }

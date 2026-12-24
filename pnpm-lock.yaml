@@ -397,6 +397,9 @@ importers:
       "@dnd-kit/utilities":
         specifier: ^3.2.2
         version: 3.2.2(react@19.2.8)
+      "@hocuspocus/provider":
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@loreum/references":
         specifier: workspace:*
         version: link:../../packages/references
@@ -427,6 +430,12 @@ importers:
       "@tiptap/core":
         specifier: 3.34.0
         version: 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/extension-collaboration":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)
+      "@tiptap/extension-collaboration-caret":
+        specifier: 3.34.0
+        version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
       "@tiptap/extensions":
         specifier: 3.34.0
         version: 3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
@@ -439,6 +448,9 @@ importers:
       "@tiptap/suggestion":
         specifier: 3.34.0
         version: 3.34.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)
+      "@tiptap/y-tiptap":
+        specifier: 3.3.3
+        version: 3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@xyflow/react":
         specifier: 13.1.0
         version: 13.1.0(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
@@ -502,7 +514,16 @@ importers:
       unified:
         specifier: ^11.0.5
         version: 11.0.5
+      y-protocols:
+        specifier: 1.0.7
+        version: 1.0.7(yjs@13.6.33)
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
     devDependencies:
+      "@hocuspocus/server":
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       "@loreum/eslint-config":
         specifier: workspace:*
         version: link:../../packages/eslint-config
@@ -542,6 +563,9 @@ importers:
       eslint:
         specifier: ^10.10.0
         version: 10.10.0(jiti@2.7.0)
+      fake-indexeddb:
+        specifier: ^6.0.0
+        version: 6.2.9
       jsdom:
         specifier: ^30.0.1
         version: 30.0.1(@noble/hashes@1.8.0)
@@ -4231,6 +4255,16 @@ packages:
     peerDependencies:
       "@tiptap/core": 3.34.0
 
+  "@tiptap/extension-collaboration-caret@3.34.0":
+    resolution:
+      {
+        integrity: sha512-8s5/JI+9/Xn/UZNIcsbdLmOTSlAIlIkw0w/FJy6V4z0DQGNarBJ0lZYn6Ctf9He1V24jwGZSCiM0NcDtX+qpFA==,
+      }
+    peerDependencies:
+      "@tiptap/core": 3.34.0
+      "@tiptap/pm": 3.34.0
+      "@tiptap/y-tiptap": ^3.0.7
+
   "@tiptap/extension-collaboration@3.34.0":
     resolution:
       {
@@ -6740,6 +6774,13 @@ packages:
       {
         integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==,
       }
+
+  fake-indexeddb@6.2.9:
+    resolution:
+      {
+        integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==,
+      }
+    engines: { node: ">=18" }
 
   fast-check@3.23.2:
     resolution:
@@ -13163,6 +13204,12 @@ snapshots:
     dependencies:
       "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
 
+  "@tiptap/extension-collaboration-caret@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))":
+    dependencies:
+      "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
+      "@tiptap/pm": 3.34.0
+      "@tiptap/y-tiptap": 3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+
   "@tiptap/extension-collaboration@3.34.0(@tiptap/core@3.34.0(@tiptap/pm@3.34.0))(@tiptap/pm@3.34.0)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)":
     dependencies:
       "@tiptap/core": 3.34.0(@tiptap/pm@3.34.0)
@@ -14685,6 +14732,8 @@ snapshots:
   exsolve@1.1.1: {}
 
   extend@3.0.2: {}
+
+  fake-indexeddb@6.2.9: {}
 
   fast-check@3.23.2:
     dependencies:
