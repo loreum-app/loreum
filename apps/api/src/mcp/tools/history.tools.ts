@@ -63,7 +63,7 @@ export function registerHistoryTools(
           .max(50)
           .optional()
           .describe(
-            "Only entries for this kind of record: Entity, Relationship, LoreArticle, LoreCategory, TimelineEvent, Era, Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, Quest, Conversation, StoryFact, ItemType, Tag, StyleGuide, EntityFieldSchema, or Project",
+            "Only entries for this kind of record: Entity, Relationship, LoreArticle, LoreCategory, TimelineEvent, Era, Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, Quest, Conversation, StoryFact, ScriptTrack, ItemType, Tag, StyleGuide, EntityFieldSchema, or Project",
           ),
         targetId: z
           .string()

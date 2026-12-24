@@ -34,6 +34,11 @@ export const THROTTLE_TIERS = {
    */
   storyCheck: tier(1, 5, 20),
   /**
+   * What a voice script or translation sheet would hold: reads the texts of
+   * every quest and conversation, once for each filter an author picks.
+   */
+  scriptSheets: tier(3, 15, 60),
+  /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register
    * from shared addresses, so it stays high enough for several people

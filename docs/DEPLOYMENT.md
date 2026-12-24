@@ -382,6 +382,17 @@ note and needs a maintenance window.
   first game data export in the new release. The previous release doesn't read or
   write the table, so what it saves can't change a name.
 
+- **Next release, voice scripts and translations:** Expand only, and no
+  maintenance window. `20270304000000_script_sheets` adds the `script_tracks`
+  and `script_texts` tables, which the previous release doesn't read. It gives
+  up after waiting 5 seconds for a lock, and then changes nothing. If it fails
+  with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270304000000_script_sheets`
+  and then the migrations again. The previous release answers 409 when someone
+  undoes a mark or an upload there. After a rollback, its full export leaves
+  these records out, and an incremental export fails for a world whose marks or
+  translations changed after its cursor.
+
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no

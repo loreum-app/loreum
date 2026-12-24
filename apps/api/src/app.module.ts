@@ -41,6 +41,7 @@ import { ImagesModule } from "./images/images.module";
 import { GalaxyModule } from "./galaxy/galaxy.module";
 import { MapsModule } from "./maps/maps.module";
 import { QuestsModule } from "./quests/quests.module";
+import { ScriptSheetsModule } from "./script-sheets/script-sheets.module";
 import { StoryFactsModule } from "./story-facts/story-facts.module";
 import { KnowledgeModule } from "./knowledge/knowledge.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
@@ -93,6 +94,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     MapsModule,
     QuestsModule,
     StoryFactsModule,
+    ScriptSheetsModule,
     KnowledgeModule,
     MembersModule,
     CommentsModule,

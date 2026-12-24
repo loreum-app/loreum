@@ -18,7 +18,7 @@ Out of scope: storing audio files, translating with AI, translating records othe
 | A step's title and description  | the step's, `_`, and the column  | no    | yes         |
 | An option of a choice           | the path's, `_Label`             | no    | yes         |
 
-The ids and column names are those of the game data export. Names of endings and sections, what a check tests, and writer's notes are not texts a player reads, so they are left out. A text that is empty is left out too.
+The ids and column names are those of the game data export. In a conversation, the names of endings and sections, what a check tests, and writer's notes are not texts a player reads, so they are left out. A text that is empty is left out too.
 
 Texts are those the export gives, with links as plain words. When a linked character is renamed, the lines that say the name count as changed.
 

@@ -533,6 +533,18 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     saidNo: hidden,
     exportKey: hidden,
   },
+  ScriptTrack: {
+    name: short("Name"),
+    marked: list("Marked texts", "marked text", "marked texts"),
+    markedTexts: other("Marked texts", "Marked changed texts", ["marked"]),
+    translations: list("Translations", "translation", "translations"),
+    translatedTexts: other("Translations", "Changed translations", [
+      "translations",
+    ]),
+    source: hidden,
+    sourceId: hidden,
+    language: hidden,
+  },
   StyleGuide: {
     pov: short("Point of view", POV),
     tense: short("Tense", TENSE),
@@ -729,6 +741,15 @@ function recordOf(
         kind: `custom fields for ${ENTITY_TYPE_PLURAL[String(view.entityType)] ?? "entities"}`,
         name: null,
       };
+    case "ScriptTrack": {
+      const language = text(view.language);
+      return {
+        kind: language
+          ? `${languageName(language)} translation`
+          : "voice script",
+        name: text(view.name),
+      };
+    }
     case "StyleGuide":
     case "LoreCategoryOrder":
       return { kind: MODEL_NOUN[model]!, name: null };
@@ -738,6 +759,13 @@ function recordOf(
         name: text(view.name) ?? text(view.title) ?? text(view.label),
       };
   }
+}
+
+const LANGUAGE_NAMES = new Intl.DisplayNames(["en"], { type: "language" });
+
+/** "Brazilian Portuguese" for "pt-BR". */
+function languageName(code: string): string {
+  return LANGUAGE_NAMES.of(code) ?? code;
 }
 
 function subjectOf(record: HistoryRecord): string {
