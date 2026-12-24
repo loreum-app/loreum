@@ -185,7 +185,8 @@ export function TextTogether({
         />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {/* Stays in view under a long text, above the phone's navigation. */}
+      <div className="sticky bottom-14 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-background py-2 md:bottom-0">
         <div className="min-w-0 flex-1 basis-56 text-xs">
           {open && !ending && (
             <p

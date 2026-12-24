@@ -199,6 +199,40 @@ describe("writing", () => {
     expect(server.text).toBe("The tide turns.");
   });
 
+  it("undoes a phrase in one step, and leaves what others typed meanwhile", async () => {
+    show();
+    const editor = await openEditor();
+    const letters = (words: string) => {
+      for (const letter of words)
+        act(() => {
+          editor.view.dispatch(editor.state.tr.insertText(letter));
+        });
+    };
+    act(() => {
+      editor.commands.setTextSelection(1);
+    });
+
+    letters("Slo");
+    act(() =>
+      server.typeElsewhere((document) => typeParagraph(document, "Gulls cry.")),
+    );
+    await waitFor(() => expect(editor.getText()).toContain("Gulls cry."));
+    act(() => {
+      editor.commands.setTextSelection(4);
+    });
+    letters("wly ");
+    await waitFor(() =>
+      expect(server.text).toBe("Slowly The tide turns.\n\nGulls cry."),
+    );
+    act(() => {
+      editor.commands.undo();
+    });
+
+    await waitFor(() =>
+      expect(server.text).toBe("The tide turns.\n\nGulls cry."),
+    );
+  });
+
   it("names the others once each, and says who only reads", async () => {
     show();
     await openEditor();

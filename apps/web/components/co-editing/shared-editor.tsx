@@ -18,6 +18,7 @@ import { editorExtensions } from "../rich-text/editor-extensions";
 import { EditorFrame, editableAttributes } from "../rich-text/editor-frame";
 import { renderCaret, selectionAttributes } from "./carets";
 import { MarkdownDraft } from "./markdown-draft";
+import { UndoSteps } from "./undo-steps";
 
 export interface SharedEditorProps {
   text: SharedText;
@@ -83,6 +84,7 @@ export function SharedEditor({
       render: (user) => renderCaret(user, text.userId),
       selectionRender: selectionAttributes,
     }),
+    UndoSteps,
   ]);
 
   const editor = useEditor({
