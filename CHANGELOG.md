@@ -4,11 +4,12 @@
 
 ## [0.16.1] - 2026-12-23
 
-A fix for public wiki pages with many linked texts.
+Fixes for public wiki pages.
 
 ### Fixes
 
 - Wiki pages with many linked texts, such as a long timeline, load reliably.
+- Links to other sites in public wiki text no longer pass on search ranking.
 
 ## [0.16.0] - 2026-12-23
 

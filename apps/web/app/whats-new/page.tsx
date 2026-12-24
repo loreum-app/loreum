@@ -12,6 +12,7 @@ const releases = [
     title: "Reliable long wiki pages",
     highlights: [
       "Wiki pages with many linked texts, such as a long timeline, load reliably",
+      "Links to other sites in public wiki text no longer pass on search ranking",
     ],
   },
   {

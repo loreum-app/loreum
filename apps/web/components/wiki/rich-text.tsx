@@ -198,7 +198,10 @@ export async function RichText({
   );
 }
 
-/** A link that opens other sites in a new tab. */
+/**
+ * A link that opens other sites in a new tab. Anyone can write one on a public
+ * wiki, so it tells search engines not to credit the site it points to.
+ */
 function ExternalAwareLink({
   href,
   children,
@@ -206,11 +209,13 @@ function ExternalAwareLink({
   href?: string;
   children?: React.ReactNode;
 }) {
-  const external = href ? /^https?:\/\//.test(href) : false;
+  const external = href ? /^(https?:)?\/\//i.test(href) : false;
   return (
     <a
       href={href}
-      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      {...(external
+        ? { target: "_blank", rel: "noopener noreferrer nofollow ugc" }
+        : {})}
     >
       {children}
     </a>

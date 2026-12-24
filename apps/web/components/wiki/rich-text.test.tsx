@@ -185,6 +185,20 @@ describe("RichText", () => {
     );
   });
 
+  it.each([
+    "https://example.com/guide",
+    "HTTPS://example.com/guide",
+    "//example.com/guide",
+  ])(
+    "tells search engines not to credit a link to another site: %s",
+    async (href) => {
+      await renderRichText(`[Guide](${href})`);
+      const link = screen.getByRole("link", { name: "Guide" });
+      expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
+      expect(link).toHaveAttribute("target", "_blank");
+    },
+  );
+
   it("keeps an external image URL as written", async () => {
     mockResolve({});
 
