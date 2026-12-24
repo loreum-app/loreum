@@ -14,7 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from "@tiptap/extension-table";
+import type { Transaction } from "@tiptap/pm/state";
 import { formatReference, parseReferences } from "@loreum/references";
+import { InlineMarks } from "./inline-marks.js";
 import {
   MISSING_SECTION,
   MissingSection,
@@ -260,19 +262,40 @@ const SectionedDocument = Node.create({
   content: `(block | ${SECTION} | ${MISSING_SECTION})+`,
 });
 
+export interface DocumentOptions {
+  /** For a field that can hold secret sections. */
+  sections?: boolean;
+  /**
+   * For a document that Yjs shares: tells the changes that come from Yjs from
+   * those made in this editor. sharedDocumentExtensions passes it.
+   */
+  isSharedChange?: (tr: Transaction) => boolean;
+}
+
 /**
  * The extensions that define the document; the editor adds UI behaviour on
- * top. `sections` is for a field that can hold secret sections.
+ * top.
  */
 export function documentExtensions({
   sections = false,
-}: { sections?: boolean } = {}): AnyExtension[] {
+  isSharedChange,
+}: DocumentOptions = {}): AnyExtension[] {
   return [
     ...(sections
-      ? [SectionedDocument, SecretSection, MissingSection, SecretSectionEditing]
+      ? [
+          SectionedDocument,
+          SecretSection,
+          MissingSection,
+          SecretSectionEditing.configure(
+            isSharedChange ? { isSharedChange } : {},
+          ),
+        ]
       : []),
+    ...(isSharedChange ? [InlineMarks] : []),
     StarterKit.configure({
       ...(sections ? { document: false } : {}),
+      // Yjs has its own undo, which leaves other authors' changes alone.
+      ...(isSharedChange ? { undoRedo: false } : {}),
       // Markdown has no underline, and code may sit inside bold or a link.
       underline: false,
       code: false,

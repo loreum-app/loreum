@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Editor, type JSONContent } from "@tiptap/core";
 import { documentExtensions, richTextSchema } from "./schema.js";
 import { loadMarkdown, parseMarkdown, serializeMarkdown } from "./markdown.js";
+import { markdownSamples } from "./test-samples.js";
 
 let editor: Editor | null = null;
 
@@ -57,43 +58,7 @@ const reference = (
 });
 
 describe("loading and saving unchanged Markdown", () => {
-  const samples: Record<string, string> = {
-    headings:
-      "# One\n\n## Two\n\nSetext title\n============\n\n### Closed ###\n",
-    "bullet lists with every marker and nesting":
-      "- a\n- b\n  - nested\n    - deeper\n- c\n\n* star\n* list\n\n+ plus\n",
-    "ordered lists with a start and a parenthesis":
-      "3) three\n4) four\n\n1. one\n1. one again\n",
-    "loose lists": "- first\n\n- second\n\n  with a second paragraph\n",
-    emphasis:
-      "Some _em_ and __strong__ and *em* **strong** ***both*** ~~gone~~ ~one~.",
-    links:
-      'A [link](https://a.example "Title"), <https://auto.example>, https://bare.example, and [a ref][r].\n\n[r]: https://r.example\n',
-    "inline and fenced code":
-      "Use `code` and ``a ` b``.\n\n```ts title=x\nconst a = [[NotRef]];\n```\n\n~~~\ntilde fence\n~~~\n\n    indented\n    code\n",
-    blockquotes:
-      "> one\nlazy continuation\n> > nested\n\n> - list in a quote\n",
-    references:
-      "See [[Ilsa Vane]], [[Ilsa Vane|her apprentice]], [[Location:Saltmere]], \\[[escaped]], `[[in code]]`, and [[ padded | label ]].",
-    tables:
-      "| Name | Role |\n|:--|--:|\n| [[Kael]] | *smith* |\n| short row |\n",
-    "inline images":
-      '![A caption](image:abc123)\n\nText with ![](https://x.example/a.png "t") and ![x](image:9) inline.',
-    "hard and soft line breaks":
-      "line one  \nline two\\\nline three\nsoft wrap",
-    "raw HTML and entities":
-      "<div>\nblock\n</div>\n\nText <b>bold</b> &amp; &copy; \\* \\_",
-    footnotes: "Text[^1].\n\n[^1]: The note.\n",
-    "task lists": "- [ ] todo\n- [x] done\n",
-    "extra blank lines and edge whitespace":
-      "\n\n  Para with leading spaces\n\n\n\nAfter a wide gap   \n\n",
-    "Windows line endings": "One\r\n\r\n- a\r\n- b\r\n",
-    "horizontal rules": "***\n\n---\n\n___",
-    "an empty text": "",
-    "a whitespace-only text": "   \n",
-  };
-
-  it.each(Object.entries(samples))(
+  it.each(Object.entries(markdownSamples))(
     "returns %s exactly as written",
     (_, source) => {
       expect(open(source).save()).toBe(source);

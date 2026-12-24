@@ -12,6 +12,7 @@ import {
   parseReferences,
   type ParsedReference,
 } from "@loreum/references";
+import { markAttributes } from "./inline-marks.js";
 import {
   markerId,
   sectionMarker,
@@ -177,6 +178,20 @@ class DocumentBuilder {
     private readonly tokens: Tokenized,
   ) {}
 
+  /** An inline node other than text. */
+  private leaf(
+    name: string,
+    attrs: Record<string, unknown> | null,
+    marks: readonly Mark[],
+  ): PMNode {
+    const type = this.schema.nodes[name]!;
+    return type.create(
+      { ...attrs, ...markAttributes(type, marks) },
+      null,
+      marks,
+    );
+  }
+
   private restore(value: string): string {
     return value.replace(TOKEN, (_, i: string) => this.tokens.raw[Number(i)]!);
   }
@@ -335,13 +350,13 @@ class DocumentBuilder {
           break;
         case "image":
           out.push(
-            nodes.image!.create(
+            this.leaf(
+              "image",
               {
                 src: this.restore(node.url),
                 alt: this.restore(node.alt ?? ""),
                 title: node.title ? this.restore(node.title) : null,
               },
-              null,
               marks,
             ),
           );
@@ -349,11 +364,7 @@ class DocumentBuilder {
         default:
           // Raw HTML, footnote and reference-style links: kept as written.
           out.push(
-            nodes.markdownInline!.create(
-              { source: this.sourceOf(node) },
-              null,
-              marks,
-            ),
+            this.leaf("markdownInline", { source: this.sourceOf(node) }, marks),
           );
       }
     }
@@ -367,9 +378,9 @@ class DocumentBuilder {
       if (at > last) out.push(this.schema.text(value.slice(last, at), marks));
       const reference = this.tokens.references[Number(match[1])]!;
       out.push(
-        this.schema.nodes.reference!.create(
+        this.leaf(
+          "reference",
           { target: reference.target, label: reference.label },
-          null,
           marks,
         ),
       );

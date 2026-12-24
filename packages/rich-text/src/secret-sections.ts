@@ -654,8 +654,12 @@ function separateCopies(
   transactions: readonly Transaction[],
   before: EditorState,
   after: EditorState,
+  isSharedChange: (tr: Transaction) => boolean,
 ): Transaction | null {
   if (!transactions.some((tr) => tr.docChanged)) return null;
+  // The author who pasted a section gives it its id, and everyone else gets
+  // that one. If each editor made an id, they would overwrite one another's.
+  if (transactions.some(isSharedChange)) return null;
   if (
     transactions.some((tr) => (tr.getMeta(sectionsKey) as SectionsMeta)?.loaded)
   )
@@ -722,10 +726,19 @@ function leaveSection(state: EditorState): Transaction | null {
     .scrollIntoView();
 }
 
-export const SecretSectionEditing = Extension.create({
+export interface SectionEditingOptions {
+  /** Whether a transaction brings a change from Yjs into the editor. */
+  isSharedChange: (tr: Transaction) => boolean;
+}
+
+export const SecretSectionEditing = Extension.create<SectionEditingOptions>({
   name: "secretSectionEditing",
   // Before the editor's own keys and paste handling.
   priority: 1000,
+
+  addOptions() {
+    return { isSharedChange: () => false };
+  },
 
   addKeyboardShortcuts() {
     return {
@@ -752,6 +765,7 @@ export const SecretSectionEditing = Extension.create({
   },
 
   addProseMirrorPlugins() {
+    const { isSharedChange } = this.options;
     const deleteFirst = (view: EditorView): boolean => {
       const tr = deleteAcrossSections(view.state);
       if (tr) view.dispatch(tr);
@@ -767,26 +781,30 @@ export const SecretSectionEditing = Extension.create({
           }),
           apply(tr, value) {
             const meta = tr.getMeta(sectionsKey) as SectionsMeta | undefined;
-            if (!meta) return value;
+            const shared = tr.docChanged && isSharedChange(tr);
+            if (!meta && !shared) return value;
             const loaded = (type: string) =>
-              meta.loaded ? idsOf(tr.doc, type) : [];
+              meta?.loaded || shared ? idsOf(tr.doc, type) : [];
             return {
               sections: new Set([
                 ...value.sections,
-                ...(meta.known ?? []),
+                ...(meta?.known ?? []),
                 ...loaded(SECTION),
               ]),
               missing: new Set([...value.missing, ...loaded(MISSING_SECTION)]),
             };
           },
         },
-        // Undo and redo return to a document that was allowed.
+        // Undo and redo return to a document that was allowed, and a change
+        // from another author passed this filter in their editor.
         filterTransaction: (tr) =>
           !tr.docChanged ||
+          isSharedChange(tr) ||
           tr.getMeta(sectionsKey) !== undefined ||
           isHistoryTransaction(tr) ||
           !movesAcrossEdge(tr),
-        appendTransaction: separateCopies,
+        appendTransaction: (transactions, before, after) =>
+          separateCopies(transactions, before, after, isSharedChange),
         props: {
           handleKeyDown(view, event) {
             if (event.key === "Backspace" || event.key === "Delete") {

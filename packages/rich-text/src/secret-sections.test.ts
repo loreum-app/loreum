@@ -11,6 +11,13 @@ import {
   serializeSections,
 } from "./markdown.js";
 import {
+  FEAST,
+  FEAST_LINE,
+  VIAL,
+  section,
+  sectionSamples,
+} from "./test-samples.js";
+import {
   makeOrdinary,
   makeSection,
   selectedSection,
@@ -24,18 +31,6 @@ beforeAll(() => {
 });
 
 afterEach(() => editor.destroy());
-
-const FEAST = "feast00000000000000000000";
-const VIAL = "vial000000000000000000000";
-const FEAST_LINE = sectionMarker(FEAST);
-
-function section(
-  id: string,
-  body: string,
-  grantCount: number | null = 2,
-): DraftSection {
-  return { id, body, grantCount };
-}
 
 /** Opens a text as the editor does; save returns what a form would send. */
 function open(text: string, sections: DraftSection[] = []) {
@@ -161,40 +156,7 @@ function makeSelectionSecret() {
 }
 
 describe("loading and saving a text with secret sections", () => {
-  const samples: Record<string, { text: string; sections: DraftSection[] }> = {
-    "a section between paragraphs": {
-      text: `The king died, they _said_.\n\n${FEAST_LINE}\n\nThe court mourned.\n`,
-      sections: [section(FEAST, "The duke poisoned it. [[Kael|He]] saw.")],
-    },
-    "sections of every block, with their own spacing": {
-      text: `${FEAST_LINE}\n\n\n\n* a\n* b\n${sectionMarker(VIAL)}\nAfter   \n\n`,
-      sections: [
-        section(
-          FEAST,
-          "\n# One\n\n\n+ x\n+ y\n\n| a | b |\n|--|--|\n| 1 | 2 |\n",
-        ),
-        section(VIAL, "- [ ] todo\n\n<b>raw</b>\n\n> quote\n> > more", null),
-      ],
-    },
-    "Windows line endings": {
-      text: `One\r\n\r\n${FEAST_LINE}\r\n\r\nTwo\r\n`,
-      sections: [section(FEAST, "- a\r\n- b\r\n")],
-    },
-    "an empty section": {
-      text: FEAST_LINE,
-      sections: [section(FEAST, "")],
-    },
-    "a marker with no section": {
-      text: `Before\n\n${sectionMarker(VIAL)}\n\nAfter`,
-      sections: [],
-    },
-    "a marker inside a quote": {
-      text: `> ${FEAST_LINE}\n\nAfter`,
-      sections: [],
-    },
-  };
-
-  it.each(Object.entries(samples))(
+  it.each(Object.entries(sectionSamples))(
     "returns %s exactly as written",
     (_, { text, sections }) => {
       expect(open(text, sections)()).toEqual({ text, sections });

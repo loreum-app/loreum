@@ -23,6 +23,16 @@
         "types": "./dist/cjs/section-markers.d.ts",
         "default": "./dist/cjs/section-markers.js"
       }
+    },
+    "./shared": {
+      "import": {
+        "types": "./dist/esm/shared.d.ts",
+        "default": "./dist/esm/shared.js"
+      },
+      "require": {
+        "types": "./dist/cjs/shared.d.ts",
+        "default": "./dist/cjs/shared.js"
+      }
     }
   },
   "sideEffects": false,
@@ -41,15 +51,19 @@
     "@tiptap/extension-table": "3.34.0",
     "@tiptap/pm": "3.34.0",
     "@tiptap/starter-kit": "3.34.0",
+    "@tiptap/y-tiptap": "3.3.3",
     "@types/mdast": "4.0.4",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
     "remark-stringify": "11.0.0",
-    "unified": "11.0.5"
+    "unified": "11.0.5",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
     "@loreum/eslint-config": "workspace:*",
     "@loreum/typescript-config": "workspace:*",
+    "@tiptap/extension-collaboration": "3.34.0",
     "@types/node": "26.4.1",
     "eslint": "10.10.0",
     "jsdom": "30.0.1",
