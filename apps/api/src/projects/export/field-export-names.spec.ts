@@ -1,5 +1,3 @@
-import { readFileSync } from "fs";
-import path from "path";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { FieldDefinition } from "@loreum/types";
@@ -15,14 +13,6 @@ const field = (
   type: FieldDefinition["type"] = "number",
   rest: object = {},
 ): FieldDefinition => ({ key, label: key, type, ...rest });
-
-const BACKFILL = readFileSync(
-  path.resolve(
-    __dirname,
-    "../../../prisma/migrations/20270303000100_field_export_names_backfill/migration.sql",
-  ),
-  "utf8",
-);
 
 describe("Names of custom fields in the game data export (integration)", () => {
   let app: INestApplication;
@@ -233,7 +223,7 @@ describe("Names of custom fields in the game data export (integration)", () => {
       expect((await names()).armor_class).toEqual(["ArmorClass"]);
     });
 
-    it("stores the names that existing fields had before names were stored, whatever they are", async () => {
+    it("names the fields of a type that nobody has saved since, in their order, at the first export", async () => {
       const fields = [
         field("hit_points"),
         field("hitpoints"),
@@ -264,19 +254,20 @@ describe("Names of custom fields in the game data export (integration)", () => {
           fieldSchema: fields as object[],
         },
       });
-      const creatureNames = await names();
+      expect(await names("CHARACTER")).toEqual({});
 
-      await previous.query(BACKFILL);
-      await previous.query(BACKFILL);
+      await Promise.all([
+        nameWorldFields(prisma, world.projectId),
+        nameWorldFields(prisma, world.projectId),
+      ]);
 
-      // Copied from an export made before names were stored.
       expect(await names("CHARACTER")).toEqual({
-        hit_points: ["HitPoints_d4d135d7"],
+        hit_points: ["HitPoints"],
         hitpoints: ["Hitpoints_ce2886da"],
         armored: ["Armored"],
-        hp: ["Hp_93969d19Current", "Hp_93969d19Max"],
+        hp: ["HpCurrent", "HpMax"],
         hp_max: ["HpMax_e007393d"],
-        patron: ["Patron_6e753a6bId"],
+        patron: ["PatronId"],
         patron_id: ["PatronId_03a612fd"],
         initiative: ["Initiative", "InitiativeText"],
         "3rd_eye": ["Field3rdEye"],
@@ -286,14 +277,17 @@ describe("Names of custom fields in the game data export (integration)", () => {
         mana: ["ManaCurrent", "ManaMax"],
         attacks: ["Attacks"],
         "attacks.name": ["NameField"],
-        "attacks.to_hit": ["ToHit_82ec3baf"],
+        "attacks.to_hit": ["ToHit"],
         "attacks.tohit": ["Tohit_30a1faea"],
         "attacks.bonus": ["Bonus", "BonusText"],
       });
-      expect(await names()).toEqual(creatureNames);
-      // The API names nothing else.
+      const first = await names("CHARACTER");
+      await prisma.entityFieldSchema.updateMany({
+        where: { projectId: world.projectId },
+        data: { fieldSchema: [...fields].reverse() as object[] },
+      });
       await nameWorldFields(prisma, world.projectId);
-      expect(Object.keys(await names("CHARACTER"))).toHaveLength(18);
+      expect(await names("CHARACTER")).toEqual(first);
     });
   });
 });
