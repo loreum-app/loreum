@@ -183,21 +183,32 @@ beforeEach(() => {
 });
 
 describe("a work that a co-author changes while it is open", () => {
-  it("shows the saved change without a reload, and keeps the open chapter form", async () => {
+  it("shows the saved change without a reload", async () => {
+    await renderPage();
+    await waitFor(() => expect(joinedRooms()).toHaveLength(1));
+
+    await changeElsewhere(() => {
+      stored.title = "The Sunken Bell";
+      stored.synopsis = "The bell stopped.";
+    });
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "The Sunken Bell" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The bell stopped.")).toBeInTheDocument();
+  });
+
+  it("keeps the open chapter form when the page shows a saved change", async () => {
     await renderPage();
     await waitFor(() => expect(joinedRooms()).toHaveLength(1));
     await editChapter();
     fireEvent.change(titleField(), { target: { value: "Slack Water" } });
 
     await changeElsewhere(() => {
-      stored.title = "The Sunken Bell";
       stored.synopsis = "The bell stopped.";
       stored.chapters[0]!.title = "Neap Tide";
     });
 
-    expect(
-      screen.getByRole("heading", { level: 1, name: "The Sunken Bell" }),
-    ).toBeInTheDocument();
     expect(screen.getByText("The bell stopped.")).toBeInTheDocument();
     expect(titleField()).toHaveValue("Slack Water");
   });
