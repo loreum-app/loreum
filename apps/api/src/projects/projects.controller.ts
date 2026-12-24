@@ -27,11 +27,8 @@ import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { trackerOf } from "../common/utils/tracker";
-import {
-  SEARCH_KINDS,
-  SearchKind,
-  SearchService,
-} from "../search/search.service";
+import { SEARCH_KINDS, type SearchKind } from "@loreum/types";
+import { SearchService } from "../search/search.service";
 import { auditContextFromUser } from "../audit/audit.types";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { UpdateProjectDto } from "./dto/update-project.dto";
@@ -129,9 +126,10 @@ export class ProjectsController {
 
   @WorldAccess("read")
   @UseGuards(WorldAccessGuard)
+  @Throttle(THROTTLE_TIERS.search)
   @Get(":slug/search")
   @ApiOperation({
-    summary: "Search entities, lore, timeline events, and scenes in a project",
+    summary: "Search the names and texts of a project's records",
   })
   async search(@Viewer() viewer: WorldViewer, @Query() query: SearchQueryDto) {
     const { project } = viewer;
@@ -150,8 +148,10 @@ export class ProjectsController {
         entityType: query.entityType,
         itemType: query.itemType,
         limit: query.limit,
+        offset: query.offset,
       },
       await viewer.visibility(),
+      viewer,
     );
     return { ...result, query: q };
   }

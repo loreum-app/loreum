@@ -27,9 +27,9 @@ import {
 import {
   ToolRegistrar,
   limitArg,
-  mcpViewer,
   textResult,
   typeName,
+  mcpViewer,
 } from "../tool-utils";
 import { WorldAccessService } from "../../world-access/world-access.service";
 
@@ -43,6 +43,7 @@ export function registerProjectTools(
     builtInTypes: BuiltInTypesService;
     tags: TagsService;
     questsEnabled: boolean;
+    worldAccess: WorldAccessService;
   },
 ) {
   const kinds = searchKinds(deps.questsEnabled);
@@ -62,14 +63,14 @@ export function registerProjectTools(
     "search_project",
     {
       title: "Search the world",
-      description: `Full-text search across characters/locations/organizations/items (entities), lore articles, timeline events, ${deps.questsEnabled ? "story scenes, quests, and conversations" : "and story scenes"}. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.`,
+      description: `Search the names and texts of every kind of record: characters/locations/organizations/items (entities) with their other names and custom fields, lore articles, timeline events and eras, works, chapters, and scenes with their manuscript, plotlines and plot points, ${deps.questsEnabled ? "quests, conversations, " : ""}maps, relationships, notes, and tags. Matches names first, then text; the beginning of a word is enough, and accents and small typing mistakes in names don't matter. A record is found when it has every word of the query. Returns slugs/ids you can pass to the get_* tools. Prefer this over listing everything when you know what you are looking for.`,
       access: "read",
       input: z.object({
         query: z
           .string()
           .min(1)
           .max(200)
-          .describe("Text to search for (case-insensitive)"),
+          .describe("Words to search for (case-insensitive)"),
         types: z
           .array(z.enum(kinds))
           .optional()
@@ -79,12 +80,22 @@ export function registerProjectTools(
         limit: limitArg(25, 100),
       }),
     },
-    async ({ query, types, limit }) =>
-      deps.search.search(
+    async ({ query, types, limit }) => {
+      const { results, total, preparing } = await deps.search.search(
         ctx.projectId,
         { q: query, types, limit },
         await reg.visibility(),
-      ),
+        await mcpViewer(deps.worldAccess, ctx, "member"),
+      );
+      return {
+        // Offsets of the matched words are for drawing them on a page.
+        results: results.map((result) => ({ ...result, marks: undefined })),
+        total,
+        ...(preparing && {
+          note: "Records from before search was updated are still being added, so some may be missing.",
+        }),
+      };
+    },
   );
 
   reg.tool(

@@ -326,7 +326,7 @@ interface EntityWithSheet {
  * stored values and, for a built-in type, the type's schema row (null when
  * the world never saved one, or for an item).
  */
-function fieldsFrom(
+export function fieldsFrom(
   entity: EntityFieldsSource,
   builtIn: BuiltInSchemaRow | null,
   reader: Visibility,

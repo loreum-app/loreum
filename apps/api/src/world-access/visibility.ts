@@ -953,11 +953,16 @@ export class Visibility {
     return this.hidden ? this.revealed : true;
   }
 
-  /** Whether the reader sees a name or status change, by its row. */
+  /**
+   * Whether the reader sees a record, name, or status change, by its row. It
+   * checks the row's own marker, read with the row, as well as the hidden ids.
+   */
   shows(row: { id: string; secret: boolean }): boolean {
     if (!this.hidden) return true;
     if (this.hides(row.id)) return false;
-    return !row.secret || this.revealed.has(row.id);
+    return (
+      !row.secret || this.revealed.has(row.id) || this.ownCharacters.has(row.id)
+    );
   }
 
   /**

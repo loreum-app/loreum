@@ -128,7 +128,7 @@ export class TagsService {
 }
 
 /** Tags a reader may see; see TagsService.findAllByProject. */
-function shownTagWhere(reader: Visibility): Prisma.TagWhereInput {
+export function shownTagWhere(reader: Visibility): Prisma.TagWhereInput {
   if (!reader.restricted) return {};
   return {
     OR: [

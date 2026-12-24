@@ -1,0 +1,70 @@
+-- Expand: from here on every change to these tables updates the search index
+-- in the same transaction, whichever release makes it. Each trigger locks its
+-- table against writes for a moment; on a lock timeout nothing is changed.
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "entities"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "entity_names"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "entity_statuses"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "characters"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "locations"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "organizations"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "items"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "lore_articles"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "text_sections"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "timeline_events"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "eras"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "works"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "chapters"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "scenes"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "plotlines"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "plot_points"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "plot_structures"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "quests"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "quest_nodes"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "quest_paths"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "conversations"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "conversation_lines"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "maps"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "map_layers"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "map_regions"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "map_routes"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "relationships"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "tags"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "style_guides"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+CREATE TRIGGER "search_sync" AFTER INSERT OR UPDATE OR DELETE ON "member_notes"
+  FOR EACH ROW EXECUTE FUNCTION search_sync();
+
+COMMIT;

@@ -23,10 +23,7 @@ export function shouldRerunTransaction(err: unknown): boolean {
   if (!(err instanceof PrismaClientKnownRequestError)) return false;
   // P2034: "Transaction failed due to a write conflict or a deadlock".
   if (err.code === "P2034") return true;
-  const code = field(
-    field(err.meta?.driverAdapterError, "cause"),
-    "originalCode",
-  );
+  const code = originalSqlState(err);
   return code === "40P01" || code === "40001";
 }
 
@@ -38,12 +35,19 @@ export function isRetryableConflict(err: unknown): boolean {
   if (!(err instanceof PrismaClientKnownRequestError)) return false;
   // P2034: "Transaction failed due to a write conflict or a deadlock".
   if (err.code === "P2034") return true;
-  // The driver adapter reports Postgres's own SQLSTATE here.
+  const code = originalSqlState(err);
+  return code !== null && RETRYABLE_SQLSTATES.has(code);
+}
+
+/** Postgres's own SQLSTATE for a failed query, or null for another error. */
+export function originalSqlState(err: unknown): string | null {
+  if (!(err instanceof PrismaClientKnownRequestError)) return null;
+  // The driver adapter reports it here.
   const code = field(
     field(err.meta?.driverAdapterError, "cause"),
     "originalCode",
   );
-  return typeof code === "string" && RETRYABLE_SQLSTATES.has(code);
+  return typeof code === "string" ? code : null;
 }
 
 function field(value: unknown, key: string): unknown {
