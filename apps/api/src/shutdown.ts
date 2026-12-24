@@ -1,4 +1,4 @@
-import type { Server } from "http";
+import type { Server, ServerResponse } from "http";
 import type { INestApplication, LoggerService } from "@nestjs/common";
 import { CollabGateway } from "./collab/collab-gateway";
 import { QueueWorkerGate } from "./queue/queue-worker-gate";
@@ -6,7 +6,7 @@ import { QueueWorkerGate } from "./queue/queue-worker-gate";
 /** The parts of the running API that shutDown stops, in order. */
 export interface ShutdownSteps {
   sockets: Pick<CollabGateway, "stop">;
-  server: Pick<Server, "close">;
+  server: Pick<Server, "close" | "prependListener">;
   workers: Pick<QueueWorkerGate, "stop">;
   /** Runs Nest's shutdown hooks: closes Prisma, Redis, queues, metrics. */
   closeApp: () => Promise<void>;
@@ -26,9 +26,23 @@ export interface ShutdownSteps {
  */
 export async function shutDown(steps: ShutdownSteps): Promise<void> {
   await steps.sockets.stop();
-  await new Promise<void>((resolve) => steps.server.close(() => resolve()));
+  await closeServer(steps.server);
   await steps.workers.stop();
   await steps.closeApp();
+}
+
+/**
+ * Stops accepting connections and resolves when the open ones ended. Node
+ * goes on answering requests over a connection that a client keeps open, so
+ * a client that sends them often enough, such as the reverse proxy, would
+ * keep the server open. Each is therefore told to connect anew.
+ */
+function closeServer(server: ShutdownSteps["server"]): Promise<void> {
+  // Before the app's own listener, which may answer at once.
+  server.prependListener("request", (_req, res: ServerResponse) => {
+    res.setHeader("Connection", "close");
+  });
+  return new Promise((resolve) => server.close(() => resolve()));
 }
 
 /**
