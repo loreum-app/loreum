@@ -241,12 +241,16 @@ export class BillingService {
   }
 
   /**
-   * Sets how many seats a Team subscription has, the owner's included. The
-   * number is absolute, like setStorageAddon's. More seats are invoiced at
+   * Sets how many seats a Team subscription has, the owner's included.
+   * `shown` is the number the owner was looking at when they chose: once the
+   * subscription has another, the change is refused, since adding to an old
+   * number could remove seats and removing from it could buy them. A
+   * subscription that already has `seats` is left as it is, so a repeated
+   * request succeeds without a second charge. More seats are invoiced at
    * once, prorated, and can be used once paid; fewer are credited against
    * the next invoice, and can't go below the seats people are using.
    */
-  async setSeats(userId: string, seats: number) {
+  async setSeats(userId: string, seats: number, shown: number) {
     return this.changeSubscription(
       userId,
       "change your seats",
@@ -255,6 +259,13 @@ export class BillingService {
           throw new ConflictException("Seats need the Team plan.");
         }
         if (seats === planItem.quantity) return null;
+        if (shown !== planItem.quantity) {
+          return new ConflictException({
+            statusCode: HttpStatus.CONFLICT,
+            error: "seats_changed",
+            message: `Your plan's seats changed since this page loaded, so nothing was changed now. It has ${planItem.quantity}. Check the new price, then try again.`,
+          });
+        }
         const items = [{ id: planItem.id, quantity: seats }];
         if (seats > planItem.quantity) return { items, ...ONCE_PAID };
         // Held until the new number is saved, so nobody joins in a seat
@@ -339,9 +350,13 @@ export class BillingService {
   /**
    * Changes the account's paid subscription in Stripe and applies the
    * result. `plan` reads the subscription as Stripe has it now, under the
-   * subscription's lock, and returns the update, or null when there is
-   * nothing to change. Members and worlds the plan limits then follow the
-   * new plan at once, without waiting for Stripe's event. Resolves to the account's billing summary.
+   * subscription's lock, and returns the update, null when there is nothing
+   * to change, or the refusal of a request made from outdated numbers. In
+   * the last two cases Stripe is left alone and the account's row still
+   * takes Stripe's state, so the next summary shows the numbers the request
+   * was compared with. Members and worlds the plan limits then follow the
+   * plan at once, without waiting for Stripe's event. Resolves to the
+   * account's billing summary.
    */
   private async changeSubscription(
     userId: string,
@@ -355,8 +370,9 @@ export class BillingService {
       tx: Tx,
     ) =>
       | Stripe.SubscriptionUpdateParams
+      | ConflictException
       | null
-      | Promise<Stripe.SubscriptionUpdateParams | null>,
+      | Promise<Stripe.SubscriptionUpdateParams | ConflictException | null>,
   ) {
     const { stripe, settings } = this.client();
     const row = await this.prisma.subscription.findUnique({
@@ -367,7 +383,7 @@ export class BillingService {
     }
     const subscriptionId = row.externalSubscriptionId;
 
-    await this.prisma.$transaction(async (tx) => {
+    const refusal = await this.prisma.$transaction(async (tx) => {
       await lockSubscription(tx, subscriptionId);
       const current = await this.call("read your subscription", () =>
         stripe.subscriptions.retrieve(subscriptionId),
@@ -377,7 +393,11 @@ export class BillingService {
         throw new ConflictException("This needs a paid plan.");
       }
       const params = await plan({ planItem, addonItem }, settings, tx);
-      if (params === null) return;
+      if (params === null || params instanceof ConflictException) {
+        await this.applySubscription(tx, stripe, current, settings, userId);
+        // Thrown after the transaction, which would otherwise be undone.
+        return params;
+      }
       const updated = await this.call(action, () =>
         stripe.subscriptions.update(subscriptionId, params),
       );
@@ -388,8 +408,10 @@ export class BillingService {
         );
       }
       await this.applySubscription(tx, stripe, updated, settings, userId);
+      return null;
     }, STRIPE_TRANSACTION_OPTIONS);
     await this.planLimits.reconcile(userId);
+    if (refusal) throw refusal;
     return this.summary(userId);
   }
 

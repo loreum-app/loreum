@@ -365,7 +365,7 @@ export function MembersPanel() {
       ? {
           ...planSeats(allowance),
           interval: allowance.billingInterval,
-          onChange: () => void load(),
+          onChange: load,
         }
       : null;
 

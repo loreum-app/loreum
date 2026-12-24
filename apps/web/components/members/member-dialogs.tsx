@@ -223,8 +223,11 @@ export function InviteDialog({
               account page.
             </p>
           )}
-          {role === "AUTHOR" && allowance.includesAuthors && seats === 0 && (
+          {role === "AUTHOR" && allowance.includesAuthors && (
+            // Hidden rather than removed once a seat is free, so the open
+            // "Add a seat?" dialog can still say the seats changed.
             <div
+              hidden={seats !== 0}
               data-testid="seat-note"
               className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"
             >

@@ -145,6 +145,11 @@ describe("Stripe billing (integration)", () => {
       if (!fake) throw new Error(`no subscription ${id}`);
       return stripeSubscription(fake);
     }) as unknown as typeof stripe.subscriptions.retrieve);
+    // Without a stub the SDK would send the update to Stripe. A test that
+    // expects one replaces this (see stripeAppliesUpdates).
+    vi.spyOn(stripe.subscriptions, "update").mockRejectedValue(
+      new Error("unexpected subscription update"),
+    );
   });
 
   afterEach(() => {
@@ -262,6 +267,11 @@ describe("Stripe billing (integration)", () => {
       userId,
     });
     await subscriptionEvent("customer.subscription.created").expect(200);
+  }
+
+  /** Asks for `seats` from a page that shows `currentSeats`. */
+  function putSeats(seats: number, currentSeats: number) {
+    return put("/seats", { seats, currentSeats });
   }
 
   /** A person who edits one of the account's worlds, using a seat. */
@@ -928,7 +938,7 @@ describe("Stripe billing (integration)", () => {
       await onTeam(2);
       const update = stripeAppliesUpdates();
 
-      const res = await put("/seats", { seats: 3 }).expect(200);
+      const res = await putSeats(3, 2).expect(200);
 
       expect(update).toHaveBeenCalledExactlyOnceWith("sub_1", {
         items: [{ id: "si_sub_1_plan", quantity: 3 }],
@@ -936,6 +946,77 @@ describe("Stripe billing (integration)", () => {
         payment_behavior: "pending_if_incomplete",
       });
       expect(res.body.teamSeats).toEqual({ used: 1, total: 3 });
+    });
+
+    it("changes nothing when the seats changed after the page showed them", async () => {
+      await onTeam(3);
+      const update = stripeAppliesUpdates();
+
+      const res = await putSeats(4, 5).expect(409);
+
+      expect(res.body).toMatchObject({
+        error: "seats_changed",
+        message:
+          "Your plan's seats changed since this page loaded, so nothing was changed now. It has 3. Check the new price, then try again.",
+      });
+      expect(update).not.toHaveBeenCalled();
+      expect((await billingSummary()).teamSeats).toEqual({ used: 1, total: 3 });
+    });
+
+    it("shows Stripe's number of seats after refusing a change made from an outdated one", async () => {
+      await onTeam(5);
+      // Changed in Stripe, and its event has not arrived yet.
+      stripeSide.get("sub_1")!.seats = 3;
+      const update = stripeAppliesUpdates();
+
+      await putSeats(4, 5).expect(409);
+
+      expect(update).not.toHaveBeenCalled();
+      expect((await billingSummary()).teamSeats).toEqual({ used: 1, total: 3 });
+    });
+
+    it("charges once when a request that already succeeded is sent again", async () => {
+      await onTeam(2);
+      const update = stripeAppliesUpdates();
+
+      const first = await putSeats(3, 2).expect(200);
+      const second = await putSeats(3, 2).expect(200);
+
+      expect([first.body.teamSeats, second.body.teamSeats]).toEqual([
+        { used: 1, total: 3 },
+        { used: 1, total: 3 },
+      ]);
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+
+    it("charges once when the same request arrives twice at once", async () => {
+      await onTeam(2);
+      const update = stripeAppliesUpdates();
+
+      const responses = await Promise.all([putSeats(3, 2), putSeats(3, 2)]);
+
+      expect(responses.map((res) => res.status)).toEqual([200, 200]);
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives the paid seats when a request is sent again after Stripe took it but the API didn't save it", async () => {
+      await onTeam(2);
+      stripeSide.get("sub_1")!.seats = 3;
+      const update = stripeAppliesUpdates();
+
+      const res = await putSeats(3, 2).expect(200);
+
+      expect(res.body.teamSeats).toEqual({ used: 1, total: 3 });
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("refuses a change that doesn't say how many seats the page showed", async () => {
+      await onTeam(2);
+      const update = stripeAppliesUpdates();
+
+      await put("/seats", { seats: 3 }).expect(400);
+
+      expect(update).not.toHaveBeenCalled();
     });
 
     it("keeps the seats the account has when the payment for more fails", async () => {
@@ -947,7 +1028,7 @@ describe("Stripe billing (integration)", () => {
         }) as Stripe.Response<Stripe.Subscription>,
       );
 
-      await put("/seats", { seats: 3 }).expect(402);
+      await putSeats(3, 2).expect(402);
 
       expect((await billingSummary()).teamSeats).toEqual({ used: 1, total: 2 });
     });
@@ -957,14 +1038,14 @@ describe("Stripe billing (integration)", () => {
       await addAuthors(["ravi", "priya"]);
       const update = stripeAppliesUpdates();
 
-      const res = await put("/seats", { seats: 3 }).expect(200);
+      const res = await putSeats(3, 4).expect(200);
       expect(res.body.teamSeats).toEqual({ used: 3, total: 3 });
       expect(update).toHaveBeenCalledExactlyOnceWith("sub_1", {
         items: [{ id: "si_sub_1_plan", quantity: 3 }],
         proration_behavior: "create_prorations",
       });
 
-      const refused = await put("/seats", { seats: 2 }).expect(409);
+      const refused = await putSeats(2, 3).expect(409);
       expect(refused.body.message).toBe(
         "3 seats are in use, counting yours. Remove someone from your worlds before you remove a seat.",
       );
@@ -980,7 +1061,7 @@ describe("Stripe billing (integration)", () => {
       });
       stripeAppliesUpdates();
 
-      await put("/seats", { seats: 3 }).expect(200);
+      await putSeats(3, 2).expect(200);
 
       expect(
         await prisma.worldMember.count({ where: { status: "ACTIVE" } }),
@@ -1017,7 +1098,7 @@ describe("Stripe billing (integration)", () => {
       await completeCheckout();
       const update = stripeAppliesUpdates();
 
-      const res = await put("/seats", { seats: 2 }).expect(409);
+      const res = await putSeats(2, 1).expect(409);
 
       expect(res.body.message).toBe("Seats need the Team plan.");
       expect(update).not.toHaveBeenCalled();
@@ -1027,7 +1108,7 @@ describe("Stripe billing (integration)", () => {
       await onTeam(2);
       delete process.env.BILLING_ENABLED;
 
-      await put("/seats", { seats: 3 }).expect(404);
+      await putSeats(3, 2).expect(404);
       await put("/team", { seats: 3 }).expect(404);
     });
   });

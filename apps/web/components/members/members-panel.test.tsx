@@ -12,7 +12,7 @@ import type {
   WorldMembersResponse,
   WorldMemberView,
 } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
 import { MembersPanel } from "./members-panel";
 
@@ -632,7 +632,10 @@ describe("MembersPanel", () => {
       ).toEqual([
         [
           "/billing/seats",
-          { method: "PUT", body: JSON.stringify({ seats: 4 }) },
+          {
+            method: "PUT",
+            body: JSON.stringify({ seats: 4, currentSeats: 3 }),
+          },
         ],
       ]);
     });
@@ -661,9 +664,106 @@ describe("MembersPanel", () => {
       await waitFor(() =>
         expect(mockedApi).toHaveBeenCalledWith("/billing/seats", {
           method: "PUT",
-          body: JSON.stringify({ seats: 3 }),
+          body: JSON.stringify({ seats: 3, currentSeats: 4 }),
         }),
       );
+    });
+
+    /**
+     * The page shows `shown` seats besides the owner's while the plan has
+     * `actual`, so the API refuses the first change.
+     */
+    function serveChangedSeats(used: number, shown: number, actual: number) {
+      let total = shown;
+      mockedApi.mockImplementation(async (path, options) => {
+        if (path === "/billing/seats") {
+          const { currentSeats } = JSON.parse(String(options?.body));
+          if (currentSeats !== actual + 1) {
+            total = actual;
+            throw new ApiError(
+              409,
+              { error: "seats_changed" },
+              "Your plan's seats changed.",
+            );
+          }
+          return undefined;
+        }
+        if (path === "/billing/me") return undefined;
+        if (path === "/projects/saltmere/members") {
+          return teamPlan({ authorSeats: { used, total } });
+        }
+        return [];
+      });
+    }
+
+    it("shows the current seats and price when they changed elsewhere, and waits for another decision", async () => {
+      serveChangedSeats(1, 4, 2);
+      renderPanel();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Remove a seat" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("from $60 a month to $48 a month");
+
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove seat" }),
+      );
+
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "Your plan's seats changed.",
+      );
+      expect(dialog).toHaveTextContent("from $36 a month to $24 a month");
+      const sent = () =>
+        mockedApi.mock.calls
+          .filter(([path]) => path === "/billing/seats")
+          .map(([, options]) => JSON.parse(String(options?.body)));
+      expect(sent()).toEqual([{ seats: 4, currentSeats: 5 }]);
+
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove seat" }),
+      );
+      await waitFor(() =>
+        expect(sent()).toEqual([
+          { seats: 4, currentSeats: 5 },
+          { seats: 2, currentSeats: 3 },
+        ]),
+      );
+    });
+
+    it("offers no seat to remove once the current numbers show every seat in use", async () => {
+      serveChangedSeats(2, 4, 2);
+      renderPanel();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Remove a seat" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove seat" }),
+      );
+
+      expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+      expect(dialog).toHaveTextContent("Every seat is in use");
+      expect(
+        within(dialog).queryByRole("button", { name: "Remove seat" }),
+      ).toBeNull();
+    });
+
+    it("says a seat wasn't added from the invite when one was added elsewhere", async () => {
+      serveChangedSeats(2, 2, 3);
+      renderPanel();
+      fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const invite = await screen.findByRole("dialog");
+      fireEvent.click(within(invite).getByRole("radio", { name: /^GM/ }));
+      fireEvent.click(
+        within(invite).getByRole("button", { name: "Add a seat" }),
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Add a seat?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
+
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "Your plan's seats changed.",
+      );
+      expect(dialog).toHaveTextContent("from $48 a month to $60 a month");
     });
 
     it("shows a complimentary plan's seats with no price or seat buttons", async () => {

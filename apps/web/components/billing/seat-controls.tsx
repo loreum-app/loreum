@@ -3,8 +3,7 @@
 import { useState } from "react";
 import type { BillingSummary } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { api } from "@/lib/api";
-import type { BillingInterval } from "@/lib/billing";
+import { type BillingInterval, changeSeats } from "@/lib/billing";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
 import { ConfirmMemberDialog } from "@/components/members/member-dialogs";
 
@@ -12,14 +11,8 @@ interface SeatPlan {
   /** Seats of the owner's paid Team plan, the owner's own included. */
   total: number;
   interval: BillingInterval;
-  onChange: (billing: BillingSummary) => void;
-}
-
-async function saveSeats(seats: number): Promise<BillingSummary> {
-  return api<BillingSummary>("/billing/seats", {
-    method: "PUT",
-    body: JSON.stringify({ seats }),
-  });
+  /** Shows the new numbers; may load the rest of the page again. */
+  onChange: (billing: BillingSummary) => void | Promise<void>;
 }
 
 /** Adds one seat to a paid Team plan, after showing the new price. */
@@ -41,7 +34,9 @@ export function AddSeatButton({ total, interval, onChange }: SeatPlan) {
           title="Add a seat?"
           confirmLabel="Add seat"
           onOpenChange={setOpen}
-          onConfirm={async () => onChange(await saveSeats(total + 1))}
+          onConfirm={() =>
+            changeSeats({ seats: total + 1, currentSeats: total }, onChange)
+          }
         >
           <p>
             Your plan goes from {teamPrice(total, interval)} to{" "}
@@ -86,16 +81,22 @@ export function SeatControls({
       {removing && (
         <ConfirmMemberDialog
           title="Remove a seat?"
-          confirmLabel="Remove seat"
+          confirmLabel={total > used ? "Remove seat" : null}
           onOpenChange={setRemoving}
-          onConfirm={async () => onChange(await saveSeats(total - 1))}
+          onConfirm={() =>
+            changeSeats({ seats: total - 1, currentSeats: total }, onChange)
+          }
         >
-          <p>
-            Your plan goes from {teamPrice(total, interval)} to{" "}
-            {teamPrice(total - 1, interval)}, plus tax, with credit for the rest
-            of this {interval} on your next invoice. The seat&apos;s image
-            storage and player places go with it.
-          </p>
+          {total > used ? (
+            <p>
+              Your plan goes from {teamPrice(total, interval)} to{" "}
+              {teamPrice(total - 1, interval)}, plus tax, with credit for the
+              rest of this {interval} on your next invoice. The seat&apos;s
+              image storage and player places go with it.
+            </p>
+          ) : (
+            <p>Every seat is in use, so there is none to remove.</p>
+          )}
         </ConfirmMemberDialog>
       )}
     </div>

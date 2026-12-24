@@ -55,6 +55,13 @@ class SeatsDto {
   seats!: number;
 }
 
+class ChangeSeatsDto extends SeatsDto {
+  /** The seats the page showed when the owner chose the new number. */
+  @IsInt()
+  @Min(1)
+  currentSeats!: number;
+}
+
 class CheckoutDto extends IntervalDto {
   /** Pro when left out. */
   @IsOptional()
@@ -157,8 +164,8 @@ export class BillingController {
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Set the number of Team seats" })
-  seats(@User() user: AuthUser, @Body() dto: SeatsDto) {
-    return this.billing.setSeats(user.id, dto.seats);
+  seats(@User() user: AuthUser, @Body() dto: ChangeSeatsDto) {
+    return this.billing.setSeats(user.id, dto.seats, dto.currentSeats);
   }
 
   @Put("team")

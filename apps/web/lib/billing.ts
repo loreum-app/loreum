@@ -1,4 +1,5 @@
-import { api } from "@/lib/api";
+import type { BillingSummary } from "@loreum/types";
+import { api, ApiError } from "@/lib/api";
 
 export type BillingInterval = "month" | "year";
 
@@ -22,6 +23,52 @@ export async function startCheckout(
     }),
   });
   window.location.assign(url);
+}
+
+/**
+ * Sets the number of Team seats. `currentSeats` is the number the page
+ * shows; the API refuses the change when the plan has another by now. The
+ * page then gets the current numbers through `onChange` before this throws
+ * the refusal, so the owner decides again from them.
+ */
+export async function changeSeats(
+  change: { seats: number; currentSeats: number },
+  onChange: (billing: BillingSummary) => void | Promise<void>,
+): Promise<void> {
+  try {
+    await onChange(
+      await api<BillingSummary>("/billing/seats", {
+        method: "PUT",
+        body: JSON.stringify(change),
+      }),
+    );
+  } catch (error) {
+    if (isRefusedAs(error, "seats_changed")) await reload(onChange);
+    throw error;
+  }
+}
+
+function isRefusedAs(error: unknown, code: string): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    (error.body as { error?: unknown } | null)?.error === code
+  );
+}
+
+/**
+ * Gives the page the current numbers. When they can't be loaded, the page
+ * keeps the old ones: the refusal shown next names the current number, and
+ * the API refuses another change made from the old ones.
+ */
+async function reload(
+  onChange: (billing: BillingSummary) => void | Promise<void>,
+): Promise<void> {
+  try {
+    await onChange(await api<BillingSummary>("/billing/me"));
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+  }
 }
 
 /** Opens Stripe's billing portal for the signed-in account. */
