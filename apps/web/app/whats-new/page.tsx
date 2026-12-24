@@ -13,6 +13,7 @@ const releases = [
     highlights: [
       "In a world with a story cutoff, a name that starts at a secret event stays hidden from readers and players",
       "Undoing a character's deletion no longer shares again what you stopped sharing since",
+      "A line break at the end of a paragraph no longer leaves a backslash in the saved text",
     ],
   },
   {

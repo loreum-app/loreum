@@ -4,12 +4,14 @@
 
 ## [0.16.3] - 2026-12-24
 
-Fixes for names and secrets that could show too early.
+Fixes for names and secrets that could show too early, and for line breaks.
 
 ### Fixes
 
 - In a world with a story cutoff, a name that starts at a secret event stays hidden from readers and players.
+- A record with no name that is safe to show at the story cutoff stays hidden from readers and players.
 - Undoing a character's deletion no longer shares again what you stopped sharing since.
+- A line break at the end of a paragraph no longer leaves a backslash in the saved text.
 
 ## [0.16.2] - 2026-12-24
 
