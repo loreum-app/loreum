@@ -21,6 +21,12 @@ const TURN_MS = 20;
  */
 const PARTS_AT_ONCE = 2_500;
 
+/**
+ * How much of a line's text is read. A problem quotes less of it, and a line
+ * can hold a whole speech.
+ */
+const TEXT_START = 400;
+
 const BY_NAME = [{ name: "asc" as const }, { id: "asc" as const }];
 
 interface Linked {
@@ -125,32 +131,41 @@ export class StoryCheckService {
   private async conversations(
     ids: string[],
   ): Promise<(CheckedConversation & Linked)[]> {
-    const rows = await this.prisma.conversation.findMany({
-      where: { id: { in: ids } },
-      orderBy: BY_NAME,
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        lines: {
-          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-          select: {
-            id: true,
-            parentId: true,
-            sortOrder: true,
-            kind: true,
-            text: true,
-            goesToId: true,
-            outcome: true,
-            factUses: factUsesSelect,
+    const [rows, texts] = await Promise.all([
+      this.prisma.conversation.findMany({
+        where: { id: { in: ids } },
+        orderBy: BY_NAME,
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          lines: {
+            orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+            select: {
+              id: true,
+              parentId: true,
+              sortOrder: true,
+              kind: true,
+              goesToId: true,
+              outcome: true,
+              factUses: factUsesSelect,
+            },
           },
         },
-      },
-    });
+      }),
+      this.prisma.$queryRaw<{ id: string; text: string }[]>`
+        SELECT "id", left(ltrim("text", E' \\t\\r\\n'), ${TEXT_START}::int) AS "text"
+        FROM "conversation_lines"
+        WHERE "conversationId" = ANY(${ids}::text[])
+      `,
+    ]);
+    const textOf = new Map(texts.map(({ id, text }) => [id, text]));
     return rows.map(({ lines, ...conversation }) => ({
       ...conversation,
       lines: lines.map(({ factUses, ...line }) => ({
         ...line,
+        // A line added between the two reads has no text yet.
+        text: textOf.get(line.id) ?? "",
         conditions: conditionsOf(factUses),
         outcomes: outcomesOf(factUses),
       })),

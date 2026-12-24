@@ -124,7 +124,7 @@ const story = (fields: Partial<CheckedStory>): CheckedStory => ({
 
 function check(
   checked: CheckedStory,
-  limits: { steps: number; findings: number } = STORY_CHECK_LIMITS,
+  limits: Parameters<typeof checkStory>[1] = STORY_CHECK_LIMITS,
 ): StoryCheck {
   const run = checkStory(checked, limits);
   for (;;) {
@@ -247,6 +247,86 @@ describe("places nobody can reach", () => {
         'Nobody ever reaches the line "second", because the line "first" always comes first.',
         'Nothing leads to the section "Aside", so the player never gets there.',
       ],
+    );
+  });
+});
+
+describe("lines that others always come before", () => {
+  const likes = (value: number, operator = "AT_LEAST"): FactCondition => ({
+    fact: approval,
+    operator: operator as "AT_LEAST" | "LESS_THAN",
+    value,
+  });
+  const adds: FactOutcome = { fact: approval, operator: "ADD", value: 1 };
+  /** In a quest that needs an ending. "never" has none, and goes round. */
+  const saying = (...lines: PlayLine[]) =>
+    found({
+      quests: [
+        quest(
+          "q",
+          [
+            card("ask", "CONVERSATION", { conversation: { id: "c" } }),
+            card("done", "ENDING"),
+          ],
+          [path("ask", "done", { endingLineId: "bye" })],
+        ),
+      ],
+      conversations: [
+        talk(
+          "c",
+          line("hello", null, { outcomes: [adds] }),
+          ...lines,
+          line("never", "hello", {
+            sortOrder: 5,
+            conditions: [likes(10)],
+          }),
+        ),
+      ],
+    });
+
+  it("are unreachable, and no dead end, when an easier condition comes first", () => {
+    assert.deepEqual(
+      saying(
+        line("friend", "hello", { conditions: [likes(5)] }),
+        ending("bye", "friend"),
+        line("stranger", "hello", { sortOrder: 6 }),
+        jump("again", "stranger", "hello"),
+      ),
+      [
+        {
+          kind: "unreachable",
+          certain: true,
+          message:
+            'Nobody ever reaches the line "never", because a line before it always comes first.',
+          place: atLine("c", "never"),
+        },
+      ],
+    );
+  });
+
+  it("are unreachable when the lines before them cover every value between them", () => {
+    assert.deepEqual(
+      saying(
+        line("cold", "hello", { conditions: [likes(12, "LESS_THAN")] }),
+        ending("bye", "cold"),
+        line("warm", "hello", { sortOrder: 1, conditions: [likes(12)] }),
+        jump("again", "warm", "hello"),
+      ).map((f) => [f.kind, f.certain, f.place]),
+      [["unreachable", true, atLine("c", "never")]],
+    );
+  });
+
+  it("can still be reached when the lines before them leave a gap", () => {
+    assert.deepEqual(
+      saying(
+        line("cold", "hello", { conditions: [likes(9, "LESS_THAN")] }),
+        ending("bye", "cold"),
+        line("warm", "hello", { sortOrder: 1, conditions: [likes(12)] }),
+        jump("again", "warm", "hello"),
+      )
+        .filter((f) => f.kind !== "stuck")
+        .map((f) => [f.kind, f.certain, f.place]),
+      [["dead-end", true, atLine("c", "never")]],
     );
   });
 });
@@ -644,7 +724,7 @@ describe("a check that is cut short", () => {
   });
 
   it("says so, and lists only what doesn't depend on the rest of the story", () => {
-    const result = check(large, { steps: 10, findings: 500 });
+    const result = check(large, { ...STORY_CHECK_LIMITS, steps: 10 });
     assert.equal(result.cutShort, "story");
     assert.deepEqual(
       new Set(result.findings.map((f) => f.kind)),
@@ -652,8 +732,35 @@ describe("a check that is cut short", () => {
     );
   });
 
+  it("stops when it would have to keep too much in memory", () => {
+    // The player can go back to the replies of either room from the shared
+    // lines, so each of those is kept once for each room.
+    const twoRooms = story({
+      conversations: [
+        talk(
+          "c",
+          line("hello", null),
+          ...["left", "right"].flatMap((room) => [
+            reply(room, "hello"),
+            line(`${room} room`, room),
+            reply(`${room} on`, `${room} room`),
+            jump(`${room} jump`, `${room} on`, "shared"),
+          ]),
+          line("shared", null, { kind: "SECTION" }),
+          ...Array.from({ length: 20 }, (_, i) =>
+            line(`shared ${i + 1}`, i === 0 ? "shared" : `shared ${i}`),
+          ),
+        ),
+      ],
+    });
+    assert.equal(check(twoRooms).cutShort, null);
+
+    const result = check(twoRooms, { ...STORY_CHECK_LIMITS, states: 70 });
+    assert.equal(result.cutShort, "story");
+  });
+
   it("lists as many problems as it may, certain ones first", () => {
-    const result = check(large, { steps: 100_000, findings: 1 });
+    const result = check(large, { ...STORY_CHECK_LIMITS, findings: 1 });
     assert.equal(result.cutShort, "findings");
     assert.deepEqual(
       result.findings.map((f) => f.certain),

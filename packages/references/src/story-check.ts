@@ -73,6 +73,12 @@ export const STORY_CHECK_LIMITS = {
    * happen whatever the game decides, and the list of problems.
    */
   steps: 10_000_000,
+  /**
+   * The points of play and the ways between them that a check keeps in memory
+   * for each of its first two parts. A line can count once for every choice
+   * that led to it.
+   */
+  states: 500_000,
   findings: 500,
 } as const;
 
@@ -131,8 +137,22 @@ class Budget {
   private left: number;
   private thisTurn = 0;
 
-  constructor(steps: number) {
+  constructor(
+    steps: number,
+    /** How many more things may be kept in memory. */
+    private room: number = Infinity,
+  ) {
     this.left = steps;
+  }
+
+  keep(states: number): void {
+    this.room -= states;
+    if (this.room < 0) throw new OutOfSteps();
+  }
+
+  /** Makes room again for what is no longer kept. */
+  drop(states: number): void {
+    this.room += states;
   }
 
   spend(steps = 1): void {
@@ -357,8 +377,28 @@ class Facts {
     );
   }
 
+  /**
+   * Of lines where the first whose conditions hold is said, those that could
+   * be.
+   */
+  couldBeSaid(lines: readonly PlayLine[]): PlayLine[] {
+    const said: PlayLine[] = [];
+    const comesFirst = this.couldComeFirst(
+      lines.map((line) => line.conditions),
+    );
+    for (const [i, line] of lines.entries()) {
+      this.budget.spend();
+      // Where it is too much work to say, a line could be said, and isn't
+      // counted on.
+      const could = comesFirst(i) ?? !this.whateverIsDecided;
+      if (could && this.couldHold(line.conditions)) said.push(line);
+      if (this.hidesTheNext(line.conditions)) break;
+    }
+    return said;
+  }
+
   /** Whether play never comes to a line after one with these conditions. */
-  hidesTheNext(conditions: readonly FactCondition[]): boolean {
+  private hidesTheNext(conditions: readonly FactCondition[]): boolean {
     return (
       (this.whateverIsDecided && this.gameDecides(conditions)) ||
       this.always(conditions)
@@ -374,15 +414,61 @@ class Facts {
     alternatives: readonly (readonly FactCondition[])[],
     known: ReadonlyMap<string, FactValue>,
   ): boolean | null {
-    const values = new Map<string, FactValue[]>();
-    for (const [id, onFact] of byFact(alternatives.flat())) {
-      const certain = known.get(id);
-      values.set(
-        id,
-        certain === undefined ? this.values(id, onFact) : [certain],
-      );
+    const values = this.valuesFor(alternatives.flat());
+    for (const [id, value] of known) {
+      if (values.has(id)) values.set(id, [value]);
     }
-    let left = MOST_STEPS_FOR_ONE;
+    const limit = { left: MOST_STEPS_FOR_ONE };
+    const none = this.noneHold(alternatives, values, limit);
+    return none === null ? null : !none;
+  }
+
+  /**
+   * For lines of which the first whose conditions hold is said: tells of each,
+   * in order, whether it could be said at all. Null when that takes too much
+   * work to say.
+   */
+  couldComeFirst(
+    lines: readonly (readonly FactCondition[])[],
+  ): (nth: number) => boolean | null {
+    const values = this.valuesFor(lines.flat());
+    const limit = { left: MOST_STEPS_FOR_ONE };
+    return (nth) => {
+      const holding = new Map(values);
+      for (const condition of lines[nth]!) {
+        const { id } = condition.fact;
+        const now = holding
+          .get(id)!
+          .filter((v) => conditionHolds(v, condition));
+        if (now.length === 0) return false;
+        holding.set(id, now);
+      }
+      return this.noneHold(lines.slice(0, nth), holding, limit);
+    };
+  }
+
+  /** Values that stand for all that each fact in the conditions could have. */
+  private valuesFor(
+    conditions: readonly FactCondition[],
+  ): Map<string, FactValue[]> {
+    return new Map(
+      [...byFact(conditions)].map(([id, onFact]) => [
+        id,
+        this.values(id, onFact),
+      ]),
+    );
+  }
+
+  /**
+   * Whether some of these values meet none of the alternatives; null when it
+   * takes more work than `limit` leaves.
+   */
+  private noneHold(
+    alternatives: readonly (readonly FactCondition[])[],
+    values: Map<string, FactValue[]>,
+    limit: { left: number },
+  ): boolean | null {
+    const before = limit.left;
     /**
      * Looks for values with which no alternative from `nth` on holds, among
      * those in `values`; null when it gives up.
@@ -392,10 +478,10 @@ class Facts {
       if (!conditions) return true;
       const failing = conditions.map((condition) => {
         const now = values.get(condition.fact.id)!;
-        left -= now.length;
+        limit.left -= now.length;
         return now.filter((value) => !conditionHolds(value, condition));
       });
-      if (left <= 0) return null;
+      if (limit.left <= 0) return null;
       const already = conditions.some(
         ({ fact }, i) => failing[i]!.length === values.get(fact.id)!.length,
       );
@@ -416,8 +502,8 @@ class Facts {
       return gaveUp ? null : false;
     };
     const none = noneHolds(0);
-    this.budget.spend(MOST_STEPS_FOR_ONE - Math.max(left, 0));
-    return none === null ? null : !none;
+    this.budget.spend(before - limit.left);
+    return none;
   }
 
   /** The value a fact keeps once it has it, if there is one. */
@@ -450,6 +536,8 @@ interface ConversationWalk {
    * whether play could stop or leave the conversation there.
    */
   moves: Map<string, Move>;
+  /** How many points and ways between them `moves` holds. */
+  states: number;
 }
 
 interface Move {
@@ -524,6 +612,7 @@ function* walkConversation(
     shut: new Map(),
     offersReplies: false,
     moves: new Map(),
+    states: 0,
   };
   const start: Point = {
     at: "after",
@@ -533,7 +622,8 @@ function* walkConversation(
   };
   if (start.lineId !== null) walk.reached.add(start.lineId);
   const waiting = [start];
-  const seen = new Set([pointKey(start)]);
+  /** Each point's key once, so that every way to it shares the text. */
+  const seen = new Map([[pointKey(start), pointKey(start)]]);
 
   /** Whether the ways on could all be shut, which is noted for the report. */
   const couldBeShut = (
@@ -571,14 +661,11 @@ function* walkConversation(
       };
     } else if (following.kind === "lines") {
       const { kind, lines } = following;
-      const open: PlayLine[] = [];
-      for (const line of lines) {
-        budget.spend();
-        if (facts.couldHold(line.conditions)) open.push(line);
-        // The first line whose conditions hold is said, so none after this is.
-        if (facts.hidesTheNext(line.conditions)) break;
-      }
-      ways = { kind, open, couldBeShut: couldBeShut(lineId, kind, lines) };
+      ways = {
+        kind,
+        open: facts.couldBeSaid(lines),
+        couldBeShut: couldBeShut(lineId, kind, lines),
+      };
     }
     worked.set(key, ways);
     return ways;
@@ -597,9 +684,12 @@ function* walkConversation(
     const goTo = (next: Point) => {
       budget.spend();
       const key = pointKey(next);
-      move.to.push(key);
-      if (seen.has(key)) return;
-      seen.add(key);
+      const known = seen.get(key);
+      move.to.push(known ?? key);
+      walk.states += known === undefined ? 2 : 1;
+      budget.keep(known === undefined ? 2 : 1);
+      if (known !== undefined) return;
+      seen.set(key, key);
       waiting.push(next);
     };
     const after = (id: string, passed: "PASS" | "FAIL" | null = null) =>
@@ -839,6 +929,7 @@ const EMPTY_CONVERSATION: ConversationWalk = {
   shut: new Map(),
   offersReplies: false,
   moves: new Map(),
+  states: 0,
 };
 
 /** A story prepared for checking. */
@@ -970,12 +1061,14 @@ class StoryWalk {
       due.delete(id);
       const conversation = conversations.get(id);
       if (conversation) {
+        const earlier = this.conversationWalks.get(id);
         const walk = yield* walkConversation(
           conversation,
           this.facts,
           this.budget,
         );
         this.conversationWalks.set(id, walk);
+        this.budget.drop(earlier?.states ?? 0);
         usedBy.get(id)?.forEach((questId) => due.add(questId));
         for (const lineId of walk.reached) {
           allow(conversation.index.lines.get(lineId)!.outcomes);
@@ -1040,16 +1133,24 @@ function* finishes(walk: StoryWalk): Generator<void, boolean> {
  */
 export function* checkStory(
   story: CheckedStory,
-  limits: { steps: number; findings: number } = STORY_CHECK_LIMITS,
+  limits: {
+    steps: number;
+    states: number;
+    findings: number;
+  } = STORY_CHECK_LIMITS,
 ): Generator<void, StoryCheck> {
   const prepared = yield* prepare(story);
-  const could = new StoryWalk(prepared, new Budget(limits.steps), {
-    whateverIsDecided: false,
-  });
+  const could = new StoryWalk(
+    prepared,
+    new Budget(limits.steps, limits.states),
+    {
+      whateverIsDecided: false,
+    },
+  );
   let complete = (yield* finishes(could)) && story.complete;
   let would = could;
   if ([...prepared.checked.keys()].some((id) => !prepared.changed.has(id))) {
-    would = new StoryWalk(prepared, new Budget(limits.steps), {
+    would = new StoryWalk(prepared, new Budget(limits.steps, limits.states), {
       whateverIsDecided: true,
     });
     // One that stops early leaves problems possible that are certain.
@@ -1480,16 +1581,9 @@ function* unreachedLines(
   const findings: StoryFinding[] = [];
   for (const [parentId, children] of index.children) {
     if (parentId !== null && !walk.reached.has(parentId)) continue;
-    let first: PlayLine | null | undefined;
-    /** The line that is always said before the ones after it. */
-    const alwaysFirst = () =>
-      (first ??=
-        children.find(
-          (line) =>
-            line.kind !== "SECTION" &&
-            walk.reached.has(line.id) &&
-            facts.always(line.conditions),
-        ) ?? null);
+    /** A line that is always said before the ones after it, once met. */
+    let alwaysFirst: PlayLine | null = null;
+    let linesBefore = 0;
     for (const line of children) {
       budget.spend();
       if (budget.turnIsOver()) yield;
@@ -1504,16 +1598,22 @@ function* unreachedLines(
           ),
         );
       } else if (!walk.reached.has(line.id)) {
-        const before = line.kind === "SECTION" ? null : alwaysFirst();
+        const comesBefore = alwaysFirst
+          ? lineName(alwaysFirst)
+          : "a line before it";
         findings.push({
           kind: "unreachable",
           certain: true,
-          message: !before
-            ? `Nothing leads to ${lineName(line)}, so the player never gets there.`
-            : `Nobody ever reaches ${lineName(line)}, because ${lineName(before)} always comes first.`,
+          message:
+            line.kind === "SECTION" || linesBefore === 0
+              ? `Nothing leads to ${lineName(line)}, so the player never gets there.`
+              : `Nobody ever reaches ${lineName(line)}, because ${comesBefore} always comes first.`,
           place: at(line.id),
         });
       }
+      if (line.kind === "SECTION") continue;
+      linesBefore++;
+      if (!alwaysFirst && facts.always(line.conditions)) alwaysFirst = line;
     }
   }
   return findings;

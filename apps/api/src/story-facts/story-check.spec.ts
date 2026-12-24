@@ -126,6 +126,23 @@ describe("Checking a world's story (integration)", () => {
     });
   });
 
+  it("quotes the start of a line, however long it is", async () => {
+    await writeStory(2);
+    await world
+      .call("patch", "/conversations/talk/lines", {
+        lines: [
+          { id: OATH, text: `\n  By the river ${"I swear ".repeat(400)}` },
+        ],
+      })
+      .expect(200);
+
+    const { problems } = await check();
+
+    expect(problems.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining('"By the river I swear I swear'),
+    );
+  });
+
   it("finds nothing wrong with a condition that play can meet", async () => {
     await writeStory(2);
 
