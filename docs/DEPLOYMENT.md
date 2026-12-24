@@ -328,6 +328,7 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no
   maintenance window.

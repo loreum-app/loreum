@@ -6,7 +6,12 @@ import remarkStringify, {
   type Options as StringifyOptions,
 } from "remark-stringify";
 import type { Editor } from "@tiptap/core";
-import type { Mark, Node as PMNode, Schema } from "@tiptap/pm/model";
+import {
+  Fragment,
+  type Mark,
+  type Node as PMNode,
+  type Schema,
+} from "@tiptap/pm/model";
 import {
   formatReference,
   parseReferences,
@@ -319,7 +324,17 @@ class DocumentBuilder {
             href: this.restore(node.url),
             title: node.title ? this.restore(node.title) : null,
           });
-          out.push(...this.inline(node.children, link.addToSet(marks)));
+          const content = this.inline(node.children, link.addToSet(marks));
+          // A link without words has no form in the editor.
+          if (content.length && content.every(isBreak))
+            out.push(
+              nodes.markdownInline!.create(
+                { source: this.sourceOf(node) },
+                null,
+                marks,
+              ),
+            );
+          else out.push(...content);
           break;
         }
         case "inlineCode":
@@ -521,6 +536,104 @@ export function rebaseSnapshot(
 
 // ── Document -> Markdown ──
 
+const isBreak = (node: PMNode) => node.type.name === "hardBreak";
+
+/** Headings below the second level and table cells are one line in Markdown. */
+const isOneLine = (block: PMNode, parent: PMNode | null) =>
+  parent?.type.spec.tableRole !== undefined ||
+  (block.type.name === "heading" && (block.attrs.level as number) > 2);
+
+/** A line of text with the line breaks Markdown can hold there. */
+function withWritableBreaks(line: PMNode, oneLine: boolean): PMNode {
+  const nodes: PMNode[] = [];
+  line.forEach((child) => nodes.push(child));
+  if (!nodes.some(isBreak)) return line;
+  while (nodes.length && isBreak(nodes[nodes.length - 1]!)) nodes.pop();
+  if (!oneLine) return line.copy(Fragment.from(nodes));
+  const out: PMNode[] = [];
+  nodes.forEach((node, i) => {
+    if (!isBreak(node)) out.push(node);
+    else if (
+      out.length &&
+      !/\s$/.test(out[out.length - 1]!.text ?? "") &&
+      !/^\s/.test(nodes[i + 1]!.text ?? "")
+    )
+      out.push(line.type.schema.text(" ", node.marks));
+  });
+  return line.copy(Fragment.from(out));
+}
+
+function writableWithin(block: PMNode, parent: PMNode | null): PMNode {
+  // The body of a section is written by itself.
+  if (block.isLeaf || block.type.spec.code || block.type.name === SECTION)
+    return block;
+  if (block.isTextblock)
+    return withWritableBreaks(block, isOneLine(block, parent));
+  const children: PMNode[] = [];
+  block.forEach((child) => children.push(writableWithin(child, block)));
+  return children.every((child, i) => child === block.child(i))
+    ? block
+    : block.copy(Fragment.from(children));
+}
+
+/**
+ * A top-level block as Markdown can hold it. A line break at the end of a line
+ * has no form there: a "\" with nothing after it is a character.
+ */
+const writable = (block: PMNode): PMNode => writableWithin(block, null);
+
+/** A block as it is read back: the parser gives line breaks no marks. */
+function withPlainBreaks(node: PMNode): PMNode {
+  if (isBreak(node)) return node.type.create();
+  if (node.isLeaf) return node;
+  const children: PMNode[] = [];
+  node.forEach((child) => children.push(withPlainBreaks(child)));
+  return children.every((child, i) => child === node.child(i))
+    ? node
+    : node.copy(Fragment.from(children));
+}
+
+/** The words of `blocks` with all that is not text, and nothing on marks. */
+function wordsOf(blocks: readonly PMNode[]): string {
+  const parts: string[] = [];
+  const add = (node: PMNode) => {
+    const { source, target, label, src, alt } = node.attrs;
+    if (node.isText) parts.push(node.text!);
+    else if (source !== undefined) parts.push(source as string);
+    else if (target !== undefined)
+      parts.push(formatReference(target as string, label as string | null));
+    else if (src !== undefined) parts.push(` ${src} ${alt} `);
+    else parts.push(" ");
+    node.forEach(add);
+  };
+  blocks.forEach(add);
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+/** A line of text without bold, italic, and strikethrough. */
+function withoutFormatting(line: PMNode): PMNode {
+  const nodes: PMNode[] = [];
+  line.forEach((child) =>
+    nodes.push(
+      child.mark(
+        child.marks.filter(
+          ({ type }) => !["bold", "italic", "strike"].includes(type.name),
+        ),
+      ),
+    ),
+  );
+  return line.copy(Fragment.from(nodes));
+}
+
+/** `block` with `change` made to each line of text in it. */
+function mapLines(block: PMNode, change: (line: PMNode) => PMNode): PMNode {
+  if (block.isLeaf || block.type.spec.code) return block;
+  if (block.isTextblock) return change(block);
+  const children: PMNode[] = [];
+  block.forEach((child) => children.push(mapLines(child, change)));
+  return block.copy(Fragment.from(children));
+}
+
 function isEmptyParagraph(node: PMNode): boolean {
   return node.type.name === "paragraph" && node.childCount === 0;
 }
@@ -613,8 +726,9 @@ function inlineLeaf(
 }
 
 /**
- * "** bold**" is not bold in Markdown, so whitespace at the edges of
- * emphasis, strong, and strikethrough moves outside them.
+ * "** bold**" is not bold in Markdown, so whitespace and line breaks at the
+ * edges of emphasis, strong, and strikethrough move outside them. So do line
+ * breaks at the edges of a link, where a link of nothing else is not one.
  */
 function moveEdgeWhitespaceOut(
   children: Mdast.PhrasingContent[],
@@ -629,33 +743,57 @@ function moveEdgeWhitespaceOut(
     if (
       child.type !== "emphasis" &&
       child.type !== "strong" &&
-      child.type !== "delete"
+      child.type !== "delete" &&
+      child.type !== "link"
     ) {
       out.push(child);
       continue;
     }
-    const first = child.children[0];
-    const last = child.children[child.children.length - 1];
-    let lead = "";
-    let tail = "";
-    if (first?.type === "text") {
-      lead = /^\s*/.exec(first.value)![0];
-      first.value = first.value.slice(lead.length);
+    const inner = child.children as Mdast.PhrasingContent[];
+    const tail: Mdast.PhrasingContent[] = [];
+    for (let first = inner[0]; first; first = inner[0]) {
+      const [space, rest] = splitSpace(first, "start", child.type);
+      if (space) out.push(space);
+      if (rest) {
+        inner[0] = rest;
+        break;
+      }
+      inner.shift();
     }
-    if (last?.type === "text") {
-      // trimEnd() removes the same characters as /\s*$/, which is
-      // quadratic in a long run of inner whitespace.
-      tail = last.value.slice(last.value.trimEnd().length);
-      last.value = last.value.slice(0, last.value.length - tail.length);
+    for (let last = inner.at(-1); last; last = inner.at(-1)) {
+      const [space, rest] = splitSpace(last, "end", child.type);
+      if (space) tail.unshift(space);
+      if (rest) {
+        inner[inner.length - 1] = rest;
+        break;
+      }
+      inner.pop();
     }
-    child.children = child.children.filter(
-      (c) => c.type !== "text" || c.value,
-    ) as typeof child.children;
-    if (lead) out.push({ type: "text", value: lead });
-    if (child.children.length) out.push(child);
-    if (tail) out.push({ type: "text", value: tail });
+    if (inner.length) out.push(child);
+    out.push(...tail);
   }
   return out;
+}
+
+/** What moves out of one side of an inline node, and what is left of it. */
+function splitSpace(
+  node: Mdast.PhrasingContent,
+  side: "start" | "end",
+  parent: Mdast.PhrasingContent["type"],
+): [Mdast.PhrasingContent | null, Mdast.PhrasingContent | null] {
+  if (node.type === "break") return [node, null];
+  if (node.type !== "text" || parent === "link") return [null, node];
+  const { value } = node;
+  // Not /\s*$/, which is quadratic in a long run of inner whitespace.
+  const rest = side === "start" ? value.trimStart() : value.trimEnd();
+  if (rest === value && value) return [null, node];
+  const length = value.length - rest.length;
+  const space =
+    side === "start" ? value.slice(0, length) : value.slice(rest.length);
+  return [
+    space ? { type: "text", value: space } : null,
+    rest ? { type: "text", value: rest } : null,
+  ];
 }
 
 function blockToMdast(node: PMNode): Mdast.RootContent | null {
@@ -788,6 +926,41 @@ function stringify(
   return out.slice(0, end);
 }
 
+/** Markdown for a block, with Markdown's escaping. */
+function writeEscaped(block: PMNode, style: MarkdownStyle): string {
+  const tree = blockToMdast(block);
+  return tree ? stringify([tree], style, false) : "";
+}
+
+/** Whether the escaped Markdown for a block has the same words. */
+function keepsWords(block: PMNode, style: MarkdownStyle): boolean {
+  const written = writeEscaped(block, style);
+  const { blocks } = parseMarkdown(block.type.schema, written);
+  return wordsOf(blocks.map(({ node }) => node)) === wordsOf([block]);
+}
+
+/**
+ * `block` as it can be written with escaping. Some things have no Markdown
+ * even so: "**a.**" is not bold in front of a letter, and a line that starts
+ * with a tag can end the paragraph. A line whose words would change gets
+ * spaces for its line breaks or loses its formatting.
+ */
+function escapable(block: PMNode, style: MarkdownStyle): PMNode {
+  // A section is written as its marker.
+  if (block.type.name === SECTION || keepsWords(block, style)) return block;
+  const simpler = mapLines(block, (line) => {
+    const oneLine = withWritableBreaks(line, true);
+    const forms = [
+      line,
+      oneLine,
+      withoutFormatting(line),
+      withoutFormatting(oneLine),
+    ];
+    return forms.find((node) => keepsWords(node, style)) ?? line;
+  });
+  return keepsWords(simpler, style) ? simpler : block;
+}
+
 /**
  * Writes one changed block. Text is first written exactly as typed; if that
  * would read back differently (a literal "*" that would start emphasis, for
@@ -803,9 +976,10 @@ function freshBlock(
   if (allowMinimal) {
     const minimal = stringify([mdast], style, true);
     const reparsed = parseMarkdown(node.type.schema, minimal).blocks;
-    if (reparsed.length === 1 && reparsed[0]!.node.eq(node)) return minimal;
+    if (reparsed.length === 1 && reparsed[0]!.node.eq(withPlainBreaks(node)))
+      return minimal;
   }
-  return stringify([mdast], style, false);
+  return writeEscaped(escapable(node, style), style);
 }
 
 const LIST_TYPES = new Set(["bulletList", "orderedList"]);
@@ -823,7 +997,7 @@ function sourceElsewhere(
   elsewhere: readonly MarkdownSnapshot[],
 ): string | null {
   for (const { source, blocks } of elsewhere) {
-    const block = blocks.find((b) => b.node.eq(node));
+    const block = blocks.find((b) => writable(b.node).eq(node));
     if (block) return source.slice(block.start, block.end);
   }
   return null;
@@ -881,10 +1055,13 @@ function writeBlocks(
   snapshot: MarkdownSnapshot | null,
   elsewhere: readonly MarkdownSnapshot[],
 ): string {
-  const children = contentBlocks(doc);
+  const children = contentBlocks(doc)
+    .map(writable)
+    .filter((child) => !isEmptyParagraph(child));
   const style = snapshot?.style ?? DEFAULT_STYLE;
   const trailing = snapshot?.trailing ?? "";
   const blocks = snapshot?.blocks ?? [];
+  const loaded = blocks.map(({ node }) => writable(node));
 
   if (!children.length) {
     // An untouched empty or whitespace-only text stays as it was.
@@ -898,7 +1075,7 @@ function writeBlocks(
   for (const child of children) {
     let match = -1;
     for (let q = next; q < blocks.length; q++) {
-      if (sameBlock(blocks[q]!.node, child)) {
+      if (sameBlock(loaded[q]!, child)) {
         match = q;
         break;
       }
@@ -939,7 +1116,7 @@ function writeBlocks(
   );
   if (adjacentLists) {
     const all = children
-      .map(blockToMdast)
+      .map((child) => blockToMdast(escapable(child, style)))
       .filter((b): b is Mdast.RootContent => b !== null);
     return stringify(all, style, false) + trailing;
   }

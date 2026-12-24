@@ -67,10 +67,35 @@ export interface StoryCutoff {
   entities: Set<string>;
   /**
    * The name and address each entity goes by at the cutoff, when an other
-   * name applies then (see nameAt); public reads show it in place of the
+   * name applies then (see namesAsOf); public reads show it in place of the
    * main name, which may be a later one.
    */
   asOf: Map<string, { name: string; slug: string }>;
+  /**
+   * The names in `asOf` by id. One of them may also be in `names`, hidden
+   * because of when it ends. The reader still finds the entity by it.
+   */
+  asOfNames: Set<string>;
+}
+
+/** An other name with a period, as namesAsOf needs it. */
+interface DatedName {
+  id: string;
+  name: string;
+  slug: string;
+  period: Period;
+  startEventId: string | null;
+}
+
+/**
+ * The cutoff before a reader is known: which name an entity goes by depends
+ * on the events the reader may see.
+ */
+export interface WorldCutoff extends Omit<StoryCutoff, "asOf" | "asOfNames"> {
+  /** Names not marked secret that start by the cutoff, by entity id. */
+  datedNames: ReadonlyMap<string, readonly DatedName[]>;
+  /** Entities that go by their main name at some time after the cutoff. */
+  mainNameLater: ReadonlySet<string>;
 }
 
 interface CutoffColumns {
@@ -170,7 +195,7 @@ export async function loadStoryCutoff(
   db: Tx,
   projectId: string,
   { withoutEventId }: { withoutEventId?: string } = {},
-): Promise<StoryCutoff | null> {
+): Promise<WorldCutoff | null> {
   const project = await db.project.findUniqueOrThrow({
     where: { id: projectId },
     select: {
@@ -217,7 +242,9 @@ export async function loadStoryCutoff(
     }),
   ]);
 
-  const cutoff: StoryCutoff = {
+  const datedNames = new Map<string, DatedName[]>();
+  const publicPeriods = new Map<string, Period[]>();
+  const cutoff: WorldCutoff = {
     at,
     label: cutoffLabel(project) ?? "",
     events: new Set(
@@ -238,7 +265,8 @@ export async function loadStoryCutoff(
     openEvents: new Set(),
     openEras: new Set(),
     entities: new Set(),
-    asOf: new Map(),
+    datedNames,
+    mainNameLater: new Set(),
   };
   for (const event of events) {
     const extent = eventExtent(event, mode);
@@ -250,37 +278,38 @@ export async function loadStoryCutoff(
       cutoff.openEras.add(era.id);
     }
   }
-  const namesByEntity = new Map<
-    string,
-    { name: string; slug: string | null; period: Period }[]
-  >();
   for (const name of names) {
     const period = periodOf(name, mode);
     if (!period) continue;
+    if (!name.secret) {
+      const periods = publicPeriods.get(name.entityId) ?? [];
+      publicPeriods.set(name.entityId, [...periods, period]);
+    }
     if (after(period.start, at)) {
       cutoff.names.add(name.id);
       continue;
     }
     if (after(period.end, at)) cutoff.openNames.add(name.id);
     if (name.secret) continue;
-    const list = namesByEntity.get(name.entityId) ?? [];
-    list.push({ name: name.name, slug: name.slug, period });
-    namesByEntity.set(name.entityId, list);
+    const list = datedNames.get(name.entityId) ?? [];
+    list.push({
+      id: name.id,
+      name: name.name,
+      // Names saved since names had slugs store one, and the name-slug
+      // backfill gives older names theirs (fillLegacyNameSlugs). A name
+      // without one has no address yet, so its slug form stands in: the link
+      // leads nowhere rather than to the later name.
+      slug: name.slug ?? slugify(name.name),
+      period,
+      startEventId: name.startEventId,
+    });
+    datedNames.set(name.entityId, list);
   }
-  for (const [entityId, list] of namesByEntity) {
-    const applied = nameAt(list, at);
-    const row = list.find((n) => n.name === applied);
-    // Names saved since names had slugs store one, and the name-slug
-    // backfill gives older names theirs (fillLegacyNameSlugs). A name
-    // without one has no address yet, so its slug form stands in: the link
-    // leads nowhere rather than to the later name.
-    if (row) {
-      cutoff.asOf.set(entityId, {
-        name: row.name,
-        slug: row.slug ?? slugify(row.name),
-      });
-    }
-  }
+  cutoff.mainNameLater = new Set(
+    [...publicPeriods]
+      .filter(([, periods]) => !isCoveredFrom(at, periods))
+      .map(([entityId]) => entityId),
+  );
   const lives = await loadEntityLives(db, projectId, "all", {
     includeSecret: false,
   });
@@ -334,6 +363,88 @@ export async function loadStoryCutoff(
     for (const row of plotPoints) cutoff.plotPoints.add(row.id);
   }
   return cutoff;
+}
+
+/** Whether some period applies at every moment from `at` on. */
+function isCoveredFrom(at: number, periods: readonly Period[]): boolean {
+  let covered = at;
+  for (;;) {
+    const ends = periods
+      .filter(
+        ({ start, end }) =>
+          (start === null || start <= covered) &&
+          (end === null || end >= covered),
+      )
+      .map(({ end }) => end ?? Number.POSITIVE_INFINITY);
+    const next = Math.max(...ends, Number.NEGATIVE_INFINITY);
+    if (next === Number.POSITIVE_INFINITY) return true;
+    if (next <= covered) return false;
+    covered = next;
+  }
+}
+
+/** The name each entity goes by at the cutoff, as one reader may know it. */
+export interface NamesAsOf {
+  /** For the entities that go by another name than their main one. */
+  names: Map<string, DatedName>;
+  /** Entities without a name the reader may know; they must be left out. */
+  unnamed: Set<string>;
+}
+
+/**
+ * Chooses the name each entity is shown by at the cutoff (see
+ * StoryCutoff.asOf). A name that starts at an event the reader may not see
+ * would give the event away, so another name that applies stands in for it,
+ * or else the one from just before it. The main name stands in only when the
+ * entity never goes by it after the cutoff: it could be a later name.
+ */
+export function namesAsOf(
+  { at, datedNames, mainNameLater }: WorldCutoff,
+  isWithheldEvent: (eventId: string) => boolean,
+): NamesAsOf {
+  const result: NamesAsOf = { names: new Map(), unnamed: new Set() };
+  const isWithheld = ({ startEventId }: DatedName) =>
+    startEventId !== null && isWithheldEvent(startEventId);
+  for (const [entityId, names] of datedNames) {
+    let candidates = names;
+    let position = at;
+    for (;;) {
+      const shown = rowAt(
+        candidates.filter((name) => !isWithheld(name)),
+        position,
+      );
+      if (shown) {
+        result.names.set(entityId, shown);
+        break;
+      }
+      const withheld = rowAt(candidates, position);
+      if (!withheld) {
+        const wasWithheld = candidates.length < names.length;
+        if (wasWithheld && mainNameLater.has(entityId)) {
+          result.unnamed.add(entityId);
+        }
+        break;
+      }
+      // Go back to when the withheld name started. It starts at an event, so
+      // it has a start.
+      const start = withheld.period.start!;
+      position = start;
+      candidates = candidates.filter(
+        (name) =>
+          name !== withheld &&
+          (name.period.start === null || name.period.start <= start),
+      );
+    }
+  }
+  return result;
+}
+
+function rowAt(
+  names: readonly DatedName[],
+  position: number,
+): DatedName | undefined {
+  const applied = nameAt(names, position);
+  return names.find(({ name }) => name === applied);
 }
 
 /** Whether the cutoff hides the record with this id from `set`. */
