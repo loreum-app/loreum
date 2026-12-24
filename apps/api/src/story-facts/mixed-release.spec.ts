@@ -215,6 +215,62 @@ describe("Story facts beside the previous release (integration)", () => {
     await previous.query(undo, [world.projectId, "Conversation", "any"]);
   });
 
+  it("doesn't let the previous release undo a merge in one conversation only", async () => {
+    for (const name of ["Has the key", "Owns the key"]) {
+      await world.call("post", "/story-facts", { name }).expect(201);
+    }
+    await changeLines([{ id: HELLO, onlyIf: ["Has the key"] }]);
+    const [from, into] = await facts();
+    await world
+      .call("post", `/story-facts/${from!.id}/merge`, { intoFactId: into!.id })
+      .expect(200);
+    const part = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetModel: "Conversation", operationId: { not: null } },
+    });
+
+    await expect(
+      previous.query(
+        `INSERT INTO "ledger_entries" ("id", "projectId", "operation", "targetModel", "targetId", "undoOfEntryId", "reversible", "actorType", "actorId")
+         VALUES ('undoneentry', $1, 'UNDO', 'Conversation', $2, $3, false, 'USER', 'someone')`,
+        [world.projectId, part.targetId, part.id],
+      ),
+    ).rejects.toMatchObject({ code: "55P03" });
+
+    await world.call("post", `/history/${part.id}/undo`).expect(200);
+    expect((await firstLine()).conditions).toEqual([holds("Has the key")]);
+  });
+
+  it("lets both facts of a pair the previous release made be described and renamed", async () => {
+    await previousSaves(["Has the key", "Has the key: no"]);
+    for (const { id, name } of await facts()) {
+      const res = await world.call("patch", `/story-facts/${id}`, {
+        name,
+        description: "At the gate.",
+        startValue: true,
+      });
+      expect(res.status, res.text).toBe(200);
+    }
+
+    const [, denial] = await facts();
+    await world
+      .call("patch", `/story-facts/${denial!.id}`, { name: "Lost the key" })
+      .expect(200);
+
+    expect(
+      (await facts()).map(({ name, description, startValue }) => ({
+        name,
+        description,
+        startValue,
+      })),
+    ).toEqual(
+      ["Has the key", "Lost the key"].map((name) => ({
+        name,
+        description: "At the gate.",
+        startValue: true,
+      })),
+    );
+  });
+
   it("makes a yes/no fact of its own when it uses the words of an outcome as a condition", async () => {
     await world
       .call("post", "/story-facts", { name: "Approval", type: "NUMBER" })
@@ -321,7 +377,7 @@ describe("Story facts beside the previous release (integration)", () => {
           })
           .expect(409);
         expect(res.body.message).toBe(
-          '"Met: no" is the name of another fact, so a condition or outcome can\'t say it about "Met". Rename the fact "Met: no" first.',
+          '"Met: no" is the name of another fact, so a condition or outcome can\'t say it about "Met". Rename the fact "Met: no" on the Story facts page first.',
         );
       },
     );
@@ -439,7 +495,7 @@ describe("Story facts beside the previous release (integration)", () => {
       expect((await firstLine()).onlyIf).toEqual(["Trust is at least 5"]);
     });
 
-    it("refuses when two facts had the name since then", async () => {
+    it("finds the fact that had the name then when two have had it", async () => {
       await previousSaves(["Has the key"]);
       await rename("Has the key", "Owns the key");
       await world.call("post", "/story-facts", { name: "Lost the key" });
@@ -447,12 +503,45 @@ describe("Story facts beside the previous release (integration)", () => {
       const change = await removedBefore(["Has the key"], { upgraded: true });
       await rename("Has the key", "Found the key");
 
+      expect(await undone(change)).toEqual([holds("Found the key")]);
+    });
+
+    it("refuses to bring back a name that others use to say no, and says where", async () => {
+      const change = await removedBefore(["Has the key: no"]);
+      // As if the upgrade had never seen these words.
+      await prisma.storyFact.deleteMany();
+      await world.call("post", "/conversations", { name: "Gate" }).expect(201);
+      await world
+        .call("patch", "/conversations/gate/lines", {
+          lines: [
+            {
+              id: clientId("lineguard"),
+              kind: "LINE",
+              text: "Halt.",
+              onlyIf: ["Has the key: no"],
+            },
+          ],
+        })
+        .expect(200);
+
       const res = await world.undo(change).expect(409);
 
       expect(res.body.message).toBe(
-        'This change can\'t be undone: "Has the key" could mean the fact "Found the key" or the fact "Owns the key", because both had that name.',
+        'This change can\'t be undone: conditions or outcomes in the conversation "Gate" already use "Has the key: no" to say that "Has the key" is no. Rename "Has the key" on the Story facts page first.',
       );
-      expect((await firstLine()).conditions).toEqual([]);
+      await rename("Has the key", "Owns the key");
+      expect(await undone(change)).toEqual([holds("Has the key: no")]);
+    });
+
+    it("finds a fact that was made again after it was deleted", async () => {
+      const change = await removedBefore(["Has the key"], { upgraded: true });
+      await world
+        .call("delete", `/story-facts/${await factId("Has the key")}`)
+        .expect(204);
+      await world.call("post", "/story-facts", { name: "Has the key" });
+
+      expect(await undone(change)).toEqual([holds("Has the key")]);
+      expect(await facts()).toHaveLength(1);
     });
 
     it("refuses when the fact was deleted since, until it is back", async () => {
@@ -466,7 +555,7 @@ describe("Story facts beside the previous release (integration)", () => {
       const res = await world.undo(change).expect(409);
 
       expect(res.body.message).toBe(
-        'This change can\'t be undone: it depends on the story fact "Owns the key", which no longer exists. Restore it first.',
+        'This change can\'t be undone: it depends on the story fact "Owns the key", which no longer exists. Undo the deletion of that fact first.',
       );
       await world.undo(deleted).expect(200);
       expect(await undone(change)).toEqual([holds("Owns the key")]);

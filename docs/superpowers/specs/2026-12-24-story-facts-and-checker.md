@@ -73,9 +73,11 @@ Two rules for that release's words differ from this release's:
 
 A phrase that a card, path, or line already had keeps its meaning when the list changes.
 
-The previous release would mark a change to a fact as undone and leave the fact as it is, so the database refuses its undo entries for facts.
+The previous release would mark a change to a fact as undone and leave the fact as it is, so the database refuses its undo entries for facts. It refuses them for every part of a merge too, because the previous release would undo the merge in one quest and leave the others.
 
-An entry that the previous release recorded holds words and no uses. Undoing it finds the facts by the names they had at the time of the entry: any earlier name of a fact that existed then, and the first name of a fact that the upgrade made. When two facts fit, or the fact was deleted, the undo is refused with the reason. Words that never had a fact make one.
+An entry that the previous release recorded holds words and no uses. Undoing it finds the facts by the names they had at the time of the entry, which their own history tells, or by the first name of a fact that the upgrade made. A merged fact stands for the one that was kept. When the fact was deleted, the undo is refused and asks for the deletion to be undone first. Words that never had a fact make one, unless its name would give existing conditions a second meaning.
+
+**Locks.** Saves, renames, merges, deletions, and undos take their locks in one order: quests and conversations, facts, the world's fact names, and then rows. A rename locks everything that uses the fact, because it writes the new name there.
 
 ## Checker
 
@@ -86,20 +88,21 @@ It works out what could ever happen, and leans towards "possible" so that a repo
 1. Every quest can be started, and every conversation can be opened.
 2. A fact could have its starting value and any value that a reachable outcome sets. Once a reachable outcome adds to a number, it could be anything from its lowest value up, and the same downwards for subtracting. The order in which quests are played is not assumed.
 3. A condition could hold when one of those values meets it, together with the other conditions on the same fact in its list. A condition on a fact that nothing changes may or may not hold, unless its list contradicts itself.
-4. Steps 2 and 3 repeat until nothing new is reachable.
-5. A second pass counts only on what happens whatever the game decides. A problem at a place that only the first pass reaches is a possible one.
+4. Of lines where the first whose conditions hold is said, one can be said only when some values meet its conditions and those of no line before it.
+5. Steps 2 to 4 repeat until nothing new is reachable.
+6. A second pass counts only on what happens whatever the game decides. A problem at a place that only the first pass reaches is a possible one.
 
-| Finding                                  | Certainty                                                                                                                              |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| A card or line that can't be reached     | Certain. What the game may allow counts as reachable. Lines and cards that follow it aren't listed again                               |
-| A condition that can never hold          | Certain                                                                                                                                |
-| A way on that leads nowhere              | Certain on a quest where play gets there whatever the game decides. Otherwise possible                                                 |
-| Play can stop because no condition holds | Possible, also when the game decides every condition. Left out when some choice, reply, or line has none                               |
-| A loop with no way out                   | Certain on a quest where play gets there whatever the game decides. Otherwise possible. A way out that the game may open counts as one |
-| A fact that is checked and never changed | Possible: the game may decide it                                                                                                       |
-| A fact that is changed and never checked | Possible: the game may read it                                                                                                         |
+| Finding                                  | Certainty                                                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A card or line that can't be reached     | Certain, also for a line that others always come before. What the game may allow counts as reachable. Lines and cards that follow it aren't listed again |
+| A condition that can never hold          | Certain                                                                                                                                                  |
+| A way on that leads nowhere              | Certain on a quest where play gets there whatever the game decides. Otherwise possible                                                                   |
+| Play can stop because no condition holds | Possible, also when the game decides every condition. Left out when some choice, reply, or line has none                                                 |
+| A loop with no way out                   | Certain on a quest where play gets there whatever the game decides. Otherwise possible. A way out that the game may open counts as one                   |
+| A fact that is checked and never changed | Possible: the game may decide it                                                                                                                         |
+| A fact that is changed and never checked | Possible: the game may read it                                                                                                                           |
 
-**Limits.** A check loads at most 60,000 cards, paths, and lines with 200,000 conditions and outcomes. Each of its three parts takes at most 10,000,000 steps, where every comparison counts as one, and gives way to other requests every few milliseconds. An API process runs one check of a world at a time, and the MCP tool has the same limit per minute as the route. At most 500 findings are listed. When a limit is reached, the page says so, and problems that need the whole story to be sure of are left out.
+**Limits.** A check loads at most 60,000 cards, paths, and lines with 200,000 conditions and outcomes. Each of its three parts takes at most 10,000,000 steps, where every comparison counts as one, and gives way to other requests every few milliseconds. The first two parts keep at most 500,000 points of play and ways between them in memory each. Of a line's text, only the start is read. An API process runs one check of a world at a time, and the MCP tool has the same limit per minute as the route. At most 500 findings are listed. When a limit is reached, the page says so, and problems that need the whole story to be sure of are left out.
 
 ## API
 

@@ -107,6 +107,8 @@ import {
   viewOf,
 } from "./record-snapshot";
 import { finishRestoredFact } from "../story-facts/fact-history";
+import { assertHoldersLocked, holdersOf } from "../story-facts/fact-holders";
+import { lockFactNames } from "../story-facts/fact-writes";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -1171,13 +1173,25 @@ export class AuditLedgerService {
               select: { targetModel: true, targetId: true, restoreData: true },
             })
           : [];
-      const locked = [found, ...members].flatMap((ref) => [
-        ref,
-        ...conversationsOfCards(ref),
-        ...factsOfUses(ref),
-      ]);
+      const changing = [found, ...members];
+      const factIds = changing.flatMap(({ targetModel, targetId }) =>
+        targetModel === "StoryFact" ? [targetId] : [],
+      );
+      const locked = [
+        ...changing.flatMap((ref) => [
+          ref,
+          ...conversationsOfCards(ref),
+          ...factsOfUses(ref),
+        ]),
+        // A fact's earlier name is written into everything that uses it.
+        ...(await holdersOf(tx, factIds)),
+      ];
       for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
+      }
+      if (changing.some(({ targetModel }) => USES_FACTS.has(targetModel))) {
+        await lockFactNames(tx, projectId);
+        await assertHoldersLocked(tx, factIds, locked);
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
@@ -1846,6 +1860,13 @@ export function compareLockOrder(
     (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0)
   );
 }
+
+/** What an undo can change story facts, conditions, or outcomes with. */
+const USES_FACTS: ReadonlySet<string> = new Set([
+  "Quest",
+  "Conversation",
+  "StoryFact",
+]);
 
 /**
  * The conversations of the cards an undo puts back. An undo locks them as a

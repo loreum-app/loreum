@@ -2,24 +2,30 @@ import { ConflictException } from "@nestjs/common";
 import {
   factNameKey,
   factValueText,
-  valueReadings,
+  readPhrase,
   type FactRef,
   type PhraseReading,
 } from "@loreum/references";
+import type { Prisma } from "../../generated/prisma/client";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import {
   expandStored,
   type StoredRestore,
   type Tx,
 } from "../audit/record-snapshot";
+import { namedPlaces, usePlaceSelect } from "./fact-places";
 import {
-  factRef,
   refreshWordsOf,
   tidied,
   type StoredUse,
   type StoredUses,
 } from "./fact-uses";
-import { assertReadsApart, formerNames, makeFact } from "./fact-writes";
+import {
+  factThatReadsAs,
+  formerNames,
+  makeFact,
+  type NameAndType,
+} from "./fact-writes";
 
 /** What undoing a change of the story facts and their uses has to look after. */
 
@@ -30,31 +36,31 @@ export interface RowInWords {
   makesTrue: readonly string[];
 }
 
-/** What is needed to know which words a fact had at some time. */
-interface NamedFact {
-  id: string;
-  name: string;
+/** A fact as it was when some words were recorded. */
+interface FactThen {
+  /** What the words stand for now; null when that was deleted. */
+  id: string | null;
+  /** Its latest name, for a message. */
+  latestName: string;
+  /** For a fact made later, its first name. */
   nameKey: string;
+  /** The names it had had by then. */
   formerNameKeys: string[];
-  exportKey: string;
-  mergedExportKeys: string[];
   saidNo: boolean;
   type: FactRef["type"];
-  startValue: string;
-  createdAt: Date;
+  /** Null when it was made later, as the upgrade made facts from words. */
+  madeLater: Date | null;
 }
 
 /**
  * The conditions and outcomes that words recorded at `recordedAt` stand for.
- * Facts may have been renamed, merged, or deleted since:
+ * Facts may have been renamed, merged, or deleted since, so the history says
+ * which fact had each name then. A fact that was merged into another stands
+ * for that one, and the undo is refused when a fact was deleted.
  *
- * - A fact that existed by then could have had any of its names, and those of
- *   the facts merged into it.
- * - A fact made later, as the upgrade made them from the words of the time,
- *   is meant by its first name only, or by that of a fact merged into it.
- *
- * Refuses the undo when that leaves two facts, or one that was deleted. Words
- * that never had a fact make a yes/no fact, as its own history entry.
+ * Words that name no fact of that time are those of a fact made later with
+ * this name, as the upgrade made them. Without one, they make a yes/no fact,
+ * as its own history entry.
  */
 export async function usesFromEarlierWords(
   tx: Tx,
@@ -66,50 +72,49 @@ export async function usesFromEarlierWords(
   if (!rows.some((row) => row.onlyIf.length + row.makesTrue.length > 0)) {
     return rows.map(({ id }) => ({ id, conditions: [], outcomes: [] }));
   }
-  const facts: NamedFact[] = await tx.storyFact.findMany({
-    where: { projectId },
-  });
-  const byName = factsByNameThen(facts, recordedAt);
-  let deletedByName: ReturnType<typeof factsByNameThen> | null = null;
+  const facts = await factsThen(tx, projectId, recordedAt);
+  const readThen = wordsThen(facts);
   const made = new Map<string, string>();
 
   const read = async (
     phrase: string,
     part: "condition" | "outcome",
   ): Promise<StoredUse> => {
-    const found = readingsThen(byName, phrase, part, recordedAt);
-    if (found.length > 1) throw ambiguous(phrase, found);
-    if (found[0]) return found[0].use;
-
-    deletedByName ??= factsByNameThen(
-      await deletedFacts(tx, projectId),
-      recordedAt,
-    );
-    const [deleted] = readingsThen(deletedByName, phrase, part, recordedAt);
-    if (deleted) {
-      throw new ConflictException(
-        `This change can't be undone: it depends on the story fact "${deleted.fact.name}", which no longer exists. Restore it first.`,
-      );
+    const reading = readThen(phrase, part);
+    if (reading) {
+      const { fact, operator, value } = reading;
+      if (fact.id === null) {
+        throw refusal(
+          `it depends on the story fact "${fact.latestName}", which no longer exists. Undo the deletion of that fact first.`,
+        );
+      }
+      return { factId: fact.id, operator, value: factValueText(value) };
     }
 
     const name = phrase.trim();
     const key = factNameKey(name);
-    const id =
-      made.get(key) ??
-      (await makeFact(tx, ledger, projectId, {
-        name,
-        type: "BOOLEAN",
+    let id = made.get(key);
+    if (!id) {
+      const fact = { name, type: "BOOLEAN" as const };
+      await assertSaysOneThing(tx, projectId, fact);
+      const newId = await makeFact(tx, ledger, projectId, {
+        ...fact,
         description: null,
         startValue: "false",
-      }));
-    if (!id) {
-      // A fact that was made since then has the name.
-      throw new ConflictException(
-        `This change can't be undone: "${name}" was no story fact then, and another fact has that name now. Rename it first.`,
-      );
+      });
+      if (!newId) {
+        throw refusal(
+          `"${name}" wasn't a story fact then, and another fact has that name now. Rename that fact on the Story facts page first.`,
+        );
+      }
+      id = newId;
+      made.set(key, id);
     }
-    made.set(key, id);
-    return yesNoUse(id, part, true);
+    return {
+      factId: id,
+      operator: part === "condition" ? "EQUALS" : "SET",
+      value: factValueText(true),
+    };
   };
   const readAll = async (
     phrases: readonly string[],
@@ -133,113 +138,199 @@ export async function usesFromEarlierWords(
   return result;
 }
 
-const yesNoUse = (
-  factId: string,
-  part: "condition" | "outcome",
-  value: boolean,
-): StoredUse => ({
-  factId,
-  operator: part === "condition" ? "EQUALS" : "SET",
-  value: factValueText(value),
-});
+const refusal = (reason: string) =>
+  new ConflictException(`This change can't be undone: ${reason}`);
 
-/** The facts that could have had each name at that time. */
-function factsByNameThen(
-  facts: readonly NamedFact[],
-  recordedAt: Date,
-): Map<string, NamedFact[]> {
-  const byName = new Map<string, NamedFact[]>();
-  for (const fact of facts) {
-    const names = new Set(
-      fact.createdAt > recordedAt
-        ? [fact.exportKey, ...fact.mergedExportKeys]
-        : [fact.nameKey, ...fact.formerNameKeys],
-    );
-    for (const name of names) {
-      const others = byName.get(name);
-      if (others) others.push(fact);
-      else byName.set(name, [fact]);
+type ReadingThen = PhraseReading<FactRef & { then: FactThen }>;
+
+/** Reads words as they were read when they were recorded. */
+function wordsThen(facts: readonly FactThen[]) {
+  const asRef = (fact: FactThen) => ({
+    id: fact.nameKey,
+    name: fact.latestName,
+    type: fact.type,
+    startValue: false,
+    then: fact,
+  });
+  type Ref = ReturnType<typeof asRef>;
+  const existed = facts.filter((fact) => !fact.madeLater);
+  const names = new Map<string, Ref>(
+    existed.map((fact) => [fact.nameKey, asRef(fact)]),
+  );
+  // An open page of the previous release could still send a name that a fact
+  // had before (see story_facts_read_phrase).
+  const formerNames = new Map<string, Ref>();
+  const shared = new Set<string>();
+  for (const fact of existed) {
+    for (const key of fact.formerNameKeys) {
+      if (formerNames.has(key)) shared.add(key);
+      formerNames.set(key, asRef(fact));
     }
   }
-  return byName;
+  for (const key of shared) formerNames.delete(key);
+  // The first one made with a name is the one the upgrade made.
+  const later = new Map<string, Ref>();
+  for (const fact of facts
+    .filter((fact) => fact.madeLater)
+    .sort((a, b) => b.madeLater!.getTime() - a.madeLater!.getTime())) {
+    later.set(fact.nameKey, asRef(fact));
+  }
+  const laterThatExist = new Map(
+    [...later].filter(([, { then }]) => then.id !== null),
+  );
+
+  return (
+    phrase: string,
+    part: "condition" | "outcome",
+  ): {
+    fact: FactThen;
+    operator: ReadingThen["operator"];
+    value: ReadingThen["value"];
+  } | null => {
+    const among = (known: ReadonlyMap<string, Ref>) => {
+      const reading = readPhrase(known, phrase, part);
+      if (!reading) return null;
+      const { fact, operator, value } = reading;
+      return { fact: fact.then, operator, value };
+    };
+    // Before the upgrade, ": no" was part of a phrase like any other, and to
+    // the previous release it still was until something said so.
+    const saidThen = (known: ReadonlyMap<string, Ref>) => {
+      const reading = among(known);
+      const denies =
+        reading?.fact.type === "BOOLEAN" && reading.value === false;
+      return denies && !reading.fact.saidNo ? null : reading;
+    };
+    const found = saidThen(names) ?? saidThen(formerNames);
+    if (found && found.fact.id !== null) return found;
+    // A deleted fact can have been made again under its name.
+    if (found) return among(laterThatExist) ?? found;
+    const named = later.get(factNameKey(phrase))?.then;
+    if (named?.type !== "BOOLEAN") return null;
+    return {
+      fact: named,
+      operator: part === "condition" ? "EQUALS" : "SET",
+      value: true,
+    };
+  };
 }
 
-interface Reading {
-  fact: NamedFact;
-  use: StoredUse;
-}
+type FactRow = Pick<
+  Prisma.StoryFactGetPayload<object>,
+  | "id"
+  | "name"
+  | "formerNameKeys"
+  | "exportKey"
+  | "mergedExportKeys"
+  | "saidNo"
+  | "type"
+  | "createdAt"
+>;
 
-/** Everything a phrase could have meant, each once. */
-function readingsThen(
-  byName: ReadonlyMap<string, readonly NamedFact[]>,
-  phrase: string,
-  part: "condition" | "outcome",
+/** Every fact that exists or was deleted since, as it was at that time. */
+async function factsThen(
+  tx: Tx,
+  projectId: string,
   recordedAt: Date,
-): Reading[] {
-  const key = factNameKey(phrase);
-  const yesNo = (name: string, value: boolean): Reading[] =>
-    (byName.get(name) ?? [])
-      .filter(({ type }) => type === "BOOLEAN")
-      .map((fact) => ({ fact, use: yesNoUse(fact.id, part, value) }));
-  const readings = yesNo(key, true);
-  // Before the upgrade, ": no" was part of a phrase like any other, and to the
-  // previous release it still was (see story_facts_read_phrase).
-  if (key.endsWith(NO)) {
-    readings.push(
-      ...yesNo(key.slice(0, -NO.length), false).filter(
-        ({ fact }) => fact.saidNo && fact.createdAt <= recordedAt,
-      ),
-    );
+): Promise<FactThen[]> {
+  const present: FactRow[] = await tx.storyFact.findMany({
+    where: { projectId },
+  });
+  const since = await tx.ledgerEntry.findMany({
+    where: {
+      projectId,
+      targetModel: "StoryFact",
+      createdAt: { gt: recordedAt },
+    },
+    orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
+    select: {
+      targetId: true,
+      operation: true,
+      undoneByEntryId: true,
+      restoreData: true,
+      beforeData: true,
+      afterData: true,
+    },
+  });
+  /** What the first change since then found, or made. */
+  const firstSeen = new Map<
+    string,
+    { name?: string; formerNameKeys?: string[] }
+  >();
+  const deleted = new Map<string, FactRow>();
+  for (const entry of since) {
+    const view = entry.beforeData as Record<string, unknown> | null;
+    if (!firstSeen.has(entry.targetId)) {
+      firstSeen.set(entry.targetId, view ?? (entry.afterData as object) ?? {});
+    }
+    if (entry.operation !== "DELETE" || entry.undoneByEntryId) continue;
+    const stored = entry.restoreData as unknown as StoredRestore | null;
+    const [row] = (stored && expandStored(stored, view).rows.storyFact) ?? [];
+    if (!row) continue;
+    const fact = row as unknown as FactRow;
+    deleted.set(fact.id, { ...fact, createdAt: new Date(fact.createdAt) });
   }
-  const valued = [...byName.values()]
-    .flat()
-    .filter((fact) => fact.type !== "BOOLEAN" && fact.createdAt <= recordedAt);
-  for (const fact of new Set(valued)) {
-    const names = new Set([fact.nameKey, ...fact.formerNameKeys]);
-    const [reading]: PhraseReading<FactRef>[] = valueReadings(
-      (name) => (names.has(name) ? factRef(fact) : null),
-      phrase,
-      part,
-    );
-    if (!reading) continue;
-    const { operator, value } = reading;
-    readings.push({
-      fact,
-      use: { factId: fact.id, operator, value: factValueText(value) },
-    });
-  }
-  return readings;
+  const mergedInto = (exportKey: string) =>
+    present.find((fact) => fact.mergedExportKeys.includes(exportKey))?.id;
+  for (const { id } of present) deleted.delete(id);
+
+  const then = (fact: FactRow, id: string | null): FactThen => {
+    const seen = firstSeen.get(fact.id);
+    return {
+      id,
+      latestName: fact.name,
+      nameKey: factNameKey(seen?.name ?? fact.name),
+      formerNameKeys: seen?.formerNameKeys ?? fact.formerNameKeys,
+      saidNo: fact.saidNo,
+      type: fact.type,
+      madeLater: fact.createdAt > recordedAt ? fact.createdAt : null,
+    };
+  };
+  return [
+    ...present.map((fact) => then(fact, fact.id)),
+    ...[...deleted.values()].map((fact) =>
+      then(fact, mergedInto(fact.exportKey) ?? null),
+    ),
+  ];
 }
 
 const NO = ": no";
 
-function ambiguous(phrase: string, found: readonly Reading[]) {
-  const names = found.map(({ fact }) => `the fact "${fact.name}"`).sort();
-  return new ConflictException(
-    `This change can't be undone: "${phrase.trim()}" could mean ${names.join(" or ")}, because ${names.length > 2 ? "all" : "both"} had that name.`,
-  );
-}
-
-/** The facts whose delete is in the history and wasn't undone, latest first. */
-async function deletedFacts(tx: Tx, projectId: string): Promise<NamedFact[]> {
-  const entries = await tx.ledgerEntry.findMany({
+/**
+ * Refuses an undo that would give two facts the same words: those of a number
+ * or a text, or ": no" after the name of a yes/no fact that something says is
+ * no. Its words would change their meaning when they are sent back.
+ */
+async function assertSaysOneThing(
+  tx: Tx,
+  projectId: string,
+  fact: NameAndType,
+): Promise<void> {
+  const other = await factThatReadsAs(tx, projectId, fact);
+  if (other) {
+    throw refusal(
+      `conditions or outcomes on "${fact.name}" would read the same as those on "${other.name}". Rename "${other.name}" on the Story facts page first.`,
+    );
+  }
+  const nameKey = factNameKey(fact.name);
+  if (!nameKey.endsWith(NO)) return;
+  const denied = await tx.storyFact.findFirst({
     where: {
       projectId,
-      targetModel: "StoryFact",
-      operation: "DELETE",
-      undoneByEntryId: null,
+      type: "BOOLEAN",
+      nameKey: nameKey.slice(0, -NO.length),
+      uses: { some: { value: "false" } },
     },
-    orderBy: { sequence: "desc" },
-    select: { restoreData: true, beforeData: true },
+    select: {
+      name: true,
+      uses: { where: { value: "false" }, select: usePlaceSelect },
+    },
   });
-  return entries.flatMap(({ restoreData, beforeData }) => {
-    const stored = restoreData as unknown as StoredRestore | null;
-    const view = beforeData as Record<string, unknown> | null;
-    const [row] = (stored && expandStored(stored, view).rows.storyFact) ?? [];
-    if (!row) return [];
-    const fact = row as unknown as NamedFact;
-    return [{ ...fact, createdAt: new Date(fact.createdAt) }];
-  });
+  if (denied) {
+    throw refusal(
+      `conditions or outcomes in ${namedPlaces(denied.uses)} already use "${fact.name}" to say that "${denied.name}" is no. Rename "${denied.name}" on the Story facts page first.`,
+    );
+  }
 }
 
 /**
@@ -254,29 +345,7 @@ export async function finishRestoredFact(
   left: { nameKey: string; formerNameKeys: string[] } | null,
 ): Promise<void> {
   const fact = await tx.storyFact.findUniqueOrThrow({ where: { id: factId } });
-  const refuse = (reason: string) =>
-    new ConflictException(`This change can't be undone: ${reason}`);
-  try {
-    await assertReadsApart(tx, projectId, fact);
-  } catch (error) {
-    throw error instanceof ConflictException ? refuse(error.message) : error;
-  }
-  if (fact.nameKey.endsWith(NO)) {
-    const denied = await tx.storyFact.findFirst({
-      where: {
-        projectId,
-        type: "BOOLEAN",
-        nameKey: fact.nameKey.slice(0, -NO.length),
-        uses: { some: { value: "false" } },
-      },
-      select: { name: true },
-    });
-    if (denied) {
-      throw refuse(
-        `conditions or outcomes already use "${fact.name}" to say that "${denied.name}" is no. Change them first.`,
-      );
-    }
-  }
+  await assertSaysOneThing(tx, projectId, fact);
   if (left && left.nameKey !== fact.nameKey) {
     await tx.storyFact.update({
       where: { id: factId },

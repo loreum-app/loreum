@@ -19,7 +19,6 @@ import type {
   StoryFact,
   StoryFactConditionUse,
   StoryFactOutcomeUse,
-  StoryFactPlace,
   StoryFactType,
   StoryFactValue,
   StoryOutcome,
@@ -28,7 +27,6 @@ import type {
 import { Prisma } from "../../generated/prisma/client";
 import {
   AuditLedgerService,
-  compareLockOrder,
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
 import type { AuditContext } from "../audit/audit.types";
@@ -51,92 +49,25 @@ import {
   writeUses,
   type UseOwner,
 } from "./fact-uses";
-import { assertReadsApart, formerNames, makeFact } from "./fact-writes";
-
-/** The quest or conversation that holds a use. */
-type Holder = { targetModel: "Quest" | "Conversation"; targetId: string };
-
-const recordSelect = { select: { id: true, name: true, slug: true } };
+import { assertHoldersLocked, lockHolders } from "./fact-holders";
+import { byPlace, namedPlaces, placeOf, usePlaceSelect } from "./fact-places";
+import {
+  assertReadsApart,
+  formerNames,
+  lockFactNames,
+  makeFact,
+} from "./fact-writes";
 
 const useWithPlaceSelect = {
-  id: true,
+  ...usePlaceSelect,
   operator: true,
   value: true,
   fact: { select: factRefSelect },
-  node: {
-    select: {
-      id: true,
-      title: true,
-      y: true,
-      quest: recordSelect,
-      conversation: { select: { name: true } },
-    },
-  },
-  path: {
-    select: {
-      id: true,
-      label: true,
-      sortOrder: true,
-      quest: recordSelect,
-      from: { select: { y: true } },
-    },
-  },
-  line: {
-    select: {
-      id: true,
-      text: true,
-      sortOrder: true,
-      conversation: recordSelect,
-    },
-  },
 } satisfies Prisma.StoryFactUseSelect;
 
 type UseWithPlace = Prisma.StoryFactUseGetPayload<{
   select: typeof useWithPlaceSelect;
 }>;
-
-/** Where a use is. The database gives each exactly one card, path, or line. */
-function placeOf({ node, path, line }: UseWithPlace): StoryFactPlace {
-  if (node) {
-    const text = node.conversation?.name ?? node.title;
-    return { kind: "quest", ...node.quest, part: { id: node.id, text } };
-  }
-  if (path) {
-    return {
-      kind: "quest",
-      ...path.quest,
-      part: { id: path.id, text: path.label },
-    };
-  }
-  return {
-    kind: "conversation",
-    ...line!.conversation,
-    part: { id: line!.id, text: line!.text },
-  };
-}
-
-/** Quests before conversations, by name, and then as they are laid out. */
-function byPlace(a: UseWithPlace, b: UseWithPlace): number {
-  const key = (use: UseWithPlace): [number, string, number, number, string] => {
-    const { kind, name } = placeOf(use);
-    return [
-      kind === "quest" ? 0 : 1,
-      name,
-      use.node?.y ?? use.path?.from.y ?? 0,
-      (use.path ?? use.line)?.sortOrder ?? -1,
-      use.id,
-    ];
-  };
-  const [kindA, nameA, yA, orderA, idA] = key(a);
-  const [kindB, nameB, yB, orderB, idB] = key(b);
-  return (
-    kindA - kindB ||
-    nameA.localeCompare(nameB) ||
-    yA - yB ||
-    orderA - orderB ||
-    idA.localeCompare(idB)
-  );
-}
 
 /**
  * A world's story facts, which only its authors may read. The conditions and
@@ -185,7 +116,12 @@ export class StoryFactsService {
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       await assertWorldHasQuests(tx, projectId);
-      await this.found(tx, projectId, factId);
+      const found = await this.found(tx, projectId, factId);
+      // A new name is written into everything that uses the fact.
+      const holders =
+        request.name === undefined || request.name.trim() === found.name
+          ? []
+          : await lockHolders(tx, projectId, [factId]);
       const before = await ledger.capture(
         projectId,
         "StoryFact",
@@ -205,8 +141,16 @@ export class StoryFactsService {
       };
       if (changesRow(current, wanted)) {
         const { name = current.name } = wanted;
-        await assertNameFree(tx, projectId, { id: factId, name, type });
-        await assertReadsApart(tx, projectId, { id: factId, name, type });
+        if (name !== current.name) {
+          await lockFactNames(tx, projectId);
+          await assertHoldersLocked(tx, [factId], holders);
+        }
+        // A fact the previous release made can have a name that this one
+        // wouldn't take. Its other parts can still be changed.
+        if (factNameKey(name) !== current.nameKey) {
+          await assertNameFree(tx, projectId, { id: factId, name, type });
+          await assertReadsApart(tx, projectId, { id: factId, name, type });
+        }
         try {
           await tx.storyFact.update({
             where: { id: factId },
@@ -244,7 +188,8 @@ export class StoryFactsService {
         factId,
         "delete",
       );
-      // A save that is about to use the fact holds a share of this lock.
+      // A save that is about to use the fact holds this lock.
+      await lockFactNames(tx, projectId);
       await tx.$queryRaw`
         SELECT 1 FROM "story_facts" WHERE "id" = ${factId} FOR UPDATE`;
       const { name } = await this.found(tx, projectId, factId);
@@ -289,15 +234,13 @@ export class StoryFactsService {
       await this.found(tx, projectId, factId);
       await this.found(tx, projectId, intoFactId, "intoFactId");
 
-      // The locks a save takes, in its order: quests and conversations first,
-      // and then the facts, which no save can start to use from here on.
-      const holders = await holdersOf(tx, factId);
-      for (const { targetModel, targetId } of holders) {
-        await lockRecord(tx, { projectId, model: targetModel, targetId });
-      }
+      // The locks a save takes, in its order (see lockFactNames). No save can
+      // start to use the facts from here on.
+      const holders = await lockHolders(tx, projectId, [factId]);
       for (const targetId of [factId, intoFactId].sort()) {
         await lockRecord(tx, { projectId, model: "StoryFact", targetId });
       }
+      await lockFactNames(tx, projectId);
       await tx.$queryRaw`
         SELECT 1 FROM "story_facts" WHERE "id" IN (${factId}, ${intoFactId})
         ORDER BY "id" FOR UPDATE`;
@@ -308,13 +251,7 @@ export class StoryFactsService {
           `"${from.name}" and "${into.name}" have different types, so they can't be merged.`,
         );
       }
-      const locked = new Set(holders.map(({ targetId }) => targetId));
-      const now = await holdersOf(tx, factId);
-      if (now.some(({ targetId }) => !locked.has(targetId))) {
-        throw new ConflictException(
-          "This fact was put to use somewhere else just now. Try again.",
-        );
-      }
+      const now = await assertHoldersLocked(tx, [factId], holders);
 
       const before = new Map<string, RecordSnapshot | null>();
       for (const { targetModel, targetId } of now) {
@@ -495,33 +432,6 @@ async function usesWhere(
   return uses.sort(byPlace);
 }
 
-/** The quests and conversations that use a fact, in the order of locks. */
-async function holdersOf(tx: Tx, factId: string): Promise<Holder[]> {
-  const uses = { some: { factId } };
-  const [quests, conversations] = await Promise.all([
-    tx.quest.findMany({
-      where: {
-        OR: [
-          { nodes: { some: { factUses: uses } } },
-          { paths: { some: { factUses: uses } } },
-        ],
-      },
-      select: { id: true },
-    }),
-    tx.conversation.findMany({
-      where: { lines: { some: { factUses: uses } } },
-      select: { id: true },
-    }),
-  ]);
-  return [
-    ...quests.map(({ id }): Holder => ({ targetModel: "Quest", targetId: id })),
-    ...conversations.map(({ id }): Holder => ({
-      targetModel: "Conversation",
-      targetId: id,
-    })),
-  ].sort(compareLockOrder);
-}
-
 /**
  * Moves a fact's uses to another fact of the same type. The lists that had
  * both may then repeat something, so each is tidied like a saved one.
@@ -605,24 +515,4 @@ async function assertNameFree(
     select: { name: true },
   });
   if (clash) throw nameTaken(clash.name);
-}
-
-/** "the quest "A" and the conversation "B"", with a count past a few. */
-function namedPlaces(uses: readonly UseWithPlace[]): string {
-  const names = [
-    ...new Set(
-      [...uses].sort(byPlace).map((use) => {
-        const { kind, name } = placeOf(use);
-        return `the ${kind} "${name}"`;
-      }),
-    ),
-  ];
-  const shown = names.length > 6 ? names.slice(0, 5) : names;
-  const all =
-    names.length > shown.length
-      ? [...shown, `${names.length - shown.length} more`]
-      : shown;
-  return all.length === 1
-    ? all[0]!
-    : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
 }

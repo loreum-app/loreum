@@ -268,7 +268,13 @@ export class ConversationsService {
         ...line,
         ...storedUses(factUses),
       }));
-      const read = await resolveUses(tx, ledger, projectId, change.lines ?? []);
+      const read = await resolveUses(
+        tx,
+        ledger,
+        projectId,
+        { conversationId: id },
+        change.lines ?? [],
+      );
       const lines = rowChanges(
         current,
         applyLineChange(current, { ...change, lines: change.lines?.map(read) }),

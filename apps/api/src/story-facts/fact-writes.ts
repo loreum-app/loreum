@@ -18,22 +18,33 @@ const VALUED_NOUN = { NUMBER: "number", TEXT: "text" } as const;
 /**
  * Has this world's names checked and changed by one transaction at a time. The
  * database takes the same lock to make facts from the previous release's words.
+ *
+ * Whatever reads or writes facts for conditions and outcomes takes its locks in
+ * one order, so that no two wait for each other: quests and conversations, then
+ * facts (compareLockOrder), then this one, and then rows.
  */
 export async function lockFactNames(tx: Tx, projectId: string): Promise<void> {
   await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtextextended(${`story_facts:${projectId}`}, 0))`;
 }
 
+/** A fact by its name, before or after it is stored. */
+export interface NameAndType {
+  id?: string;
+  name: string;
+  type: StoryFactType;
+}
+
 /**
- * Refuses a name whose conditions or outcomes would have the same words as
- * another fact's (see readsAs), so that words always mean one thing. Takes
- * lockFactNames, so the answer holds until the transaction ends.
+ * The other fact whose conditions or outcomes would have the same words (see
+ * readsAs), if there is one. Takes lockFactNames, so the answer holds until the
+ * transaction ends.
  */
-export async function assertReadsApart(
+export async function factThatReadsAs(
   tx: Tx,
   projectId: string,
-  fact: { id?: string; name: string; type: StoryFactType },
-): Promise<void> {
+  fact: NameAndType,
+): Promise<{ name: string; type: StoryFactType } | null> {
   await lockFactNames(tx, projectId);
   const others = await tx.storyFact.findMany({
     where: {
@@ -45,7 +56,18 @@ export async function assertReadsApart(
     orderBy: { nameKey: "asc" },
     select: { name: true, type: true },
   });
-  const other = others.find((candidate) => readsAs(fact, candidate));
+  return others.find((candidate) => readsAs(fact, candidate)) ?? null;
+}
+
+/**
+ * Refuses a name that would make words mean two things (see factThatReadsAs).
+ */
+export async function assertReadsApart(
+  tx: Tx,
+  projectId: string,
+  fact: NameAndType,
+): Promise<void> {
+  const other = await factThatReadsAs(tx, projectId, fact);
   if (!other) return;
   if (other.type === "BOOLEAN" && fact.type !== "BOOLEAN") {
     throw new ConflictException(

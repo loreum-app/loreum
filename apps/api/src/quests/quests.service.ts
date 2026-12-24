@@ -258,10 +258,13 @@ export class QuestsService {
         "update",
       );
       const current = await flowOf(tx, quest.id);
-      const read = await resolveUses(tx, ledger, projectId, [
-        ...(change.nodes ?? []),
-        ...(change.paths ?? []),
-      ]);
+      const read = await resolveUses(
+        tx,
+        ledger,
+        projectId,
+        { questId: quest.id },
+        [...(change.nodes ?? []), ...(change.paths ?? [])],
+      );
       const wanted = applyFlowChange(
         current,
         {

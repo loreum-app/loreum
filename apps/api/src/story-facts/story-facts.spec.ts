@@ -1,7 +1,16 @@
-import type { INestApplication } from "@nestjs/common";
+import { Logger, type INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { Conversation, Quest, StoryFact } from "@loreum/types";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Test } from "supertest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import {
@@ -312,7 +321,7 @@ describe("Story facts (integration)", () => {
       [
         "words of 201 characters that name no fact",
         () => ({ onlyIf: ["a".repeat(201)] }),
-        "A condition or outcome can have at most 200 characters with its fact's name and value.",
+        `In the line "Halt." of the conversation "Talk", "${"a".repeat(60)}…" is too long. A condition or outcome can have at most 200 characters with its fact's name and value. Shorten the value there, or the fact's name on the Story facts page.`,
       ],
     ])("refuses %s and saves nothing", async (_what, uses, message) => {
       const ids = {
@@ -447,7 +456,9 @@ describe("Story facts (integration)", () => {
 
       for (const change of [rename, remove]) {
         const res = await world.undo(change).expect(409);
-        expect(res.body.message).toContain('the number "Approval"');
+        expect(res.body.message).toMatch(
+          /^This change can't be undone: .*Rename "Approval" on the Story facts page first\.$/,
+        );
       }
       expect((await facts()).map((fact) => fact.name)).toEqual([
         "Approval",
@@ -504,7 +515,7 @@ describe("Story facts (integration)", () => {
 
       for (const res of [long, rename]) {
         expect(res.body.message).toMatch(
-          /at most 200 characters with its fact's name and value/,
+          /^In the line "Hello\." of the conversation "Talk", .* at most 200 characters with its fact's name and value\./,
         );
       }
       expect((await facts())[0]!.name).toBe("Faction");
@@ -525,7 +536,31 @@ describe("Story facts (integration)", () => {
       ]).expect(400);
 
       expect(res.body.message).toBe(
-        '"Faction is not "Guild"" and "Faction is not "guild"" differ only in capital letters. Keep one of them.',
+        'In the line "Hello." of the conversation "Talk", "Faction is not "Guild"" and "Faction is not "guild"" differ only in capital letters. Keep one of them there.',
+      );
+    });
+
+    it("names the card or path of a quest where a merge would leave such a pair", async () => {
+      const guild = await create("Guild", { type: "TEXT" });
+      const faction = await create("Faction", { type: "TEXT" });
+      const pair = (operator: string) =>
+        [guild, faction].map(({ id }, i) => ({
+          factId: id,
+          operator,
+          value: ["Smiths", "smiths"][i],
+        }));
+      await changeFlow({
+        paths: [{ id: TRADE, conditions: pair("NOT_EQUALS") }],
+      }).expect(200);
+
+      const res = await world
+        .call("post", `/story-facts/${guild.id}/merge`, {
+          intoFactId: faction.id,
+        })
+        .expect(400);
+
+      expect(res.body.message).toBe(
+        'In the path "Trade" of the quest "Relay", "Faction is not "Smiths"" and "Faction is not "smiths"" differ only in capital letters. Keep one of them there.',
       );
     });
   });
@@ -819,6 +854,90 @@ describe("Story facts (integration)", () => {
           [400, 204],
         ]).toContainEqual([saved.status, deleted.status]);
       }
+    });
+  });
+
+  describe("saving at the same moment", () => {
+    /** Runs the requests together, and gives how often one had to start over. */
+    async function together(requests: (() => Test)[]): Promise<number> {
+      const warn = vi.spyOn(Logger.prototype, "warn");
+      try {
+        const results = await Promise.all(requests.map((request) => request()));
+        expect(results.map((res) => [res.status, res.text])).toEqual(
+          results.map((res) => [200, res.text]),
+        );
+        return warn.mock.calls.filter(([message]) =>
+          String(message).startsWith("Transaction rolled back"),
+        ).length;
+      } finally {
+        warn.mockRestore();
+      }
+    }
+    const saves = ["talk", "gate", "road", "camp"];
+    beforeEach(async () => {
+      for (const slug of saves.slice(1)) {
+        await world.call("post", "/conversations", { name: slug }).expect(201);
+      }
+    });
+    const save = (slug: string, uses: object) => () =>
+      world.call("patch", `/conversations/${slug}/lines`, {
+        lines: [
+          {
+            id: slug === "talk" ? HELLO : clientId(`line${slug}`),
+            kind: "LINE",
+            text: "Hello.",
+            ...uses,
+          },
+        ],
+      });
+
+    it("lets several say for the first time that a fact is no, and make new ones", async () => {
+      let restarts = 0;
+      for (let round = 0; round < 8; round++) {
+        const key = await create(`Key ${round}`);
+        restarts += await together(
+          saves.map((slug, i) =>
+            save(slug, {
+              conditions: [
+                { factId: key.id, operator: "EQUALS", value: false },
+              ],
+              makesTrue: [`Door ${round} ${i % 2}`],
+            }),
+          ),
+        );
+      }
+      expect(restarts).toBe(0);
+    });
+
+    it("writes a new name into what is being saved", async () => {
+      const key = await create("Key");
+      await Promise.all(
+        saves.map((slug) => save(slug, { onlyIf: ["Key: no"] })().expect(200)),
+      );
+      let restarts = 0;
+      for (let round = 0; round < 8; round++) {
+        restarts += await together([
+          ...saves.map((slug) =>
+            save(slug, {
+              conditions: [
+                { factId: key.id, operator: "EQUALS", value: round % 2 === 0 },
+              ],
+              outcomes: [{ factId: key.id, operator: "SET", value: false }],
+            }),
+          ),
+          () =>
+            world.call("patch", `/story-facts/${key.id}`, {
+              name: `Key ${round}`,
+            }),
+        ]);
+        for (const slug of saves) {
+          const res = await world.call("get", `/conversations/${slug}`);
+          expect((res.body as Conversation).lines[0]!.makesTrue).toEqual([
+            `Key ${round}: no`,
+          ]);
+        }
+      }
+      expect(restarts).toBe(0);
     });
   });
 

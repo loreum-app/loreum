@@ -25,6 +25,7 @@ import {
 import { Prisma } from "../../generated/prisma/client";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import type { Tx } from "../audit/record-snapshot";
+import { namedPart, type NamedPart, type UsesHolder } from "./fact-places";
 import { lockFactNames, makeYesNoFacts } from "./fact-writes";
 
 /**
@@ -189,7 +190,8 @@ export async function refreshWords(
     makesTrue: true,
     factUses: factUsesSelect,
   };
-  const { onlyIf: _, ...nodeSelect } = select;
+  const { onlyIf: _, ...nodeColumns } = select;
+  const nodeSelect = { ...nodeColumns, questId: true };
   if (where.nodeId) {
     const nodes = await tx.questNode.findMany({
       where: where.nodeId,
@@ -204,13 +206,16 @@ export async function refreshWords(
   }
   const both = Prisma.sql`"onlyIf" = said."onlyIf", "makesTrue" = said."makesTrue"`;
   if (where.pathId) {
-    const paths = await tx.questPath.findMany({ where: where.pathId, select });
+    const paths = await tx.questPath.findMany({
+      where: where.pathId,
+      select: { ...select, questId: true },
+    });
     await updateWords(tx, "quest_paths", both, paths);
   }
   if (where.lineId) {
     const lines = await tx.conversationLine.findMany({
       where: where.lineId,
-      select,
+      select: { ...select, conversationId: true },
     });
     await updateWords(tx, "conversation_lines", both, lines);
   }
@@ -222,16 +227,14 @@ export async function refreshWordsOf(tx: Tx, factId: string): Promise<void> {
   await refreshWords(tx, { nodeId: uses, pathId: uses, lineId: uses });
 }
 
+/** A card, path, or line with its uses. */
+type RowWithUses = UsesHolder & { id: string; factUses: FactUseRow[] };
+
 async function updateWords(
   tx: Tx,
   table: "quest_nodes" | "quest_paths" | "conversation_lines",
   assignment: Prisma.Sql,
-  rows: readonly {
-    id: string;
-    onlyIf?: string[];
-    makesTrue: string[];
-    factUses: FactUseRow[];
-  }[],
+  rows: readonly (RowWithUses & { onlyIf?: string[]; makesTrue: string[] })[],
 ): Promise<void> {
   const changed = rows.flatMap(({ id, factUses, ...stored }) => {
     const { onlyIf, makesTrue } = usesView(factUses);
@@ -258,24 +261,23 @@ async function updateWords(
  */
 async function assertWordsSayIt(
   tx: Tx,
-  rows: readonly { factUses: FactUseRow[] }[],
+  rows: readonly RowWithUses[],
 ): Promise<void> {
   const denied = new Map<string, FactUseRow["fact"]>();
-  for (const { factUses } of rows) {
+  for (const row of rows) {
+    const { factUses } = row;
     const { onlyIf, makesTrue } = usesView(factUses);
     for (const phrases of [onlyIf, makesTrue]) {
       const seen = new Map<string, string>();
       for (const phrase of phrases) {
         if (phrase.length > QUEST_LIMITS.phraseLength) {
-          throw new BadRequestException(
-            `"${phrase.slice(0, 60)}…" is too long. A condition or outcome can have at most ${QUEST_LIMITS.phraseLength} characters with its fact's name and value.`,
-          );
+          throw await tooLong(tx, row, row, phrase);
         }
         const key = factNameKey(phrase);
         const same = seen.get(key);
         if (same !== undefined) {
           throw new BadRequestException(
-            `"${same}" and "${phrase}" differ only in capital letters. Keep one of them.`,
+            `In ${await namedPart(tx, row, row)}, "${same}" and "${phrase}" differ only in capital letters. Keep one of them there.`,
           );
         }
         seen.set(key, phrase);
@@ -300,9 +302,20 @@ async function assertWordsSayIt(
   });
   if (other) {
     throw new ConflictException(
-      `"${other.name}" is the name of another fact, so a condition or outcome can't say it about "${denied.get(other.nameKey)!.name}". Rename the fact "${other.name}" first.`,
+      `"${other.name}" is the name of another fact, so a condition or outcome can't say it about "${denied.get(other.nameKey)!.name}". Rename the fact "${other.name}" on the Story facts page first.`,
     );
   }
+}
+
+async function tooLong(
+  tx: Tx,
+  holder: UsesHolder,
+  part: NamedPart,
+  phrase: string,
+) {
+  return new BadRequestException(
+    `In ${await namedPart(tx, holder, part)}, "${phrase.slice(0, 60)}…" is too long. A condition or outcome can have at most ${QUEST_LIMITS.phraseLength} characters with its fact's name and value. Shorten the value there, or the fact's name on the Story facts page.`,
+  );
 }
 
 /** What a condition says when a yes/no fact must be no. */
@@ -338,15 +351,30 @@ const TYPE_NOUN: Record<StoryFactType, string> = {
  * new yes/no fact, as its own history entry.
  *
  * The facts are locked until the transaction ends, so that none is deleted or
- * renamed before the uses and their words are stored.
+ * renamed before the uses and their words are stored. The caller has locked
+ * the quest or conversation (see lockFactNames for the order).
  */
 export async function resolveUses(
   tx: Tx,
   ledger: LedgerWriter,
   projectId: string,
-  rows: readonly UsesInput[],
+  holder: UsesHolder,
+  rows: readonly (UsesInput & NamedPart)[],
 ): Promise<<T extends UsesInput>(row: T) => WithStoredUses<T>> {
-  for (const row of rows) assertOneForm(row);
+  for (const row of rows) {
+    assertOneForm(row);
+    const long = [...(row.onlyIf ?? []), ...(row.makesTrue ?? [])].find(
+      (phrase) => phrase.trim().length > QUEST_LIMITS.phraseLength,
+    );
+    if (long) throw await tooLong(tx, holder, row, long.trim());
+  }
+  const lists = rows.flatMap((row) => [
+    row.conditions,
+    row.outcomes,
+    row.onlyIf,
+    row.makesTrue,
+  ]);
+  if (lists.some((list) => list?.length)) await lockFactNames(tx, projectId);
   const readWords = await wordsReader(tx, ledger, projectId, rows);
   const named = rows.flatMap((row) => [
     ...(row.conditions ?? readWords(row.onlyIf, "condition") ?? []),
@@ -384,13 +412,6 @@ function assertOneForm(row: UsesInput): void {
   }
   if (row.outcomes && row.makesTrue) {
     throw new BadRequestException("Send either outcomes or makesTrue.");
-  }
-  for (const phrase of [...(row.onlyIf ?? []), ...(row.makesTrue ?? [])]) {
-    if (phrase.trim().length > QUEST_LIMITS.phraseLength) {
-      throw new BadRequestException(
-        `A condition or outcome can have at most ${QUEST_LIMITS.phraseLength} characters with its fact's name and value.`,
-      );
-    }
   }
 }
 

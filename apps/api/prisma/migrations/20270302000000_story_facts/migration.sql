@@ -438,18 +438,28 @@ CREATE TRIGGER "conversation_lines_story_facts_update" AFTER UPDATE ON "conversa
   ) EXECUTE FUNCTION story_facts_on_write();
 
 -- The previous release doesn't know facts. It would mark a change to one as
--- undone and leave the fact as it is, so its undo is refused. With this code
--- it answers 409 and asks to try again, which works after the switch.
+-- undone and leave the fact as it is, and could undo a merge in one quest and
+-- not in the others. Its undo of either is refused. With this code it answers
+-- 409 and asks to try again, which works after the switch.
 CREATE FUNCTION story_facts_refuse_undo() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
-  RAISE EXCEPTION 'The previous release can''t undo changes to story facts'
-    USING ERRCODE = 'lock_not_available';
+  IF NEW."targetModel" = 'StoryFact' OR EXISTS (
+    SELECT 1
+    FROM "ledger_entries" undone
+    JOIN "ledger_entries" merged ON merged."operationId" = undone."operationId"
+    WHERE undone."id" = NEW."undoOfEntryId"
+      AND merged."targetModel" = 'StoryFact' AND merged."operation" = 'DELETE'
+  ) THEN
+    RAISE EXCEPTION 'The previous release can''t undo changes to story facts'
+      USING ERRCODE = 'lock_not_available';
+  END IF;
+  RETURN NEW;
 END
 $$;
 CREATE TRIGGER "ledger_entries_story_facts_undo" BEFORE INSERT ON "ledger_entries"
   FOR EACH ROW WHEN (
-    NEW."operation" = 'UNDO' AND NEW."targetModel" = 'StoryFact'
+    NEW."operation" = 'UNDO'
     AND current_setting('loreum.story_facts', TRUE) IS DISTINCT FROM 'on'
   ) EXECUTE FUNCTION story_facts_refuse_undo();
 
