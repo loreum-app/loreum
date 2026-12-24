@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, apiWithHistoryEntry } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
+import { ALDERMARK_CORNERS, region, shape } from "@/lib/maps/region-fixtures";
 import { mapFixture } from "@/lib/maps/test-fixtures";
+import { layOutMap } from "@/components/maps/test-helpers";
 import MapPage from "./page";
 
 vi.mock("next/navigation", () => ({
@@ -15,6 +17,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
+  apiWithHistoryEntry: vi.fn(),
 }));
 
 function project(readOnlySince: string | null): Project {
@@ -83,5 +86,46 @@ describe("a map in the workspace", () => {
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
+  });
+
+  it("saves changed regions as one change that Undo takes back", async () => {
+    layOutMap();
+    const view = mapFixture();
+    view.regions = [
+      region("aldermark", "Aldermark", [shape("a1", ALDERMARK_CORNERS)]),
+    ];
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/projects/reach/maps/the-galaxy" ? view : [],
+    );
+    vi.mocked(apiWithHistoryEntry).mockResolvedValue({
+      data: [],
+      historyEntryId: "entry-1",
+    });
+    await renderMap(null);
+
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Region Aldermark" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Teal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled(),
+    );
+    expect(apiWithHistoryEntry).toHaveBeenCalledWith(
+      "/projects/reach/maps/the-galaxy/regions",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ regions: [{ id: "aldermark", color: "teal" }] }),
+      },
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Region" })).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(api).toHaveBeenCalledWith("/projects/reach/history/entry-1/undo", {
+      method: "POST",
+    });
   });
 });

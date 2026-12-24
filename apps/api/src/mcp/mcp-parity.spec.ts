@@ -70,6 +70,12 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "PATCH projects/:projectSlug/storyboard/points/:id":
     "story.update_plot_points",
   "DELETE projects/:projectSlug/storyboard/points/:id": "delete.plot_point",
+  "POST projects/:projectSlug/storyboard/structures":
+    "story.save_plot_structures",
+  "PATCH projects/:projectSlug/storyboard/structures/:id":
+    "story.update_plot_structures",
+  "DELETE projects/:projectSlug/storyboard/structures/:id":
+    "delete.plot_structure",
   "POST projects/:projectSlug/storyboard/works": "story.create_works",
   "PUT projects/:projectSlug/storyboard/works/:slug/chapters/order":
     "story.reorder_chapters",
@@ -100,6 +106,15 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "maps.set_routes",
   "DELETE projects/:projectSlug/maps/:mapSlug/routes/:routeId":
     "delete.map_route",
+  "POST projects/:projectSlug/maps/:mapSlug/layers": "maps.set_layers",
+  "PUT projects/:projectSlug/maps/:mapSlug/layers/order": "maps.set_layers",
+  "PATCH projects/:projectSlug/maps/:mapSlug/layers/:layerId":
+    "maps.set_layers",
+  "DELETE projects/:projectSlug/maps/:mapSlug/layers/:layerId":
+    "delete.map_layer",
+  "PATCH projects/:projectSlug/maps/:mapSlug/regions": "maps.set_regions",
+  "DELETE projects/:projectSlug/maps/:mapSlug/regions/:regionId":
+    "delete.map_region",
   "PATCH projects/:projectSlug/knowledge/:kind/:id": "knowledge.change",
   "PATCH projects/:projectSlug/players-now": "knowledge.players_now",
   "POST projects/:projectSlug/quests": "quests.create",

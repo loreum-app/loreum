@@ -1,3 +1,4 @@
+import type { BuiltInPlotStructure, PlotStructure } from "./plot-structures";
 import { Plotline, PlotPoint, Work, Chapter, Scene } from "./types";
 
 export interface PlotlineResponse extends Plotline {}
@@ -8,6 +9,12 @@ export interface PlotlineListResponse {
 export interface PlotPointResponse extends PlotPoint {}
 export interface PlotPointListResponse {
   plotPoints: PlotPoint[];
+}
+
+export interface PlotStructureListResponse {
+  builtIn: readonly BuiltInPlotStructure[];
+  /** The world's own structures, by name. */
+  own: PlotStructure[];
 }
 
 export interface WorkResponse extends Work {}

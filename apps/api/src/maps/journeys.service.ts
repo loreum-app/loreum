@@ -109,6 +109,7 @@ export class JourneysService {
             toSlug: destination.slug,
             waypoints: dto.waypoints,
             newPin,
+            layerId: dto.layerId,
           },
           audit,
         );

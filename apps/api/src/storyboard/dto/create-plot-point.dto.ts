@@ -1,6 +1,19 @@
-import { IsString, IsOptional, IsInt, IsArray } from "class-validator";
+import {
+  IsString,
+  IsOptional,
+  IsInt,
+  IsArray,
+  IsNumber,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import type { CreatePlotPointRequest } from "@loreum/types";
+import {
+  PLOT_STRUCTURE_LIMITS,
+  type CreatePlotPointRequest,
+} from "@loreum/types";
+import { KeepAsSent } from "../../common/validation/keep-as-sent";
 
 export class CreatePlotPointDto implements CreatePlotPointRequest {
   @ApiProperty({ example: "Inciting Incident" })
@@ -16,6 +29,28 @@ export class CreatePlotPointDto implements CreatePlotPointRequest {
   @IsOptional()
   @IsString()
   label?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "What the beat is for, as plain text; authors only",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(PLOT_STRUCTURE_LIMITS.guidance)
+  guidance?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    minimum: 0,
+    maximum: 1,
+    description: "Where the beat usually falls in the story, from 0 to 1",
+  })
+  @IsOptional()
+  @KeepAsSent()
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  targetPosition?: number | null;
 
   @ApiPropertyOptional({
     example: 1,

@@ -8,23 +8,31 @@ import {
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
   BadRequestException,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
+import type { Response } from "express";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
 import { StoryboardService } from "./storyboard.service";
+import { PlotStructuresService } from "./plot-structures.service";
 import { auditContextFromUser } from "../audit/audit.types";
+import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { CreatePlotlineDto } from "./dto/create-plotline.dto";
 import { CreatePlotPointDto } from "./dto/create-plot-point.dto";
 import { CreateWorkDto } from "./dto/create-work.dto";
 import { CreateChapterDto } from "./dto/create-chapter.dto";
 import { CreateSceneDto } from "./dto/create-scene.dto";
 import { UpdatePlotlineDto } from "./dto/update-plotline.dto";
+import {
+  CreatePlotStructureDto,
+  UpdatePlotStructureDto,
+} from "./dto/plot-structure.dto";
 import { UpdatePlotPointDto } from "./dto/update-plot-point.dto";
 import { UpdateWorkDto } from "./dto/update-work.dto";
 import { UpdateChapterDto } from "./dto/update-chapter.dto";
@@ -43,7 +51,10 @@ import type { WorldViewer } from "../world-access/world-viewer";
 @UseGuards(ApiKeyAuthGuard, WorldAccessGuard)
 @ApiCookieAuth("auth_token")
 export class StoryboardController {
-  constructor(private storyboardService: StoryboardService) {}
+  constructor(
+    private storyboardService: StoryboardService,
+    private plotStructures: PlotStructuresService,
+  ) {}
 
   // ── Overview ──
 
@@ -59,18 +70,25 @@ export class StoryboardController {
 
   @WorldAccess("author")
   @Post("plotlines")
-  @ApiOperation({ summary: "Create a plotline" })
+  @ApiOperation({
+    summary:
+      "Create a plotline, blank or with a plot point for each beat of a structure",
+  })
   async createPlotline(
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @Body() dto: CreatePlotlineDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.createPlotline(
-      project.id,
-      dto,
-      auditContextFromUser(user),
-    );
+    const { plotline, historyEntryId } =
+      await this.storyboardService.createPlotline(
+        project.id,
+        dto,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return plotline;
   }
 
   @WorldAccess("read-all")
@@ -100,14 +118,18 @@ export class StoryboardController {
     @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
     @Body() dto: UpdatePlotlineDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.updatePlotline(
-      project.id,
-      slug,
-      dto,
-      auditContextFromUser(user),
-    );
+    const { plotline, historyEntryId } =
+      await this.storyboardService.updatePlotline(
+        project.id,
+        slug,
+        dto,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return plotline;
   }
 
   @WorldAccess("author")
@@ -118,13 +140,94 @@ export class StoryboardController {
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @Param("slug") slug: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.deletePlotline(
+    const { historyEntryId } = await this.storyboardService.deletePlotline(
       project.id,
       slug,
       auditContextFromUser(user),
     );
+    setHistoryEntryHeader(res, historyEntryId);
+  }
+
+  // ── Plot structures ──
+
+  @WorldAccess("read-all")
+  @Get("structures")
+  @ApiOperation({ summary: "List built-in and own plot structures" })
+  async findPlotStructures(@Viewer() viewer: WorldViewer) {
+    return this.plotStructures.list(viewer.project.id);
+  }
+
+  @WorldAccess("author")
+  @Post("structures")
+  @ApiOperation({ summary: "Save a plotline as a plot structure" })
+  async createPlotStructure(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: CreatePlotStructureDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { structure, historyEntryId } = await this.plotStructures.create(
+      viewer.project.id,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return structure;
+  }
+
+  @WorldAccess("read-all")
+  @Get("structures/:id")
+  @ApiOperation({ summary: "Get one of the world's own plot structures" })
+  async findPlotStructure(
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+  ) {
+    return this.plotStructures.findOne(viewer.project.id, id);
+  }
+
+  @WorldAccess("author")
+  @Patch("structures/:id")
+  @ApiOperation({
+    summary: "Update a plot structure; plotlines made from it don't change",
+  })
+  async updatePlotStructure(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+    @Body() dto: UpdatePlotStructureDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { structure, historyEntryId } = await this.plotStructures.update(
+      viewer.project.id,
+      id,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return structure;
+  }
+
+  @WorldAccess("author")
+  @Delete("structures/:id")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Delete a plot structure; plotlines made from it don't change",
+  })
+  async removePlotStructure(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { historyEntryId } = await this.plotStructures.delete(
+      viewer.project.id,
+      id,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
   }
 
   // ── Plot Points ──
@@ -137,14 +240,18 @@ export class StoryboardController {
     @Viewer() viewer: WorldViewer,
     @Param("plotlineSlug") plotlineSlug: string,
     @Body() dto: CreatePlotPointDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.createPlotPoint(
-      project.id,
-      plotlineSlug,
-      dto,
-      auditContextFromUser(user),
-    );
+    const { plotPoint, historyEntryId } =
+      await this.storyboardService.createPlotPoint(
+        project.id,
+        plotlineSlug,
+        dto,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return plotPoint;
   }
 
   @WorldAccess("author")
@@ -158,14 +265,18 @@ export class StoryboardController {
     @Viewer() viewer: WorldViewer,
     @Param("plotlineSlug") plotlineSlug: string,
     @Body() dto: ReorderPlotPointsDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.reorderPlotPoints(
-      project.id,
-      plotlineSlug,
-      dto.plotPointIds,
-      auditContextFromUser(user),
-    );
+    const { plotline, historyEntryId } =
+      await this.storyboardService.reorderPlotPoints(
+        project.id,
+        plotlineSlug,
+        dto.plotPointIds,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return plotline;
   }
 
   @WorldAccess("author")
@@ -176,14 +287,18 @@ export class StoryboardController {
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
     @Body() dto: UpdatePlotPointDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.updatePlotPoint(
-      project.id,
-      id,
-      dto,
-      auditContextFromUser(user),
-    );
+    const { plotPoint, historyEntryId } =
+      await this.storyboardService.updatePlotPoint(
+        project.id,
+        id,
+        dto,
+        auditContextFromUser(user),
+      );
+    setHistoryEntryHeader(res, historyEntryId);
+    return plotPoint;
   }
 
   @WorldAccess("author")
@@ -194,13 +309,15 @@ export class StoryboardController {
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @Param("id") id: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const { project } = viewer;
-    return this.storyboardService.deletePlotPoint(
+    const { historyEntryId } = await this.storyboardService.deletePlotPoint(
       project.id,
       id,
       auditContextFromUser(user),
     );
+    setHistoryEntryHeader(res, historyEntryId);
   }
 
   // ── Works ──

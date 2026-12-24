@@ -1,5 +1,37 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.16.0] - 2026-12-23
+
+Map layers, regions whose borders change over the story, and plot structures.
+
+### Maps
+
+- Maps have layers that anyone can show or hide.
+- A map layer can be secret, so only writers see it and what is on it.
+- You can draw regions on a map, such as kingdoms, and link them to a location or organization.
+- A region's borders can change over the story.
+- Regions that share a border can be changed together.
+- AI apps can add map layers and draw regions.
+
+### Plot structures
+
+- A new plotline can start from a built-in plot structure, with guidance for each plot point.
+- A plotline shows which plot points are written, and where they fall in the story compared with where they usually do.
+- You can save a plotline as a structure and start other plotlines in the same world from it.
+- You can undo creating a plotline from a structure, and deleting a structure.
+- The public wiki leaves out plot points you haven't written yet.
+- AI apps can read your plot structures and start plotlines from them.
+
+### Timeline
+
+- Loreum warns you before deleting an event would show players or the public what it was hiding.
+
+### Fixes
+
+- Checked boxes are visible in dark mode.
+
 ## [0.15.0] - 2026-12-23
 
 Who knows each secret and since when, secret sections inside a text, and email notifications.

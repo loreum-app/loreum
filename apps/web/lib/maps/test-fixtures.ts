@@ -16,6 +16,7 @@ export function mapFixture(): MapView {
     x,
     y,
     waypoint: false,
+    layerId: null,
     maps: [],
   });
   const event = (
@@ -94,8 +95,11 @@ export function mapFixture(): MapView {
           { x: 0.3, y: 0.75 },
         ],
         eventId: null,
+        layerId: null,
       },
     ],
+    layers: [],
+    regions: [],
     events: [
       event("e-birth", "Twins born", -19, "tatooine", ["luke", "obi-wan"]),
       event("e-yavin", "Battle of Yavin", 0, "yavin", ["luke"]),
@@ -202,6 +206,7 @@ export function journeyFixture(): MapView {
     name: null,
     waypoints: [{ x: 0.2, y: 0.2 }],
     eventId: "e-run",
+    layerId: null,
   });
   return view;
 }

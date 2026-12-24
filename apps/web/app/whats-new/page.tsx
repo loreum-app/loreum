@@ -7,6 +7,19 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.16.0",
+    date: "December 2026",
+    title: "Map layers, regions, and plot structures",
+    highlights: [
+      "Put pins, roads, and regions on map layers that anyone can show or hide, and keep a layer secret",
+      "Draw regions such as kingdoms, and change their borders as the story goes on",
+      "Move a border that regions share, and it moves in all of them",
+      "Start a plotline from the Hero's Journey, Save the Cat, the Snowflake Method, or a structure of your own",
+      "See where each plot point usually falls next to where yours does",
+      "Before you delete an event that hides something, Loreum tells you what your players or readers would start to see",
+    ],
+  },
+  {
     version: "0.15.0",
     date: "December 2026",
     title: "Who knows what, secret sections, and email notifications",

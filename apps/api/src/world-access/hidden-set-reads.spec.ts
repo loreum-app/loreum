@@ -203,6 +203,9 @@ describe("What the public hidden set is read from (integration)", () => {
         timelineEventId: event.id,
       },
     });
+    await prisma.plotStructure.create({
+      data: { projectId, name: "Rescue", beats: [{ name: "Capture" }] },
+    });
     await prisma.quest.createMany({
       data: [
         { projectId, name: "Relay", slug: "relay", shownToPlayers: true },

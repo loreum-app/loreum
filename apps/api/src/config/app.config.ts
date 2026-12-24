@@ -217,6 +217,18 @@ export class AppConfig {
   }
 
   /**
+   * Making a map's layer secret. Off, it is refused; layers that are secret
+   * stay hidden and can still be edited. An older release shows players what
+   * is on a secret layer, so this is turned on only after the previous deploy
+   * color is drained (see docs/DEPLOYMENT.md).
+   */
+  get mapLayers() {
+    return {
+      enabled: this.configService.get("MAP_LAYERS_ENABLED") === "true",
+    };
+  }
+
+  /**
    * Stripe settings (see BillingService), or null when none is set. They
    * are all or nothing, and BILLING_ENABLED=true requires them, since no one
    * could pay otherwise. Read at startup, so a missing or malformed value

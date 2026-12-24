@@ -21,7 +21,8 @@ import { WORLD_ACCESS, type WorldRouteAccess } from "./world-access.decorator";
  * the story cutoff hides, relationships that are secret or reach a secret
  * record, a secret record's gallery caption, text that links to a hidden
  * record, the authors' history, secret sections in every field that can hold
- * one, and comments and notes about hidden records. Grants of those records to
+ * one, comments and notes about hidden records, and a map's secret layer with
+ * a pin, routes, and a region on it. Grants of those records to
  * someone else, or from a point in the story the players haven't reached,
  * change none of that. The test then calls every GET route found in the route table
  * (so a route added later is covered without editing this test), with every
@@ -48,6 +49,8 @@ const HIDDEN_WORD = "obsidian";
  * the public wiki shows (its works and published manuscripts).
  */
 const PREP = "zqxprep";
+/** A corner of a region's borders after a secret event, in no text. */
+const SECRET_CORNER = 0.73219;
 /** Words in secret records that grants show to some readers. */
 const REVEALED = {
   /** Known to the player's character. */
@@ -191,7 +194,7 @@ describe("Canary leak test (integration)", () => {
         body = body.replace(new RegExp(escapeRegExp(form), "gi"), "");
       }
     }
-    for (const word of words) {
+    for (const word of [...words, String(SECRET_CORNER)]) {
       const index = body.toLowerCase().indexOf(word);
       if (index >= 0) {
         leaks.push(
@@ -205,6 +208,7 @@ describe("Canary leak test (integration)", () => {
     process.env.COLLABORATION_ENABLED = "true";
     process.env.QUESTS_ENABLED = "true";
     process.env.SECRET_SECTIONS_ENABLED = "true";
+    process.env.MAP_LAYERS_ENABLED = "true";
     ({ app, prisma, module } = await createTestApp());
     await cleanDatabase(prisma);
     const signIn = async (email: string): Promise<Session> => {
@@ -539,6 +543,24 @@ describe("Canary leak test (integration)", () => {
         content: `${PREP} obsidian scene prose`,
       },
     });
+    // A plotline whose title is the GM's preparation, and what only authors
+    // see anywhere: its points' guidance, and the structure saved from it.
+    await post("/storyboard/plotlines", { name: "Zqxprep Arc" });
+    await post("/storyboard/plotlines/zqxprep-arc/points", {
+      sequenceNumber: 1,
+      title: "Zqxprep Beat",
+      guidance: `${CANARY} obsidian guidance`,
+      targetPosition: 0.5,
+    });
+    const structure = await post("/storyboard/structures", {
+      name: "Zqxcanary Structure",
+      description: `${CANARY} obsidian structure`,
+      plotlineSlug: "zqxprep-arc",
+    });
+    await post("/storyboard/plotlines", {
+      name: "Zqxprep Second Arc",
+      structureId: structure.body.id,
+    });
     // A map with a pin on a secret place.
     const mapImage = await as(owner, "post", `${world}/images`)
       .attach("file", PNG, { filename: "m.png", contentType: "image/png" })
@@ -567,6 +589,75 @@ describe("Canary leak test (integration)", () => {
     await prisma.mapPlacement.create({
       data: { projectId, mapId: map.id, entityId: dock.id, x: 0.5, y: 0.5 },
     });
+    // A secret layer. The places on it are open to everyone, so only the
+    // layer keeps their pins, the routes to them, and its regions back.
+    const onMap = `/maps/${map.slug}`;
+    await entity({ type: "LOCATION", name: "Cove" });
+    await entity({ type: "LOCATION", name: "Pier" });
+    const layers = await post(`${onMap}/layers`, {
+      name: "Zqxcanary Smugglers",
+      secret: true,
+    });
+    const layerId = (layers.body as { id: string }[])[0]!.id;
+    const pin = (place: string, body: object) =>
+      as(owner, "put", `${world}${onMap}/pins/${place}`)
+        .send({ x: 0.3, y: 0.3, ...body })
+        .expect(200);
+    await pin("cove", { layerId });
+    await pin("pier", {});
+    await post(`${onMap}/routes`, {
+      fromSlug: "saltmere-dock",
+      toSlug: "cove",
+      name: "Zqxcanary route to a hidden pin",
+      waypoints: [],
+    });
+    await post(`${onMap}/routes`, {
+      fromSlug: "saltmere-dock",
+      toSlug: "pier",
+      name: "Zqxcanary route on the layer",
+      waypoints: [],
+      layerId,
+    });
+    const triangle = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.2, y: 0.1 },
+      { x: 0.2, y: 0.2 },
+    ];
+    const conquest = await post("/timeline", {
+      name: "Zqxcanary Conquest",
+      date: "0500-01-01",
+      secret: true,
+    });
+    await as(owner, "patch", `${world}${onMap}/regions`)
+      .send({
+        regions: [
+          {
+            name: "Zqxcanary region on the layer",
+            shapes: [{ points: triangle }],
+            color: "red",
+            layerId,
+          },
+          {
+            name: "Zqxcanary region of a secret place",
+            shapes: [{ points: triangle }],
+            color: "red",
+            entitySlug: hideout.slug,
+          },
+          // Open to everyone until its borders change at a secret event.
+          {
+            name: "Saltmere",
+            shapes: [
+              { points: triangle },
+              {
+                points: [...triangle, { x: 0.1, y: SECRET_CORNER }],
+                start: { eventId: conquest.body.id },
+              },
+            ],
+            color: "red",
+          },
+        ],
+      })
+      .expect(200);
     // A tag only a secret record uses.
     await entity({
       name: "Zqxcanary Tagged",
@@ -863,6 +954,18 @@ describe("Canary leak test (integration)", () => {
           where: { entity: { projectId } },
           select: { id: true, slug: true },
         }),
+        prisma.plotline.findMany({
+          where: { projectId },
+          select: { id: true, slug: true },
+        }),
+        prisma.plotPoint.findMany({
+          where: { projectId },
+          select: { id: true },
+        }),
+        prisma.plotStructure.findMany({
+          where: { projectId },
+          select: { id: true },
+        }),
         prisma.quest.findMany({
           where: { projectId },
           select: { id: true, slug: true },
@@ -870,6 +973,26 @@ describe("Canary leak test (integration)", () => {
         prisma.conversation.findMany({
           where: { projectId },
           select: { id: true, slug: true },
+        }),
+        prisma.map.findMany({
+          where: { projectId },
+          select: { id: true, slug: true },
+        }),
+        prisma.mapLayer.findMany({
+          where: { projectId },
+          select: { id: true },
+        }),
+        prisma.mapRegion.findMany({
+          where: { projectId },
+          select: { id: true },
+        }),
+        prisma.mapRegionShape.findMany({
+          where: { projectId },
+          select: { id: true },
+        }),
+        prisma.mapRoute.findMany({
+          where: { map: { projectId } },
+          select: { id: true },
         }),
       ]);
       return rows
@@ -890,6 +1013,7 @@ describe("Canary leak test (integration)", () => {
     delete process.env.COLLABORATION_ENABLED;
     delete process.env.QUESTS_ENABLED;
     delete process.env.SECRET_SECTIONS_ENABLED;
+    delete process.env.MAP_LAYERS_ENABLED;
     await app.close();
   });
 
@@ -1329,9 +1453,9 @@ describe("Canary leak test (integration)", () => {
       player: await pinCounts(player, `/v1/projects/${slug}/maps`),
       public: await pinCounts(null, `/v1/worlds/${slug}/maps`),
     }).toEqual({
-      owner: [["harbor-map", 2]],
-      player: [["harbor-map", 1]],
-      public: [["harbor-map", 1]],
+      owner: [["harbor-map", 4]],
+      player: [["harbor-map", 2]],
+      public: [["harbor-map", 2]],
     });
   });
 

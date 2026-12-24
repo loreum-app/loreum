@@ -165,6 +165,12 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         summary: "One event in full with its involved entities.",
       },
       {
+        name: "get_timeline_event_deletion_impact",
+        access: "read",
+        summary:
+          "What players or the public would start to see if an event were deleted.",
+      },
+      {
         name: "list_eras",
         access: "read",
         summary: "The world's named periods with their start and end.",
@@ -191,13 +197,13 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "get_map",
         access: "read",
         summary:
-          "One map with its pins, routes, journeys, and scale. Given a timeline position, it also returns where each entity is then and the events and scenes near it; given an entity, the places that entity went, in order.",
+          "One map with its layers, pins, routes, regions, journeys, and scale. Given a timeline position, it also returns where each entity is then and the events and scenes near it; given an entity, the places that entity went, in order.",
       },
       {
         name: "maps",
         access: "write",
         summary:
-          "Create maps from images uploaded with upload_image, rename them, replace their image, set the place a map shows and its scale, pin locations or move their pins, and draw routes: roads between two pins, and journeys' own ways. A journey itself is a timeline event with travelledFromSlug, made with the timeline tool. The delete tool removes maps, pins, and routes.",
+          "Create maps from images uploaded with upload_image, rename them, replace their image, set the place a map shows and its scale, pin locations or move their pins, and draw routes: roads between two pins, and journeys' own ways. It also adds, renames, and orders layers, puts things on them, and draws regions whose borders can change at events or dates. A journey itself is a timeline event with travelledFromSlug, made with the timeline tool. The delete tool removes maps, layers, pins, routes, and regions.",
       },
     ],
   },
@@ -244,7 +250,14 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
       {
         name: "get_plotline",
         access: "read",
-        summary: "One plotline with its ordered plot points and their links.",
+        summary:
+          "One plotline with its ordered plot points, their links, their guidance, and where each one usually falls and falls in your story.",
+      },
+      {
+        name: "list_plot_structures",
+        access: "read",
+        summary:
+          "The plot structures a new plotline can start from: the built-in ones and the ones saved in this world.",
       },
       {
         name: "get_work",
@@ -268,7 +281,76 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "story",
         access: "write",
         summary:
-          "Create and update plotlines, plot points, works, chapters, and scenes, reorder them, and write scene prose.",
+          "Create and update plotlines, plot points, works, chapters, and scenes, reorder them, write scene prose, and save plotlines as structures.",
+      },
+    ],
+  },
+  {
+    id: "quests",
+    title: "Quests and conversations",
+    tools: [
+      {
+        name: "list_quests",
+        access: "read",
+        summary: "The world's quests with their givers, statuses, and rewards.",
+      },
+      {
+        name: "get_quest",
+        access: "read",
+        summary:
+          "One quest with its flowchart of steps, choices, conversations, and endings, and the records that link to it.",
+      },
+      {
+        name: "list_conversations",
+        access: "read",
+        summary:
+          "The world's conversations. Players' connections don't get this tool.",
+      },
+      {
+        name: "get_conversation",
+        access: "read",
+        summary:
+          "One conversation with its lines, replies, checks, and sections. Players' connections don't get this tool.",
+      },
+      {
+        name: "list_quest_phrases",
+        access: "read",
+        summary:
+          "The conditions and results already used in the world's quests and conversations, so a client can word new ones the same way. Players' connections don't get this tool.",
+      },
+      {
+        name: "quests",
+        access: "write",
+        summary: "Create and update quests and edit their flowcharts.",
+      },
+      {
+        name: "conversations",
+        access: "write",
+        summary: "Create and update conversations and edit their lines.",
+      },
+    ],
+  },
+  {
+    id: "knowledge",
+    title: "Who knows what",
+    tools: [
+      {
+        name: "get_knowledge",
+        access: "read",
+        summary:
+          "Who knows a secret record and from which event, with the world's players and their characters. Players' connections don't get this tool.",
+      },
+      {
+        name: "get_character_knowledge",
+        access: "read",
+        summary:
+          "Everything one character knows. Players' connections don't get this tool.",
+      },
+      {
+        name: "knowledge",
+        access: "write",
+        summary:
+          "Reveal secrets to characters or players, hide them again, and set how far into the story the players are.",
       },
     ],
   },

@@ -95,7 +95,7 @@ export default async function PlotlinePage({ params }: Props) {
                   >
                     {point.title}
                   </h3>
-                  {point.label && (
+                  {point.label && point.label !== point.title && (
                     <p className="eyebrow mt-1 text-muted-foreground">
                       {point.label}
                     </p>

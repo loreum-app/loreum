@@ -9,7 +9,7 @@ import {
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import type { Project } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { ProjectProvider } from "@/lib/project-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import PlotlineDetailPage from "./page";
@@ -41,6 +41,7 @@ const plotline = {
   sortOrder: 0,
   parentPlotline: null,
   childPlotlines: [],
+  structureName: null,
   plotPoints: [],
 };
 
@@ -221,7 +222,10 @@ describe("plot point form", () => {
     title,
     description: null,
     label: null,
+    guidance: null,
+    targetPosition: null,
     scene: null,
+    scenePlace: null,
     timelineEvent: null,
     entities: [],
     location: null,
@@ -444,6 +448,217 @@ describe("plotline drafts", () => {
     );
     expect(storedKeys()).toEqual([
       "loreum:section-draft:project-1/plotline-1/plot-point-form",
+    ]);
+  });
+});
+
+describe("a plotline started from a structure", () => {
+  const lowTide = { id: "work-1", title: "Low Tide", slug: "low-tide" };
+  const ebb = { id: "work-2", title: "Ebb", slug: "ebb" };
+  const beat = (
+    id: string,
+    title: string,
+    fields: Record<string, unknown> = {},
+  ) => ({
+    id,
+    sequenceNumber: 1,
+    title,
+    description: null,
+    label: title,
+    guidance: `What ${title} is for.`,
+    targetPosition: 0.5,
+    scene: null,
+    scenePlace: null,
+    timelineEvent: null,
+    entities: [],
+    location: null,
+    ...fields,
+  });
+  const inScene = (position: number, work = lowTide) => ({
+    scene: { id: "scene-1", title: "The bell" },
+    scenePlace: { position, countedIn: "words", work },
+  });
+
+  /** Opens the page on a plotline with these plot points. */
+  async function open(
+    plotPoints: ReturnType<typeof beat>[],
+    answer: (url: string, init?: RequestInit) => unknown = () => undefined,
+  ) {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+      const answered = answer(url, init);
+      if (answered !== undefined) return Promise.resolve(answered);
+      if (url.endsWith("/works")) return Promise.resolve([lowTide]);
+      if (url.includes("/scenes?workId=work-1")) {
+        return Promise.resolve([
+          { id: "scene-1", title: "The bell", sequenceNumber: 1 },
+          { id: "scene-2", title: null, sequenceNumber: 2 },
+        ]);
+      }
+      return url === PLOTLINE_URL && !init?.method
+        ? Promise.resolve({ ...plotline, structureName: "Heist", plotPoints })
+        : serve(url, init);
+    }) as typeof api);
+    await renderPage();
+  }
+
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+
+  it("says how many plot points are written, and offers to write the others", async () => {
+    await open([
+      beat("p-1", "Opening", { description: "The bell is gone." }),
+      beat("p-2", "Catalyst", inScene(0.62)),
+      beat("p-3", "Midpoint", { description: "  " }),
+    ]);
+
+    expect(
+      screen.getByText("3 plot points, started from Heist"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("2 of 3 written")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("button", { name: /^(Edit|Write this:) (Op|Ca|Mi)/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Edit Opening", "Edit Catalyst", "Write this: Midpoint"]);
+  });
+
+  it("remembers in this browser that the guidance was hidden", async () => {
+    await open([beat("p-1", "Opening")]);
+    expect(screen.getByText("What Opening is for.")).toBeInTheDocument();
+    await press("Hide guidance");
+    expect(screen.queryByText("What Opening is for.")).toBeNull();
+
+    cleanup();
+    await renderPage();
+    expect(screen.queryByText("What Opening is for.")).toBeNull();
+    await press("Show guidance");
+    expect(screen.getByText("What Opening is for.")).toBeInTheDocument();
+  });
+
+  it("compares a scene's place with the usual one", async () => {
+    await open([beat("p-1", "Midpoint", inScene(0.62)), beat("p-2", "Finale")]);
+
+    expect(
+      screen.getByText("Usually around 50%. Yours is at 62%."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Usually around 50%.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Yours is counted in words in Low Tide."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Scene: The bell" }),
+    ).toHaveAttribute(
+      "href",
+      "/projects/reach/storyboard/works/low-tide/scenes/scene-1",
+    );
+  });
+
+  it("names each scene's work when they come from several, and compares one work at a time", async () => {
+    await open([
+      beat("p-1", "Opening", inScene(0.1)),
+      beat("p-2", "Midpoint", inScene(0.62, ebb)),
+    ]);
+
+    expect(
+      screen.getByText("Usually around 50%. Yours is at 10% of Low Tide."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Usually around 50%. Yours is at 62% of Ebb."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Work to compare" }),
+    ).toHaveTextContent("Low Tide");
+    const strip = screen.getByRole("img", { name: /usually falls/ });
+    expect(
+      [...strip.querySelectorAll("title")].map((title) => title.textContent),
+    ).toEqual(["Opening: 10%", "Opening: 50%", "Midpoint: 50%"]);
+  });
+
+  it("saves a scene, guidance, and usual position with a plot point", async () => {
+    await open([beat("p-1", "Midpoint")], (url, init) =>
+      init?.method === "PATCH"
+        ? beat("p-1", "Midpoint", { ...inScene(0.4), targetPosition: 0.45 })
+        : undefined,
+    );
+    await press("Write this: Midpoint");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveFocus();
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Scene"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /The bell/ }));
+    });
+    await press("Guidance and usual position");
+    fireEvent.change(screen.getByLabelText("Guidance"), {
+      target: { value: "Turn the story." },
+    });
+    const position = screen.getByLabelText("Usual position (%)");
+    fireEvent.change(position, { target: { value: "450" } });
+    expect(
+      screen.getByText("Enter a percentage from 0 to 100."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save plot point" }),
+    ).toBeDisabled();
+    fireEvent.change(position, { target: { value: "45" } });
+    await press("Save plot point");
+
+    expect(patches()).toEqual([
+      [
+        "/projects/reach/storyboard/points/p-1",
+        {
+          title: "Midpoint",
+          description: null,
+          label: "Midpoint",
+          entitySlugs: [],
+          locationSlug: null,
+          timelineEventId: null,
+          sceneId: "scene-1",
+          guidance: "Turn the story.",
+          targetPosition: 0.45,
+        },
+      ],
+    ]);
+    expect(screen.getByText("1 of 1 written")).toBeInTheDocument();
+    expect(
+      screen.getByText("Usually around 45%. Yours is at 40%."),
+    ).toBeInTheDocument();
+  });
+
+  it("saves the plotline as a structure and opens New plotline with it picked", async () => {
+    const taken = new ApiError(409, null, "A structure already has that name.");
+    let refuse = true;
+    await open([beat("p-1", "Midpoint")], (url, init) =>
+      init?.method === "POST"
+        ? refuse
+          ? Promise.reject(taken)
+          : { id: "structure-9", name: "Debt" }
+        : undefined,
+    );
+    await press("Save as a structure");
+    const dialog = screen.getByRole("dialog", { name: "Save as a structure" });
+    const name = within(dialog).getByLabelText("Name");
+    expect(name).toHaveValue("The Tide Debt structure");
+
+    await press("Save structure");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(taken.message);
+    expect(router.push).not.toHaveBeenCalled();
+
+    refuse = false;
+    fireEvent.change(name, { target: { value: " Debt " } });
+    await press("Save structure");
+    expect(vi.mocked(api).mock.lastCall).toEqual([
+      "/projects/reach/storyboard/structures",
+      {
+        method: "POST",
+        body: JSON.stringify({ name: "Debt", plotlineSlug: "the-tide-debt" }),
+      },
+    ]);
+    expect(router.push.mock.calls).toEqual([
+      ["/projects/reach/storyboard/new-plotline?structure=structure-9"],
     ]);
   });
 });

@@ -48,6 +48,8 @@ export interface Project {
    * GET and PATCH responses, and only for authors.
    */
   secretSectionsEnabled?: boolean;
+  /** Whether authors can make a map's layer secret; sent like secretSectionsEnabled. */
+  secretMapLayersEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }

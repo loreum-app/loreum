@@ -371,11 +371,23 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     parentPlotline: ref("Parent plotline", "plotline"),
     description: long("Description"),
     thematicStatement: long("Thematic statement"),
+    structureName: short("Structure"),
     sortOrder: position,
+  },
+  PlotStructure: {
+    name: short("Name"),
+    description: long("Description"),
+    beats: list("Beats", "beat", "beats"),
+    beatDetails: other("Beat details", "Changed a beat's details", ["beats"]),
   },
   PlotPoint: {
     title: short("Title"),
     label: short("Label"),
+    guidance: long("Guidance"),
+    targetPosition: other(
+      "Usual place",
+      "Changed where the beat usually falls",
+    ),
     plotline: ref("Plotline", "plotline"),
     scene: ref("Scene", "scene"),
     timelineEvent: ref("Timeline event", "timeline event"),
@@ -439,6 +451,25 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       summary: "Reshaped a route",
       hiddenWith: ["routes"],
     },
+    regions: list("Regions", "region", "regions"),
+    regionTimes: list("Region shapes", "region shape", "region shapes", [
+      "regions",
+    ]),
+    regionShapes: other("Region shape", "Reshaped a region", [
+      "regions",
+      "regionTimes",
+    ]),
+    regionColors: other("Region color", "Changed a region's color", [
+      "regions",
+    ]),
+    layers: list("Layers", "layer", "layers"),
+    layerOrder: other("Layer order", "Reordered the layers", ["layers"]),
+    contentLayers: other("Layer", "Moved something to another layer", [
+      "layers",
+      "pins",
+      "routes",
+      "regions",
+    ]),
     // Copied from the image; the image change already reports them.
     width: hidden,
     height: hidden,
@@ -559,6 +590,7 @@ const MODEL_NOUN: Record<string, string> = {
   Era: "era",
   Plotline: "plotline",
   PlotPoint: "plot point",
+  PlotStructure: "plot structure",
   Work: "work",
   Scene: "scene",
   ItemType: "entity type",

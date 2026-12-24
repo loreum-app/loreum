@@ -115,15 +115,15 @@ A world has one owner and, while `COLLABORATION_ENABLED` is on, members who join
 
 Each world route requires one of these levels:
 
-| Level      | Who reaches it                                                                          | Examples                                                                                                   |
-| ---------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `member`   | Anyone with a role in the world                                                         | Comments, notes, `GET .../members/me`                                                                      |
-| `read`     | Anyone with a role; players read through the [player view](#what-players-see)           | Entity, relationship, timeline, lore, map, tag, and quest reads; search; history                           |
-| `read-all` | The owner and Authors/GMs, including read-only ones                                     | Storyboard, style guide, conversations, status labels, unresolved references, a type's deletion impact     |
-| `write`    | The owner, active Authors/GMs, and active players, who change only their own characters | `PATCH .../entities/:slug`, gallery routes, image uploads, undo                                            |
-| `author`   | The owner and active Authors/GMs                                                        | Creating, editing, and deleting records; types and fields; the calendar and story cutoff; marking secrets  |
-| `admin`    | The owner and active Authors/GMs with admin rights                                      | `PATCH /projects/:slug` (name, visibility, address, kind), the world credit, full export, managing players |
-| `owner`    | The owner alone                                                                         | Deleting the world, inviting or removing Authors/GMs, changing a member's role                             |
+| Level      | Who reaches it                                                                          | Examples                                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `member`   | Anyone with a role in the world                                                         | Comments, notes, `GET .../members/me`                                                                                |
+| `read`     | Anyone with a role; players read through the [player view](#what-players-see)           | Entity, relationship, timeline, lore, map, tag, and quest reads; search; history                                     |
+| `read-all` | The owner and Authors/GMs, including read-only ones                                     | Storyboard, style guide, conversations, status labels, unresolved references, a type's or an event's deletion impact |
+| `write`    | The owner, active Authors/GMs, and active players, who change only their own characters | `PATCH .../entities/:slug`, gallery routes, image uploads, undo                                                      |
+| `author`   | The owner and active Authors/GMs                                                        | Creating, editing, and deleting records; types and fields; the calendar and story cutoff; marking secrets            |
+| `admin`    | The owner and active Authors/GMs with admin rights                                      | `PATCH /projects/:slug` (name, visibility, address, kind), the world credit, full export, managing players           |
+| `owner`    | The owner alone                                                                         | Deleting the world, inviting or removing Authors/GMs, changing a member's role                                       |
 
 A role below the route's level gets 403. A caller with no role in the world gets 404, as if the world did not exist, and so does an API key or AI connection whose creator may no longer connect AI tools to the world. A read-only member (see [plan limits](#members-and-invites)) keeps the read levels of their role and reaches none of the write levels. Undoing a change to the world's settings needs admin rights.
 
@@ -323,25 +323,25 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 #### `GET /projects/:slug` - Built
 
-Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`: whether the server creates [secret sections](#secret-sections).
+Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret.
 
 #### `GET /projects/:slug/export` - Built
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
 - **Order.** `position` orders an entity's `names`, `statuses`, and `gallery`, and a scene's `settings` and `arcs`. `sortOrder` orders `eras`, `timelineEvents`, `loreCategories`, and `plotlines`. `sequenceNumber` orders the chapters of a work, the scenes of a chapter, and the plot points of a plotline. A work has `chronologicalOrder` and `releaseOrder`.
 - **Text.** Text fields are exported as written, with `[[...]]` references in the words the author used (a rename rewrites them in the stored text). The export does not say which record a reference names; Loreum resolves it each time the text is read, by the rules in [Other names](#other-names), so another resolver may pick a different record for an ambiguous reference.
-- **Maps.** `maps` are exported as stored, each with its pins in `placements` (`x` and `y` are fractions of the image). A location's deprecated `mapId`, `x`, and `y` are exported as stored too; no route writes them. The relationship map's layout is computed when it is drawn and is not stored; the project's `mapRangeStart` and `mapRangeEnd` (the range it opens at) are in `project`.
+- **Maps.** `maps` are exported as stored, each with its pins in `placements` (`x` and `y` are fractions of the image), and its `routes`, `layers`, and `regions`. A location's deprecated `mapId`, `x`, and `y` are exported as stored too; no route writes them. The relationship map's layout is computed when it is drawn and is not stored; the project's `mapRangeStart` and `mapRangeEnd` (the range it opens at) are in `project`.
 
 Images are listed, not embedded: no file's bytes are in the export. Each entry in `images` has `id`, `contentType`, `byteSize`, `width`, `height`, `createdAt`, `url` (the image's API address), and `files`, which describes the stored files: the original (`variant: "original"`) and each resized WebP copy (`variant: "w640"` and so on), each with `contentType`, `byteSize`, `width`, an `etag`, a `sha256`, and a `downloadUrl` that fetches the file straight from storage without authentication until `imageLinksExpireAt` (1 hour by default). The original is the file as Loreum stores it, so an uploaded SVG is a PNG (see [uploads](#post-projectsprojectslugimages---built)). Resized copies are listed only once they exist: none is as wide as the original, an animated image has only `w160`, and an image uploaded before resizing existed has none until the operator's backfill makes them. Each upload is its own image with its own id, even when two uploads are the same file. An image's files never change, so a backup job downloads only files whose `etag` it does not have yet. `sha256` is the SHA-256 of the file's bytes in lowercase hex, so a backup job can also skip a file of another image whose bytes it already holds, such as a second upload of the same picture; Loreum still stores each upload's files separately. A file stored before Loreum recorded fingerprints has `sha256: null` until the operator's backfill reaches it; that fills in the field without changing the file, and changes the export's `ETag`.
 
 The response carries an `ETag`: a fingerprint of the project as the export's snapshot sees it, made from every history entry it can see and each table's row count and latest update (including stored resized image copies, and only the notes this export holds, so two exporters get different ETags). It is the same for a full and an incremental export of the same state, so a backup sends the `ETag` of the last export it applied as `If-None-Match`, with or without `since`, and gets `304` with no body when nothing has changed since; the API answers that before reading any records. A `304` carries a new cursor in the `Loreum-Export-Cursor` header; use it in place of the one sent, so a backup of a world that does not change never reaches the cursor's one-week limit. Keep the stored `ETag`, which a `304` repeats. History, API keys, and connected apps are not included.
 
-**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `quests`, and `conversations` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
+**Incremental exports.** Pass the previous export's `cursor` as `?since=<cursor>` to get only what changed after it. The cursor is opaque and signed by the server for one project; an edited cursor, or another project's, gets `400`, and one issued more than a week ago gets `410`. `entities`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests`, and `conversations` then hold the records created or changed since, and `deleted` lists the ones removed as `{ type, id }`, where `type` is the array's name. Records deleted along with another (an entity's relationships, a work's chapters and scenes) are listed too, and records whose links or references a change removed (an event's entity list after an entity is deleted, a relationship that started at a deleted event) are sent again, so applying an incremental export to the previous one gives the same records as a new full export. The other arrays and `project` are always complete. A change is found however long the transaction that made it ran; records that changed around the time of the previous export may be sent again, so save records by id. The changes come from the project's history; a cursor older than the history the project keeps gets `410 Gone`, and the client runs a full export instead. A malformed `since` gets `400`.
 
 A project can have one completed full export (without `since`) in any 24 hours: once the API has sent a full export's whole body, another full export gets `429`. A full export that stops before then, because the client disconnected, the connection timed out, or the server failed, does not count against that, so the client can retry it. To bound retries, a project can start at most 3 full exports in any 24 hours, completed or not; another gets `429`. Each `429` says which limit it hit and sets `Retry-After` to the seconds until the next full export is allowed. A `304` counts against neither limit, and incremental exports are not limited this way. Exports are limited to 10 a minute per client. Each user and each project has one export running at a time across all API processes (another request gets `429` with `Retry-After`); if an API process stops mid-export, other processes count its export as running for up to its time limit plus 90 seconds. Each API process streams at most 2 at a time (`503` with `Retry-After`). An export that runs for 10 minutes, or whose client reads nothing for a minute, is closed. See [Rate limits and fair use](#rate-limits-and-fair-use).
 
@@ -993,6 +993,77 @@ Responses include `locationId` and `location` (`{ id, name, slug }` or null), an
 
 A journey is an event with a travelled-from place: its participants leave from there at its start and arrive at its location at its end. It needs a location other than the travelled-from place and an end date (`endDate` or `endDateValue`); otherwise the write answers 400. Deleting a journey deletes its routes on maps, and undoing the delete restores them.
 
+#### `GET /projects/:projectSlug/timeline/:id/deletion-impact` - Built
+
+What players or the public would start to see if the event were deleted. Authors only, including read-only ones; players get 403.
+
+- A secret event hides the map regions, relationships, other names, and status changes that start, end, or happen at it. They keep its date once it is deleted.
+- An event after the [story cutoff](#story-cutoff) hides the lore articles and scenes linked to it, and the plot points linked to it or to those scenes. They have no date once it is deleted.
+
+```json
+{
+  "mapRegions": [
+    {
+      "id": "...",
+      "name": "The Marches",
+      "map": { "name": "Coast", "slug": "coast" },
+      "seenBy": "both"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "...",
+      "label": "Sworn to",
+      "source": { "name": "Kael", "slug": "kael" },
+      "target": { "name": "Vela", "slug": "vela" },
+      "seenBy": "both"
+    }
+  ],
+  "names": [
+    {
+      "id": "...",
+      "name": "The Gray Hand",
+      "entity": { "name": "Kael", "slug": "kael" },
+      "seenBy": "players"
+    }
+  ],
+  "statuses": [
+    {
+      "id": "...",
+      "status": "Exiled",
+      "entity": { "name": "Kael", "slug": "kael" },
+      "seenBy": "players"
+    }
+  ],
+  "loreArticles": [
+    {
+      "id": "...",
+      "title": "How it ended",
+      "slug": "how-it-ended",
+      "seenBy": "both"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "...",
+      "title": "The duel",
+      "work": { "title": "Book", "slug": "book" },
+      "seenBy": "public"
+    }
+  ],
+  "plotPoints": [
+    {
+      "id": "...",
+      "title": "Betrayal",
+      "plotline": { "name": "War", "slug": "war" },
+      "seenBy": "public"
+    }
+  ]
+}
+```
+
+A record is listed when at least one player, or the public unless the world is private, doesn't get it now and would after the delete. `seenBy` says who: `players`, `public`, or `both`. In a world without players, someone who joins as a player stands in for them. Records that stay hidden for another reason are left out, such as a secret relationship, a region on a secret layer, or a status change after the story cutoff.
+
 #### `DELETE /projects/:projectSlug/timeline/:id` - Built
 
 **Response:** 204 No Content
@@ -1003,7 +1074,7 @@ A journey is an event with a travelled-from place: its participants leave from t
 
 **Prefix:** `/projects/:projectSlug/maps`
 
-A map is an image uploaded to the world (`POST /projects/:projectSlug/images`) with location entities pinned on it and routes drawn between pins. A location can be pinned on several maps, at most once on each. Writes carry a `Loreum-History-Entry` header; pins and routes are part of their map in the history, so undoing a pin or route change puts the previous pins and routes back.
+A map is an image uploaded to the world (`POST /projects/:projectSlug/images`) with location entities pinned on it, routes drawn between pins, and regions drawn as areas. Layers group them so readers can show or hide a group. A location can be pinned on several maps, at most once on each. Writes carry a `Loreum-History-Entry` header; pins, routes, regions, and layers are part of their map in the history, so undoing a change to one of them puts the map's previous ones back.
 
 | Method and path                       | Body or result                                                                                                                                       |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1011,23 +1082,59 @@ A map is an image uploaded to the world (`POST /projects/:projectSlug/images`) w
 | `POST /`                              | `{ name, imageId, locationSlug? }`. `imageId` must be an image of this world; `width` and `height` are copied from it                                |
 | `GET /:mapSlug`                       | The map's view (below)                                                                                                                               |
 | `PATCH /:mapSlug`                     | `{ name?, imageId?, locationSlug?, distanceAcross?, distanceUnit? }`. `locationSlug: null` clears the place the map shows. A rename changes the slug |
-| `DELETE /:mapSlug`                    | 204. The pins go with the map; the locations stay                                                                                                    |
-| `PUT /:mapSlug/pins/:locationSlug`    | `{ x, y }`, fractions of the image from its top-left corner (0 to 1). Pins the location or moves its pin; returns the map's pins                     |
+| `DELETE /:mapSlug`                    | 204. The pins, routes, regions, and layers go with the map; the locations stay                                                                       |
+| `PUT /:mapSlug/pins/:locationSlug`    | `{ x, y, layerId? }`, fractions of the image from its top-left corner (0 to 1). Pins the location or moves its pin; returns the map's pins           |
 | `DELETE /:mapSlug/pins/:locationSlug` | Removes the pin and the routes that end there; returns the map's pins                                                                                |
-| `POST /:mapSlug/routes`               | `{ fromSlug, toSlug, waypoints, name? }`. Draws a route between two pinned locations; returns the map's routes                                       |
-| `PATCH /:mapSlug/routes/:routeId`     | `{ waypoints?, name? }`. Reshapes or renames a route; `name: null` or `""` clears the name. Returns the map's routes                                 |
+| `POST /:mapSlug/routes`               | `{ fromSlug, toSlug, waypoints, name?, layerId? }`. Draws a route between two pinned locations; returns the map's routes                             |
+| `PATCH /:mapSlug/routes/:routeId`     | `{ waypoints?, name?, layerId? }`. Reshapes, renames, or moves a route to a layer; `name: null` or `""` clears the name. Returns the map's routes    |
 | `DELETE /:mapSlug/routes/:routeId`    | Removes the route; its pins stay. Returns the map's routes                                                                                           |
 | `POST /:mapSlug/journeys`             | Records a journey (below); returns `{ eventId, toSlug, routeId, arrivalEventId }`                                                                    |
+| `POST /:mapSlug/layers`               | `{ name, shownAtFirst?, secret? }`. Adds a layer after the others; returns the map's layers                                                          |
+| `PATCH /:mapSlug/layers/:layerId`     | `{ name?, shownAtFirst?, secret? }`. Returns the map's layers                                                                                        |
+| `PUT /:mapSlug/layers/order`          | `{ layerIds }`, every layer of the map once, in the new order. Returns the map's layers                                                              |
+| `DELETE /:mapSlug/layers/:layerId`    | Moves what is on the layer to the base layer. Returns `{ layers, pins, routes, regions }`                                                            |
+| `PATCH /:mapSlug/regions`             | `{ regions: [{ id?, name?, color?, layerId?, entitySlug?, shapes? }] }`. Draws and changes regions (below); returns the map's regions                |
+| `DELETE /:mapSlug/regions/:regionId`  | Returns the map's regions                                                                                                                            |
 
 `location` is the place a map shows, such as the city on a city map. Each pin lists in `maps` the other maps that show its place, and has `waypoint`.
 
 A map's scale is `distanceAcross`, the distance across the image's full width, in `distanceUnit` (free text up to 40 characters, such as `miles`). Send both to set it and both `null` to clear it; a positive distance without a unit, or the reverse, answers 400.
 
-`POST /:mapSlug/journeys` takes `{ travelerSlugs, fromSlug, to, waypoints, name?, arrivalEvent?, date, endDate?, dateValue?, endDateValue? }`. `travelerSlugs` are 1 to 100 entities other than locations, and `fromSlug` a location pinned on the map. `to` is `{ slug }` for a location pinned on the map, `{ slug, pin: { x, y } }` for a location without a pin here, which is pinned there, or `{ newPlace: { name, x, y, waypoint } }` for a new location. `waypoints` run from the from pin. Dates follow the world's calendar as for a timeline event, and the journey arrives no earlier than it leaves. When it leaves, each traveler must be at the from place or have no place yet, and none may be dead or on another journey; otherwise the response is 400 with a message that names who is where. `name` defaults to "Journey to" and the destination's name. `arrivalEvent: { name? }` also creates an ordinary event for the arrival: set at the destination, at the arrival date, with the travelers as participants, and named "Arrival at" and the destination's name by default. In a custom calendar the API writes its date label from the world's calendar. `arrivalEventId` is null without it. The new place, its pin, the journey's event, its route, and the arrival event are saved as one history entry, so undoing it removes them all.
+`POST /:mapSlug/journeys` takes `{ travelerSlugs, fromSlug, to, waypoints, name?, arrivalEvent?, date, endDate?, dateValue?, endDateValue?, layerId? }`. `layerId` is the layer of the journey's route and of a pin it adds. `travelerSlugs` are 1 to 100 entities other than locations, and `fromSlug` a location pinned on the map. `to` is `{ slug }` for a location pinned on the map, `{ slug, pin: { x, y } }` for a location without a pin here, which is pinned there, or `{ newPlace: { name, x, y, waypoint } }` for a new location. `waypoints` run from the from pin. Dates follow the world's calendar as for a timeline event, and the journey arrives no earlier than it leaves. When it leaves, each traveler must be at the from place or have no place yet, and none may be dead or on another journey; otherwise the response is 400 with a message that names who is where. `name` defaults to "Journey to" and the destination's name. `arrivalEvent: { name? }` also creates an ordinary event for the arrival: set at the destination, at the arrival date, with the travelers as participants, and named "Arrival at" and the destination's name by default. In a custom calendar the API writes its date label from the world's calendar. `arrivalEventId` is null without it. The new place, its pin, the journey's event, its route, and the arrival event are saved as one history entry, so undoing it removes them all.
 
-A route is `{ id, fromEntityId, toEntityId, name, waypoints, eventId }`. Its ends are the two pins, and `waypoints` are up to 500 points `{ x, y }` between them (fractions of the image, 0 to 1), in order from the `fromEntityId` pin. A road (`eventId` null) is unique to its pair of places on a map, whichever way it was drawn, so a second one answers 409. A journey's route has its event's id and doesn't count against that; a journey has one route per map. The API stores the ends in id order, so `fromEntityId` may be the place a route was drawn to; its waypoints are then reversed to match. `POST` takes waypoints in order from `fromSlug`, and `PATCH` takes them in order from the route's `fromEntityId`. Both ends must be pinned on the map, and a name is at most 100 characters; otherwise the request answers 400. A travel path between two places follows the journey's own route when the leg is a journey with one, else the road between them, reversed when the traveler starts at the `toEntityId` end; without either it is a straight line.
+A route is `{ id, fromEntityId, toEntityId, name, waypoints, eventId, layerId }`. Its ends are the two pins, and `waypoints` are up to 500 points `{ x, y }` between them (fractions of the image, 0 to 1), in order from the `fromEntityId` pin. A road (`eventId` null) is unique to its pair of places on a map, whichever way it was drawn, so a second one answers 409. A journey's route has its event's id and doesn't count against that; a journey has one route per map. The API stores the ends in id order, so `fromEntityId` may be the place a route was drawn to; its waypoints are then reversed to match. `POST` takes waypoints in order from `fromSlug`, and `PATCH` takes them in order from the route's `fromEntityId`. Both ends must be pinned on the map, and a name is at most 100 characters; otherwise the request answers 400. A travel path between two places follows the journey's own route when the leg is a journey with one, else the road between them, reversed when the traveler starts at the `toEntityId` end; without either it is a straight line.
 
-The view is `{ map, calendar, range, eras, pins, routes, events, scenes, visits, travelers, locations }`. `events` are the timeline events with a location and a position on the timeline, each with `locationId`, `fromLocationId` (a journey's travelled-from place, or null), `start`, `end`, and `entityIds` (participants that aren't locations). `scenes` are the scenes with a main location and a timeline event, placed at the event's start, with their cast in `entityIds`. Each participant and cast member makes a visit `{ entityId, locationId, at, source, journey }`. A journey's participant makes a departure visit at the travelled-from place at its start, with `journey: { toLocationId, arrives }`, and an arrival visit at its location at its end; between them the entity is on the way, part way along in proportion to the time passed. An entity is at the location of its latest visit at or before a time; visits after a death are ignored until a return. `travelers` carry their `deaths` (`{ at, until }`), read from life-start and life-end status changes even without a recorded birth. Positions are era years in standard calendars and values in custom ones.
+#### Map layers and regions
+
+A layer is `{ id, name, shownAtFirst, secret }`. A map has at most 50, listed in the author's order, with names of up to 100 characters that are unique on the map ignoring case (409 otherwise). `shownAtFirst` says whether the layer is shown when a reader first opens the map. A pin, route, or region with `layerId` null is on the base layer, which can't be hidden or made secret. A write that leaves `layerId` out keeps the item on its layer, and a new item starts on the base layer. A layer of another map answers 400.
+
+A region is `{ id, name, color, layerId, entity, shapes, shapesVersion }`. `color` is one of `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`, `brown`, and `gray`. `entity` is the location or organization the region belongs to, `{ id, name, slug, type }` or null; deleting that record keeps the region. A map has at most 200 regions.
+
+`shapes` are the region's borders over the story, 1 to 30 of them, each `{ id, points, start, at }`. A shape applies from its start until the next shape's.
+
+- `points` are its 3 to 500 corners as fractions of the image; the last joins the first. An empty list means the region is off the map while the shape holds, and at least one shape has corners. Coordinates are stored and returned exactly as sent, so two regions can share corners. The shapes of all a map's regions have at most 30,000 corners together.
+- `start` is null for the shape that applies from the start of the timeline. Otherwise it is an event or a date, in the format of a relationship's `start`. Moving the event moves the shape. Deleting the event keeps the shape at the event's date with `needsEvent: true`, and undoing the delete links them again.
+- `at` is the start's position on the map's time axis. It is null when `start` is, and when the timeline can't place the start, such as an event that has lost its date. Only authors receive a shape that can't be placed, and it is not drawn.
+- They are listed in timeline order: the one from the start of the timeline first, and those that can't be placed last. When an event moves to the time of another shape's start, both have the same `at` and the later in the list applies.
+
+`PATCH /:mapSlug/regions` takes 1 to 200 regions and saves all of them or none, as one history entry. An item with an `id` changes that region, and fields left out keep their value. An item without one draws a region and needs `name`, `color`, and `shapes`. Regions of the map that aren't listed stay as they are. If any `id` is no longer a region of this map, the response is 404 and nothing is saved.
+
+`shapes` in a save lists all the region's shapes, and stored ones that are left out are removed. Send a stored shape's `id` to keep it: `points` or `start` left out then keep their value. A new shape needs `points`, and applies from the start of the timeline unless it has a `start` of `{ eventId }`, `{ date }`, or, in a custom calendar, `{ dateValue, date? }`. Giving a shape the same start as another answers 400. When a corner that two regions share moves, send both regions in one save, with shapes that start at the same event or date.
+
+`shapesVersion` changes whenever a region's shapes do, and only authors receive it. Send the one you loaded along with `shapes`: if the shapes have changed since, the response is 409 and nothing is saved. Without it, `shapes` replaces whatever is stored.
+
+For players and the public wiki:
+
+- A secret layer is left out, with every pin, route, and region on it. A pin is left out even when its location isn't secret, and `pinCount` doesn't count it. The other layers come without `secret`.
+- A route or journey is left out when a pin at either end is, and a journey is left out when its own route is on a secret layer. The journey's event stays on the timeline.
+- A region is left out when its location or organization is hidden from the reader. When that record goes by another name at the [story cutoff](#story-cutoff), the region is shown under that name.
+- A shape is left out when it starts at an event hidden from the reader or after the story cutoff, and nothing in the response shows that it exists. Regions whose shapes start at the same event therefore change together or not at all. A region is left out when no shape the reader receives has corners.
+
+Deleting a secret layer, the secret record a region belongs to, or the secret event a shape starts at shows readers what it kept back. While `MAP_LAYERS_ENABLED` is off, making a layer secret is refused with 400; layers that are secret stay hidden.
+
+#### Map view
+
+The view is `{ map, calendar, range, eras, layers, pins, routes, regions, events, scenes, visits, travelers, locations }`. `events` are the timeline events with a location and a position on the timeline, each with `locationId`, `fromLocationId` (a journey's travelled-from place, or null), `start`, `end`, and `entityIds` (participants that aren't locations). `scenes` are the scenes with a main location and a timeline event, placed at the event's start, with their cast in `entityIds`. Each participant and cast member makes a visit `{ entityId, locationId, at, source, journey }`. A journey's participant makes a departure visit at the travelled-from place at its start, with `journey: { toLocationId, arrives }`, and an arrival visit at its location at its end; between them the entity is on the way, part way along in proportion to the time passed. An entity is at the location of its latest visit at or before a time; visits after a death are ignored until a return. `travelers` carry their `deaths` (`{ at, until }`), read from life-start and life-end status changes even without a recorded birth. Positions are era years in standard calendars and values in custom ones.
 
 ---
 
@@ -1265,18 +1372,36 @@ Creates or updates the style guide. A field left out is unchanged, and `null` cl
 
 #### Plotlines
 
+Plotline, plot point, and plot structure writes carry a `Loreum-History-Entry` header with the id of the history entry the change recorded. `POST /projects/:slug/history/:id/undo` with that id reverts it: undoing a create from a structure removes the plotline with its points, and undoing a structure's delete restores it.
+
 ##### `POST /projects/:projectSlug/storyboard/plotlines` - Built
 
-| Field                | Type   | Required | Notes                       |
-| -------------------- | ------ | -------- | --------------------------- |
-| `name`               | string | yes      | Min 1 char                  |
-| `description`        | string | no       |                             |
-| `thematicStatement`  | string | no       | The theme this arc explores |
-| `parentPlotlineSlug` | string | no       | For subplot hierarchy       |
+| Field                | Type   | Required | Notes                                                      |
+| -------------------- | ------ | -------- | ---------------------------------------------------------- |
+| `name`               | string | yes      | Min 1 char                                                 |
+| `description`        | string | no       |                                                            |
+| `thematicStatement`  | string | no       | The theme this arc explores                                |
+| `parentPlotlineSlug` | string | no       | For subplot hierarchy                                      |
+| `builtInStructure`   | enum   | no       | `HEROS_JOURNEY`, `SAVE_THE_CAT`, or `SNOWFLAKE_METHOD`     |
+| `structureId`        | string | no       | One of the world's own [plot structures](#plot-structures) |
+
+With a structure, the plotline starts with one plot point for each beat, in order. A point takes the beat's name as its `title` and `label`, and the beat's `guidance` and `targetPosition`; the plotline's `structureName` keeps the structure's name. The plotline and its points are one change in the world's history. Sending both structure fields is a 400, and an id that names no structure of this world is a 404. **Response:** 201, the plotline with its `plotPoints`.
 
 ##### `GET /projects/:projectSlug/storyboard/plotlines` - Built
 
 ##### `GET /projects/:projectSlug/storyboard/plotlines/:slug` - Built
+
+Returns the plotline with its `plotPoints`. Each point has `scenePlace`, which says where its scene falls in the scene's work, or `null` without a scene:
+
+```json
+{
+  "position": 0.52,
+  "countedIn": "words",
+  "work": { "id": "string", "title": "Low Tide", "slug": "low-tide" }
+}
+```
+
+`position` is the middle of the scene, from 0 to 1. It is counted in words, or in scenes (`"countedIn": "scenes"`) while the work has no words. A scene without words in a work that has some is placed where the writing before it ends.
 
 ##### `PATCH /projects/:projectSlug/storyboard/plotlines/:slug` - Built
 
@@ -1294,23 +1419,75 @@ Creates or updates the style guide. A field left out is unchanged, and `null` cl
 
 ##### `POST /projects/:projectSlug/storyboard/plotlines/:plotlineSlug/points` - Built
 
-| Field             | Type   | Required | Notes                              |
-| ----------------- | ------ | -------- | ---------------------------------- |
-| `title`           | string | yes      |                                    |
-| `sequenceNumber`  | number | yes      | Order within plotline              |
-| `description`     | string | no       |                                    |
-| `label`           | string | no       | e.g. "Inciting Incident", "Climax" |
-| `sceneId`         | string | no       | Link to a scene                    |
-| `timelineEventId` | string | no       | Link to a timeline event           |
-| `entitySlug`      | string | no       | Main character/entity              |
+| Field             | Type   | Required | Notes                                                      |
+| ----------------- | ------ | -------- | ---------------------------------------------------------- |
+| `title`           | string | yes      |                                                            |
+| `sequenceNumber`  | number | yes      | Order within plotline                                      |
+| `description`     | string | no       |                                                            |
+| `label`           | string | no       | e.g. "Inciting Incident", "Climax"                         |
+| `sceneId`         | string | no       | Link to a scene                                            |
+| `timelineEventId` | string | no       | Link to a timeline event                                   |
+| `entitySlug`      | string | no       | Main character/entity                                      |
+| `guidance`        | string | no       | What the beat is for, as plain text; up to 2000 characters |
+| `targetPosition`  | number | no       | Where the beat usually falls in the story, 0 to 1          |
 
 ##### `PATCH /projects/:projectSlug/storyboard/points/:id` - Built
 
-Same fields, all optional. Nullable fields accept `null` to clear.
+Same fields, all optional. Nullable fields accept `null` to clear. This response and the one of `POST` include `scenePlace`.
 
 `characterSlugs` (also accepted by the MCP `create_scene` and `update_scene` tools) sets the cast besides the POV; on update it replaces that cast, and `[]` clears it. `addCharacterSlugs` adds to the stored cast instead, keeping members another edit added since the client last read the scene; sending both is a 400. A single-scene `GET` and the `PATCH` response include `castSuggestions`: the characters and items linked with `[[...]]` in the scene's description or prose that are not in the cast yet, each as `{ id, name, slug, type }`.
 
 ##### `DELETE /projects/:projectSlug/storyboard/points/:id` - Built
+
+**Response:** 204 No Content
+
+#### Plot structures
+
+A structure is a named list of beats that a new plotline can start from. Three are built in, and a world can have its own, made from its plotlines. A plotline copies the beats, so editing or deleting a structure changes no plotline.
+
+```json
+{
+  "id": "string",
+  "projectId": "string",
+  "name": "Heist",
+  "description": null,
+  "beats": [
+    {
+      "name": "The Job",
+      "guidance": "Say what is worth stealing.",
+      "targetPosition": 0.1
+    }
+  ],
+  "createdAt": "ISO date",
+  "updatedAt": "ISO date"
+}
+```
+
+##### `GET /projects/:projectSlug/storyboard/structures` - Built
+
+`read-all`. Returns `{ builtIn, own }`. Built-in structures have `key`, `name`, `description`, and `beats`; the world's own are in name order.
+
+##### `POST /projects/:projectSlug/storyboard/structures` - Built
+
+Saves a plotline's plot points, in order, as a structure. A beat takes its name from the point's `label`, or from its `title` when it has no label, and keeps the point's `guidance` and `targetPosition`. Descriptions and links stay with the plotline.
+
+| Field          | Type           | Required | Notes                                 |
+| -------------- | -------------- | -------- | ------------------------------------- |
+| `name`         | string         | yes      | 1-100 characters, unique in the world |
+| `plotlineSlug` | string         | yes      | A plotline with 1 to 60 plot points   |
+| `description`  | string \| null | no       | Up to 2000 characters                 |
+
+**Response:** 201, the structure. A name another structure has is a 409.
+
+##### `GET /projects/:projectSlug/storyboard/structures/:id` - Built
+
+`read-all`. One of the world's own structures.
+
+##### `PATCH /projects/:projectSlug/storyboard/structures/:id` - Built
+
+Takes `name`, `description`, and `beats`, all optional. `beats` replaces the whole list with 1 to 60 beats, each with a `name` (up to 200 characters) and optionally `guidance` (up to 2000) and `targetPosition` (0 to 1).
+
+##### `DELETE /projects/:projectSlug/storyboard/structures/:id` - Built
 
 **Response:** 204 No Content
 
@@ -1632,7 +1809,7 @@ The world's maps as in [`GET /projects/:projectSlug/maps`](#maps), without maps 
 
 #### `GET /worlds/:slug/maps/:mapSlug` - Built
 
-A map's view as in the workspace, within the story cutoff: events, eras, scenes, and entities the cutoff hides are left out, and so are routes to a place it hides and journeys (with their routes) that leave from one. Deaths come only from non-secret status changes. The slider's range ends at the cutoff.
+A map's view as in the workspace, within the story cutoff: events, eras, scenes, and entities the cutoff hides are left out, and so are routes to a place it hides and journeys (with their routes) that leave from one. [Secret layers](#map-layers-and-regions) and regions of hidden records are left out too. Deaths come only from non-secret status changes. The slider's range ends at the cutoff.
 
 #### `GET /worlds/:slug/timeline` - Built
 
@@ -1650,7 +1827,7 @@ Everything a reader can open, for in-browser search. Entity entries carry `other
 
 #### `GET /worlds/:slug/storyboard` - Built
 
-Returns `{ plotlines: [...], works: [...] }`.
+Returns `{ plotlines: [...], works: [...] }`. A plotline leaves out the plot points nothing has been written in: those whose `title` equals their `label` (ignoring case and outer spaces), with no description and no link to a shown scene, event, place, or entity. The points that are shown are numbered from 1 without gaps. `guidance`, `targetPosition`, and `structureName` are never included.
 
 ---
 
@@ -1749,55 +1926,59 @@ All tools are scoped to the credential's project; there is no `projectSlug` para
 
 Read (all credentials):
 
-| Tool                              | Input                                      | Returns                                                                                                                                                                                                                                                                                                          |
-| --------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_project`                     | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                             |
-| `search_project`                  | `query`, `types?`, `limit?`                | Entities, lore, timeline events, scenes, quests, and conversations with excerpts                                                                                                                                                                                                                                 |
-| `list_entities`                   | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                           |
-| `get_entity`                      | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                          |
-| `get_entity_field_schema`         | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                  |
-| `get_world_templates`             | —                                          | The templates offered when a world is created, with their types, fields, and relationship labels                                                                                                                                                                                                                 |
-| `get_entity_types`                | —                                          | Custom item types and field schemas, with `showSheetOnWiki`                                                                                                                                                                                                                                                      |
-| `get_built_in_types`              | —                                          | The built-in types with their colours                                                                                                                                                                                                                                                                            |
-| `get_entity_type_deletion_impact` | `slug`, `entities?`                        | What deleting a custom type with its entities would remove. Not offered to players                                                                                                                                                                                                                               |
-| `list_tags`                       | —                                          | Tags                                                                                                                                                                                                                                                                                                             |
-| `search`                          | `query`                                    | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                                                                                                                                                                                                                      |
-| `fetch`                           | `id`                                       | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` / `quest:` / `conversation:` ids                                                                                                                                                               |
-| `list_relationships`              | `entitySlug?`                              | Graph edges with both labels, kind, period, and each side's age at the start                                                                                                                                                                                                                                     |
-| `list_lore_articles`              | `q?`, `category?`, `entitySlug?`           | Article summaries                                                                                                                                                                                                                                                                                                |
-| `get_lore_article`                | `articleSlug`                              | Full article                                                                                                                                                                                                                                                                                                     |
-| `list_lore_categories`            | —                                          | Lore categories in index order, with article counts                                                                                                                                                                                                                                                              |
-| `get_timeline`                    | `entitySlug?`, `significance?`             | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                                                                                                                                                                                                                   |
-| `get_timeline_event`              | `eventId`                                  | One event, with `statusChanges` and `displayName` per entity                                                                                                                                                                                                                                                     |
-| `list_eras`                       | —                                          | Eras                                                                                                                                                                                                                                                                                                             |
-| `get_storyboard`                  | —                                          | Plotlines + works with chapters                                                                                                                                                                                                                                                                                  |
-| `get_plotline`                    | `plotlineSlug`                             | Plotline with plot points                                                                                                                                                                                                                                                                                        |
-| `get_work`                        | `workSlug`                                 | Work with chapters                                                                                                                                                                                                                                                                                               |
-| `list_scenes`                     | `chapterId`                                | Scenes with their outline, draft status, POV, location, plotline, and word count; prose comes from `get_scene_manuscript`                                                                                                                                                                                        |
-| `get_scene_manuscript`            | `sceneId`, `offset?`, `maxCharacters?`     | One scene's prose a page at a time, with the previous and next scene                                                                                                                                                                                                                                             |
-| `get_style_guide`                 | —                                          | The world's style guide                                                                                                                                                                                                                                                                                          |
-| `list_maps`                       | —                                          | Maps with their image, the place each shows, and pin counts                                                                                                                                                                                                                                                      |
-| `get_map`                         | `mapSlug`, `at?`, `within?`, `entitySlug?` | A map with its pins, routes, and journeys, with lengths when the map has a scale; with `at`, where entities are then (`onTheWay` with progress during a journey) and the events and scenes within `within` of it; with `entitySlug`, the places that entity went, with `byRoute` on a stop reached along a route |
+| Tool                                 | Input                                      | Returns                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_project`                        | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                                              |
+| `search_project`                     | `query`, `types?`, `limit?`                | Entities, lore, timeline events, scenes, quests, and conversations with excerpts                                                                                                                                                                                                                                                  |
+| `list_entities`                      | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                                            |
+| `get_entity`                         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                                           |
+| `get_entity_field_schema`            | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                                   |
+| `get_world_templates`                | —                                          | The templates offered when a world is created, with their types, fields, and relationship labels                                                                                                                                                                                                                                  |
+| `get_entity_types`                   | —                                          | Custom item types and field schemas, with `showSheetOnWiki`                                                                                                                                                                                                                                                                       |
+| `get_built_in_types`                 | —                                          | The built-in types with their colours                                                                                                                                                                                                                                                                                             |
+| `get_entity_type_deletion_impact`    | `slug`, `entities?`                        | What deleting a custom type with its entities would remove. Not offered to players                                                                                                                                                                                                                                                |
+| `list_tags`                          | —                                          | Tags                                                                                                                                                                                                                                                                                                                              |
+| `search`                             | `query`                                    | ChatGPT connector contract: `{ results: [{ id, title, url }] }` as structuredContent + text                                                                                                                                                                                                                                       |
+| `fetch`                              | `id`                                       | ChatGPT connector contract: `{ id, title, text, url, metadata }` for `entity:` / `lore:` / `timeline:` / `scene:` / `quest:` / `conversation:` ids                                                                                                                                                                                |
+| `list_relationships`                 | `entitySlug?`                              | Graph edges with both labels, kind, period, and each side's age at the start                                                                                                                                                                                                                                                      |
+| `list_lore_articles`                 | `q?`, `category?`, `entitySlug?`           | Article summaries                                                                                                                                                                                                                                                                                                                 |
+| `get_lore_article`                   | `articleSlug`                              | Full article                                                                                                                                                                                                                                                                                                                      |
+| `list_lore_categories`               | —                                          | Lore categories in index order, with article counts                                                                                                                                                                                                                                                                               |
+| `get_timeline`                       | `entitySlug?`, `significance?`             | Events in order with `statusChanges`; each entity has `displayName` when an other name applies                                                                                                                                                                                                                                    |
+| `get_timeline_event`                 | `eventId`                                  | One event, with `statusChanges` and `displayName` per entity                                                                                                                                                                                                                                                                      |
+| `get_timeline_event_deletion_impact` | `eventId`                                  | What players or the public would start to see if the event were deleted. Not offered to players                                                                                                                                                                                                                                   |
+| `list_eras`                          | —                                          | Eras                                                                                                                                                                                                                                                                                                                              |
+| `get_storyboard`                     | —                                          | Plotlines + works with chapters                                                                                                                                                                                                                                                                                                   |
+| `get_plotline`                       | `plotlineSlug`                             | Plotline with plot points                                                                                                                                                                                                                                                                                                         |
+| `list_plot_structures`               | —                                          | Built-in and own plot structures with their beats                                                                                                                                                                                                                                                                                 |
+| `get_work`                           | `workSlug`                                 | Work with chapters                                                                                                                                                                                                                                                                                                                |
+| `list_scenes`                        | `chapterId`                                | Scenes with their outline, draft status, POV, location, plotline, and word count; prose comes from `get_scene_manuscript`                                                                                                                                                                                                         |
+| `get_scene_manuscript`               | `sceneId`, `offset?`, `maxCharacters?`     | One scene's prose a page at a time, with the previous and next scene                                                                                                                                                                                                                                                              |
+| `get_style_guide`                    | —                                          | The world's style guide                                                                                                                                                                                                                                                                                                           |
+| `list_maps`                          | —                                          | Maps with their image, the place each shows, and pin counts                                                                                                                                                                                                                                                                       |
+| `get_map`                            | `mapSlug`, `at?`, `within?`, `entitySlug?` | A map with its layers, pins, routes, regions, and journeys, with lengths when the map has a scale; with `at`, where entities are then (`onTheWay` with progress during a journey) and the events and scenes within `within` of it; with `entitySlug`, the places that entity went, with `byRoute` on a stop reached along a route |
 
 Write (`READ_WRITE` only). There is one write tool per kind of record, plus `delete`. Each write tool's input is an object of optional lists, one per operation, and each list item takes the same fields as the REST DTO of that operation. `world` takes single objects, since a world has one of each setting.
 
-| Tool            | Lists, in the order a call runs them                                                                                                                                                                                                                                         |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entities`      | `create`, `update`, `add_members`                                                                                                                                                                                                                                            |
-| `relationships` | `create`, `update`                                                                                                                                                                                                                                                           |
-| `timeline`      | `create_eras`, `update_eras`, `shift_eras`, `create_events`, `update_events`                                                                                                                                                                                                 |
-| `lore`          | `create_categories`, `update_categories`, `reorder_categories` (one object), `create_articles`, `update_articles`                                                                                                                                                            |
-| `story`         | `create_plotlines`, `update_plotlines`, `create_works`, `update_works`, `create_chapters`, `update_chapters`, `reorder_chapters`, `create_scenes`, `update_scenes`, `reorder_scenes`, `write_manuscripts`, `create_plot_points`, `update_plot_points`, `reorder_plot_points` |
-| `tags`          | `create`, `update`                                                                                                                                                                                                                                                           |
-| `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`                                                                                                                                                                                                             |
-| `gallery`       | `add`, `update`, `reorder`                                                                                                                                                                                                                                                   |
-| `maps`          | `create`, `update`, `place_pins`, `set_routes`                                                                                                                                                                                                                               |
-| `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
-| `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                           |
+| Tool            | Lists, in the order a call runs them                                                                                                                                                                                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `entities`      | `create`, `update`, `add_members`                                                                                                                                                                                                                                                                                              |
+| `relationships` | `create`, `update`                                                                                                                                                                                                                                                                                                             |
+| `timeline`      | `create_eras`, `update_eras`, `shift_eras`, `create_events`, `update_events`                                                                                                                                                                                                                                                   |
+| `lore`          | `create_categories`, `update_categories`, `reorder_categories` (one object), `create_articles`, `update_articles`                                                                                                                                                                                                              |
+| `story`         | `create_plotlines`, `update_plotlines`, `create_works`, `update_works`, `create_chapters`, `update_chapters`, `reorder_chapters`, `create_scenes`, `update_scenes`, `reorder_scenes`, `write_manuscripts`, `create_plot_points`, `update_plot_points`, `reorder_plot_points`, `save_plot_structures`, `update_plot_structures` |
+| `tags`          | `create`, `update`                                                                                                                                                                                                                                                                                                             |
+| `entity_types`  | `create`, `update`, `set_built_in_colors`, `set_built_in_fields`                                                                                                                                                                                                                                                               |
+| `gallery`       | `add`, `update`, `reorder`                                                                                                                                                                                                                                                                                                     |
+| `maps`          | `create`, `update`, `set_layers`, `place_pins`, `set_routes`, `set_regions`                                                                                                                                                                                                                                                    |
+| `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                                                                        |
+| `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                                                                             |
 
 Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
 
-`delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; `quest` and `conversation` by `slug`, while `QUESTS_ENABLED` is on; `map` by `slug`, `map_pin` by the map's `slug` and `locationSlug`, and `map_route` by the map's `slug` and the route's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
+In `maps`, layers are named: `layer` on a pin, route, or region is a layer's name, and `set_layers` adds a layer or changes the one with that name (`newName` renames it), then applies `order`, the names of all the layers. `set_regions` draws regions, or changes the ones with the given `id`, with their `shapes` in the format of [the REST route](#map-layers-and-regions).
+
+`delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `plot_structure`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; `quest` and `conversation` by `slug`, while `QUESTS_ENABLED` is on; `map` by `slug`, `map_pin` by the map's `slug` and `locationSlug`, and `map_route`, `map_region`, and `map_layer` by the map's `slug` and the item's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 
 How a write or delete call runs:
 
@@ -1854,7 +2035,7 @@ Comments and notes, registered while `COLLABORATION_ENABLED` is on. They act as 
 
 `record` is an entity's or lore article's slug or id, or a timeline event's id. `list_comments` and `list_notes` are read tools; the others need a read-write credential and are marked destructive only for the deletes.
 
-Player connections. A player's connection reads through the [player view](#what-players-see), and gets one "not found" for hidden and missing records alike. It is not offered the storyboard tools, `get_style_guide`, or `get_entity_type_deletion_impact`. With a read-write credential its write tools are `entities` with only `update` (the fields a player may change, on their assigned characters), `gallery` (`add`, `update`, and `reorder` on those characters), `upload_image`, and `undo_change` on their own entries. It is offered none of the comment and note tools that write.
+Player connections. A player's connection reads through the [player view](#what-players-see), and gets one "not found" for hidden and missing records alike. It is not offered the storyboard tools, `get_style_guide`, `get_entity_type_deletion_impact`, or `get_timeline_event_deletion_impact`. With a read-write credential its write tools are `entities` with only `update` (the fields a player may change, on their assigned characters), `gallery` (`add`, `update`, and `reorder` on those characters), `upload_image`, and `undo_change` on their own entries. It is offered none of the comment and note tools that write.
 
 Images:
 
@@ -1934,6 +2115,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `COLLABORATION_ENABLED`                                                 | `false`                  | World members, invite links, comments, notes, and secret records. Off, those routes answer 404 and the owner is a world's only role. See DEPLOYMENT.md before turning it on |
 | `QUESTS_ENABLED`                                                        | `false`                  | Quests and conversations. Off, their routes answer 404 and their MCP tools aren't registered. See DEPLOYMENT.md before turning it on                                        |
 | `SECRET_SECTIONS_ENABLED`                                               | `false`                  | Creating [secret sections](#secret-sections). Off, only creating is refused; turn it on once the previous deploy color has drained.                                         |
+| `MAP_LAYERS_ENABLED`                                                    | `false`                  | Making a [map layer](#map-layers-and-regions) secret. Off, only that is refused; turn it on once the previous deploy color has drained.                                     |
 | `R2_KEY_PREFIX`                                                         | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                                                                 |
 | `DATABASE_POOL_SIZE`                                                    | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                                                     |
 | `DATABASE_LOCK_TIMEOUT_MS`                                              | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                                                       |

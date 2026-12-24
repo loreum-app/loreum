@@ -3,24 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MapView } from "@loreum/types";
 import { journeyFixture, mapFixture } from "@/lib/maps/test-fixtures";
 import { MapViewer, type MapEditing } from "./map-viewer";
+import { clickMap, editingHandlers, layOutMap } from "./test-helpers";
 
-// jsdom has no layout; the map frame and image are given a size so the
-// canvas fits the 2000 x 1000 image into an 800 x 400 frame.
-beforeEach(() => {
-  // jsdom has no pointer capture.
-  HTMLElement.prototype.setPointerCapture = vi.fn();
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-    x: 0,
-    y: 0,
-    left: 0,
-    top: 0,
-    width: 800,
-    height: 400,
-    right: 800,
-    bottom: 400,
-    toJSON: () => ({}),
-  });
-});
+beforeEach(layOutMap);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -43,30 +28,6 @@ function renderViewer(
   );
 }
 
-function editingHandlers(): MapEditing {
-  return {
-    locations: [
-      { id: "tatooine", name: "Tatooine", slug: "tatooine" },
-      { id: "dagobah", name: "Dagobah", slug: "dagobah" },
-    ],
-    onPlace: vi.fn(),
-    onMove: vi.fn(),
-    onRemove: vi.fn(),
-    onDrawRoute: vi.fn(),
-    onReshapeRoute: vi.fn(),
-    onRenameRoute: vi.fn(),
-    onDeleteRoute: vi.fn(),
-    travelerChoices: [
-      { id: "han", slug: "han", name: "Han" },
-      { id: "luke", slug: "luke", name: "Luke" },
-      { id: "obi-wan", slug: "obi-wan", name: "Obi-Wan" },
-    ],
-    events: [{ id: "e-yavin", name: "Battle of Yavin", start: 0 }],
-    onRecordJourney: vi.fn(() => Promise.resolve(true)),
-    onSetScale: vi.fn(),
-  };
-}
-
 /** Opens a picker by its trigger's name and chooses an option. */
 function choose(trigger: string, option: string) {
   fireEvent.click(screen.getByRole("button", { name: trigger }));
@@ -78,14 +39,6 @@ function choose(trigger: string, option: string) {
 function stepForward(steps: number) {
   const forward = screen.getByRole("button", { name: "Step forward" });
   for (let step = 0; step < steps; step++) fireEvent.click(forward);
-}
-
-/** A press and release at one point of the frame: a click on the map. */
-function clickMap(clientX: number, clientY: number) {
-  const frame = screen.getByTestId("map-frame");
-  const at = { button: 0, pointerId: 1, clientX, clientY };
-  fireEvent.pointerDown(frame, at);
-  fireEvent.pointerUp(frame, at);
 }
 
 const whoIsWhere = () =>
@@ -213,10 +166,15 @@ describe("MapViewer", () => {
       pointerId: 1,
     });
 
-    expect(editing.onDrawRoute).toHaveBeenCalledWith("tatooine", "yavin", [
-      { x: 0.5, y: 0.25 },
-      { x: 0.75, y: 0.5 },
-    ]);
+    expect(editing.onDrawRoute).toHaveBeenCalledWith(
+      "tatooine",
+      "yavin",
+      [
+        { x: 0.5, y: 0.25 },
+        { x: 0.75, y: 0.5 },
+      ],
+      null,
+    );
     expect(editing.onMove).not.toHaveBeenCalled();
   });
 
@@ -927,6 +885,7 @@ describe("MapViewer", () => {
         name: null,
         waypoints: [{ x: 0.2, y: 0.2 }],
         eventId: "e-journey",
+        layerId: null,
       });
       const { container } = renderViewer(undefined, view);
 

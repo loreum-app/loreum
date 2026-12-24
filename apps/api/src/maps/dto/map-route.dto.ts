@@ -62,6 +62,15 @@ export class CreateMapRouteDto implements CreateMapRouteRequest {
   @IsString()
   @MaxLength(MAX_ROUTE_NAME_LENGTH)
   name?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "Id of the map's layer to draw the route on; the base layer when null or left out",
+  })
+  @IsOptional()
+  @IsString()
+  layerId?: string | null;
 }
 
 export class UpdateMapRouteDto implements UpdateMapRouteRequest {
@@ -85,4 +94,13 @@ export class UpdateMapRouteDto implements UpdateMapRouteRequest {
   @IsString()
   @MaxLength(MAX_ROUTE_NAME_LENGTH)
   name?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "Id of the map's layer to move the route to; null for the base layer",
+  })
+  @IsOptional()
+  @IsString()
+  layerId?: string | null;
 }

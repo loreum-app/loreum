@@ -162,10 +162,14 @@ const after = (position: number | null, at: number) =>
 /**
  * What the world's cutoff hides, or null when the world has none. Reads the
  * world's dated records once; callers filter their own reads with the sets.
+ * With `withoutEventId`, it is what the cutoff would hide once that event was
+ * deleted: records that start or end at the event keep its date, and those
+ * only linked to it have none.
  */
 export async function loadStoryCutoff(
   db: Tx,
   projectId: string,
+  { withoutEventId }: { withoutEventId?: string } = {},
 ): Promise<StoryCutoff | null> {
   const project = await db.project.findUniqueOrThrow({
     where: { id: projectId },
@@ -186,7 +190,7 @@ export async function loadStoryCutoff(
 
   const [events, eras, names, statuses, relationships] = await Promise.all([
     db.timelineEvent.findMany({
-      where: { projectId },
+      where: { projectId, id: { not: withoutEventId } },
       select: {
         id: true,
         date: true,

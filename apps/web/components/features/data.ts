@@ -185,6 +185,14 @@ export const features: Feature[] = [
         body: "Give a map a scale by clicking two points whose distance you know, in any unit. The app then shows how long routes and journeys are, suggests a journey's length from the travelers' pace, and lets you measure along any line.",
       },
       {
+        title: "Layers",
+        body: "Group pins, routes, and regions into layers that you and your readers can show or hide. Players and your public wiki never receive a secret layer or anything on it.",
+      },
+      {
+        title: "Regions that change",
+        body: "Draw a kingdom's borders and change them from any event or date on, so the map shows them as they were at each point in the story. When regions share a border, you can move it in all of them at once.",
+      },
+      {
         title: "Choose what the map shows",
         body: "Turn routes, journeys, place names, and people's names on or off, or show only the people you pick.",
       },
@@ -194,7 +202,7 @@ export const features: Feature[] = [
       },
       {
         title: "Readable by AI",
-        body: "MCP clients can read your maps and where characters are at a given time, and with write access they can create maps, pin places, and draw routes.",
+        body: "MCP clients can read your maps and where characters are at a given time, and with write access they can create maps, pin places, and draw routes and regions.",
       },
     ],
     related: ["timeline", "entities", "public-wiki"],
@@ -241,6 +249,10 @@ export const features: Feature[] = [
       {
         title: "Plotlines and plot points",
         body: "Give each plotline a thematic statement and ordered plot points, each with the entities involved, a location, and an optional scene or timeline event.",
+      },
+      {
+        title: "Plot structures",
+        body: "Start a plotline from the Hero's Journey, Save the Cat, the Snowflake Method, or a structure of your own. Each plot point says what it is for, and you can compare where it usually falls in a story with where yours does.",
       },
       {
         title: "Works, chapters, and scenes",
@@ -327,7 +339,7 @@ export const features: Feature[] = [
     capabilities: [
       {
         title: "48 tools",
-        body: "30 tools for reading and 18 for writing cover search, entities and custom types, relationships, the timeline and eras, maps, lore, the storyboard, the style guide, comments and notes, and world settings.",
+        body: "Tools for reading and writing cover search, entities and custom types, relationships, the timeline and eras, maps, lore, the storyboard, quests and conversations, who knows what, the style guide, comments and notes, and world settings.",
       },
       {
         title: "One URL per world",

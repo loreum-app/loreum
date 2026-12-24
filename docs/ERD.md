@@ -17,7 +17,7 @@ Six model groups and their cross-group connections:
 | **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                      | Identity, authentication, billing                           |
 | **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                              | The core world objects and how they connect                 |
 | **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
-| **Storyboard**       | Plotline, PlotPoint, Work, Chapter, Scene, SceneEntity                                                                                            | Narrative planning and story structure                      |
+| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                             | Narrative planning and story structure                      |
 | **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                     | Teams, history, review, audit                               |
 | **Platform**         | Notification                                                                                                                                      | System events and alerts                                    |
 
@@ -683,19 +683,20 @@ A map image with location entities pinned on it (`map_placements`). A map can sh
 | `updatedAt`      | DateTime      |                                                                       |
 
 **Unique:** `[projectId, slug]`, `[projectId, id]`
-**Relations:** MapPlacement[], MapRoute[]
+**Relations:** MapPlacement[], MapRoute[], MapLayer[], MapRegion[]
 
 ### MapPlacement `map_placements` - Built
 
 A location pinned on a map. Pins are part of their map in the history: placing, moving, or removing one is an update of the map.
 
-| Field       | Type   | Notes                                                          |
-| ----------- | ------ | -------------------------------------------------------------- |
-| `projectId` | String | Part of both composite foreign keys                            |
-| `mapId`     | String | FK -> Map (cascade)                                            |
-| `entityId`  | String | FK -> Entity (cascade), a location                             |
-| `x`         | Float  | 0 (left edge) to 1 (right edge) of the image; a CHECK keeps it |
-| `y`         | Float  | 0 (top edge) to 1 (bottom edge) of the image                   |
+| Field       | Type    | Notes                                                           |
+| ----------- | ------- | --------------------------------------------------------------- |
+| `projectId` | String  | Part of both composite foreign keys                             |
+| `mapId`     | String  | FK -> Map (cascade)                                             |
+| `entityId`  | String  | FK -> Entity (cascade), a location                              |
+| `x`         | Float   | 0 (left edge) to 1 (right edge) of the image; a CHECK keeps it  |
+| `y`         | Float   | 0 (top edge) to 1 (bottom edge) of the image                    |
+| `layerId`   | String? | With `mapId`, FK -> MapLayer (set null); null is the base layer |
 
 **Primary key:** `[mapId, entityId]`
 
@@ -714,6 +715,7 @@ A route drawn on a map between two pinned locations, such as a road or a sea lan
 | `name`         | String?       | Such as "The Ember Road"                                                |
 | `waypoints`    | Json          | `[{ x, y }]` between the two pins, in order from the `from` pin; 0 to 1 |
 | `eventId`      | String?       | FK -> TimelineEvent (cascade): the journey; null for a road             |
+| `layerId`      | String?       | With `mapId`, FK -> MapLayer (set null); null is the base layer         |
 | `createdAt`    | DateTime      |                                                                         |
 | `updatedAt`    | DateTime      |                                                                         |
 
@@ -721,6 +723,66 @@ A route drawn on a map between two pinned locations, such as a road or a sea lan
 **Indexes:** `[mapId, fromEntityId]`, `[mapId, toEntityId]`
 
 **Design rationale:** The ends refer to pins, so removing a pin, or deleting its location or its map, removes the routes that end there. The ends are stored in id order, so the road key allows one road per pair of places whichever way it was drawn; a route drawn the other way has its waypoints reversed when it is stored. Journeys' routes are left out of that key, so two journeys between the same places can take different ways. The pins themselves are the ends, so moving a pin moves the end of its routes.
+
+### MapLayer `map_layers` - Built
+
+A named group of a map's pins, routes, and regions that readers can show or hide. Players and the public wiki receive nothing of a secret layer. Layers and regions are part of their map in the history.
+
+| Field          | Type          | Notes                                                 |
+| -------------- | ------------- | ----------------------------------------------------- |
+| `id`           | String (cuid) | PK                                                    |
+| `projectId`    | String        | With `mapId`, FK -> Map (cascade)                     |
+| `mapId`        | String        |                                                       |
+| `name`         | String        | Unique on the map ignoring case, checked by the API   |
+| `sortOrder`    | Int           |                                                       |
+| `shownAtFirst` | Boolean       | Shown when a reader first opens the map; default true |
+| `secret`       | Boolean       | Default false                                         |
+| `createdAt`    | DateTime      |                                                       |
+| `updatedAt`    | DateTime      |                                                       |
+
+**Unique:** `[mapId, id]`
+**Indexes:** `[projectId, mapId]`
+
+**Design rationale:** The keys that refer to a layer include `mapId`, so an item can only be on a layer of its own map. Deleting a layer clears `layerId` alone (`ON DELETE SET NULL ("layerId")`, written in SQL), which moves its contents to the base layer.
+
+### MapRegion `map_regions` - Built
+
+An area drawn on a map, such as a kingdom's borders. Its borders are its shapes, which change over the story; its name, color, layer, and record don't.
+
+| Field       | Type          | Notes                                                           |
+| ----------- | ------------- | --------------------------------------------------------------- |
+| `id`        | String (cuid) | PK                                                              |
+| `projectId` | String        | With `mapId`, FK -> Map (cascade)                               |
+| `mapId`     | String        |                                                                 |
+| `layerId`   | String?       | With `mapId`, FK -> MapLayer (set null); null is the base layer |
+| `name`      | String        |                                                                 |
+| `color`     | String        | A name from the API's palette                                   |
+| `entityId`  | String?       | FK -> Entity (set null), a location or an organization          |
+| `createdAt` | DateTime      |                                                                 |
+| `updatedAt` | DateTime      |                                                                 |
+
+**Unique:** `[projectId, mapId, id]`
+**Indexes:** `[mapId, layerId]`, `[projectId, entityId]`
+**Relations:** MapRegionShape[]
+
+### MapRegionShape `map_region_shapes` - Built
+
+A region's borders from one point in the story until its next shape.
+
+| Field                         | Type            | Notes                                                                             |
+| ----------------------------- | --------------- | --------------------------------------------------------------------------------- |
+| `id`                          | String (cuid)   | PK                                                                                |
+| `projectId`                   | String          | With `mapId` and `regionId`, FK -> MapRegion (cascade)                            |
+| `mapId`                       | String          |                                                                                   |
+| `regionId`                    | String          |                                                                                   |
+| `position`                    | Int             | The author's order; breaks ties between shapes at one date                        |
+| `points`                      | Json            | `[{ x, y }]`, 3 to 500 corners, each 0 to 1; empty when the region is off the map |
+| `fromTimelineStart`           | Boolean         | Whether it applies from the start of the timeline                                 |
+| `startEventId`                | String?         | FK -> TimelineEvent (set null)                                                    |
+| `startDate`, `startDateValue` | String?, Float? | The date it starts on, when it has no event                                       |
+| `startDetachedEventId`        | String?         | The deleted event it started at; the date columns then hold the event's date      |
+
+**Indexes:** `[projectId, mapId, regionId]`, `[projectId, startEventId]`
 
 ---
 
@@ -778,18 +840,19 @@ An image in an entity's gallery. Part of the entity's state: gallery changes are
 
 A narrative arc or thread. Supports hierarchy (main plot, subplot).
 
-| Field               | Type           | Notes                              |
-| ------------------- | -------------- | ---------------------------------- |
-| `id`                | String (cuid)  | PK                                 |
-| `projectId`         | String         | FK -> Project                      |
-| `name`              | String         | e.g. "Luke's Journey"              |
-| `slug`              | String         |                                    |
-| `description`       | String? (Text) |                                    |
-| `thematicStatement` | String? (Text) | The theme this plotline explores   |
-| `parentPlotlineId`  | String?        | FK -> Plotline (self-ref, SetNull) |
-| `sortOrder`         | Int            | `0` default                        |
-| `createdAt`         | DateTime       |                                    |
-| `updatedAt`         | DateTime       |                                    |
+| Field               | Type           | Notes                                  |
+| ------------------- | -------------- | -------------------------------------- |
+| `id`                | String (cuid)  | PK                                     |
+| `projectId`         | String         | FK -> Project                          |
+| `name`              | String         | e.g. "Luke's Journey"                  |
+| `slug`              | String         |                                        |
+| `description`       | String? (Text) |                                        |
+| `thematicStatement` | String? (Text) | The theme this plotline explores       |
+| `parentPlotlineId`  | String?        | FK -> Plotline (self-ref, SetNull)     |
+| `structureName`     | String?        | The structure it started from, by name |
+| `sortOrder`         | Int            | `0` default                            |
+| `createdAt`         | DateTime       |                                        |
+| `updatedAt`         | DateTime       |                                        |
 
 **Unique:** `[projectId, slug]`
 **Relations:** parentPlotline?, childPlotlines[], PlotPoint[], Scene[]
@@ -800,22 +863,42 @@ A narrative arc or thread. Supports hierarchy (main plot, subplot).
 
 A numbered beat within a plotline. Optionally linked to a scene, timeline event, entity, and location.
 
-| Field             | Type           | Notes                                      |
-| ----------------- | -------------- | ------------------------------------------ |
-| `id`              | String (cuid)  | PK                                         |
-| `plotlineId`      | String         | FK -> Plotline                             |
-| `sequenceNumber`  | Int            | Order within plotline                      |
-| `title`           | String         | e.g. "The Call to Adventure"               |
-| `description`     | String? (Text) |                                            |
-| `label`           | String?        | Narrative label (e.g. "Inciting Incident") |
-| `sceneId`         | String?        | FK -> Scene (SetNull)                      |
-| `timelineEventId` | String?        | FK -> TimelineEvent (SetNull)              |
-| `entityId`        | String?        | FK -> Entity (SetNull)                     |
-| `locationId`      | String?        | FK -> Entity (SetNull, location entity)    |
-| `createdAt`       | DateTime       |                                            |
-| `updatedAt`       | DateTime       |                                            |
+| Field             | Type           | Notes                                         |
+| ----------------- | -------------- | --------------------------------------------- |
+| `id`              | String (cuid)  | PK                                            |
+| `plotlineId`      | String         | FK -> Plotline                                |
+| `sequenceNumber`  | Int            | Order within plotline                         |
+| `title`           | String         | e.g. "The Call to Adventure"                  |
+| `description`     | String? (Text) |                                               |
+| `label`           | String?        | Narrative label (e.g. "Inciting Incident")    |
+| `guidance`        | String?        | What the beat is for, copied from a structure |
+| `targetPosition`  | Float?         | Where the beat usually falls, 0 to 1          |
+| `sceneId`         | String?        | FK -> Scene (SetNull)                         |
+| `timelineEventId` | String?        | FK -> TimelineEvent (SetNull)                 |
+| `entityId`        | String?        | FK -> Entity (SetNull)                        |
+| `locationId`      | String?        | FK -> Entity (SetNull, location entity)       |
+| `createdAt`       | DateTime       |                                               |
+| `updatedAt`       | DateTime       |                                               |
 
 **Indexes:** `[plotlineId, sequenceNumber]`
+
+---
+
+### PlotStructure `plot_structures` - Built
+
+A world's own list of beats for new plotlines to start from. Plotlines copy the beats and keep no link to the structure. The built-in structures are in `packages/types`.
+
+| Field         | Type          | Notes                                                     |
+| ------------- | ------------- | --------------------------------------------------------- |
+| `id`          | String (cuid) | PK                                                        |
+| `projectId`   | String        | FK -> Project                                             |
+| `name`        | String        |                                                           |
+| `description` | String?       |                                                           |
+| `beats`       | Json          | 1 to 60 of `{ name, guidance, targetPosition }`, in order |
+| `createdAt`   | DateTime      |                                                           |
+| `updatedAt`   | DateTime      |                                                           |
+
+**Unique:** `[projectId, name]`
 
 ---
 

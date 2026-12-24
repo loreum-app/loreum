@@ -291,7 +291,8 @@ export class ProjectsService {
 
   /**
    * The project as this viewer reads it: authors also see whether they can
-   * create secret sections, so the editor offers them only then.
+   * create secret sections and secret map layers, so the editors offer them
+   * only then.
    */
   view(viewer: WorldViewer, project: WorldViewer["project"]) {
     return viewer.role === "PLAYER"
@@ -299,6 +300,7 @@ export class ProjectsService {
       : {
           ...project,
           secretSectionsEnabled: this.config.secretSections.enabled,
+          secretMapLayersEnabled: this.config.mapLayers.enabled,
         };
   }
 

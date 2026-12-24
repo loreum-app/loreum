@@ -156,4 +156,13 @@ export class RecordJourneyDto implements Omit<RecordJourneyRequest, "to"> {
   @IsOptional()
   @IsNumber({ allowNaN: false, allowInfinity: false })
   endDateValue?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "Id of the map's layer for the route and the destination's new pin; the base layer when null or left out",
+  })
+  @IsOptional()
+  @IsString()
+  layerId?: string | null;
 }

@@ -71,6 +71,16 @@ export function useOffersSecretSections(): boolean {
 }
 
 /**
+ * Whether a map offers to make its layers secret, by the same rule as secret
+ * sections (MAP_LAYERS_ENABLED on the server).
+ */
+export function useOffersSecretMapLayers(): boolean {
+  const ctx = useContext(ProjectContext);
+  const canAuthor = useCanAuthor();
+  return canAuthor && ctx?.project?.secretMapLayersEnabled === true;
+}
+
+/**
  * Whether the signed-in person may edit a character: an author may edit any,
  * and a player their assigned characters, in the parts the API accepts from
  * them. An author viewing the world as a player gets that player's answer,

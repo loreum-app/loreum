@@ -47,6 +47,8 @@ import {
   type MapModel,
 } from "@/lib/maps/model";
 import { useMapDisplay, type MapDisplay } from "@/lib/maps/display";
+import { shapeAt } from "@/lib/maps/region-shapes";
+import { rangeForShapes } from "@/lib/maps/region-starts";
 import { formatMapTime } from "@/lib/maps/time";
 import { MapCanvas, type RouteDraft, type Tracing } from "./map-canvas";
 import {
@@ -54,7 +56,19 @@ import {
   type JourneyEventChoice,
   type JourneyTravelerChoice,
 } from "./journey-form";
+import { LayerSelect } from "./layer-select";
+import { LayersPanel, type LayerEditing } from "./layers-panel";
+import type { CanvasRegions } from "./map-region-layer";
 import { MapTimeBar } from "./map-time-bar";
+import {
+  DrawingHint,
+  RegionDetails,
+  RegionPanel,
+  RegionTools,
+  type RegionEditing,
+} from "./region-panel";
+import { useMapLayers } from "./use-map-layers";
+import { useRegionEditor } from "./use-region-editor";
 
 /** Colors of followed travelers' paths, in the order they are followed. */
 const PATH_COLORS = [
@@ -69,7 +83,8 @@ const PATH_COLORS = [
 export interface MapEditing {
   /** Every location of the world, so unplaced ones can be pinned. */
   locations: MapPlace[];
-  onPlace: (slug: string, x: number, y: number) => void;
+  /** Puts a location on a layer; null is the base map. */
+  onPlace: (slug: string, x: number, y: number, layerId: string | null) => void;
   onMove: (slug: string, x: number, y: number) => void;
   onRemove: (slug: string) => void;
   /** Waypoints run from the fromSlug pin. */
@@ -77,7 +92,13 @@ export interface MapEditing {
     fromSlug: string,
     toSlug: string,
     waypoints: MapPoint[],
+    layerId: string | null,
   ) => void;
+  /** Move a pin or a route to another layer. */
+  onLayerPin: (slug: string, layerId: string | null) => void;
+  onLayerRoute: (routeId: string, layerId: string | null) => void;
+  layers: LayerEditing;
+  regions: RegionEditing;
   /** Waypoints run from the route's fromEntityId pin. */
   onReshapeRoute: (routeId: string, waypoints: MapPoint[]) => void;
   onRenameRoute: (routeId: string, name: string) => void;
@@ -122,7 +143,16 @@ export function MapViewer({
   editing,
   movingPins = false,
 }: MapViewerProps) {
-  const model = useMemo(() => buildMapModel(view), [view]);
+  const layers = useMapLayers(view);
+  const model = useMemo(
+    () => buildMapModel(layers.shown.view, layers.shown.hiddenJourneys),
+    [layers.shown],
+  );
+  // A journey can leave from and arrive at places on hidden layers, which
+  // still have their pins.
+  const fullModel = useMemo(() => buildMapModel(view), [view]);
+  const editor = useRegionEditor(view);
+  const region = editor.selected;
   const [chosenAt, setAt] = useState(model.openingAt);
   const [chosenPinId, setSelectedPinId] = useState<string | null>(null);
   const [chosenFollowed, setFollowed] = useState<string[]>([]);
@@ -136,8 +166,12 @@ export function MapViewer({
 
   // A reload after an edit or an undo can change the range, so the time is
   // kept inside it.
-  const at = model.range
-    ? Math.min(model.range.end, Math.max(model.range.start, chosenAt))
+  const range =
+    editing && region
+      ? rangeForShapes(model.range, region.shapes, model.steps.small)
+      : model.range;
+  const at = range
+    ? Math.min(range.end, Math.max(range.start, chosenAt))
     : chosenAt;
   // A reload after an edit can remove a followed traveler or the selected
   // pin, and placing ends with editing.
@@ -168,13 +202,32 @@ export function MapViewer({
   const selectedRoute =
     shown.routes.find((route) => route.id === chosenRouteId) ?? null;
 
+  // Selecting a pin or a route closes the region, after asking when it has
+  // unsaved changes.
   const selectPin = (id: string | null) => {
-    setSelectedPinId(id);
-    if (id) setSelectedRouteId(null);
+    if (!id) return setSelectedPinId(null);
+    editor.leave(() => {
+      editor.close();
+      setSelectedPinId(id);
+      setSelectedRouteId(null);
+    });
   };
   const selectRoute = (id: string | null) => {
-    setSelectedRouteId(id);
-    if (id) setSelectedPinId(null);
+    if (!id) return setSelectedRouteId(null);
+    editor.leave(() => {
+      editor.close();
+      setSelectedRouteId(id);
+      setSelectedPinId(null);
+    });
+  };
+  const selectRegion = (id: string | null) => {
+    if (id === (region?.id ?? null)) return;
+    editor.leave(() => {
+      editor.select(id);
+      if (!id) return;
+      setSelectedPinId(null);
+      setSelectedRouteId(null);
+    });
   };
 
   // While measuring or setting the scale, Escape stops and Backspace takes
@@ -242,8 +295,23 @@ export function MapViewer({
   const underWay = journeysUnderWay(model, at).filter((journey) =>
     eventInFocus(journey, focus),
   );
-  const tracing: Tracing | null =
-    tool?.kind === "journey"
+  const finishRegion = () =>
+    editor.finishDrawing(layers.addToTarget(), at, layers.showsRegion);
+  const tracing: Tracing | null = editor.drawing
+    ? {
+        start: null,
+        points: editor.drawing,
+        onAdd: (point, placing) => {
+          if (editor.addCorner(point, placing, at, layers.showsRegion)) {
+            finishRegion();
+          }
+        },
+        region: {
+          joining: (point, placing) =>
+            editor.joining(point, placing, at, layers.showsRegion),
+        },
+      }
+    : tool?.kind === "journey"
       ? tool.tracing
       : tool
         ? {
@@ -255,20 +323,60 @@ export function MapViewer({
               setTool({ ...tool, points: [...tool.points, point] }),
           }
         : null;
-  // A journey or a route in progress keeps the map's clicks until it is
-  // saved or stopped, so the other tools wait rather than discard it.
+  // A journey, a route, or a region in progress keeps the map's clicks until
+  // it is saved or stopped, so the other tools wait rather than discard it.
   const busy =
     tool?.kind === "journey"
       ? "Save or cancel the journey first."
       : drawing
         ? "Finish or stop the route first."
-        : null;
-  const startTool = (next: Tool) => {
+        : editor.drawing
+          ? "Finish or stop the region first."
+          : editor.dirty
+            ? "Save or cancel the region first."
+            : null;
+  const startTool = (next: Tool | null) => {
     setPlacing(null);
     setDrawing(null);
     setSelectedRouteId(null);
     setSelectedPinId(null);
+    editor.close();
     setTool(next);
+  };
+  const shapeNow = region && shapeAt(region, at);
+  const canvasRegions: CanvasRegions = {
+    drawn: editor.regions.flatMap((candidate) => {
+      const selected = candidate.id === region?.id;
+      const points = shapeAt(candidate, at)?.points ?? [];
+      // The selected region stays in sight while its layer is hidden.
+      return points.length > 0 && (selected || layers.showsRegion(candidate))
+        ? [
+            {
+              id: candidate.id,
+              name: candidate.name,
+              color: candidate.color,
+              points,
+              selected,
+              changing: editor.changedIds.has(candidate.id),
+            },
+          ]
+        : [];
+    }),
+    onSelect: selectRegion,
+    handles:
+      editing && region && shapeNow && shapeNow.points.length > 0
+        ? {
+            shapeId: shapeNow.id,
+            color: region.color,
+            points: shapeNow.points,
+            joinedAt: editor.joinedAt,
+            onGrab: editor.grab,
+            onDrag: (point, placing) =>
+              editor.drag(point, placing, at, layers.showsRegion),
+            onDrop: editor.drop,
+            onRemove: editor.removeCorner,
+          }
+        : null,
   };
   const events = eventsNear(model, at, tolerance);
   const scenes = scenesNear(model, at, tolerance);
@@ -321,11 +429,72 @@ export function MapViewer({
     );
   };
 
+  /** Chooses the layer of the selected pin or route, on a map with layers. */
+  const layerPicker = (
+    id: string,
+    layerId: string | null,
+    onChange: (layerId: string | null) => void,
+  ) =>
+    editing && view.layers.length > 0 ? (
+      <LayerSelect
+        id={id}
+        label="Layer"
+        layers={view.layers}
+        value={layerId}
+        onChange={onChange}
+      />
+    ) : null;
+
   const panel = (
     <aside
       aria-label="Map details"
       className="flex h-72 shrink-0 flex-col gap-5 overflow-y-auto border-t bg-card p-4 text-sm md:h-auto md:w-80 md:border-t-0 md:border-l"
     >
+      {region &&
+        (editing ? (
+          <RegionPanel
+            // Choices in the panel, such as a start being picked, belong to
+            // one region.
+            key={region.id}
+            editor={editor}
+            region={region}
+            editing={editing.regions}
+            layers={view.layers}
+            entityHref={entityHref}
+            calendar={calendar}
+            range={model.range}
+            step={model.steps.small}
+            at={at}
+            onAt={setAt}
+          />
+        ) : (
+          <RegionDetails
+            region={region}
+            entityHref={entityHref}
+            onClose={() => selectRegion(null)}
+          />
+        ))}
+
+      <LayersPanel
+        contents={view}
+        hiddenIds={layers.hiddenIds}
+        onShow={layers.show}
+        editing={editing?.layers}
+        target={layers.target}
+        onTarget={layers.setTarget}
+      />
+
+      {editing && (
+        <RegionTools
+          editor={editor}
+          busy={busy}
+          onDraw={() => {
+            startTool(null);
+            editor.startDrawing();
+          }}
+        />
+      )}
+
       {editing && movingPins && (
         <section aria-label="Place a location" className="space-y-2">
           <h2 className="text-sm font-semibold">Place a location</h2>
@@ -354,7 +523,7 @@ export function MapViewer({
               onValueChange={(slug) => {
                 const place = unplaced.find((p) => p.slug === slug) ?? null;
                 // Measuring or setting the scale stops so clicks place it.
-                if (place) setTool(null);
+                if (place) startTool(null);
                 setPlacing(place);
               }}
               placeholder={
@@ -406,12 +575,9 @@ export function MapViewer({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={view.pins.length < 2 || busy !== null}
+                disabled={model.view.pins.length < 2 || busy !== null}
                 onClick={() => {
-                  setPlacing(null);
-                  setTool(null);
-                  selectRoute(null);
-                  selectPin(null);
+                  startTool(null);
                   setDrawing({ from: null, waypoints: [] });
                 }}
               >
@@ -430,13 +596,18 @@ export function MapViewer({
       {editing &&
         (tool?.kind === "journey" ? (
           <JourneyForm
-            model={model}
+            model={fullModel}
             at={model.range ? at : null}
             travelerChoices={editing.travelerChoices}
             locations={editing.locations}
             events={editing.events}
             onTrace={(next) => setTool({ kind: "journey", tracing: next })}
-            onSave={editing.onRecordJourney}
+            onSave={(request) => {
+              const layerId = layers.addToTarget();
+              return editing.onRecordJourney(
+                layerId === null ? request : { ...request, layerId },
+              );
+            }}
             onClose={() => setTool(null)}
           />
         ) : (
@@ -480,6 +651,11 @@ export function MapViewer({
               : null
           }
           placeLink={placeLink}
+          layerPicker={layerPicker(
+            "map-route-layer",
+            selectedRoute.layerId,
+            (layerId) => editing?.onLayerRoute(selectedRoute.id, layerId),
+          )}
           editing={editing}
           onClose={() => setSelectedRouteId(null)}
         />
@@ -531,6 +707,9 @@ export function MapViewer({
             )}
             empty="Nothing set here yet."
           />
+          {layerPicker("map-pin-layer", selectedPin.layerId, (layerId) =>
+            editing?.onLayerPin(selectedPin.slug, layerId),
+          )}
           {editing && movingPins && (
             <Button
               variant="outline"
@@ -563,7 +742,7 @@ export function MapViewer({
 
       <section aria-label="Near this time" className="space-y-2">
         <h2 className="text-sm font-semibold">
-          {model.range ? `Around ${time(at)}` : "Events"}
+          {range ? `Around ${time(at)}` : "Events"}
         </h2>
         <StoryList
           items={[
@@ -720,16 +899,17 @@ export function MapViewer({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <div className="min-h-64 flex-1">
+        <div className="relative min-h-64 flex-1">
           <MapCanvas
             imageId={view.map.imageId}
             width={view.map.width}
             height={view.map.height}
             name={view.map.name}
-            pins={view.pins}
+            pins={model.view.pins}
             groups={groups}
             routes={shown.routes}
             dimmedRouteIds={shown.dimmedIds}
+            regions={canvasRegions}
             paths={paths}
             activePlaceIds={activePlaceIds}
             movers={movers.map((group) => ({
@@ -750,32 +930,45 @@ export function MapViewer({
             onSelectRoute={selectRoute}
             editing={
               editing && {
-                movesPins: movingPins,
+                movesPins: movingPins && !editor.dirty,
                 placing,
                 onPlace: (slug, x, y) => {
                   setPlacing(null);
-                  editing.onPlace(slug, x, y);
+                  editing.onPlace(slug, x, y, layers.addToTarget());
                 },
                 onMove: editing.onMove,
                 drawing,
                 onDraw: setDrawing,
                 onFinishDraw: (from, to, waypoints) => {
                   setDrawing(null);
-                  editing.onDrawRoute(from.slug, to.slug, waypoints);
+                  editing.onDrawRoute(
+                    from.slug,
+                    to.slug,
+                    waypoints,
+                    layers.addToTarget(),
+                  );
                 },
                 onReshape: editing.onReshapeRoute,
               }
             }
           />
+          {editor.drawing && (
+            <DrawingHint
+              corners={editor.drawing.length}
+              onFinish={finishRegion}
+              onTakeBack={editor.takeBackCorner}
+              onStop={editor.close}
+            />
+          )}
         </div>
         {panel}
       </div>
       <MapTimeBar
-        range={model.range}
+        range={range}
         steps={model.steps}
         calendar={calendar}
         eras={view.eras}
-        events={view.events.filter((e) => pinnedIds.has(e.locationId))}
+        events={view.events.filter((e) => model.pinsById.has(e.locationId))}
         at={at}
         onAt={setAt}
       />
@@ -790,6 +983,7 @@ function RoutePanel({
   length,
   journeyName,
   placeLink,
+  layerPicker,
   editing,
   onClose,
 }: {
@@ -803,6 +997,7 @@ function RoutePanel({
     to: { slug: string; name: string } | null;
   };
   placeLink: (slug: string, name: string) => ReactNode;
+  layerPicker: ReactNode;
   editing?: MapEditing;
   onClose: () => void;
 }) {
@@ -852,6 +1047,7 @@ function RoutePanel({
               }}
             />
           </div>
+          {layerPicker}
           <p className="text-xs text-muted-foreground">
             Drag a point to move it, click the line to add one, and double-click
             a point to remove it.

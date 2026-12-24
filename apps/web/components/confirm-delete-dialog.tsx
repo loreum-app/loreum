@@ -21,14 +21,20 @@ export function ConfirmDeleteDialog({
   onOpenChange,
   title,
   description,
+  children,
   confirmLabel = "Delete",
+  confirmDisabled = false,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  /** More about what the delete does, under the description. */
+  children?: React.ReactNode;
   confirmLabel?: string;
+  /** Holds the delete back, such as while its effects are being loaded. */
+  confirmDisabled?: boolean;
   onConfirm: () => Promise<void>;
 }) {
   const [pending, setPending] = useState(false);
@@ -67,6 +73,7 @@ export function ConfirmDeleteDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {children}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -83,7 +90,7 @@ export function ConfirmDeleteDialog({
           <Button
             variant="destructive"
             onClick={handleConfirm}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
           >
             {pending ? "Deleting..." : confirmLabel}
           </Button>

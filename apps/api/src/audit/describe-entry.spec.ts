@@ -527,14 +527,14 @@ describe("describeEntry", () => {
         describeEntry(
           update(
             "Map",
-            { id: "map1", name: "Old Coast", gridId: "g1", layers: { a: 1 } },
-            { id: "map1", name: "Old Coast", gridId: "g2", layers: { a: 2 } },
+            { id: "map1", name: "Old Coast", gridId: "g1", terrain: { a: 1 } },
+            { id: "map1", name: "Old Coast", gridId: "g2", terrain: { a: 2 } },
           ),
           noContext,
         ),
       ).toEqual({
         record: { kind: "map", name: "Old Coast" },
-        summary: "Changed grid and layers",
+        summary: "Changed grid and terrain",
         changes: [
           {
             kind: "other",
@@ -544,9 +544,9 @@ describe("describeEntry", () => {
           },
           {
             kind: "other",
-            field: "layers",
-            label: "Layers",
-            summary: "Changed layers",
+            field: "terrain",
+            label: "Terrain",
+            summary: "Changed terrain",
           },
         ],
       });

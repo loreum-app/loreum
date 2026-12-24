@@ -558,6 +558,168 @@ describe("MCP maps tools (integration)", () => {
     );
   });
 
+  const OUTLINE = [
+    { x: 0.1, y: 0.1 },
+    { x: 0.4, y: 0.1 },
+    { x: 0.4, y: 0.4 },
+  ];
+
+  it("creates a map with layers, and pins, routes, and regions on them, in one history entry", async () => {
+    const saved = await call<{ historyEntryId: string }>("maps", {
+      create: [{ name: "The Galaxy", imageId }],
+      set_layers: [
+        {
+          mapSlug: "the-galaxy",
+          layers: [{ name: "Trade" }, { name: "Rebel bases" }],
+          order: ["Rebel bases", "Trade"],
+        },
+      ],
+      place_pins: [
+        {
+          mapSlug: "the-galaxy",
+          pins: [
+            { locationSlug: "tatooine", x: 0.2, y: 0.8 },
+            { locationSlug: "dagobah", x: 0.5, y: 0.5, layer: "rebel bases" },
+          ],
+        },
+      ],
+      set_routes: [
+        {
+          mapSlug: "the-galaxy",
+          routes: [
+            {
+              fromSlug: "tatooine",
+              toSlug: "dagobah",
+              waypoints: [],
+              layer: "Trade",
+            },
+          ],
+        },
+      ],
+      set_regions: [
+        {
+          mapSlug: "the-galaxy",
+          regions: [
+            {
+              name: "Outer Rim",
+              shapes: [
+                { points: OUTLINE },
+                { points: [], start: { dateValue: 4 } },
+              ],
+              color: "teal",
+              entitySlug: "tatooine",
+              layer: "Trade",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(await call("get_map", { mapSlug: "the-galaxy" })).toMatchObject({
+      layers: [
+        { name: "Rebel bases", shownAtFirst: true, secret: false },
+        { name: "Trade", shownAtFirst: true, secret: false },
+      ],
+      pins: [{ slug: "dagobah", layer: "Rebel bases" }, { slug: "tatooine" }],
+      routes: [{ layer: "Trade" }],
+      regions: [
+        {
+          name: "Outer Rim",
+          shapes: [
+            { points: OUTLINE },
+            { points: [], start: { dateValue: 4 }, at: 4 },
+          ],
+          color: "teal",
+          entity: { slug: "tatooine" },
+          layer: "Trade",
+        },
+      ],
+    });
+
+    await call("undo_change", { entryId: saved.historyEntryId });
+    expect(await prisma.map.count()).toBe(0);
+    expect(await prisma.mapLayer.count()).toBe(0);
+  });
+
+  it("changes a layer and a region it has, and removes them with the delete tool", async () => {
+    await createGalaxyMap();
+    const drawn = await call<{
+      results: {
+        set_layers: { id: string }[][];
+        set_regions: { id: string }[][];
+      };
+    }>("maps", {
+      set_layers: [{ mapSlug: "the-galaxy", layers: [{ name: "Trade" }] }],
+      set_regions: [
+        {
+          mapSlug: "the-galaxy",
+          regions: [
+            {
+              name: "Rim",
+              shapes: [{ points: OUTLINE }],
+              color: "red",
+              layer: "Trade",
+            },
+          ],
+        },
+      ],
+    });
+    const layerId = drawn.results.set_layers[0]![0]!.id;
+    const regionId = drawn.results.set_regions[0]![0]!.id;
+
+    await call("maps", {
+      set_layers: [
+        {
+          mapSlug: "the-galaxy",
+          layers: [{ name: "trade", newName: "Lanes", shownAtFirst: false }],
+        },
+      ],
+      set_regions: [
+        {
+          mapSlug: "the-galaxy",
+          regions: [{ id: regionId, name: "Outer Rim" }],
+        },
+      ],
+    });
+    expect(await call("get_map", { mapSlug: "the-galaxy" })).toMatchObject({
+      layers: [{ id: layerId, name: "Lanes", shownAtFirst: false }],
+      regions: [
+        { id: regionId, name: "Outer Rim", color: "red", layer: "Lanes" },
+      ],
+    });
+
+    await call("delete", {
+      items: [{ kind: "map_layer", slug: "the-galaxy", id: layerId }],
+    });
+    expect(await prisma.mapLayer.count()).toBe(0);
+    expect(await prisma.mapRegion.findFirst()).toMatchObject({
+      id: regionId,
+      layerId: null,
+    });
+
+    await call("delete", {
+      items: [{ kind: "map_region", slug: "the-galaxy", id: regionId }],
+    });
+    expect(await prisma.mapRegion.count()).toBe(0);
+  });
+
+  it("refuses a layer the map doesn't have and saves nothing", async () => {
+    await createGalaxyMap();
+
+    const res = await rw.call("maps", {
+      place_pins: [
+        {
+          mapSlug: "the-galaxy",
+          pins: [{ locationSlug: "dagobah", x: 0.5, y: 0.5, layer: "Bases" }],
+        },
+      ],
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.text).toContain("This map has no layer called");
+    expect(await prisma.mapPlacement.count()).toBe(2);
+  });
+
   it("removes a route with the delete tool and keeps its pins", async () => {
     await createGalaxyMap();
     const drawn = await call<{ results: { set_routes: { id: string }[][] } }>(

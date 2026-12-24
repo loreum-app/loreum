@@ -1,3 +1,4 @@
+import type { BuiltInPlotStructureKey, PlotBeat } from "./plot-structures";
 import { SceneDraftStatus, WorkFormat, WorkStatus } from "./types";
 
 export interface CreatePlotlineRequest {
@@ -5,6 +6,27 @@ export interface CreatePlotlineRequest {
   description?: string;
   thematicStatement?: string;
   parentPlotlineSlug?: string;
+  /** Starts it with one plot point for each beat. Not with structureId. */
+  builtInStructure?: BuiltInPlotStructureKey;
+  /** One of the writer's own structures. Not with builtInStructure. */
+  structureId?: string;
+}
+
+/** Saves a plotline's plot points, in order, as a structure. */
+export interface CreatePlotStructureRequest {
+  name: string;
+  description?: string | null;
+  plotlineSlug: string;
+}
+
+export type PlotBeatInput = Pick<PlotBeat, "name"> & Partial<PlotBeat>;
+
+/** Changes no plotline already made from the structure. */
+export interface UpdatePlotStructureRequest {
+  name?: string;
+  description?: string | null;
+  /** Every beat, in order; replaces them all. */
+  beats?: PlotBeatInput[];
 }
 
 export interface UpdatePlotlineRequest {
@@ -18,6 +40,8 @@ export interface CreatePlotPointRequest {
   title: string;
   description?: string;
   label?: string;
+  guidance?: string | null;
+  targetPosition?: number | null;
   sequenceNumber?: number;
   sceneId?: string;
   timelineEventId?: string;
@@ -29,6 +53,8 @@ export interface UpdatePlotPointRequest {
   title?: string;
   description?: string;
   label?: string;
+  guidance?: string | null;
+  targetPosition?: number | null;
   sequenceNumber?: number;
   sceneId?: string | null;
   timelineEventId?: string | null;

@@ -14,6 +14,16 @@ import type { MapPin, MapPoint, MapRoute } from "@loreum/types";
 import { imageSrc } from "@/lib/images";
 import { waypointInsertIndex, type PlaceGroup } from "@/lib/maps/model";
 import { cn } from "@/lib/utils";
+import {
+  JoinRing,
+  RegionHandles,
+  RegionNames,
+  RegionShapes,
+  TracedCorners,
+  type CanvasRegions,
+} from "./map-region-layer";
+import type { RegionHandle } from "@/lib/maps/region-shapes";
+import type { PointerPlacing } from "./use-region-editor";
 
 /** A pan and zoom: image pixels are drawn at `scale`, offset by x and y. */
 interface Viewport {
@@ -37,21 +47,29 @@ export interface RouteDraft {
 }
 
 /**
- * A line being traced by clicks: the way of a journey, a scale line, or a
- * measurement. Clicks on the map add points; a click on a pin calls onPin
- * when it is given and otherwise adds the pin's point.
+ * A line being traced by clicks: the way of a journey, a scale line, a
+ * measurement, or a region's border. Clicks on the map add points; a click on
+ * a pin calls onPin when it is given and otherwise adds the pin's point.
  */
 export interface Tracing {
   /** Where the line starts, such as a journey's from pin; null for none. */
   start: MapPoint | null;
   points: MapPoint[];
-  onAdd: (point: MapPoint) => void;
+  onAdd: (point: MapPoint, placing: PointerPlacing) => void;
   onPin?: (pin: MapPin) => void;
   /**
    * True once the line has every point it needs, such as a scale's two ends:
    * the line stops following the pointer and the map takes no more points.
    */
   complete?: boolean;
+  /**
+   * Set while the line is a region's border: its corners are marked, clicks
+   * pass through pins, and the line's end goes where `joining` says the
+   * pointer's point would join a neighbor.
+   */
+  region?: {
+    joining: (point: MapPoint, placing: PointerPlacing) => MapPoint | null;
+  };
 }
 
 /** Travelers drawn together part way along a journey. */
@@ -67,7 +85,15 @@ const LISTED_NAMES = 4;
 /** Something being dragged, with where it is now on the image. */
 type Drag =
   | { kind: "pin"; slug: string; x: number; y: number }
-  | { kind: "waypoint"; routeId: string; index: number; x: number; y: number };
+  | { kind: "waypoint"; routeId: string; index: number; x: number; y: number }
+  | {
+      kind: "region";
+      handle: RegionHandle;
+      /** False until the pointer moves far enough to be a drag. */
+      grabbed: boolean;
+      x: number;
+      y: number;
+    };
 
 /** Points as an SVG polyline's points, in image pixels. */
 function svgPoints(
@@ -90,6 +116,8 @@ export interface MapCanvasProps {
   routes: MapRoute[];
   /** Routes drawn faintly, such as roads nobody in focus travels. */
   dimmedRouteIds?: ReadonlySet<string>;
+  /** Areas drawn under the routes and pins. */
+  regions?: CanvasRegions;
   /** Legs of followed travelers' paths, each with its color. */
   paths: { color: string; legs: { points: MapPoint[] }[] }[];
   /** Places with an event or scene near the slider's time. */
@@ -134,8 +162,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * The map image with its pins, who is at each pin, the routes between pins,
- * and followed travelers' paths. The image pans by dragging and zooms with
+ * The map image with its regions, pins, who is at each pin, the routes
+ * between pins, and followed travelers' paths. The image pans by dragging and zooms with
  * the wheel, the buttons, or a pinch; pins, markers, route lines, and route
  * handles keep their screen size at every zoom.
  */
@@ -148,6 +176,7 @@ export function MapCanvas({
   groups,
   routes,
   dimmedRouteIds,
+  regions,
   paths,
   activePlaceIds,
   movers = [],
@@ -167,6 +196,8 @@ export function MapCanvas({
   const [dragging, setDragging] = useState<Drag | null>(null);
   // Where the pointer is while a route is being drawn, for its last segment.
   const [hover, setHover] = useState<MapPoint | null>(null);
+  // Where that pointer would join a neighboring region's border.
+  const [joinsAt, setJoinsAt] = useState<MapPoint | null>(null);
   const drawing = editing?.drawing ?? null;
   // The last press on a route handle. Presses are counted here because the
   // frame captures the pointer, so the handle itself gets no dblclick.
@@ -177,6 +208,8 @@ export function MapCanvas({
     startY: number;
     moved: boolean;
     pinch: number | null;
+    /** The region pressed on, selected when the press is a click. */
+    regionId: string | null;
   } | null>(null);
 
   const fit = useCallback(() => {
@@ -265,6 +298,11 @@ export function MapCanvas({
     };
   };
 
+  const placing = (event: { altKey: boolean }): PointerPlacing => ({
+    free: event.altKey,
+    imagePixels: 1 / (viewport?.scale ?? fitScale),
+  });
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     pointers.current.set(event.pointerId, {
@@ -281,16 +319,28 @@ export function MapCanvas({
         all.length === 2
           ? Math.hypot(all[0]!.x - all[1]!.x, all[0]!.y - all[1]!.y)
           : null,
+      // The frame captures the pointer, so the release doesn't say which
+      // region is under it.
+      regionId:
+        event.target instanceof Element
+          ? (event.target
+              .closest("[data-region]")
+              ?.getAttribute("data-region") ?? null)
+          : null,
     };
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (
       (drawing?.from ||
-        (!tracing?.complete && (tracing?.start || tracing?.points.length))) &&
+        (!tracing?.complete &&
+          (tracing?.start || tracing?.points.length || tracing?.region))) &&
       pointers.current.size === 0
     ) {
-      setHover(toImage(event.clientX, event.clientY));
+      const at = toImage(event.clientX, event.clientY);
+      const joined = at && tracing?.region?.joining(at, placing(event));
+      setJoinsAt(joined ?? null);
+      setHover(joined ?? at);
     }
     const last = pointers.current.get(event.pointerId);
     if (!last || !gesture.current) return;
@@ -309,7 +359,15 @@ export function MapCanvas({
     }
     if (dragging) {
       const at = toImage(event.clientX, event.clientY);
-      if (at) setDragging({ ...dragging, ...at });
+      if (!at) return;
+      if (dragging.kind === "region") {
+        if (!g.moved) return;
+        if (!dragging.grabbed) regions?.handles?.onGrab(dragging.handle);
+        regions?.handles?.onDrag(at, placing(event));
+        setDragging({ ...dragging, grabbed: true, ...at });
+        return;
+      }
+      setDragging({ ...dragging, ...at });
       return;
     }
     const all = [...pointers.current.values()];
@@ -342,7 +400,8 @@ export function MapCanvas({
     if (g && !g.moved) {
       const at = toImage(event.clientX, event.clientY);
       if (tracing) {
-        if (at && !tracing.complete) tracing.onAdd(at);
+        setJoinsAt(null);
+        if (at && !tracing.complete) tracing.onAdd(at, placing(event));
       } else if (drawing) {
         if (drawing.from && at) {
           editing?.onDraw({
@@ -352,14 +411,21 @@ export function MapCanvas({
         }
       } else if (editing?.placing) {
         if (at) editing.onPlace(editing.placing.slug, at.x, at.y);
+      } else if (g.regionId !== null && regions) {
+        regions.onSelect(g.regionId);
       } else {
         onSelectPin(null);
         onSelectRoute(null);
+        regions?.onSelect(null);
       }
     }
   };
 
   const finishDrag = (drag: Drag) => {
+    if (drag.kind === "region") {
+      regions?.handles?.onDrop();
+      return;
+    }
     if (drag.kind === "pin") {
       editing?.onMove(drag.slug, drag.x, drag.y);
       return;
@@ -375,10 +441,7 @@ export function MapCanvas({
   };
 
   /** Starts dragging from a pointer press on a pin or a route handle. */
-  const startDrag = (
-    event: ReactPointerEvent<HTMLElement>,
-    drag: Drag,
-  ): void => {
+  const startDrag = (event: ReactPointerEvent<Element>, drag: Drag): void => {
     frame.current?.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, {
       x: event.clientX,
@@ -389,8 +452,31 @@ export function MapCanvas({
       startY: event.clientY,
       moved: false,
       pinch: null,
+      regionId: null,
     };
     setDragging(drag);
+  };
+
+  /** A press on a region's corner drags it, and a second soon after removes it. */
+  const pressRegionHandle = (
+    event: ReactPointerEvent<Element>,
+    handle: RegionHandle,
+  ) => {
+    event.stopPropagation();
+    if (event.button !== 0) return;
+    const key = `${handle.shapeId}:${handle.kind}:${handle.index}`;
+    const last = lastHandlePress.current;
+    if (
+      handle.kind === "corner" &&
+      last?.key === key &&
+      event.timeStamp - last.time < DOUBLE_PRESS_MS
+    ) {
+      lastHandlePress.current = null;
+      regions?.handles?.onRemove(handle);
+      return;
+    }
+    lastHandlePress.current = { key, time: event.timeStamp };
+    startDrag(event, { kind: "region", handle, grabbed: false, x: 0, y: 0 });
   };
 
   /** A press on a pin while a route is being drawn starts or ends it. */
@@ -515,6 +601,13 @@ export function MapCanvas({
                   </marker>
                 ))}
               </defs>
+              {regions && (
+                <RegionShapes
+                  regions={regions}
+                  size={{ width, height }}
+                  inert={Boolean(drawing || tracing || editing?.placing)}
+                />
+              )}
               {routeLines.map(({ route, line }) => {
                 const selected = route.id === selectedRouteId;
                 const dimmed = !selected && dimmedRouteIds?.has(route.id);
@@ -592,6 +685,13 @@ export function MapCanvas({
                   </g>
                 );
               })}
+              {regions && (
+                <RegionNames
+                  regions={regions}
+                  size={{ width, height }}
+                  scale={scale}
+                />
+              )}
               {draftLine && (
                 <polyline
                   aria-hidden
@@ -634,7 +734,7 @@ export function MapCanvas({
                 if (tracing) {
                   if (event.button !== 0 || tracing.complete) return;
                   if (tracing.onPin) tracing.onPin(pin);
-                  else tracing.onAdd({ x: pin.x, y: pin.y });
+                  else tracing.onAdd({ x: pin.x, y: pin.y }, placing(event));
                   return;
                 }
                 if (drawing) {
@@ -654,7 +754,10 @@ export function MapCanvas({
               return (
                 <div
                   key={pin.entityId}
-                  className="absolute"
+                  className={cn(
+                    "absolute",
+                    tracing?.region && "pointer-events-none",
+                  )}
                   style={{
                     left: `${at.x * 100}%`,
                     top: `${at.y * 100}%`,
@@ -870,6 +973,36 @@ export function MapCanvas({
                   />
                 </div>
               ))}
+            <svg
+              aria-hidden
+              className="pointer-events-none absolute inset-0 size-full overflow-visible"
+              viewBox={`0 0 ${width} ${height}`}
+            >
+              {regions?.handles && !drawing && !tracing && (
+                <RegionHandles
+                  handles={regions.handles}
+                  size={{ width, height }}
+                  scale={scale}
+                  onPress={pressRegionHandle}
+                />
+              )}
+              {tracing?.region && (
+                <TracedCorners
+                  points={tracing.points}
+                  size={{ width, height }}
+                  scale={scale}
+                />
+              )}
+              <JoinRing
+                point={
+                  tracing?.region
+                    ? joinsAt
+                    : (regions?.handles?.joinedAt ?? null)
+                }
+                size={{ width, height }}
+                scale={scale}
+              />
+            </svg>
           </div>
         )}
       </div>

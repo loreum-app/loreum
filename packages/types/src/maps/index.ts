@@ -1,4 +1,6 @@
 import type { EntityType } from "../entity-types";
+import type { EntityNameBoundInput } from "../entities/request";
+import type { RelationshipBound } from "../relationships/types";
 import type { GalaxyCalendar, GalaxyEra } from "../galaxy";
 import type { Significance } from "../timeline";
 
@@ -43,6 +45,8 @@ export interface MapPin {
   y: number;
   /** The place is a waypoint, drawn as a small dot. */
   waypoint: boolean;
+  /** The layer the pin is on; null for the map's base layer. */
+  layerId: string | null;
   /** Other maps that show this place, by name. */
   maps: { slug: string; name: string }[];
 }
@@ -69,6 +73,118 @@ export interface MapRoute {
   name: string | null;
   waypoints: MapPoint[];
   eventId: string | null;
+  /** The layer the route is on; null for the map's base layer. */
+  layerId: string | null;
+}
+
+/** The most layers one map can have, besides its base layer. */
+export const MAX_MAP_LAYERS = 50;
+export const MAX_MAP_LAYER_NAME_LENGTH = 100;
+
+/**
+ * A named group of a map's pins, routes, and regions that a reader can show
+ * or hide. What has a null `layerId` is on the map's base layer, which isn't
+ * listed and can't be hidden or made secret.
+ */
+export interface MapLayer {
+  id: string;
+  /** Unique on its map, ignoring case. */
+  name: string;
+  /** Whether it is shown when a reader first opens the map. */
+  shownAtFirst: boolean;
+  /**
+   * Players and the public receive neither a secret layer nor what is on it.
+   * Only authors get this field.
+   */
+  secret?: boolean;
+}
+
+/** The most regions one map can have. */
+export const MAX_MAP_REGIONS = 200;
+export const MAX_MAP_REGION_NAME_LENGTH = 100;
+export const MIN_REGION_POINTS = 3;
+/** The most corners one shape can have. */
+export const MAX_REGION_POINTS = 500;
+/** The most shapes one region can have over time. */
+export const MAX_REGION_SHAPES = 30;
+/** The most corners the shapes of one map's regions can have together. */
+export const MAX_MAP_REGION_POINTS = 30_000;
+
+/** The colors a region can have; the app chooses how each one looks. */
+export const MAP_REGION_COLORS = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+  "brown",
+  "gray",
+] as const;
+
+export type MapRegionColor = (typeof MAP_REGION_COLORS)[number];
+
+/**
+ * A region's borders from one point in the story on. A shape holds until the
+ * region's next one.
+ */
+export interface MapRegionShape {
+  id: string;
+  /**
+   * The corners in order; the last joins the first. Saved and returned
+   * exactly as sent, so regions can share corners. Empty when the region is
+   * off the map while the shape holds.
+   */
+  points: MapPoint[];
+  /**
+   * An event, or a date; null for the shape that applies from the start of
+   * the timeline. `needsEvent` is set when its event was deleted: the shape
+   * then keeps the event's date.
+   */
+  start: RelationshipBound | null;
+  /**
+   * Where `start` is on the map's time axis. Null when `start` is null, and
+   * for a start the timeline can't place, such as an event that lost its
+   * date. Only authors get a shape that can't be placed; it is never drawn.
+   */
+  at: number | null;
+}
+
+/** An area drawn on a map, such as a kingdom's borders. */
+export interface MapRegion {
+  id: string;
+  name: string;
+  /**
+   * In timeline order: the one from the start of the timeline first, and
+   * those that can't be placed last. When two start at one moment, because an
+   * event moved, the later in the list applies.
+   */
+  shapes: MapRegionShape[];
+  /**
+   * Changes whenever the stored shapes do. Send it with a save (see
+   * MapRegionInput). Only authors get it.
+   */
+  shapesVersion?: string;
+  color: MapRegionColor;
+  /** The layer the region is on; null for the map's base layer. */
+  layerId: string | null;
+  /** The place or organization the region belongs to. */
+  entity: {
+    id: string;
+    name: string;
+    slug: string;
+    type: Extract<EntityType, "LOCATION" | "ORGANIZATION">;
+  } | null;
+}
+
+/** What is drawn on a map, as the map view gives it. */
+export interface MapContents {
+  layers: MapLayer[];
+  pins: MapPin[];
+  routes: MapRoute[];
+  regions: MapRegion[];
 }
 
 /**
@@ -140,10 +256,14 @@ export interface MapView {
   range: { start: number; end: number } | null;
   /** By sortOrder. */
   eras: GalaxyEra[];
+  /** In the order the author gave them, without the base layer. */
+  layers: MapLayer[];
   /** By name. */
   pins: MapPin[];
   /** Routes between pins, by the names of their ends. */
   routes: MapRoute[];
+  /** By name. */
+  regions: MapRegion[];
   /** In timeline order. */
   events: MapEvent[];
   /** In timeline order. */
@@ -176,6 +296,79 @@ export interface UpdateMapRequest {
 export interface PlacePinRequest {
   x: number;
   y: number;
+  /**
+   * The layer to put the pin on; null for the base layer. Left out, a new pin
+   * goes on the base layer and an existing one stays where it is.
+   */
+  layerId?: string | null;
+}
+
+/** Adds a layer after the map's other layers. */
+export interface CreateMapLayerRequest {
+  name: string;
+  /** Defaults to true. */
+  shownAtFirst?: boolean;
+  /** Defaults to false; see Project.secretMapLayersEnabled. */
+  secret?: boolean;
+}
+
+export interface UpdateMapLayerRequest {
+  name?: string;
+  shownAtFirst?: boolean;
+  secret?: boolean;
+}
+
+/** Orders a map's layers. */
+export interface ReorderMapLayersRequest {
+  /** The ids of all the map's layers, in their new order. */
+  layerIds: string[];
+}
+
+/** One shape of a region in a save. */
+export interface MapRegionShapeInput {
+  /** A stored shape of the region, to keep or change. Left out for a new one. */
+  id?: string;
+  /**
+   * No corners for a region that is off the map from then on, or 3 to
+   * MAX_REGION_POINTS. Left out, a stored shape keeps its corners.
+   */
+  points?: MapPoint[];
+  /**
+   * Null for the start of the timeline. Left out, a stored shape keeps its
+   * start and a new one applies from the start of the timeline.
+   */
+  start?: EntityNameBoundInput | null;
+}
+
+/** One region to draw or change. */
+export interface MapRegionInput {
+  /**
+   * The region to change; fields left out keep their value. Without it, a new
+   * region is drawn, which needs `name`, `color`, and `shapes`.
+   */
+  id?: string;
+  name?: string;
+  color?: MapRegionColor;
+  /** null for the base layer. */
+  layerId?: string | null;
+  /** Slug of the place or organization it belongs to; null clears it. */
+  entitySlug?: string | null;
+  /** All the region's shapes; a stored one that is left out is removed. */
+  shapes?: MapRegionShapeInput[];
+  /**
+   * The region's shapesVersion when `shapes` was made. The save answers 409
+   * when the stored shapes have changed since. Left out, `shapes` replaces
+   * them whatever they are.
+   */
+  shapesVersion?: string;
+}
+
+/**
+ * Draws and changes regions of one map, all or nothing, as one history entry.
+ * Regions of the map that aren't listed stay as they are.
+ */
+export interface SaveMapRegionsRequest {
+  regions: MapRegionInput[];
 }
 
 /**
@@ -187,6 +380,8 @@ export interface CreateMapRouteRequest {
   toSlug: string;
   waypoints: MapPoint[];
   name?: string | null;
+  /** The layer to draw the route on; the base layer when null or left out. */
+  layerId?: string | null;
 }
 
 /**
@@ -197,6 +392,8 @@ export interface UpdateMapRouteRequest {
   waypoints?: MapPoint[];
   /** null clears the name. */
   name?: string | null;
+  /** null moves the route to the base layer. */
+  layerId?: string | null;
 }
 
 /**
@@ -236,6 +433,11 @@ export interface RecordJourneyRequest {
    * Its name defaults to "Arrival at <place>".
    */
   arrivalEvent?: { name?: string };
+  /**
+   * The layer for the route and the destination's new pin; the base layer
+   * when null or left out.
+   */
+  layerId?: string | null;
   /**
    * When it leaves: an ISO date in a standard calendar, the date's label in
    * a custom one (as for a timeline event).

@@ -1,5 +1,10 @@
 import { z } from "zod";
+import {
+  BUILT_IN_PLOT_STRUCTURE_KEYS,
+  PLOT_STRUCTURE_LIMITS,
+} from "@loreum/types";
 import { StoryboardService } from "../../storyboard/storyboard.service";
+import { PlotStructuresService } from "../../storyboard/plot-structures.service";
 import { CreatePlotlineDto } from "../../storyboard/dto/create-plotline.dto";
 import { UpdatePlotlineDto } from "../../storyboard/dto/update-plotline.dto";
 import { CreatePlotPointDto } from "../../storyboard/dto/create-plot-point.dto";
@@ -35,6 +40,31 @@ const workFormatArg = z
   .describe(
     "What the work is, which names its parts (chapter records) in the app: NOVEL (chapters), FILM (acts), TV_SEASON (episodes), GAME (missions), or CAMPAIGN (adventures). Changing it keeps the outline and the writing.",
   );
+
+const guidanceArg = z
+  .string()
+  .max(PLOT_STRUCTURE_LIMITS.guidance)
+  .nullable()
+  .optional()
+  .describe(
+    "What the beat is for, as plain text for the writer; what happens in the story goes in description. Players and the public wiki never see it.",
+  );
+
+const targetPositionArg = z
+  .number()
+  .min(0)
+  .max(1)
+  .nullable()
+  .optional()
+  .describe(
+    "Where the beat usually falls in the story, from 0 (start) to 1 (end); null for a step with no place in it",
+  );
+
+const structureDescriptionArg = z
+  .string()
+  .max(PLOT_STRUCTURE_LIMITS.description)
+  .nullable()
+  .optional();
 
 const castSlugs = z
   .array(z.string().min(1))
@@ -87,6 +117,7 @@ export function registerStoryboardTools(
   reg: ToolRegistrar,
   ctx: McpAuthContext,
   storyboard: StoryboardService,
+  structures: PlotStructuresService,
 ) {
   // ── Read ──
 
@@ -107,12 +138,24 @@ export function registerStoryboardTools(
     {
       title: "Get plotline",
       description:
-        "One plotline with its ordered plot points (beats), each linked to scenes, timeline events, and entities where set.",
+        "One plotline with its ordered plot points (beats), each linked to scenes, timeline events, and entities where set. A plotline started from a structure has its structureName, and its points have guidance (what the beat is for) and targetPosition (where it usually falls, 0 to 1). scenePlace says where a point's scene falls in its work: position is the middle of the scene from 0 to 1, counted in words, or in scenes while the work has no words.",
       access: "read",
       input: z.object({ plotlineSlug: slugArg("plotline") }),
     },
     async ({ plotlineSlug }) =>
       storyboard.findPlotlineBySlug(ctx.projectId, plotlineSlug),
+  );
+
+  reg.tool(
+    "list_plot_structures",
+    {
+      title: "List plot structures",
+      description:
+        "The structures a new plotline can start from, each with its beats in order (name, guidance, and targetPosition, where the beat usually falls from 0 to 1): builtIn, by key (Hero's Journey, Save the Cat, Snowflake Method), and own, the ones made in this world, by id. Start a plotline from one with the story tool's create_plotlines.",
+      access: "read",
+      input: z.object({}),
+    },
+    async () => structures.list(ctx.projectId),
   );
 
   reg.tool(
@@ -200,7 +243,7 @@ export function registerStoryboardTools(
     "create_plotline",
     {
       description:
-        "Create a plotline (story arc). Nest it under another with parentPlotlineSlug for subplots.",
+        "Create a plotline (story arc). Nest it under another with parentPlotlineSlug for subplots. Pass builtInStructure or structureId, not both, to start it with one plot point for each beat of a structure (see list_plot_structures); then set each point's title and description to what happens in this story and keep its label, the beat's name.",
       references: "Plotline",
       input: z.object({
         name: z.string().min(1).max(200),
@@ -210,14 +253,23 @@ export function registerStoryboardTools(
           .optional()
           .describe("What the arc is really about"),
         parentPlotlineSlug: z.string().optional(),
+        builtInStructure: z
+          .enum(BUILT_IN_PLOT_STRUCTURE_KEYS)
+          .optional()
+          .describe("A built-in structure to start from"),
+        structureId: idArg("plot structure (from list_plot_structures)")
+          .optional()
+          .describe("One of this world's own structures to start from"),
       }),
     },
-    async (input) =>
-      storyboard.createPlotline(
+    async (input) => {
+      const { plotline } = await storyboard.createPlotline(
         ctx.projectId,
         input as CreatePlotlineDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return plotline;
+    },
   );
 
   reg.operation(
@@ -236,13 +288,15 @@ export function registerStoryboardTools(
           .describe("What the arc is really about"),
       }),
     },
-    async ({ plotlineSlug, ...dto }) =>
-      storyboard.updatePlotline(
+    async ({ plotlineSlug, ...dto }) => {
+      const { plotline } = await storyboard.updatePlotline(
         ctx.projectId,
         plotlineSlug,
         dto as UpdatePlotlineDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return plotline;
+    },
   );
 
   reg.operation(
@@ -282,9 +336,11 @@ export function registerStoryboardTools(
         description: z.string().optional(),
         label: z
           .string()
-          .max(100)
+          .max(PLOT_STRUCTURE_LIMITS.beatName)
           .optional()
           .describe("Structural label, e.g. 'inciting incident', 'midpoint'"),
+        guidance: guidanceArg,
+        targetPosition: targetPositionArg,
         sceneId: z.string().optional(),
         timelineEventId: z.string().optional(),
         entitySlugs: z
@@ -294,13 +350,15 @@ export function registerStoryboardTools(
           .describe("Entity slugs involved in this beat"),
       }),
     },
-    async ({ plotlineSlug, ...dto }) =>
-      storyboard.createPlotPoint(
+    async ({ plotlineSlug, ...dto }) => {
+      const { plotPoint } = await storyboard.createPlotPoint(
         ctx.projectId,
         plotlineSlug,
         dto as CreatePlotPointDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return plotPoint;
+    },
   );
 
   reg.operation(
@@ -313,7 +371,9 @@ export function registerStoryboardTools(
         plotPointId: idArg("plot point"),
         title: z.string().min(1).max(200).optional(),
         description: z.string().optional(),
-        label: z.string().max(100).optional(),
+        label: z.string().max(PLOT_STRUCTURE_LIMITS.beatName).optional(),
+        guidance: guidanceArg,
+        targetPosition: targetPositionArg,
         sequenceNumber: z.number().int().min(0).optional(),
         sceneId: z.string().nullable().optional(),
         timelineEventId: z.string().nullable().optional(),
@@ -324,13 +384,15 @@ export function registerStoryboardTools(
           .describe("Replaces the entity set when provided"),
       }),
     },
-    async ({ plotPointId, ...dto }) =>
-      storyboard.updatePlotPoint(
+    async ({ plotPointId, ...dto }) => {
+      const { plotPoint } = await storyboard.updatePlotPoint(
         ctx.projectId,
         plotPointId,
         dto as UpdatePlotPointDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return plotPoint;
+    },
   );
 
   reg.operation(
@@ -347,6 +409,88 @@ export function registerStoryboardTools(
         auditContextFromMcp(ctx),
       );
       return textResult(`Deleted plot point ${plotPointId}.`);
+    },
+  );
+
+  reg.operation(
+    "save_plot_structure",
+    {
+      description:
+        "Save a plotline's plot points, in order, as one of this world's own structures. Each beat takes the point's label, or its title when it has none, with its guidance and targetPosition; descriptions and links stay behind. Names are unique in the world.",
+      input: z.object({
+        name: z.string().trim().min(1).max(PLOT_STRUCTURE_LIMITS.name),
+        description: structureDescriptionArg,
+        plotlineSlug: slugArg("plotline"),
+      }),
+    },
+    async (input) => {
+      const { structure } = await structures.create(
+        ctx.projectId,
+        input,
+        auditContextFromMcp(ctx),
+      );
+      return structure;
+    },
+  );
+
+  reg.operation(
+    "update_plot_structure",
+    {
+      description:
+        "Partially update one of this world's own structures. beats replaces every beat, so send them all, in order. Plotlines already made from the structure don't change.",
+      input: z.object({
+        structureId: idArg("plot structure (from list_plot_structures)"),
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(PLOT_STRUCTURE_LIMITS.name)
+          .optional(),
+        description: structureDescriptionArg,
+        beats: z
+          .array(
+            z.object({
+              name: z
+                .string()
+                .trim()
+                .min(1)
+                .max(PLOT_STRUCTURE_LIMITS.beatName),
+              guidance: guidanceArg,
+              targetPosition: targetPositionArg,
+            }),
+          )
+          .min(1)
+          .max(PLOT_STRUCTURE_LIMITS.beats)
+          .optional(),
+      }),
+    },
+    async ({ structureId, ...dto }) => {
+      const { structure } = await structures.update(
+        ctx.projectId,
+        structureId,
+        dto,
+        auditContextFromMcp(ctx),
+      );
+      return structure;
+    },
+  );
+
+  reg.operation(
+    "delete_plot_structure",
+    {
+      description:
+        "Delete one of this world's own structures. Plotlines already made from it don't change. Confirm with the user before deleting.",
+      input: z.object({
+        structureId: idArg("plot structure (from list_plot_structures)"),
+      }),
+    },
+    async ({ structureId }) => {
+      await structures.delete(
+        ctx.projectId,
+        structureId,
+        auditContextFromMcp(ctx),
+      );
+      return textResult(`Deleted plot structure ${structureId}.`);
     },
   );
 
@@ -670,12 +814,14 @@ export function registerStoryboardTools(
         plotPointIds: z.array(z.string()).min(1).max(5000),
       }),
     },
-    async ({ plotlineSlug, plotPointIds }) =>
-      storyboard.reorderPlotPoints(
+    async ({ plotlineSlug, plotPointIds }) => {
+      const { plotline } = await storyboard.reorderPlotPoints(
         ctx.projectId,
         plotlineSlug,
         plotPointIds,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return plotline;
+    },
   );
 }

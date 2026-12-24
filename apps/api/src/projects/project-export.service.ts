@@ -240,6 +240,16 @@ const SECTIONS: Section[] = [
       }),
   },
   {
+    key: "plotStructures",
+    incremental: true,
+    read: (tx, projectId, where) =>
+      tx.plotStructure.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
     key: "plotPoints",
     incremental: true,
     read: (tx, projectId, where) =>
@@ -296,7 +306,17 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { placements: AS_STORED, routes: true },
+        include: {
+          placements: AS_STORED,
+          routes: true,
+          layers: { orderBy: [{ sortOrder: "asc" }, byId] },
+          regions: {
+            orderBy: byId,
+            include: {
+              shapes: { orderBy: [{ position: "asc" }, byId] },
+            },
+          },
+        },
       }),
   },
   {
@@ -378,6 +398,7 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   Era: "eras",
   Plotline: "plotlines",
   PlotPoint: "plotPoints",
+  PlotStructure: "plotStructures",
   Work: "works",
   Chapter: "chapters",
   Scene: "scenes",
@@ -426,6 +447,7 @@ const ROW_HOLDER: Record<
   loreArticleTag: { section: "loreArticles", column: "loreArticleId" },
   tag: { section: "tags", column: "id" },
   plotline: { section: "plotlines", column: "id" },
+  plotStructure: { section: "plotStructures", column: "id" },
   plotPoint: { section: "plotPoints", column: "id" },
   plotPointEntity: { section: "plotPoints", column: "plotPointId" },
   work: { section: "works", column: "id" },
@@ -440,6 +462,9 @@ const ROW_HOLDER: Record<
   builtInTypeAppearance: null,
   itemType: null,
   map: { section: "maps", column: "id" },
+  mapLayer: { section: "maps", column: "mapId" },
+  mapRegion: { section: "maps", column: "mapId" },
+  mapRegionShape: { section: "maps", column: "mapId" },
   mapPlacement: { section: "maps", column: "mapId" },
   mapRoute: { section: "maps", column: "mapId" },
   quest: { section: "quests", column: "id" },
@@ -471,8 +496,9 @@ type SnapshotRow = Record<string, unknown>;
 /**
  * The rows and cleared pointers in a stored snapshot (see RecordSnapshot):
  * its own rows and cascade, and its pointers, with those of quests,
- * conversations, and grants (see StoredRestore.questLinks and knowledge). Anything unexpected is read as
- * empty rather than trusted.
+ * conversations, grants, and map regions (see StoredRestore.questLinks,
+ * knowledge, and mapLayers). Anything unexpected is read as empty rather than
+ * trusted.
  */
 function snapshotRows(stored: unknown): {
   rows: [Table, SnapshotRow[]][];
@@ -483,7 +509,12 @@ function snapshotRows(stored: unknown): {
   if (!stored || typeof stored !== "object") return { rows, pointers };
   const snapshot = stored as Partial<
     Record<
-      "rows" | "cascade" | "pointers" | "questLinks" | "knowledge",
+      | "rows"
+      | "cascade"
+      | "pointers"
+      | "questLinks"
+      | "knowledge"
+      | "mapLayers",
       unknown
     >
   >;
@@ -491,6 +522,7 @@ function snapshotRows(stored: unknown): {
     Record<"cascade" | "pointers", unknown>
   >;
   const knowledge = (snapshot.knowledge ?? {}) as { pointers?: unknown };
+  const mapLayers = (snapshot.mapLayers ?? {}) as { pointers?: unknown };
   for (const group of [snapshot.rows, snapshot.cascade, questLinks.cascade]) {
     if (!group || typeof group !== "object") continue;
     for (const [table, list] of Object.entries(group)) {
@@ -503,6 +535,7 @@ function snapshotRows(stored: unknown): {
     snapshot.pointers,
     questLinks.pointers,
     knowledge.pointers,
+    mapLayers.pointers,
   ]) {
     if (!Array.isArray(list)) continue;
     for (const pointer of list as Partial<PointerRestore>[]) {
@@ -543,6 +576,14 @@ async function holderIdsOf(
       return (
         await tx.questNode.findMany({ where, select: { questId: true } })
       ).map((row) => row.questId);
+    case "mapRegion":
+      return (
+        await tx.mapRegion.findMany({ where, select: { mapId: true } })
+      ).map((row) => row.mapId);
+    case "mapRegionShape":
+      return (
+        await tx.mapRegionShape.findMany({ where, select: { mapId: true } })
+      ).map((row) => row.mapId);
     case "conversationLine":
       return (
         await tx.conversationLine.findMany({
@@ -1004,8 +1045,8 @@ export class ProjectExportService {
       }
     }
     // Pointers on an entity's names, status changes, and former slugs, on a
-    // quest's cards, and on a conversation's lines name those rows by their
-    // own id; the export sends them with the record that holds them.
+    // quest's cards, on a conversation's lines, and on a map's regions and their shapes name
+    // those rows by their own id; the export sends them with the record that holds them.
     for (const [table, ids] of namedRows) {
       add(ROW_HOLDER[table]!.section, await holderIdsOf(tx, table, ids));
     }
@@ -1380,6 +1421,11 @@ export class ProjectExportService {
       }),
       tags: await tx.tag.count({ where: inProject }),
       plotlines: await tx.plotline.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      plotStructures: await tx.plotStructure.aggregate({
         where: inProject,
         _count: true,
         _max: { updatedAt: true },

@@ -205,6 +205,36 @@ describe("Public wiki story cutoff (integration)", () => {
       entitySlugs: ["aaron-emperor", "spoilerborn-kylo"],
     }).expect(200);
 
+    // A region whose borders change after the cutoff, and one drawn after it.
+    const map = await prisma.map.create({
+      data: {
+        projectId: project.body.id,
+        name: "Realms",
+        slug: "realms",
+        width: 3,
+        height: 2,
+      },
+    });
+    const triangle = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.2, y: 0.1 },
+      { x: 0.2, y: 0.2 },
+    ];
+    const later = {
+      points: [...triangle, { x: 0.1, y: 0.73219 }],
+      start: { eventId: ids.final },
+    };
+    await call("patch", `/maps/${map.slug}/regions`, {
+      regions: [
+        {
+          name: "Old Realm",
+          color: "red",
+          shapes: [{ points: triangle }, later],
+        },
+        { name: "SPOILERREGION Empire", color: "red", shapes: [later] },
+      ],
+    }).expect(200);
+
     ids.anakin = (await call("get", "/entities/anakin")).body.id;
     await call("put", "/timeline-config", {
       timelineStart: 0,
@@ -238,6 +268,8 @@ describe("Public wiki story cutoff (integration)", () => {
     "/plotlines/the-fall",
     "/works/book",
     "/galaxy",
+    "/maps",
+    "/maps/realms",
     `/references/backlinks?targetModel=Entity&targetId=${ids.anakin}`,
     `/references/backlinks?targetModel=Entity&targetId=${ids.emperor}`,
   ];
@@ -253,6 +285,7 @@ describe("Public wiki story cutoff (integration)", () => {
       "sidious",
       "0030-05-05",
       "77.125",
+      "0.73219",
     ];
     const leaks: string[] = [];
     for (const path of publicPaths()) {
@@ -548,7 +581,7 @@ describe("Public wiki story cutoff (integration)", () => {
         relationships: 2,
         plotlines: 1,
         works: 1,
-        maps: 0,
+        maps: 1,
       },
     });
   });

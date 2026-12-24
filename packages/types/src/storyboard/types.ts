@@ -38,12 +38,23 @@ export interface Plotline {
   description: string | null;
   thematicStatement: string | null;
   parentPlotlineId: string | null;
+  /** The name of the structure it started from; null when it started blank. */
+  structureName: string | null;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
   childPlotlines?: Plotline[];
   plotPoints?: PlotPoint[];
   scenes?: SceneSummary[];
+}
+
+/** Where a scene falls in its work. */
+export interface ScenePlace {
+  /** The middle of the scene, from 0 (the work's start) to 1 (its end). */
+  position: number;
+  /** "scenes" when no scene of the work has words yet. */
+  countedIn: "words" | "scenes";
+  work: { id: string; title: string; slug: string };
 }
 
 export interface PlotPoint {
@@ -53,12 +64,18 @@ export interface PlotPoint {
   title: string;
   description: string | null;
   label: string | null;
+  /** What the beat is for, copied from the structure. Authors only. */
+  guidance: string | null;
+  /** Where the beat usually falls, from 0 to 1. Authors only. */
+  targetPosition: number | null;
   sceneId: string | null;
   timelineEventId: string | null;
   entityId: string | null;
   createdAt: string;
   updatedAt: string;
   scene?: { id: string; title: string | null } | null;
+  /** Where its scene falls in the scene's work; null without a scene. */
+  scenePlace?: ScenePlace | null;
   timelineEvent?: { id: string; name: string; date: string } | null;
   entity?: { id: string; name: string; slug: string } | null;
 }
