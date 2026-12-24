@@ -225,6 +225,20 @@ describe("loading and saving a text with secret sections", () => {
       sections: [section(FEAST, "__Untouched__\n")],
     });
   });
+
+  it("does not write a line break typed at the end of a section", () => {
+    const save = open(`Before\n\n${FEAST_LINE}\n`, [section(FEAST, "Kael")]);
+    select(at("Kael") + 4);
+    type(" saw.");
+    editor.commands.setHardBreak();
+    expect(save()).toEqual({
+      text: `Before\n\n${FEAST_LINE}\n`,
+      sections: [section(FEAST, "Kael saw.")],
+    });
+
+    type("Twice.");
+    expect(save().sections).toEqual([section(FEAST, "Kael saw.\\\nTwice.")]);
+  });
 });
 
 describe("making a section and making it ordinary again", () => {
