@@ -369,9 +369,11 @@ describe("Other names for entities (integration)", () => {
             itemType: null,
             matchedName: "Darth Vader",
             excerpt: null,
+            marks: { matchedName: [[6, 11]] },
           },
         ],
         total: 1,
+        counts: { character: 1 },
       });
     });
 
