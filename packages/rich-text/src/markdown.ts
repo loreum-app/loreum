@@ -1,5 +1,5 @@
 import type * as Mdast from "mdast";
-import { unified } from "unified";
+import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkStringify, {
@@ -12,6 +12,8 @@ import {
   parseReferences,
   type ParsedReference,
 } from "@loreum/references";
+import { nodeKey } from "./block-matching.js";
+import { RichTextError } from "./errors.js";
 import { markAttributes } from "./inline-marks.js";
 import {
   markerId,
@@ -25,6 +27,7 @@ import {
   markLoaded,
   type SecretSectionAttributes,
 } from "./secret-sections.js";
+import { matchSame } from "./sequence-matching.js";
 
 /*
  * Markdown <-> editor documents.
@@ -59,6 +62,13 @@ interface LoreumRawNode extends Mdast.Node {
   value: string;
 }
 
+/** A table that is written without lining up its columns. */
+interface LoreumWideTableNode extends Mdast.Node {
+  type: "loreumWideTable";
+  align: Mdast.AlignType[];
+  children: Mdast.TableRow[];
+}
+
 declare module "mdast" {
   interface PhrasingContentMap {
     loreumReference: LoreumReferenceNode;
@@ -67,18 +77,58 @@ declare module "mdast" {
   interface RootContentMap {
     loreumReference: LoreumReferenceNode;
     loreumRaw: LoreumRawNode;
+    loreumWideTable: LoreumWideTableNode;
   }
   interface BlockContentMap {
     loreumRaw: LoreumRawNode;
+    loreumWideTable: LoreumWideTableNode;
   }
 }
 
-// Private-use characters: they cannot be typed and Markdown leaves them alone.
-const OPEN = "";
-const CLOSE = "";
-const TOKEN = new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g");
+// Private-use characters: Markdown leaves them alone. A text can hold them
+// too, so tokenize makes placeholders that the text doesn't have.
+const OPEN = "\uE000";
+const CLOSE = "\uE001";
 
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm).freeze();
+/** Reads a table as a paragraph. */
+const parserWithoutTables = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(function (this: Processor) {
+    const data = this.data();
+    (data.micromarkExtensions ??= []).push({ disable: { null: ["table"] } });
+  })
+  .freeze();
+
+/**
+ * Bounds on what a text is converted to. A short text can stand for a huge
+ * table, because every row is as wide as the widest, and the time the parser
+ * takes for the tables of a text grows with the square of their cells.
+ */
+export const MARKDOWN_LIMITS = {
+  /**
+   * Cells the tables of a text may have, with those added to short rows. A
+   * table beyond it is kept as written, as one block.
+   */
+  tableCells: 20_000,
+  /** With more "|" than this, no table of the text is read as one. */
+  tablePipes: 10_000,
+  /** Characters a table may take with its columns lined up. */
+  alignedTable: 100_000,
+  /** Quotes and lists inside one another. Beyond it parseMarkdown throws. */
+  nesting: 200,
+} as const;
+
+// "> ", "- " and "1. " at the start of a line, as often as they are repeated.
+const NESTED_MARKERS = new RegExp(
+  `^(?:[ \\t]*(?:>|(?:[*+-]|\\d{1,9}[.)])(?=[ \\t]))){${MARKDOWN_LIMITS.nesting + 1}}`,
+  "m",
+);
+
+function tooDeep(): RichTextError {
+  return new RichTextError("too-complex", "The text is nested too deeply");
+}
 
 export interface SourceBlock {
   /** The block as parsed, compared structurally against the edited document. */
@@ -129,11 +179,31 @@ interface Tokenized {
   text: string;
   references: ParsedReference[];
   raw: string[];
+  /** Matches the placeholders, with the number of the reference. */
+  placeholder: RegExp;
   /** Maps an offset in `text` back to the source. */
   toSource: (offset: number) => number;
 }
 
+/**
+ * The start of the placeholders for a text: one that doesn't occur in it,
+ * also not once character references such as "&#xE000;" are decoded.
+ */
+function placeholderStart(source: string): string {
+  const decoded = source.replace(
+    /&#(?:x([\da-f]{1,6})|(\d{1,7}));/gi,
+    (_, hex: string | undefined, decimal: string) => {
+      const code = hex ? parseInt(hex, 16) : Number(decimal);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    },
+  );
+  let start = OPEN;
+  while (decoded.includes(start)) start += "x";
+  return start;
+}
+
 function tokenize(source: string): Tokenized {
+  const open = placeholderStart(source);
   const references = parseReferences(source);
   const raw: string[] = [];
   // After each placeholder: its end in `text`, and how far the source runs ahead.
@@ -142,7 +212,7 @@ function tokenize(source: string): Tokenized {
   let cursor = 0;
   let delta = 0;
   references.forEach((reference, i) => {
-    const token = `${OPEN}${i}${CLOSE}`;
+    const token = `${open}${i}${CLOSE}`;
     text += source.slice(cursor, reference.start) + token;
     raw.push(source.slice(reference.start, reference.end));
     delta += reference.end - reference.start - token.length;
@@ -166,16 +236,25 @@ function tokenize(source: string): Tokenized {
     }
     return offset + (found === -1 ? 0 : shifts[found]!.delta);
   };
-  return { text, references, raw, toSource };
+  const placeholder = new RegExp(`${open}(\\d+)${CLOSE}`, "g");
+  return { text, references, raw, placeholder, toSource };
 }
 
 // ── Markdown -> document ──
 
+/** Table cells that may still be made for a text and its sections. */
+interface CellBudget {
+  cells: number;
+}
+
 class DocumentBuilder {
+  private depth = 0;
+
   constructor(
     private readonly schema: Schema,
     private readonly source: string,
     private readonly tokens: Tokenized,
+    private readonly budget: CellBudget,
   ) {}
 
   /** An inline node other than text. */
@@ -193,7 +272,10 @@ class DocumentBuilder {
   }
 
   private restore(value: string): string {
-    return value.replace(TOKEN, (_, i: string) => this.tokens.raw[Number(i)]!);
+    return value.replace(
+      this.tokens.placeholder,
+      (_, i: string) => this.tokens.raw[Number(i)]!,
+    );
   }
 
   sourceRange(node: Mdast.Node): [number, number] {
@@ -228,10 +310,10 @@ class DocumentBuilder {
       case "blockquote":
         return nodes.blockquote!.create(
           null,
-          this.blocksOrEmpty(node.children),
+          this.nested(() => this.blocksOrEmpty(node.children)),
         );
       case "list":
-        return this.list(node);
+        return this.nested(() => this.list(node));
       case "code":
         return nodes.codeBlock!.create(
           { language: node.lang ?? null, meta: node.meta ?? null },
@@ -247,6 +329,14 @@ class DocumentBuilder {
         // Definitions, footnotes, and anything else without a visual form.
         return this.keepAsSource(node);
     }
+  }
+
+  private nested<T>(build: () => T): T {
+    if (this.depth >= MARKDOWN_LIMITS.nesting) throw tooDeep();
+    this.depth++;
+    const built = build();
+    this.depth--;
+    return built;
   }
 
   private blocksOrEmpty(children: Mdast.RootContent[]): PMNode[] {
@@ -277,7 +367,13 @@ class DocumentBuilder {
 
   private table(node: Mdast.Table): PMNode {
     const { nodes } = this.schema;
-    const width = Math.max(...node.children.map((row) => row.children.length));
+    const width = node.children.reduce(
+      (widest, row) => Math.max(widest, row.children.length),
+      0,
+    );
+    const cells = width * node.children.length;
+    if (cells > this.budget.cells) return this.keepAsSource(node);
+    this.budget.cells -= cells;
     const rows = node.children.map((row, r) =>
       nodes.tableRow!.create(
         null,
@@ -373,7 +469,7 @@ class DocumentBuilder {
 
   private text(value: string, marks: readonly Mark[], out: PMNode[]) {
     let last = 0;
-    for (const match of value.matchAll(TOKEN)) {
+    for (const match of value.matchAll(this.tokens.placeholder)) {
       const at = match.index ?? 0;
       if (at > last) out.push(this.schema.text(value.slice(last, at), marks));
       const reference = this.tokens.references[Number(match[1])]!;
@@ -449,27 +545,49 @@ function inferStyle(tree: Mdast.Root, tokens: Tokenized): MarkdownStyle {
 /**
  * Parses Markdown into a document for `schema`, remembering each block's
  * source. With `sections`, a marker line becomes its section, or a missing
- * section when the list has none for it.
+ * section when the list has none for it. Throws RichTextError when the text
+ * is nested too deeply to convert.
  */
 export function parseMarkdown(
   schema: Schema,
   source: string,
   sections: readonly DraftSection[] | null = null,
 ): MarkdownSnapshot {
+  return parseWithin(
+    { cells: MARKDOWN_LIMITS.tableCells },
+    schema,
+    source,
+    sections,
+  );
+}
+
+function parseWithin(
+  budget: CellBudget,
+  schema: Schema,
+  source: string,
+  sections: readonly DraftSection[] | null,
+): MarkdownSnapshot {
+  if (NESTED_MARKERS.test(source)) throw tooDeep();
   const tokens = tokenize(source);
-  const tree = parser.parse(tokens.text);
-  const builder = new DocumentBuilder(schema, source, tokens);
+  const pipes = tokens.text.split("|").length - 1;
+  const tree = (
+    pipes > MARKDOWN_LIMITS.tablePipes ? parserWithoutTables : parser
+  ).parse(tokens.text);
+  const builder = new DocumentBuilder(schema, source, tokens, budget);
   const sectionType = sections && schema.nodes[SECTION];
+  const byId = new Map(
+    [...(sections ?? [])].reverse().map((section) => [section.id, section]),
+  );
   const shown = new Map<string, MarkdownSnapshot>();
   const block = (child: Mdast.RootContent): PMNode => {
     const id =
       sectionType && child.type === "html" ? markerId(child.value) : null;
     if (!sectionType || id === null) return builder.block(child);
-    const section = sections.find((s) => s.id === id);
+    const section = byId.get(id);
     if (!section || shown.has(id)) {
       return schema.nodes[MISSING_SECTION]!.create({ id });
     }
-    const body = parseMarkdown(schema, section.body);
+    const body = parseWithin(budget, schema, section.body, null);
     shown.set(id, body);
     return sectionType.create(
       { id, grantCount: section.grantCount },
@@ -735,7 +853,9 @@ function blockToMdast(node: PMNode): Mdast.RootContent | null {
         });
         rows.push({ type: "tableRow", children: cells });
       });
-      return { type: "table", align, children: rows };
+      return fitsAligned(rows)
+        ? { type: "table", align, children: rows }
+        : { type: "loreumWideTable", align, children: rows };
     }
     case "markdownBlock":
       return { type: "loreumRaw", value: node.attrs.source as string };
@@ -753,6 +873,65 @@ function blockToMdast(node: PMNode): Mdast.RootContent | null {
           }
         : null;
   }
+}
+
+/** Whether a table stays short enough when each column is made even. */
+function fitsAligned(rows: readonly Mdast.TableRow[]): boolean {
+  const widths: number[] = [];
+  const measure = (node: Mdast.Nodes): number => {
+    if ("children" in node)
+      return (node.children as Mdast.Nodes[]).reduce(
+        (sum, child) => sum + measure(child),
+        0,
+      );
+    if (node.type === "loreumReference")
+      return formatReference(node.target, node.label).length;
+    if (node.type === "image") return node.url.length + (node.alt?.length ?? 0);
+    return "value" in node ? node.value.length : 1;
+  };
+  for (const row of rows)
+    row.children.forEach((cell, column) => {
+      widths[column] = Math.max(widths[column] ?? 0, measure(cell));
+    });
+  const line = widths.reduce((sum, width) => sum + width + 3, 1);
+  return line * rows.length <= MARKDOWN_LIMITS.alignedTable;
+}
+
+type MarkdownHandler = NonNullable<
+  NonNullable<StringifyOptions["handlers"]>["table"]
+>;
+
+/**
+ * Writes a table with one space around each cell. Only the first row, which
+ * decides how many columns are shown, gets the cells it lacks.
+ */
+function wideTable(
+  node: LoreumWideTableNode,
+  _parent: unknown,
+  state: Parameters<MarkdownHandler>[2],
+  info: Parameters<MarkdownHandler>[3],
+): string {
+  const leaveTable = state.enter("table");
+  const rows = node.children.map((row) => {
+    const leaveRow = state.enter("tableRow");
+    const cells = row.children.map((cell) =>
+      state.handle(cell, row, state, info),
+    );
+    leaveRow();
+    return cells;
+  });
+  leaveTable();
+  const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
+  const [head = [], ...body] = rows;
+  const columns = Array.from({ length: width }, (_, i) => i);
+  const rule = columns.map((i) => {
+    const align = node.align[i];
+    const start = align === "left" || align === "center" ? ":" : "-";
+    return `${start}-${align === "right" || align === "center" ? ":" : "-"}`;
+  });
+  return [columns.map((i) => head[i] ?? ""), rule, ...body]
+    .map((cells) => `| ${cells.join(" | ")} |`)
+    .join("\n");
 }
 
 function stringifyOptions(
@@ -775,6 +954,7 @@ function stringifyOptions(
       loreumReference: (node: LoreumReferenceNode) =>
         formatReference(node.target, node.label),
       loreumRaw: (node: LoreumRawNode) => node.value,
+      loreumWideTable: wideTable,
       // Plain text as typed, with only a literal "[[" escaped so it does not
       // become a reference. Used only when re-parsing proves it reads back
       // the same.
@@ -785,38 +965,67 @@ function stringifyOptions(
   };
 }
 
+function markdownWriter(style: MarkdownStyle, minimalEscaping: boolean) {
+  return unified()
+    .use(remarkGfm)
+    .use(remarkStringify, stringifyOptions(style, minimalEscaping))
+    .freeze();
+}
+
+/** Making a writer takes longer than writing a short block with it. */
+const writers = new Map<string, ReturnType<typeof markdownWriter>>();
+
 function stringify(
   children: Mdast.RootContent[],
   style: MarkdownStyle,
   minimalEscaping: boolean,
 ): string {
-  const out = unified()
-    .use(remarkGfm)
-    .use(remarkStringify, stringifyOptions(style, minimalEscaping))
-    .stringify({ type: "root", children });
+  // There are few styles: each part of one has two or three values.
+  const key = `${Object.values(style).join("")}${minimalEscaping}`;
+  let writer = writers.get(key);
+  if (!writer)
+    writers.set(key, (writer = markdownWriter(style, minimalEscaping)));
+  const out = writer.stringify({ type: "root", children });
   let end = out.length;
   while (end > 0 && out[end - 1] === "\n") end--;
   return out.slice(0, end);
 }
 
 /**
- * Writes one changed block. Text is first written exactly as typed; if that
+ * Writes changed blocks. Text is first written exactly as typed; if that
  * would read back differently (a literal "*" that would start emphasis, for
- * example), the block is written again with Markdown's escaping.
+ * example), the block is written again with Markdown's escaping. The blocks
+ * are read back together, and in halves when one of them differs, because
+ * starting the parser takes longer than reading a short block.
  */
-function freshBlock(
-  node: PMNode,
+function freshBlocks(
+  nodes: readonly PMNode[],
   style: MarkdownStyle,
   allowMinimal: boolean,
-): string {
-  const mdast = blockToMdast(node);
-  if (!mdast) return "";
-  if (allowMinimal) {
-    const minimal = stringify([mdast], style, true);
-    const reparsed = parseMarkdown(node.type.schema, minimal).blocks;
-    if (reparsed.length === 1 && reparsed[0]!.node.eq(node)) return minimal;
-  }
-  return stringify([mdast], style, false);
+): string[] {
+  const trees = nodes.map(blockToMdast);
+  const write = (i: number, minimal: boolean) =>
+    trees[i] ? stringify([trees[i]], style, minimal) : "";
+  if (!allowMinimal) return nodes.map((_, i) => write(i, false));
+  const written = nodes.map((_, i) => write(i, true));
+  const check = (from: number, to: number) => {
+    if (from >= to) return;
+    const together = written.slice(from, to).join("\n\n");
+    const { blocks } = parseMarkdown(nodes[0]!.type.schema, together);
+    const same =
+      blocks.length === to - from &&
+      blocks.every(({ node }, i) => node.eq(nodes[from + i]!));
+    if (same) return;
+    if (to - from === 1) {
+      written[from] = write(from, false);
+      return;
+    }
+    const middle = (from + to) >> 1;
+    check(from, middle);
+    check(middle, to);
+  };
+  check(0, nodes.length);
+  return written;
 }
 
 const LIST_TYPES = new Set(["bulletList", "orderedList"]);
@@ -828,14 +1037,44 @@ function sameBlock(a: PMNode, b: PMNode): boolean {
     : a.eq(b);
 }
 
+interface BlockKeys {
+  /** The key of each block. */
+  keys: string[];
+  /** The first block with each key. */
+  first: Map<string, SourceBlock>;
+}
+
+const keysOfBlocks = new WeakMap<readonly SourceBlock[], BlockKeys>();
+
+const blockKey = (node: PMNode) =>
+  node.type.name === SECTION
+    ? sectionMarker(node.attrs.id as string)
+    : nodeKey(node);
+
+/** The keys of a snapshot's blocks, which are made once for each snapshot. */
+function blockKeys(blocks: readonly SourceBlock[]): BlockKeys {
+  let found = keysOfBlocks.get(blocks);
+  if (!found) {
+    const keys = blocks.map(({ node }) => blockKey(node));
+    const first = new Map<string, SourceBlock>();
+    keys.forEach((key, i) => {
+      if (!first.has(key)) first.set(key, blocks[i]!);
+    });
+    keysOfBlocks.set(blocks, (found = { keys, first }));
+  }
+  return found;
+}
+
 /** The source of an unchanged block that moved into or out of a section. */
 function sourceElsewhere(
   node: PMNode,
   elsewhere: readonly MarkdownSnapshot[],
 ): string | null {
+  if (!elsewhere.some(({ blocks }) => blocks.length)) return null;
+  const key = blockKey(node);
   for (const { source, blocks } of elsewhere) {
-    const block = blocks.find((b) => b.node.eq(node));
-    if (block) return source.slice(block.start, block.end);
+    const block = blockKeys(blocks).first.get(key);
+    if (block?.node.eq(node)) return source.slice(block.start, block.end);
   }
   return null;
 }
@@ -856,6 +1095,8 @@ export function serializeMarkdown(
  * The secret sections of `doc`, in order, each with its own Markdown. `text`
  * is the document's Markdown; a marker in it that the editor does not show as
  * a section, such as one inside a quote, keeps the section it was loaded with.
+ * Throws RichTextError when two sections have one id, because only one body
+ * could be saved.
  */
 export function serializeSections(
   doc: PMNode,
@@ -863,9 +1104,13 @@ export function serializeSections(
   snapshot: MarkdownSnapshot,
 ): DraftSection[] {
   const sections: DraftSection[] = [];
+  const shown = new Set<string>();
   doc.forEach((node) => {
     if (node.type.name !== SECTION) return;
     const { id, grantCount } = node.attrs as SecretSectionAttributes;
+    if (shown.has(id))
+      throw new RichTextError("damaged", "Two secret sections have one id");
+    shown.add(id);
     const loaded = snapshot.sections.get(id);
     // A new section is written in the style of the text around it.
     const own = loaded ?? {
@@ -879,7 +1124,6 @@ export function serializeSections(
     );
     sections.push({ id, body: writeBlocks(node, own, elsewhere), grantCount });
   });
-  const shown = new Set(sections.map((section) => section.id));
   return sectionsInText(text, [
     ...sections,
     ...snapshot.loadedSections.filter((section) => !shown.has(section.id)),
@@ -905,27 +1149,29 @@ function writeBlocks(
   // Each child is either a run of unchanged source blocks or a changed block.
   type Piece = { first: number; last: number } | { node: PMNode };
   const pieces: Piece[] = [];
-  let next = 0;
-  for (const child of children) {
-    let match = -1;
-    for (let q = next; q < blocks.length; q++) {
-      if (sameBlock(blocks[q]!.node, child)) {
-        match = q;
-        break;
-      }
-    }
-    if (match === -1) {
+  const matches = new Map(
+    matchSame({
+      before: blocks.length,
+      after: children.length,
+      same: (block, child) => sameBlock(blocks[block]!.node, children[child]!),
+      beforeKey: (block) => blockKeys(blocks).keys[block]!,
+      afterKey: (child) => blockKey(children[child]!),
+      weight: (key) => key.length,
+    }).map(([block, child]) => [child, block]),
+  );
+  children.forEach((child, i) => {
+    const match = matches.get(i);
+    if (match === undefined) {
       pieces.push({ node: child });
-      continue;
+      return;
     }
-    next = match + 1;
     const previous = pieces[pieces.length - 1];
     if (previous && "last" in previous && previous.last === match - 1) {
       previous.last = match;
     } else {
       pieces.push({ first: match, last: match });
     }
-  }
+  });
 
   const only = pieces[0];
   if (
@@ -960,10 +1206,16 @@ function writeBlocks(
   const newline = snapshot?.newline ?? "\n";
   const leading =
     snapshot && blocks[0] ? snapshot.source.slice(0, blocks[0].start) : "";
-  const parts = pieces.map((piece) =>
+  const moved = pieces.map((piece) =>
+    "node" in piece ? sourceElsewhere(piece.node, elsewhere) : null,
+  );
+  const changed = pieces.flatMap((piece, i) =>
+    "node" in piece && moved[i] === null ? [piece.node] : [],
+  );
+  const fresh = freshBlocks(changed, style, allowMinimal).values();
+  const parts = pieces.map((piece, i) =>
     "node" in piece
-      ? (sourceElsewhere(piece.node, elsewhere) ??
-        freshBlock(piece.node, style, allowMinimal).replaceAll("\n", newline))
+      ? (moved[i] ?? fresh.next().value!.replaceAll("\n", newline))
       : snapshot!.source.slice(
           blocks[piece.first]!.start,
           blocks[piece.last]!.end,

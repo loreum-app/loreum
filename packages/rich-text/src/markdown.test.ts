@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor, type JSONContent } from "@tiptap/core";
 import { documentExtensions, richTextSchema } from "./schema.js";
-import { loadMarkdown, parseMarkdown, serializeMarkdown } from "./markdown.js";
+import {
+  MARKDOWN_LIMITS,
+  loadMarkdown,
+  parseMarkdown,
+  serializeMarkdown,
+} from "./markdown.js";
 import { markdownSamples } from "./test-samples.js";
 
 let editor: Editor | null = null;
@@ -310,4 +315,135 @@ describe("parsing", () => {
     const written = serializeMarkdown(doc);
     expect(parseMarkdown(richTextSchema, written).doc.eq(doc)).toBe(true);
   });
+});
+
+describe("a text with the characters that stand for references while it is parsed", () => {
+  it.each([
+    ["alone", "a \uE000 b \uE001 c"],
+    ["like a placeholder", "a \uE0000\uE001 b"],
+    ["beside a reference", "[[Kael]] \uE0000\uE001 [[Ilsa]]"],
+    ["as character references", "[[Kael]] &#xE000;0&#57345; `&#xE000;`"],
+    [
+      "like a placeholder of the second choice",
+      "[[Kael]] \uE000x0\uE001 \uE000&#120;0\uE001 \uE0000\uE001",
+    ],
+    ["in code and links", "`\uE0000\uE001` [a](/\uE0000\uE001) [[Kael]]"],
+  ])("opens and saves unchanged: %s", (_, source) => {
+    expect(open(source).save()).toBe(source);
+  });
+
+  it("keeps them, and shows each reference once, after an edit", () => {
+    const { editor, save } = open("\uE0000\uE001 [[Kael]] rides");
+    editor.commands.insertContentAt(positionAfter(editor, "rides"), " on");
+    expect(save()).toBe("\uE0000\uE001 [[Kael]] rides on");
+    expect(editor.getJSON().content![0]!.content).toEqual([
+      { type: "text", text: "\uE0000\uE001 " },
+      { type: "reference", attrs: { target: "Kael", label: null } },
+      { type: "text", text: " rides on" },
+    ]);
+  });
+});
+
+describe("a very large text", () => {
+  const cells = (count: number, cell: string) => `|${`${cell}|`.repeat(count)}`;
+
+  it("keeps a table as written when its short rows would need too many cells", () => {
+    const source = `${cells(25_000, "a")}\n${cells(25_000, "-")}\n${"|b|\n".repeat(12_000)}`;
+    const start = performance.now();
+    const snapshot = parseMarkdown(richTextSchema, source);
+    expect(serializeMarkdown(snapshot.doc, snapshot)).toBe(source);
+    expect(snapshot.doc.content.size).toBeLessThan(200_000);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  });
+
+  it("counts the cells of all tables of a text together", () => {
+    const table = `${cells(200, "a")}\n${cells(200, "-")}\n${"|b|\n".repeat(60)}`;
+    const { doc } = parseMarkdown(richTextSchema, `${table}\n${table}`);
+    expect(doc.content.content.map(({ type }) => type.name)).toEqual([
+      "table",
+      "markdownBlock",
+    ]);
+    expect(doc.child(1).attrs.source).toBe(table.trimEnd());
+  });
+
+  it("still opens a long table as a table, with an empty cell for each one a row lacks", () => {
+    const source = `| a | b | c |\n| - | - | - |\n${"| d | e | f |\n".repeat(499)}| g |`;
+    const { doc } = parseMarkdown(richTextSchema, source);
+    const table = doc.firstChild!;
+    expect(table.type.name).toBe("table");
+    expect(table.childCount).toBe(501);
+    expect(table.lastChild!.childCount).toBe(3);
+  });
+
+  it("writes one wide row and many short ones without filling the short ones", () => {
+    const cell = (type: string): JSONContent => ({
+      type,
+      content: [paragraph(text("a"))],
+    });
+    const written = write([
+      {
+        type: "table",
+        content: [
+          { type: "tableRow", content: [cell("tableHeader")] },
+          { type: "tableRow", content: Array(2000).fill(cell("tableCell")) },
+          ...Array<JSONContent>(2000).fill({
+            type: "tableRow",
+            content: [cell("tableCell")],
+          }),
+        ],
+      },
+    ]);
+    const lines = written.split("\n");
+    expect(lines).toHaveLength(2003);
+    expect(lines.at(-1)).toBe("| a |");
+    // The first row and the rule decide how many cells of a row are shown.
+    expect(lines.slice(0, 3).map((line) => line.split("|").length - 2)).toEqual(
+      [2000, 2000, 2000],
+    );
+  });
+
+  it("writes a table with one very long cell without lining up the others", () => {
+    const row = (type: string, value: string): JSONContent => ({
+      type: "tableRow",
+      content: [{ type, content: [paragraph(text(value))] }],
+    });
+    const long = "long ".repeat(2000).trim();
+    expect(
+      write([
+        {
+          type: "table",
+          content: [
+            row("tableHeader", long),
+            ...Array<JSONContent>(100).fill(row("tableCell", "b")),
+          ],
+        },
+      ]),
+    ).toBe(`| ${long} |\n| --- |\n${Array(100).fill("| b |").join("\n")}`);
+  });
+
+  it("replaces thousands of short paragraphs without comparing each with every other", () => {
+    const lines = (count: number, word: string) =>
+      Array.from({ length: count }, (_, i) => `${word}${i}`).join("\n\n");
+    const snapshot = parseMarkdown(richTextSchema, lines(10_000, "a"));
+    const { doc } = parseMarkdown(richTextSchema, lines(10_000, "b"));
+    const start = performance.now();
+    expect(serializeMarkdown(doc, snapshot)).toBe(lines(10_000, "b"));
+    expect(performance.now() - start).toBeLessThan(6000);
+  }, 20_000);
+
+  it.each([">", "- ", "1. "])(
+    "refuses a text with %j repeated far too often, with an error that says so",
+    (marker) => {
+      const nested = (depth: number) =>
+        parseMarkdown(richTextSchema, `${marker.repeat(depth)}a`);
+      expect(() => nested(50_000)).toThrow(
+        expect.objectContaining({
+          name: "RichTextError",
+          reason: "too-complex",
+        }),
+      );
+      const { doc } = nested(MARKDOWN_LIMITS.nesting);
+      expect(doc.textContent).toBe("a");
+    },
+  );
 });
