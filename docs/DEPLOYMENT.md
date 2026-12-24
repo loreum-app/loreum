@@ -358,6 +358,9 @@ note and needs a maintenance window.
   - A phrase that would read like a number or text fact, such as the name
     "Approval" alone, becomes a yes/no fact with " (yes or no)" after its
     name.
+  - After an undo in the previous release, it can show a fact's earlier name on
+    a card, path, or line until someone saves that in the new release. The
+    condition is on the right fact.
   - The previous release answers 409, with "Another change to this world is in
     progress", when someone undoes a change to a fact there. The undo works in
     the new release.
