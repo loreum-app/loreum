@@ -533,6 +533,33 @@ describe("Story facts beside the previous release (integration)", () => {
       expect(await undone(change)).toEqual([holds("Has the key: no")]);
     });
 
+    it("refuses to say that a fact is no beside another with those words as its name", async () => {
+      // To the previous release these words are a phrase of their own.
+      await previousSaves(["Has the key: no"]);
+      await changeLines([{ id: HELLO, onlyIf: [] }]);
+      const deleted = await world
+        .call("delete", `/story-facts/${await factId("Has the key: no")}`)
+        .expect(204);
+      await world.call("post", "/story-facts", { name: "Has the key" });
+      // From here on they mean that the fact is no.
+      await changeLines([{ id: HELLO, onlyIf: ["Has the key: no"] }]);
+      const change = await removedBefore(["Has the key: no"], {
+        upgraded: true,
+      });
+      await world.undo(deleted).expect(200);
+
+      const res = await world.undo(change).expect(409);
+
+      expect(res.body.message).toBe(
+        '"Has the key: no" is the name of another fact, so a condition or outcome can\'t say it about "Has the key". Rename the fact "Has the key: no" on the Story facts page first.',
+      );
+      expect((await firstLine()).conditions).toEqual([]);
+      await rename("Has the key: no", "Lost the key");
+      expect(await undone(change)).toEqual([
+        { ...holds("Has the key"), value: false },
+      ]);
+    });
+
     it("finds a fact that was made again after it was deleted", async () => {
       const change = await removedBefore(["Has the key"], { upgraded: true });
       await world

@@ -48,7 +48,10 @@ interface FactThen {
   formerNameKeys: string[];
   saidNo: boolean;
   type: FactRef["type"];
-  /** Null when it was made later, as the upgrade made facts from words. */
+  /**
+   * When it was made, or brought back after a deletion, if that was later.
+   * The upgrade made facts from words later.
+   */
   madeLater: Date | null;
 }
 
@@ -246,6 +249,7 @@ async function factsThen(
     select: {
       targetId: true,
       operation: true,
+      createdAt: true,
       undoneByEntryId: true,
       restoreData: true,
       beforeData: true,
@@ -257,11 +261,14 @@ async function factsThen(
     string,
     { name?: string; formerNameKeys?: string[] }
   >();
+  /** When a fact that was deleted at that time was brought back. */
+  const broughtBack = new Map<string, Date>();
   const deleted = new Map<string, FactRow>();
   for (const entry of since) {
     const view = entry.beforeData as Record<string, unknown> | null;
     if (!firstSeen.has(entry.targetId)) {
       firstSeen.set(entry.targetId, view ?? (entry.afterData as object) ?? {});
+      if (!view) broughtBack.set(entry.targetId, entry.createdAt);
     }
     if (entry.operation !== "DELETE" || entry.undoneByEntryId) continue;
     const stored = entry.restoreData as unknown as StoredRestore | null;
@@ -283,7 +290,10 @@ async function factsThen(
       formerNameKeys: seen?.formerNameKeys ?? fact.formerNameKeys,
       saidNo: fact.saidNo,
       type: fact.type,
-      madeLater: fact.createdAt > recordedAt ? fact.createdAt : null,
+      madeLater:
+        fact.createdAt > recordedAt
+          ? fact.createdAt
+          : (broughtBack.get(fact.id) ?? null),
     };
   };
   return [
