@@ -234,6 +234,13 @@ Session auth and the ADMIN role (401 anonymous, 403 for other accounts). No MCP 
 
 `GET /billing/me` reports `planSource` and, while a complimentary plan applies, `complimentary: { plan, seats, endsAt }`. It also reports `worldAllowance: { limit, used }`, the new worlds the plan allows and those made since billing started, or null while billing is off and on a plan without a world limit. `POST /billing/checkout` answers 409 while the account has an active complimentary plan. It takes an optional `returnTo`, a path on this site that Stripe returns to with `checkout=success` added (400 for any other value); without it, checkout returns to the account page.
 
+`GET /billing/availability` returns `{ checkout, team }`: whether Pro and Team can be bought on this server. `teamSeats: { used, total }` in `GET /billing/me` counts the owner's own seat, and is null on a plan without seats; `teamAvailable` says whether Team is on sale. These routes change what an account pays for, and answer 404 while billing is off:
+
+- `POST /billing/checkout` takes `{ interval, plan?, seats?, returnTo? }`. `plan` is `PRO` (the default) or `TEAM`, and Team needs `seats`, from 1 to 100. 409 when Team isn't on sale or the account already pays for a plan.
+- `PUT /billing/team` takes `{ seats }` and moves a paid Pro plan to Team at the same interval.
+- `PUT /billing/seats` takes `{ seats }`, the new total. More seats are charged at once and work once paid (402 when the payment fails); fewer are credited to the next invoice, and refused with 409 below the seats in use.
+- `PUT /billing/interval` and `PUT /billing/storage-addon` work on Pro and Team.
+
 ---
 
 ### Auth
@@ -1611,9 +1618,9 @@ These routes answer 404 while `COLLABORATION_ENABLED` is off. They need a signed
 Anyone with a role in the world. Returns `{ world, viewer, members, invites, allowance, limitNotice }`.
 
 - `world` is `{ slug, name, kind }`, and `viewer` is `{ userId, role, isAdmin }`.
-- `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, and `overLimit`. `email` is null unless the caller has admin rights.
+- `members` lists the owner first, then Authors/GMs, then players. Each has `id` (null for the owner), `userId`, `name`, `username`, `email`, `avatarUrl`, `role` (`OWNER`, `AUTHOR`, or `PLAYER`), `isAdmin`, `status` (`ACTIVE` or `READ_ONLY`), `characters` (`{ id, slug, name }`), `abilities` (`{ comment, partyNotes }`, both true for the owner and Authors/GMs), `joinedAt`, `overLimit`, and `usesSeat`, which says whether they count toward the seats of the owner's plan. `email` and `usesSeat` are null unless the caller has admin rights.
 - `invites` lists the pending invites, each with `id`, `role`, `isAdmin`, `email`, `character`, `url`, `sendFailed`, `expiresAt`, `createdAt`, and `createdBy`. `url` is the invite link, or null when only the owner can manage the invite or when the server's `JWT_SECRET` changed after it was made; resending the invite then gives it a link again. `sendFailed` is true when the latest email with the invite's link could not be sent. It is empty unless the caller has admin rights.
-- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. Until the Team plan is available, `teamPlanAvailable` and `includesAuthors` are false. `held` counts the places pending player invites hold. A null `total` or `limit` means no limit, as while billing is off.
+- `allowance` is the owner's plan limits, or null unless the caller has admin rights: `{ billingEnabled, plan, planSource, billingInterval, teamPlanAvailable, includesAuthors, authorSeats: { used, total }, players: { used, held, limit } }`. `includesAuthors` says whether the plan has seats for other Authors/GMs, and `teamPlanAvailable` whether the owner has the Team plan or could buy it. `authorSeats` leaves out the owner's own seat. `billingInterval` is `month` or `year` for a plan bought through Stripe, otherwise null. `held` counts the places pending player invites hold. A null `limit` means no limit, as while billing is off.
 - `limitNotice` and each member's `overLimit` are described in [Plan limits](#plan-limits-for-members).
 
 #### `GET /projects/:projectSlug/members/me` - Built
@@ -1634,7 +1641,7 @@ Admin rights. Invites one email address, for one use.
 
 **Response:** `{ invite, url, emailSent }`. `url` is the link, which the members list also returns. When `USER_EMAIL_ENABLED` is on, Loreum emails the link to `email` after the invite is saved, and `emailSent` is true. Accepting it takes an account whose verified address is `email`, or a code emailed there (`POST /invites/:token/code`).
 
-A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. Other GMs and Authors arrive with the Team plan: until then an Author/GM invite is refused with 403, and so is one from anyone but the owner. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or replaced is not sent.
+A pending invite to the same address is revoked. An address that belongs to the owner or a member of the world is refused with 409. An Author/GM invite is refused with 403 when it comes from anyone but the owner, when the owner's plan has no seats (while billing is off, only a complimentary Team plan has them), and when every seat is taken, unless the address belongs to someone who already uses one. It doesn't hold a seat. A player invite holds a place from when it is made, so it is refused with 403 when no place is free. Each account can have 30 invite emails sent a day, and each address can receive 3 a day, counting `sam+1@` and `sam+2@` as `sam@`; past either, the invite is refused with 429. An email still queued when its invite is revoked or replaced is not sent.
 
 #### `POST /projects/:projectSlug/members/invites/:inviteId/resend` - Built
 
@@ -1654,7 +1661,7 @@ Signed-in session. Emails a 6-digit code to the invited address, for a caller wh
 
 #### `POST /invites/:token/accept` - Built
 
-Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A caller whose address isn't the invited one sends `{ "code": "042917" }` from the route above; 400 with `error: "code_wrong"`, or `"code_expired"` when the code expired, ran out of tries, was replaced, or was never sent. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't verified, or isn't the invited one, compared without regard to case, and no code is given; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or for an Author/GM invite before the Team plan. Someone who is already an Author/GM in another of the owner's worlds needs no new seat.
+Signed-in session. Joins the caller to the world and returns `{ projectSlug, role }`. A caller whose address isn't the invited one sends `{ "code": "042917" }` from the route above; 400 with `error: "code_wrong"`, or `"code_expired"` when the code expired, ran out of tries, was replaced, or was never sent. A member who was removed comes back with the invite's role. Refused, without using up the invite, with 410 when it has expired, was revoked, was used, or is outdated; 403 when the caller's address isn't verified, or isn't the invited one, compared without regard to case, and no code is given; 409 when the caller owns the world or already belongs to it; and 403 when the owner's plan has no free Author/GM seat or player place, or, for an Author/GM invite, no longer has seats at all. Someone who already uses a seat in another of the owner's worlds needs no new one.
 
 #### `GET /memberships` - Built
 
@@ -1662,7 +1669,7 @@ Signed-in session. The worlds the caller belongs to without owning them: `[{ slu
 
 #### `PATCH /projects/:projectSlug/members/:memberId` - Built
 
-The owner only. `{ role?, isAdmin? }` changes a member's role or admin rights and returns the member. Making a player an Author/GM waits for the Team plan and then needs a free seat, and making an Author/GM a player needs a free player place (403 otherwise). A new Author/GM gets admin rights unless `isAdmin` says otherwise; `isAdmin` on a player is refused with 400. Characters stay assigned either way.
+The owner only. `{ role?, isAdmin? }` changes a member's role or admin rights and returns the member. Making a player an Author/GM needs a free seat on the owner's Team plan, and making an Author/GM a player needs a free player place (403 otherwise). A new Author/GM gets admin rights unless `isAdmin` says otherwise; `isAdmin` on a player is refused with 400. Characters stay assigned either way.
 
 #### `PUT /projects/:projectSlug/members/:memberId/characters` - Built
 
@@ -1682,7 +1689,7 @@ Admin rights; only the owner removes an Author/GM. The member's characters stay 
 
 #### Plan limits for members
 
-While `BILLING_ENABLED` is on, the owner's plan limits a world's members:
+While `BILLING_ENABLED` is on, the owner's plan limits a world's members. While it is off, players have no limit, and only an active complimentary Team plan has seats for Authors/GMs:
 
 | Plan | Players in each world | Authors/GMs                                              |
 | ---- | --------------------- | -------------------------------------------------------- |
@@ -1690,7 +1697,7 @@ While `BILLING_ENABLED` is on, the owner's plan limits a world's members:
 | Pro  | 10                    | None                                                     |
 | Team | 10 per seat           | One per seat beyond the owner's, across all their worlds |
 
-The limits are in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). An Author/GM in several of the owner's worlds takes one seat. Members who joined while billing was off, and those who were members when billing started, are grandfathered: they never count toward a limit and never become read-only, until the owner changes their role.
+The limits are in `PLAN_LIMITS` (`apps/api/src/billing/entitlements.service.ts`). An Author/GM in several of the owner's worlds takes one seat. Players who joined while billing was off, and those who were players when billing started, are grandfathered: they never count toward a limit and never become read-only, until the owner changes their role. So are Authors/GMs who joined before they needed a seat; later ones always count. When a complimentary Team plan ends while billing is off, its Authors/GMs keep editing.
 
 When a plan stops covering everyone, such as after a downgrade, the owner is emailed, and everyone stays active for 30 days. `limitNotice` on the Members page is then `{ readOnlyAfter, passed, authors, players }`, where `authors` and `players` are `{ limit, count }` for the group that is over, or null. After `readOnlyAfter`, the members over the limit become read-only: those the owner didn't choose to keep, the most recently joined first. Each member's `overLimit` is `{ kept, staysActive }` while their group is over; both are shown only to callers with admin rights. When a seat or place frees up, a read-only member takes it.
 

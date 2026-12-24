@@ -30,7 +30,12 @@ import {
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { BillingService, MAX_STORAGE_ADDON_BLOCKS } from "./billing.service";
+import {
+  BillingService,
+  type CheckoutPlan,
+  MAX_STORAGE_ADDON_BLOCKS,
+  MAX_TEAM_SEATS,
+} from "./billing.service";
 import { PlanLimitsService } from "./plan-limits.service";
 import type { BillingInterval } from "./stripe-subscription";
 import { normalizeReturnTo } from "../common/utils/return-to";
@@ -42,7 +47,27 @@ class IntervalDto {
   interval!: BillingInterval;
 }
 
+/** A number of Team seats, the owner's included. */
+class SeatsDto {
+  @IsInt()
+  @Min(1)
+  @Max(MAX_TEAM_SEATS)
+  seats!: number;
+}
+
 class CheckoutDto extends IntervalDto {
+  /** Pro when left out. */
+  @IsOptional()
+  @IsIn(["PRO", "TEAM"])
+  plan?: "PRO" | "TEAM";
+
+  /** Required for Team, and refused for Pro, which has one seat. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_TEAM_SEATS)
+  seats?: number;
+
   /**
    * The page on this site to come back to after checkout, such as the
    * new-world page the account was on. Without it the account page.
@@ -86,15 +111,15 @@ export class BillingController {
   }
 
   @Get("availability")
-  @ApiOperation({ summary: "Whether plans can be bought on this server" })
+  @ApiOperation({ summary: "Which plans can be bought on this server" })
   availability() {
-    return { checkout: this.billing.checkoutAvailable };
+    return this.billing.availability();
   }
 
   @Post("checkout")
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
-  @ApiOperation({ summary: "Start a Stripe Checkout for Pro" })
+  @ApiOperation({ summary: "Start a Stripe Checkout for Pro or Team" })
   checkout(@User() user: AuthUser, @Body() dto: CheckoutDto) {
     let returnTo: string | undefined;
     if (dto.returnTo !== undefined) {
@@ -104,7 +129,12 @@ export class BillingController {
         throw new BadRequestException("returnTo must be a path on this site.");
       }
     }
-    return this.billing.startCheckout(user.id, dto.interval, returnTo);
+    return this.billing.startCheckout(
+      user.id,
+      dto.interval,
+      checkoutPlan(dto),
+      returnTo,
+    );
   }
 
   @Post("portal")
@@ -123,11 +153,27 @@ export class BillingController {
     return this.billing.setStorageAddon(user.id, dto.blocks);
   }
 
+  @Put("seats")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "Set the number of Team seats" })
+  seats(@User() user: AuthUser, @Body() dto: SeatsDto) {
+    return this.billing.setSeats(user.id, dto.seats);
+  }
+
+  @Put("team")
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth("auth_token")
+  @ApiOperation({ summary: "Move a paid Pro plan to Team" })
+  team(@User() user: AuthUser, @Body() dto: SeatsDto) {
+    return this.billing.upgradeToTeam(user.id, dto.seats);
+  }
+
   @Put("interval")
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth("auth_token")
   @ApiOperation({
-    summary: "Switch Pro between monthly and yearly billing",
+    summary: "Switch a paid plan between monthly and yearly billing",
   })
   interval(@User() user: AuthUser, @Body() dto: IntervalDto) {
     return this.billing.changeInterval(user.id, dto.interval);
@@ -166,4 +212,17 @@ export class BillingController {
     );
     return { received: true };
   }
+}
+
+function checkoutPlan({ plan = "PRO", seats }: CheckoutDto): CheckoutPlan {
+  if (plan === "PRO") {
+    if (seats !== undefined) {
+      throw new BadRequestException("Only the Team plan has seats to choose.");
+    }
+    return { plan };
+  }
+  if (seats === undefined) {
+    throw new BadRequestException("Choose how many seats the Team plan has.");
+  }
+  return { plan, seats };
 }

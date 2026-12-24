@@ -9,6 +9,12 @@ export interface OAuthClientSettings {
   callbackUrl: string;
 }
 
+/** Prices of one Team seat; quantity is the number of seats. */
+export interface TeamPrices {
+  monthlyPrice: string;
+  yearlyPrice: string;
+}
+
 /** Stripe credentials and the prices Loreum sells (see AppConfig.stripe). */
 export interface StripeSettings {
   secretKey: string;
@@ -22,6 +28,8 @@ export interface StripeSettings {
    */
   storageAddonMonthlyPrice: string;
   storageAddonYearlyPrice: string;
+  /** Null while this server doesn't sell the Team plan. */
+  team: TeamPrices | null;
   /** Whether the key is a live-mode key; webhook events must match it. */
   livemode: boolean;
 }
@@ -229,10 +237,41 @@ export class AppConfig {
   }
 
   /**
-   * Stripe settings (see BillingService), or null when none is set. They
-   * are all or nothing, and BILLING_ENABLED=true requires them, since no one
-   * could pay otherwise. Read at startup, so a missing or malformed value
-   * stops the API with the variable's name instead of failing a checkout.
+   * The Team plan's prices, or null when neither is set: Team is then not on
+   * sale, and Pro still is. Setting only one of them is a mistake.
+   */
+  get teamPrices(): TeamPrices | null {
+    const names = {
+      monthlyPrice: "STRIPE_PRICE_TEAM_MONTHLY",
+      yearlyPrice: "STRIPE_PRICE_TEAM_YEARLY",
+    };
+    const read = (name: string) =>
+      this.configService.get<string>(name)?.trim() || null;
+    const monthlyPrice = read(names.monthlyPrice);
+    const yearlyPrice = read(names.yearlyPrice);
+    if (monthlyPrice === null && yearlyPrice === null) return null;
+    if (monthlyPrice === null || yearlyPrice === null) {
+      throw new Error(
+        `The Team prices must be set together; missing ${monthlyPrice === null ? names.monthlyPrice : names.yearlyPrice}.`,
+      );
+    }
+    for (const [name, price] of [
+      [names.monthlyPrice, monthlyPrice],
+      [names.yearlyPrice, yearlyPrice],
+    ]) {
+      if (!price!.startsWith("price_")) {
+        throw new Error(`${name} must start with price_.`);
+      }
+    }
+    return { monthlyPrice, yearlyPrice };
+  }
+
+  /**
+   * Stripe settings (see BillingService), or null when none is set. Apart
+   * from the optional Team prices (see teamPrices), they are all or nothing,
+   * and BILLING_ENABLED=true requires them, since no one could pay otherwise.
+   * Read at startup, so a missing or malformed value stops the API with the
+   * variable's name instead of failing a checkout.
    */
   get stripe(): StripeSettings | null {
     const get = (name: string) =>
@@ -256,7 +295,8 @@ export class AppConfig {
     };
     const keys = Object.keys(values) as (keyof typeof values)[];
     const missing = keys.filter((key) => values[key] === null);
-    if (missing.length === keys.length) {
+    const team = this.teamPrices;
+    if (missing.length === keys.length && team === null) {
       if (this.billing.enabled) {
         throw new Error(
           `BILLING_ENABLED=true needs the Stripe settings: ${keys.map((key) => names[key]).join(", ")}.`,
@@ -285,6 +325,7 @@ export class AppConfig {
     expectPrefix("storageAddonYearlyPrice", ["price_"]);
     return {
       ...settings,
+      team,
       livemode: /^(sk|rk)_live_/.test(settings.secretKey),
     };
   }

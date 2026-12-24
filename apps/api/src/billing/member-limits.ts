@@ -46,8 +46,8 @@ export interface MemberLimits {
 
 /**
  * Members a plan's limits apply to: active ones, and those the limits made
- * read-only, who become active again when there is room. Members who joined
- * while billing was off are grandfathered and never count.
+ * read-only, who become active again when there is room. Grandfathered
+ * members never count (see WorldMember.grandfathered).
  */
 export function limitedMembersWhere(
   ownerId: string,

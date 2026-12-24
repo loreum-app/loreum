@@ -1,3 +1,4 @@
+import type { PlanSource } from "../billing";
 import type { ProjectTheme } from "../projects";
 
 /** What a world is made for. Its rules are in WORLD_KIND_RULES. */
@@ -68,6 +69,12 @@ export interface WorldMemberView {
   role: WorldRole;
   /** The owner, or an Author/GM with admin rights. */
   isAdmin: boolean;
+  /**
+   * Whether they count toward the seats of the owner's plan: the owner and
+   * Authors/GMs, except those who joined before Authors/GMs needed a seat.
+   * Null unless the viewer has admin rights.
+   */
+  usesSeat: boolean | null;
   status: MemberStatus;
   characters: MemberCharacter[];
   /** Players' switches; always true for the owner and Authors/GMs. */
@@ -145,30 +152,32 @@ export interface WorldInviteView {
   createdBy: string;
 }
 
-/**
- * How many Authors/GMs and players the owner's plan allows. Limits are null
- * while billing is off, when none applies.
- */
+/** How many Authors/GMs and players the owner's plan allows. */
 export interface MemberAllowance {
   billingEnabled: boolean;
   plan: "FREE" | "PRO" | "TEAM";
-  /**
-   * Whether the Team plan is available yet. Until it is, no plan includes
-   * Authors/GMs besides the owner.
-   */
+  /** Where the plan comes from. */
+  planSource: PlanSource;
+  /** How often a plan bought through Stripe is billed; null for any other. */
+  billingInterval: "month" | "year" | null;
+  /** Whether the owner has the Team plan or could buy it on this server. */
   teamPlanAvailable: boolean;
-  /** Whether the owner can add Authors/GMs besides themselves now (Team only). */
+  /**
+   * Whether the owner's plan has seats for other Authors/GMs. While billing
+   * is off, only a complimentary Team plan does.
+   */
   includesAuthors: boolean;
   /**
-   * Author/GM seats across all of the owner's worlds: the owner's paid seats
-   * minus the owner's own. Null total means no limit. Author/GM invite links
-   * hold no seat: accepting one needs a free seat unless the person is
-   * already an Author/GM in another of the owner's worlds.
+   * Author/GM seats across all of the owner's worlds: the plan's seats
+   * minus the owner's own. `used` can exceed `total` after the plan loses
+   * seats. Author/GM invite links hold no seat: accepting one needs a free
+   * seat unless the person already takes one in another of the owner's
+   * worlds.
    */
-  authorSeats: { used: number; total: number | null };
+  authorSeats: { used: number; total: number };
   /**
    * Players in this world. `held` counts the unused places of live player
-   * invite links. Null limit means no limit.
+   * invite links. Null limit means no limit, as while billing is off.
    */
   players: { used: number; held: number; limit: number | null };
 }

@@ -51,17 +51,22 @@ export function freePlayerPlaces(allowance: MemberAllowance): number | null {
   return limit === null ? null : Math.max(0, limit - used - held);
 }
 
-/** Author/GM seats not taken by a member, or null for no limit. */
-export function freeAuthorSeats(allowance: MemberAllowance): number | null {
+/** Seats of the owner's plan that nobody takes. */
+export function freeAuthorSeats(allowance: MemberAllowance): number {
   const { used, total } = allowance.authorSeats;
-  if (!allowance.includesAuthors) return 0;
-  return total === null ? null : Math.max(0, total - used);
+  return Math.max(0, total - used);
+}
+
+/** The plan's seats as the page counts them, with the owner's own. */
+export function planSeats(allowance: MemberAllowance) {
+  const { used, total } = allowance.authorSeats;
+  return { used: used + 1, total: total + 1 };
 }
 
 /**
  * Invites one email address. Loreum emails the link when the server sends
- * email to users, and the link is shown to copy after it is made. Once the Team plan is available the
- * owner can invite Authors/GMs as well as players.
+ * email to users, and the link is shown to copy after it is made. An owner
+ * whose plan has seats can invite Authors/GMs as well as players.
  */
 export function InviteDialog({
   open,
@@ -69,6 +74,7 @@ export function InviteDialog({
   data,
   allowance,
   characters,
+  addSeat,
   onCreated,
 }: {
   open: boolean;
@@ -77,6 +83,8 @@ export function InviteDialog({
   /** The owner's plan limits; only admins invite, and only they get them. */
   allowance: MemberAllowance;
   characters: Entity[];
+  /** The button that adds a seat, for an owner who pays for Team. */
+  addSeat: React.ReactNode;
   onCreated: () => void;
 }) {
   const { world, viewer } = data;
@@ -96,8 +104,8 @@ export function InviteDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // An Author/GM invite holds no seat, so it can be made while every seat is
-  // taken; only someone who already has a seat can accept it then.
+  // While every seat is taken, the API still accepts the address of someone
+  // who has one already, so the form stays open.
   const ready =
     role === "PLAYER"
       ? places === null || places > 0
@@ -196,8 +204,8 @@ export function InviteDialog({
               !allowance.teamPlanAvailable
                 ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Arrives with the Team plan.`
                 : canInviteAuthors
-                  ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Uses a paid seat.${seats === null ? "" : allowance.includesAuthors ? ` ${seats} of ${allowance.authorSeats.total} seats free.` : " Needs the Team plan."}`
-                  : `Only the owner can invite ${author}s, because each one uses a paid seat.`,
+                  ? `Edits the whole world and sees everything hidden from ${player.toLowerCase()}s. Uses a seat.${allowance.includesAuthors ? ` ${seats} of ${planSeats(allowance).total} seats free.` : " Needs the Team plan."}`
+                  : `Only the owner can invite ${author}s, because each one uses a seat.`,
               !canInviteAuthors,
             )}
           </fieldset>
@@ -216,15 +224,16 @@ export function InviteDialog({
             </p>
           )}
           {role === "AUTHOR" && allowance.includesAuthors && seats === 0 && (
-            <p
+            <div
               data-testid="seat-note"
-              className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"
+              className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"
             >
-              All {allowance.authorSeats.total} {author} seats are in use. Only
-              someone who is already {withArticle(author)} in another of your
-              worlds can accept this invite until a seat is free. You can add a
-              seat from your account page.
-            </p>
+              <p>
+                Every seat is taken. Until one is free, you can only invite
+                someone who already uses a seat in another of your worlds.
+              </p>
+              {addSeat}
+            </div>
           )}
 
           {ready && (

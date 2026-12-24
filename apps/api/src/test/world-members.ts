@@ -16,9 +16,9 @@ export type Member = Session & { memberId: string };
 type Method = "get" | "post" | "patch" | "put" | "delete";
 
 /**
- * Adds an Author/GM to a world directly, as members who joined before
- * Authors/GMs waited for the Team plan (TEAM_PLAN_AVAILABLE). Like joining
- * by invite, the member is grandfathered while billing is off.
+ * Adds an Author/GM to a world directly, whatever the owner's plan. While
+ * billing is off the member is grandfathered, like those who joined before
+ * Authors/GMs needed a seat.
  */
 export async function addAuthor(
   prisma: PrismaService,

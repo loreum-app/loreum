@@ -122,7 +122,7 @@ export class PlanLimitsService implements OnApplicationBootstrap {
 
   /**
    * Records the moment billing first starts and grandfathers every world
-   * that exists then. Does nothing once billing has started before.
+   * and player that exists then. Does nothing once billing has started before.
    *
    * Every API process with billing on runs this before it serves requests,
    * so the first one to insert the row knows that no process has yet created
@@ -146,14 +146,16 @@ export class PlanLimitsService implements OnApplicationBootstrap {
         where: { grandfathered: false },
         data: { grandfathered: true },
       });
-      // Members who joined while billing was off are grandfathered the same
-      // way, including any a release without the column added.
-      const members = await tx.worldMember.updateMany({
-        where: { grandfathered: false },
+      // Players who joined while billing was off are grandfathered the same
+      // way, including any a release without the column added. Authors/GMs
+      // are left as they are: those who joined on a complimentary Team plan
+      // took one of its seats, and keep counting against the plan.
+      const players = await tx.worldMember.updateMany({
+        where: { grandfathered: false, role: "PLAYER" },
         data: { grandfathered: true },
       });
       this.logger.log(
-        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} and ${members.count} member${members.count === 1 ? "" : "s"} from while it was off as grandfathered`,
+        `Billing started; marked ${count} more world${count === 1 ? "" : "s"} and ${players.count} player${players.count === 1 ? "" : "s"} from while it was off as grandfathered`,
       );
     });
   }

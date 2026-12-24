@@ -31,6 +31,8 @@ const STRIPE_ENV = {
   STRIPE_PRICE_PRO_YEARLY: "price_pro_year",
   STRIPE_PRICE_STORAGE_ADDON: "price_storage",
   STRIPE_PRICE_STORAGE_ADDON_YEARLY: "price_storage_year",
+  STRIPE_PRICE_TEAM_MONTHLY: "price_team_month",
+  STRIPE_PRICE_TEAM_YEARLY: "price_team_year",
 };
 // 2027-01-15T00:00:00Z
 const PERIOD_END = 1_799_971_200;
@@ -40,6 +42,8 @@ interface FakeSubscription {
   customer: string;
   status: Stripe.Subscription["status"];
   price: string;
+  /** The plan item's quantity, which is Team's seats; 1 unless set. */
+  seats?: number;
   storageBlocks?: number;
   /** The add-on's price; the monthly one unless set. */
   storagePrice?: string;
@@ -71,7 +75,7 @@ function stripeSubscription(fake: FakeSubscription): Stripe.Subscription {
     items: {
       object: "list",
       data: [
-        item(`si_${fake.id}_plan`, fake.price, 1),
+        item(`si_${fake.id}_plan`, fake.price, fake.seats ?? 1),
         ...(fake.storageBlocks
           ? [
               item(
@@ -111,7 +115,7 @@ describe("Stripe billing (integration)", () => {
   });
 
   beforeEach(async () => {
-    process.env.BILLING_ENABLED = "true";
+    Object.assign(process.env, STRIPE_ENV);
     await cleanDatabase(prisma);
     const auth = await createAuthenticatedUser(prisma, module, {
       email: "writer@example.test",
@@ -215,6 +219,65 @@ describe("Stripe billing (integration)", () => {
         client_reference_id: userId,
       },
     }).expect(200);
+  }
+
+  /** Stripe takes every subscription update and its payment succeeds. */
+  function stripeAppliesUpdates() {
+    return vi.spyOn(stripe.subscriptions, "update").mockImplementation((async (
+      id: string,
+      params: Stripe.SubscriptionUpdateParams,
+    ) => {
+      const fake = stripeSide.get(id)!;
+      for (const item of params.items!) {
+        if (item.id === `si_${id}_plan`) {
+          fake.price = item.price ?? fake.price;
+          fake.seats = item.quantity ?? fake.seats;
+        } else if (item.deleted) {
+          fake.storageBlocks = 0;
+        } else {
+          fake.storageBlocks = item.quantity!;
+          fake.storagePrice = item.price!;
+        }
+      }
+      return stripeSubscription(fake);
+    }) as unknown as typeof stripe.subscriptions.update);
+  }
+
+  function put(path: string, body: object) {
+    return request(app.getHttpServer())
+      .put(`/v1/billing${path}`)
+      .set("Cookie", cookie)
+      .set("x-csrf-token", csrfToken)
+      .send(body);
+  }
+
+  /** The account pays for Team with `seats`, on the monthly plan. */
+  async function onTeam(seats: number) {
+    stripeSide.set("sub_1", {
+      id: "sub_1",
+      customer: "cus_writer",
+      status: "active",
+      price: "price_team_month",
+      seats,
+      userId,
+    });
+    await subscriptionEvent("customer.subscription.created").expect(200);
+  }
+
+  /** A person who edits one of the account's worlds, using a seat. */
+  async function addAuthors(names: string[]) {
+    const world = await prisma.project.create({
+      data: { name: "Saltmere", slug: "saltmere", ownerId: userId },
+    });
+    for (const name of names) {
+      const { user } = await createAuthenticatedUser(prisma, module, {
+        email: `${name}@example.test`,
+        name,
+      });
+      await prisma.worldMember.create({
+        data: { projectId: world.id, userId: user.id, role: "AUTHOR" },
+      });
+    }
   }
 
   function subscriptionEvent(
@@ -340,13 +403,13 @@ describe("Stripe billing (integration)", () => {
       });
     });
 
-    it("sends an account that already pays to the portal instead", async () => {
+    it("sends an account that already pays to its account page instead", async () => {
       await completeCheckout();
 
       const res = await post("/checkout", { interval: "year" }).expect(409);
 
       expect(res.body.message).toBe(
-        "You already have a paid plan. Change it with Manage billing on your account page.",
+        "You already have a paid plan. Change it on your account page.",
       );
     });
 
@@ -363,7 +426,7 @@ describe("Stripe billing (integration)", () => {
         .get("/v1/billing/availability")
         .expect(200);
 
-      expect(availability.body).toEqual({ checkout: false });
+      expect(availability.body).toEqual({ checkout: false, team: false });
       expect(stripe.customers.create).not.toHaveBeenCalled();
     });
   });
@@ -403,6 +466,7 @@ describe("Stripe billing (integration)", () => {
         plan: "PRO",
         effectivePlan: "PRO",
         subscription: {
+          plan: "PRO",
           status: "ACTIVE",
           billingInterval: "month",
           currentPeriodEnd: "2027-01-15T00:00:00.000Z",
@@ -528,6 +592,7 @@ describe("Stripe billing (integration)", () => {
       expect([summary.effectivePlan, summary.subscription]).toEqual([
         "PRO",
         {
+          plan: "PRO",
           status: "ACTIVE",
           billingInterval: "month",
           currentPeriodEnd: "2027-01-15T00:00:00.000Z",
@@ -772,6 +837,201 @@ describe("Stripe billing (integration)", () => {
     });
   });
 
+  describe("Team", () => {
+    it("opens a checkout for the chosen number of seats", async () => {
+      await post("/checkout", {
+        plan: "TEAM",
+        seats: 3,
+        interval: "year",
+      }).expect(201);
+
+      expect(stripe.checkout.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          line_items: [{ price: "price_team_year", quantity: 3 }],
+          automatic_tax: { enabled: true },
+        }),
+      );
+    });
+
+    it.each([
+      { plan: "TEAM", interval: "month" },
+      { plan: "TEAM", interval: "month", seats: 0 },
+      { plan: "TEAM", interval: "month", seats: 1.5 },
+      { plan: "PRO", interval: "month", seats: 3 },
+    ])("refuses the checkout %o", async (body) => {
+      await post("/checkout", body).expect(400);
+
+      expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it("is not sold without its prices, while Pro still is", async () => {
+      delete process.env.STRIPE_PRICE_TEAM_MONTHLY;
+      delete process.env.STRIPE_PRICE_TEAM_YEARLY;
+
+      const res = await post("/checkout", {
+        plan: "TEAM",
+        seats: 2,
+        interval: "month",
+      }).expect(409);
+      expect(res.body.message).toBe("The Team plan isn't on sale here.");
+      const availability = await request(app.getHttpServer())
+        .get("/v1/billing/availability")
+        .expect(200);
+      expect(availability.body).toEqual({ checkout: true, team: false });
+      await post("/checkout", { interval: "month" }).expect(201);
+    });
+
+    it("gives the account its paid seats once Stripe reports them", async () => {
+      await onTeam(3);
+
+      const summary = await billingSummary();
+      expect([
+        summary.plan,
+        summary.teamSeats,
+        summary.subscription.plan,
+        summary.imageStorage.limitBytes,
+      ]).toEqual(["TEAM", { used: 1, total: 3 }, "TEAM", 75 * GB]);
+    });
+
+    it("moves a Pro subscription to Team at its own interval, charged at once", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      const res = await put("/team", { seats: 2 }).expect(200);
+
+      expect(update).toHaveBeenCalledExactlyOnceWith("sub_1", {
+        items: [
+          { id: "si_sub_1_plan", price: "price_team_month", quantity: 2 },
+        ],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([res.body.plan, res.body.teamSeats]).toEqual([
+        "TEAM",
+        { used: 1, total: 2 },
+      ]);
+    });
+
+    it("changes nothing when an account already on Team asks to move to it", async () => {
+      await onTeam(2);
+      const update = stripeAppliesUpdates();
+
+      const res = await put("/team", { seats: 5 }).expect(409);
+
+      expect(res.body.message).toBe(
+        "You're already on the Team plan. Change its number of seats instead.",
+      );
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("adds a seat, invoiced at once", async () => {
+      await onTeam(2);
+      const update = stripeAppliesUpdates();
+
+      const res = await put("/seats", { seats: 3 }).expect(200);
+
+      expect(update).toHaveBeenCalledExactlyOnceWith("sub_1", {
+        items: [{ id: "si_sub_1_plan", quantity: 3 }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect(res.body.teamSeats).toEqual({ used: 1, total: 3 });
+    });
+
+    it("keeps the seats the account has when the payment for more fails", async () => {
+      await onTeam(2);
+      vi.spyOn(stripe.subscriptions, "update").mockResolvedValue(
+        stripeSubscription({
+          ...stripeSide.get("sub_1")!,
+          pendingUpdate: true,
+        }) as Stripe.Response<Stripe.Subscription>,
+      );
+
+      await put("/seats", { seats: 3 }).expect(402);
+
+      expect((await billingSummary()).teamSeats).toEqual({ used: 1, total: 2 });
+    });
+
+    it("removes a free seat with a credit, and refuses to go below the seats in use", async () => {
+      await onTeam(4);
+      await addAuthors(["ravi", "priya"]);
+      const update = stripeAppliesUpdates();
+
+      const res = await put("/seats", { seats: 3 }).expect(200);
+      expect(res.body.teamSeats).toEqual({ used: 3, total: 3 });
+      expect(update).toHaveBeenCalledExactlyOnceWith("sub_1", {
+        items: [{ id: "si_sub_1_plan", quantity: 3 }],
+        proration_behavior: "create_prorations",
+      });
+
+      const refused = await put("/seats", { seats: 2 }).expect(409);
+      expect(refused.body.message).toBe(
+        "3 seats are in use, counting yours. Remove someone from your worlds before you remove a seat.",
+      );
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+
+    it("makes a read-only author active as soon as a seat is added", async () => {
+      await onTeam(2);
+      await addAuthors(["ravi", "priya"]);
+      await prisma.worldMember.updateMany({
+        where: { user: { email: "priya@example.test" } },
+        data: { status: "READ_ONLY", statusReason: "plan_limit" },
+      });
+      stripeAppliesUpdates();
+
+      await put("/seats", { seats: 3 }).expect(200);
+
+      expect(
+        await prisma.worldMember.count({ where: { status: "ACTIVE" } }),
+      ).toBe(2);
+    });
+
+    it("keeps the seats when billing switches to yearly", async () => {
+      await onTeam(3);
+      const update = stripeAppliesUpdates();
+
+      const res = await put("/interval", { interval: "year" }).expect(200);
+
+      expect(update).toHaveBeenCalledExactlyOnceWith("sub_1", {
+        items: [{ id: "si_sub_1_plan", price: "price_team_year", quantity: 3 }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      expect([
+        res.body.teamSeats.total,
+        res.body.subscription.billingInterval,
+      ]).toEqual([3, "year"]);
+    });
+
+    it("sells storage blocks on Team", async () => {
+      await onTeam(2);
+      stripeAppliesUpdates();
+
+      const res = await put("/storage-addon", { blocks: 1 }).expect(200);
+
+      expect(res.body.imageStorage.limitBytes).toBe(60 * GB);
+    });
+
+    it("has no seats to change on Pro", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      const res = await put("/seats", { seats: 2 }).expect(409);
+
+      expect(res.body.message).toBe("Seats need the Team plan.");
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("can't change seats while billing is off", async () => {
+      await onTeam(2);
+      delete process.env.BILLING_ENABLED;
+
+      await put("/seats", { seats: 3 }).expect(404);
+      await put("/team", { seats: 3 }).expect(404);
+    });
+  });
+
   describe("storage add-on", () => {
     function putBlocks(blocks: number) {
       return request(app.getHttpServer())
@@ -779,28 +1039,6 @@ describe("Stripe billing (integration)", () => {
         .set("Cookie", cookie)
         .set("x-csrf-token", csrfToken)
         .send({ blocks });
-    }
-
-    function stripeAppliesUpdates() {
-      return vi
-        .spyOn(stripe.subscriptions, "update")
-        .mockImplementation((async (
-          id: string,
-          params: Stripe.SubscriptionUpdateParams,
-        ) => {
-          const fake = stripeSide.get(id)!;
-          for (const item of params.items!) {
-            if (item.id === `si_${id}_plan`) {
-              fake.price = item.price!;
-            } else if (item.deleted) {
-              fake.storageBlocks = 0;
-            } else {
-              fake.storageBlocks = item.quantity!;
-              fake.storagePrice = item.price!;
-            }
-          }
-          return stripeSubscription(fake);
-        }) as unknown as typeof stripe.subscriptions.update);
     }
 
     it("adds storage blocks, invoiced at once and granted once paid", async () => {
@@ -901,7 +1139,7 @@ describe("Stripe billing (integration)", () => {
 
       expect(update).toHaveBeenCalledWith("sub_1", {
         items: [
-          { id: "si_sub_1_plan", price: "price_pro_year" },
+          { id: "si_sub_1_plan", price: "price_pro_year", quantity: 1 },
           { id: "si_sub_1_storage", price: "price_storage_year", quantity: 3 },
         ],
         proration_behavior: "always_invoice",
@@ -930,7 +1168,7 @@ describe("Stripe billing (integration)", () => {
 
     it("is not offered on Free", async () => {
       const res = await putBlocks(1).expect(409);
-      expect(res.body.message).toBe("This needs a Pro plan.");
+      expect(res.body.message).toBe("This needs a paid plan.");
     });
   });
 });

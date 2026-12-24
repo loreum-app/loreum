@@ -59,6 +59,7 @@ function person(
     email: `${overrides.userId}@example.com`,
     avatarUrl: null,
     isAdmin: overrides.role === "OWNER",
+    usesSeat: overrides.role !== "PLAYER",
     status: "ACTIVE",
     characters: [],
     abilities: { comment: true, partyNotes: true, connectAi: false },
@@ -97,6 +98,8 @@ function membersResponse(
       ? {
           billingEnabled: true,
           plan: "TEAM",
+          planSource: "paid",
+          billingInterval: "month",
           teamPlanAvailable: true,
           includesAuthors: true,
           authorSeats: { used: 2, total: 2 },
@@ -146,7 +149,7 @@ describe("MembersPanel", () => {
           .map((cell) => cell.textContent),
       ),
     ).toEqual([["Owner"], ["GM"], ["GM"], ["Player"]]);
-    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    expect(screen.getByText("3 of 3")).toBeInTheDocument();
     expect(screen.getByText("1 of 30")).toBeInTheDocument();
     expect(screen.getByText("Kael")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Invite" })).toBeInTheDocument();
@@ -344,7 +347,9 @@ describe("MembersPanel", () => {
     await screen.findByRole("table");
     expect(screen.getAllByText("Author")).toHaveLength(2);
     expect(screen.getByText("Reader")).toBeInTheDocument();
-    expect(screen.getByText("Author seats")).toBeInTheDocument();
+    expect(
+      screen.getByText(/so is each Author in any of your worlds/),
+    ).toBeInTheDocument();
   });
 
   const SAM_INVITE: WorldInviteView = {
@@ -560,7 +565,7 @@ describe("MembersPanel", () => {
     vi.unstubAllGlobals();
   });
 
-  it("lets the owner make a GM link while every seat is taken, saying who can accept it", async () => {
+  it("tells the owner while every seat is taken whom they can still invite, and offers another seat", async () => {
     serve(membersResponse({ userId: "dana", role: "OWNER", isAdmin: true }));
     renderPanel();
 
@@ -569,11 +574,195 @@ describe("MembersPanel", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
 
     expect(within(dialog).getByTestId("seat-note")).toHaveTextContent(
-      "All 2 GM seats are in use. Only someone who is already a GM in another of your worlds can accept this invite until a seat is free.",
+      "Every seat is taken. Until one is free, you can only invite someone who already uses a seat in another of your worlds.",
     );
+    expect(
+      within(dialog).getByRole("button", { name: "Add a seat" }),
+    ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("button", { name: "Send invite" }),
     ).toBeInTheDocument();
+  });
+
+  describe("the Team plan's seats", () => {
+    const asOwner = { userId: "dana", role: "OWNER", isAdmin: true } as const;
+    const teamPlan = (
+      allowance: Partial<NonNullable<WorldMembersResponse["allowance"]>>,
+      overrides: Partial<WorldMembersResponse> = {},
+      viewer: WorldMembersResponse["viewer"] = asOwner,
+    ): WorldMembersResponse => {
+      const response = membersResponse(viewer, overrides);
+      return {
+        ...response,
+        allowance: { ...response.allowance!, ...allowance },
+      };
+    };
+    it("adds a seat after showing the new price, then loads the page again", async () => {
+      let total = 2;
+      mockedApi.mockImplementation(async (path, options) => {
+        if (path === "/billing/seats") {
+          total = JSON.parse(String(options?.body)).seats - 1;
+          return undefined;
+        }
+        if (path === "/projects/saltmere/members") {
+          return teamPlan({ authorSeats: { used: 2, total } });
+        }
+        return [];
+      });
+      renderPanel();
+      expect(await screen.findByText("$36 a month")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Remove a seat" }),
+      ).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Add a seat" }));
+      const dialog = await screen.findByRole("dialog", { name: "Add a seat?" });
+      expect(dialog).toHaveTextContent(
+        "Your plan goes from $36 a month to $48 a month, plus tax.",
+      );
+      expect(
+        mockedApi.mock.calls.some(([path]) => path === "/billing/seats"),
+      ).toBe(false);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add seat" }));
+
+      expect(await screen.findByText("$48 a month")).toBeInTheDocument();
+      expect(screen.getByText("3 of 4")).toBeInTheDocument();
+      expect(
+        mockedApi.mock.calls.filter(([path]) => path === "/billing/seats"),
+      ).toEqual([
+        [
+          "/billing/seats",
+          { method: "PUT", body: JSON.stringify({ seats: 4 }) },
+        ],
+      ]);
+    });
+
+    it("prices a yearly plan by the year and removes a free seat", async () => {
+      mockedApi.mockImplementation(async (path) =>
+        path === "/projects/saltmere/members"
+          ? teamPlan({
+              billingInterval: "year",
+              authorSeats: { used: 2, total: 3 },
+            })
+          : [],
+      );
+      renderPanel();
+      expect(await screen.findByText("$480 a year")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove a seat" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(
+        "Your plan goes from $480 a year to $360 a year",
+      );
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove seat" }),
+      );
+
+      await waitFor(() =>
+        expect(mockedApi).toHaveBeenCalledWith("/billing/seats", {
+          method: "PUT",
+          body: JSON.stringify({ seats: 3 }),
+        }),
+      );
+    });
+
+    it("shows a complimentary plan's seats with no price or seat buttons", async () => {
+      serve(
+        teamPlan(
+          {
+            billingEnabled: false,
+            planSource: "complimentary",
+            billingInterval: null,
+            authorSeats: { used: 1, total: 2 },
+            players: { used: 1, held: 0, limit: null },
+          },
+          { members: [DANA, RAVI, { ...PRIYA, usesSeat: false }, MIRA] },
+        ),
+      );
+      const { container } = renderPanel();
+
+      expect(await screen.findByText("2 of 3")).toBeInTheDocument();
+      expect(
+        screen.getByText("This plan is complimentary."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "1 GM here joined before seats were counted and doesn't use one.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /a seat/ })).toBeNull();
+      expect(container).not.toHaveTextContent("$");
+    });
+
+    it("offers no seat button for a complimentary plan whose seats are all taken", async () => {
+      serve(
+        teamPlan({
+          billingEnabled: false,
+          planSource: "complimentary",
+          billingInterval: null,
+        }),
+      );
+      renderPanel();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("radio", { name: /^GM/ }));
+
+      expect(within(dialog).getByTestId("seat-note")).toHaveTextContent(
+        "Every seat is taken.",
+      );
+      expect(
+        within(dialog).queryByRole("button", { name: "Add a seat" }),
+      ).toBeNull();
+    });
+
+    it("shows a GM with admin rights the seats without the owner's buttons", async () => {
+      serve(
+        teamPlan({}, {}, { userId: "ravi", role: "AUTHOR", isAdmin: true }),
+      );
+      renderPanel();
+
+      expect(await screen.findByText("3 of 3")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /a seat/ })).toBeNull();
+      expect(
+        screen.getByText(/Dana is one seat, and so is each GM/),
+      ).toBeInTheDocument();
+    });
+
+    it.each([
+      ["STORY", "Author", "Readers"],
+      ["VIDEO_GAME", "Designer", "Readers"],
+    ] as const)(
+      "names the roles of a %s world in the plan",
+      async (kind, author, players) => {
+        serve(
+          teamPlan({}, { world: { slug: "saltmere", name: "Saltmere", kind } }),
+        );
+        renderPanel();
+
+        expect(
+          await screen.findByText(
+            `You are one seat, and so is each ${author} in any of your worlds. A seat is $12 a month, plus tax. ${players} are free.`,
+          ),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("says a removed GM's seat stays on the bill only when the owner pays for it", async () => {
+      serve(teamPlan({ planSource: "complimentary", billingInterval: null }));
+      renderPanel();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Actions for Ravi Menon" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "Remove from world" }),
+      );
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("Their seat becomes free");
+      expect(dialog).not.toHaveTextContent("bill");
+    });
   });
 
   describe("before the Team plan is available", () => {
@@ -584,6 +773,8 @@ describe("MembersPanel", () => {
           allowance: {
             billingEnabled: false,
             plan: "FREE",
+            planSource: "free",
+            billingInterval: null,
             teamPlanAvailable: false,
             includesAuthors: false,
             authorSeats: { used: 2, total: 0 },
