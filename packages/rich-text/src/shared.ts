@@ -49,8 +49,8 @@ export function sharedDocumentExtensions({
  * Makes `fragment` hold `doc`, a document of the shared schema read from
  * Markdown. Only what differs is written, down to the words, so what other
  * authors change at the same time is kept, and a secret section's element is
- * only ever used for the section with its id. Empty paragraphs, which
- * Markdown can't hold, stay. Of equal blocks in a row the first ones stay.
+ * only ever used for the section with its id. Empty paragraphs and the line
+ * breaks that Markdown can't hold stay. Of equal blocks in a row the first ones stay.
  *
  * What the fragment has and `doc` doesn't is deleted, so use this only for a
  * document that nobody has open, such as a new one, and outsideWriteUpdate
@@ -59,7 +59,7 @@ export function sharedDocumentExtensions({
  */
 export function writeSharedDocument(fragment: XmlFragment, doc: PMNode): void {
   assertShareable(doc);
-  writeShared(fragment, doc, { keepEmptyParagraphs: true });
+  writeShared(fragment, doc, { fromMarkdown: true });
 }
 
 /**

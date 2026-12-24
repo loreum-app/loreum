@@ -211,6 +211,44 @@ describe("an outside write while an author is typing", () => {
     expect(save(shared, snapshot).text).toBe("One\n\nhello\n\nTwo\n\nThree");
   });
 
+  it.each([
+    ["another paragraph", "One\n\nTwo!", "One\\\nmore\n\nTwo!"],
+    ["the same paragraph", "Not one\n\nTwo", "Not one\\\nmore\n\nTwo"],
+    ["the blocks around it", "New\n\nOne\n\nTwo", "New\n\nOne\\\nmore\n\nTwo"],
+  ])(
+    "keeps a line break that an author just made at the end of a line, when it changes %s",
+    (_, changed, saved) => {
+      const { snapshot, state } = store("One\n\nTwo");
+      const { editor, shared } = join(state);
+      editor.commands.setTextSelection(after(editor, "One"));
+      editor.commands.setHardBreak();
+      const update = outsideWrite(Y.encodeStateAsUpdate(shared), changed);
+      Y.applyUpdate(shared, update);
+      editor.commands.insertContent("more");
+      expect(save(shared, snapshot).text).toBe(saved);
+    },
+  );
+
+  it.each([
+    ["a table cell", "| one two |\n| - |\n\nEnd", "| one two |\n| - |\n\nEnd!"],
+    ["a small heading", "### one two\n\nEnd", "### one two\n\nEnd!"],
+  ])(
+    "keeps a line break in %s, which is saved as a space",
+    (_, before, changed) => {
+      const { state } = store(before);
+      const { editor, shared } = join(state);
+      const at = after(editor, "one");
+      editor.commands.insertContentAt(
+        { from: at, to: at + 1 },
+        { type: "hardBreak" },
+      );
+      const update = outsideWrite(Y.encodeStateAsUpdate(shared), changed);
+      Y.applyUpdate(shared, update);
+      expect(find(editor, "hardBreak")).toBe(at);
+      expect(editor.state.doc.textContent).toBe("onetwoEnd!");
+    },
+  );
+
   it("adds an outside change once when two servers write it from one state", () => {
     const { snapshot, state } = store("One\n\nTwo");
     const { editor, shared } = join(state);

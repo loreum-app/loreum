@@ -1,4 +1,4 @@
-import type { Node as PMNode, Schema } from "@tiptap/pm/model";
+import { Fragment, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import {
   prosemirrorToYXmlFragment,
   updateYFragment,
@@ -13,6 +13,7 @@ import {
 } from "yjs";
 import { matchBlocks } from "./block-matching.js";
 import { MARK_ATTRIBUTES } from "./inline-marks.js";
+import { asReadBack } from "./markdown.js";
 import { gapsBetween, matchSame, type Pair } from "./sequence-matching.js";
 import { readElement, runsOf, type TextRun } from "./shared-content.js";
 import { diffText, placeBefore, wordTokens } from "./text-diff.js";
@@ -36,10 +37,11 @@ export interface WriteOptions {
   /** The nodes the elements stood for before, when the caller knows them. */
   meta?: BindingMetadata;
   /**
-   * Leaves empty paragraphs between blocks where they are. Markdown can't
-   * hold them, so a text read from Markdown says nothing about them.
+   * The content was read from Markdown, which can't hold everything. Empty
+   * paragraphs between blocks, and line breaks that were saved as nothing or
+   * as a space, stay where they are.
    */
-  keepEmptyParagraphs?: boolean;
+  fromMarkdown?: boolean;
 }
 
 type SharedNode = XmlElement | XmlText;
@@ -49,14 +51,14 @@ interface Writer {
   transaction: Transaction;
   schema: Schema;
   meta: BindingMetadata;
-  keepEmptyParagraphs: boolean;
+  fromMarkdown: boolean;
 }
 
 /** Makes `parent`, which must be part of a document, hold `node`'s content. */
 export function writeShared(
   parent: XmlFragment,
   node: PMNode,
-  { meta, keepEmptyParagraphs = false }: WriteOptions = {},
+  { meta, fromMarkdown = false }: WriteOptions = {},
 ): void {
   const { doc } = parent;
   if (!doc) throw new Error("The fragment must belong to a Yjs document");
@@ -67,7 +69,7 @@ export function writeShared(
     if (child instanceof XmlElement) readElement(child, schema, used.mapping);
   doc.transact((transaction) => {
     writeBlocks(
-      { doc, transaction, schema, meta: used, keepEmptyParagraphs },
+      { doc, transaction, schema, meta: used, fromMarkdown },
       parent,
       node,
     );
@@ -104,28 +106,45 @@ function isInvisible(parent: PMNode, child: PMNode, index: number): boolean {
   return !["tableCell", "tableHeader"].includes(parent.type.name);
 }
 
+interface Block {
+  shared: XmlElement;
+  node: PMNode;
+  /** The node as the text that is written would have it if it is unchanged. */
+  saved: PMNode;
+}
+
+/** `line` with the line breaks at the end of `before`. */
+function withLastBreaks(line: PMNode, before: PMNode): PMNode {
+  const breaks: PMNode[] = [];
+  for (let i = before.childCount - 1; i >= 0; i--) {
+    const child = before.child(i);
+    if (child.type.name !== "hardBreak") break;
+    breaks.push(child);
+  }
+  return line.copy(line.content.append(Fragment.from(breaks)));
+}
+
 function writeBlocks(writer: Writer, parent: XmlFragment, node: PMNode) {
   const { schema, meta } = writer;
-  let before: { shared: XmlElement; node: PMNode }[] = [];
+  let before: Block[] = [];
   for (const child of parent.toArray()) {
-    if (child instanceof XmlElement)
-      before.push({
-        shared: child,
-        node: readElement(child, schema, meta.mapping),
-      });
-    else remove(writer, child as SharedNode);
+    if (child instanceof XmlElement) {
+      const block = readElement(child, schema, meta.mapping);
+      const saved = writer.fromMarkdown ? asReadBack(block, node) : block;
+      before.push({ shared: child, node: block, saved });
+    } else remove(writer, child as SharedNode);
   }
   const { length } = before;
   let after = [...node.content.content];
-  if (writer.keepEmptyParagraphs) {
+  if (writer.fromMarkdown) {
     const visible = (child: PMNode, i: number) => !isInvisible(node, child, i);
-    before = before.filter((child, i) => visible(child.node, i));
+    before = before.filter((child, i) => visible(child.saved, i));
     const shown = after.filter(visible);
     // An empty text still needs a paragraph, unless one stays.
     if (shown.length || before.length < length) after = shown;
   }
 
-  const nodes = before.map((child) => child.node);
+  const nodes = before.map((child) => child.saved);
   const pairs = new Map(
     matchBlocks(nodes, after, {
       inColumns:
@@ -139,7 +158,8 @@ function writeBlocks(writer: Writer, parent: XmlFragment, node: PMNode) {
   let previous: XmlElement | null = null;
   after.forEach((child, i) => {
     const pair = pairs.get(i);
-    if (pair) updateElement(writer, pair.shared, pair.node, child);
+    if (pair && (pair.saved === pair.node || !pair.saved.eq(child)))
+      updateElement(writer, pair.shared, pair.node, child);
     previous = pair?.shared ?? insertNode(writer, parent, previous, child);
   });
 }
@@ -158,8 +178,10 @@ function updateElement(
     else element.setAttribute(name, value as string);
   }
   if (before.content.eq(after.content)) return;
-  if (after.isTextblock) writeInline(writer, element, after);
-  else writeBlocks(writer, element, after);
+  if (after.isTextblock) {
+    const line = writer.fromMarkdown ? withLastBreaks(after, before) : after;
+    writeInline(writer, element, line);
+  } else writeBlocks(writer, element, after);
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

@@ -838,6 +838,13 @@ function withPlainBreaks(node: PMNode): PMNode {
     : node.copy(Fragment.from(children));
 }
 
+/**
+ * What saving and reading makes of `block`, a child of `parent`, apart from the
+ * body of a secret section. It has no line break at the end of a line.
+ */
+export const asReadBack = (block: PMNode, parent: PMNode): PMNode =>
+  withPlainBreaks(writableWithin(block, parent));
+
 /** The words of `blocks` with all that is not text, and nothing on marks. */
 function wordsOf(blocks: readonly PMNode[]): string {
   const parts: string[] = [];
