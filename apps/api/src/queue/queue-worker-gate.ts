@@ -3,8 +3,8 @@ import {
   OnApplicationBootstrap,
   OnModuleDestroy,
 } from "@nestjs/common";
-import { readFile } from "fs/promises";
 import type { Worker } from "bullmq";
+import { readLiveSlot, type DeploymentSlot } from "./live-slot";
 
 /** What this process's queue workers are doing, reported by /v1/health. */
 export type QueueWorkerState = "running" | "pausing" | "paused";
@@ -50,7 +50,7 @@ export class QueueWorkerGate
   private stopped = false;
 
   constructor(
-    private readonly deployment: { slot: string; liveSlotFile: string } | null,
+    private readonly deployment: DeploymentSlot | null,
     private readonly processors: readonly GatedWorker[],
   ) {}
 
@@ -146,23 +146,29 @@ export class QueueWorkerGate
   /** Whether the workers should run, or undefined when that can't be read. */
   private async shouldRun(): Promise<boolean | undefined> {
     if (!this.deployment) return true;
+    const { slot, liveSlotFile } = this.deployment;
+    let live: string | null;
     try {
-      const live = (
-        await readFile(this.deployment.liveSlotFile, "utf8")
-      ).trim();
-      this.readFailureLogged = false;
-      return live === this.deployment.slot;
+      live = await readLiveSlot(this.deployment);
     } catch (error) {
-      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-      if (!this.readFailureLogged) {
-        this.readFailureLogged = true;
-        this.logger.error(
-          missing
-            ? `${this.deployment.liveSlotFile} is missing; queue workers pause until it names slot ${this.deployment.slot}`
-            : `Cannot read ${this.deployment.liveSlotFile}; queue workers stay ${this.current}: ${(error as Error).message}`,
-        );
-      }
-      return missing ? false : undefined;
+      this.logReadFailure(
+        `Cannot read ${liveSlotFile}; queue workers stay ${this.current}: ${(error as Error).message}`,
+      );
+      return undefined;
     }
+    if (live === null) {
+      this.logReadFailure(
+        `${liveSlotFile} is missing; queue workers pause until it names slot ${slot}`,
+      );
+      return false;
+    }
+    this.readFailureLogged = false;
+    return live === slot;
+  }
+
+  private logReadFailure(message: string): void {
+    if (this.readFailureLogged) return;
+    this.readFailureLogged = true;
+    this.logger.error(message);
   }
 }
