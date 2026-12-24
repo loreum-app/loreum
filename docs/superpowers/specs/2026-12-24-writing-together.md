@@ -39,11 +39,14 @@ Rejected: every rich-text field. An autosaving text inside a form that has a Sav
 
 New table `text_documents`:
 
-- `projectId` (cascade), `model`, `targetId`, `field` (unique together)
+- `projectId` (cascade), and `model`, `targetId`, `field` (unique together)
 - `state` bytea, `syncedText`, `syncedSections` (JSON), `tables` boolean
 - `epoch`, `schemaVersion`, `version`, timestamps
+- `removedSectionIds` and `removedById`: sections removed from the open text (section 5)
+- `unsavedState` and `unsavedByIds`: the merged document when its text can't be saved, and who typed in it
+- `damagedState`: what a document held when a new epoch replaced it, for recovery
 
-It is created on first join, under the record's lock, so two servers can't seed it twice.
+It is created by the first ticket, under the record's lock, so two servers can't seed it twice. The ticket carries the epoch, and a socket whose ticket has another epoch than the open document is refused.
 
 **One rule covers every other writer.** `syncedText` is the Markdown the stored state matches. If the column (or a section body) differs, something else wrote it. The server then:
 
@@ -59,11 +62,11 @@ This runs on load, before every save, and when a committed ledger transaction to
 1. capture and lock the record;
 2. reconcile;
 3. merge the live state;
-4. serialize against `syncedText`;
-5. write the column through a new `writeText` on the lore, entity and storyboard services, which keeps word counts and section handling;
+4. repair the copy, and serialize it against `syncedText`;
+5. write the column through `writeRecordTexts` (`api/audit/record-texts.ts`), which keeps word counts and is shared with Restore, after `saveSections` for a text with secret sections;
 6. record history and update `text_documents`.
 
-After commit it publishes the new version on Redis, and any other process with the text open merges from Postgres. "Saved" appears only after this commit, not on the socket's acknowledgement. Rejected: saving Yjs state sooner than Markdown, because "Saved" would then not mean readers can see it.
+After commit the ledger publishes the changed record on Redis (`RecordChanges`), and every process with the text open calls `RoomDocuments.refresh`, which merges from Postgres. Every open text is also compared with its record each 30 s, for an announcement that was lost. "Saved" appears only after this commit, not on the socket's acknowledgement. Rejected: saving Yjs state sooner than Markdown, because "Saved" would then not mean readers can see it.
 
 **Shared package.** Move `schema.ts`, `markdown.ts`, the section nodes and marker helpers into `packages/rich-text`, without React.
 
@@ -83,8 +86,8 @@ After commit it publishes the new version on Redis, and any other process with t
 
 **What the server must do with a shared document (WP4), with `parseMarkdown` and `serializeSections` from `@loreum/rich-text` and the rest from `@loreum/rich-text/shared`:**
 
-1. **Repair, then read.** Before each read, call `repairSharedDocument(fragment, schema, origin)` on the live document and send the update to everyone. Merged edits can leave a list, quote, table or section empty, two sections with one id, or a section without a valid id, and `readSharedDocument` refuses such a document. A repair keeps all text, changes nothing in a valid document, and makes the same update in every process that repairs the same state. An item that both authors emptied stays as an empty item. When a table cell ends up with two paragraphs, the repair joins them into one.
-2. **Give a separated section its own row.** The repair returns `separated: { id, copyOf }[]`. `copyOf` is the id that another section keeps, with its grants, or null when the section's own id was lost. For each entry, create a section row with the new `id` and the body from `serializeSections`, in the same transaction, with **no grants**. Never copy the grants of `copyOf`. Another process, or an earlier repair that an author undid, may already have created the row: insert it only if it is missing, never change the grants it has, and treat an id that belongs to another record as an error. Tell the authors that nobody was given access to the section yet.
+1. **Repair, then read.** Before each read, call `repairSharedDocument(fragment, schema, origin)`. In a save, call it on the merged copy inside the transaction (the stored state, the outside update, and the live state), because two valid states can merge into an invalid one: MCP removes one item of a list while an author deletes the other, and the list is empty. After the commit, send the repair's changes to the live document with the rest. Repair the live document as well when it is open, so that editors don't wait for a save. Merged edits can leave a list, quote, table or section empty, two sections with one id, or a section without a valid id, and `readSharedDocument` refuses such a document. A repair keeps all text, changes nothing in a valid document, and makes the same update in every process that repairs the same state. An item that both authors emptied stays as an empty item. When a table cell ends up with two paragraphs, the repair joins them into one.
+2. **Give a separated section its own row.** The repair returns `separated: { id, copyOf }[]`. `copyOf` is the id that another section keeps, with its grants, or null when the section's own id was lost. For each entry, create a section row with the new `id` and the body from `serializeSections`, in the same transaction, with **no grants**. Never copy the grants of `copyOf`. Another process, or an earlier repair that an author undid, may already have created the row: insert it only if it is missing, never change the grants it has, and treat an id that belongs to another record as an error. This happens in the transaction that repaired the copy. Tell the authors that nobody was given access to the section yet.
 3. **Store an outside change before sending it.** Under the record's lock:
    1. read the stored `state`, `syncedText` and `syncedSections` again, and stop if the column and section bodies match them;
    2. parse the changed text with `parseMarkdown(schema, text, sections, { tables })`;
@@ -92,12 +95,13 @@ After commit it publishes the new version on Redis, and any other process with t
    4. write the merged `state`, `syncedText` and `syncedSections` in one transaction, together;
    5. after the commit, merge the update into the live document and send it.
 
-   In the save transaction, make steps 1 to 3 first, then merge the live state into that copy and serialize the copy. A crash before the commit leaves nothing to undo, and after it the update is part of the stored state. A second process waits for the lock and then finds nothing to do. `outsideWriteUpdate` gives the same update for the same state and text, but two different texts written from one state would both be added, so the update alone is not enough. Never write an outside change into the live document directly, because that deletes what authors typed since the last save.
+   In the save transaction, make steps 1 to 3 first, then merge the live state into that copy, repair the copy, and serialize it. A crash before the commit leaves nothing to undo, and after it the update is part of the stored state. A second process waits for the lock and then finds nothing to do. `outsideWriteUpdate` gives the same update for the same state and text, but two different texts written from one state would both be added, so the update alone is not enough. Never write an outside change into the live document directly, because that deletes what authors typed since the last save.
 
 4. **Keep grant counts out.** Pass `grantCount: null` for every section given to `parseMarkdown`. A count in the shared document would be out of date, and each change to it would be merged as an edit. Ignore the `grantCount` that `serializeSections` returns.
 5. **Keep reading tables the same way.** `parseMarkdown` decides from the size of the text and its sections whether tables are shown as tables, and returns the decision as `tables` in the snapshot. Store it when the document is created, and pass it to every later `parseMarkdown` for that document. Otherwise a text that grows past the limit would turn its tables into lines while authors type in them.
-6. **Handle `RichTextError`** by its `reason`:
-   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 50,000 elements and texts or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state, don't save, and tell the authors.
+6. **Store only what can be opened again.** `serializeMarkdown` can write a text that `parseMarkdown` refuses, such as one whose tables have more than 15,000 `|` characters, or one nested too deeply. Every later save would then fail. Before storing, check that the text and sections can be parsed with the stored `tables`. If they can't, keep the state in `unsavedState`, don't save, and tell the authors; the next save that passes holds everything.
+7. **Handle `RichTextError`** by its `reason`:
+   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 50,000 elements and texts or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state in `unsavedState`, don't save, and tell the authors ("unsaved"). If an outside write makes the text too complex, keep the state the same way and close the room; the next ticket request answers `too_complex`.
    - `damaged` after a repair: the document has content in a place where no author's editor can put it. The merges covered by the tests never lead to this, but a client that writes invalid content does. Close the room, keep the state for recovery, and start a new `epoch` from the saved text.
    - `damaged` while saving: a section has no valid id, or two have the same. Repair the document and save again.
    - `unknown-content`: a later release wrote it. Refuse to open the document, and never repair it.
@@ -133,7 +137,8 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 ## 5. Secret sections
 
 - **Only the owner and Authors/GMs join rooms.** Players never do, even for a text without sections, because a refusal would reveal that one exists. Players keep today's form and Save on their own characters; their saves reach the room through reconciliation.
-- **Autosave must not delete a section at once.** Deleting its row deletes who it was granted to (`section-writes.ts:47-49`), so Ctrl+Z two seconds later would lose the grants. Keep the row without its marker until the room closes, then delete it. `saveSections` needs an option for this, because it currently puts such markers back.
+- **Autosave must not delete a section at once.** Deleting its row deletes who it was granted to (`section-writes.ts:47-49`), so Ctrl+Z two seconds later would lose the grants. Keep the row without its marker until the room closes, then delete it. `saveSections` has the option `keepRemovedRows` for this. The document lists such sections in `removedSectionIds`, and authors' reads leave them out. A daily job deletes those that a stopped process left. A section that Restore brings back while its row still exists loses its grants.
+- **A pasted section gets a new id** when its own belongs to another record, or to another text that still has it.
 - Grant counts stay out of the shared document.
 - Browser copies hold secret text. Delete them on sign-out and when access is refused.
 
@@ -203,16 +208,16 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 
 ## 12. Work packages
 
-| WP  | Work                                      | Owns                                                                                                  | After                |
-| --- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------- |
-| 0   | Round-trip spike, then shared package     | `packages/rich-text`, `web/components/rich-text/{schema,markdown,secret-sections}.ts`                 | none                 |
-| 1   | Seats and Team billing                    | `api/billing`, `api/members`, `web/components/members`, `web/components/billing`                      | none                 |
-| 2   | Sittings, Restore, digests, change events | `api/audit`, `api/notifications`, history UI, ledger migration                                        | none                 |
-| 3   | Socket, tickets, revocation, draining     | new `api/collab`, `shutdown.ts`, `main.ts`, `queue-worker-gate.ts`                                    | none                 |
-| 4   | Document storage, reconcile, `writeText`  | `api/collab/documents`, `api/sections`, `writeText` in the three services, `text_documents` migration | 0, 2, 3              |
-| 5   | Co-editor, offline, status, "Here now"    | `rich-text-editor.tsx`, new `web/components/co-editing`, text pages                                   | 0, 3; finish after 4 |
-| 6   | Record presence, refresh, conflicts       | `section-edit.tsx`, update DTOs and field checks                                                      | 2, 3, 4              |
-| 7   | Load test, docs, release                  | docs, changelog, roadmap, What's New                                                                  | all                  |
+| WP  | Work                                      | Owns                                                                                            | After                |
+| --- | ----------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------- |
+| 0   | Round-trip spike, then shared package     | `packages/rich-text`, `web/components/rich-text/{schema,markdown,secret-sections}.ts`           | none                 |
+| 1   | Seats and Team billing                    | `api/billing`, `api/members`, `web/components/members`, `web/components/billing`                | none                 |
+| 2   | Sittings, Restore, digests, change events | `api/audit`, `api/notifications`, history UI, ledger migration                                  | none                 |
+| 3   | Socket, tickets, revocation, draining     | new `api/collab`, `shutdown.ts`, `main.ts`, `queue-worker-gate.ts`                              | none                 |
+| 4   | Document storage, reconcile               | `api/collab/documents`, `api/sections`, `api/audit/record-texts.ts`, `text_documents` migration | 0, 2, 3              |
+| 5   | Co-editor, offline, status, "Here now"    | `rich-text-editor.tsx`, new `web/components/co-editing`, text pages                             | 0, 3; finish after 4 |
+| 6   | Record presence, refresh, conflicts       | `section-edit.tsx`, update DTOs and field checks                                                | 2, 3, 4              |
+| 7   | Load test, docs, release                  | docs, changelog, roadmap, What's New                                                            | all                  |
 
 WP0–3 can run in parallel. WP4 and WP6 both edit the entity service, so run them in order. WP1 adds one call to WP3's `access-changed` publisher; agree on its signature first. Only one package at a time should edit `schema.prisma`.
 

@@ -1875,18 +1875,27 @@ While `CO_EDITING_ENABLED` is off, the route answers 404 and the socket doesn't 
 
 #### `POST /projects/:projectSlug/collab/tickets` - Built
 
-`{ model, id, field? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, or `StyleGuide`, whose `id` is the world's.
+`{ model, id, field?, schemaVersion? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, or `StyleGuide`, whose `id` is the world's. `schemaVersion` is required with `field`: the `COLLAB_SCHEMA_VERSION` that the page was built with.
 
-**Response:** `{ room, ticket, mode }`. The ticket admits this session to this room once, within 60 seconds. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets.
+**Response:** `{ room, ticket, mode, epoch }`. The ticket admits this session to this room once, within 60 seconds. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets, or when a later release stored the text's document.
+
+`epoch` names the text's document, and is null for a record's room. A copy that a browser kept from another epoch can't be merged, because its text would be repeated. Compare the epochs before loading such a copy into a document that joins.
+
+A text that can't be edited together answers 409 with one of these as `error`:
+
+- `schema_changed`: the page was built with another `schemaVersion`. Reload it, and merge nothing.
+- `too_complex`: the text can't be shown with formatting. Edit it in the record's form.
 
 #### `WebSocket /collab` - Built
 
 Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the token, and one socket can join several rooms. The request must come from the web app's origin (403 otherwise). It is refused with 429 after too many connections from one address, and with 503 while this server is not accepting sockets or is full.
 
 - A refused ticket gives the reason `ticket`, `access`, `gone`, `full`, or `unavailable`.
-- Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save.
+- Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save. Once "saved" arrives, everyone who reads the record reads the changes.
+- `{ type: "unsaved", save, reason }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. The server keeps the changes, also after a restart, and the next save that fits holds them.
+- `{ type: "sections-separated", ids }`: these secret sections got a new id, because each was a copy of another section or was pasted from another text. Nobody has access to them yet.
 - In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
-- Close codes: 1012, connect again with new tickets, because the server restarts or lacks a change that the client's last one builds on; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
+- Close codes: 1012, connect again with new tickets, because the server restarts, the text's document was started again under another epoch, or the server lacks a change that the client's last one builds on; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
 
 ---
 

@@ -146,10 +146,12 @@ sequenceDiagram
     participant API as NestJS API
     participant Room as Co-editing socket<br/>(Hocuspocus)
     participant Redis
-    participant Store as RoomDocuments
+    participant Store as TextDocuments
+    participant DB as PostgreSQL
 
     Web->>API: POST /v1/projects/:slug/collab/tickets
     API->>API: Session, CSRF token, role, record
+    API->>Store: Make the document, if the text has none
     API-->>Web: Ticket for one room, valid once for 60 s
     Web->>Room: Open /v1/collab, send the ticket
     Room->>Redis: Mark the ticket as used
@@ -159,7 +161,12 @@ sequenceDiagram
     Web->>Room: Yjs updates
     Room-->>Web: Everyone else's updates
     Room->>Store: Save 2 s after typing stops, at least every 10 s
+    Store->>DB: Text, history entry, and document in one transaction
     Room-->>Web: Saved
+    API->>Redis: A form, MCP, or an undo changed the record
+    Redis-->>Room: Compare the open text with the record
+    Room->>Store: Merge the change into the document
+    Room-->>Web: The change, next to what is being typed
     API->>Redis: Someone's access changed
     Redis-->>Room: Check those sockets again
     Room-->>Web: Close (4403) if access was lost
@@ -171,7 +178,12 @@ sequenceDiagram
 - Players never join. They are refused by role before the record is looked up, so a refusal says nothing about secret sections.
 - `AccessChanges.publish` announces over Redis that a member, plan, session, or world changed, and every API process checks the sockets concerned at once. A check of all sockets every 30 seconds covers a lost announcement.
 - The server writes each person's name into their presence. A client can send only its own cursor.
-- `RoomDocuments` is the interface for loading and storing a document. A document stays in memory until its save succeeds, also after everyone left. Until an implementation exists, text rooms refuse everyone and record rooms work.
+- `RoomDocuments` is the interface for loading and storing a document, and `TextDocuments` (`collab/documents`) implements it. A document stays in memory until its save succeeds, also after everyone left.
+- The record's own column stays the text that everyone reads. `text_documents` holds the shared document and the text it stands for, always written together. When the column differs from that text, something outside the room wrote it, and the difference is applied to the document. This happens under the record's lock at every load and save, when a change to the record is announced, and every 30 seconds. Forms, MCP, undo, restore, renames, and an earlier release therefore need no code of their own to reach an open text.
+- A save merges the live document into the stored one under the record's lock, so two API processes can have one text open.
+- Text that can't be saved, such as one over the length limit, is stored apart from the saved text until a save fits. A document that can't be read is kept for recovery, and a new one starts from the saved text under another epoch.
+- A secret section that authors remove keeps its row, and who may read it, until the room closes, so that undoing the removal brings both back. No reader sees it meanwhile. A copied or pasted section gets a new id that nobody has access to.
+- `MarkdownThread` converts texts over 4,000 characters in a worker thread, because a long text would hold up every request for up to several seconds.
 - A document never keeps changes that build on ones it doesn't have, because Yjs would go through them again for every later change. The server drops them during a client's first sync, which repeats them, and closes the socket for a new sync after it.
 - `CollabLimits` holds the limits on messages, sockets, rooms, and document size.
 - When its blue/green slot stops being live, a process stores its texts and closes its sockets (see "Co-editing sockets" in DEPLOYMENT.md).

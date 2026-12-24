@@ -73,9 +73,8 @@ SECRET_SECTIONS_ENABLED=false
 MAP_LAYERS_ENABLED=false
 # Optional. "true" opens the co-editing socket at /v1/collab, where the owner
 # and Authors/GMs write in one text together. Off by default. See "Co-editing
-# sockets" below.
-# Leave it off until a release note says to turn it on: storing co-edited
-# texts is not built yet, so the socket refuses everyone who opens a text.
+# sockets" below. Turn on only after the previous deploy color is drained;
+# see the 0.17.0 upgrade note.
 CO_EDITING_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
@@ -336,6 +335,27 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **0.17.0, shared documents:** An expand-only migration and no maintenance
+  window. `20270217000000_text_documents` adds the `text_documents` table. It
+  gives up after waiting 5 seconds for a lock, and then changes nothing. If it
+  fails with "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270217000000_text_documents`
+  and then the migrations again.
+
+  Leave `CO_EDITING_ENABLED` unset for the deploy, and turn it on once 0.16 has
+  drained. While it is off, nothing reads or writes the table except the daily
+  cleanup, and texts are saved as before.
+
+  0.16 ignores the table, so a rollback needs no step. It saves the texts
+  themselves, and 0.17.0 merges those changes into the shared documents when
+  the texts are next opened. Before a rollback, turn `CO_EDITING_ENABLED` off
+  and deploy the live release again, or let the old slot drain: this stores
+  the open texts. Changes that authors were told are not saved, because a text
+  was too long, stay in `text_documents` and can't be seen in 0.16. If the API
+  stopped without closing its rooms, a secret section that an author had just
+  removed shows again at the end of its text in 0.16, only to authors, who can
+  delete it there.
 
 - **0.17.0, history sittings:** An expand-only migration and no maintenance
   window. `20270216000000_ledger_sittings` adds `contributorUserIds`,
@@ -1460,7 +1480,9 @@ they are. `/v1/health` on the old slot's own port shows the progress in
 refuses a socket from any other origin. Redis is required: without it, no
 ticket can be used, so nobody joins a text. The API also uses Redis to tell
 both slots when someone loses access; a message lost in an outage is made up
-for by a check of every socket each 30 seconds.
+for by a check of every socket each 30 seconds. Changes made in a form or
+through MCP reach an open text the same way: at once through Redis, and
+within 30 seconds without it.
 
 **Caches.** Each slot has its own `.next` build and data cache. The API asks
 `WEB_URL` (through Cloudflare and Caddy) to refresh wiki pages, which reaches
