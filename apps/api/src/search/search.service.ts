@@ -8,6 +8,8 @@ import {
 } from "@loreum/types";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
+import type { Tx } from "../audit/record-snapshot";
+import { secretRowsWhere } from "../entities/shown-secrets";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -15,6 +17,7 @@ import { readableHits, type SearchReader } from "./readable-hits";
 import {
   findHits,
   findSimilarNames,
+  STORYBOARD,
   withSearchTime,
   type SearchHit,
 } from "./search-hits";
@@ -54,6 +57,8 @@ export interface SearchOptions {
   limit?: number;
   /** How many results to leave out first, for the next page. */
   offset?: number;
+  /** Fires when nobody waits for the answer any more, which ends the search. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_LIMIT = 25;
@@ -161,7 +166,11 @@ export class SearchService {
     };
     const available = this.wantedKinds();
     const matches = (
-      await this.turns.run(person, () => this.matches(projectId, query, reader))
+      await this.turns.run(
+        person,
+        () => this.matches(projectId, query, reader, opts.signal),
+        opts.signal,
+      )
     ).filter((match) => available.has(match.kind));
     const isWanted = await this.filter(projectId, wanted, entityType, opts);
     const chosen = matches.filter(isWanted);
@@ -192,13 +201,14 @@ export class SearchService {
     projectId: string,
     query: ParsedQuery,
     reader: SearchReader,
+    signal?: AbortSignal,
   ): Promise<Match[]> {
     const found = new Map<string, Match>();
-    await withSearchTime(this.prisma, async (time) => {
+    const readMatches = async (tx: Tx) => {
       const { visibility } = reader;
       const read = (hits: SearchHit[]) =>
-        readableHits(time.tx, projectId, hits, reader);
-      for await (const hits of findHits(time, projectId, query, visibility)) {
+        readableHits(tx, projectId, hits, reader);
+      for await (const hits of findHits(tx, projectId, query, visibility)) {
         addMatches(found, await read(hits), query);
       }
       // Only visible names decide whether mistakes are looked for.
@@ -207,14 +217,15 @@ export class SearchService {
       }
       const words = query.words.map((word) => word.text);
       for await (const hits of findSimilarNames(
-        time,
+        tx,
         projectId,
         words,
         visibility,
       )) {
         addMistyped(found, await read(hits), words);
       }
-    });
+    };
+    await withSearchTime(this.prisma, readMatches, signal);
     return [...found.values()].sort(byRank);
   }
 
@@ -407,6 +418,11 @@ export class SearchService {
     reader: Visibility,
   ): Promise<{ id: string }[]> {
     const select = { id: true } as const;
+    if (STORYBOARD.has(kind) && !reader.readsStoryboard) {
+      return Promise.resolve([]);
+    }
+    // The records' own markers as they are now: the hidden ids can be older.
+    const open = markedOpen(reader);
     switch (kind) {
       case "entity":
         return this.prisma.entity.findMany({
@@ -414,6 +430,7 @@ export class SearchService {
             projectId,
             ...reader.where.entity(),
             ...entityFilterOf(opts),
+            ...open,
           },
           select,
           orderBy: { name: "asc" },
@@ -421,14 +438,14 @@ export class SearchService {
         });
       case "lore":
         return this.prisma.loreArticle.findMany({
-          where: { projectId, ...reader.where.lore() },
+          where: { projectId, ...reader.where.lore(), ...open },
           select,
           orderBy: { title: "asc" },
           take,
         });
       case "timeline":
         return this.prisma.timelineEvent.findMany({
-          where: { projectId, ...reader.where.event() },
+          where: { projectId, ...reader.where.event(), ...open },
           select,
           orderBy: { sortOrder: "asc" },
           take,
@@ -458,6 +475,15 @@ export class SearchService {
             });
     }
   }
+}
+
+/** Visibility.shows, as a condition on records with a `secret` marker. */
+function markedOpen({ shownSecrets, ownCharacters }: Visibility) {
+  return secretRowsWhere(
+    typeof shownSecrets === "boolean"
+      ? shownSecrets
+      : new Set([...shownSecrets, ...ownCharacters]),
+  );
 }
 
 /** The tables whose own id is the record's. */

@@ -21,6 +21,14 @@ export const SEARCH_BUSY =
 export const TOO_MANY_SEARCHES =
   "Too many searches at once. Wait for the earlier ones, then try again.";
 
+/** What nobody reads: whoever asked has closed the request. */
+export const SEARCH_CANCELLED = "The search was cancelled.";
+/** nginx's status for a request that its client closed. */
+const CLIENT_CLOSED_REQUEST = 499;
+
+export const searchCancelled = () =>
+  new HttpException(SEARCH_CANCELLED, CLIENT_CLOSED_REQUEST);
+
 interface Waiting {
   person: string;
   start: () => void;
@@ -45,9 +53,18 @@ export class SearchTurns {
     );
   }
 
-  /** Runs `search` when it is `person`'s turn. */
-  async run<T>(person: string, search: () => Promise<T>): Promise<T> {
-    await this.turn(person);
+  /**
+   * Runs `search` when it is `person`'s turn. One that is still waiting when
+   * `signal` fires gives up its place, so the searches that someone typed
+   * past don't count against the one they want.
+   */
+  async run<T>(
+    person: string,
+    search: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (signal?.aborted) throw searchCancelled();
+    await this.turn(person, signal);
     try {
       return await search();
     } finally {
@@ -71,7 +88,7 @@ export class SearchTurns {
     this.running.set(person, this.runningOf(person) + 1);
   }
 
-  private async turn(person: string): Promise<void> {
+  private async turn(person: string, signal?: AbortSignal): Promise<void> {
     // Whoever waits already couldn't start either, so nobody is passed over.
     if (this.mayStart(person)) return this.start(person);
     const own = this.waiting.filter((other) => other.person === person).length;
@@ -82,18 +99,29 @@ export class SearchTurns {
       throw new ServiceUnavailableException(SEARCH_BUSY);
     }
     await new Promise<void>((resolve, reject) => {
+      const settle = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+      };
+      const leave = (error: HttpException) => {
+        settle();
+        this.waiting = this.waiting.filter((other) => other !== entry);
+        reject(error);
+      };
+      const cancel = () => leave(searchCancelled());
       const entry: Waiting = {
         person,
         start: () => {
-          clearTimeout(timer);
+          settle();
           this.start(person);
           resolve();
         },
       };
-      const timer = setTimeout(() => {
-        this.waiting = this.waiting.filter((other) => other !== entry);
-        reject(new ServiceUnavailableException(SEARCH_BUSY));
-      }, WAIT_MS);
+      const timer = setTimeout(
+        () => leave(new ServiceUnavailableException(SEARCH_BUSY)),
+        WAIT_MS,
+      );
+      signal?.addEventListener("abort", cancel);
       this.waiting.push(entry);
     });
   }

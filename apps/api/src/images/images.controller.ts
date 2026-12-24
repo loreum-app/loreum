@@ -32,6 +32,7 @@ import { AuthUser } from "../auth/types/jwt.types";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { trackerOf } from "../common/utils/tracker";
+import { untilClientLeaves } from "../common/utils/until-client-leaves";
 import { RetryLaterFilter } from "../common/filters/retry-later.filter";
 import { IMAGE_UPLOAD_LIMITS } from "./image-files";
 import { ImageReadGuard, ImageRequest } from "./image-read.guard";
@@ -78,17 +79,6 @@ function canonicalWidth(url: string, res: Response): VariantWidth | undefined {
 const CANONICAL_WIDTH_QUERIES = new Map<string, VariantWidth>(
   VARIANT_WIDTHS.map((width) => [`w=${width}`, width]),
 );
-/**
- * An AbortSignal that fires when the client goes away before the response
- * is sent, so work done only for that response can stop.
- */
-function untilClientLeaves(res: Response): AbortSignal {
-  const controller = new AbortController();
-  res.on("close", () => {
-    if (!res.writableFinished) controller.abort();
-  });
-  return controller.signal;
-}
 
 @ApiTags("Images")
 @UseFilters(RetryLaterFilter)

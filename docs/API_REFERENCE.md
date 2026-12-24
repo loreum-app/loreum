@@ -1316,7 +1316,7 @@ Finds the records of a world by their names and texts, best match first. Members
 }
 ```
 
-`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. Refusals: 429 when the caller already has 8 searches running or waiting, or is over the [rate limit](#rate-limits-and-fair-use); 503 when a query takes longer than 3 seconds, or when many searches are running and this one waited 5 seconds. A client can try again after either.
+`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. Refusals: 429 when the caller already has 8 searches running or waiting, or is over the [rate limit](#rate-limits-and-fair-use); 503 when a query takes longer than 3 seconds, or when many searches are running and this one waited 5 seconds or got no database connection. Closing the request cancels its search. A client can try again after either.
 
 ---
 

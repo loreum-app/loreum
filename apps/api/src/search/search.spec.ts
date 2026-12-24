@@ -1,4 +1,15 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import type { Server, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import request from "supertest";
 import { INestApplication } from "@nestjs/common";
 import { TestingModule } from "@nestjs/testing";
@@ -9,6 +20,8 @@ import {
   cleanDatabase,
 } from "../test/helpers";
 import { heldTransaction, sessionsWait } from "../test/held-transaction";
+import { SEARCH_TOO_SLOW, withSearchTime } from "./search-hits";
+import { SEARCH_BUSY } from "./search-turns";
 
 describe("Project search (integration)", () => {
   let app: INestApplication;
@@ -382,7 +395,7 @@ describe("Project search (integration)", () => {
       search("q=tide").then((res) => res.status),
     );
     await sessionsWait(prisma, 1);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await sleep(300);
     const { total, idle, waiting } = prisma.connectionPoolStats();
     await held.commit();
     await Promise.all(searches);
@@ -391,6 +404,77 @@ describe("Project search (integration)", () => {
     expect({ searching: total - idle - 1 <= 3, waiting }).toEqual({
       searching: true,
       waiting: 0,
+    });
+  });
+
+  it("answers the search a person ends up with after many they typed past", async () => {
+    // Every search waits for this lock, as slow ones would for their rows.
+    const held = await heldTransaction(
+      prisma,
+      (tx) =>
+        tx.$executeRaw`LOCK TABLE "search_entries" IN ACCESS EXCLUSIVE MODE`,
+    );
+    const server = app.getHttpServer() as Server;
+    let closed = 0;
+    const countClosed = (_req: unknown, res: ServerResponse) =>
+      void res.on("close", () => (closed += 1));
+    server.on("request", countClosed);
+    const { port } = server.address() as AddressInfo;
+    const typing = new AbortController();
+    const left = Array.from({ length: 8 }, () =>
+      fetch(
+        `http://127.0.0.1:${port}/v1/projects/${projectSlug}/search?q=tid`,
+        { headers: { cookie: authCookie }, signal: typing.signal },
+      ).catch(() => null),
+    );
+    await sessionsWait(prisma, 2);
+    // Until the others wait for a turn.
+    await sleep(300);
+    typing.abort();
+    await Promise.all(left);
+    await vi.waitFor(() => expect(closed).toBe(left.length));
+    server.off("request", countClosed);
+
+    const last = search("q=tide&types=lore").then((res) => res);
+    await sleep(300);
+    await held.commit();
+
+    const { status, body } = await last;
+    expect(status).toBe(200);
+    expect(names(body)).toEqual(["Tide Songs"]);
+  });
+
+  describe("the time one search may read", () => {
+    it("ends a search at three seconds, however many statements it is spread over", async () => {
+      let finished = 0;
+      const search = withSearchTime(prisma, async (tx) => {
+        for (let second = 0; second < 5; second += 1) {
+          await tx.$executeRaw`SELECT pg_sleep(1)`;
+          finished += 1;
+        }
+      });
+
+      await expect(search).rejects.toMatchObject({
+        status: 503,
+        message: SEARCH_TOO_SLOW,
+      });
+      expect(finished).toBe(2);
+    });
+
+    it("says that search is busy when no database connection becomes free", async () => {
+      const held = await Promise.all(
+        Array.from({ length: prisma.connectionPoolSize }, () =>
+          heldTransaction(prisma, (tx) => tx.$executeRaw`SELECT 1`),
+        ),
+      );
+
+      const search = withSearchTime(prisma, () => Promise.resolve());
+
+      await expect(search).rejects.toMatchObject({
+        status: 503,
+        message: SEARCH_BUSY,
+      });
+      await Promise.all(held.map(({ commit }) => commit()));
     });
   });
 

@@ -27,6 +27,7 @@ import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
 import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
 import { trackerOf } from "../common/utils/tracker";
+import { untilClientLeaves } from "../common/utils/until-client-leaves";
 import { SEARCH_KINDS, type SearchKind } from "@loreum/types";
 import { SearchService } from "../search/search.service";
 import { auditContextFromUser } from "../audit/audit.types";
@@ -131,7 +132,11 @@ export class ProjectsController {
   @ApiOperation({
     summary: "Search the names and texts of a project's records",
   })
-  async search(@Viewer() viewer: WorldViewer, @Query() query: SearchQueryDto) {
+  async search(
+    @Viewer() viewer: WorldViewer,
+    @Query() query: SearchQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const { project } = viewer;
     const kinds = (query.types ?? "")
       .split(",")
@@ -149,6 +154,7 @@ export class ProjectsController {
         itemType: query.itemType,
         limit: query.limit,
         offset: query.offset,
+        signal: untilClientLeaves(res),
       },
       await viewer.visibility(),
       viewer,

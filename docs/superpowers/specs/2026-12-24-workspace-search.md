@@ -67,7 +67,9 @@ compares each trigger's columns with the ones `search_parts` reads.
 `projectId` over all rows, and with one Postgres plans a search for a common
 word as a read of all the world's texts, which took 1,300 ms where the word
 index takes 450 ms. A trigger on `projects` removes a deleted world's rows with two
-statements, and each of them uses a partial index.
+statements, and each of them uses a partial index. Postgres runs it after the
+world's records are gone and before those records' own triggers, which then
+find nothing left to remove.
 
 Each row is computed from its own source row alone, so one save never has to
 update another record's rows. The `search-index` queue keeps one job, which
@@ -98,6 +100,10 @@ rules of its own. For each query:
    both words.
 5. The page's records are read again and pass `Visibility.redact`. Excerpts
    are cut from rows that passed step 3.
+
+A query without text lists records for a picker. It follows the same rules: a
+player gets nothing from the storyboard, and each record's own `secret` marker
+is read as it is now, before the list is counted and limited.
 
 Typing mistakes are looked for only when no visible name matches, so whether
 that second query runs depends on visible records alone. A query that takes
@@ -131,8 +137,10 @@ A query has at most 200 characters and its first 8 words are used. The search
 route has its own throttle tier, high enough for typing. The MCP tools that
 search count against the same limits, per person, across their keys.
 
-One search reads in one transaction, which may take 3 seconds in all. Then it
-answers 503. The number of matches isn't limited: a limit before the secrecy
+One search reads in one transaction, which may take 3 seconds in all: each
+statement, those of the secrecy checks included, is limited to the time that
+is left. Then it answers 503, as it does when no database connection becomes
+free within 3 seconds. The number of matches isn't limited: a limit before the secrecy
 checks would make the counts depend on hidden records. Matches are read
 through a cursor, 2,000 rows at a time, and each page is checked and reduced
 to its best rows before the next one is read, so the memory a broad query uses
@@ -141,7 +149,9 @@ grows with the records it finds and not with their texts.
 `SearchTurns` lets searches hold at most 30% of a process's database
 connections (3 of 10), and two for one person. The others wait up to 5
 seconds. A person's ninth search at one time is refused with 429, and a search
-that finds 30 waiting is refused with 503.
+that finds 30 waiting is refused with 503. When someone types on, the page
+closes the request for the earlier query. Such a search gives up its place in
+the queue, or sends no further statement if it is already reading.
 
 ## Migration and fill
 

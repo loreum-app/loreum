@@ -4,6 +4,7 @@ import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import { DiscoveryService } from "@nestjs/core";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import { SEARCH_KINDS, type SearchKind } from "@loreum/types";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -1418,15 +1419,15 @@ describe("Canary leak test (integration)", () => {
       counts: Record<string, number>;
     }
     const NOTHING = { results: [], total: 0, counts: {} };
-    type Search = (query: string) => Promise<Found>;
+    type Search = (query: string, types?: SearchKind[]) => Promise<Found>;
 
     /** How each person who isn't an author searches the world. */
     async function readers(): Promise<Record<string, Search>> {
       const { key } = await module
         .get(ApiKeysService)
         .create(projectId, player.userId, { name: "mira-search" });
-      const url = (query: string) =>
-        `/v1/projects/${slug}/search?q=${encodeURIComponent(query)}&limit=100`;
+      const url = (query: string, types: SearchKind[] = []) =>
+        `/v1/projects/${slug}/search?q=${encodeURIComponent(query)}&limit=100&types=${types.join()}`;
       const answer = async (req: request.Test) => {
         const { query: _query, ...found } = (await req.expect(200)).body;
         return found as Found;
@@ -1437,24 +1438,29 @@ describe("Canary leak test (integration)", () => {
         PUBLIC_READER,
       );
       return {
-        player: (q) => answer(as(player, "get", url(q))),
-        otherPlayer: (q) => answer(as(otherPlayer, "get", url(q))),
-        apiKey: (q) =>
+        player: (q, types) => answer(as(player, "get", url(q, types))),
+        otherPlayer: (q, types) =>
+          answer(as(otherPlayer, "get", url(q, types))),
+        apiKey: (q, types) =>
           answer(
             request(app.getHttpServer())
-              .get(url(q))
+              .get(url(q, types))
               .set("Authorization", `Bearer ${key}`),
           ),
-        viewAs: (q) =>
-          answer(as(owner, "get", url(q)).set("Loreum-View-As", memberId)),
-        viewAsEarlier: (q) =>
+        viewAs: (q, types) =>
           answer(
-            as(owner, "get", url(q))
+            as(owner, "get", url(q, types)).set("Loreum-View-As", memberId),
+          ),
+        viewAsEarlier: (q, types) =>
+          answer(
+            as(owner, "get", url(q, types))
               .set("Loreum-View-As", memberId)
               .set("x-loreum-view-as-at", harvestId),
           ),
-        public: (q) =>
-          module.get(SearchService).search(projectId, { q }, publicReader),
+        public: (q, types) =>
+          module
+            .get(SearchService)
+            .search(projectId, { q, types }, publicReader),
       };
     }
     const asOwner: Search = async (q) =>
@@ -1698,6 +1704,114 @@ describe("Canary leak test (integration)", () => {
       expect(found).toEqual(
         Object.fromEntries(players.map(([who]) => [who, NOTHING])),
       );
+    });
+
+    it("lists and counts no hidden record when nothing is typed, even one hidden since the visibility was cached", async () => {
+      const everyone = await readers();
+      const lists = async (search: Search) =>
+        Object.fromEntries(
+          await Promise.all(
+            [[], ...SEARCH_KINDS.map((kind) => [kind])].map(
+              async (types: SearchKind[]) =>
+                [
+                  types.join() || "every kind",
+                  await search("", types),
+                ] as const,
+            ),
+          ),
+        );
+      // Loads and caches what each of them may see.
+      const before: Record<string, Awaited<ReturnType<typeof lists>>> = {};
+      for (const [who, search] of Object.entries(everyone)) {
+        before[who] = await lists(search);
+      }
+
+      // Written past the services, so the cached visibility isn't refreshed.
+      const word = "Quicksilver";
+      const [entity, lore, event, quest] = await Promise.all([
+        prisma.entity.create({
+          data: {
+            projectId,
+            type: "LOCATION",
+            name: `${word} place`,
+            slug: "quicksilver-place",
+            secret: true,
+          },
+        }),
+        prisma.loreArticle.create({
+          data: {
+            projectId,
+            title: `${word} article`,
+            slug: "quicksilver-article",
+            content: word,
+            secret: true,
+          },
+        }),
+        prisma.timelineEvent.create({
+          data: {
+            projectId,
+            name: `${word} event`,
+            date: "0001-01-01",
+            sortOrder: 0,
+            secret: true,
+          },
+        }),
+        prisma.quest.create({
+          data: { projectId, name: `${word} quest`, slug: "quicksilver-quest" },
+        }),
+      ]);
+      const conversation = await prisma.conversation.create({
+        data: { projectId, name: `${word} talk`, slug: "quicksilver-talk" },
+      });
+      const work = await prisma.work.create({
+        data: {
+          projectId,
+          title: `${word} work`,
+          slug: "quicksilver-work",
+          chronologicalOrder: 6,
+          releaseOrder: 6,
+        },
+      });
+      const chapter = await prisma.chapter.create({
+        data: {
+          projectId,
+          workId: work.id,
+          title: `${word} chapter`,
+          sequenceNumber: 1,
+        },
+      });
+      // The public reads the storyboard, so its reader isn't given this one.
+      const players = Object.entries(everyone).filter(
+        ([who]) => who !== "public",
+      );
+      const forPublic = await lists(everyone.public!);
+      await prisma.scene.create({
+        data: {
+          projectId,
+          chapterId: chapter.id,
+          sequenceNumber: 1,
+          title: `${word} scene`,
+          content: word,
+        },
+      });
+      const after: typeof before = { public: forPublic };
+      for (const [who, search] of players) after[who] = await lists(search);
+      const { results } = await asOwner("");
+
+      await prisma.work.delete({ where: { id: work.id } });
+      await prisma.conversation.delete({ where: { id: conversation.id } });
+      await prisma.quest.delete({ where: { id: quest.id } });
+      await prisma.timelineEvent.delete({ where: { id: event.id } });
+      await prisma.loreArticle.delete({ where: { id: lore.id } });
+      await prisma.entity.delete({ where: { id: entity.id } });
+
+      expect(
+        results.map(({ name }) => name).filter((name) => name.includes(word)),
+      ).toHaveLength(6);
+      expect(after).toEqual(before);
+      for (const [who, found] of Object.entries(before)) {
+        expect(JSON.stringify(found), who).not.toContain(CANARY);
+      }
     });
 
     it("answers someone outside the world as if it didn't exist", async () => {

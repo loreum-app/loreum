@@ -1,11 +1,13 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { Prisma } from "../../generated/prisma/client";
+import { PrismaClientKnownRequestError } from "../../generated/prisma/internal/prismaNamespace";
 import { originalSqlState } from "../common/database-conflicts";
 import type { Tx } from "../audit/record-snapshot";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import type { SearchKind } from "@loreum/types";
+import { SEARCH_BUSY, searchCancelled } from "./search-turns";
 import { mistakesAllowed, type ParsedQuery } from "./search-text";
 
 /*
@@ -49,29 +51,29 @@ export const STORYBOARD: ReadonlySet<SearchKind> = new Set([
 
 /** How long one search may read matches, all its queries together. */
 const TIME_LIMIT_MS = 3_000;
+/** How long one waits for a database connection. */
+const CONNECTION_WAIT_MS = 3_000;
 /** Matching rows read at a time. */
 const PAGE_ROWS = 2_000;
 const QUERY_CANCELED = "57014";
 export const SEARCH_TOO_SLOW =
   "This search took too long. Try again with a longer or less common word.";
 
-/** The transaction one search reads its matches in, and when it must end. */
-export interface SearchTime {
-  tx: Tx;
-  endsAt: number;
-}
-
 /**
  * Runs `read` on one connection for at most TIME_LIMIT_MS, and answers 503
- * when that isn't enough.
+ * when that isn't enough or no connection is free. Once `signal` fires, no
+ * further query is sent.
  */
 export async function withSearchTime<T>(
   prisma: PrismaService,
-  read: (time: SearchTime) => Promise<T>,
+  read: (tx: Tx) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
+  let endsAt: number | null = null;
   try {
     return await prisma.$transaction(
       async (tx) => {
+        endsAt = Date.now() + TIME_LIMIT_MS;
         // Matches are spread over the table, and the index is worth using
         // even so: pages come from memory. The hits of a common word fit in
         // work_mem, and all of them are read.
@@ -79,24 +81,63 @@ export async function withSearchTime<T>(
           set_config('random_page_cost', '1.1', true),
           set_config('work_mem', '32MB', true),
           set_config('cursor_tuple_fraction', '1', true)`;
-        return read({ tx, endsAt: Date.now() + TIME_LIMIT_MS });
+        return read(withinTime(tx, endsAt, signal));
       },
       // The limits on statements end it first.
-      { maxWait: TIME_LIMIT_MS, timeout: 3 * TIME_LIMIT_MS },
+      { maxWait: CONNECTION_WAIT_MS, timeout: 2 * TIME_LIMIT_MS },
     );
   } catch (error) {
     if (originalSqlState(error) === QUERY_CANCELED) throw tooSlow();
+    if (isTransactionTimeout(error)) {
+      throw endsAt === null
+        ? new ServiceUnavailableException(SEARCH_BUSY)
+        : tooSlow();
+    }
     throw error;
   }
 }
 
 const tooSlow = () => new ServiceUnavailableException(SEARCH_TOO_SLOW);
 
-/** The milliseconds a search has left; throws when there are none. */
-function timeLeft({ endsAt }: SearchTime): number {
-  const left = endsAt - Date.now();
-  if (left <= 0) throw tooSlow();
-  return left;
+/** Whether Prisma got no connection in time, or ended the transaction. */
+const isTransactionTimeout = (error: unknown) =>
+  error instanceof PrismaClientKnownRequestError && error.code === "P2028";
+
+/**
+ * The transaction with each query limited to the time that is left of the
+ * whole. Postgres limits single statements only, so without this a search
+ * that sends many could take that long for each of them.
+ */
+function withinTime(tx: Tx, endsAt: number, signal?: AbortSignal): Tx {
+  let before: Promise<unknown> = Promise.resolve();
+  // One at a time, which is how a connection runs them anyway: the time left
+  // is known when a query's turn comes.
+  const limited = (query: () => Promise<unknown>) => {
+    const result = before.then(async () => {
+      if (signal?.aborted) throw searchCancelled();
+      const left = endsAt - Date.now();
+      if (left <= 0) throw tooSlow();
+      await tx.$executeRaw`SELECT
+        set_config('statement_timeout', ${String(left)}, true)`;
+      return query();
+    });
+    before = result.catch(() => undefined);
+    return result;
+  };
+  const limitedMethods = (target: object): object =>
+    new Proxy(target, {
+      get(of, name) {
+        const value: unknown = Reflect.get(of, name);
+        if (typeof value === "function") {
+          return (...args: unknown[]) =>
+            limited(() => Reflect.apply(value, of, args) as Promise<unknown>);
+        }
+        return typeof value === "object" && value !== null
+          ? limitedMethods(value)
+          : value;
+      },
+    });
+  return limitedMethods(tx) as Tx;
 }
 
 /**
@@ -105,7 +146,7 @@ function timeLeft({ endsAt }: SearchTime): number {
  * what no rule could show them.
  */
 export async function* findHits(
-  time: SearchTime,
+  tx: Tx,
   projectId: string,
   query: ParsedQuery,
   reader: Visibility,
@@ -128,7 +169,7 @@ export async function* findHits(
     " UNION ALL ",
   );
   yield* pages(
-    time,
+    tx,
     Prisma.sql`
       WITH hits AS (${hits}), records AS (
         SELECT "kind", "recordId" FROM hits
@@ -142,7 +183,7 @@ export async function* findHits(
  * as typed. The caller decides which are near enough (see isMistyped).
  */
 export async function* findSimilarNames(
-  time: SearchTime,
+  tx: Tx,
   projectId: string,
   words: readonly string[],
   reader: Visibility,
@@ -152,10 +193,10 @@ export async function* findSimilarNames(
   if (!longest || !mistakesAllowed(longest)) return;
   // One wrong letter leaves few of a short word's letter groups intact.
   const similarity = longest.length < 6 ? 0.2 : 0.3;
-  await time.tx.$executeRaw`SELECT
+  await tx.$executeRaw`SELECT
     set_config('pg_trgm.word_similarity_threshold', ${String(similarity)}, true)`;
   yield* pages(
-    time,
+    tx,
     Prisma.sql`
       WITH hits AS (
         SELECT 0::int AS bit, * FROM (${columns}
@@ -217,19 +258,12 @@ function combined(rows: (SearchHit & { bit: number })[]): SearchHit[] {
 type FoundRow = SearchHit & { bit: number };
 
 /** The rows of a query for matches, a page of whole records at a time. */
-async function* pages(
-  time: SearchTime,
-  query: Prisma.Sql,
-): AsyncGenerator<SearchHit[]> {
-  const { tx } = time;
-  await tx.$executeRaw`SELECT
-    set_config('statement_timeout', ${String(timeLeft(time))}, true)`;
+async function* pages(tx: Tx, query: Prisma.Sql): AsyncGenerator<SearchHit[]> {
   await tx.$executeRaw`
     DECLARE search_hits NO SCROLL CURSOR FOR ${query}
     ORDER BY hits."kind" COLLATE "C", hits."recordId" COLLATE "C"`;
   let unfinished: FoundRow[] = [];
   for (;;) {
-    timeLeft(time);
     const page = await tx.$queryRaw<FoundRow[]>(
       Prisma.sql`FETCH ${Prisma.raw(String(PAGE_ROWS))} FROM search_hits`,
     );

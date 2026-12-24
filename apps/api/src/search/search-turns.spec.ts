@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaService } from "../prisma/prisma.service";
-import { SEARCH_BUSY, SearchTurns, TOO_MANY_SEARCHES } from "./search-turns";
+import {
+  SEARCH_BUSY,
+  SEARCH_CANCELLED,
+  SearchTurns,
+  TOO_MANY_SEARCHES,
+} from "./search-turns";
 
 /** Turns with a pool of 10 connections, of which searches may hold 3. */
 function setUp() {
@@ -8,13 +13,17 @@ function setUp() {
   const started: string[] = [];
   const finish = new Map<string, () => void>();
   /** Asks for a search that runs until finish is called with its name. */
-  const ask = (person: string, name: string) =>
+  const ask = (person: string, name: string, signal?: AbortSignal) =>
     turns
-      .run(person, async () => {
-        started.push(name);
-        await new Promise<void>((resolve) => finish.set(name, resolve));
-        return name;
-      })
+      .run(
+        person,
+        async () => {
+          started.push(name);
+          await new Promise<void>((resolve) => finish.set(name, resolve));
+          return name;
+        },
+        signal,
+      )
       .catch((error: Error) => error.message);
   const end = async (name: string) => {
     await vi.advanceTimersByTimeAsync(0);
@@ -71,6 +80,24 @@ describe("The turns of searches in one process", () => {
     void ask("ben", "b1");
     await vi.advanceTimersByTimeAsync(0);
     expect(started).toEqual(["a1", "a2", "b1"]);
+  });
+
+  it("gives the places of a person's cancelled searches to their next one", async () => {
+    const { ask, end, started } = setUp();
+    for (const name of ["a1", "a2"]) void ask("ana", name);
+    const typing = new AbortController();
+    const dropped = ["a3", "a4", "a5", "a6", "a7", "a8"].map((name) =>
+      ask("ana", name, typing.signal),
+    );
+
+    typing.abort();
+    void ask("ana", "a9");
+    await end("a1");
+
+    expect(await Promise.all(dropped)).toEqual(
+      dropped.map(() => SEARCH_CANCELLED),
+    );
+    expect(started).toEqual(["a1", "a2", "a9"]);
   });
 
   it("says that search is busy after five seconds without a turn", async () => {
