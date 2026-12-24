@@ -81,6 +81,29 @@ const addCastSlugs = z
   .describe(
     "Slugs to add to the scene's non-POV cast, keeping everyone already in it (for example from castSuggestions). Not with characterSlugs.",
   );
+
+const someSlugs = (description: string) =>
+  z.array(z.string().min(1)).max(200).optional().describe(description);
+
+/** Changes to some of a scene's entries, which keep the others. */
+const sceneListChanges = {
+  removeCharacterSlugs: someSlugs(
+    "Slugs to take out of the scene's cast, POV characters included. Not with characterSlugs.",
+  ),
+  addLocationSlugs: someSlugs(
+    "Slugs to add after the scene's locations. Not with locationSlugs or locationSlug.",
+  ),
+  removeLocationSlugs: someSlugs(
+    "Slugs to remove from the scene's locations. When the main one goes, the next becomes the main one. Not with locationSlugs or locationSlug.",
+  ),
+  addPlotlineSlugs: someSlugs(
+    "Slugs to add after the scene's plotlines. Not with plotlineSlugs or plotlineSlug.",
+  ),
+  removePlotlineSlugs: someSlugs(
+    "Slugs to remove from the scene's plotlines. When the main one goes, the next becomes the main one. Not with plotlineSlugs or plotlineSlug.",
+  ),
+};
+
 const sceneLists = {
   locationSlugs: z
     .array(z.string().min(1))
@@ -714,18 +737,21 @@ export function registerStoryboardTools(
         povCharacterSlug: z.string().nullable().optional(),
         characterSlugs: castSlugs,
         addCharacterSlugs: addCastSlugs,
+        ...sceneListChanges,
         locationSlug: z.string().nullable().optional(),
         ...sceneLists,
         timelineEventId: z.string().nullable().optional(),
       }),
     },
-    async ({ sceneId, ...dto }) =>
-      storyboard.updateScene(
+    async ({ sceneId, ...dto }) => {
+      const { scene } = await storyboard.updateScene(
         ctx.projectId,
         sceneId,
         dto as UpdateSceneDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return scene;
+    },
   );
 
   reg.operation(

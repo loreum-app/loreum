@@ -81,6 +81,56 @@ export class UpdateSceneDto {
   @IsString({ each: true })
   addCharacterSlugs?: string[];
 
+  @ApiPropertyOptional({
+    description:
+      "Entity slugs to take out of the cast, as a POV character or not. Not with characterSlugs.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  removeCharacterSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Location slugs to add after the scene's locations. Not with locationSlugs or locationSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  addLocationSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Location slugs to remove. When the main one goes, the next becomes the main one. Not with locationSlugs or locationSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  removeLocationSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Plotline slugs to add after the scene's plotlines. Not with plotlineSlugs or plotlineSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  addPlotlineSlugs?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Plotline slugs to remove. When the main one goes, the next becomes the main one. Not with plotlineSlugs or plotlineSlug.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  removePlotlineSlugs?: string[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

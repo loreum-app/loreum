@@ -1512,6 +1512,10 @@ Takes `name`, `description`, and `beats`, all optional. `beats` replaces the who
 
 Returns work with chapters array.
 
+##### `GET /projects/:projectSlug/storyboard/works/:slug/grid` - Built
+
+Needs `read-all`. Returns a `StoryGrid`: the work's chapters in reading order with their scenes, and in a world with quests the quests of each chapter. Scenes and quests name their characters, plotlines, and places by id, main first, and each of those records is listed once. `plotlines` has every plotline of the world.
+
 ##### `PATCH /projects/:projectSlug/storyboard/works/:slug` - Built
 
 | Field      | Type   | Notes                                                                              |
@@ -1573,6 +1577,8 @@ A scene can take place in several locations, advance several plotlines, and have
 ##### `PATCH /projects/:projectSlug/storyboard/scenes/:id` - Built
 
 Same fields, all optional. Nullable fields accept `null` to clear.
+
+`addCharacterSlugs`, `addPlotlineSlugs`, and `addLocationSlugs` add to a scene's lists, and `removeCharacterSlugs`, `removePlotlineSlugs`, and `removeLocationSlugs` take from them, so an edit made meanwhile is kept. An added plotline or location goes last, and removing the main one makes the next one the main one. Sending one with the field that replaces the same list is a 400. The MCP `update_scenes` changes take the same fields. The `Loreum-History-Entry` header names the change, for undo.
 
 ##### `DELETE /projects/:projectSlug/storyboard/scenes/:id` - Built
 

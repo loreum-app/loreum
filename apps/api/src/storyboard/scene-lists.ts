@@ -76,6 +76,84 @@ export function assertDistinct(field: string, slugs: string[]): void {
   }
 }
 
+/** The fields that change some of a scene's entries, and those that set them. */
+const CHANGES_AND_SETS = [
+  {
+    add: "addCharacterSlugs",
+    remove: "removeCharacterSlugs",
+    sets: [["characterSlugs", "replaces the cast"]],
+  },
+  {
+    add: "addLocationSlugs",
+    remove: "removeLocationSlugs",
+    sets: [
+      ["locationSlugs", "replaces the list"],
+      ["locationSlug", "sets the main one"],
+    ],
+  },
+  {
+    add: "addPlotlineSlugs",
+    remove: "removePlotlineSlugs",
+    sets: [
+      ["plotlineSlugs", "replaces the list"],
+      ["plotlineSlug", "sets the main one"],
+    ],
+  },
+] as const;
+
+type Row = (typeof CHANGES_AND_SETS)[number];
+type SceneEntries = { [Field in Row["add" | "remove"]]?: string[] } & {
+  [Field in Row["sets"][number][0]]?: string[] | string | null;
+};
+
+/**
+ * Refuses an update that sets a list and also changes some of it, or that
+ * adds and removes the same entry.
+ */
+export function assertSetsOrChanges(dto: SceneEntries): void {
+  for (const { add, remove, sets } of CHANGES_AND_SETS) {
+    for (const [change, effect] of [
+      [add, "adds to it"],
+      [remove, "removes from it"],
+    ] as const) {
+      const set = sets.find(([field]) => dto[field] !== undefined);
+      if (dto[change] !== undefined && set) {
+        throw new BadRequestException(
+          `Send either ${set[0]} (${set[1]}) or ${change} (${effect}), not both.`,
+        );
+      }
+    }
+    const both = dto[add]?.find((slug) => dto[remove]?.includes(slug));
+    if (both !== undefined) {
+      throw new BadRequestException(
+        `${add} and ${remove} both name "${both}".`,
+      );
+    }
+  }
+}
+
+/**
+ * A scene's entries after a change, in order: added ones go last. Null when
+ * nothing changes.
+ */
+export function changedList(
+  field: string,
+  current: readonly string[],
+  { added, removed }: { added: string[]; removed: string[] },
+): string[] | null {
+  const kept = current.filter((id) => !removed.includes(id));
+  const next = [...new Set([...kept, ...added])];
+  if (next.length === current.length && kept.length === current.length) {
+    return null;
+  }
+  if (next.length > MAX_SCENE_LIST && next.length > current.length) {
+    throw new BadRequestException(
+      `${field} would give the scene more than ${MAX_SCENE_LIST} entries.`,
+    );
+  }
+  return next;
+}
+
 /** Makes `ids` the scene's locations: the first is the main one. */
 export async function writeSceneLocations(
   tx: Tx,

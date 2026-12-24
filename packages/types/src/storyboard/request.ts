@@ -121,11 +121,20 @@ export interface UpdateSceneRequest {
   plotlineSlug?: string | null;
   povCharacterSlug?: string;
   characterSlugs?: string[];
+  /** Adds to the cast, and removes from it. Not with characterSlugs. */
+  addCharacterSlugs?: string[];
+  removeCharacterSlugs?: string[];
   locationSlug?: string;
   /** Every location, main first; replaces them all. Not with locationSlug. */
   locationSlugs?: string[];
+  /** Changes some locations. Not with locationSlugs or locationSlug. */
+  addLocationSlugs?: string[];
+  removeLocationSlugs?: string[];
   /** Every plotline, main first; replaces them all. Not with plotlineSlug. */
   plotlineSlugs?: string[];
+  /** Changes some plotlines. Not with plotlineSlugs or plotlineSlug. */
+  addPlotlineSlugs?: string[];
+  removePlotlineSlugs?: string[];
   /** Every POV character; replaces them all. Not with povCharacterSlug. */
   povCharacterSlugs?: string[];
   timelineEventId?: string | null;
