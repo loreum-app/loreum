@@ -160,7 +160,7 @@ describe("RichText", () => {
     await renderRichText(names.map((name) => `[[${name}]]`).join(" "));
 
     expect(lookups.map((targets) => targets.length)).toEqual([200, 200, 50]);
-    expect(lookups.flat()).toEqual(names);
+    expect(lookups.flat()).toEqual([...names].sort());
     expect(
       screen.getAllByRole("link").map((link) => link.getAttribute("href")),
     ).toEqual(names.map((_, i) => `/worlds/star-wars/entities/ship-${i}`));
@@ -184,6 +184,20 @@ describe("RichText", () => {
       `${API_URL}/images/cm1abc?w=1600`,
     );
   });
+
+  it.each([
+    "https://example.com/guide",
+    "HTTPS://example.com/guide",
+    "//example.com/guide",
+  ])(
+    "tells search engines not to credit a link to another site: %s",
+    async (href) => {
+      await renderRichText(`[Guide](${href})`);
+      const link = screen.getByRole("link", { name: "Guide" });
+      expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow ugc");
+      expect(link).toHaveAttribute("target", "_blank");
+    },
+  );
 
   it("keeps an external image URL as written", async () => {
     mockResolve({});

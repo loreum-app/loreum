@@ -38,7 +38,7 @@ AI plugs into all of it. Connect Claude, Cursor, or any MCP-compatible assistant
 - **Lore Wiki** - Canonical world articles with entity mentions, categories, and tags
 - **Storyboard** - Plotlines, works, chapters, and scenes cross-referenced to your world data
 - **Style Guide** (in progress) - Voice, tone, POV, pacing, dialogue rules, scene overrides, and per-character voice notes
-- **AI Integration (MCP)** - Remote MCP server (SDK v2) with 36 tools; connect claude.ai, Claude Code, Cursor and others with one URL per world
+- **AI Integration (MCP)** - Remote MCP server (SDK v2) with 48 tools; connect claude.ai, Claude Code, Cursor and others with one URL per world
 - **OAuth 2.1 + API Keys** - Built-in authorization server (PKCE, rotating refresh tokens, per-world token binding, connected-apps management) plus project-scoped API keys
 - **Public Wiki** - Share your world as a read-only site while keeping secrets and drafts private
 - **Maps** - Upload map images and pin locations with coordinates

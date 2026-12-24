@@ -7,6 +7,34 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.16.3",
+    date: "December 2026",
+    title: "Names and secrets stay hidden",
+    highlights: [
+      "In a world with a story cutoff, a name that starts at a secret event stays hidden from readers and players",
+      "Undoing a character's deletion no longer shares again what you stopped sharing since",
+      "A line break at the end of a paragraph no longer leaves a backslash in the saved text",
+    ],
+  },
+  {
+    version: "0.16.2",
+    date: "December 2026",
+    title: "A corrected Compare page",
+    highlights: [
+      "The Compare page has current facts about World Anvil, Campfire, Notion, and Loreum",
+      "The Roadmap page lists new planned features",
+    ],
+  },
+  {
+    version: "0.16.1",
+    date: "December 2026",
+    title: "Reliable long wiki pages",
+    highlights: [
+      "Wiki pages with many linked texts, such as a long timeline, load reliably",
+      "Links to other sites in public wiki text no longer pass on search ranking",
+    ],
+  },
+  {
     version: "0.16.0",
     date: "December 2026",
     title: "Map layers, regions, and plot structures",

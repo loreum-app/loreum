@@ -5,6 +5,35 @@
 - Story facts can be a yes or no, a number, or a text, and a new page lists every fact and where it is used.
 - The new story checker finds lines nobody can reach, conditions that can never be met, and dead ends.
 
+## [0.16.3] - 2026-12-24
+
+Fixes for names and secrets that could show too early, and for line breaks.
+
+### Fixes
+
+- In a world with a story cutoff, a name that starts at a secret event stays hidden from readers and players.
+- A record with no name that is safe to show at the story cutoff stays hidden from readers and players.
+- Undoing a character's deletion no longer shares again what you stopped sharing since.
+- A line break at the end of a paragraph no longer leaves a backslash in the saved text.
+
+## [0.16.2] - 2026-12-24
+
+A corrected Compare page and an updated roadmap.
+
+### Fixes
+
+- The Compare page has current facts about World Anvil, Campfire, Notion, and Loreum.
+- The Roadmap page lists new planned features, and no longer a desktop app.
+
+## [0.16.1] - 2026-12-23
+
+Fixes for public wiki pages.
+
+### Fixes
+
+- Wiki pages with many linked texts, such as a long timeline, load reliably.
+- Links to other sites in public wiki text no longer pass on search ranking.
+
 ## [0.16.0] - 2026-12-23
 
 Map layers, regions whose borders change over the story, and plot structures.

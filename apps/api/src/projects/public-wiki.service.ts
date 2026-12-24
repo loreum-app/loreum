@@ -10,7 +10,6 @@ import {
   type StoryCutoff,
 } from "./story-cutoff";
 import { ageAt } from "../entities/entity-life";
-import { nameAt, periodOf } from "../entities/entity-names";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
@@ -658,13 +657,7 @@ export class PublicWikiService {
       asOf: cutoff.label
         ? {
             date: cutoff.label,
-            displayName: nameAt(
-              names.flatMap((row) => {
-                const period = periodOf(row, calendar.mode);
-                return period ? [{ name: row.name, period }] : [];
-              }),
-              cutoff.at,
-            ),
+            displayName: cutoff.asOf.get(entity.id)?.name ?? null,
             age: ageAt(
               lives.get(entity.id),
               entity.type,

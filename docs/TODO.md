@@ -186,7 +186,6 @@ Design system spec: [2026-11-30-landing-page-redesign.md](superpowers/specs/2026
 
 ### Phase 6 - Platform
 
-- [ ] Offline desktop app - work without internet, sync when reconnected
 - [x] API key generation + bearer auth
 - [ ] REST API documentation page (`/docs/api`)
 - [x] Rate limiting per API key / credential

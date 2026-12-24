@@ -381,6 +381,10 @@ note and needs a maintenance window.
   A field that it adds gets its name at the next save of its type, or the next
   game data export, in the new release.
 
+- **0.16.3:** No migrations, environment variables, or backfills.
+- **0.16.2:** No migrations, environment variables, or backfills.
+- **0.16.1:** No migrations, environment variables, or backfills, and no
+  maintenance window.
 - **0.16.0, map layers:** Expand-only migrations and no maintenance window.
   Until `MAP_LAYERS_ENABLED` is on, the API refuses to make a layer secret.
   Other changes to layers and regions work, and a layer that is already
