@@ -135,7 +135,10 @@ export class TextDocuments extends RoomDocuments {
     return (await this.upToDate(room)).epoch;
   }
 
-  async load(room: TextRoom, document: Doc): Promise<string> {
+  async load(
+    room: TextRoom,
+    document: Doc,
+  ): Promise<{ epoch: string; stored: boolean }> {
     await this.upToDate(room);
     const row = await findRow(this.prisma, room);
     if (!row) throw new RoomGone();
@@ -152,7 +155,7 @@ export class TextDocuments extends RoomDocuments {
       turn: Promise.resolve(),
     });
     this.repairIfPossible(room, document, REPAIR);
-    return row.epoch;
+    return { epoch: row.epoch, stored: row.unsavedState === null };
   }
 
   save(

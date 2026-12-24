@@ -335,7 +335,7 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 #### `GET /projects/:slug` - Built
 
-Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret.
+Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), `coEditingEnabled`, whether authors [write texts together](#writing-together), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret.
 
 #### `GET /projects/:slug/export` - Built
 
@@ -1877,7 +1877,7 @@ While `CO_EDITING_ENABLED` is off, the route answers 404 and the socket doesn't 
 
 `{ model, id, field?, schemaVersion? }`. With `field`, a ticket for editing that text together: `description`, `backstory`, or `notes` of an `Entity`, `content` of a `LoreArticle` or `Scene`, `description` or `thematicStatement` of a `Plotline`, or `synopsis` of a `Work`. Without it, a ticket for the record's own room, which shows who has the record open; `model` may then also be `TimelineEvent`, `Relationship`, or `StyleGuide`, whose `id` is the world's. `schemaVersion` is required with `field`: the `COLLAB_SCHEMA_VERSION` that the page was built with.
 
-**Response:** `{ room, ticket, mode, epoch }`. The ticket admits this session to this room once, within 60 seconds. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets, or when a later release stored the text's document.
+**Response:** `{ room, ticket, userId, mode, epoch }`. The ticket admits this session to this room once, within 60 seconds. `userId` is the person it admits. A page that another account opened must not use it, because the server would take what that page sends for this person's. `mode` is `read` for a read-only member or in a read-only world, and `edit` otherwise. A player gets 403 whatever the record is, an unknown record answers 404, and the route answers 503 while this server is not accepting sockets, or when a later release stored the text's document.
 
 `epoch` names the text's document, and is null for a record's room. A copy that a browser kept from another epoch can't be merged, because its text would be repeated. Compare the epochs before loading such a copy into a document that joins.
 
@@ -1892,6 +1892,7 @@ Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the tok
 
 - A refused ticket gives the reason `ticket`, `access`, `gone`, `full`, or `unavailable`.
 - Stateless messages hold JSON: `{ type: "roster", you, people }` when someone joins or leaves, and `{ type: "saving", save }` followed by `{ type: "saved", save }` around each save. Once "saved" arrives, everyone who reads the record reads the changes.
+- A client that sends the text `save-now` as a stateless message makes the server save at once, and gets `saving` and `saved` (or `unsaved`) as the answer, also when there was nothing to save. Send it after each sync, because a save that ended while the client was away was not announced to it.
 - `{ type: "unsaved", save, reason, message }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. `message` says it in words for the authors. The server keeps the changes, also after a restart, and the next save that fits holds them.
 - `{ type: "sections-separated", ids }`: these secret sections got a new id, because each was a copy of another section or was pasted from another text. Nobody has access to them yet.
 - In awareness, the server writes `user` and keeps only `cursor` from what a client sends.

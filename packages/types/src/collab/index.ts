@@ -76,6 +76,11 @@ export type CollabTextRefusal = "schema_changed" | "too_complex";
 export interface CollabTicket {
   room: string;
   ticket: string;
+  /**
+   * Who joins with it. Another account can have signed in from another tab
+   * since the page loaded, and must not send what this page's author typed.
+   */
+  userId: string;
   mode: CollabMode;
   /**
    * Which document the text has; null for a record's room. A copy kept from
@@ -127,6 +132,16 @@ export type CollabNotice =
   | { type: "sections-separated"; ids: string[] };
 
 export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";
+
+/**
+ * What a page sends to a text's room as a stateless message. The server saves
+ * what isn't stored yet, without waiting for typing to stop, and then answers
+ * this connection with "saving" and "saved" (or "unsaved"), also when there
+ * was nothing to save. No answer comes when the save fails; it is tried again
+ * and announced as usual. A page asks when its author is done, and after each
+ * sync, because a save that ended while it was away was not announced to it.
+ */
+export const COLLAB_SAVE_NOW = "save-now";
 
 /**
  * A person's awareness state as others receive it. The server writes `user`

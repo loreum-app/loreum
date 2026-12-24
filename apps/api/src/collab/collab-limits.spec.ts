@@ -11,7 +11,7 @@ import {
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import * as Y from "yjs";
-import type { CollabTicketRequest } from "@loreum/types";
+import type { CollabNotice, CollabTicketRequest } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { SharedRedis } from "../redis/shared-redis";
@@ -464,6 +464,56 @@ describe("Limits on the co-editing socket", () => {
     } finally {
       check.mockRestore();
     }
+  });
+
+  describe("when a page asks to save now", () => {
+    const saves = ({ notices }: { notices: CollabNotice[] }) =>
+      notices.filter((notice) => notice.type !== "roster");
+
+    it("answers that the text is saved when a save ended while the page was away", async () => {
+      const dana = await tabs.join(owner, slug, article);
+      dana.type("Kept");
+      await eventually(() => expect(saves(dana).at(-1)?.type).toBe("saved"));
+      const later = await tabs.join(owner, slug, article);
+
+      later.saveNow();
+
+      await eventually(() =>
+        expect(saves(later)).toEqual([
+          { type: "saving", save: expect.any(Number) },
+          { type: "saved", save: expect.any(Number) },
+        ]),
+      );
+    });
+
+    it("saves what was typed just before", async () => {
+      const dana = await tabs.join(owner, slug, article);
+      dana.type("Now");
+
+      dana.saveNow();
+
+      await eventually(() => expect(saves(dana).at(-1)?.type).toBe("saved"));
+      expect(documents.textOf(dana.room)).toBe("Now");
+    });
+
+    it("does not say the text is saved while saves fail", async () => {
+      documents.failure = new Error("database down");
+      const dana = await tabs.join(owner, slug, article);
+      const before = documents.failedSaves;
+      dana.type("Not yet");
+
+      dana.saveNow();
+      await eventually(() =>
+        expect(documents.failedSaves).toBeGreaterThan(before),
+      );
+      dana.saveNow();
+      await eventually(() =>
+        expect(documents.failedSaves).toBeGreaterThan(before + 1),
+      );
+
+      expect(saves(dana).map(({ type }) => type)).not.toContain("saved");
+      documents.failure = null;
+    });
   });
 
   describe("when a save fails", () => {

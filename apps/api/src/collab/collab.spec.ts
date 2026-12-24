@@ -182,6 +182,27 @@ describe("Writing together", () => {
     });
   });
 
+  it("tells authors, and nobody else, that texts are written together", async () => {
+    const flagFor = async (session: Session) =>
+      (await fixture.as(session, "get", `/v1/projects/${slug}`).expect(200))
+        .body.coEditingEnabled;
+    const seen = {
+      owner: await flagFor(owner),
+      author: await flagFor(author),
+      player: await flagFor(player),
+    };
+    process.env.CO_EDITING_ENABLED = "false";
+    const turnedOff = await flagFor(owner);
+    process.env.CO_EDITING_ENABLED = "true";
+
+    expect({ ...seen, turnedOff }).toEqual({
+      owner: true,
+      author: true,
+      player: undefined,
+      turnedOff: false,
+    });
+  });
+
   describe("who gets a ticket", () => {
     it("refuses a player the same way for records that exist and that don't", async () => {
       const secret = await prisma.loreArticle.create({
@@ -202,6 +223,18 @@ describe("Writing together", () => {
       expect(answers[0]!.status).toBe(403);
       expect(answers).toEqual([answers[0], answers[0], answers[0]]);
       expect(JSON.stringify(answers)).not.toMatch(/secret|traitor|article/i);
+    });
+
+    it("says who joins with the ticket, and with what rights", async () => {
+      const res = await askTicket(author, article).expect(201);
+
+      expect(res.body).toEqual({
+        room: expect.any(String),
+        ticket: expect.any(String),
+        userId: author.userId,
+        mode: "edit",
+        epoch: "in-memory",
+      });
     });
 
     it("answers a stranger as if the world did not exist", async () => {

@@ -39,9 +39,12 @@ export abstract class RoomDocuments {
 
   /**
    * Fills `document`, which is empty, when the room opens. Resolves to its
-   * epoch.
+   * epoch, and whether the text was saved with everything in the document.
    */
-  abstract load(room: TextRoom, document: Doc): Promise<string>;
+  abstract load(
+    room: TextRoom,
+    document: Doc,
+  ): Promise<{ epoch: string; stored: boolean }>;
 
   /**
    * Stores the live document, and resolves once that is committed: people are

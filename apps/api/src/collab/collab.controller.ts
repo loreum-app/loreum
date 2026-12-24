@@ -130,6 +130,7 @@ export class CollabController {
     return {
       room: roomName(room),
       ticket,
+      userId: user.id,
       mode: this.access.modeOf(viewer),
       epoch,
     };

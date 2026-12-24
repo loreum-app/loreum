@@ -9,6 +9,7 @@ import {
 import { encodeStateAsUpdate, type Doc, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
+  COLLAB_SAVE_NOW,
   type CollabNotice,
   type CollabPerson,
   type CollabRefusal,
@@ -24,6 +25,7 @@ import {
   RoomGone,
   RoomRestarted,
   type SaveResult,
+  type Unsaved,
 } from "./room-documents";
 
 /** The y-protocols sync message types that beforeSync reports. */
@@ -49,6 +51,10 @@ interface OpenText {
   /** Who typed since the last save, in the order they last did. */
   contributors: Set<string>;
   saves: number;
+  /** False while the document has changes that no save has stored. */
+  stored: boolean;
+  /** Why the last save could not save the text. */
+  unsaved: Unsaved | null;
   /**
    * Set once the room closed for good (RoomGone) or to open again with
    * another document (RoomRestarted). It is no longer stored.
@@ -202,9 +208,9 @@ export class CollabRooms {
       onLoadDocument: async ({ document, documentName, context }) => {
         const { room } = context.seat;
         if (!isTextRoom(room)) return;
-        let epoch: string;
+        let loaded: { epoch: string; stored: boolean };
         try {
-          epoch = await this.documents.load(room, document);
+          loaded = await this.documents.load(room, document);
         } catch (error) {
           this.keeper?.loadFailed(documentName);
           if (error instanceof RoomGone) throw new JoinRefused("gone");
@@ -217,7 +223,8 @@ export class CollabRooms {
         );
         this.texts.set(document, {
           room,
-          epoch,
+          ...loaded,
+          unsaved: null,
           bytes: encodeStateAsUpdate(document).byteLength,
           contributors: new Set(),
           saves: 0,
@@ -304,11 +311,32 @@ export class CollabRooms {
       onChange: async ({ document, update, connection }) => {
         const text = this.texts.get(document);
         if (!text) return;
+        text.stored = false;
         text.bytes += update.byteLength;
         const seat = (connection?.context as Context | undefined)?.seat;
         if (!seat) return;
         text.contributors.delete(seat.session.userId);
         text.contributors.add(seat.session.userId);
+      },
+
+      onStateless: async ({ payload, document, connection }) => {
+        const text = this.texts.get(document);
+        if (!text || payload !== COLLAB_SAVE_NOW) return;
+        const { seat, socket } = connection.context as Context;
+        // A save goes through the whole document.
+        if (seat.person?.mode !== "edit" || !socket.spend(text.bytes)) return;
+        await this.saveNow(document);
+        if (!text.stored && !this.savesLater(document)) {
+          await document.saveMutex.runExclusive(() => this.save(document));
+        }
+        if (!text.stored || text.ended || this.savesLater(document)) return;
+        const { saves: save, unsaved } = text;
+        for (const notice of [
+          { type: "saving", save },
+          resultNotice(save, unsaved),
+        ] satisfies CollabNotice[]) {
+          connection.sendStateless(JSON.stringify(notice));
+        }
       },
 
       onStoreDocument: ({ document }) => this.save(document),
@@ -361,12 +389,14 @@ export class CollabRooms {
     const contributors = [...text.contributors];
     text.contributors.clear();
     const save = ++text.saves;
+    text.stored = true;
     broadcast(document, { type: "saving", save });
     let result: SaveResult;
     try {
       result = await this.documents.save(text.room, document, contributors);
     } catch (error) {
       if (this.ends(document, text, error)) return;
+      text.stored = false;
       text.contributors = new Set(
         [...contributors, ...text.contributors].filter(
           (id, index, all) => all.lastIndexOf(id) === index,
@@ -376,10 +406,8 @@ export class CollabRooms {
       throw new SaveFailed();
     }
     const { unsaved, separated } = result;
-    broadcast(
-      document,
-      unsaved ? { type: "unsaved", save, ...unsaved } : { type: "saved", save },
-    );
+    text.unsaved = unsaved;
+    broadcast(document, resultNotice(save, unsaved));
     if (separated.length) {
       broadcast(document, { type: "sections-separated", ids: separated });
     }
@@ -420,6 +448,17 @@ export class CollabRooms {
         true,
       );
     }
+  }
+
+  /** Whether a save of the document is waiting or running. */
+  private savesLater(document: Document): boolean {
+    const { debouncer, failedStores } = this.server;
+    const id = `onStoreDocument-${document.name}`;
+    return (
+      debouncer.isDebounced(id) ||
+      debouncer.isCurrentlyExecuting(id) ||
+      failedStores.has(document.name)
+    );
   }
 
   /** Closes the room when `error` says its document is of no more use. */
@@ -512,6 +551,12 @@ function seatsIn(document: Document): Seat[] {
   return document
     .getConnections()
     .map((connection) => (connection.context as Context).seat);
+}
+
+function resultNotice(save: number, unsaved: Unsaved | null): CollabNotice {
+  return unsaved
+    ? { type: "unsaved", save, ...unsaved }
+    : { type: "saved", save };
 }
 
 function broadcast(document: Document, notice: CollabNotice): void {

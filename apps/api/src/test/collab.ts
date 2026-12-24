@@ -6,6 +6,7 @@ import {
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModuleBuilder } from "@nestjs/testing";
 import {
+  COLLAB_SAVE_NOW,
   COLLAB_SCHEMA_VERSION,
   type CollabAwarenessState,
   type CollabNotice,
@@ -43,12 +44,12 @@ export class InMemoryRoomDocuments extends RoomDocuments {
     return Promise.resolve("in-memory");
   }
 
-  load(room: TextRoom, document: Y.Doc): Promise<string> {
+  async load(room: TextRoom, document: Y.Doc) {
     const name = roomName(room);
-    if (this.gone.has(name)) return Promise.reject(new RoomGone());
+    if (this.gone.has(name)) throw new RoomGone();
     const update = this.stored.get(name);
     if (update) Y.applyUpdate(document, update);
-    return this.open();
+    return { epoch: await this.open(), stored: true };
   }
 
   save(
@@ -226,6 +227,11 @@ export class CollabRoomTab {
     provider.on("authenticationFailed", ({ reason }: { reason: string }) => {
       this.refusal = reason;
     });
+  }
+
+  /** Asks the server to save now, as a page does for "Done". */
+  saveNow(): void {
+    this.provider.sendStateless(COLLAB_SAVE_NOW);
   }
 
   type(text: string): void {

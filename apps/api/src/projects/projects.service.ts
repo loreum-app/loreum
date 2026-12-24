@@ -302,6 +302,7 @@ export class ProjectsService {
       : {
           ...project,
           secretSectionsEnabled: this.config.secretSections.enabled,
+          coEditingEnabled: this.config.coEditing.enabled,
           secretMapLayersEnabled: this.config.mapLayers.enabled,
         };
   }
