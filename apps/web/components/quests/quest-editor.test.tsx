@@ -416,6 +416,19 @@ describe("a quest's flowchart", () => {
     ]);
   });
 
+  it("puts a new card where the person chose, even with little room above the next card", async () => {
+    await renderFlowchart();
+    // "Job refused" starts at 386, a little below the card's own height.
+    fireEvent.contextMenu(document.querySelector(".react-flow__pane")!, {
+      clientX: 300,
+      clientY: 320,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Step" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // The card's connection point is at the pointer, 38 below its top.
+    expect(sent[0]).toMatchObject({ nodes: [{ x: 300, y: 282 }] });
+  });
+
   it("has no menu for a reader on a card without a conversation", async () => {
     await renderFlowchart({ readOnly: true });
     const step = cardOf("Fly to Relay Nine");
