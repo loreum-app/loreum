@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Block, Inline } from "./manuscript";
+import { WrittenSize, type Block, type Inline } from "./manuscript";
 import { linkMark, readScene } from "./markdown-blocks";
 
-const read = (text: string, words: string[] = []) => readScene({ text, words });
+const read = (text: string, words: string[] = []) =>
+  readScene({ text, words }, new WrittenSize());
 const text = (value: string, formatting = {}): Inline => ({
   kind: "text",
   text: value,
@@ -27,6 +28,10 @@ describe("readScene", () => {
         text("."),
       ),
     ]);
+  });
+
+  it("reads a carriage return written as a character code as a space", () => {
+    expect(read("One&#13;two").blocks).toEqual([paragraph(text("One two"))]);
   });
 
   it("puts a link's words in its place without reading them as Markdown", () => {

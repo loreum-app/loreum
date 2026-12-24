@@ -1,6 +1,6 @@
 import { extname, join } from "path";
 import { Worker } from "worker_threads";
-import type { ManuscriptJob } from "./manuscript";
+import { WrittenSizeError, type ManuscriptJob } from "./manuscript";
 
 /** JavaScript memory one file may use; its pictures are apart from it. */
 const MAX_HEAP_MB = 768;
@@ -23,9 +23,9 @@ function startWorker(job: ManuscriptJob): Worker {
       new Worker(WORKER, { ...options, env: {} });
 }
 
-/** The text took more time, memory, or nesting than one file may. */
+/** The text took more time, memory, space, or nesting than one file may. */
 export class ManuscriptTooLarge extends Error {
-  constructor(readonly limit: "time" | "memory" | "nesting") {
+  constructor(readonly limit: "time" | "memory" | "size" | "nesting") {
     super(`The manuscript passed the ${limit} limit`);
   }
 }
@@ -63,9 +63,12 @@ export function buildManuscript(
       fail(
         error.code === "ERR_WORKER_OUT_OF_MEMORY"
           ? new ManuscriptTooLarge("memory")
-          : error.name === "RangeError"
-            ? new ManuscriptTooLarge("nesting")
-            : error,
+          : // An error from another thread has its name but not its class.
+            error.name === WrittenSizeError.name
+            ? new ManuscriptTooLarge("size")
+            : error.name === "RangeError"
+              ? new ManuscriptTooLarge("nesting")
+              : error,
       ),
     );
     // Later than the message or the error, unless there was neither.

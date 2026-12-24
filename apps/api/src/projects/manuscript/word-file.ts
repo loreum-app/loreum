@@ -1,5 +1,6 @@
 import {
   AlignmentType,
+  Bookmark,
   Document,
   ExternalHyperlink,
   Footer,
@@ -12,6 +13,7 @@ import {
   Packer,
   PageNumber,
   Paragraph,
+  SimpleField,
   Table,
   TableCell,
   TableLayoutType,
@@ -29,6 +31,7 @@ import {
   isRightToLeftLanguage,
   linkRuns,
   plainText,
+  WrittenSize,
   type Block,
   type Inline,
   type Manuscript,
@@ -145,6 +148,9 @@ class WordWriter {
   private footnoteCount = 0;
   /** The notes of the scene being written; none inside a note. */
   private notes: Block[][] = [];
+  /** The numbers of those already written, by their place in `notes`. */
+  private noteNumbers = new Map<number, number>();
+  private readonly size = new WrittenSize();
 
   constructor(
     private readonly manuscript: Manuscript,
@@ -354,8 +360,9 @@ class WordWriter {
         pageBreakBefore: newPage,
       }),
       ...scenes.flatMap((scene, index) => {
-        const { blocks, notes } = readScene(scene);
+        const { blocks, notes } = readScene(scene, this.size);
         this.notes = notes;
+        this.noteNumbers.clear();
         return [
           ...(index ? [this.sceneBreak()] : []),
           ...this.blocks(blocks, { indent: 0, depth: 0, style: "BodyText" }),
@@ -575,7 +582,7 @@ class WordWriter {
           case "picture":
             return this.picture(node, rightToLeft, indent);
           case "note":
-            return [new FootnoteReferenceRun(this.footnote(node.index))];
+            return [this.noteReference(node.index)];
         }
       });
       return href
@@ -615,9 +622,21 @@ class WordWriter {
   }
 
   /**
-   * Adds a note and returns its number. A note the text refers to twice is
-   * written twice, as each of Word's footnotes has one reference.
+   * The number of a note, which is written the first time. Each of Word's
+   * footnotes has one reference, so later ones are fields with its number.
    */
+  private noteReference(index: number): ParagraphChild {
+    const written = this.noteNumbers.get(index);
+    if (written !== undefined) return new LaterNoteReference(written);
+    const number = this.footnote(index);
+    this.noteNumbers.set(index, number);
+    return new Bookmark({
+      id: noteBookmark(number),
+      children: [new FootnoteReferenceRun(number)],
+    });
+  }
+
+  /** Adds a note and returns its number. */
   private footnote(index: number): number {
     const id = (this.footnoteCount += 1);
     // Word writes the note's number before it, without a space.
@@ -657,6 +676,20 @@ class WordWriter {
   /** Further in, but never past the middle of the page. */
   private indented(indent: number, by: number) {
     return Math.min(indent + by, Math.floor(this.textWidth() / 2));
+  }
+}
+
+/** Word hides a bookmark whose name starts with "_". */
+const noteBookmark = (number: number) => `_RefNote${number}`;
+
+/** The number of a footnote that has its reference elsewhere, as a link. */
+class LaterNoteReference extends SimpleField {
+  constructor(number: number) {
+    super(`NOTEREF ${noteBookmark(number)} \\f \\h`);
+    // The library's own way to add the number gives it no style.
+    this.root.push(
+      new TextRun({ text: String(number), style: "FootnoteReference" }),
+    );
   }
 }
 

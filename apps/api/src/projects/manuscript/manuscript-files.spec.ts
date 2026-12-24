@@ -134,13 +134,16 @@ describe("wordFile", () => {
     ]);
   });
 
-  it("writes a note the text refers to twice as two footnotes", async () => {
+  it("writes a note once, and its number again where the text refers to it later", async () => {
     const { "word/footnotes.xml": footnotes, "word/document.xml": document } =
       await word({
         parts: [
           {
             heading: "One",
-            scenes: [scene("A[^n] b[^n].\n\n[^n]: See *it*.")],
+            scenes: [
+              scene("A[^n] b[^m] c[^n].\n\n[^n]: See *it*.\n[^m]: Or not."),
+              scene("D[^n].\n\n[^n]: Another."),
+            ],
           },
         ],
       });
@@ -149,13 +152,20 @@ describe("wordFile", () => {
       paragraphs(footnotes!).filter(([style]) => style === "NoteText"),
     ).toEqual([
       ["NoteText", " See it."],
-      ["NoteText", " See it."],
+      ["NoteText", " Or not."],
+      ["NoteText", " Another."],
     ]);
     expect(
       [...document!.matchAll(/<w:footnoteReference w:id="(\d+)"/g)].map(
         (match) => match[1],
       ),
-    ).toEqual(["1", "2"]);
+    ).toEqual(["1", "2", "3"]);
+    expect(document).toMatch(
+      /<w:bookmarkStart w:name="_RefNote1" w:id="\d+"\/><w:r>(?:(?!<\/w:r>).)*<w:footnoteReference w:id="1"\/><\/w:r><w:bookmarkEnd/,
+    );
+    expect(document!.match(/<w:fldSimple.*?<\/w:fldSimple>/g)).toEqual([
+      '<w:fldSimple w:instr="NOTEREF _RefNote1 \\f \\h"><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:t xml:space="preserve">1</w:t></w:r></w:fldSimple>',
+    ]);
   });
 
   it("fits a picture between the margins with its caption as its description", async () => {
@@ -275,6 +285,21 @@ describe("epubFile", () => {
     );
   });
 
+  it("writes a note once, with a link from each place that refers to it", () => {
+    const page = epub({
+      parts: [
+        { heading: "One", scenes: [scene("A[^n] b[^n].\n\n[^n]: See it.")] },
+      ],
+    })["OEBPS/part-1.xhtml"];
+
+    expect(page!.match(/<aside/g)).toHaveLength(1);
+    expect(
+      [...page!.matchAll(/href="#note-1" id="([^"]*)"/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(["note-1-ref", "note-1-ref-2"]);
+  });
+
   it("holds only the pictures its text shows", async () => {
     const file = epub({
       parts: [
@@ -351,6 +376,10 @@ describe("xmlSafe", () => {
       xmlSafe("a\u0000b\u0008c\ufffed\uffffe\ud800f\n\tмир 世界 🌊 שָׁלוֹם"),
     ).toBe("abcdef\n\tмир 世界 🌊 שָׁלוֹם");
   });
+
+  it("writes every line ending the same way", () => {
+    expect(xmlSafe("a\r\nb\rc\n\r\nd")).toBe("a\nb\nc\n\nd");
+  });
 });
 
 describe("directionRuns", () => {
@@ -420,6 +449,25 @@ describe("buildManuscript", () => {
 
     await expect(built).rejects.toBeInstanceOf(ManuscriptAborted);
   });
+
+  it.each([
+    [
+      "an address that very many links share",
+      `[a]: https://example.com/${"x".repeat(10_000)}\n\n${"[a] ".repeat(20_000)}`,
+    ],
+    [
+      "a table whose rows are nearly empty",
+      `${"|a".repeat(1000)}|\n${"|-".repeat(1000)}|\n${"|b|\n".repeat(1000)}`,
+    ],
+  ])(
+    "refuses a short text that makes a huge file: %s",
+    async (_, text) => {
+      await expect(buildManuscript(job(text), options)).rejects.toEqual(
+        new ManuscriptTooLarge("size"),
+      );
+    },
+    60_000,
+  );
 
   it("refuses text nested deeper than it can follow", async () => {
     await expect(

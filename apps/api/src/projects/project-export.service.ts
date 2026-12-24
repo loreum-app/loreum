@@ -839,13 +839,17 @@ export class ProjectExportService {
     await this.run(this.archives, projectId, options, res, async (out) => {
       const gone = new AbortController();
       res.once("close", () => gone.abort());
+      // The client may have left while the lease was taken.
+      if (res.destroyed) gone.abort();
       const deadline = Date.now() + (options.limitMs ?? MANUSCRIPT_LIMIT_MS);
       try {
+        gone.signal.throwIfAborted();
         // The snapshot ends before the slow work, which needs no database.
         const source = await this.prisma.$transaction(
           (tx) => readManuscript(tx, projectId, download, options.reader),
           { isolationLevel: "RepeatableRead", timeout: 30_000 },
         );
+        gone.signal.throwIfAborted();
         const limits = await this.startLimits(
           projectId,
           archiveLimit(projectId, "manuscript"),

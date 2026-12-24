@@ -1,4 +1,5 @@
-import { EventEmitter } from "events";
+import { EventEmitter, once } from "events";
+import type { Worker } from "worker_threads";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type { Response as ExpressResponse } from "express";
@@ -32,6 +33,32 @@ import {
   ProjectExportService,
 } from "./project-export.service";
 
+/** The threads that were started to make files. */
+const workers = vi.hoisted(
+  (): {
+    worker: Worker;
+    online: Promise<unknown>;
+    exit: Promise<unknown>;
+  }[] => [],
+);
+vi.mock("worker_threads", async (importActual) => {
+  const actual = await importActual<typeof import("worker_threads")>();
+  return {
+    ...actual,
+    Worker: class extends actual.Worker {
+      constructor(...options: ConstructorParameters<typeof Worker>) {
+        super(...options);
+        // Listens at once, as the thread may start before a test looks.
+        workers.push({
+          worker: this,
+          online: once(this, "online"),
+          exit: once(this, "exit"),
+        });
+      }
+    },
+  };
+});
+
 const DOCX =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -63,6 +90,7 @@ describe("manuscript downloads (integration)", () => {
   beforeEach(async () => {
     await cleanDatabase(prisma);
     storage.objects.clear();
+    workers.length = 0;
     owner = await world.signIn("Odalys Quintero");
     const project = await prisma.project.create({
       data: { name: "Saltmere", slug: "saltmere", ownerId: owner.userId },
@@ -196,6 +224,18 @@ describe("manuscript downloads (integration)", () => {
     expect(
       words(await files({ chapterIds: [flow.id], headings: "titles" })),
     ).toEqual([["Flow", "High pier."]]);
+  });
+
+  it("holds text with Windows line endings without their carriage returns", async () => {
+    await setText("One\r\ntwo.\r\n\r\n```\r\na\r\nb\r\n```\r\n");
+
+    const epub = (await files())["OEBPS/part-2.xhtml"];
+    const word = (await files({ format: "docx" }))["word/document.xml"];
+
+    expect(epub).toContain(
+      '<p>One two.</p>\n<pre dir="ltr"><code>a\nb</code></pre>',
+    );
+    expect(epub + word!).not.toMatch(/\r|&#13;/);
   });
 
   it("doesn't number a title that already has its number", async () => {
@@ -534,14 +574,38 @@ describe("manuscript downloads (integration)", () => {
       await download().expect(200);
     });
 
-    it("stops without an answer when the client leaves", async () => {
+    it("never starts when the client left while it waited for its turn", async () => {
       const { res, done } = await start();
       res.destroy();
 
       await expect(done).resolves.toBeUndefined();
       expect(res.headersSent).toBe(false);
-      await download().expect(200);
+      expect(workers).toEqual([]);
+      expect(
+        await app
+          .get(SharedRedis)
+          .zcard(`export:archive-starts:manuscript:${projectId}`),
+      ).toBe(0);
     });
+
+    it("stops the work when the client leaves while the file is made", async () => {
+      await setText("The *tide* went out. ".repeat(100_000));
+      const { res, done } = await start();
+      await vi.waitFor(() => expect(workers).toHaveLength(1), 20_000);
+      const { worker, online, exit } = workers[0]!;
+      const finished = vi.fn();
+      worker.on("message", finished);
+      await online;
+      res.destroy();
+
+      await expect(done).resolves.toBeUndefined();
+      // The code of a thread that was stopped; one that finishes has 0.
+      expect(await exit).toEqual([1]);
+      expect(finished).not.toHaveBeenCalled();
+      expect(res.headersSent).toBe(false);
+      await setText("Short.");
+      await download().expect(200);
+    }, 40_000);
 
     it("answers with an error, not part of a file, when storage fails", async () => {
       await addImage("mine");

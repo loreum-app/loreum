@@ -9,6 +9,7 @@ People who can edit a world download a work, or chosen chapters of it, as `.docx
 - `[[Links]]` become the words they show. Web links stay links; links to pages of Loreum become plain words.
 - Scene titles, summaries, style notes, and comments are left out, and so are HTML comments (`<!-- -->`) in the text.
 - Scene text can't hold secret sections (`SECTION_FIELDS`), so there is no choice to include them. Any section marker in the text is removed.
+- A footnote is written once, however often the text refers to it. In an EPUB, every reference links to it. Each of Word's footnotes has one reference, so later ones are `NOTEREF` fields that show its number.
 - Pictures come from the world's own image storage, for images the person may open. A picture from another address is never fetched; its caption is written instead. Pictures are re-encoded, which removes their metadata, such as where a photo was taken.
 - The files' metadata has the title, language, typed author, and date. An empty author is left empty. The EPUB identifier is a hash of the work's id, so a reading app replaces the earlier copy of the same book.
 
@@ -18,7 +19,7 @@ People who can edit a world download a work, or chosen chapters of it, as `.docx
 
 1. `ProjectExportService` gives it one of the archives' slots and leases, with a daily limit of its own. It never uses a backup's slot.
 2. `manuscript-source.ts` reads the scenes from one snapshot, then the pictures from storage, up to 3 million characters, 200 pictures, and 60 MB of pictures. More gets `422`, which asks for fewer chapters.
-3. `build-manuscript.ts` makes the file in a worker thread with a heap limit. The pictures and the file together have 75 seconds, as proxies give up on a silent response soon after. Reading Markdown and writing a long book take seconds of CPU, and must not stop the API from answering.
+3. `build-manuscript.ts` makes the file in a worker thread with a heap limit of 768 MB, which holds everything but the pictures and the encoded file. The encoded file stays small because the writers count about how many bytes of XML they write, and stop at 100 MB: a short text can stand for much more, such as one long address that thousands of links share. In tests with texts made to use the most memory, the API's process grew by at most 0.9 GB, without pictures. The pictures and the file together have 75 seconds, as proxies give up on a silent response soon after. Reading Markdown and writing a long book take seconds of CPU, and must not stop the API from answering.
 4. The finished file is sent with its length. A failure before then is an ordinary error, and a cut-off file is shorter than its declared length.
 
 `markdown-blocks.ts` is the only code that knows Markdown. It turns a scene's text into plain blocks, which `word-file.ts` and `epub-file.ts` write.

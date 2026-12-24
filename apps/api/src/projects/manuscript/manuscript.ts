@@ -76,7 +76,31 @@ export interface SceneBlocks {
 const NOT_XML =
   /[^\t\n\r\u0020-\u007e\u0085\u00a0-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu;
 
-export const xmlSafe = (text: string) => text.replace(NOT_XML, "");
+/** Text that XML can hold, with every line ending as "\n". */
+export const xmlSafe = (text: string) =>
+  text.replace(/\r\n?/g, "\n").replace(NOT_XML, "");
+
+const MAX_WRITTEN_BYTES = 100 * 1024 * 1024;
+
+/** The text would make a larger file than one download may. */
+export class WrittenSizeError extends Error {
+  override readonly name = "WrittenSizeError";
+}
+
+/**
+ * Counts roughly how many bytes of XML a file takes. Its text is limited
+ * before, but a short text can stand for much more: an address that many
+ * links share is written for each, and a table's short rows are filled up.
+ */
+export class WrittenSize {
+  private bytes = 0;
+
+  add(bytes: number) {
+    this.bytes += bytes;
+    if (this.bytes > MAX_WRITTEN_BYTES)
+      throw new WrittenSizeError("The file would be too large");
+  }
+}
 
 const RTL =
   "\\p{Script=Hebrew}\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Thaana}\\p{Script=Nko}\\p{Script=Adlam}\\p{Script=Mandaic}\\p{Script=Samaritan}\\p{Script=Hanifi_Rohingya}";

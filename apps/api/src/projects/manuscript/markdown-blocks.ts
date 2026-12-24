@@ -9,6 +9,7 @@ import {
   type Inline,
   type SceneBlocks,
   type SceneText,
+  type WrittenSize,
 } from "./manuscript";
 
 /*
@@ -29,10 +30,17 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 const LINE_BREAK = /^<br\s*\/?>$/i;
 const WEB_ADDRESS = /^(https?:\/\/|mailto:)/i;
 
+/** About how many bytes of XML each takes in a Word file, without its text. */
+const BYTES = { block: 200, cell: 300, inline: 150, picture: 1500 };
+
 const parser = unified().use(remarkParse).use(remarkGfm).freeze();
 
-export function readScene({ text, words }: SceneText): SceneBlocks {
-  return new SceneReader(words).read(parser.parse(text));
+/** Reads a scene, and adds what it takes in the file to `size`. */
+export function readScene(
+  { text, words }: SceneText,
+  size: WrittenSize,
+): SceneBlocks {
+  return new SceneReader(words, size).read(parser.parse(text));
 }
 
 class SceneReader {
@@ -41,7 +49,10 @@ class SceneReader {
   private readonly noteIndexes = new Map<string, number>();
   private inNote = false;
 
-  constructor(private readonly words: readonly string[]) {}
+  constructor(
+    private readonly words: readonly string[],
+    private readonly size: WrittenSize,
+  ) {}
 
   read(tree: Mdast.Root): SceneBlocks {
     this.collectDefinitions(tree);
@@ -71,6 +82,7 @@ class SceneReader {
   }
 
   private block(node: Mdast.RootContent): Block[] {
+    this.size.add(BYTES.block);
     switch (node.type) {
       case "paragraph":
         return this.paragraph(this.inline(node.children));
@@ -97,7 +109,12 @@ class SceneReader {
         return [{ kind: "code", text: this.withWords(node.value) }];
       case "thematicBreak":
         return [{ kind: "rule" }];
-      case "table":
+      case "table": {
+        // Each row is written with as many cells as the longest.
+        const columns = Math.max(
+          ...node.children.map((row) => row.children.length),
+        );
+        this.size.add(node.children.length * columns * BYTES.cell);
         return [
           {
             kind: "table",
@@ -107,6 +124,7 @@ class SceneReader {
             ),
           },
         ];
+      }
       case "html": {
         const text = node.value.replace(COMMENT, "");
         return this.paragraph(
@@ -146,9 +164,10 @@ class SceneReader {
     formatting: Formatting = {},
   ): Inline[] {
     return nodes.flatMap((node): Inline[] => {
+      this.size.add(BYTES.inline);
       switch (node.type) {
         case "text":
-          return this.text(node.value.replace(/[\n\t]+/g, " "), formatting);
+          return this.text(node.value.replace(/[\r\n\t]+/g, " "), formatting);
         case "strong":
           return this.inline(node.children, { ...formatting, bold: true });
         case "emphasis":
@@ -194,9 +213,10 @@ class SceneReader {
   }
 
   private linked(url: string, formatting: Formatting): Formatting {
-    return WEB_ADDRESS.test(url) && URL.canParse(url)
-      ? { ...formatting, href: strictAddress(new URL(url)) }
-      : formatting;
+    if (!WEB_ADDRESS.test(url) || !URL.canParse(url)) return formatting;
+    const href = strictAddress(new URL(url));
+    this.size.add(href.replaceAll("&", "&amp;").length);
+    return { ...formatting, href };
   }
 
   private picture(
@@ -205,9 +225,9 @@ class SceneReader {
     formatting: Formatting,
   ): Inline[] {
     const caption = this.withWords(alt ?? "").trim();
-    return url.startsWith(PICTURE_PREFIX)
-      ? [{ kind: "picture", id: url.slice(PICTURE_PREFIX.length), caption }]
-      : this.text(caption, formatting);
+    if (!url.startsWith(PICTURE_PREFIX)) return this.text(caption, formatting);
+    this.size.add(BYTES.picture);
+    return [{ kind: "picture", id: url.slice(PICTURE_PREFIX.length), caption }];
   }
 
   private note(

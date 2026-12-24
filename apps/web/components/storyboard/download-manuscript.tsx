@@ -47,7 +47,7 @@ export function DownloadManuscriptButton(props: DownloadManuscriptProps) {
         Download
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
           <DownloadManuscriptForm {...props} onDone={() => setOpen(false)} />
         </DialogContent>
       </Dialog>

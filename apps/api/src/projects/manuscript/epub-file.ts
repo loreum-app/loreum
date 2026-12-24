@@ -4,6 +4,7 @@ import {
   isRightToLeftLanguage,
   linkRuns,
   plainText,
+  WrittenSize,
   type Block,
   type Inline,
   type Manuscript,
@@ -126,12 +127,21 @@ ${author ? `    <dc:creator>${escaped(author)}</dc:creator>\n` : ""}    <meta pr
 `;
 }
 
+/** A note of the scene being written. */
+interface SceneNote {
+  blocks: Block[];
+  /** Its number in the part, once it is written. */
+  number?: number;
+  references: number;
+}
+
 class Book {
   /** The file of each picture the text shows, by image id. */
   readonly pictureFiles = new Map<string, string>();
   private readonly rightToLeft: boolean;
   /** The notes of the part being written, in order. */
   private notes: string[] = [];
+  private readonly size = new WrittenSize();
 
   constructor(private readonly manuscript: Manuscript) {
     this.rightToLeft = isRightToLeftLanguage(manuscript.language);
@@ -164,8 +174,11 @@ ${author ? `<p${this.direction(author)}>${escaped(author)}</p>\n` : ""}</section
     this.notes = [];
     const text = scenes
       .map((scene) => {
-        const { blocks, notes } = readScene(scene);
-        return this.blocks(blocks, notes);
+        const { blocks, notes } = readScene(scene, this.size);
+        return this.blocks(
+          blocks,
+          notes.map((note) => ({ blocks: note, references: 0 })),
+        );
       })
       .join("\n<hr/>\n");
     return this.page(
@@ -202,11 +215,14 @@ ${body}
       : ` dir="${rightToLeft ? "rtl" : "ltr"}"`;
   }
 
-  private blocks(blocks: readonly Block[], notes: readonly Block[][]): string {
+  private blocks(
+    blocks: readonly Block[],
+    notes: readonly SceneNote[],
+  ): string {
     return blocks.map((block) => this.block(block, notes)).join("\n");
   }
 
-  private block(block: Block, notes: readonly Block[][]): string {
+  private block(block: Block, notes: readonly SceneNote[]): string {
     switch (block.kind) {
       case "paragraph": {
         const { content } = block;
@@ -243,7 +259,7 @@ ${body}
 
   private table(
     { align, rows }: Extract<Block, { kind: "table" }>,
-    notes: readonly Block[][],
+    notes: readonly SceneNote[],
   ): string {
     const columns = Math.max(...rows.map((row) => row.length));
     const row = (cells: Inline[][], name: "th" | "td") =>
@@ -259,7 +275,7 @@ ${body.length ? `<tbody>${body.map((cells) => row(cells, "td")).join("\n")}</tbo
 
   private inline(
     content: readonly Inline[],
-    notes: readonly Block[][],
+    notes: readonly SceneNote[],
   ): string {
     return linkRuns(content)
       .map(({ href, content }) => {
@@ -269,7 +285,7 @@ ${body.length ? `<tbody>${body.map((cells) => row(cells, "td")).join("\n")}</tbo
       .join("");
   }
 
-  private node(node: Inline, notes: readonly Block[][]): string {
+  private node(node: Inline, notes: readonly SceneNote[]): string {
     switch (node.kind) {
       case "text": {
         let text = escaped(node.text);
@@ -292,19 +308,28 @@ ${body.length ? `<tbody>${body.map((cells) => row(cells, "td")).join("\n")}</tbo
         return `<img src="${file}" alt="${escaped(node.caption)}"/>`;
       }
       case "note":
-        return this.note(notes[node.index] ?? [], notes);
+        return this.noteReference(notes[node.index]!);
     }
   }
 
-  /** Adds a note to the end of the part and returns its reference. */
-  private note(blocks: readonly Block[], notes: readonly Block[][]): string {
+  /** Refers to a note, which the first time is added to the part's end. */
+  private noteReference(note: SceneNote): string {
+    const number = (note.number ??= this.addNote(note));
+    note.references += 1;
+    const id = `note-${number}`;
+    const place = note.references > 1 ? `-${note.references}` : "";
+    return `<a epub:type="noteref" role="doc-noteref" href="#${id}" id="${id}-ref${place}"><sup>${number}</sup></a>`;
+  }
+
+  private addNote({ blocks }: SceneNote): number {
     const number = this.notes.length + 1;
     const id = `note-${number}`;
-    this.notes.push("");
     const back = `<a href="#${id}-ref" role="doc-backlink">${number}.</a>`;
-    this.notes[number - 1] =
-      `<aside epub:type="footnote" role="doc-footnote" id="${id}">${back}${this.blocks(blocks, notes)}</aside>`;
-    return `<a epub:type="noteref" role="doc-noteref" href="#${id}" id="${id}-ref"><sup>${number}</sup></a>`;
+    // Notes refer to no other notes.
+    this.notes.push(
+      `<aside epub:type="footnote" role="doc-footnote" id="${id}">${back}${this.blocks(blocks, [])}</aside>`,
+    );
+    return number;
   }
 }
 
