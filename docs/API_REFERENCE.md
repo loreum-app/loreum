@@ -1696,7 +1696,7 @@ Signed-in session. Joins the caller to the world and returns `{ projectSlug, rol
 
 #### `GET /memberships` - Built
 
-Signed-in session. The worlds the caller belongs to without owning them: `[{ slug, name, description, kind, theme, role, isAdmin, status }]`.
+Signed-in session. The worlds the caller belongs to without owning them: `[{ id, slug, name, description, kind, theme, role, isAdmin, status }]`.
 
 #### `PATCH /projects/:projectSlug/members/:memberId` - Built
 

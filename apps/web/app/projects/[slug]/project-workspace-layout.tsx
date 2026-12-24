@@ -235,12 +235,7 @@ export function ProjectWorkspaceLayout({
                               />
                             )
                           )}
-                          {user && (
-                            <KeptTextsNotice
-                              userId={user.id}
-                              projectId={project.id}
-                            />
-                          )}
+                          {user && <KeptTextsNotice userId={user.id} />}
                           {/* The workspace owns its own scroll area rather than the page. */}
                           <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
                             {children}
