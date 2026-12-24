@@ -89,6 +89,48 @@ describe("the search page", () => {
     ]);
   });
 
+  /** Types in the box, and lets the typing pause end. */
+  const typeAndPause = async (value: string) => {
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+    await settle();
+  };
+
+  it("keeps the letters typed while the address takes earlier ones", async () => {
+    const { rerender } = render(<SearchPage />);
+    await typeAndPause("tide");
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "tide so" },
+    });
+
+    nav.address = "q=tide";
+    rerender(<SearchPage />);
+
+    expect(screen.getByRole("searchbox")).toHaveValue("tide so");
+    await settle();
+    expect(nav.router.replace.mock.calls.map(([href]) => href)).toEqual([
+      "/projects/reach/search?q=tide",
+      "/projects/reach/search?q=tide+so",
+    ]);
+  });
+
+  it("shows the earlier words when the Back button returns to them", async () => {
+    nav.address = "q=tide";
+    const { rerender } = render(<SearchPage />);
+    await typeAndPause("song");
+    nav.address = "q=song";
+    rerender(<SearchPage />);
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "songs of" },
+    });
+
+    nav.address = "q=tide";
+    rerender(<SearchPage />);
+
+    expect(screen.getByRole("searchbox")).toHaveValue("tide");
+    await settle();
+    expect(nav.router.replace).toHaveBeenCalledTimes(1);
+  });
+
   it("links each result and loads the rest on request", async () => {
     all = Array.from({ length: 32 }, (_, i) => lore(i + 1));
     nav.address = "q=tide";

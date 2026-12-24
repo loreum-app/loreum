@@ -42,33 +42,39 @@ export function SearchPage() {
   const kind = kindFrom(params.get("kind"));
 
   const [typed, setTyped] = useState(query);
-  // The box follows the address when it changes from outside, such as by the
-  // Back button, without overwriting what the user is typing.
+  // Queries this page sent to the address that haven't arrived there. When
+  // one does, the user may have typed on, so the box keeps its text. Any
+  // other change, such as by the Back button, replaces the text.
+  const [sentQueries, setSentQueries] = useState<string[]>([]);
   const [shownQuery, setShownQuery] = useState(query);
   if (query !== shownQuery) {
     setShownQuery(query);
-    if (typed.trim() !== query) setTyped(query);
+    const arrived = sentQueries.indexOf(query);
+    setSentQueries(arrived < 0 ? [] : sentQueries.slice(arrived + 1));
+    if (arrived < 0 && typed.trim() !== query) setTyped(query);
   }
 
+  // The address takes the typed words after a pause in typing.
+  const typedQuery = typed.trim();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  const changeTyped = (value: string) => {
-    setTyped(value);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(
-      () =>
-        router.replace(searchPageHref(project.slug, value.trim(), kind), {
-          scroll: false,
-        }),
-      ADDRESS_DELAY_MS,
-    );
-  };
+  useEffect(() => {
+    if (typedQuery === query) return;
+    timer.current = setTimeout(() => {
+      setSentQueries((sent) => [...sent, typedQuery]);
+      router.replace(searchPageHref(project.slug, typedQuery, kind), {
+        scroll: false,
+      });
+    }, ADDRESS_DELAY_MS);
+    return () => clearTimeout(timer.current);
+  }, [typedQuery, query, kind, project.slug, router]);
 
   // A filter is a step of its own for the Back button; typing is not.
   const changeKind = (next: SearchCountKey | null) => {
     clearTimeout(timer.current);
-    router.push(searchPageHref(project.slug, typed.trim(), next), {
+    if (typedQuery !== query) {
+      setSentQueries((sent) => [...sent, typedQuery]);
+    }
+    router.push(searchPageHref(project.slug, typedQuery, next), {
       scroll: false,
     });
   };
@@ -93,7 +99,7 @@ export function SearchPage() {
           placeholder="Search names and text"
           value={typed}
           maxLength={MAX_QUERY_LENGTH}
-          onChange={(event) => changeTyped(event.target.value)}
+          onChange={(event) => setTyped(event.target.value)}
           className="h-11 pl-9"
         />
       </div>
@@ -106,7 +112,7 @@ export function SearchPage() {
       )}
       <Results
         projectSlug={project.slug}
-        query={typed.trim()}
+        query={typedQuery}
         kind={kind}
         search={search}
         onShowEverything={() => changeKind(null)}

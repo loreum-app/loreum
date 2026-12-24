@@ -75,6 +75,13 @@ function SearchForm({
     limit: SHOWN_RESULTS,
   });
 
+  // The highlighted row belongs to the list it was chosen in.
+  const [shownAnswer, setShownAnswer] = useState(found);
+  if (found !== shownAnswer) {
+    setShownAnswer(found);
+    setCursor(0);
+  }
+
   const query = typed.trim();
   const results = found?.results ?? [];
   const choices = query

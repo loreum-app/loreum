@@ -154,6 +154,25 @@ describe("the search dialog", () => {
     ]);
   });
 
+  it("chooses the first result when a shorter list replaces the one being chosen from", async () => {
+    const input = open();
+    await type(input, "mar");
+    await requests[0]!.resolve(answer(mara, ferry));
+    await type(input, "mara");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+
+    await requests[1]!.resolve(answer(mara));
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+      "Mara",
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(router.push.mock.calls).toEqual([
+      ["/projects/reach/entities/characters/mara"],
+    ]);
+  });
+
   it("leaves Enter to an input method that is composing a word", async () => {
     const input = open();
     await type(input, "mar");
