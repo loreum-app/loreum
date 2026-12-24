@@ -193,7 +193,9 @@ const said = (state: PlayState) =>
         ? entry.outcome
         : entry.kind === "fact"
           ? entry.fact.name
-          : entry.text,
+          : entry.kind === "decision"
+            ? `${entry.text}: ${entry.holds}`
+            : entry.text,
   );
 
 describe("trying a conversation", () => {
@@ -324,22 +326,77 @@ describe("opening lines", () => {
     assert.deepEqual(said(startPlay(script)), ["Who are you?"]);
   });
 
-  it("speaks a line with a note, and shows the note with it", () => {
-    const state = startPlay(talk(openings));
-    assert.deepEqual(state.transcript, [
-      {
-        kind: "line",
-        conversationId: "c",
-        lineId: "friend",
-        text: "You came back.",
-        notes: ["Fenn trusts the party"],
-      },
+  it("asks what the game decides when nothing in the story changes a fact", () => {
+    const script = talk(openings);
+    const state = startPlay(script);
+    assert.deepEqual(state.transcript, []);
+    assert.deepEqual(state.position, {
+      kind: "decide",
+      nodeId: null,
+      conversationId: "c",
+      lineId: null,
+      outcome: null,
+      condition: needs("Fenn trusts the party")[0],
+      decided: [],
+    });
+    assert.deepEqual(
+      playOptions(script, state).map(({ kind, key, open }) => [
+        kind,
+        key,
+        open,
+      ]),
+      [
+        ["decision", "TRUE", true],
+        ["decision", "FALSE", true],
+      ],
+    );
+    const decide = (key: string) => choosePlayOption(script, state, key);
+    assert.deepEqual(said(decide("TRUE")), [
+      "Fenn trusts the party: true",
+      "You came back.",
+    ]);
+    assert.deepEqual(said(decide("FALSE")), [
+      "Fenn trusts the party: false",
+      "Who are you?",
     ]);
   });
 
+  it("doesn't ask what an earlier answer already settles", () => {
+    const persuasion: FactRef = {
+      id: "persuasion",
+      name: "Persuasion",
+      type: "NUMBER",
+      startValue: 0,
+    };
+    const script = talk([
+      line("best", null, "Of course!", {
+        conditions: [{ fact: persuasion, operator: "AT_LEAST", value: 18 }],
+      }),
+      line("worst", null, "Never.", {
+        sortOrder: 1,
+        conditions: [{ fact: persuasion, operator: "LESS_THAN", value: 18 }],
+      }),
+    ]);
+    const state = choosePlayOption(script, startPlay(script), "FALSE");
+    assert.deepEqual(said(state), [
+      "Persuasion is at least 18: false",
+      "Never.",
+    ]);
+  });
+
+  it("stops when the game decides against everything that could be said", () => {
+    const script = talk([openings[0]!]);
+    const state = choosePlayOption(script, startPlay(script), "FALSE");
+    assert.deepEqual(state.position, {
+      kind: "finished",
+      result: { kind: "closed", missing: ["Fenn trusts the party"] },
+    });
+  });
+
   it("tries them in their sort order, whatever order the lines arrive in", () => {
-    const state = startPlay(talk([...openings].reverse()));
-    assert.deepEqual(said(state), ["You came back."]);
+    const script = talk([...openings].reverse());
+    const state = choosePlayOption(script, startPlay(script), "TRUE");
+    assert.equal(said(state).at(-1), "You came back.");
   });
 
   it("stops and says what is missing when none of them can be spoken", () => {

@@ -42,6 +42,8 @@ function optionText(option: PlayOption): string {
       return "Continue";
     case "outcome":
       return option.key === "PASS" ? "They pass" : "They fail";
+    case "decision":
+      return option.key === "TRUE" ? "It's true" : "It isn't true";
     case "back":
       return "Ask about something else";
     case "leave":
@@ -239,6 +241,12 @@ function Player({
             Roll {checkText(material.lines.get(position.lineId))}
           </p>
         )}
+        {position.kind === "decide" && (
+          <p className="text-muted-foreground">
+            The story doesn't say whether this is true:{" "}
+            {factPhrase(position.condition)}
+          </p>
+        )}
         {listed.map((option) => (
           <Choice
             key={option.key}
@@ -381,6 +389,12 @@ function Entry({
         </p>
       );
     }
+    case "decision":
+      return (
+        <p className="self-center text-center text-[13px] break-words text-muted-foreground">
+          {entry.holds ? "True" : "Not true"}: {entry.text}
+        </p>
+      );
     case "fact":
       return (
         <FactChip

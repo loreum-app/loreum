@@ -4,9 +4,10 @@
  * change them with outcomes.
  *
  * Conditions and outcomes also have a form in words, such as "Approval is at
- * least 5". factPhrase writes it and readPhrase reads
- * it back. The database function story_facts_read_phrase reads the same form;
- * change them together.
+ * least 5". factPhrase writes it and readPhrase reads it back. No two facts of a
+ * world can have conditions or outcomes with the same words (see readsAs). The
+ * database function story_facts_read_phrase reads the same form; change them
+ * together.
  */
 
 export type FactType = "BOOLEAN" | "NUMBER" | "TEXT";
@@ -168,6 +169,40 @@ export function applyOutcome(
   return rounded(Number(value) + (operator === "ADD" ? step : -step));
 }
 
+/** The smallest difference between two numbers a fact can hold. */
+const SMALLEST_STEP = 1 / DECIMAL_STEPS;
+
+/** A text that no author writes, for any text that no condition names. */
+const ANY_OTHER_TEXT = "\0";
+
+/** Each number, with the nearest ones on both sides of it. */
+export function numbersAround(values: readonly number[]): number[] {
+  return values.flatMap((value) => [
+    rounded(value - SMALLEST_STEP),
+    value,
+    rounded(value + SMALLEST_STEP),
+  ]);
+}
+
+/**
+ * Values that stand for every one a fact of this type can have: whatever the
+ * conditions, all on that fact, say of another value, they say of one of
+ * these.
+ */
+export function anyValue(
+  type: FactType,
+  conditions: readonly Pick<FactCondition, "value">[],
+): FactValue[] {
+  switch (type) {
+    case "BOOLEAN":
+      return [true, false];
+    case "NUMBER":
+      return numbersAround(conditions.map(({ value }) => Number(value)));
+    case "TEXT":
+      return [...conditions.map(({ value }) => value), ANY_OTHER_TEXT];
+  }
+}
+
 // ── In words ──────────────────────────────────────────────────────────────
 
 const NO = ": no";
@@ -238,30 +273,82 @@ export function readPhrase<F extends FactRef>(
       return { fact, operator: yesNo, value: false };
     }
   }
+  return valueReadings((key) => facts.get(key) ?? null, text, part)[0] ?? null;
+}
+
+/**
+ * What a phrase says of number and text facts, given the fact with each
+ * factNameKey. A name or a text can hold the words between them too, so every
+ * place is tried; longer names come first.
+ */
+export function valueReadings<F extends FactRef>(
+  factCalled: (nameKey: string) => F | null,
+  phrase: string,
+  part: "condition" | "outcome",
+): PhraseReading<F>[] {
+  const text = phrase.trim();
   const words: Partial<Record<FactOperator, string>> =
     part === "condition" ? CONDITION_WORDS : OUTCOME_WORDS;
-  let best: PhraseReading<F> | null = null;
+  const found: { at: number; reading: PhraseReading<F> }[] = [];
   for (const [operator, between] of Object.entries(words) as [
     FactOperator,
     string,
   ][]) {
-    // A name or a text can hold the same words, so every place is tried.
     const joint = ` ${between} `;
     for (
       let at = text.indexOf(joint);
       at >= 0;
       at = text.indexOf(joint, at + 1)
     ) {
-      const fact = facts.get(text.slice(0, at).toLowerCase());
+      const fact = factCalled(text.slice(0, at).toLowerCase());
       if (!fact || fact.type === "BOOLEAN") continue;
       const value = readShownValue(fact.type, text.slice(at + joint.length));
       if (value === null) continue;
-      if (!best || fact.name.length > best.fact.name.length) {
-        best = { fact, operator, value };
-      }
+      found.push({ at, reading: { fact, operator, value } });
     }
   }
-  return best;
+  return found.sort((a, b) => b.at - a.at).map(({ reading }) => reading);
+}
+
+/**
+ * Whether the words of a condition or outcome on one of two facts could also
+ * be read as the other's, whatever the values and the case. Facts with the
+ * same name aside, that takes a number or text fact: "Approval is at least 5"
+ * can't be a yes/no fact beside a number called "Approval". A yes/no fact whose
+ * name is another's with ": no" is allowed for, as the previous release makes
+ * them; the other one then can't be no.
+ */
+export function readsAs(
+  a: Pick<FactRef, "name" | "type">,
+  b: Pick<FactRef, "name" | "type">,
+): boolean {
+  if (a.type === "BOOLEAN" && b.type === "BOOLEAN") return false;
+  if (a.type !== "BOOLEAN" && b.type !== "BOOLEAN") {
+    return textsReadAs(a, b) || textsReadAs(b, a);
+  }
+  const [yesNo, valued] = a.type === "BOOLEAN" ? [a, b] : [b, a];
+  const key = factNameKey(valued.name);
+  const fact: FactRef = { ...valued, id: "", startValue: "" };
+  return (["condition", "outcome"] as const).some(
+    (part) =>
+      valueReadings(
+        (name) => (name === key ? fact : null),
+        factNameKey(yesNo.name),
+        part,
+      ).length > 0,
+  );
+}
+
+/** `Faction is "x is "y""` could be about "Faction" or about `Faction is "x`. */
+function textsReadAs(
+  { name: short, type }: Pick<FactRef, "name" | "type">,
+  { name: long, type: otherType }: Pick<FactRef, "name" | "type">,
+): boolean {
+  if (type !== "TEXT" || otherType !== "TEXT") return false;
+  const rest = factNameKey(long);
+  return [CONDITION_WORDS.EQUALS, CONDITION_WORDS.NOT_EQUALS, OUTCOME_WORDS.SET]
+    .map((between) => `${factNameKey(short)} ${between} "`)
+    .some((start) => rest.startsWith(start));
 }
 
 /**

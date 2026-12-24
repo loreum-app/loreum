@@ -9,9 +9,10 @@
  *
  * Conditions are about story facts (see story-facts.ts). A fact that something
  * in the world changes is tracked: an option that needs it is closed until its
- * conditions hold. Any other, such as "Persuasion 14 or higher", is decided
- * outside the story: when its starting value doesn't meet a condition, the
- * condition is a note. It is shown, and the person decides.
+ * conditions hold. Any other, such as "Persuasion 14 or higher", is decided by
+ * the game, whatever its starting value. An option that needs it stays open and
+ * shows the condition as a note. Where it settles which line comes next, the
+ * person says whether it holds.
  *
  * What can follow a line or a card is decided by whatFollows, jumpLandsAt,
  * leadsAfterEnding, leadsOtherwise, and offeredPaths, which the story checker
@@ -22,6 +23,7 @@
  */
 
 import {
+  anyValue,
   applyOutcome,
   conditionHolds,
   factPhrase,
@@ -91,6 +93,8 @@ export interface IndexedConversation {
   lines: ReadonlyMap<string, PlayLine>;
   /** Children in order, by parent; the opening lines are under null. */
   children: ReadonlyMap<string | null, readonly PlayLine[]>;
+  /** The lines that offer replies. */
+  withReplies: ReadonlySet<string>;
 }
 
 /** A source prepared for playing; make one with playScript. */
@@ -126,6 +130,8 @@ export type PlayEntry =
     }
   | { kind: "choice"; nodeId: string; text: string }
   | { kind: "check"; lineId: string; outcome: "PASS" | "FAIL" }
+  /** The person said whether a condition holds that the game decides. */
+  | { kind: "decision"; text: string; holds: boolean }
   /** A fact whose value changed. */
   | { kind: "fact"; fact: FactRef; value: FactValue };
 
@@ -138,7 +144,7 @@ export type PlayResult =
   | { kind: "unconnected-ending"; lineId: string; nodeId: string }
   /** Nothing follows this line, or this card when `lineId` is null. */
   | { kind: "nothing-follows"; lineId: string | null; nodeId: string | null }
-  /** Only lines whose tracked conditions don't hold could come next. */
+  /** Only lines whose conditions don't hold could come next. */
   | { kind: "closed"; missing: readonly string[] }
   /** The same line or card would come round for ever without a choice. */
   | { kind: "circle"; lineId: string | null; nodeId: string | null }
@@ -164,7 +170,26 @@ export type PlayPosition =
       conversationId: string;
       lineId: string;
     }
+  /**
+   * Saying whether a condition holds that settles which line comes next, after
+   * `lineId` or at the start for null. `outcome` is that of the check just
+   * made, and `decided` what the person said of the lines' other conditions.
+   */
+  | {
+      kind: "decide";
+      nodeId: string | null;
+      conversationId: string;
+      lineId: string | null;
+      outcome: "PASS" | "FAIL" | null;
+      condition: FactCondition;
+      decided: readonly Decision[];
+    }
   | { kind: "finished"; result: PlayResult };
+
+export interface Decision {
+  condition: FactCondition;
+  holds: boolean;
+}
 
 /** A fact with its value at a point of a play-through. */
 export interface FactNow {
@@ -198,6 +223,8 @@ export interface PlayOption {
     | "reply"
     /** Whether a check passed; the key is the outcome. */
     | "outcome"
+    /** Whether a condition holds; the key is TRUE or FALSE. */
+    | "decision"
     /** Back to the replies above these. */
     | "back"
     /** Out of a conversation, to where its card leads. */
@@ -234,6 +261,11 @@ export function indexConversation(
     children: groupBy(
       [...conversation.lines].sort(inOrder),
       (line) => line.parentId,
+    ),
+    withReplies: new Set(
+      conversation.lines.flatMap(({ kind, parentId }) =>
+        kind === "REPLY" && parentId !== null ? [parentId] : [],
+      ),
     ),
   };
 }
@@ -303,8 +335,6 @@ function unmetConditions(
     }));
 }
 
-const trackedTexts = (conditions: readonly PlayCondition[]) =>
-  conditions.filter((c) => c.tracked).map((c) => c.text);
 const noteTexts = (conditions: readonly PlayCondition[]) =>
   conditions.filter((c) => !c.tracked).map((c) => c.text);
 
@@ -324,7 +354,7 @@ export function repliesAbove(
 }
 
 const offersReplies = (conversation: IndexedConversation, lineId: string) =>
-  (conversation.children.get(lineId) ?? []).some((c) => c.kind === "REPLY");
+  conversation.withReplies.has(lineId);
 
 /**
  * Where a conversation starts: null for the lines without a parent, or its
@@ -536,19 +566,21 @@ class Run {
   /**
    * Plays what follows a line, or the start after null, until a choice is
    * needed or the conversation stops. After a check, `outcome` says which way
-   * it went. In a quest, an ending that leads to a card returns that card.
+   * it went, and `alreadyDecided` what the person said of the conditions of the
+   * lines that could come first. In a quest, an ending that leads to a card returns that card.
    */
   follow(
     conversationId: string,
     afterId: string | null,
     nodeId: string | null,
     outcome: "PASS" | "FAIL" | null = null,
+    alreadyDecided: readonly Decision[] = [],
   ): Followed {
-    const conversation = this.script.conversations.get(conversationId) ?? {
-      lines: new Map<string, PlayLine>(),
-      children: new Map<string | null, PlayLine[]>(),
-    };
+    const conversation =
+      this.script.conversations.get(conversationId) ??
+      indexConversation({ id: conversationId, lines: [] });
     let parentId = afterId ?? startOf(conversation);
+    let decided = alreadyDecided;
     for (;;) {
       const following = whatFollows(conversation, parentId, outcome);
       if (following.kind === "replies") {
@@ -562,7 +594,23 @@ class Run {
         };
       }
       const children = following.kind === "lines" ? following.lines : [];
-      const next = children.find((line) => this.missing([line]).length === 0);
+      const { next, undecided } = this.firstThatHolds(children, decided);
+      if (undecided) {
+        return {
+          state: this.stopAt({
+            kind: "decide",
+            nodeId,
+            conversationId,
+            lineId: parentId,
+            outcome,
+            condition: undecided,
+            decided,
+          }),
+        };
+      }
+      // Something is said, and the game may decide otherwise after it.
+      const decidedHere = decided;
+      decided = [];
       if (!next) {
         const lineId = this.repliesToReturnTo(conversation, parentId, nodeId);
         if (children.length === 0 && lineId !== null) {
@@ -578,7 +626,11 @@ class Run {
         const toNodeId = leadsOtherwise(this.script, nodeId);
         return children.length === 0 && toNodeId !== null
           ? { toNodeId }
-          : { state: this.finish(this.whyNone(children, parentId, nodeId)) };
+          : {
+              state: this.finish(
+                this.whyNone(children, decidedHere, parentId, nodeId),
+              ),
+            };
       }
       if (next.kind === "CHECK") {
         this.apply(next.outcomes);
@@ -648,7 +700,13 @@ class Run {
     if (conversation.lines.get(lineId ?? "")?.kind !== "LINE") return null;
     for (let state = this.from; state; state = state.previous) {
       const { position } = state;
-      if (position.kind !== "replies" && position.kind !== "check") return null;
+      if (
+        position.kind !== "replies" &&
+        position.kind !== "check" &&
+        position.kind !== "decide"
+      ) {
+        return null;
+      }
       if (position.nodeId !== nodeId) return null;
       if (position.kind === "replies") return position.lineId;
     }
@@ -669,21 +727,74 @@ class Run {
     this.apply(line.outcomes);
   }
 
-  /** The tracked conditions of the lines that don't hold, each once. */
-  private missing(lines: readonly PlayLine[]): string[] {
-    const missing = lines.flatMap((line) =>
-      trackedTexts(unmetConditions(this.script, this.facts, line.conditions)),
-    );
+  /**
+   * The first line whose conditions hold, or the condition the person has to
+   * decide before that can be said.
+   */
+  private firstThatHolds(
+    lines: readonly PlayLine[],
+    decided: readonly Decision[],
+  ): { next?: PlayLine; undecided?: FactCondition } {
+    for (const line of lines) {
+      const held = line.conditions.map((condition) =>
+        this.holds(condition, lines, decided),
+      );
+      if (held.includes(false)) continue;
+      const open = held.indexOf(null);
+      return open < 0 ? { next: line } : { undecided: line.conditions[open]! };
+    }
+    return {};
+  }
+
+  /**
+   * Whether a condition of one of the lines holds; null when the game decides
+   * and nothing the person said settles it.
+   */
+  private holds(
+    condition: FactCondition,
+    lines: readonly PlayLine[],
+    decided: readonly Decision[],
+  ): boolean | null {
+    const { fact } = condition;
+    if (this.script.tracked.has(fact.id)) {
+      const value = this.facts.get(fact.id)?.value ?? fact.startValue;
+      return conditionHolds(value, condition);
+    }
+    const onFact = lines
+      .flatMap((line) => line.conditions)
+      .filter((other) => other.fact.id === fact.id);
+    const holding = anyValue(fact.type, onFact)
+      .filter((value) =>
+        decided.every(
+          (said) =>
+            said.condition.fact.id !== fact.id ||
+            conditionHolds(value, said.condition) === said.holds,
+        ),
+      )
+      .map((value) => conditionHolds(value, condition));
+    return holding.every(Boolean) ? true : holding.some(Boolean) ? null : false;
+  }
+
+  /** The conditions of the lines that don't hold, in words, each once. */
+  private missing(
+    lines: readonly PlayLine[],
+    decided: readonly Decision[],
+  ): string[] {
+    const missing = lines
+      .flatMap((line) => line.conditions)
+      .filter((condition) => this.holds(condition, lines, decided) === false)
+      .map(factPhrase);
     return missing.filter((text, i) => missing.indexOf(text) === i);
   }
 
   private whyNone(
     children: readonly PlayLine[],
+    decided: readonly Decision[],
     parentId: string | null,
     nodeId: string | null,
   ): PlayResult {
     if (children.length > 0) {
-      return { kind: "closed", missing: this.missing(children) };
+      return { kind: "closed", missing: this.missing(children, decided) };
     }
     if (parentId === null && nodeId === null) return { kind: "empty" };
     return { kind: "nothing-follows", lineId: parentId, nodeId };
@@ -842,6 +953,10 @@ export function playOptions(
       return ["PASS", "FAIL"].map((outcome) =>
         option("outcome", outcome, "", [], false),
       );
+    case "decide":
+      return ["TRUE", "FALSE"].map((answer) =>
+        option("decision", answer, "", [], false),
+      );
   }
 }
 
@@ -884,6 +999,17 @@ export function choosePlayOption(
     const outcome = key === "PASS" ? "PASS" : "FAIL";
     run.record({ kind: "check", lineId, outcome });
     return goOn(run.follow(conversationId, lineId, nodeId, outcome));
+  }
+  if (position.kind === "decide") {
+    const { lineId, outcome, condition, decided } = position;
+    const holds = key === "TRUE";
+    run.record({ kind: "decision", text: factPhrase(condition), holds });
+    return goOn(
+      run.follow(conversationId, lineId, nodeId, outcome, [
+        ...decided,
+        { condition, holds },
+      ]),
+    );
   }
   if (option.kind === "back") {
     const conversation = script.conversations.get(conversationId)!;

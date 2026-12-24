@@ -141,6 +141,46 @@ describe("trying a conversation", () => {
     ).toBeVisible();
   });
 
+  it("asks whether a condition holds that the story doesn't settle", () => {
+    render(
+      <TryConversation
+        projectSlug="reach"
+        conversation={conversationFixture({
+          lines: [
+            lineFixture("LINE", "in", null, "You talk your way in.", {
+              conditions: [
+                {
+                  fact: yesNo("Persuasion 14 or higher"),
+                  operator: "EQUALS",
+                  value: true,
+                },
+              ],
+            }),
+            lineFixture("LINE", "out", null, "The guard blocks you.", {
+              sortOrder: 1,
+            }),
+          ],
+        })}
+        facts={[]}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "The story doesn't say whether this is true: Persuasion 14 or higher",
+      ),
+    ).toBeVisible();
+    choose("It isn't true");
+    expect(transcript().slice(0, 2)).toEqual([
+      "Not true: Persuasion 14 or higher",
+      expect.stringContaining("The guard blocks you."),
+    ]);
+    choose("Go back one step");
+    choose("It's true");
+    expect(log()).toHaveTextContent("You talk your way in.");
+  });
+
   it("closes from the header", () => {
     const onOpenChange = tryConversation();
     choose("Stop trying");

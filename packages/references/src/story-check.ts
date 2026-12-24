@@ -11,8 +11,9 @@
  * - A fact could have its starting value, or any value that something
  *   reachable sets. Once something reachable adds to a number, it could be
  *   anything from its lowest value up, and the same downwards.
- * - A condition on a fact that nothing changes could always hold, because it
- *   is decided outside the story.
+ * - A condition on a fact that nothing changes may hold or not, because the
+ *   game decides it. A problem that shows only when one goes a certain way is
+ *   a possible one.
  */
 
 import {
@@ -33,9 +34,10 @@ import {
   type PlayScript,
 } from "./quest-play";
 import {
+  anyValue,
   conditionHolds,
-  FACT_LIMITS,
   factPhrase,
+  numbersAround,
   type FactCondition,
   type FactOutcome,
   type FactRef,
@@ -63,8 +65,14 @@ export interface CheckedStory {
 export const STORY_CHECK_LIMITS = {
   /** Cards, paths, and lines read for one check. */
   parts: 60_000,
-  /** Places looked at in one check, counting each time. */
-  steps: 2_000_000,
+  /** Conditions and outcomes read for one check. */
+  uses: 200_000,
+  /**
+   * The work of one check, counted in places and conditions looked at. It
+   * applies to each of the check's three parts: what could happen, what could
+   * happen whatever the game decides, and the list of problems.
+   */
+  steps: 10_000_000,
   findings: 500,
 } as const;
 
@@ -111,41 +119,143 @@ export interface StoryCheck {
   cutShort: "story" | "findings" | null;
 }
 
-// ── Values a fact could have ──────────────────────────────────────────────
+// ── How much work a check does ────────────────────────────────────────────
 
-interface PossibleValues {
-  /** The starting value and every value set. */
-  set: Set<FactValue>;
-  /** Something adds, so any number above the lowest is possible. */
-  up: boolean;
-  /** Something subtracts, so any number below the highest is possible. */
-  down: boolean;
+class OutOfSteps extends Error {}
+
+/** Steps after which a check gives way, a few milliseconds of work. */
+const STEPS_IN_A_TURN = 5_000;
+
+/** Counts the work of a check, and stops one that does too much. */
+class Budget {
+  private left: number;
+  private thisTurn = 0;
+
+  constructor(steps: number) {
+    this.left = steps;
+  }
+
+  spend(steps = 1): void {
+    this.left -= steps;
+    this.thisTurn += steps;
+    if (this.left < 0) throw new OutOfSteps();
+  }
+
+  /** Starts counting again. */
+  renew(steps: number): void {
+    this.left = steps;
+  }
+
+  /** Whether to give way now; true once for each turn. */
+  turnIsOver(): boolean {
+    if (this.thisTurn < STEPS_IN_A_TURN) return false;
+    this.thisTurn = 0;
+    return true;
+  }
 }
 
-/** The smallest difference between two numbers a fact can hold. */
-const SMALLEST_STEP = 10 ** -FACT_LIMITS.decimals;
+// ── Values a fact could have ──────────────────────────────────────────────
 
-/**
- * Values that stand for all possible ones: whatever the conditions say of
- * every other possible value, they say of one of these.
- */
-function telling(
-  values: PossibleValues,
-  conditions: readonly FactCondition[],
-): FactValue[] {
-  if (!values.up && !values.down) return [...values.set];
-  const numbers = [...values.set].map(Number);
-  const lowest = values.down ? -Infinity : Math.min(...numbers);
-  const highest = values.up ? Infinity : Math.max(...numbers);
-  const around = conditions.flatMap(({ value }) => [
-    Number(value) - SMALLEST_STEP,
-    Number(value),
-    Number(value) + SMALLEST_STEP,
-  ]);
-  return [
-    ...numbers,
-    ...around.filter((value) => value >= lowest && value <= highest),
-  ];
+/** The values a fact could have: those given, and any number up or down. */
+class PossibleValues {
+  private readonly given: Set<FactValue>;
+  /** The given numbers in order; those added since are at the end. */
+  private numbers: number[] = [];
+  private inOrder = true;
+  /** Something adds, so any number above the lowest is possible. */
+  private up = false;
+  /** Something subtracts, so any number below the highest is possible. */
+  private down = false;
+
+  constructor(
+    { type, startValue }: FactRef,
+    private readonly budget: Budget,
+  ) {
+    this.given = new Set([startValue]);
+    if (type === "NUMBER") this.numbers.push(Number(startValue));
+  }
+
+  /** Allows for an outcome; true when it makes a new value possible. */
+  allow({ operator, value }: FactOutcome): boolean {
+    if (operator === "SET") {
+      if (this.given.has(value)) return false;
+      this.given.add(value);
+      if (typeof value === "number") {
+        this.numbers.push(value);
+        this.inOrder = false;
+      }
+      return true;
+    }
+    const step = operator === "ADD" ? Number(value) : -Number(value);
+    if (step === 0 || (step > 0 ? this.up : this.down)) return false;
+    if (step > 0) this.up = true;
+    else this.down = true;
+    return true;
+  }
+
+  /**
+   * Values that stand for all possible ones: whatever the conditions, all on
+   * this fact, say of every other possible value, they say of one of these.
+   */
+  telling(conditions: readonly FactCondition[]): FactValue[] {
+    this.budget.spend(conditions.length);
+    const type = conditions[0]!.fact.type;
+    if (type === "BOOLEAN") return [...this.given];
+    const all = anyValue(type, conditions);
+    if (type === "TEXT") {
+      const named = [...new Set(all)].filter((value) => this.given.has(value));
+      // Its last item is any text that no condition names.
+      return named.length < this.given.size ? [...named, all.at(-1)!] : named;
+    }
+    this.sortNumbers();
+    const lowest = this.down ? -Infinity : this.numbers[0]!;
+    const highest = this.up ? Infinity : this.numbers.at(-1)!;
+    const anyBetween = this.up || this.down;
+    const marks = [
+      ...new Set(conditions.map(({ value }) => Number(value))),
+    ].sort((a, b) => a - b);
+    const found: number[] = [];
+    // The conditions say the same of every number between two marks.
+    for (let i = 0; i <= marks.length; i++) {
+      const from = marks[i - 1] ?? -Infinity;
+      const to = marks[i] ?? Infinity;
+      const given = this.firstAbove(from);
+      if (given !== undefined && given < to) {
+        found.push(given);
+      } else if (anyBetween) {
+        const between = [
+          ...(from === -Infinity ? [] : [numbersAround([from])[2]!]),
+          ...(to === Infinity ? [] : [numbersAround([to])[0]!]),
+        ].find((n) => n > from && n < to && n >= lowest && n <= highest);
+        if (between !== undefined) found.push(between);
+      }
+      if (
+        to !== Infinity &&
+        (this.given.has(to) || (anyBetween && to >= lowest && to <= highest))
+      ) {
+        found.push(to);
+      }
+    }
+    return found;
+  }
+
+  private sortNumbers(): void {
+    if (this.inOrder) return;
+    this.budget.spend(Math.ceil(this.numbers.length / 10));
+    this.numbers.sort((a, b) => a - b);
+    this.inOrder = true;
+  }
+
+  private firstAbove(limit: number): number | undefined {
+    let from = 0;
+    let to = this.numbers.length;
+    while (from < to) {
+      const middle = (from + to) >> 1;
+      if (this.numbers[middle]! > limit) to = middle;
+      else from = middle + 1;
+    }
+    return this.numbers[from];
+  }
 }
 
 const quoted = (text: string) => {
@@ -157,74 +267,68 @@ const quoted = (text: string) => {
 const wordsOf = (conditions: readonly FactCondition[]) =>
   conditions.map((condition) => quoted(factPhrase(condition))).join(" and ");
 
-/** Most combinations of values to try before a problem is left out. */
-const MOST_COMBINATIONS = 1024;
+/** The most work to do for one question before its answer is left out. */
+const MOST_STEPS_FOR_ONE = 20_000;
+
+function byFact(
+  conditions: readonly FactCondition[],
+): Map<string, FactCondition[]> {
+  const groups = new Map<string, FactCondition[]>();
+  for (const condition of conditions) {
+    const group = groups.get(condition.fact.id);
+    if (group) group.push(condition);
+    else groups.set(condition.fact.id, [condition]);
+  }
+  return groups;
+}
 
 class Facts {
   private readonly possible = new Map<string, PossibleValues>();
-  /**
-   * The only value outcomes ever give a fact. Once it has that value, it
-   * keeps it.
-   */
-  private readonly lasting = new Map<string, FactValue | null>();
 
-  constructor(outcomes: Iterable<FactOutcome>) {
-    for (const { fact, operator, value } of outcomes) {
-      if (!this.possible.has(fact.id)) {
-        this.possible.set(fact.id, {
-          set: new Set([fact.startValue]),
-          up: false,
-          down: false,
-        });
-      }
-      const only = this.lasting.get(fact.id);
-      this.lasting.set(
-        fact.id,
-        operator === "SET" && (only === undefined || only === value)
-          ? value
-          : null,
-      );
+  constructor(
+    private readonly changed: ReadonlyMap<string, ChangedFact>,
+    private readonly budget: Budget,
+    /** Allows only for what could happen whatever the game decides. */
+    private readonly whateverIsDecided: boolean,
+  ) {
+    for (const [id, { fact }] of changed) {
+      this.possible.set(id, new PossibleValues(fact, budget));
     }
   }
 
   /** Allows for an outcome; true when it makes a new value possible. */
-  allow({ fact, operator, value }: FactOutcome): boolean {
-    const values = this.possible.get(fact.id)!;
-    if (operator === "SET") {
-      const before = values.set.size;
-      values.set.add(value);
-      return values.set.size > before;
-    }
-    const step = operator === "ADD" ? Number(value) : -Number(value);
-    if (step === 0 || values[step > 0 ? "up" : "down"]) return false;
-    values[step > 0 ? "up" : "down"] = true;
-    return true;
+  allow(outcome: FactOutcome): boolean {
+    this.budget.spend();
+    return this.possible.get(outcome.fact.id)!.allow(outcome);
   }
 
-  /** The conditions on facts the story changes, by fact. */
-  private changing(
-    conditions: readonly FactCondition[],
-  ): Map<string, FactCondition[]> {
-    const byFact = new Map<string, FactCondition[]>();
-    for (const condition of conditions) {
-      const { id } = condition.fact;
-      if (!this.possible.has(id)) continue;
-      const others = byFact.get(id);
-      if (others) others.push(condition);
-      else byFact.set(id, [condition]);
-    }
-    return byFact;
+  /** Whether the game decides one of the conditions. */
+  gameDecides(conditions: readonly FactCondition[]): boolean {
+    return conditions.some(({ fact }) => !this.changed.has(fact.id));
+  }
+
+  /** Values that stand for all that a fact could have; see `telling`. */
+  private values(id: string, onFact: readonly FactCondition[]): FactValue[] {
+    const possible = this.possible.get(id);
+    if (possible) return possible.telling(onFact);
+    this.budget.spend(onFact.length);
+    return anyValue(onFact[0]!.fact.type, onFact);
   }
 
   /** The conditions that can't hold together, or null when all could. */
   impossible(conditions: readonly FactCondition[]): FactCondition[] | null {
-    for (const [id, onFact] of this.changing(conditions)) {
-      const values = telling(this.possible.get(id)!, onFact);
-      const alone = onFact.find(
-        (condition) =>
-          !values.some((value) => conditionHolds(value, condition)),
+    if (conditions.length === 0) return null;
+    const neverHolds = (condition: FactCondition) =>
+      !this.values(condition.fact.id, [condition]).some((value) =>
+        conditionHolds(value, condition),
       );
-      if (alone) return [alone];
+    const alone = conditions.find(neverHolds);
+    if (alone) return [alone];
+    if (conditions.length === 1) return null;
+    for (const [id, onFact] of byFact(conditions)) {
+      if (onFact.length === 1) continue;
+      const values = this.values(id, onFact);
+      this.budget.spend(values.length);
       if (
         !values.some((value) =>
           onFact.every((condition) => conditionHolds(value, condition)),
@@ -236,73 +340,93 @@ class Facts {
     return null;
   }
 
+  /** Whether play can go where these conditions are needed. */
+  couldHold(conditions: readonly FactCondition[]): boolean {
+    return (
+      !(this.whateverIsDecided && this.gameDecides(conditions)) &&
+      !this.impossible(conditions)
+    );
+  }
+
   /** Whether the conditions hold whatever happened before. */
   always(conditions: readonly FactCondition[]): boolean {
-    return [...this.changing(conditions)].every(([id, onFact]) =>
-      telling(this.possible.get(id)!, onFact).every((value) =>
-        onFact.every((condition) => conditionHolds(value, condition)),
+    return conditions.every((condition) =>
+      this.values(condition.fact.id, [condition]).every((value) =>
+        conditionHolds(value, condition),
       ),
+    );
+  }
+
+  /** Whether play never comes to a line after one with these conditions. */
+  hidesTheNext(conditions: readonly FactCondition[]): boolean {
+    return (
+      (this.whateverIsDecided && this.gameDecides(conditions)) ||
+      this.always(conditions)
     );
   }
 
   /**
    * Whether one of the alternatives holds whatever happened before; null when
-   * there are too many combinations to say. `known` holds facts whose value
-   * is certain here.
+   * it takes too much work to say. `known` holds facts whose value is certain
+   * here.
    */
   oneHolds(
     alternatives: readonly (readonly FactCondition[])[],
     known: ReadonlyMap<string, FactValue>,
   ): boolean | null {
-    const byFact = this.changing(alternatives.flat());
-    const choices = [...byFact].map(([id, onFact]) => {
-      const value = known.get(id);
-      return {
+    const values = new Map<string, FactValue[]>();
+    for (const [id, onFact] of byFact(alternatives.flat())) {
+      const certain = known.get(id);
+      values.set(
         id,
-        values:
-          value === undefined
-            ? telling(this.possible.get(id)!, onFact)
-            : [value],
-      };
-    });
-    const count = choices.reduce((n, { values }) => n * values.length, 1);
-    if (count > MOST_COMBINATIONS) return null;
-    for (let nth = 0; nth < count; nth++) {
-      const now = new Map<string, FactValue>();
-      let rest = nth;
-      for (const { id, values } of choices) {
-        now.set(id, values[rest % values.length]!);
-        rest = Math.floor(rest / values.length);
-      }
-      const holds = (condition: FactCondition) => {
-        const value = now.get(condition.fact.id);
-        return value === undefined || conditionHolds(value, condition);
-      };
-      if (!alternatives.some((conditions) => conditions.every(holds))) {
-        return false;
-      }
+        certain === undefined ? this.values(id, onFact) : [certain],
+      );
     }
-    return true;
+    let left = MOST_STEPS_FOR_ONE;
+    /**
+     * Looks for values with which no alternative from `nth` on holds, among
+     * those in `values`; null when it gives up.
+     */
+    const noneHolds = (nth: number): boolean | null => {
+      const conditions = alternatives[nth];
+      if (!conditions) return true;
+      const failing = conditions.map((condition) => {
+        const now = values.get(condition.fact.id)!;
+        left -= now.length;
+        return now.filter((value) => !conditionHolds(value, condition));
+      });
+      if (left <= 0) return null;
+      const already = conditions.some(
+        ({ fact }, i) => failing[i]!.length === values.get(fact.id)!.length,
+      );
+      if (already) return noneHolds(nth + 1);
+      let gaveUp = false;
+      for (const [i, { fact }] of conditions.entries()) {
+        if (failing[i]!.length === 0) continue;
+        const before = values.get(fact.id)!;
+        values.set(fact.id, failing[i]!);
+        const found = noneHolds(nth + 1);
+        values.set(fact.id, before);
+        if (found) return true;
+        if (found === null) {
+          gaveUp = true;
+          break;
+        }
+      }
+      return gaveUp ? null : false;
+    };
+    const none = noneHolds(0);
+    this.budget.spend(MOST_STEPS_FOR_ONE - Math.max(left, 0));
+    return none === null ? null : !none;
   }
 
   /** The value a fact keeps once it has it, if there is one. */
   lastingValue(fact: FactRef): FactValue | null {
-    return this.lasting.get(fact.id) ?? null;
+    return this.changed.get(fact.id)?.lastingValue ?? null;
   }
 }
 
 // ── What could happen in a conversation ───────────────────────────────────
-
-class OutOfSteps extends Error {}
-
-/** Counts the places looked at, and stops a check that looks at too many. */
-class Budget {
-  constructor(private steps: number) {}
-
-  spend(): void {
-    if (this.steps-- <= 0) throw new OutOfSteps();
-  }
-}
 
 /** A point at which play stops and nothing in the conversation follows. */
 interface RunOut {
@@ -359,6 +483,7 @@ function knownAfter(
   jumpTargets: ReadonlySet<string>,
   facts: Facts,
   lineId: string | null,
+  budget: Budget,
 ): Map<string, FactValue> {
   const known = new Map<string, FactValue>();
   const note = ({ fact, value }: FactCondition | FactOutcome) => {
@@ -366,6 +491,7 @@ function knownAfter(
   };
   let line = conversation.lines.get(lineId ?? "");
   while (line) {
+    budget.spend(1 + line.outcomes.length + line.conditions.length);
     line.outcomes.forEach(note);
     // A jump says a line without looking at its conditions or what is above.
     if (jumpTargets.has(line.id)) break;
@@ -377,12 +503,20 @@ function knownAfter(
   return known;
 }
 
-function walkConversation(
-  conversation: IndexedConversation,
-  jumpTargets: ReadonlySet<string>,
+/** What could come after a line, or be chosen there. */
+interface WaysOn {
+  kind: "replies" | "lines" | "nothing";
+  /** Those that could be said or chosen, in order. */
+  open: readonly PlayLine[];
+  /** Whether every one of them could be shut. */
+  couldBeShut: boolean;
+}
+
+function* walkConversation(
+  { index: conversation, jumpTargets, above }: ConversationInCheck,
   facts: Facts,
   budget: Budget,
-): ConversationWalk {
+): Generator<void, ConversationWalk> {
   const walk: ConversationWalk = {
     reached: new Set(),
     endings: new Set(),
@@ -402,21 +536,56 @@ function walkConversation(
   const seen = new Set([pointKey(start)]);
 
   /** Whether the ways on could all be shut, which is noted for the report. */
-  const couldBeShut = (point: Point, ways: readonly PlayLine[]) => {
+  const couldBeShut = (
+    lineId: string | null,
+    kind: "lines" | "replies",
+    ways: readonly PlayLine[],
+  ) => {
     if (ways.some((line) => facts.always(line.conditions))) return false;
     if (ways.every((line) => facts.impossible(line.conditions))) return true;
-    const known = knownAfter(conversation, jumpTargets, facts, point.lineId);
     const oneHolds = facts.oneHolds(
       ways.map((line) => line.conditions),
-      known,
+      knownAfter(conversation, jumpTargets, facts, lineId, budget),
     );
-    if (oneHolds === false) {
-      walk.shut.set(point.lineId, point.at === "after" ? "lines" : "replies");
-    }
+    if (oneHolds === false) walk.shut.set(lineId, kind);
     return oneHolds !== true;
+  };
+  const worked = new Map<string, WaysOn>();
+  /** What follows, worked out once however play comes there. */
+  const waysAfter = (
+    lineId: string | null,
+    outcome: "PASS" | "FAIL" | null,
+  ): WaysOn => {
+    const key = outcomeIn({ lineId, outcome });
+    const before = worked.get(key);
+    if (before) return before;
+    const following = whatFollows(conversation, lineId, outcome);
+    let ways: WaysOn = { kind: "nothing", open: [], couldBeShut: false };
+    if (following.kind === "replies") {
+      const { kind, replies } = following;
+      budget.spend(replies.length);
+      ways = {
+        kind,
+        open: replies.filter((line) => facts.couldHold(line.conditions)),
+        couldBeShut: couldBeShut(lineId, kind, replies),
+      };
+    } else if (following.kind === "lines") {
+      const { kind, lines } = following;
+      const open: PlayLine[] = [];
+      for (const line of lines) {
+        budget.spend();
+        if (facts.couldHold(line.conditions)) open.push(line);
+        // The first line whose conditions hold is said, so none after this is.
+        if (facts.hidesTheNext(line.conditions)) break;
+      }
+      ways = { kind, open, couldBeShut: couldBeShut(lineId, kind, lines) };
+    }
+    worked.set(key, ways);
+    return ways;
   };
 
   for (let point = waiting.pop(); point; point = waiting.pop()) {
+    if (budget.turnIsOver()) yield;
     const { lineId, outcome, chosenFrom } = point;
     const move: Move = {
       lineId,
@@ -438,15 +607,10 @@ function walkConversation(
     const offer = (id: string | null) =>
       goTo({ at: "replies", lineId: id, outcome: null, chosenFrom: null });
 
-    const following = whatFollows(conversation, lineId, outcome);
+    const ways = waysAfter(lineId, outcome);
     if (point.at === "replies") {
-      const replies = following.kind === "replies" ? following.replies : [];
       walk.offersReplies = true;
-      let canChoose = false;
-      for (const reply of replies) {
-        budget.spend();
-        if (facts.impossible(reply.conditions)) continue;
-        canChoose = true;
+      for (const reply of ways.open) {
         walk.reached.add(reply.id);
         goTo({
           at: "after",
@@ -455,16 +619,16 @@ function walkConversation(
           chosenFrom: lineId,
         });
       }
-      const above = repliesAbove(conversation, lineId);
-      if (canChoose && above !== null) offer(above);
-      move.stops = couldBeShut(point, replies);
+      const back = above(lineId);
+      if (ways.open.length > 0 && back !== null) offer(back);
+      move.stops = ways.couldBeShut;
       continue;
     }
-    if (following.kind === "replies") {
+    if (ways.kind === "replies") {
       offer(lineId);
       continue;
     }
-    if (following.kind === "nothing") {
+    if (ways.kind === "nothing") {
       const returns =
         chosenFrom !== null &&
         conversation.lines.get(lineId ?? "")?.kind === "LINE";
@@ -477,10 +641,8 @@ function walkConversation(
       walk.runsOut.set(outcomeIn(runOut), runOut);
       continue;
     }
-    move.stops = couldBeShut(point, following.lines);
-    for (const line of following.lines) {
-      budget.spend();
-      if (facts.impossible(line.conditions)) continue;
+    move.stops = ways.couldBeShut;
+    for (const line of ways.open) {
       walk.reached.add(line.id);
       if (line.kind === "ENDING") {
         walk.endings.add(line.id);
@@ -501,8 +663,6 @@ function walkConversation(
       } else {
         after(line.id);
       }
-      // The first line whose conditions hold is said, so none after this is.
-      if (facts.always(line.conditions)) break;
     }
   }
   return walk;
@@ -512,13 +672,16 @@ function walkConversation(
  * The items from which none that `stops` can be reached, in the given order.
  * `to` gives where each leads.
  */
-function trapped<K>(
+function* trapped<K>(
   items: ReadonlyMap<K, { to: readonly K[]; stops: boolean }>,
-): K[] {
+  budget: Budget,
+): Generator<void, K[]> {
   const from = new Map<K, K[]>();
   const free = new Set<K>();
   const waiting: K[] = [];
   for (const [key, { to, stops }] of items) {
+    budget.spend(1 + to.length);
+    if (budget.turnIsOver()) yield;
     for (const next of to) {
       const before = from.get(next);
       if (before) before.push(key);
@@ -530,6 +693,8 @@ function trapped<K>(
     }
   }
   for (let key = waiting.pop(); key !== undefined; key = waiting.pop()) {
+    budget.spend();
+    if (budget.turnIsOver()) yield;
     for (const before of from.get(key) ?? []) {
       if (free.has(before)) continue;
       free.add(before);
@@ -543,12 +708,13 @@ function trapped<K>(
  * One item of each group of loops that play can't get out of, as `trapped`
  * finds them. Loops that lead into each other are one group.
  */
-function loops<K>(
+function* loops<K>(
   items: ReadonlyMap<K, { to: readonly K[]; stops: boolean }>,
-): K[] {
+  budget: Budget,
+): Generator<void, K[]> {
   const found: K[] = [];
   const reported = new Set<K>();
-  for (const key of trapped(items)) {
+  for (const key of yield* trapped(items, budget)) {
     if (reported.has(key)) continue;
     // Everything this leads to is trapped too, and following it long enough
     // comes round to an item that is in a loop.
@@ -562,6 +728,8 @@ function loops<K>(
     const waiting = [key];
     const group = new Set([key]);
     for (let at = waiting.pop(); at !== undefined; at = waiting.pop()) {
+      budget.spend();
+      if (budget.turnIsOver()) yield;
       if (reported.has(at)) known = true;
       for (const to of items.get(at)!.to) {
         if (group.has(to) || reported.has(to)) {
@@ -598,7 +766,7 @@ function waysOn(
   if (node.kind === "ENDING") return { to: [], stops: true };
   if (node.kind !== "CONVERSATION") {
     const paths = offeredPaths(script, node);
-    const open = paths.filter((path) => !facts.impossible(path.conditions));
+    const open = paths.filter((path) => facts.couldHold(path.conditions));
     return {
       to: open.flatMap((path) => targetsIn(script, path.toNodeId)),
       stops:
@@ -627,16 +795,17 @@ function waysOn(
   };
 }
 
-function walkQuest(
+function* walkQuest(
   script: PlayScript,
   facts: Facts,
   walkOf: (conversationId: string | undefined) => ConversationWalk,
   budget: Budget,
-): QuestWalk {
+): Generator<void, QuestWalk> {
   const walk: QuestWalk = { reached: new Set(), moves: new Map() };
   const waiting = [...script.startNodeIds];
   for (let id = waiting.pop(); id !== undefined; id = waiting.pop()) {
     if (walk.reached.has(id)) continue;
+    if (budget.turnIsOver()) yield;
     walk.reached.add(id);
     const ways = waysOn(script, script.nodes.get(id)!, facts, walkOf);
     walk.moves.set(id, ways);
@@ -654,6 +823,8 @@ interface ConversationInCheck {
   source: CheckedConversation;
   index: IndexedConversation;
   jumpTargets: ReadonlySet<string>;
+  /** The line above whose replies the person can go back to. */
+  above: (lineId: string | null) => string | null;
 }
 
 interface QuestInCheck {
@@ -670,48 +841,90 @@ const EMPTY_CONVERSATION: ConversationWalk = {
   moves: new Map(),
 };
 
-const conditionsIn = (source: CheckedStory): FactCondition[] => [
-  ...source.conversations.flatMap((c) => c.lines.flatMap((l) => l.conditions)),
-  ...source.quests.flatMap((q) => q.paths.flatMap((p) => p.conditions)),
-];
-const outcomesIn = (source: CheckedStory): FactOutcome[] => [
-  ...source.conversations.flatMap((c) => c.lines.flatMap((l) => l.outcomes)),
-  ...source.quests.flatMap((q) =>
-    [...q.nodes, ...q.paths].flatMap((part) => part.outcomes),
-  ),
-];
+/** A story prepared for checking. */
+interface PreparedStory {
+  conversations: ReadonlyMap<string, ConversationInCheck>;
+  quests: ReadonlyMap<string, QuestInCheck>;
+  /** The facts that some condition checks, by id. */
+  checked: ReadonlyMap<string, FactRef>;
+  /** The facts that some outcome changes, by id. */
+  changed: ReadonlyMap<string, ChangedFact>;
+}
+
+interface ChangedFact {
+  fact: FactRef;
+  /**
+   * The only value outcomes ever give the fact, or null. Once it has that
+   * value, it keeps it.
+   */
+  lastingValue: FactValue | null;
+}
+
+function* prepare(story: CheckedStory): Generator<void, PreparedStory> {
+  const checked = new Map<string, FactRef>();
+  const changed = new Map<string, ChangedFact>();
+  const note = (part: {
+    conditions?: readonly FactCondition[];
+    outcomes: readonly FactOutcome[];
+  }) => {
+    for (const { fact } of part.conditions ?? []) checked.set(fact.id, fact);
+    for (const { fact, operator, value } of part.outcomes) {
+      const only = changed.get(fact.id)?.lastingValue;
+      changed.set(fact.id, {
+        fact,
+        lastingValue:
+          operator === "SET" && (only === undefined || only === value)
+            ? value
+            : null,
+      });
+    }
+  };
+  const conversations = new Map<string, ConversationInCheck>();
+  for (const source of story.conversations) {
+    const index = indexConversation(source);
+    const backTo = new Map<string | null, string | null>();
+    conversations.set(source.id, {
+      source,
+      index,
+      jumpTargets: new Set(
+        source.lines.flatMap((line) =>
+          line.goesToId === null ? [] : [line.goesToId],
+        ),
+      ),
+      above: (lineId) => {
+        const known = backTo.get(lineId);
+        if (known !== undefined) return known;
+        const above = repliesAbove(index, lineId);
+        backTo.set(lineId, above);
+        return above;
+      },
+    });
+    source.lines.forEach(note);
+    yield;
+  }
+  const quests = new Map<string, QuestInCheck>();
+  for (const source of story.quests) {
+    const script = playScript({ quest: source, conversations: [] });
+    quests.set(source.id, { source, script });
+    source.nodes.forEach(note);
+    source.paths.forEach(note);
+    yield;
+  }
+  return { conversations, quests, checked, changed };
+}
 
 /** Works out everything that could happen, a quest or conversation at a time. */
 class StoryWalk {
   readonly facts: Facts;
-  readonly conversations: ReadonlyMap<string, ConversationInCheck>;
-  readonly quests: readonly QuestInCheck[];
   readonly conversationWalks = new Map<string, ConversationWalk>();
   readonly questWalks = new Map<string, QuestWalk>();
 
   constructor(
-    story: CheckedStory,
-    private readonly budget: Budget,
+    readonly story: PreparedStory,
+    readonly budget: Budget,
+    { whateverIsDecided }: { whateverIsDecided: boolean },
   ) {
-    this.facts = new Facts(outcomesIn(story));
-    this.conversations = new Map(
-      story.conversations.map((source) => [
-        source.id,
-        {
-          source,
-          index: indexConversation(source),
-          jumpTargets: new Set(
-            source.lines.flatMap((line) =>
-              line.goesToId === null ? [] : [line.goesToId],
-            ),
-          ),
-        },
-      ]),
-    );
-    this.quests = story.quests.map((source) => ({
-      source,
-      script: playScript({ quest: source, conversations: [] }),
-    }));
+    this.facts = new Facts(story.changed, budget, whateverIsDecided);
   }
 
   readonly walkOf = (conversationId: string | undefined) =>
@@ -729,12 +942,12 @@ class StoryWalk {
       if (linked) linked.add(to);
       else map.set(from, new Set([to]));
     };
-    for (const [id, { source }] of this.conversations) {
+    const { conversations, quests } = this.story;
+    for (const [id, { source }] of conversations) {
       for (const line of source.lines) {
         for (const { fact } of line.conditions) link(checkedBy, fact.id, id);
       }
     }
-    const quests = new Map(this.quests.map((q) => [q.source.id, q]));
     for (const [id, { source }] of quests) {
       for (const path of source.paths) {
         for (const { fact } of path.conditions) link(checkedBy, fact.id, id);
@@ -744,7 +957,7 @@ class StoryWalk {
       }
     }
 
-    const due = new Set([...this.conversations.keys(), ...quests.keys()]);
+    const due = new Set([...conversations.keys(), ...quests.keys()]);
     const allow = (outcomes: readonly FactOutcome[]) => {
       for (const outcome of outcomes) {
         if (!this.facts.allow(outcome)) continue;
@@ -755,11 +968,10 @@ class StoryWalk {
     // during the loop, so everything waits its turn.
     for (const id of due) {
       due.delete(id);
-      const conversation = this.conversations.get(id);
+      const conversation = conversations.get(id);
       if (conversation) {
-        const walk = walkConversation(
-          conversation.index,
-          conversation.jumpTargets,
+        const walk = yield* walkConversation(
+          conversation,
           this.facts,
           this.budget,
         );
@@ -770,14 +982,19 @@ class StoryWalk {
         }
       } else {
         const { script } = quests.get(id)!;
-        const walk = walkQuest(script, this.facts, this.walkOf, this.budget);
+        const walk = yield* walkQuest(
+          script,
+          this.facts,
+          this.walkOf,
+          this.budget,
+        );
         this.questWalks.set(id, walk);
         for (const nodeId of walk.reached) {
           const node = script.nodes.get(nodeId)!;
           allow(node.outcomes);
           if (node.kind === "CONVERSATION") continue;
           for (const path of offeredPaths(script, node)) {
-            if (!this.facts.impossible(path.conditions)) allow(path.outcomes);
+            if (this.facts.couldHold(path.conditions)) allow(path.outcomes);
           }
         }
       }
@@ -806,41 +1023,64 @@ const lineName = (line: PlayLine) =>
     ? `the ${LINE_NAME[line.kind]} ${quoted(line.text)}`
     : `this ${LINE_NAME[line.kind]}`;
 
+/** Walks a story to the end; false when that takes too many steps. */
+function* finishes(walk: StoryWalk): Generator<void, boolean> {
+  try {
+    yield* walk.run();
+    return true;
+  } catch (error) {
+    if (!(error instanceof OutOfSteps)) throw error;
+    return false;
+  }
+}
+
 /**
- * Checks a story. It gives way after each quest and conversation, so that a
- * server can answer other requests in between.
+ * Checks a story. It gives way every few milliseconds, so that a server can
+ * answer other requests in between.
  */
 export function* checkStory(
   story: CheckedStory,
   limits: { steps: number; findings: number } = STORY_CHECK_LIMITS,
 ): Generator<void, StoryCheck> {
-  const walk = new StoryWalk(story, new Budget(limits.steps));
-  let complete = story.complete;
+  const prepared = yield* prepare(story);
+  const could = new StoryWalk(prepared, new Budget(limits.steps), {
+    whateverIsDecided: false,
+  });
+  let complete = (yield* finishes(could)) && story.complete;
+  let would = could;
+  if ([...prepared.checked.keys()].some((id) => !prepared.changed.has(id))) {
+    would = new StoryWalk(prepared, new Budget(limits.steps), {
+      whateverIsDecided: true,
+    });
+    // One that stops early leaves problems possible that are certain.
+    yield* finishes(would);
+  }
+  const walks: Walks = { could, would };
+
+  const findings: StoryFinding[] = [];
+  could.budget.renew(STORY_CHECK_LIMITS.steps);
   try {
-    yield* walk.run();
+    for (const quest of prepared.quests.values()) {
+      findings.push(...(yield* questFindings(quest, walks, complete)));
+      yield;
+    }
+    const cards = conversationCards(walks);
+    for (const conversation of prepared.conversations.values()) {
+      findings.push(
+        ...(yield* conversationFindings(
+          conversation,
+          walks,
+          cards.get(conversation.source.id) ?? null,
+          complete,
+        )),
+      );
+      yield;
+    }
   } catch (error) {
     if (!(error instanceof OutOfSteps)) throw error;
     complete = false;
   }
-
-  const findings: StoryFinding[] = [];
-  for (const quest of walk.quests) {
-    findings.push(...questFindings(quest, walk, complete));
-    yield;
-  }
-  const cards = conversationCards(walk);
-  for (const conversation of walk.conversations.values()) {
-    findings.push(
-      ...conversationFindings(
-        conversation,
-        walk,
-        cards.get(conversation.source.id) ?? null,
-        complete,
-      ),
-    );
-    yield;
-  }
-  if (complete) findings.push(...factFindings(story));
+  if (complete) findings.push(...factFindings(prepared));
 
   const certainFirst = [
     ...findings.filter((finding) => finding.certain),
@@ -858,6 +1098,13 @@ export function* checkStory(
 
 // ── Findings ──────────────────────────────────────────────────────────────
 
+interface Walks {
+  /** Everything that could happen. */
+  could: StoryWalk;
+  /** What could happen whatever the game decides. */
+  would: StoryWalk;
+}
+
 const neverTrue = (
   conditions: readonly FactCondition[],
   what: string,
@@ -872,13 +1119,16 @@ const neverTrue = (
   place,
 });
 
-function questFindings(
+function* questFindings(
   { source, script }: QuestInCheck,
-  { facts, walkOf, questWalks, conversations }: StoryWalk,
+  { could, would }: Walks,
   complete: boolean,
-): StoryFinding[] {
-  const walk = questWalks.get(source.id);
+): Generator<void, StoryFinding[]> {
+  const { facts, walkOf, budget } = could;
+  const { conversations } = could.story;
+  const walk = could.questWalks.get(source.id);
   if (!walk) return [];
+  const surely = would.questWalks.get(source.id)?.reached;
   const cardName = (node: PlayNode) => {
     const title =
       node.kind === "CONVERSATION"
@@ -900,8 +1150,8 @@ function questFindings(
       : { kind: "path", questId: source.id, nodeId: node.id, pathId: path.id };
 
   const findings: StoryFinding[] = [];
-  const deadEnd = (message: string, place: StoryPlace) =>
-    findings.push({ kind: "dead-end", certain: true, message, place });
+  const deadEnd = (message: string, place: StoryPlace, certain: boolean) =>
+    findings.push({ kind: "dead-end", certain, message, place });
   /** Cards that another finding explains why nobody reaches. */
   const explained = new Set<string>();
 
@@ -909,16 +1159,24 @@ function questFindings(
     (a, b) => a.x - b.x || a.y - b.y,
   )) {
     if (!walk.reached.has(node.id)) continue;
+    if (budget.turnIsOver()) yield;
+    const certain = surely?.has(node.id) ?? false;
     const paths = script.paths.get(node.id) ?? [];
+    budget.spend(1 + paths.length);
     if (node.kind === "STEP" && offeredPaths(script, node).length === 0) {
       deadEnd(
         `Nothing follows ${cardName(node)}, and it isn't an ending.`,
         onCard(node),
+        certain,
       );
     }
     if (node.kind === "CHOICE") {
       if (paths.length === 0) {
-        deadEnd(`${capital(cardName(node))} has no options.`, onCard(node));
+        deadEnd(
+          `${capital(cardName(node))} has no options.`,
+          onCard(node),
+          certain,
+        );
       }
       let someImpossible = false;
       for (const path of paths) {
@@ -939,6 +1197,7 @@ function questFindings(
           deadEnd(
             `The option ${quoted(path.label)} leads nowhere.`,
             onPath(node, path),
+            certain && would.facts.couldHold(path.conditions),
           );
         }
       }
@@ -965,16 +1224,18 @@ function questFindings(
       if (!conversation) {
         // Its conversation wasn't read, so nothing is known about it.
         if (node.conversation && !complete) continue;
-        deadEnd("This card has no conversation yet.", onCard(node));
+        deadEnd("This card has no conversation yet.", onCard(node), certain);
         continue;
       }
       const talk = walkOf(conversation.source.id);
+      const surelyEnds = would.walkOf(conversation.source.id).endings;
       for (const endingId of talk.endings) {
         if (leadsAfterEnding(script, node.id, endingId) !== null) continue;
         const ending = conversation.index.lines.get(endingId)!;
         deadEnd(
           `The quest doesn't say what follows when ${cardName(node)} ends with ${quoted(ending.text)}.`,
           onCard(node),
+          certain && surelyEnds.has(endingId),
         );
       }
       for (const path of paths) {
@@ -986,11 +1247,11 @@ function questFindings(
   }
   if (!complete) return findings;
 
-  for (const id of loops(walk.moves)) {
+  for (const id of yield* loops(walk.moves, budget)) {
     const node = script.nodes.get(id)!;
     findings.push({
       kind: "loop",
-      certain: true,
+      certain: surely?.has(id) ?? false,
       message: `From ${cardName(node)}, the quest goes round for ever and never reaches an ending.`,
       place: onCard(node),
     });
@@ -1053,13 +1314,19 @@ interface ConversationCard {
   questName: string;
   /** Whether the card says where to go when the conversation just stops. */
   leadsOtherwise: boolean;
+  /** Whether it could be reached whatever the game decides. */
+  certain: boolean;
 }
 
 /** The reachable cards of every conversation that some card uses. */
-function conversationCards(walk: StoryWalk): Map<string, ConversationCard[]> {
+function conversationCards({
+  could,
+  would,
+}: Walks): Map<string, ConversationCard[]> {
   const cards = new Map<string, ConversationCard[]>();
-  for (const { source, script } of walk.quests) {
-    const reached = walk.questWalks.get(source.id)?.reached;
+  for (const { source, script } of could.story.quests.values()) {
+    const reached = could.questWalks.get(source.id)?.reached;
+    const surely = would.questWalks.get(source.id)?.reached;
     for (const node of source.nodes) {
       if (!node.conversation) continue;
       const { id } = node.conversation;
@@ -1068,6 +1335,7 @@ function conversationCards(walk: StoryWalk): Map<string, ConversationCard[]> {
       cards.get(id)!.push({
         questName: source.name,
         leadsOtherwise: leadsOtherwise(script, node.id) !== null,
+        certain: surely?.has(node.id) ?? false,
       });
     }
   }
@@ -1075,13 +1343,15 @@ function conversationCards(walk: StoryWalk): Map<string, ConversationCard[]> {
 }
 
 /** `cards` is null for a conversation that no quest uses. */
-function conversationFindings(
+function* conversationFindings(
   { source, index }: ConversationInCheck,
-  { facts, conversationWalks }: StoryWalk,
+  { could, would }: Walks,
   cards: readonly ConversationCard[] | null,
   complete: boolean,
-): StoryFinding[] {
-  const walk = conversationWalks.get(source.id);
+): Generator<void, StoryFinding[]> {
+  const { facts, budget } = could;
+  const surely = would.conversationWalks.get(source.id);
+  const walk = could.conversationWalks.get(source.id);
   if (!walk || source.lines.length === 0) return emptyFinding(source, cards);
   const at = (lineId: string | null): StoryPlace => ({
     kind: "line",
@@ -1090,13 +1360,16 @@ function conversationFindings(
   });
   const findings: StoryFinding[] = [];
 
-  if (complete) findings.push(...unreachedLines(index, walk, facts, at));
+  if (complete) {
+    findings.push(...(yield* unreachedLines(index, walk, could, at)));
+  }
 
   // A card that leads on otherwise takes over when the conversation stops.
-  const stopsIn = cards?.find((card) => !card.leadsOtherwise) ?? null;
+  const stopsIn = cardThatStops(cards);
   const canStop = cards === null || stopsIn !== null;
   if (canStop) {
-    for (const { lineId, outcome } of walk.runsOut.values()) {
+    for (const [key, { lineId, outcome }] of walk.runsOut) {
+      budget.spend();
       const line = index.lines.get(lineId ?? "");
       if (!line) continue;
       const where =
@@ -1105,7 +1378,7 @@ function conversationFindings(
           : `Nothing follows when ${lineName(line)} ${outcome === "PASS" ? "passes" : "fails"}`;
       findings.push({
         kind: "dead-end",
-        certain: stopsIn !== null,
+        certain: (stopsIn?.certain && surely?.runsOut.has(key)) ?? false,
         message: stopsIn
           ? `${where}, and the quest ${quoted(stopsIn.questName)} doesn't say where to go from there.`
           : `${where}, and it isn't an ending.`,
@@ -1116,6 +1389,7 @@ function conversationFindings(
   for (const [lineId, kind] of walk.shut) {
     // The person can always leave when the card leads on otherwise.
     if (kind === "replies" && !canStop) continue;
+    if (budget.turnIsOver()) yield;
     const ways = waysAfter(index, lineId);
     if (ways.every((line) => facts.impossible(line.conditions))) continue;
     const line = index.lines.get(lineId ?? "");
@@ -1140,13 +1414,17 @@ function conversationFindings(
       { ...move, stops: move.stops || (!canStop && move.offersReplies) },
     ]),
   );
-  const loopLines = new Set(loops(moves).map((key) => moves.get(key)!.lineId));
+  const loopLines = new Set(
+    (yield* loops(moves, budget)).map((key) => moves.get(key)!.lineId),
+  );
   for (const lineId of loopLines) {
     const line = index.lines.get(lineId ?? "");
     const from = line ? lineName(line) : "its start";
     findings.push({
       kind: "loop",
-      certain: cards !== null,
+      certain:
+        cards !== null &&
+        (lineId === null || (surely?.reached.has(lineId) ?? false)),
       message: canStop
         ? `From ${from}, the conversation goes round for ever and never reaches an ending.`
         : `From ${from}, the conversation goes round for ever without a reply to choose.`,
@@ -1166,17 +1444,23 @@ const waysAfter = (index: IndexedConversation, lineId: string | null) =>
         : [];
   });
 
+/** A card where nothing follows when its conversation just stops. */
+const cardThatStops = (cards: readonly ConversationCard[] | null) => {
+  const stop = cards?.filter((card) => !card.leadsOtherwise) ?? [];
+  return stop.find((card) => card.certain) ?? stop[0] ?? null;
+};
+
 /** A conversation without lines is a dead end for a card that needs it. */
 function emptyFinding(
   source: CheckedConversation,
   cards: readonly ConversationCard[] | null,
 ): StoryFinding[] {
-  const card = cards?.find((c) => !c.leadsOtherwise);
+  const card = cardThatStops(cards);
   if (!card || source.lines.length > 0) return [];
   return [
     {
       kind: "dead-end",
-      certain: true,
+      certain: card.certain,
       message: `The conversation ${quoted(source.name)} has no lines, and the quest ${quoted(card.questName)} doesn't say where to go from there.`,
       place: { kind: "line", conversationId: source.id, lineId: null },
     },
@@ -1187,16 +1471,28 @@ function emptyFinding(
  * Conditions that can never hold, and lines nobody reaches for another
  * reason. What follows an unreached line isn't reported again.
  */
-function unreachedLines(
+function* unreachedLines(
   index: IndexedConversation,
   walk: ConversationWalk,
-  facts: Facts,
+  { facts, budget }: StoryWalk,
   at: (lineId: string) => StoryPlace,
-): StoryFinding[] {
+): Generator<void, StoryFinding[]> {
   const findings: StoryFinding[] = [];
   for (const [parentId, children] of index.children) {
     if (parentId !== null && !walk.reached.has(parentId)) continue;
+    let first: PlayLine | null | undefined;
+    /** The line that is always said before the ones after it. */
+    const alwaysFirst = () =>
+      (first ??=
+        children.find(
+          (line) =>
+            line.kind !== "SECTION" &&
+            walk.reached.has(line.id) &&
+            facts.always(line.conditions),
+        ) ?? null);
     for (const line of children) {
+      budget.spend();
+      if (budget.turnIsOver()) yield;
       const impossible = facts.impossible(line.conditions);
       if (impossible) {
         const name = lineName(line);
@@ -1208,20 +1504,13 @@ function unreachedLines(
           ),
         );
       } else if (!walk.reached.has(line.id)) {
-        const first = children.find(
-          (other) =>
-            other !== line &&
-            other.kind !== "SECTION" &&
-            walk.reached.has(other.id) &&
-            facts.always(other.conditions),
-        );
+        const before = line.kind === "SECTION" ? null : alwaysFirst();
         findings.push({
           kind: "unreachable",
           certain: true,
-          message:
-            line.kind === "SECTION" || !first
-              ? `Nothing leads to ${lineName(line)}, so the player never gets there.`
-              : `Nobody ever reaches ${lineName(line)}, because ${lineName(first)} always comes first.`,
+          message: !before
+            ? `Nothing leads to ${lineName(line)}, so the player never gets there.`
+            : `Nobody ever reaches ${lineName(line)}, because ${lineName(before)} always comes first.`,
           place: at(line.id),
         });
       }
@@ -1230,11 +1519,7 @@ function unreachedLines(
   return findings;
 }
 
-function factFindings(story: CheckedStory): StoryFinding[] {
-  const byId = (uses: readonly { fact: FactRef }[]) =>
-    new Map(uses.map(({ fact }) => [fact.id, fact]));
-  const checked = byId(conditionsIn(story));
-  const changed = byId(outcomesIn(story));
+function factFindings({ checked, changed }: PreparedStory): StoryFinding[] {
   const finding = (
     kind: "never-changed" | "never-checked",
     fact: FactRef,
@@ -1256,6 +1541,7 @@ function factFindings(story: CheckedStory): StoryFinding[] {
         ),
       ),
     ...[...changed.values()]
+      .map(({ fact }) => fact)
       .filter((fact) => !checked.has(fact.id))
       .map((fact) =>
         finding(

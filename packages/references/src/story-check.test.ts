@@ -671,6 +671,191 @@ describe("a check that is cut short", () => {
   });
 });
 
+describe("conditions the game decides", () => {
+  const persuasion: FactRef = {
+    id: "persuasion",
+    name: "Persuasion",
+    type: "NUMBER",
+    startValue: 0,
+  };
+  const persuades = (value = 14): FactCondition => ({
+    fact: persuasion,
+    operator: "AT_LEAST",
+    value,
+  });
+  /** What the check says besides that nothing changes the fact. */
+  const problems = (fields: Partial<CheckedStory>) =>
+    found(fields)
+      .filter((f) => f.kind !== "never-changed")
+      .map((f) => [f.kind, f.certain, f.place]);
+
+  it("does not call what follows when such a condition fails unreachable", () => {
+    assert.deepEqual(
+      problems({
+        conversations: [
+          talk(
+            "c",
+            line("Let me through.", null),
+            line("You talk your way in", "Let me through.", {
+              conditions: [persuades()],
+            }),
+            ending("in", "You talk your way in"),
+            line("The guard blocks you", "Let me through.", { sortOrder: 1 }),
+            ending("out", "The guard blocks you"),
+          ),
+        ],
+      }),
+      [],
+    );
+  });
+
+  it("lists replies that all have one as possibly stuck, however many there are", () => {
+    const asks = (...conditions: FactCondition[]) =>
+      problems({
+        conversations: [
+          talk(
+            "c",
+            line("hello", null),
+            ...conditions.flatMap((condition, i) => [
+              reply(`r${i}`, "hello", {
+                sortOrder: i,
+                conditions: [condition],
+              }),
+              ending(`e${i}`, `r${i}`),
+            ]),
+          ),
+        ],
+      });
+    const stuck = [["stuck", false, atLine("c", "hello")]];
+    assert.deepEqual(asks(persuades(), persuades(18)), stuck);
+    assert.deepEqual(
+      asks(
+        ...Array.from({ length: 16 }, (_, i) => ({
+          ...needs(),
+          fact: { ...key, id: `key${i}`, name: `Key ${i}` },
+        })),
+      ),
+      stuck,
+    );
+    assert.deepEqual(
+      asks(persuades(), { ...persuades(), operator: "LESS_THAN" }),
+      [],
+    );
+  });
+
+  it("lists an ending of play that depends on one as possible", () => {
+    assert.deepEqual(
+      problems({
+        quests: [
+          quest(
+            "q",
+            [
+              card("gate", "CHOICE"),
+              card("inside", "STEP"),
+              card("outside", "STEP"),
+            ],
+            [
+              path("gate", "inside", {
+                label: "Talk",
+                conditions: [persuades()],
+              }),
+              path("gate", "outside", { label: "Leave", sortOrder: 1 }),
+            ],
+          ),
+        ],
+      }),
+      [
+        ["dead-end", true, atCard("q", "outside")],
+        ["dead-end", false, atCard("q", "inside")],
+      ],
+    );
+  });
+
+  it("does not call a loop certain when one could open the way out or is needed to get in", () => {
+    const wayOut = talk(
+      "c",
+      line("again", null),
+      ending("out", "again", { conditions: [persuades()] }),
+      { ...jump("back", "again", "again"), sortOrder: 1 },
+    );
+    const wayIn = talk(
+      "d",
+      line("in", null, { conditions: [persuades()] }),
+      jump("round", "in", "in"),
+      line("not in", null, { sortOrder: 1 }),
+      ending("bye", "not in"),
+    );
+    const uses = (id: string, endingLineId: string) =>
+      quest(
+        `q${id}`,
+        [
+          card(`${id}-talk`, "CONVERSATION", { conversation: { id } }),
+          card(`${id}-end`, "ENDING"),
+        ],
+        [path(`${id}-talk`, `${id}-end`, { endingLineId })],
+      );
+    assert.deepEqual(
+      problems({
+        quests: [uses("c", "out"), uses("d", "bye")],
+        conversations: [wayOut, wayIn],
+      }),
+      [["loop", false, atLine("d", "in")]],
+    );
+  });
+});
+
+describe("the largest worlds", () => {
+  /** 60 conversations of 1,000 lines, each with 20 values of its own. */
+  const enormous = (parentOf: (line: number) => number | null) =>
+    story({
+      conversations: Array.from({ length: 60 }, (_, c) =>
+        talk(
+          `c${c}`,
+          ...Array.from({ length: 1000 }, (_, l) => {
+            const parent = parentOf(l);
+            const value = (n: number) => `${c} ${l} ${n}`;
+            return line(
+              `c${c}-${l}`,
+              parent === null ? null : `c${c}-${parent}`,
+              {
+                sortOrder: l,
+                conditions: Array.from({ length: 10 }, (_, n) => ({
+                  fact: faction,
+                  operator: "NOT_EQUALS" as const,
+                  value: value(n),
+                })),
+                outcomes: Array.from({ length: 10 }, (_, n) => ({
+                  fact: faction,
+                  operator: "SET" as const,
+                  value: value(n),
+                })),
+              },
+            );
+          }),
+        ),
+      ),
+    });
+
+  for (const [shape, parentOf] of [
+    ["side by side", () => null],
+    ["one after another", (l: number) => (l === 0 ? null : l - 1)],
+  ] as const) {
+    it(`give way often and stop in time, with lines ${shape}`, () => {
+      const run = checkStory(enormous(parentOf));
+      const began = performance.now();
+      let longest = 0;
+      for (let done: boolean | undefined = false; !done;) {
+        const turn = performance.now();
+        done = run.next().done;
+        longest = Math.max(longest, performance.now() - turn);
+      }
+      // Generous, because the computer running this may be busy.
+      assert.ok(longest < 1_000, `one turn took ${longest} ms`);
+      assert.ok(performance.now() - began < 30_000);
+    });
+  }
+});
+
 // ── Against Try it ────────────────────────────────────────────────────────
 
 /** Repeatable random numbers. */
@@ -688,6 +873,10 @@ function randomFrom(seed: number) {
 }
 type Random = ReturnType<typeof randomFrom>;
 
+/** Facts that no story below changes. */
+const strength: FactRef = { ...approval, id: "strength", name: "Strength" };
+const alive: FactRef = { ...key, id: "alive", name: "Alive", startValue: true };
+
 function randomStory(random: Random): CheckedStory {
   const conditions = (): FactCondition[] => {
     if (random.chance(0.5)) return [];
@@ -700,6 +889,9 @@ function randomStory(random: Random): CheckedStory {
         { fact: approval, operator: "EQUALS", value: random.below(3) },
         { fact: faction, operator: "EQUALS", value: "Guild" },
         { fact: faction, operator: "NOT_EQUALS", value: "Guild" },
+        { fact: strength, operator: "AT_LEAST", value: random.below(3) },
+        { fact: strength, operator: "LESS_THAN", value: 1 + random.below(3) },
+        { fact: alive, operator: "EQUALS", value: random.chance(0.5) },
       ]),
     ];
   };
@@ -864,7 +1056,7 @@ describe("random stories", () => {
           );
         for (const entry of state.transcript) {
           const id =
-            entry.kind === "fact"
+            entry.kind === "fact" || entry.kind === "decision"
               ? null
               : "lineId" in entry
                 ? entry.lineId

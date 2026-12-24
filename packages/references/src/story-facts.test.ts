@@ -10,6 +10,7 @@ import {
   newFactName,
   readFactValue,
   readPhrase,
+  readsAs,
   type FactCondition,
   type FactOutcome,
   type FactRef,
@@ -195,5 +196,47 @@ describe("the name of a new fact", () => {
     assert.equal(newFactName(" Met the smith: no "), "Met the smith");
     assert.equal(newFactName("Met the smith"), "Met the smith");
     assert.equal(newFactName(": no"), ": no");
+  });
+});
+
+describe("two facts whose words could be mixed up", () => {
+  const fact = (name: string, type: FactRef["type"] = "BOOLEAN") => ({
+    name,
+    type,
+  });
+  const cases: [string, ReturnType<typeof fact>, ReturnType<typeof fact>][] = [
+    [
+      "a yes/no fact named like a number's condition",
+      fact("approval IS at least 5"),
+      fact("Approval", "NUMBER"),
+    ],
+    [
+      "a yes/no fact named like a text's outcome",
+      fact('Faction becomes "Guild"'),
+      fact("Faction", "TEXT"),
+    ],
+    [
+      "a text named like the start of another's condition",
+      fact('Faction is "x', "TEXT"),
+      fact("Faction", "TEXT"),
+    ],
+  ];
+  for (const [what, a, b] of cases) {
+    it(`are ${what}`, () => {
+      assert.deepEqual([readsAs(a, b), readsAs(b, a)], [true, true]);
+    });
+  }
+
+  it("aren't facts whose words only look alike", () => {
+    const apart: typeof cases = [
+      ["no number", fact("Approval is high"), fact("Approval", "NUMBER")],
+      ["no quotes", fact("Faction is Guild"), fact("Faction", "TEXT")],
+      ["no value", fact("Approval is", "NUMBER"), fact("Approval", "NUMBER")],
+      ["yes and no", fact("Met"), fact("Met: no")],
+    ];
+    assert.deepEqual(
+      apart.filter(([, a, b]) => readsAs(a, b) || readsAs(b, a)),
+      [],
+    );
   });
 });
