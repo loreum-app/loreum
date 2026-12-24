@@ -3,6 +3,7 @@ import { PROJECT_THEMES } from "../../projects/dto/project-theme";
 import { WORLD_KINDS } from "../../projects/dto/update-project.dto";
 import { ProjectsService } from "../../projects/projects.service";
 import { searchKinds, SearchService } from "../../search/search.service";
+import type { McpSearchLimit } from "../mcp-search-limit";
 import { EntityTypesService } from "../../entity-types/entity-types.service";
 import { BuiltInTypesService } from "../../built-in-types/built-in-types.service";
 import { BUILT_IN_ENTITY_TYPES } from "../../common/utils/built-in-entity-type";
@@ -39,6 +40,7 @@ export function registerProjectTools(
   deps: {
     projects: ProjectsService;
     search: SearchService;
+    searchLimit: McpSearchLimit;
     entityTypes: EntityTypesService;
     builtInTypes: BuiltInTypesService;
     tags: TagsService;
@@ -81,6 +83,7 @@ export function registerProjectTools(
       }),
     },
     async ({ query, types, limit }) => {
+      await deps.searchLimit.count(ctx.userId);
       const { results, total, preparing } = await deps.search.search(
         ctx.projectId,
         { q: query, types, limit },

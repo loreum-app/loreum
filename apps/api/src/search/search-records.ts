@@ -1,4 +1,5 @@
 import type { SearchKind, SearchResult } from "@loreum/types";
+import { mapsShownTo } from "../maps/map-contents";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 
@@ -243,7 +244,7 @@ export async function loadSummaries(
     }
     case "map": {
       const rows = await prisma.map.findMany({
-        where,
+        where: { ...where, ...mapsShownTo(reader) },
         select: { id: true, name: true, slug: true },
       });
       return rows.map(({ id, name, slug }) => ({

@@ -12,8 +12,14 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import type { WorldViewer } from "../world-access/world-viewer";
 import { readableHits, type SearchReader } from "./readable-hits";
-import { findHits, findSimilarNames, type SearchHit } from "./search-hits";
+import {
+  findHits,
+  findSimilarNames,
+  withSearchTime,
+  type SearchHit,
+} from "./search-hits";
 import { loadSummaries, type RecordSummary } from "./search-records";
+import { SearchTurns } from "./search-turns";
 import {
   excerptOf,
   isMistyped,
@@ -119,6 +125,7 @@ export class SearchService {
   constructor(
     private prisma: PrismaService,
     private config: AppConfig,
+    private turns: SearchTurns,
   ) {}
 
   /**
@@ -132,6 +139,8 @@ export class SearchService {
     opts: SearchOptions,
     visibility: Visibility,
     viewer: WorldViewer | null = null,
+    /** Whose searches this one counts among; see SearchTurns. */
+    person = viewer?.principal.userId ?? "nobody",
   ): Promise<Omit<SearchResponse, "query">> {
     const wanted = this.wantedKinds(opts.types);
     const entityType = entityTypeOf(opts);
@@ -151,9 +160,9 @@ export class SearchService {
       viewer: this.config.collaboration.enabled ? viewer : null,
     };
     const available = this.wantedKinds();
-    const matches = (await this.matches(projectId, query, reader)).filter(
-      (match) => available.has(match.kind),
-    );
+    const matches = (
+      await this.turns.run(person, () => this.matches(projectId, query, reader))
+    ).filter((match) => available.has(match.kind));
     const isWanted = await this.filter(projectId, wanted, entityType, opts);
     const chosen = matches.filter(isWanted);
     const offset = Math.max(opts.offset ?? 0, 0);
@@ -184,28 +193,29 @@ export class SearchService {
     query: ParsedQuery,
     reader: SearchReader,
   ): Promise<Match[]> {
-    const read = (hits: SearchHit[]) =>
-      readableHits(this.prisma, projectId, hits, reader);
-    const found = matchesOf(
-      await read(
-        await findHits(this.prisma, projectId, query, reader.visibility),
-      ),
-      query,
-    );
-    // Only visible names decide whether mistakes are looked for.
-    if (!found.some((match) => match.tier < NAME_MATCH.typo)) {
+    const found = new Map<string, Match>();
+    await withSearchTime(this.prisma, async (time) => {
+      const { visibility } = reader;
+      const read = (hits: SearchHit[]) =>
+        readableHits(time.tx, projectId, hits, reader);
+      for await (const hits of findHits(time, projectId, query, visibility)) {
+        addMatches(found, await read(hits), query);
+      }
+      // Only visible names decide whether mistakes are looked for.
+      for (const match of found.values()) {
+        if (match.tier < NAME_MATCH.typo) return;
+      }
       const words = query.words.map((word) => word.text);
-      const similar = await read(
-        await findSimilarNames(
-          this.prisma,
-          projectId,
-          words,
-          reader.visibility,
-        ),
-      );
-      addMistyped(found, similar, words);
-    }
-    return [...found].sort(byRank);
+      for await (const hits of findSimilarNames(
+        time,
+        projectId,
+        words,
+        visibility,
+      )) {
+        addMistyped(found, await read(hits), words);
+      }
+    });
+    return [...found.values()].sort(byRank);
   }
 
   /** Whether a match passes the kinds and entity types asked for. */
@@ -492,8 +502,12 @@ function entityFilterOf(opts: SearchOptions): Prisma.EntityWhereInput {
   };
 }
 
-/** The records whose readable rows hold every word of the query. */
-function matchesOf(hits: readonly SearchHit[], query: ParsedQuery): Match[] {
+/** Adds the records whose readable rows hold every word of the query. */
+function addMatches(
+  found: Map<string, Match>,
+  hits: readonly SearchHit[],
+  query: ParsedQuery,
+): void {
   const byRecord = new Map<string, SearchHit[]>();
   for (const hit of hits) {
     const key = recordKey(hit);
@@ -502,11 +516,11 @@ function matchesOf(hits: readonly SearchHit[], query: ParsedQuery): Match[] {
     else byRecord.set(key, [hit]);
   }
   const every = 2 ** query.words.length - 1;
-  return [...byRecord.values()].flatMap((rows) =>
-    rows.reduce((words, row) => words | row.words, 0) === every
-      ? [matchOf(rows, query, every)]
-      : [],
-  );
+  for (const [key, rows] of byRecord) {
+    if (rows.reduce((words, row) => words | row.words, 0) === every) {
+      found.set(key, matchOf(rows, query, every));
+    }
+  }
 }
 
 const recordKey = (hit: SearchHit) => `${hit.kind} ${hit.recordId}`;
@@ -576,13 +590,10 @@ function bitCount(words: number): number {
  * typing mistakes, above those that only have the words in their text.
  */
 function addMistyped(
-  found: Match[],
+  found: Map<string, Match>,
   similar: readonly SearchHit[],
   words: readonly string[],
 ): void {
-  const known = new Map(
-    found.map((match) => [`${match.kind} ${match.recordId}`, match]),
-  );
   for (const name of similar) {
     const nameWords = (name.nameKey ?? "").split(" ");
     const isNear = words.every((word) =>
@@ -591,10 +602,10 @@ function addMistyped(
       ),
     );
     if (!isNear) continue;
-    const match = known.get(recordKey(name));
+    const match = found.get(recordKey(name));
     if (!match) {
       const { kind, recordId, entityType, itemTypeId } = name;
-      const added: Match = {
+      found.set(recordKey(name), {
         kind,
         recordId,
         entityType,
@@ -603,9 +614,7 @@ function addMistyped(
         name,
         text: null,
         textRank: 0,
-      };
-      known.set(recordKey(name), added);
-      found.push(added);
+      });
     } else if (
       match.tier > NAME_MATCH.typo ||
       (match.name && isBetterName(name, match.name))

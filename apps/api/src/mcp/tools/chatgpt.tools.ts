@@ -2,6 +2,7 @@ import { NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import type { SearchResult } from "@loreum/types";
 import { searchKinds, SearchService } from "../../search/search.service";
+import type { McpSearchLimit } from "../mcp-search-limit";
 import { EntitiesService } from "../../entities/entities.service";
 import { LoreService } from "../../lore/lore.service";
 import { TimelineService } from "../../timeline/timeline.service";
@@ -96,6 +97,7 @@ export function registerChatGptTools(
   ctx: McpAuthContext,
   deps: {
     search: SearchService;
+    searchLimit: McpSearchLimit;
     entities: EntitiesService;
     lore: LoreService;
     timeline: TimelineService;
@@ -169,10 +171,13 @@ export function registerChatGptTools(
       }),
     },
     async ({ query }) => {
+      await deps.searchLimit.count(ctx.userId);
       const { results } = await deps.search.search(
         ctx.projectId,
         { q: query, types: kinds, limit: 20 },
         await reg.visibility(),
+        null,
+        ctx.userId,
       );
       return structuredResult({ results: results.flatMap(toHit) });
     },

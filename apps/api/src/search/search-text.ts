@@ -250,9 +250,13 @@ export function marksIn(text: string, words: readonly string[]): Mark[] {
       found.push([at[from]!, at[end]!]);
     }
   }
-  found.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  return inOrder(found);
+}
+
+/** Marks by where they begin, with those that overlap made one. */
+function inOrder(found: readonly Mark[]): Mark[] {
   const marks: Mark[] = [];
-  for (const mark of found) {
+  for (const mark of [...found].sort((a, b) => a[0] - b[0])) {
     const last = marks.at(-1);
     if (last && mark[0] < last[1]) last[1] = Math.max(last[1], mark[1]);
     else marks.push([...mark]);
@@ -261,17 +265,19 @@ export function marksIn(text: string, words: readonly string[]): Mark[] {
 }
 
 /**
- * Where the query's words are in a name: at the start of its words when they
+ * Where the query's words are in a name, as marksIn returns them: at the start of its words when they
  * are there, and otherwise anywhere in it.
  */
 export function marksInName(name: string, words: readonly string[]): Mark[] {
   const { folded, at } = foldWithOffsets(name);
-  return words.flatMap((word): Mark[] => {
-    const [mark] = marksIn(name, [word]);
-    if (mark) return [mark];
-    const from = folded.indexOf(word);
-    return from < 0 ? [] : [[at[from]!, at[from + word.length]!]];
-  });
+  return inOrder(
+    words.flatMap((word): Mark[] => {
+      const [mark] = marksIn(name, [word]);
+      if (mark) return [mark];
+      const from = folded.indexOf(word);
+      return from < 0 ? [] : [[at[from]!, at[from + word.length]!]];
+    }),
+  );
 }
 
 export interface Excerpt {

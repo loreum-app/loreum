@@ -208,6 +208,127 @@ describe("Canary leak test (integration)", () => {
     }
   }
 
+  /**
+   * Parts that are open in themselves and belong to a record that isn't: only
+   * the record keeps them back. Each kind of part that players can otherwise
+   * read has one under a secret record, and maps, whose place hides them, also
+   * have parts under a place whose life starts after the story cutoff.
+   */
+  async function addPartsOfHiddenRecords({
+    imageId,
+    secretMapId,
+    secretIds: [secretCharacterId, secretPlaceId],
+    openPlaceIds: [fromEntityId, toEntityId],
+    triangle,
+  }: {
+    imageId: string;
+    secretMapId: string;
+    secretIds: [string, string];
+    openPlaceIds: [string, string];
+    triangle: { x: number; y: number }[];
+  }) {
+    const text = (part: string) => `${CANARY} ${HIDDEN_WORD} ${part}`;
+    const colony = await prisma.entity.create({
+      data: {
+        projectId,
+        type: "LOCATION",
+        name: "Zqxcanary Later Colony",
+        slug: "zqxcanary-later-colony",
+        location: {
+          create: { region: text("region"), condition: text("condition") },
+        },
+        statuses: {
+          create: { status: "Founded", position: 0, date: "1700-01-01" },
+        },
+        names: {
+          create: { name: "Zqxcanary Colony Name", position: 0 },
+        },
+      },
+    });
+    const colonyMap = await prisma.map.create({
+      data: {
+        projectId,
+        name: "Zqxcanary Colony Map",
+        slug: "zqxcanary-colony-map",
+        imageId,
+        width: 3,
+        height: 2,
+        locationId: colony.id,
+      },
+    });
+    for (const mapId of [secretMapId, colonyMap.id]) {
+      await prisma.mapPlacement.createMany({
+        data: [fromEntityId, toEntityId].map((entityId, at) => ({
+          projectId,
+          mapId,
+          entityId,
+          x: 0.2 + at / 10,
+          y: 0.5,
+        })),
+      });
+      await prisma.mapLayer.create({
+        data: { projectId, mapId, name: text("layer") },
+      });
+      await prisma.mapRoute.create({
+        data: {
+          mapId,
+          fromEntityId,
+          toEntityId,
+          name: text("route"),
+          waypoints: [],
+        },
+      });
+      await prisma.mapRegion.create({
+        data: {
+          projectId,
+          mapId,
+          name: text("region"),
+          color: "red",
+          shapes: { create: { position: 0, points: triangle } },
+        },
+      });
+    }
+    // The other names, statuses, and details of secret entities.
+    await prisma.entityName.create({
+      data: {
+        entityId: secretCharacterId,
+        name: "Zqxcanary Open Alias",
+        position: 0,
+      },
+    });
+    await prisma.entityStatus.create({
+      data: {
+        entityId: secretCharacterId,
+        status: text("status"),
+        position: 0,
+      },
+    });
+    await prisma.character.update({
+      where: { entityId: secretCharacterId },
+      data: {
+        species: text("species"),
+        role: text("role"),
+        customFields: { motto: text("motto") },
+      },
+    });
+    await prisma.location.update({
+      where: { entityId: secretPlaceId },
+      data: { region: text("region"), condition: text("condition") },
+    });
+    await prisma.entity.create({
+      data: {
+        projectId,
+        type: "ORGANIZATION",
+        name: "Zqxcanary Order",
+        slug: "zqxcanary-order",
+        secret: true,
+        organization: {
+          create: { ideology: text("ideology"), territory: text("territory") },
+        },
+      },
+    });
+  }
+
   beforeAll(async () => {
     process.env.COLLABORATION_ENABLED = "true";
     process.env.QUESTS_ENABLED = "true";
@@ -601,7 +722,7 @@ describe("Canary leak test (integration)", () => {
       data: { projectId, mapId: map.id, entityId: dock.id, x: 0.5, y: 0.5 },
     });
     // A map of the secret place.
-    await prisma.map.create({
+    const secretMap = await prisma.map.create({
       data: {
         projectId,
         name: "Zqxcanary Hideout Map",
@@ -616,7 +737,7 @@ describe("Canary leak test (integration)", () => {
     // layer keeps their pins, the routes to them, and its regions back.
     const onMap = `/maps/${map.slug}`;
     await entity({ type: "LOCATION", name: "Cove" });
-    await entity({ type: "LOCATION", name: "Pier" });
+    const pier = await entity({ type: "LOCATION", name: "Pier" });
     const layers = await post(`${onMap}/layers`, {
       name: "Zqxcanary Smugglers",
       secret: true,
@@ -681,6 +802,13 @@ describe("Canary leak test (integration)", () => {
         ],
       })
       .expect(200);
+    await addPartsOfHiddenRecords({
+      imageId: mapImage.body.id,
+      secretMapId: secretMap.id,
+      secretIds: [secretOne.id, hideout.id],
+      openPlaceIds: [dock.id, pier.id],
+      triangle,
+    });
     // A tag only a secret record uses.
     await entity({
       name: "Zqxcanary Tagged",
@@ -936,6 +1064,21 @@ describe("Canary leak test (integration)", () => {
     await reveal("section", revealedSection, [
       { ...toKael, from: { eventId: council.id } },
     ]);
+    // Told to the player's character too, but in records that stay secret.
+    for (const [key, path, field] of [
+      ["secretone", `/entities/${secretOne.slug}`, "description"],
+      ["secretlore", `/lore/${secretLore.body.slug}`, "content"],
+      ["feast", `/timeline/${feast.id}`, "description"],
+    ] as const) {
+      const id = `${key}section`.padEnd(24, "0");
+      await patch(path, {
+        [field]: marker(id),
+        sections: [
+          { id, field, body: `${CANARY} ${HIDDEN_WORD} section told early` },
+        ],
+      });
+      await reveal("section", id, [toKael]);
+    }
     grantedIds.push(vela.id, vela.slug, "harbor-tales", kael.id);
     const strayMarkers = ["typedbyhand", "veladescription"]
       .map((name) => `\n\n${marker(name.padEnd(24, "0"))}`)
@@ -1335,6 +1478,7 @@ describe("Canary leak test (integration)", () => {
         "lore",
         "map",
         "note",
+        "organization",
         "plot_point",
         "plot_structure",
         "quest",
@@ -1474,6 +1618,86 @@ describe("Canary leak test (integration)", () => {
 
       expect(before.results[0]?.name).toBe("Saltmere Dock");
       expect(after).toEqual(NOTHING);
+    });
+
+    it("stops finding a record by its other name before other processes learn that it became secret", async () => {
+      const search = (await readers()).player!;
+      const { id } = await prisma.entity.findFirstOrThrow({
+        where: { projectId, name: "Cove" },
+      });
+      await prisma.entityName.create({
+        data: { entityId: id, name: "Whistling Bay", position: 0 },
+      });
+      const before = await search("whistling bay");
+
+      // Written past the service, so the cached visibility isn't refreshed.
+      await prisma.entity.update({ where: { id }, data: { secret: true } });
+      const after = await search("whistling bay");
+      await prisma.entity.update({ where: { id }, data: { secret: false } });
+      await prisma.entityName.deleteMany({ where: { name: "Whistling Bay" } });
+
+      expect(before.total).toBe(1);
+      expect(after).toEqual(NOTHING);
+    });
+
+    it("never finds the storyboard for a player, even while it is newer than the cached visibility", async () => {
+      const everyone = await readers();
+      const players = Object.entries(everyone).filter(
+        ([who]) => who !== "public",
+      );
+      // Loads and caches what each of them may see.
+      for (const [, search] of players) await search("harbor");
+      const word = "quicksilver";
+      const work = await prisma.work.create({
+        data: {
+          projectId,
+          title: `${word} work`,
+          slug: word,
+          synopsis: word,
+          chronologicalOrder: 5,
+          releaseOrder: 5,
+        },
+      });
+      const chapter = await prisma.chapter.create({
+        data: {
+          projectId,
+          workId: work.id,
+          title: `${word} chapter`,
+          sequenceNumber: 1,
+        },
+      });
+      await prisma.scene.create({
+        data: {
+          projectId,
+          chapterId: chapter.id,
+          sequenceNumber: 1,
+          title: `${word} scene`,
+          content: word,
+        },
+      });
+      const plotline = await prisma.plotline.create({
+        data: { projectId, name: `${word} arc`, slug: word, description: word },
+      });
+      await prisma.plotPoint.create({
+        data: {
+          projectId,
+          plotlineId: plotline.id,
+          sequenceNumber: 1,
+          title: `${word} beat`,
+          description: word,
+        },
+      });
+
+      const found: Record<string, Found> = {};
+      for (const [who, search] of players) found[who] = await search(word);
+      const owners = await asOwner(word);
+      await prisma.work.delete({ where: { id: work.id } });
+      await prisma.plotline.delete({ where: { id: plotline.id } });
+
+      expect(owners.total).toBe(5);
+      expect(found).toEqual(
+        Object.fromEntries(players.map(([who]) => [who, NOTHING])),
+      );
     });
 
     it("answers someone outside the world as if it didn't exist", async () => {
@@ -1713,7 +1937,8 @@ describe("Canary leak test (integration)", () => {
     }).toEqual({
       owner: [
         ["harbor-map", 4],
-        ["zqxcanary-hideout-map", 0],
+        ["zqxcanary-colony-map", 2],
+        ["zqxcanary-hideout-map", 2],
       ],
       player: [["harbor-map", 2]],
       public: [["harbor-map", 2]],

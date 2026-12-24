@@ -2,6 +2,7 @@ import { ServiceUnavailableException } from "@nestjs/common";
 import type { EntityType } from "../../generated/prisma/client";
 import { Prisma } from "../../generated/prisma/client";
 import { originalSqlState } from "../common/database-conflicts";
+import type { Tx } from "../audit/record-snapshot";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import type { SearchKind } from "@loreum/types";
@@ -10,6 +11,8 @@ import { mistakesAllowed, type ParsedQuery } from "./search-text";
 /*
  * Reads search_entries. Nothing here limits how many rows match: a limit
  * would count rows the reader may not see, which readableHits drops next.
+ * What a search can cost is limited by time instead (see withSearchTime), and
+ * the rows arrive in pages, so a common word doesn't fill the memory.
  */
 
 /** One row of the index that has words of the query. */
@@ -35,23 +38,79 @@ export interface SearchHit {
   words: number;
 }
 
-/** How long a query may run in the database. */
-const STATEMENT_TIMEOUT_MS = 3_000;
+/** The kinds of the storyboard; see Visibility.readsStoryboard. */
+export const STORYBOARD: ReadonlySet<SearchKind> = new Set([
+  "work",
+  "chapter",
+  "scene",
+  "plotline",
+  "plot_point",
+]);
+
+/** How long one search may read matches, all its queries together. */
+const TIME_LIMIT_MS = 3_000;
+/** Matching rows read at a time. */
+const PAGE_ROWS = 2_000;
 const QUERY_CANCELED = "57014";
 export const SEARCH_TOO_SLOW =
   "This search took too long. Try again with a longer or less common word.";
 
+/** The transaction one search reads its matches in, and when it must end. */
+export interface SearchTime {
+  tx: Tx;
+  endsAt: number;
+}
+
+/**
+ * Runs `read` on one connection for at most TIME_LIMIT_MS, and answers 503
+ * when that isn't enough.
+ */
+export async function withSearchTime<T>(
+  prisma: PrismaService,
+  read: (time: SearchTime) => Promise<T>,
+): Promise<T> {
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        // Matches are spread over the table, and the index is worth using
+        // even so: pages come from memory. The hits of a common word fit in
+        // work_mem, and all of them are read.
+        await tx.$executeRaw`SELECT
+          set_config('random_page_cost', '1.1', true),
+          set_config('work_mem', '32MB', true),
+          set_config('cursor_tuple_fraction', '1', true)`;
+        return read({ tx, endsAt: Date.now() + TIME_LIMIT_MS });
+      },
+      // The limits on statements end it first.
+      { maxWait: TIME_LIMIT_MS, timeout: 3 * TIME_LIMIT_MS },
+    );
+  } catch (error) {
+    if (originalSqlState(error) === QUERY_CANCELED) throw tooSlow();
+    throw error;
+  }
+}
+
+const tooSlow = () => new ServiceUnavailableException(SEARCH_TOO_SLOW);
+
+/** The milliseconds a search has left; throws when there are none. */
+function timeLeft({ endsAt }: SearchTime): number {
+  const left = endsAt - Date.now();
+  if (left <= 0) throw tooSlow();
+  return left;
+}
+
 /**
  * The rows that hold words of the query, for the records that hold all of
- * them. A restricted reader's query leaves out what no rule could show them.
+ * them, in pages of whole records. A restricted reader's query leaves out
+ * what no rule could show them.
  */
-export async function findHits(
-  prisma: PrismaService,
+export async function* findHits(
+  time: SearchTime,
   projectId: string,
   query: ParsedQuery,
   reader: Visibility,
-): Promise<SearchHit[]> {
-  if (!query.words.length) return [];
+): AsyncGenerator<SearchHit[]> {
+  if (!query.words.length) return;
   const every = 2 ** query.words.length - 1;
   const hits = Prisma.join(
     query.words.flatMap(({ text, inText }, at) => [
@@ -68,32 +127,35 @@ export async function findHits(
     ]),
     " UNION ALL ",
   );
-  const rows = await limitedQuery<SearchHit & { bit: number }>(
-    prisma,
+  yield* pages(
+    time,
     Prisma.sql`
       WITH hits AS (${hits}), records AS (
         SELECT "kind", "recordId" FROM hits
         GROUP BY 1, 2 HAVING bit_or(bit) = ${every}::int
       ) ${withEntity}`,
   );
-  return combined(rows);
 }
 
 /**
  * Names that resemble words of the query, for a query that no name matches
  * as typed. The caller decides which are near enough (see isMistyped).
  */
-export async function findSimilarNames(
-  prisma: PrismaService,
+export async function* findSimilarNames(
+  time: SearchTime,
   projectId: string,
   words: readonly string[],
   reader: Visibility,
-): Promise<SearchHit[]> {
+): AsyncGenerator<SearchHit[]> {
   // A name must resemble every word, so the most telling one is enough here.
   const [longest] = [...words].sort((a, b) => b.length - a.length);
-  if (!longest || !mistakesAllowed(longest)) return [];
-  const rows = await limitedQuery<SearchHit & { bit: number }>(
-    prisma,
+  if (!longest || !mistakesAllowed(longest)) return;
+  // One wrong letter leaves few of a short word's letter groups intact.
+  const similarity = longest.length < 6 ? 0.2 : 0.3;
+  await time.tx.$executeRaw`SELECT
+    set_config('pg_trgm.word_similarity_threshold', ${String(similarity)}, true)`;
+  yield* pages(
+    time,
     Prisma.sql`
       WITH hits AS (
         SELECT 0::int AS bit, * FROM (${columns}
@@ -101,10 +163,7 @@ export async function findSimilarNames(
             AND ${longest} <% s."nameKey" ${mayRead(reader)}) names
       ), records AS (SELECT DISTINCT "kind", "recordId" FROM hits)
       ${withEntity}`,
-    // One wrong letter leaves few of a short word's letter groups intact.
-    longest.length < 6 ? 0.2 : 0.3,
   );
-  return combined(rows);
 }
 
 const columns = Prisma.sql`
@@ -131,7 +190,13 @@ function mayRead(reader: Visibility): Prisma.Sql {
   if (!reader.restricted) return Prisma.empty;
   const own = [...reader.ownCharacters];
   const granted = [...reader.granted];
+  const storyboard = [...STORYBOARD];
   return Prisma.sql`
+    ${
+      reader.readsStoryboard
+        ? Prisma.empty
+        : Prisma.sql`AND s."kind" <> ALL(${storyboard}::text[])`
+    }
     AND (NOT s."authorsOnly"
       OR (s."field" = 'secrets' AND s."recordId" = ANY(${own}::text[])))
     AND (s."source" <> 'text_sections' OR s."partId" = ANY(${granted}::text[]))`;
@@ -149,26 +214,37 @@ function combined(rows: (SearchHit & { bit: number })[]): SearchHit[] {
   return [...byRow.values()];
 }
 
-async function limitedQuery<Row>(
-  prisma: PrismaService,
+type FoundRow = SearchHit & { bit: number };
+
+/** The rows of a query for matches, a page of whole records at a time. */
+async function* pages(
+  time: SearchTime,
   query: Prisma.Sql,
-  similarity = 0.6,
-): Promise<Row[]> {
-  try {
-    return await prisma.$transaction(async (tx) => {
-      // Matches are spread over the table, and the index is worth using even
-      // so: pages come from memory. The hits of a common word fit in work_mem.
-      await tx.$executeRaw`SELECT
-        set_config('random_page_cost', '1.1', true),
-        set_config('work_mem', '32MB', true),
-        set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true),
-        set_config('pg_trgm.word_similarity_threshold', ${String(similarity)}, true)`;
-      return tx.$queryRaw<Row[]>(query);
-    });
-  } catch (error) {
-    if (originalSqlState(error) === QUERY_CANCELED) {
-      throw new ServiceUnavailableException(SEARCH_TOO_SLOW);
+): AsyncGenerator<SearchHit[]> {
+  const { tx } = time;
+  await tx.$executeRaw`SELECT
+    set_config('statement_timeout', ${String(timeLeft(time))}, true)`;
+  await tx.$executeRaw`
+    DECLARE search_hits NO SCROLL CURSOR FOR ${query}
+    ORDER BY hits."kind" COLLATE "C", hits."recordId" COLLATE "C"`;
+  let unfinished: FoundRow[] = [];
+  for (;;) {
+    timeLeft(time);
+    const page = await tx.$queryRaw<FoundRow[]>(
+      Prisma.sql`FETCH ${Prisma.raw(String(PAGE_ROWS))} FROM search_hits`,
+    );
+    const rows = unfinished.concat(page);
+    const last = rows.at(-1);
+    if (page.length < PAGE_ROWS || !last) {
+      if (rows.length) yield combined(rows);
+      break;
     }
-    throw error;
+    // The next page can have more rows of the last record.
+    const from = rows.findIndex(
+      (row) => row.recordId === last.recordId && row.kind === last.kind,
+    );
+    unfinished = rows.slice(from);
+    if (from > 0) yield combined(rows.slice(0, from));
   }
+  await tx.$executeRaw`CLOSE search_hits`;
 }

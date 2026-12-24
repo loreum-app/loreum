@@ -8,6 +8,7 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 
 describe("Project search (integration)", () => {
   let app: INestApplication;
@@ -367,6 +368,29 @@ describe("Project search (integration)", () => {
       await undoLatest("LoreArticle");
 
       expect(await found("songs")).toEqual(["Tide Songs"]);
+    });
+  });
+
+  it("leaves most database connections to other requests while many searches run", async () => {
+    // Every search waits for this lock, as slow ones would for their rows.
+    const held = await heldTransaction(
+      prisma,
+      (tx) =>
+        tx.$executeRaw`LOCK TABLE "search_entries" IN ACCESS EXCLUSIVE MODE`,
+    );
+    const searches = Array.from({ length: 15 }, () =>
+      search("q=tide").then((res) => res.status),
+    );
+    await sessionsWait(prisma, 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const { total, idle, waiting } = prisma.connectionPoolStats();
+    await held.commit();
+    await Promise.all(searches);
+
+    // One connection holds the lock.
+    expect({ searching: total - idle - 1 <= 3, waiting }).toEqual({
+      searching: true,
+      waiting: 0,
     });
   });
 

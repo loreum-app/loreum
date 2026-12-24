@@ -34,6 +34,7 @@ import { PlayerRenames } from "../world-access/player-renames";
 import { PrismaService } from "../prisma/prisma.service";
 import { McpAuthContext } from "../oauth/oauth.types";
 import { mcpContextFromAuthInfo } from "./mcp-auth.guard";
+import { McpSearchLimit } from "./mcp-search-limit";
 import { mcpViewer, ToolRegistrar } from "./tool-utils";
 import {
   assertOwnCharacter,
@@ -103,6 +104,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private erasService: ErasService,
     private tagsService: TagsService,
     private searchService: SearchService,
+    private searchLimit: McpSearchLimit,
     private styleGuideService: StyleGuideService,
     private referencesService: ReferencesService,
     private imagesService: ImagesService,
@@ -241,6 +243,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     registerProjectTools(reg, ctx, {
       projects: this.projectsService,
       search: this.searchService,
+      searchLimit: this.searchLimit,
       entityTypes: this.entityTypesService,
       builtInTypes: this.builtInTypesService,
       tags: this.tagsService,
@@ -251,6 +254,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     // orientation tools so every client sees the same stable order.
     registerChatGptTools(reg, ctx, {
       search: this.searchService,
+      searchLimit: this.searchLimit,
       entities: this.entitiesService,
       lore: this.loreService,
       timeline: this.timelineService,

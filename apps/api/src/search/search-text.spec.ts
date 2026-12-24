@@ -137,4 +137,12 @@ describe("Excerpts", () => {
   it("marks the middle of a name when that is where the match is", () => {
     expect(marksInName("Mikael", ["kael"])).toEqual([[2, 6]]);
   });
+
+  it("marks a name in reading order, and overlapping matches once, whatever the order of the words", () => {
+    expect(marksInName("Ilsa Vane", ["vane", "ilsa"])).toEqual([
+      [0, 4],
+      [5, 9],
+    ]);
+    expect(marksInName("Mikael", ["kael", "mika"])).toEqual([[0, 6]]);
+  });
 });
