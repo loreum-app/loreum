@@ -236,6 +236,46 @@ describe("formatting that Markdown can't hold", () => {
   });
 });
 
+describe("blocks right below each other in a list item", () => {
+  const list = (type: string, start: number, ...content: JSONContent[]) => ({
+    type,
+    ...(type === "orderedList" ? { attrs: { start } } : {}),
+    content: [{ type: "listItem", content }],
+  });
+  const nested = list("bulletList", 1, paragraph(text("inner")));
+  const table: JSONContent = {
+    type: "table",
+    content: [
+      {
+        type: "tableRow",
+        content: [{ type: "tableHeader", content: [paragraph(text("cell"))] }],
+      },
+    ],
+  };
+  const quote = { type: "blockquote", content: [paragraph(text("quoted"))] };
+  const later = list("orderedList", 98, paragraph(text("later")));
+
+  it.each<[string, JSONContent[]]>([
+    ["a table below a list", [nested, table]],
+    ["a table below a quote", [quote, table]],
+    ["a paragraph below a list", [nested, paragraph(text("after"))]],
+    ["a paragraph below a table", [table, paragraph(text("after"))]],
+    ["a numbered list that starts at 98 below words", [later]],
+    ["a numbered list that starts at 98 below a list", [nested, later]],
+  ])("are read back as they were: %s", (_, blocks) => {
+    const doc = richTextSchema.nodeFromJSON({
+      type: "doc",
+      content: [list("bulletList", 1, paragraph(text("outer")), ...blocks)],
+    });
+    const read = parseMarkdown(richTextSchema, serializeMarkdown(doc)).doc;
+    const shape = (node: PMNode): unknown =>
+      node.isTextblock
+        ? [node.type.name, node.textContent]
+        : [node.type.name, node.attrs.start, node.children.map(shape)];
+    expect(shape(read)).toEqual(shape(doc));
+  });
+});
+
 describe("typing in a long text", () => {
   const many = (count: number, line: (i: number) => string, between = "\n") =>
     Array.from({ length: count }, (_, i) => line(i)).join(between);

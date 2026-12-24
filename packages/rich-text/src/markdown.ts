@@ -1311,6 +1311,35 @@ function wideTable(
     .join("\n");
 }
 
+const isTable = ({ type }: Mdast.Nodes) =>
+  type === "table" || type === "loreumWideTable";
+
+/** Whether the next line can be read as more of the last paragraph in `node`. */
+const endsInOpenLine = ({ type }: Mdast.Nodes) =>
+  type === "paragraph" || type === "list" || type === "blockquote";
+
+/**
+ * Whether `node` is read as part of a paragraph above it unless a blank line
+ * comes first. An empty first item even makes that paragraph a heading: "-".
+ */
+function continuesOpenLine(node: Mdast.Nodes): boolean {
+  if (node.type === "list")
+    return (
+      node.children[0]?.children.length === 0 ||
+      (Boolean(node.ordered) && node.start !== 1)
+    );
+  return node.type === "table" || continuesTable(node);
+}
+
+/** Whether `node` is read as a row of a table above it without a blank line. */
+const continuesTable = (node: Mdast.Nodes) =>
+  node.type === "paragraph" ||
+  node.type === "loreumRaw" ||
+  node.type === "loreumWideTable" ||
+  node.type === "table" ||
+  (node.type === "heading" &&
+    node.children.some(({ type }) => type === "break"));
+
 function stringifyOptions(
   style: MarkdownStyle,
   minimalEscaping: boolean,
@@ -1328,12 +1357,9 @@ function stringifyOptions(
     fences: true,
     setext: false,
     join: [
-      // Without a blank line, an empty first item is read as part of the
-      // paragraph above it: "-" even makes that a heading.
       (left, right) =>
-        left.type === "paragraph" &&
-        right.type === "list" &&
-        right.children[0]?.children.length === 0
+        (endsInOpenLine(left) && continuesOpenLine(right)) ||
+        (isTable(left) && continuesTable(right))
           ? 1
           : undefined,
     ],
