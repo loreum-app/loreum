@@ -383,9 +383,9 @@ describe("MCP quest tools (integration)", () => {
   it("writes conditions and outcomes by the ids of their facts", async () => {
     await writeQuest();
     const { results } = await call<{
-      results: { create_story_fact: StoryFact[] };
+      results: { create: StoryFact[] };
     }>("story_facts", { create: [{ name: "Approval", type: "NUMBER" }] });
-    const factId = results.create_story_fact[0]!.id;
+    const factId = results.create[0]!.id;
     const { lines } = await call<Conversation>("get_conversation", {
       conversationSlug: "meeting",
     });
