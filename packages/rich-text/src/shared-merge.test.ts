@@ -266,31 +266,81 @@ describe("an outside write while an author is typing", () => {
   });
 });
 
+/** Takes the editor off the page and puts it back. */
+function remount(editor: Editor) {
+  const element = editor.view.dom.parentElement!;
+  editor.unmount();
+  editor.mount(element);
+}
+
 describe("two authors who edit at the same moment", () => {
-  it("never puts words typed in a section into the next, when the other deletes from one into the other", () => {
-    const { snapshot, state } = store(`${FEAST_LINE}\n\n${VIAL_LINE}`, [
-      section(FEAST, "The duke"),
-      section(VIAL, "The vial"),
-    ]);
-    const [one, two] = [join(state), join(state)];
-    type(two.editor, "The duke", " hello");
-    const { editor } = one;
-    editor.view.dispatch(
-      editor.state.tr.setSelection(
-        TextSelection.create(
-          editor.state.doc,
-          after(editor, "The duke") - "The duke".length,
-          after(editor, "The vial") - "vial".length,
+  it.each([
+    ["", () => {}],
+    [" in an editor that was taken off the page and put back", remount],
+  ])(
+    "never puts words typed in a section into the next, when the other deletes from one into the other%s",
+    (_, prepare) => {
+      const { snapshot, state } = store(`${FEAST_LINE}\n\n${VIAL_LINE}`, [
+        section(FEAST, "The duke"),
+        section(VIAL, "The vial"),
+      ]);
+      const [one, two] = [join(state), join(state)];
+      const { editor } = one;
+      prepare(editor);
+      type(two.editor, "The duke", " hello");
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.create(
+            editor.state.doc,
+            after(editor, "The duke") - "The duke".length,
+            after(editor, "The vial") - "vial".length,
+          ),
         ),
-      ),
-    );
-    pressBackspace(editor);
+      );
+      pressBackspace(editor);
+      sync(one.shared, two.shared);
+      expect(save(one.shared, snapshot)).toEqual({
+        text: VIAL_LINE,
+        sections: [section(VIAL, "vial")],
+      });
+      expect(two.editor.getJSON()).toEqual(one.editor.getJSON());
+    },
+  );
+
+  it("undoes an author's own change alone after the editor was put back", () => {
+    const { snapshot, state } = store("One\n\nTwo");
+    const [one, two] = [join(state), join(state)];
+    remount(one.editor);
+    one.editor.commands.setTextSelection(after(one.editor, "Two"));
+    one.editor.commands.toggleHeading({ level: 2 });
     sync(one.shared, two.shared);
-    expect(save(one.shared, snapshot)).toEqual({
-      text: VIAL_LINE,
-      sections: [section(VIAL, "vial")],
+    type(two.editor, "Two", "hello");
+    sync(one.shared, two.shared);
+    one.editor.commands.undo();
+    expect(save(one.shared, snapshot).text).toBe("One\n\n## hello\n\nTwo");
+  });
+
+  it("changes nothing in the shared document when a block and its copy are left alone", () => {
+    const { state } = store("- a\n\nEnd");
+    const [{ editor, shared }] = [join(state)];
+    // Dragging with Ctrl held inserts the same object again.
+    const list = editor.state.doc.child(0);
+    editor.view.dispatch(editor.state.tr.insert(0, list));
+    const { doc } = editor.state;
+    expect(doc.child(0)).toBe(doc.child(1));
+    const before = Y.encodeStateVector(shared);
+    const updates: Uint8Array[] = [];
+    shared.on("update", (update: Uint8Array) => updates.push(update));
+    for (let i = 0; i < 3; i++)
+      editor.view.dispatch(editor.state.tr.setMeta("nothing", true));
+    expect(updates).toEqual([]);
+    type(editor, "End", "!");
+    expect(Y.encodeStateVector(shared)).not.toEqual(before);
+    expect(updates).toHaveLength(1);
+    expect(Y.decodeUpdate(updates[0]!)).toMatchObject({
+      structs: [{ content: { str: "!" } }],
+      ds: { clients: new Map() },
     });
-    expect(two.editor.getJSON()).toEqual(one.editor.getJSON());
   });
 
   it("keeps the words of both in a text that was empty", () => {

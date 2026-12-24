@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { Plugin, type EditorState } from "@tiptap/pm/state";
 import {
+  getRelativeSelection,
   ySyncPluginKey,
   yUndoPluginKey,
   type ProsemirrorBinding,
@@ -27,10 +28,10 @@ const syncState = (state: EditorState) =>
 function writeWithSharedWriter(binding: ProsemirrorBinding) {
   if (synced.has(binding)) return;
   synced.add(binding);
-  const writeRest = binding._prosemirrorChanged.bind(binding);
   binding._prosemirrorChanged = (doc) => {
-    const state =
-      binding.prosemirrorView && syncState(binding.prosemirrorView.state);
+    const view = binding.prosemirrorView;
+    if (!view) return;
+    const state = syncState(view.state);
     const paused =
       binding.invalidContentError !== null ||
       state?.snapshot != null ||
@@ -38,13 +39,33 @@ function writeWithSharedWriter(binding: ProsemirrorBinding) {
     if (paused) return;
     binding.doc.transact(() => {
       writeShared(binding.type, doc, { meta: binding });
-      // This finds nothing left to write. It keeps the binding's own state.
-      writeRest(doc);
+      // What the binding's own writer keeps as well: whether the document ever
+      // had content, and the selection that a change from others moves.
+      if (binding.type.length > 0)
+        Object.assign(binding, { hasSharedContent: true });
+      binding.beforeTransactionSelection = getRelativeSelection(
+        binding,
+        view.state,
+      );
     }, ySyncPluginKey);
   };
   // The binding joins two neighbouring texts by copying one and deleting it,
   // which loses what another author types in it. They are read as one anyway.
   Object.assign(binding, { deferTextMerge: () => {} });
+}
+
+/**
+ * The bindings that the plugins of `state` write with. A state that takes over
+ * the fields of another, as when an editor is put back on the page, has the
+ * binding of the plugin before until the new one shows the document.
+ */
+function bindingsOf(state: EditorState): ProsemirrorBinding[] {
+  const plugin = ySyncPluginKey.get(state);
+  const own = plugin?.spec.state?.init({}, state) as
+    SyncPluginState | undefined;
+  return [syncState(state)?.binding, own?.binding].filter(
+    (binding) => binding !== undefined,
+  );
 }
 
 export const SharedEditing = Extension.create({
@@ -71,8 +92,7 @@ export const SharedEditing = Extension.create({
           // The binding is made with the state, and joins texts when it first
           // shows the document, before the view of any later plugin is made.
           init(_, state) {
-            const binding = syncState(state)?.binding;
-            if (binding) writeWithSharedWriter(binding);
+            bindingsOf(state).forEach(writeWithSharedWriter);
             const undo = yUndoPluginKey.getState(state) as
               UndoPluginState | undefined;
             if (undo) keepOthersWords(undo.undoManager);
