@@ -1,0 +1,345 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Button, buttonVariants } from "@loreum/ui/button";
+import type { TextPlace } from "@/lib/co-editing/kept-copies";
+import type { Ending } from "@/lib/co-editing/shared-text";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import { cn } from "@/lib/utils";
+import { ENDINGS, openingMessage, setAsideMessage, statusOf } from "./messages";
+import { PeopleHere, othersHere } from "./people-here";
+import { SharedEditor } from "./shared-editor";
+import { useAnnouncement } from "./use-announcement";
+import { useSharedText } from "./use-shared-text";
+import { WordsPanel } from "./words-panel";
+
+export interface TextTogetherProps {
+  place: TextPlace;
+  userId: string;
+  /** The text's name, for screen readers. */
+  label: string;
+  placeholder?: string;
+  rows?: number;
+  /** Classes of the editor's box. */
+  className?: string;
+  /** Puts the caret into the text when it opens. */
+  autoFocus?: boolean;
+  onWordCount?: (words: number) => void;
+  /** Called after a save by anyone in the text. */
+  onSaved?: () => void;
+  /**
+   * Shows a Done button: called once everything is saved, or when the author
+   * closes the text without waiting for that.
+   */
+  onDone?: () => void;
+  /** Goes on in the record's own form. */
+  onUseForm: () => void;
+}
+
+/** How long Done waits for the server before it says what is missing. */
+const DONE_WAIT_MS = 8000;
+/** How long the text may take to open before the form is offered. */
+const SLOW_OPENING_MS = 10_000;
+
+/**
+ * A text that several authors write at once. It saves by itself, says how it
+ * stands, and offers whatever it can't save to be copied.
+ */
+export function TextTogether({
+  place,
+  userId,
+  label,
+  placeholder,
+  rows,
+  className,
+  autoFocus,
+  onWordCount,
+  onSaved,
+  onDone,
+  onUseForm,
+}: TextTogetherProps) {
+  const { text, state, setAside, dismiss, reopen } = useSharedText(
+    place,
+    userId,
+  );
+  const announcement = useAnnouncement(text);
+  const [closing, setClosing] = useState<"waiting" | "failed" | null>(null);
+  // An editor that replaces another leaves the caret where the author has it.
+  const [firstDocument, setFirstDocument] = useState<string | null>(null);
+  const { open, ending, mode, saves } = state;
+  if (open && firstDocument === null) setFirstDocument(open.document.guid);
+
+  // Words that nothing else keeps are asked about before they go.
+  const leave = useUnsavedChangesGuard(setAside.some(({ kept }) => !kept));
+
+  const saved = useRef(onSaved);
+  useEffect(() => {
+    saved.current = onSaved;
+  });
+  useEffect(() => {
+    if (saves > 0) saved.current?.();
+  }, [saves]);
+
+  // The form takes over by itself when there is nothing to read first.
+  const needsForm = ending === "too-complex" || ending === "turned-off";
+  const formTakesOver = needsForm && setAside.length === 0;
+  const useForm = useRef(onUseForm);
+  useEffect(() => {
+    useForm.current = onUseForm;
+  });
+  useEffect(() => {
+    if (formTakesOver) useForm.current();
+  }, [formTakesOver]);
+
+  const finish = useCallback(async () => {
+    if (!onDone) return;
+    const { open: nowOpen, mode: nowMode } = text.getState();
+    if (nowOpen && nowMode === "edit") {
+      setClosing("waiting");
+      const stored = await text.saveNow(DONE_WAIT_MS);
+      if (!stored || text.getState().status.kind === "unsaved") {
+        setClosing("failed");
+        return;
+      }
+    }
+    leave(onDone);
+  }, [onDone, text, leave]);
+
+  const onKeyDownCapture = (event: React.KeyboardEvent) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const saves = event.key.toLowerCase() === "s" && !event.shiftKey;
+    const closes = event.key === "Enter" && onDone !== undefined;
+    if (!saves && !closes) return;
+    // Before the editor, which makes a line break of Ctrl+Enter, and before
+    // the browser's own save dialog.
+    event.preventDefault();
+    event.stopPropagation();
+    if (closes) void finish();
+    else void text.saveNow(DONE_WAIT_MS);
+  };
+
+  const status = statusOf(state);
+  const settled = closing === "failed" && !state.hasUnsavedChanges;
+
+  return (
+    <div className="space-y-3" onKeyDownCapture={onKeyDownCapture}>
+      {setAside.map((words) => (
+        <WordsPanel
+          key={words.id}
+          message={setAsideMessage(words)}
+          words={words.words}
+          onDismiss={() => dismiss(words.id)}
+          alert
+        />
+      ))}
+
+      {ending ? (
+        <EndingNotice
+          ending={ending}
+          place={place}
+          onReopen={reopen}
+          onUseForm={() => leave(onUseForm)}
+        />
+      ) : open ? (
+        <>
+          <PeopleHere people={othersHere(state.people, userId)} />
+          <SharedEditor
+            key={open.document.guid}
+            text={text}
+            open={open}
+            readOnly={mode === "read"}
+            label={label}
+            placeholder={placeholder}
+            rows={rows}
+            className={className}
+            autoFocus={autoFocus && open.document.guid === firstDocument}
+            onWordCount={onWordCount}
+          />
+          {state.separated > 0 && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+            >
+              <span>
+                {state.separated === 1
+                  ? "A secret section here is a copy of another one, so it counts as a new section. Nobody has been given access to it yet."
+                  : `${state.separated} secret sections here are copies of others, so they count as new sections. Nobody has been given access to them yet.`}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => text.dismissSeparated()}
+              >
+                Dismiss
+              </Button>
+            </div>
+          )}
+        </>
+      ) : (
+        <Opening
+          message={openingMessage(state).text}
+          stuck={openingMessage(state).problem}
+          onRetry={text.connectNow}
+          onUseForm={onUseForm}
+        />
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-56 text-xs">
+          {open && !ending && (
+            <p
+              data-status={status.problem ? "problem" : "quiet"}
+              className={
+                status.problem ? "text-foreground" : "text-muted-foreground"
+              }
+            >
+              {status.text}
+              {status.problem && state.connection !== "open" && (
+                <Button
+                  size="sm"
+                  variant="link"
+                  className="h-auto px-1 py-0 text-xs"
+                  onClick={text.connectNow}
+                >
+                  Try now
+                </Button>
+              )}
+            </p>
+          )}
+          {closing === "failed" && !settled && !ending && (
+            <p role="alert" className="mt-1">
+              {state.kept
+                ? "Your last changes are not saved yet. You can close the text: this browser keeps them, and they are saved once Loreum can be reached."
+                : "Your last changes are not saved yet. If you close the text, leave this page open until you reconnect."}
+            </p>
+          )}
+          {closing === "failed" && settled && status.problem && (
+            <p role="alert" className="mt-1">
+              Readers don&apos;t see your last changes yet. You can close the
+              text and go on later.
+            </p>
+          )}
+        </div>
+        {onDone && (
+          <div className="flex items-center gap-2">
+            {closing === "failed" && !ending && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  // Markdown that can't be written has to be changed first.
+                  if (text.writeWords() === null) onDone();
+                }}
+              >
+                Close anyway
+              </Button>
+            )}
+            <Button
+              onClick={() => void finish()}
+              disabled={closing === "waiting"}
+            >
+              {closing === "waiting" ? "Saving..." : ending ? "Close" : "Done"}
+            </Button>
+          </div>
+        )}
+      </div>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+    </div>
+  );
+}
+
+function Opening({
+  message,
+  stuck,
+  onRetry,
+  onUseForm,
+}: {
+  message: string;
+  /** Something stands in the way, so the form is offered at once. */
+  stuck: boolean;
+  onRetry: () => void;
+  onUseForm: () => void;
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_OPENING_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="flex min-h-24 flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm text-muted-foreground">
+      <span role="status">{message}</span>
+      {(stuck || slow) && (
+        <span className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={onRetry}>
+            Try now
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onUseForm}>
+            Write without live editing
+          </Button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function EndingNotice({
+  ending,
+  place,
+  onReopen,
+  onUseForm,
+}: {
+  ending: Ending;
+  place: TextPlace;
+  onReopen: () => void;
+  onUseForm: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"
+    >
+      <span className="min-w-0 flex-1 basis-64">{ENDINGS[ending]}</span>
+      <span className="flex flex-wrap gap-2">
+        {ending === "access" && (
+          <Link href="/projects" className={action}>
+            Your worlds
+          </Link>
+        )}
+        {ending === "gone" && (
+          <Link href={`/projects/${place.projectSlug}`} className={action}>
+            Back to the world
+          </Link>
+        )}
+        {ending === "signed-out" && (
+          <>
+            <a
+              href={`/auth/signin?return_to=${encodeURIComponent(place.href)}`}
+              target="_blank"
+              rel="noreferrer"
+              className={action}
+            >
+              Sign in in a new tab
+            </a>
+            <Button size="sm" onClick={onReopen}>
+              Go on writing
+            </Button>
+          </>
+        )}
+        {(ending === "reload" || ending === "other-account") && (
+          <Button size="sm" onClick={() => window.location.reload()}>
+            Reload the page
+          </Button>
+        )}
+        {(ending === "too-complex" || ending === "turned-off") && (
+          <Button size="sm" onClick={onUseForm}>
+            Open the form
+          </Button>
+        )}
+      </span>
+    </div>
+  );
+}
+
+const action = cn(buttonVariants({ size: "sm", variant: "outline" }));

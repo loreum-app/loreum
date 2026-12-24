@@ -292,6 +292,18 @@ export default function LoreArticlePage() {
           <ArticleTextSection
             projectSlug={params.slug}
             content={article.content}
+            text={{
+              model: "LoreArticle",
+              id: article.id,
+              field: "content",
+              recordName: article.title,
+              reload: async () => {
+                setArticle(
+                  await api<LoreArticle>(`${base}/lore/${params.loreSlug}`),
+                );
+                setHistoryKey((k) => k + 1);
+              },
+            }}
             draftKey={draftKey("content")}
             secretSections={sectionsOf(article)}
             onSave={(content, sections) => patch({ content, ...sections })}

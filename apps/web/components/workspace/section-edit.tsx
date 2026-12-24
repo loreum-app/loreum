@@ -111,6 +111,7 @@ export function useSectionEdit<T>({
   onSave,
   validate,
   upgradeDraft,
+  startsOpen = false,
 }: {
   /** From sectionDraftKey: unique per project, record, and section. */
   draftKey: string;
@@ -126,6 +127,8 @@ export function useSectionEdit<T>({
   validate?: (values: T) => string | null;
   /** Gives a draft kept by an earlier version of the form today's shape. */
   upgradeDraft?: (draft: unknown, initial: T) => unknown;
+  /** Opens the form with the stored values when the section first shows. */
+  startsOpen?: boolean;
 }): SectionEdit<T> {
   // A draft kept from an earlier visit reopens the form with its values. Read
   // once, on the first render: record pages render their sections only after
@@ -150,7 +153,9 @@ export function useSectionEdit<T>({
   // A read-only world keeps any draft but never opens the form, since the
   // API would refuse the save.
   const readOnly = useWorldReadOnly();
-  const [editing, setEditing] = useState(restorable !== null && !readOnly);
+  const [editing, setEditing] = useState(
+    (startsOpen || restorable !== null) && !readOnly,
+  );
   const [values, setValues] = useState<T>(restorable?.draft ?? initial);
   // The values the form opened with, for the dirty check.
   const [baseline, setBaseline] = useState<T>(initial);

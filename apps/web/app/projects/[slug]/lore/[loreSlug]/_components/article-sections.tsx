@@ -23,6 +23,10 @@ import {
   sectionsToSave,
   upgradeTextDraft,
 } from "@/lib/text-sections";
+import {
+  EditedTogether,
+  type RecordText,
+} from "@/components/co-editing/edited-together";
 import { CategoryPicker } from "@/components/lore/category-picker";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
@@ -313,18 +317,71 @@ function OptionalPicker({
 
 // ── Article text ──
 
-/**
- * The article's text as its own section: the rendered body, or the editor
- * with Cancel and Save.
- */
+const ARTICLE_TEXT = "Article text";
+
+const ARTICLE_HINT = (
+  <p className="text-sm text-muted-foreground">
+    Open with a short summary. Each ## heading starts a section and each ###
+    heading a subsection; the contents list is built from them.
+  </p>
+);
+
+/** The article's text as its own section: the rendered body, or the editor. */
 export function ArticleTextSection({
-  projectSlug,
-  content,
-  secretSections,
-  draftKey,
-  onSave,
+  text,
+  children,
+  ...form
+}: Omit<ArticleTextFormProps, "startsOpen" | "readView"> & {
+  /** The text as authors write it together, where that is turned on. */
+  text: RecordText;
+  /** The read view. */
+  children: React.ReactNode;
+}) {
+  return (
+    <EditedTogether
+      text={text}
+      title={ARTICLE_TEXT}
+      editLabel="article text"
+      draftKey={form.draftKey}
+      value={form.content}
+      sections={form.secretSections}
+      editorClassName="min-h-[480px]"
+      hint={ARTICLE_HINT}
+      readView={children}
+      form={(startsOpen) => (
+        <ArticleTextForm
+          {...form}
+          startsOpen={startsOpen}
+          readView={children}
+        />
+      )}
+    >
+      {(editButton, body) => (
+        <ArticleTextFrame editButton={editButton}>{body}</ArticleTextFrame>
+      )}
+    </EditedTogether>
+  );
+}
+
+function ArticleTextFrame({
+  editButton,
   children,
 }: {
+  editButton: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label="Article">
+      <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
+        <span className="eyebrow text-muted-foreground">Article</span>
+        {editButton}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+interface ArticleTextFormProps {
   projectSlug: string;
   content: string;
   /** The article's secret sections as the API sent them. */
@@ -336,32 +393,38 @@ export function ArticleTextSection({
     content: string,
     sections: { sections?: SecretSectionInput[] },
   ) => Promise<void>;
-  /** The read view. */
-  children: React.ReactNode;
-}) {
+  startsOpen: boolean;
+  readView: React.ReactNode;
+}
+
+/** The article's text with Cancel and Save. */
+function ArticleTextForm({
+  projectSlug,
+  content,
+  secretSections,
+  draftKey,
+  onSave,
+  startsOpen,
+  readView,
+}: ArticleTextFormProps) {
   const section = useSectionEdit({
     draftKey,
     initial: sectionedText(content, secretSections),
     upgradeDraft: upgradeTextDraft,
+    startsOpen,
     onSave: (edited) =>
       onSave(edited.text.trim(), sectionsToSave("content", edited)),
   });
 
   return (
-    <section aria-label="Article">
-      <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
-        <span className="eyebrow text-muted-foreground">Article</span>
-        <SectionEditButton section={section} label="article text" />
-      </div>
+    <ArticleTextFrame
+      editButton={<SectionEditButton section={section} label="article text" />}
+    >
       {section.editing ? (
         <SectionForm section={section}>
           <div className="space-y-2">
-            <Label htmlFor="lore-content">Article text</Label>
-            <p className="text-sm text-muted-foreground">
-              Open with a short summary. Each ## heading starts a section and
-              each ### heading a subsection; the contents list is built from
-              them.
-            </p>
+            <Label htmlFor="lore-content">{ARTICLE_TEXT}</Label>
+            {ARTICLE_HINT}
             <ReferenceTextarea
               projectSlug={projectSlug}
               id="lore-content"
@@ -379,9 +442,9 @@ export function ArticleTextSection({
           </div>
         </SectionForm>
       ) : (
-        children
+        readView
       )}
-    </section>
+    </ArticleTextFrame>
   );
 }
 

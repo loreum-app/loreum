@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { OAuthProvider } from "@loreum/types";
 import { api, ApiError } from "./api";
+import { countUnsavedTexts, forgetCopies } from "./co-editing/kept-copies";
 import { clearAllDrafts, countDrafts } from "./drafts";
 import { forgetGalaxyLayouts } from "./galaxy/layout-cache";
 import { forgetProjectThemes } from "./themes/runtime";
@@ -49,7 +50,8 @@ interface AuthContextValue {
    */
   refresh: () => Promise<void>;
   /**
-   * Signs out and removes this browser's drafts, remembered world themes
+   * Signs out and removes this browser's drafts, copies of texts written
+   * together (forgetCopies), remembered world themes
    * (forgetProjectThemes), and cached galaxy layouts (forgetGalaxyLayouts). When drafts hold unsaved changes, it asks first
    * (SignOutDialog) and signs out only on confirm.
    */
@@ -110,25 +112,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     draftCount: number;
   } | null>(null);
 
+  const userId = user?.id;
   const signOut = useCallback(async () => {
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
+      if (userId) await forgetCopies(userId);
       clearAllDrafts();
       forgetProjectThemes();
       forgetGalaxyLayouts();
       setUser(null);
     }
-  }, []);
+  }, [userId]);
 
   const logout = useCallback(async () => {
-    const draftCount = countDrafts();
+    const draftCount =
+      countDrafts() + (userId ? await countUnsavedTexts(userId) : 0);
     if (draftCount > 0) {
       setSignOutQuestion({ draftCount });
       return;
     }
     await signOut();
-  }, [signOut]);
+  }, [signOut, userId]);
 
   const answerSignOut = useCallback(
     async (confirmed: boolean) => {

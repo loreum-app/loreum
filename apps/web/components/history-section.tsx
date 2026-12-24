@@ -29,6 +29,8 @@ interface HistorySectionProps {
   onUndone?: () => void;
   /** Section title; defaults to "Change history". */
   title?: string;
+  /** Said when there is no history. Without it, the section isn't shown. */
+  emptyMessage?: string;
 }
 
 export function HistorySection({
@@ -38,6 +40,7 @@ export function HistorySection({
   reloadKey = 0,
   onUndone,
   title = "Change history",
+  emptyMessage,
 }: HistorySectionProps) {
   const [data, setData] = useState<HistoryListResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -126,6 +129,13 @@ export function HistorySection({
     );
   }
 
+  if (data?.total === 0 && emptyMessage) {
+    return (
+      <WorkspaceSection title={title} icon={History}>
+        <p className="text-sm text-muted-foreground">{emptyMessage}</p>
+      </WorkspaceSection>
+    );
+  }
   if (!data || data.total === 0) return null;
 
   const totalPages = Math.ceil(data.total / PAGE_SIZE);

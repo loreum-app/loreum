@@ -14,7 +14,10 @@ const { router, auth, answers } = vi.hoisted(() => ({
   answers: { world: null as unknown, membership: null as unknown },
 }));
 
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/projects/ashen",
+}));
 vi.mock("@/lib/use-route-params", () => {
   const params = { slug: "ashen" };
   return { useRouteParams: () => params };

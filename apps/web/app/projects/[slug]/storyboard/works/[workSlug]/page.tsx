@@ -97,6 +97,7 @@ import {
   useQuestsByPart,
 } from "@/components/storyboard/part-quests";
 import { RecordHeader } from "@/components/storyboard/record-header";
+import type { RecordText } from "@/components/co-editing/edited-together";
 import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
   DragHandle,
@@ -842,6 +843,19 @@ export default function WorkDetailPage() {
         title="Synopsis"
         icon={FileText}
         value={work.synopsis}
+        text={{
+          model: "Work",
+          id: work.id,
+          field: "synopsis",
+          recordName: work.title,
+          reload: async () => {
+            // Only the text: the outline may be moving meanwhile.
+            const { synopsis } = await api<Work>(
+              `${base}/works/${params.workSlug}`,
+            );
+            setWork((prev) => prev && { ...prev, synopsis });
+          },
+        }}
         draftKey={sectionKey("synopsis")}
         onSave={(synopsis) => patch({ synopsis })}
         rows={5}

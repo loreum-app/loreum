@@ -13,6 +13,12 @@ import {
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@loreum/ui/dialog";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -23,6 +29,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  History,
   PanelRightClose,
   PanelRightOpen,
 } from "lucide-react";
@@ -31,7 +38,18 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { DRAFT_STATUSES, formatWords } from "@/lib/storyboard";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { clearDraft, readDraft, writeDraft } from "@/lib/manuscript-draft";
-import { useProject, useWorldReadOnly } from "@/lib/project-context";
+import { useAuth } from "@/lib/auth-context";
+import {
+  useProject,
+  useWorldReadOnly,
+  useWritesTogether,
+} from "@/lib/project-context";
+import { cn } from "@/lib/utils";
+import { useTextPlace } from "@/components/co-editing/edited-together";
+import type { TextTogetherProps } from "@/components/co-editing/text-together";
+import { TogetherLoader } from "@/components/co-editing/together-loader";
+import { WordsPanel } from "@/components/co-editing/words-panel";
+import { HistorySection } from "@/components/history-section";
 import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
 import { ProjectReferenceMarkdown } from "@/components/references/project-reference-markdown";
@@ -67,7 +85,9 @@ const OUTLINE_PANEL_KEY = "loreum:writing-outline-hidden";
  * The writing view: one scene's prose in a wide editor, its outline beside
  * it, and the previous and next scenes of the work.
  *
- * Saving is explicit (Save or Ctrl/Cmd+S, and before moving to another
+ * Where authors write together (useWritesTogether), the text saves by itself
+ * and the server merges what everyone types. Otherwise saving is explicit
+ * (Save or Ctrl/Cmd+S, and before moving to another
  * scene), so each save is one entry in the project history that can be
  * undone. Unsaved text is kept in this browser until it is saved, and
  * leaving the page with unsaved changes asks first. A save is refused if the
@@ -84,6 +104,12 @@ export default function WriteScenePage() {
   // A read-only world shows the scene's text to read, without the editor,
   // Save, the status picker, or cast additions.
   const readOnly = useWorldReadOnly();
+  const writesTogether = useWritesTogether();
+  // The scene whose text can't be written together, so it has Save.
+  const [formSceneId, setFormSceneId] = useState<string | null>(null);
+  const together = writesTogether && formSceneId !== params.sceneId;
+  const [togetherWords, setTogetherWords] = useState<number | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const base = `/projects/${params.slug}/storyboard`;
 
   const [scene, setScene] = useState<SceneDetail | null>(null);
@@ -262,6 +288,24 @@ export default function WriteScenePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /** Loads what a save of the text written together may have changed. */
+  const reloadText = useCallback(async () => {
+    const loaded = await api<SceneDetail>(`${base}/scenes/${params.sceneId}`);
+    const content = loaded.content ?? "";
+    setText(content);
+    setSavedText(content);
+    setBaseHash(loaded.contentHash);
+    setScene((prev) =>
+      prev?.id === loaded.id
+        ? {
+            ...prev,
+            wordCount: loaded.wordCount,
+            castSuggestions: loaded.castSuggestions,
+          }
+        : prev,
+    );
+  }, [base, params.sceneId]);
+
   const goTo = async (sceneId: string) => {
     if (await save()) {
       router.push(`${base}/works/${params.workSlug}/scenes/${sceneId}`);
@@ -313,7 +357,8 @@ export default function WriteScenePage() {
   const work = scene.chapter.work;
   const workHref = `${base}/works/${work.slug}`;
   const title = scene.title ?? "Untitled scene";
-  const liveWords = countWords(text);
+  const liveWords =
+    together && togetherWords !== null ? togetherWords : countWords(text);
   const povs = scene.characters.filter((c) => c.isPov);
   const others = scene.characters.filter((c) => !c.isPov);
 
@@ -403,18 +448,30 @@ export default function WriteScenePage() {
                     ))}
                   </SelectContent>
                 </Select>
-                <span
-                  className="hidden text-xs text-muted-foreground md:inline"
-                  aria-live="polite"
-                >
-                  {saveLabel}
-                </span>
-                <Button
-                  onClick={() => void save()}
-                  disabled={!dirty || saveState.kind === "saving"}
-                >
-                  Save
-                </Button>
+                {together ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => setHistoryOpen(true)}
+                  >
+                    <History />
+                    History
+                  </Button>
+                ) : (
+                  <>
+                    <span
+                      className="hidden text-xs text-muted-foreground md:inline"
+                      aria-live="polite"
+                    >
+                      {saveLabel}
+                    </span>
+                    <Button
+                      onClick={() => void save()}
+                      disabled={!dirty || saveState.kind === "saving"}
+                    >
+                      Save
+                    </Button>
+                  </>
+                )}
               </>
             )}
             <Button
@@ -450,7 +507,20 @@ export default function WriteScenePage() {
         </div>
       )}
 
-      {recovered && !readOnly && (
+      {recovered && together && (
+        <div className="mt-4">
+          <WordsPanel
+            message={`You typed here on ${new Date(recovered.at).toLocaleString()}, before Loreum saved texts by itself, and this was never saved. Copy what you need into the text. This browser keeps it until you dismiss it or sign out.`}
+            words={recovered.text}
+            onDismiss={() => {
+              clearDraft(scene.id);
+              setRecovered(null);
+            }}
+          />
+        </div>
+      )}
+
+      {recovered && !readOnly && !together && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm">
           <span>
             This browser kept unsaved text for this scene from{" "}
@@ -509,15 +579,30 @@ export default function WriteScenePage() {
                 <p className="text-muted-foreground">No text yet.</p>
               )}
             </div>
+          ) : together ? (
+            <div className="mt-6">
+              <SceneTextTogether
+                key={scene.id}
+                scene={scene}
+                onWordCount={setTogetherWords}
+                onSaved={() => void reloadText().catch(() => {})}
+                onUseForm={() => {
+                  // The form opens with the text as it is now.
+                  void reloadText()
+                    .catch(() => {})
+                    .then(() => setFormSceneId(scene.id));
+                }}
+              />
+            </div>
           ) : (
             <ReferenceTextarea
               projectSlug={params.slug}
-              aria-label={`Manuscript of ${title}`}
+              aria-label={manuscriptLabel(title)}
               value={text}
               onValueChange={setText}
-              rows={24}
-              placeholder="Start writing. Type [[ to link a character, place, or event."
-              className="mt-6 min-h-[60vh] resize-y border-0 bg-transparent px-0 text-[1.0625rem] leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent"
+              rows={MANUSCRIPT_ROWS}
+              placeholder={MANUSCRIPT_PLACEHOLDER}
+              className={cn("mt-6", MANUSCRIPT_CLASSES)}
             />
           )}
           <nav
@@ -696,7 +781,56 @@ export default function WriteScenePage() {
           </aside>
         )}
       </div>
+
+      <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
+        <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <HistorySection
+            projectSlug={params.slug}
+            targetModel="Scene"
+            targetId={scene.id}
+            emptyMessage="No changes yet."
+            onUndone={() => void reloadText().catch(() => {})}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+const MANUSCRIPT_ROWS = 24;
+const MANUSCRIPT_PLACEHOLDER =
+  "Start writing. Type [[ to link a character, place, or event.";
+const MANUSCRIPT_CLASSES =
+  "min-h-[60vh] resize-y border-0 bg-transparent px-0 text-[1.0625rem] leading-8 shadow-none focus-visible:ring-0 dark:bg-transparent";
+
+const manuscriptLabel = (title: string) => `Manuscript of ${title}`;
+
+function SceneTextTogether({
+  scene,
+  ...props
+}: Pick<TextTogetherProps, "onWordCount" | "onSaved" | "onUseForm"> & {
+  scene: SceneDetail;
+}) {
+  const title = scene.title ?? "Untitled scene";
+  const place = useTextPlace(
+    { model: "Scene", id: scene.id, field: "content", recordName: title },
+    "manuscript",
+  );
+  const userId = useAuth().user?.id;
+  if (!userId) return null;
+  return (
+    <TogetherLoader
+      {...props}
+      place={place}
+      userId={userId}
+      label={manuscriptLabel(title)}
+      rows={MANUSCRIPT_ROWS}
+      placeholder={MANUSCRIPT_PLACEHOLDER}
+      className={MANUSCRIPT_CLASSES}
+    />
   );
 }
 

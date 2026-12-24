@@ -65,6 +65,7 @@ import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import { RecordHeader } from "@/components/storyboard/record-header";
+import type { RecordText } from "@/components/co-editing/edited-together";
 import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
   DragHandle,
@@ -322,6 +323,26 @@ export default function PlotlineDetailPage() {
     }
   };
 
+  const recordText = (
+    field: "description" | "thematicStatement",
+  ): RecordText | undefined =>
+    plotline
+      ? {
+          model: "Plotline",
+          id: plotline.id,
+          field,
+          recordName: plotline.name,
+          reload: async () => {
+            // Only the texts: the plot points may be moving meanwhile.
+            const { description, thematicStatement } = await fetchPlotline();
+            setPlotline(
+              (prev) => prev && { ...prev, description, thematicStatement },
+            );
+            setHistoryKey((k) => k + 1);
+          },
+        }
+      : undefined;
+
   const handleDelete = async () => {
     if (!plotline) return;
     await api(`${base}/plotlines/${plotline.slug}`, { method: "DELETE" });
@@ -528,6 +549,7 @@ export default function PlotlineDetailPage() {
         title="Description"
         icon={FileText}
         value={plotline.description}
+        text={recordText("description")}
         draftKey={sectionKey("description")}
         onSave={(description) => patch({ description })}
         rows={4}
@@ -539,6 +561,7 @@ export default function PlotlineDetailPage() {
         title="Thematic statement"
         icon={Quote}
         value={plotline.thematicStatement}
+        text={recordText("thematicStatement")}
         draftKey={sectionKey("thematic-statement")}
         onSave={(thematicStatement) => patch({ thematicStatement })}
         rows={3}

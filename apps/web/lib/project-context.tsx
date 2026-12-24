@@ -71,6 +71,17 @@ export function useOffersSecretSections(): boolean {
 }
 
 /**
+ * Whether the texts of the open world's records are written together here,
+ * and save by themselves: the server has it turned on (CO_EDITING_ENABLED),
+ * and the person is an author. Everyone else has the form with Save.
+ */
+export function useWritesTogether(): boolean {
+  const ctx = useContext(ProjectContext);
+  const canAuthor = useCanAuthor();
+  return canAuthor && ctx?.project?.coEditingEnabled === true;
+}
+
+/**
  * Whether a map offers to make its layers secret, by the same rule as secret
  * sections (MAP_LAYERS_ENABLED on the server).
  */

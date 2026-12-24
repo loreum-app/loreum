@@ -30,6 +30,7 @@ import {
   ReadOnlyMemberBanner,
   ReadOnlyWorldBanner,
 } from "@/components/billing/plan-limit-banners";
+import { KeptTextsNotice } from "@/components/co-editing/kept-texts-notice";
 import { MembershipProvider } from "@/lib/members";
 import { ViewAsBar } from "@/components/members/view-as-bar";
 import { viewAsAtEventId, viewAsMemberId, viewWorldAt } from "@/lib/view-as";
@@ -233,6 +234,12 @@ export function ProjectWorkspaceLayout({
                                 ownerName={membership.world.ownerName}
                               />
                             )
+                          )}
+                          {user && (
+                            <KeptTextsNotice
+                              userId={user.id}
+                              projectId={project.id}
+                            />
                           )}
                           {/* The workspace owns its own scroll area rather than the page. */}
                           <div className="flex-1 overflow-y-auto pb-16 md:pb-0">

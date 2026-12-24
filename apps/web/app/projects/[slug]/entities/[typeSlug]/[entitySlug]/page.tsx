@@ -13,6 +13,8 @@ import {
   LoreSection,
   RichTextSection,
 } from "../../_components/entity-sections";
+import type { RecordText } from "@/components/co-editing/edited-together";
+import type { TextSectionField } from "@/lib/text-sections";
 import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
@@ -174,6 +176,24 @@ export default function ItemDetailPage() {
       );
   };
 
+  const recordText = (field: TextSectionField): RecordText | undefined =>
+    entity
+      ? {
+          model: "Entity",
+          id: entity.id,
+          field,
+          recordName: entity.name,
+          reload: async () => {
+            setEntity(
+              await api<EntityHub>(
+                `/projects/${params.slug}/entities/${params.entitySlug}`,
+              ),
+            );
+            setHistoryKey((k) => k + 1);
+          },
+        }
+      : undefined;
+
   const handleDelete = async () => {
     if (!entity) return;
     // Errors propagate to the confirmation dialog, which shows them.
@@ -292,6 +312,7 @@ export default function ItemDetailPage() {
           <RichTextSection
             title="Description"
             value={entity.description}
+            text={recordText("description")}
             draftKey={draftKey("description")}
             secretSections={{
               field: "description",
@@ -306,6 +327,7 @@ export default function ItemDetailPage() {
           <RichTextSection
             title="Backstory"
             value={entity.backstory}
+            text={recordText("backstory")}
             draftKey={draftKey("backstory")}
             secretSections={{
               field: "backstory",
@@ -341,6 +363,7 @@ export default function ItemDetailPage() {
           <RichTextSection
             title="Notes"
             value={entity.notes}
+            text={recordText("notes")}
             draftKey={draftKey("notes")}
             secretSections={{
               field: "notes",
