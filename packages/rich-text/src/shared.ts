@@ -14,7 +14,8 @@ import {
   readChildren,
 } from "./shared-content.js";
 import { SharedEditing } from "./shared-editing.js";
-import { changeInCopy } from "./shared-copy.js";
+import { changeInCopy, digest } from "./shared-copy.js";
+import { unsavedIn, type Unsaved } from "./shared-unsaved.js";
 import { writeShared } from "./shared-write.js";
 
 export { SHARED_DOCUMENT_LIMITS } from "./shared-content.js";
@@ -49,8 +50,8 @@ export function sharedDocumentExtensions({
  * Makes `fragment` hold `doc`, a document of the shared schema read from
  * Markdown. Only what differs is written, down to the words, so what other
  * authors change at the same time is kept, and a secret section's element is
- * only ever used for the section with its id. Empty paragraphs, which
- * Markdown can't hold, stay. Of equal blocks in a row the first ones stay.
+ * only ever used for the section with its id. Empty paragraphs and the line
+ * breaks that Markdown can't hold stay. Of equal blocks in a row the first ones stay.
  *
  * What the fragment has and `doc` doesn't is deleted, so use this only for a
  * document that nobody has open, such as a new one, and outsideWriteUpdate
@@ -59,7 +60,7 @@ export function sharedDocumentExtensions({
  */
 export function writeSharedDocument(fragment: XmlFragment, doc: PMNode): void {
   assertShareable(doc);
-  writeShared(fragment, doc, { keepEmptyParagraphs: true });
+  writeShared(fragment, doc, { fromMarkdown: true });
 }
 
 /**
@@ -68,8 +69,13 @@ export function writeSharedDocument(fragment: XmlFragment, doc: PMNode): void {
  * and must hold the text that `doc` was changed from; merge the update into
  * the state and into the document that authors have open.
  *
- * The same state and `doc` always give the same update, so merging it twice
- * adds nothing. Two different texts written from one state give two changes
+ * `live` is the state of the document that authors have open, if there is one.
+ * A new reference, image or line break in the middle of a line moves one side
+ * of the line, and with `live` that is the side where nobody typed since
+ * `state` was stored. Without it, words typed there can change places.
+ *
+ * The same arguments always give the same update, so merging it twice adds
+ * nothing. Two different texts written from one state give two changes
  * that both apply, so store the merged state before anyone else can write
  * from the old one. Throws RichTextError when `doc` is too large to share.
  */
@@ -77,13 +83,25 @@ export function outsideWriteUpdate(
   state: Uint8Array,
   field: string,
   doc: PMNode,
+  live?: Uint8Array,
 ): Uint8Array {
   assertShareable(doc);
   const stored = new Doc();
   applyUpdate(stored, state);
-  const key = `write ${JSON.stringify([field, doc.toJSON()])}`;
+  let unsaved: Unsaved | null = null;
+  if (live) {
+    const open = new Doc();
+    applyUpdate(open, state);
+    applyUpdate(open, live);
+    unsaved = unsavedIn(open, stored);
+  }
+  const typed = live ? [digest(live, 1), digest(live, 2)] : [];
+  const key = `write ${JSON.stringify([field, doc.toJSON(), ...typed])}`;
   return changeInCopy(stored, key, (copy) =>
-    writeSharedDocument(copy.getXmlFragment(field), doc),
+    writeShared(copy.getXmlFragment(field), doc, {
+      fromMarkdown: true,
+      unsaved,
+    }),
   ).update;
 }
 

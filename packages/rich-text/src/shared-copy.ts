@@ -19,7 +19,7 @@ import {
  * document. One client with two different changes would leave documents that
  * never agree.
  */
-const CHANGE_VERSION = 2;
+const CHANGE_VERSION = 3;
 
 /**
  * Makes a change in a copy of `doc`, and returns the update for `doc`. `key`

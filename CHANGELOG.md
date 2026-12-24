@@ -7,6 +7,7 @@
 - A text that is too complex to show with formatting opens as Markdown.
 - Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
 - A line above a nested list with an empty first item no longer turns into a heading.
+- A line break at the end of a line is no longer saved as a backslash.
 
 ## [0.16.0] - 2026-12-23
 

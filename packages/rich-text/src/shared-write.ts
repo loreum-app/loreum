@@ -1,4 +1,4 @@
-import type { Node as PMNode, Schema } from "@tiptap/pm/model";
+import { Fragment, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import {
   prosemirrorToYXmlFragment,
   updateYFragment,
@@ -13,8 +13,10 @@ import {
 } from "yjs";
 import { matchBlocks } from "./block-matching.js";
 import { MARK_ATTRIBUTES } from "./inline-marks.js";
+import { asReadBack } from "./markdown.js";
 import { gapsBetween, matchSame, type Pair } from "./sequence-matching.js";
 import { readElement, runsOf, type TextRun } from "./shared-content.js";
+import { unsavedAround, type Unsaved } from "./shared-unsaved.js";
 import { diffText, placeBefore, wordTokens } from "./text-diff.js";
 
 /*
@@ -36,10 +38,13 @@ export interface WriteOptions {
   /** The nodes the elements stood for before, when the caller knows them. */
   meta?: BindingMetadata;
   /**
-   * Leaves empty paragraphs between blocks where they are. Markdown can't
-   * hold them, so a text read from Markdown says nothing about them.
+   * The content was read from Markdown, which can't hold everything. Empty
+   * paragraphs between blocks, and line breaks that were saved as nothing or
+   * as a space, stay where they are.
    */
-  keepEmptyParagraphs?: boolean;
+  fromMarkdown?: boolean;
+  /** What authors changed since the state that the fragment holds. */
+  unsaved?: Unsaved | null;
 }
 
 type SharedNode = XmlElement | XmlText;
@@ -49,14 +54,15 @@ interface Writer {
   transaction: Transaction;
   schema: Schema;
   meta: BindingMetadata;
-  keepEmptyParagraphs: boolean;
+  fromMarkdown: boolean;
+  unsaved: Unsaved | null;
 }
 
 /** Makes `parent`, which must be part of a document, hold `node`'s content. */
 export function writeShared(
   parent: XmlFragment,
   node: PMNode,
-  { meta, keepEmptyParagraphs = false }: WriteOptions = {},
+  { meta, fromMarkdown = false, unsaved = null }: WriteOptions = {},
 ): void {
   const { doc } = parent;
   if (!doc) throw new Error("The fragment must belong to a Yjs document");
@@ -67,7 +73,7 @@ export function writeShared(
     if (child instanceof XmlElement) readElement(child, schema, used.mapping);
   doc.transact((transaction) => {
     writeBlocks(
-      { doc, transaction, schema, meta: used, keepEmptyParagraphs },
+      { doc, transaction, schema, meta: used, fromMarkdown, unsaved },
       parent,
       node,
     );
@@ -104,28 +110,45 @@ function isInvisible(parent: PMNode, child: PMNode, index: number): boolean {
   return !["tableCell", "tableHeader"].includes(parent.type.name);
 }
 
+interface Block {
+  shared: XmlElement;
+  node: PMNode;
+  /** The node as the text that is written would have it if it is unchanged. */
+  saved: PMNode;
+}
+
+/** `line` with the line breaks at the end of `before`. */
+function withLastBreaks(line: PMNode, before: PMNode): PMNode {
+  const breaks: PMNode[] = [];
+  for (let i = before.childCount - 1; i >= 0; i--) {
+    const child = before.child(i);
+    if (child.type.name !== "hardBreak") break;
+    breaks.push(child);
+  }
+  return line.copy(line.content.append(Fragment.from(breaks)));
+}
+
 function writeBlocks(writer: Writer, parent: XmlFragment, node: PMNode) {
   const { schema, meta } = writer;
-  let before: { shared: XmlElement; node: PMNode }[] = [];
+  let before: Block[] = [];
   for (const child of parent.toArray()) {
-    if (child instanceof XmlElement)
-      before.push({
-        shared: child,
-        node: readElement(child, schema, meta.mapping),
-      });
-    else remove(writer, child as SharedNode);
+    if (child instanceof XmlElement) {
+      const block = readElement(child, schema, meta.mapping);
+      const saved = writer.fromMarkdown ? asReadBack(block, node) : block;
+      before.push({ shared: child, node: block, saved });
+    } else remove(writer, child as SharedNode);
   }
   const { length } = before;
   let after = [...node.content.content];
-  if (writer.keepEmptyParagraphs) {
+  if (writer.fromMarkdown) {
     const visible = (child: PMNode, i: number) => !isInvisible(node, child, i);
-    before = before.filter((child, i) => visible(child.node, i));
+    before = before.filter((child, i) => visible(child.saved, i));
     const shown = after.filter(visible);
     // An empty text still needs a paragraph, unless one stays.
     if (shown.length || before.length < length) after = shown;
   }
 
-  const nodes = before.map((child) => child.node);
+  const nodes = before.map((child) => child.saved);
   const pairs = new Map(
     matchBlocks(nodes, after, {
       inColumns:
@@ -139,7 +162,8 @@ function writeBlocks(writer: Writer, parent: XmlFragment, node: PMNode) {
   let previous: XmlElement | null = null;
   after.forEach((child, i) => {
     const pair = pairs.get(i);
-    if (pair) updateElement(writer, pair.shared, pair.node, child);
+    if (pair && (pair.saved === pair.node || !pair.saved.eq(child)))
+      updateElement(writer, pair.shared, pair.node, child);
     previous = pair?.shared ?? insertNode(writer, parent, previous, child);
   });
 }
@@ -158,8 +182,10 @@ function updateElement(
     else element.setAttribute(name, value as string);
   }
   if (before.content.eq(after.content)) return;
-  if (after.isTextblock) writeInline(writer, element, after);
-  else writeBlocks(writer, element, after);
+  if (after.isTextblock) {
+    const line = writer.fromMarkdown ? withLastBreaks(after, before) : after;
+    writeInline(writer, element, line);
+  } else writeBlocks(writer, element, after);
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -334,7 +360,7 @@ function writeStretch(
     if (atom) {
       place += wantedString(runs).length;
       const at = placeBefore(edits, place);
-      [own, rest] = splitTexts(parent, rest, at - done);
+      [own, rest] = splitTexts(writer, parent, rest, at - done);
       done = at;
     }
     previous = writeTexts(parent, previous, own, runs);
@@ -343,31 +369,51 @@ function writeStretch(
   return previous;
 }
 
-/** Divides texts at a place; what follows it in one text moves to a new one. */
+/**
+ * Divides texts at a place. A character can't move to another text in Yjs, and
+ * a node can only be between two texts, so one side of a text that the place
+ * is in has to be copied and deleted. Words that someone types in that side
+ * meanwhile end up beside the other one, and two authors who both copy the
+ * same words add them twice. So the side with the fewest unsaved changes is
+ * copied, and of two without any the shorter one.
+ */
 function splitTexts(
+  { unsaved }: Writer,
   parent: XmlElement,
   texts: XmlText[],
   place: number,
 ): [XmlText[], XmlText[]] {
   let left = place;
   for (const [i, text] of texts.entries()) {
-    if (left >= text.length && (left > 0 || text.length === 0)) {
-      left -= text.length;
+    const { length } = text;
+    if (left >= length && (left > 0 || length === 0)) {
+      left -= length;
       continue;
     }
     if (left === 0) return [texts.slice(0, i), texts.slice(i)];
-    const tail: TextRun[] = [];
-    let at = 0;
-    for (const { insert, attributes } of runsOf(text)) {
-      const cut = insert.slice(Math.max(0, left - at));
-      if (cut) tail.push({ insert: cut, attributes: attributes ?? {} });
-      at += insert.length;
-    }
-    text.delete(left, text.length - left);
+    const changes = unsaved
+      ? unsavedAround(unsaved, text, left)
+      : { before: 0, after: 0 };
+    const copiesStart =
+      changes.before === changes.after
+        ? left < length - left
+        : changes.before < changes.after;
+    const [from, to] = copiesStart ? [0, left] : [left, length];
     const moved = new XmlText();
-    moved.applyDelta(tail);
-    parent.insertAfter(text, [moved]);
-    return [texts.slice(0, i + 1), [moved, ...texts.slice(i + 1)]];
+    moved.applyDelta(
+      slice(runsOf(text), from, to).map(({ insert, attributes = {} }) => ({
+        insert,
+        attributes,
+      })),
+    );
+    text.delete(from, to - from);
+    if (copiesStart) parent.insert(parent.toArray().indexOf(text), [moved]);
+    else parent.insertAfter(text, [moved]);
+    const halves = copiesStart ? [moved, text] : [text, moved];
+    return [
+      [...texts.slice(0, i), halves[0]!],
+      [halves[1]!, ...texts.slice(i + 1)],
+    ];
   }
   return [texts, []];
 }
