@@ -7,7 +7,13 @@ import type { TextPlace } from "@/lib/co-editing/kept-copies";
 import type { Ending } from "@/lib/co-editing/shared-text";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
-import { ENDINGS, openingMessage, setAsideMessage, statusOf } from "./messages";
+import {
+  ENDINGS,
+  openingMessage,
+  setAsideMessage,
+  statusOf,
+  unsharedMessage,
+} from "./messages";
 import { PeopleHere, othersHere } from "./people-here";
 import { SharedEditor } from "./shared-editor";
 import { useAnnouncement } from "./use-announcement";
@@ -99,7 +105,8 @@ export function TextTogether({
     if (nowOpen && nowMode === "edit") {
       setClosing("waiting");
       const stored = await text.saveNow(DONE_WAIT_MS);
-      if (!stored || text.getState().status.kind === "unsaved") {
+      const { status: now } = text.getState();
+      if (!stored || (now.kind === "unsaved" && !now.earlier)) {
         setClosing("failed");
         return;
       }
@@ -158,22 +165,18 @@ export function TextTogether({
             autoFocus={autoFocus && open.document.guid === firstDocument}
             onWordCount={onWordCount}
           />
-          {state.separated > 0 && (
+          {state.unshared.length > 0 && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
             >
-              <span>
-                {state.separated === 1
-                  ? "A secret section here is a copy of another one, so it counts as a new section. Nobody has been given access to it yet."
-                  : `${state.separated} secret sections here are copies of others, so they count as new sections. Nobody has been given access to them yet.`}
-              </span>
+              <span>{unsharedMessage(state.unshared.length)}</span>
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => text.dismissSeparated()}
+                onClick={() => text.sectionsSeen()}
               >
-                Dismiss
+                Got it
               </Button>
             </div>
           )}

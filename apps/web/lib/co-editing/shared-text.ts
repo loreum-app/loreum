@@ -6,12 +6,12 @@ import { applyUpdate, Doc } from "yjs";
 import {
   COLLAB_CLOSE,
   COLLAB_PATH,
-  COLLAB_SAVE_NOW,
   COLLAB_SCHEMA_VERSION,
   type CollabMode,
   type CollabNotice,
   type CollabPerson,
   type CollabRefusal,
+  type CollabRequest,
   type CollabTextRefusal,
   type CollabTicket,
   type CollabTicketRequest,
@@ -19,7 +19,7 @@ import {
 } from "@loreum/types";
 import { api, ApiError, API_ORIGIN } from "@/lib/api";
 import { CopyKeeper } from "./copy-keeper";
-import { wordsInState, wordsOf } from "./document-text";
+import { sectionsIn, wordsInState, wordsOf } from "./document-text";
 import {
   dropCopy,
   leftCopies,
@@ -50,6 +50,8 @@ export type Connection =
   | "offline"
   /** The server doesn't answer. */
   | "unreachable"
+  /** The server has too much to do to open the text now. */
+  | "busy"
   /** The server closed the connection to restart or to open the text again. */
   | "restarting"
   /** This tab sent too much, or this person has too many texts open. */
@@ -80,6 +82,7 @@ export interface SetAside {
   reason:
     | "started-again"
     | "too-large"
+    | "not-accepted"
     | "read-only"
     | "earlier"
     | Exclude<Ending, "other-account">;
@@ -94,8 +97,11 @@ export type SaveStatus =
   /** Saving takes long enough that something must be wrong. */
   | { kind: "late" }
   | { kind: "saved" }
-  /** The server keeps the changes, but readers don't see them. */
-  | { kind: "unsaved"; message: string };
+  /**
+   * The server keeps changes that readers don't see. With `earlier`, the text
+   * held them when it was opened, and nothing was typed here since.
+   */
+  | { kind: "unsaved"; message: string; earlier: boolean };
 
 /**
  * Words typed in a view of the text that writes them into the document later,
@@ -131,8 +137,11 @@ export interface SharedTextState {
   setAside: SetAside[];
   /** Counts the saves by anyone in the text, after which readers see more. */
   saves: number;
-  /** How many secret sections were separated since the author last looked. */
-  separated: number;
+  /**
+   * The secret sections of the text that nobody can read, though no author
+   * decided that, until an author says that they have seen it.
+   */
+  unshared: string[];
 }
 
 export const TIMES = {
@@ -144,6 +153,11 @@ export const TIMES = {
   limitedMs: 30_000,
   /** A connection that lasted this long starts the waits from the beginning. */
   steadyMs: 10_000,
+  /**
+   * After this many restarts in a row while the server lacks changes, the
+   * changes themselves must be what it doesn't take.
+   */
+  restarts: 4,
   /** The server saves at least every 10 s. */
   lateMs: 30_000,
 };
@@ -151,6 +165,7 @@ export const TIMES = {
 const SOCKET_URL = `${API_ORIGIN.replace(/^http/, "ws")}${COLLAB_PATH}`;
 
 const NOBODY: CollabPerson[] = [];
+const NO_SECTIONS: string[] = [];
 
 /** The origin of changes that come from a copy. */
 const KEPT_COPY = "kept copy";
@@ -192,6 +207,8 @@ interface Joined extends OpenDocument {
   /** The save that is under way, and the changes it covers. */
   saving: { save: number; covers: number } | null;
   unsaved: string | null;
+  /** The whole list of the last "sections-separated" on this connection. */
+  unshared: string[];
   /** Whether this connection asked how the text stands, and got an answer. */
   asked: boolean;
   answered: boolean;
@@ -210,7 +227,7 @@ export class SharedText {
     ending: null,
     setAside: [],
     saves: 0,
-    separated: 0,
+    unshared: NO_SECTIONS,
   };
   private readonly listeners = new Set<() => void>();
   private joined: Joined | null = null;
@@ -218,6 +235,8 @@ export class SharedText {
   /** Changes with every connection, so that a late answer is ignored. */
   private attempt = 0;
   private failures = 0;
+  /** Restarts in a row that found changes the server lacks. */
+  private restarts = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private joinTimer: ReturnType<typeof setTimeout> | null = null;
   private steadyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -342,8 +361,14 @@ export class SharedText {
     });
   }
 
-  dismissSeparated(): void {
-    this.update({ separated: 0 });
+  /** The author has seen which sections nobody can read. */
+  sectionsSeen(): void {
+    const { joined } = this;
+    if (!joined) return;
+    const { unshared: ids } = this.state;
+    this.ask({ type: "sections-seen", ids });
+    joined.unshared = joined.unshared.filter((id) => !ids.includes(id));
+    this.update({});
   }
 
   // ── Connecting ──
@@ -422,6 +447,8 @@ export class SharedText {
         };
       case 429:
         return { connection: "limited" };
+      case 503:
+        return { connection: "busy" };
       case 403:
       case 404:
         return this.whatIsLeft(error.status);
@@ -521,11 +548,17 @@ export class SharedText {
       stored: 0,
       saving: null,
       unsaved: null,
+      unshared: NO_SECTIONS,
       asked: false,
       answered: false,
     };
     document.on("update", (_update: Uint8Array, origin: unknown) => {
-      if (origin === provider || this.joined !== joined) return;
+      if (this.joined !== joined) return;
+      if (origin === provider) {
+        // It can bring or remove a section that nobody can read.
+        if (joined.unshared.length > 0) this.update({});
+        return;
+      }
       joined.edits += 1;
       joined.copy.changed();
       this.lateTimer ??= setTimeout(() => {
@@ -543,6 +576,7 @@ export class SharedText {
     this.joinTimer = null;
     this.steadyTimer = setTimeout(() => {
       this.failures = 0;
+      this.restarts = 0;
     }, TIMES.steadyMs);
     if (!joined.loaded) {
       const copies = await this.copiesOfThisText();
@@ -556,14 +590,24 @@ export class SharedText {
 
   /** The server or the network closed the connection. */
   private disconnected(joined: Joined, code: number): void {
+    const { unsavedEdits } = this;
     this.lostConnection(joined);
     if (code === COLLAB_CLOSE.accessChanged) void this.connect();
     else if (code === COLLAB_CLOSE.tooLarge || code === MESSAGE_TOO_BIG) {
       this.startAgain("too-large");
       this.retry("connecting");
     } else if (code === COLLAB_CLOSE.limit) this.retry("limited");
-    else if (code === COLLAB_CLOSE.restart) this.retry("restarting");
-    else this.retry(navigator.onLine ? "connecting" : "offline");
+    else if (code === COLLAB_CLOSE.restart) {
+      // The server also closes with this code when it removed something from
+      // the last change. If every sync sends that again, connecting doesn't
+      // help.
+      this.restarts = unsavedEdits ? this.restarts + 1 : 0;
+      if (this.restarts >= TIMES.restarts) {
+        this.restarts = 0;
+        this.startAgain("not-accepted");
+      }
+      this.retry("restarting");
+    } else this.retry(navigator.onLine ? "connecting" : "offline");
   }
 
   /** Closes the connection from this side, if there is one. */
@@ -582,6 +626,8 @@ export class SharedText {
     joined.asked = false;
     joined.answered = false;
     joined.acknowledged = joined.stored;
+    // Joining again brings the list again.
+    joined.unshared = NO_SECTIONS;
     this.update({ people: NOBODY, you: null });
   }
 
@@ -615,8 +661,14 @@ export class SharedText {
   // ── Saving ──
 
   private get hasUnsavedChanges(): boolean {
-    if (!this.joined) return false;
-    return this.unwritten !== null || this.joined.edits > this.joined.stored;
+    return (
+      this.unsavedEdits || (this.joined !== null && this.unwritten !== null)
+    );
+  }
+
+  /** Whether the document has changes of this tab that the server lacks. */
+  private get unsavedEdits(): boolean {
+    return this.joined !== null && this.joined.edits > this.joined.stored;
   }
 
   /** The server has every change made so far in memory. */
@@ -631,7 +683,11 @@ export class SharedText {
   }
 
   private askToSave(): void {
-    this.joined?.provider.sendStateless(COLLAB_SAVE_NOW);
+    this.ask({ type: "save-now" });
+  }
+
+  private ask(request: CollabRequest): void {
+    this.joined?.provider.sendStateless(JSON.stringify(request));
   }
 
   private receive(joined: Joined, notice: CollabNotice): void {
@@ -644,7 +700,14 @@ export class SharedText {
         return;
       case "saved":
       case "unsaved":
-        if (joined.saving?.save !== notice.save) return;
+        if (joined.saving?.save !== notice.save) {
+          // How the text stood on joining. It says nothing about the changes
+          // made here.
+          if (notice.type === "saved") return;
+          joined.unsaved = notice.message;
+          this.update({});
+          return;
+        }
         joined.stored = Math.max(joined.stored, joined.saving.covers);
         joined.saving = null;
         joined.answered = true;
@@ -656,7 +719,8 @@ export class SharedText {
         });
         return;
       case "sections-separated":
-        this.update({ separated: this.state.separated + notice.ids.length });
+        joined.unshared = notice.ids;
+        this.update({});
     }
   }
 
@@ -675,7 +739,11 @@ export class SharedText {
     const { joined } = this;
     if (!joined?.loaded || this.state.mode === "read") return { kind: "none" };
     if (joined.unsaved !== null)
-      return { kind: "unsaved", message: joined.unsaved };
+      return {
+        kind: "unsaved",
+        message: joined.unsaved,
+        earlier: joined.edits === 0,
+      };
     if (this.hasUnsavedChanges || joined.provider.hasUnsyncedChanges)
       return { kind: this.late ? "late" : "saving" };
     return { kind: joined.answered ? "saved" : "none" };
@@ -744,7 +812,7 @@ export class SharedText {
     const loses =
       unwritten !== null ||
       this.hasUnsavedChanges ||
-      Boolean(this.joined?.unsaved);
+      (this.joined?.unsaved != null && this.joined.edits > 0);
     const joined = this.closeDocument();
     if (!joined) return;
     const { copy, document } = joined;
@@ -753,7 +821,8 @@ export class SharedText {
       return;
     }
     if (!keep) copy.drop();
-    else if (reason === "too-large") copy.neverMerge();
+    else if (reason === "too-large" || reason === "not-accepted")
+      copy.neverMerge();
     else void copy.write();
     if (keep) this.keepers.set(copy.id, copy);
     const words = unwritten ?? wordsOf(document, this.place.model);
@@ -843,6 +912,10 @@ export class SharedText {
     const { joined } = this;
     const before = this.state;
     const status = this.statusNow();
+    const unshared =
+      joined && joined.unshared.length > 0
+        ? sectionsIn(joined.document, joined.unshared)
+        : NO_SECTIONS;
     const next: SharedTextState = {
       ...before,
       ...change,
@@ -853,6 +926,8 @@ export class SharedText {
           : { document: joined.document, provider: joined.provider },
       hasUnsavedChanges: this.hasUnsavedChanges,
       status: sameStatus(status, before.status) ? before.status : status,
+      unshared:
+        unshared.join() === before.unshared.join() ? before.unshared : unshared,
     };
     this.state = next;
     // Typing calls this for every letter, which seldom changes anything.
@@ -865,10 +940,8 @@ export class SharedText {
 }
 
 function sameStatus(a: SaveStatus, b: SaveStatus): boolean {
-  return (
-    a.kind === b.kind &&
-    (a.kind === "unsaved" && a.message) === (b.kind === "unsaved" && b.message)
-  );
+  if (a.kind !== "unsaved" || b.kind !== "unsaved") return a.kind === b.kind;
+  return a.message === b.message && a.earlier === b.earlier;
 }
 
 /** The WebSocket standard's code for a message over the size limit. */

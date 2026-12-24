@@ -6,9 +6,9 @@ import {
 } from "@hocuspocus/server";
 import {
   COLLAB_FRAGMENT,
-  COLLAB_SAVE_NOW,
   type CollabNotice,
   type CollabPerson,
+  type CollabRequest,
   type CollabTicket,
 } from "@loreum/types";
 import { parseMarkdown, serializeMarkdown } from "@loreum/rich-text";
@@ -17,7 +17,7 @@ import {
   sharedDocumentExtensions,
   writeSharedDocument,
 } from "@loreum/rich-text/shared";
-import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement } from "yjs";
 import { ApiError } from "@/lib/api";
 
 /*
@@ -107,6 +107,12 @@ export class CoEditingServer {
   /** The reason the room refuses the next tickets with. */
   refusal: string | null = null;
   ticketRequests = 0;
+  /** What the room says to everyone who joins, before their first sync. */
+  noticesOnJoining: CollabNotice[] = [];
+  /** The sections that authors said they have seen. */
+  seen: string[] = [];
+  /** Refuses each change with this word in it by restarting its sender. */
+  refusedWord: string | null = null;
   /** The stored text's Yjs state. */
   stored: Uint8Array;
 
@@ -238,8 +244,25 @@ export class CoEditingServer {
         applyUpdate(document, this.stored);
         return Promise.resolve();
       },
+      connected: ({ connection }) => {
+        for (const notice of this.noticesOnJoining)
+          connection.sendStateless(JSON.stringify(notice));
+        return Promise.resolve();
+      },
+      beforeSync: ({ payload }) => {
+        if (
+          this.refusedWord &&
+          new TextDecoder().decode(payload).includes(this.refusedWord)
+        ) {
+          this.closeAll(1012);
+          throw new Error();
+        }
+        return Promise.resolve();
+      },
       onStateless: ({ payload }) => {
-        if (payload === COLLAB_SAVE_NOW && !this.savesFail) this.save();
+        const request = JSON.parse(payload) as CollabRequest;
+        if (request.type === "sections-seen") this.seen.push(...request.ids);
+        else if (!this.savesFail) this.save();
         return Promise.resolve();
       },
     });
@@ -274,6 +297,14 @@ export function typeParagraph(document: Doc, words: string): void {
   const [paragraph] = state.getXmlFragment(COLLAB_FRAGMENT).toArray();
   const fragment = document.getXmlFragment(COLLAB_FRAGMENT);
   fragment.insert(fragment.length, [paragraph!.clone() as never]);
+}
+
+/** Adds an empty secret section at the start. */
+export function addSection(document: Doc, id: string): void {
+  const section = new XmlElement("restrictedSection");
+  section.setAttribute("id", id);
+  section.insert(0, [new XmlElement("paragraph")]);
+  document.getXmlFragment(COLLAB_FRAGMENT).insert(0, [section]);
 }
 
 export const apiError = (status: number, error?: string) =>

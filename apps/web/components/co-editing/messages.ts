@@ -15,6 +15,8 @@ export interface Status {
 const problem = (text: string): Status => ({ text, problem: true });
 const quiet = (text: string): Status => ({ text, problem: false });
 
+const BUSY = "Loreum is busy right now.";
+
 /** Says whether the person's words are saved, once the text is open. */
 export function statusOf(state: SharedTextState): Status {
   const { connection, kept, mode, status, hasUnsavedChanges } = state;
@@ -29,6 +31,8 @@ export function statusOf(state: SharedTextState): Status {
       return problem(
         reads ? "Can't reach Loreum." : `Can't reach Loreum. ${goOn}`,
       );
+    case "busy":
+      return problem(reads ? BUSY : `${BUSY} ${goOn}`);
     case "limited":
       return problem(
         reads
@@ -50,7 +54,11 @@ export function statusOf(state: SharedTextState): Status {
   if (reads) return quiet("You can read this text, but not change it.");
   switch (status.kind) {
     case "unsaved":
-      return problem(`Not saved yet. ${status.message}`);
+      return problem(
+        status.earlier
+          ? `This text already had changes that are not saved yet. ${status.message}`
+          : `Not saved yet. ${status.message}`,
+      );
     case "late":
       return problem(
         kept
@@ -73,6 +81,8 @@ export function openingMessage({ connection }: SharedTextState): Status {
       return problem("You are offline. The text opens when you reconnect.");
     case "unreachable":
       return problem("Can't reach Loreum. Trying again...");
+    case "busy":
+      return problem(`${BUSY} Trying again in a moment...`);
     case "limited":
       return problem(
         "Too many texts are open, or too much was sent at once. Trying again in a moment...",
@@ -102,6 +112,13 @@ export const ENDINGS: Record<Ending, string> = {
     "Live editing was turned off. You can go on in the text's form, where you save it yourself.",
 };
 
+/** Copies of secret sections, and ones that came back after a removal. */
+export function unsharedMessage(count: number): string {
+  return count === 1
+    ? "Nobody but the authors can read one of the secret sections in this text until an author shares it. It is a copy, or it came back after it was removed."
+    : `Nobody but the authors can read ${count} of the secret sections in this text until an author shares them. Each is a copy, or came back after it was removed.`;
+}
+
 /** Why these words are shown to be copied. */
 export function setAsideMessage({ reason, kept }: SetAside): string {
   // The next opening of the text brings these back by itself.
@@ -124,6 +141,8 @@ const WHY_SET_ASIDE: Record<SetAside["reason"], string> = {
   earlier: "You typed here earlier, and your last changes were never saved.",
   "started-again": "The text was opened again without your last changes.",
   "too-large": "The text grew too large, so your last changes were not saved.",
+  "not-accepted":
+    "Loreum could not accept your last changes, so they were not saved.",
   "read-only":
     "This text became read-only before your last changes were saved.",
   access: NOT_SAVED,

@@ -20,6 +20,17 @@ export function holdsSections(model: CollabModel): boolean {
   return model === "Entity" || model === "LoreArticle";
 }
 
+/** Which of these secret sections the document has now. */
+export function sectionsIn(document: Doc, ids: readonly string[]): string[] {
+  const blocks = document.getXmlFragment(COLLAB_FRAGMENT).toArray();
+  const present = new Set(
+    blocks.map(
+      (block) => block instanceof XmlElement && block.getAttribute("id"),
+    ),
+  );
+  return ids.filter((id) => present.has(id));
+}
+
 const schemas = new Map<boolean, Schema>();
 
 export function sharedSchema(sections: boolean): Schema {

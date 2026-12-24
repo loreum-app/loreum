@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import { api } from "@/lib/api";
 import {
+  addSection,
   apiError,
   CoEditingServer,
   PageSocket,
@@ -41,6 +42,7 @@ afterEach(async () => {
   views.splice(0).forEach((leave) => leave());
   await new Promise((resolve) => setTimeout(resolve));
   Object.assign(TIMES, usualTimes);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -119,7 +121,11 @@ describe("saving", () => {
     server.save();
     await until(text, ({ status }) => status.kind === "unsaved");
     expect(text.getState()).toMatchObject({
-      status: { kind: "unsaved", message: "This text is too long." },
+      status: {
+        kind: "unsaved",
+        message: "This text is too long.",
+        earlier: false,
+      },
       // The server keeps the changes, so nothing is lost with the page.
       hasUnsavedChanges: false,
     });
@@ -128,6 +134,48 @@ describe("saving", () => {
     server.save();
 
     await isSaved(text);
+  });
+
+  it("says that a text already held unsaved changes when it was opened", async () => {
+    server.unsaved = { reason: "too_long", message: "This text is too long." };
+    server.noticesOnJoining = [{ type: "unsaved", save: 0, ...server.unsaved }];
+    server.savesFail = true;
+    const earlier = (is: boolean) => ({
+      kind: "unsaved",
+      message: "This text is too long.",
+      earlier: is,
+    });
+
+    const text = await open();
+    expect(text.getState()).toMatchObject({
+      status: earlier(true),
+      hasUnsavedChanges: false,
+    });
+    server.save();
+    type(text, "More.");
+    await vi.waitFor(() => expect(server.text).toContain("More."));
+    server.save();
+    await vi.waitFor(() =>
+      expect(text.getState()).toMatchObject({
+        status: earlier(false),
+        hasUnsavedChanges: false,
+      }),
+    );
+
+    server.unsaved = null;
+    server.save();
+    await isSaved(text);
+  });
+
+  it("offers no words to someone who typed nothing in a text with unsaved changes", async () => {
+    server.unsaved = { reason: "too_long", message: "This text is too long." };
+    const text = await open();
+    await until(text, ({ status }) => status.kind === "unsaved");
+    server.ticketError = server.project = apiError(404);
+    server.closeAll(4403);
+
+    await until(text, ({ ending }) => ending === "access");
+    expect(setAside(text)).toEqual([]);
   });
 
   it("says so when saving takes too long", async () => {
@@ -205,6 +253,45 @@ describe("without a connection", () => {
     await vi.waitFor(async () =>
       expect(await countUnsavedTexts("dana")).toBe(0),
     );
+  });
+});
+
+describe("secret sections that nobody can read", () => {
+  const SECTION = "11111111-1111-4111-8111-111111111111";
+  const ELSEWHERE = "22222222-2222-4222-8222-222222222222";
+  const notice = {
+    type: "sections-separated" as const,
+    ids: [SECTION, ELSEWHERE],
+  };
+  const theSection = (document: Doc) => addSection(document, SECTION);
+
+  it("are named once they are in the text, and not again after an author saw them", async () => {
+    server.noticesOnJoining = [notice];
+    const text = await open();
+    expect(text.getState().unshared).toEqual([]);
+
+    server.typeElsewhere(theSection);
+    await until(text, ({ unshared }) => unshared.length > 0);
+    expect(text.getState().unshared).toEqual([SECTION]);
+    expect(server.seen).toEqual([]);
+    text.sectionsSeen();
+
+    expect(text.getState().unshared).toEqual([]);
+    await vi.waitFor(() => expect(server.seen).toEqual([SECTION]));
+  });
+
+  it("are not counted twice when the server sends the whole list again", async () => {
+    const text = await open();
+    server.typeElsewhere(theSection);
+    server.tell(notice);
+    await until(text, ({ unshared }) => unshared.length > 0);
+    server.noticesOnJoining = [notice];
+    server.closeAll(1012);
+    await until(text, ({ connection }) => connection === "restarting");
+    await until(text, ({ connection }) => connection === "open");
+
+    await until(text, ({ unshared }) => unshared.length > 0);
+    expect(text.getState().unshared).toEqual([SECTION]);
   });
 });
 
@@ -484,6 +571,68 @@ it.each([
 
   await until(text, () => seen.at(-1) === "open");
   expect(seen).toContain(connection);
+});
+
+it("sets changes aside that the server refuses with every new connection", async () => {
+  const text = await open();
+  await isSaved(text);
+  server.refusedWord = "Refused";
+  type(text, "Refused.");
+
+  await until(text, ({ setAside }) => setAside.length > 0);
+  await until(text, ({ connection }) => connection === "open");
+
+  expect(shown(text)).toBe("The tide turns.");
+  expect(setAside(text)).toEqual([
+    {
+      words: "The tide turns.\n\nRefused.",
+      reason: "not-accepted",
+      kept: true,
+    },
+  ]);
+  const { ticketRequests } = server;
+  type(text, "Accepted.");
+  await vi.waitFor(() => expect(server.text).toContain("Accepted."));
+  expect(server.ticketRequests).toBe(ticketRequests);
+  // The next visit must not send the refused changes again.
+  server.save();
+  await isSaved(text);
+  views.splice(0).forEach((leave) => leave());
+  await vi.waitFor(async () =>
+    expect((await leftCopies("dana")).map(({ epoch }) => epoch)).toEqual([
+      null,
+    ]),
+  );
+});
+
+it("keeps the words and waits longer each time while the server is busy", async () => {
+  Object.assign(TIMES, { firstRetryMs: 40, longestRetryMs: 5_000 });
+  vi.spyOn(Math, "random").mockReturnValue(1);
+  const text = await open();
+  await isSaved(text);
+  server.goOffline();
+  type(text, "Kept.");
+  server.offline = false;
+  server.ticketError = apiError(503);
+  const asked: number[] = [];
+  vi.mocked(api).mockImplementation((async (path: string) => {
+    asked.push(performance.now());
+    return server.api(path);
+  }) as never);
+
+  await vi.waitFor(() => expect(asked.length).toBe(4), { timeout: 3_000 });
+  const waits = asked.slice(1).map((at, index) => at - asked[index]!);
+  expect(waits[1]).toBeGreaterThan(waits[0]! * 1.5);
+  expect(waits[2]).toBeGreaterThan(waits[1]! * 1.5);
+  expect(text.getState()).toMatchObject({
+    connection: "busy",
+    ending: null,
+    hasUnsavedChanges: true,
+  });
+
+  server.ticketError = null;
+  await isSaved(text);
+  expect(server.text).toBe("The tide turns.\n\nKept.");
 });
 
 it("waits and tries again when the text is full", async () => {

@@ -170,6 +170,9 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 
 - `lib/co-editing/kept-copies.ts` keeps a copy of the document in IndexedDB while it has changes that the server hasn't saved, and deletes the copy once they are saved. Each open editor has its own copy, stored with its account, record, field and `epoch`. Opening the text merges the copies that closed editors left. Rejected: `y-indexeddb`, which keeps every text that was ever opened, secret sections included, and stores neither the account nor the `epoch`.
 - Signing out asks first when there are unsaved changes, then deletes the account's copies in every tab. An account never sees another account's copies: the ticket says whose it is (`userId`), and the editor stops when that isn't the account it opened for.
+- When the server closes the socket with 1012 four times in a row while it lacks changes of this tab, the changes are offered to be copied and the server's document is loaded. Their copy is never merged again, so a change that the server always removes can't keep a browser reconnecting.
+- A ticket request that gets 503 is repeated with a growing delay, up to 30 s, and the author can go on writing.
+- The editor sends `sections-seen` when an author presses "Got it", and only for sections that are in the text at that moment.
 - Done sends `save-now`, so an author who closes a text doesn't wait for the pause that starts a save.
 - **Different `epoch`:** merging would duplicate the text. Show the kept copy as a recovered draft instead.
 - **Different `schemaVersion`:** refuse and ask for a reload, because an old client can delete content its schema doesn't know.

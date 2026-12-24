@@ -18,6 +18,7 @@ import { MembershipProvider } from "@/lib/membership-context";
 import { ProjectProvider } from "@/lib/project-context";
 import {
   apiError,
+  addSection,
   CoEditingServer,
   PageSocket,
   stateOf,
@@ -159,6 +160,19 @@ describe("choosing the editor", () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  it("says that Loreum is busy while a text has to wait to be opened", async () => {
+    server.ticketError = apiError(503);
+    show();
+    press("Edit article text");
+
+    await screen.findByText(
+      "Loreum is busy right now. Trying again in a moment...",
+    );
+    server.ticketError = null;
+
+    await shownEditor();
+  });
+
   it("offers the form while the text can't be opened", async () => {
     server.offline = true;
     show();
@@ -260,17 +274,33 @@ describe("writing", () => {
     ).toEqual(["Ravi", "Mira, reading"]);
   });
 
-  it("says when a secret section counts as a new one", async () => {
+  it("says that nobody can read a copied or returned secret section, until the author has seen it", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
     show();
     await openEditor();
-    act(() => server.tell({ type: "sections-separated", ids: ["one"] }));
+    act(() => server.typeElsewhere((document) => addSection(document, id)));
+    act(() => server.tell({ type: "sections-separated", ids: [id] }));
 
     await screen.findByText(
-      "A secret section here is a copy of another one, so it counts as a new section. Nobody has been given access to it yet.",
+      "Nobody but the authors can read one of the secret sections in this text until an author shares it. It is a copy, or it came back after it was removed.",
     );
-    press("Dismiss");
+    expect(server.seen).toEqual([]);
+    press("Got it");
 
-    expect(screen.queryByText(/counts as a new section/)).toBeNull();
+    expect(screen.queryByText(/Nobody but the authors/)).toBeNull();
+    await waitFor(() => expect(server.seen).toEqual([id]));
+  });
+
+  it("closes a text at once that already held unsaved changes, when nothing was typed", async () => {
+    server.unsaved = { reason: "too_long", message: "This text is too long." };
+    show();
+    press("Edit article text");
+    await screen.findByText(
+      "This text already had changes that are not saved yet. This text is too long.",
+    );
+    press("Done");
+
+    await screen.findByText("Read view");
   });
 });
 
