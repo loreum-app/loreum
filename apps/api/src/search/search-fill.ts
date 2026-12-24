@@ -5,7 +5,8 @@ import type { PrismaClient } from "../../generated/prisma/client";
  * keep the index current from then on (see the search_entries migrations), so
  * this runs once after the deploy that adds the index, and again when an
  * operator asks for a rebuild. It works in small transactions and saves its
- * place, so it can stop and go on at any time while people write.
+ * place in each, so it can stop and go on at any time while people write, and
+ * several processes that fill at once share the work.
  */
 
 /** Rows of one table indexed in one transaction. */
@@ -25,14 +26,14 @@ export async function fillSearchIndex(
   const sources = await db.searchFill.findMany({
     where: { finishedAt: null },
     orderBy: { source: "asc" },
+    select: { source: true },
   });
-  for (const { source, position } of sources) {
-    let after: string | null = position;
-    while (after !== null) {
+  for (const { source } of sources) {
+    let batch: Batch = { count: 0, state: "more" };
+    while (batch.state !== "finished") {
       if (shouldStop()) return done;
-      const batch = await fillBatch(db, source, after);
+      batch = await fillBatch(db, source, batch.state === "blocked");
       done += batch.count;
-      after = batch.last;
     }
   }
   return done;
@@ -45,38 +46,58 @@ export async function restartSearchFill(db: Db): Promise<void> {
     RETURNING "source"`;
 }
 
+interface Batch {
+  /** How many rows it indexed. */
+  count: number;
+  /** "blocked" when the next row was being saved by someone. */
+  state: "more" | "blocked" | "finished";
+}
+
 /**
- * The next rows after `after`, in the order of their ids. `last` is null when
- * there are no more.
+ * Indexes the next rows of a source, in the order of their ids, and saves how
+ * far it came in the same transaction. The lock on the source's place makes
+ * another process that fills wait, and then go on from there.
+ *
+ * It stops before a row that someone is saving. With `wait`, it does only the
+ * next row and waits for its writer: a transaction that holds no other record
+ * can't deadlock with a save.
  */
 async function fillBatch(
   db: Db,
   source: string,
-  after: string,
-): Promise<{ count: number; last: string | null }> {
-  const { ids, done } = await db.$transaction(
-    async (tx) => {
+  wait: boolean,
+): Promise<Batch> {
+  const size = wait ? 1 : BATCH;
+  return db.$transaction(
+    async (tx): Promise<Batch> => {
+      const [place] = await tx.$queryRaw<{ position: string }[]>`
+        SELECT "position" FROM "search_fills"
+        WHERE "source" = ${source} AND "finishedAt" IS NULL FOR UPDATE`;
+      if (!place) return { count: 0, state: "finished" };
       const next = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM search_next(${source}, ${after}, ${BATCH}::int) AS "id"`;
+        SELECT "id"
+        FROM search_next(${source}, ${place.position}, ${size}::int) AS "id"`;
       const ids = next.map((row) => row.id);
       const indexed = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM search_refresh(${source}, ${ids}::text[], false) AS "id"`;
-      return { ids, done: new Set(indexed.map((row) => row.id)) };
+        SELECT "id"
+        FROM search_refresh(${source}, ${ids}::text[], ${wait}) AS "id"`;
+      const done = new Set(indexed.map((row) => row.id));
+      // A row that is gone after waiting for it was deleted.
+      const at = wait ? -1 : ids.findIndex((id) => !done.has(id));
+      const passed = at < 0 ? ids : ids.slice(0, at);
+      const finished = at < 0 && ids.length < size;
+      await tx.searchFill.update({
+        where: { source },
+        data: {
+          position: passed.at(-1) ?? place.position,
+          ...(finished && { finishedAt: new Date() }),
+        },
+      });
+      return {
+        count: passed.length,
+        state: finished ? "finished" : at < 0 ? "more" : "blocked",
+      };
     },
     { timeout: 60_000 },
   );
-  // A row someone was saving: each waits for its writer in a transaction of
-  // its own, which holds no other row and so can't deadlock with a save.
-  for (const id of ids.filter((id) => !done.has(id))) {
-    await db.$queryRaw`
-      SELECT "id" FROM search_refresh(${source}, ${[id]}::text[], true) AS "id"`;
-  }
-  const last = ids.length === BATCH ? ids.at(-1)! : null;
-  await db.searchFill.updateMany({
-    where: { source },
-    data: last
-      ? { position: last }
-      : { position: ids.at(-1) ?? after, finishedAt: new Date() },
-  });
-  return { count: ids.length, last };
 }

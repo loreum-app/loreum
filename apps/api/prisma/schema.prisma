@@ -307,7 +307,6 @@ enum ProjectTheme {
 
 model Project {
   id                    String             @id @default(cuid())
-  searchEntries         SearchEntry[]
   contentReferences     ContentReference[]
   name                  String
   slug                  String             @unique
@@ -905,11 +904,11 @@ model TimelineEvent {
   loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts         EntityName[]   @relation("EntityNameStart")
-  nameEnds           EntityName[]   @relation("EntityNameEnd")
+  nameStarts         EntityName[]     @relation("EntityNameStart")
+  nameEnds           EntityName[]     @relation("EntityNameEnd")
   // Relationships whose period starts or ends at this event
-  relationshipStarts Relationship[] @relation("RelationshipStart")
-  relationshipEnds   Relationship[] @relation("RelationshipEnd")
+  relationshipStarts Relationship[]   @relation("RelationshipStart")
+  relationshipEnds   Relationship[]   @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges      EntityStatus[]
   // Shapes that map regions take on at this event
@@ -1636,9 +1635,9 @@ model MapRegion {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  map    Map       @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
-  layer  MapLayer? @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
-  entity Entity?   @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
+  map    Map              @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  layer  MapLayer?        @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
+  entity Entity?          @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
   shapes MapRegionShape[]
 
   /// Target of the composite foreign key that keeps a shape inside its map.
@@ -2773,6 +2772,8 @@ model SearchEntry {
   field       String
   /// Long text is split into overlapping pieces.
   chunk       Int
+  /// Without a relation: a trigger removes a deleted world's rows, because
+  /// the index a cascade needs would slow searches down.
   projectId   String
   kind        String
   /// The record a result opens.
@@ -2789,8 +2790,6 @@ model SearchEntry {
   text        String
   /// The words of a text; empty for a name, which nameKey is for.
   words       Unsupported("tsvector")
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@id([source, partId, field, chunk])
   @@map("search_entries")

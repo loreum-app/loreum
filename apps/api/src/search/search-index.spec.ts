@@ -155,6 +155,54 @@ describe("The search index (integration)", () => {
     expect(secret).toEqual([{ secret: true }, { secret: true }]);
   });
 
+  it("runs on a change to each column the index reads, and to no other", async () => {
+    // A column is read when a value in it changes what search_parts returns.
+    const columns = await prisma.$queryRaw<
+      { name: string; read: boolean; watched: boolean }[]
+    >`
+      SELECT t.tgrelid::regclass || '.' || a.attname AS name,
+        a.attnum = ANY(t.tgattr::int2[]) AS watched,
+        (SELECT array_agg(p::text) FROM search_parts(
+          t.tgrelid::regclass::text,
+          jsonb_build_object(a.attname, CASE a.atttypid::regtype::text
+            WHEN 'boolean' THEN 'true'::jsonb
+            WHEN 'jsonb' THEN '{"key": "word"}'::jsonb
+            ELSE '"word"'::jsonb END)
+        ) p) IS DISTINCT FROM (SELECT array_agg(p::text) FROM search_parts(
+          t.tgrelid::regclass::text, '{}'
+        ) p) AS read
+      FROM pg_trigger t
+      JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum > 0
+        AND NOT a.attisdropped
+        AND a.attname <> search_key(t.tgrelid::regclass::text)
+      WHERE t.tgname = 'search_sync'`;
+
+    expect(columns.length).toBeGreaterThan(200);
+    expect(columns.filter(({ read, watched }) => read !== watched)).toEqual([]);
+  });
+
+  it("removes a deleted world from the index and keeps the other worlds", async () => {
+    await entity("Vela", "A pilot.");
+    const { ownerId } = await prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+    });
+    const other = await prisma.project.create({
+      data: { name: "Highreach", slug: "highreach", ownerId },
+    });
+    await prisma.loreArticle.create({
+      data: {
+        projectId: other.id,
+        title: "The Fall",
+        slug: "the-fall",
+        content: "Long ago.",
+      },
+    });
+
+    await prisma.project.delete({ where: { id: projectId } });
+
+    expect(await indexed()).toEqual(["content: Long ago.", "name: The Fall"]);
+  });
+
   it("splits a long text without cutting a word in two", async () => {
     const words = Array.from({ length: 4000 }, (_, at) => `word${at}`);
     await prisma.loreArticle.create({
@@ -209,6 +257,25 @@ describe("The search index (integration)", () => {
 
     expect([first, second]).toEqual([100, 50]);
     expect(await prisma.searchEntry.count()).toBe(300);
+  });
+
+  it("indexes each record once when a rebuild and the scheduled job run at the same time", async () => {
+    await beforeTheIndex(async () => {
+      for (let at = 0; at < 330; at += 1) await entity(`Old ${at}`, "Text");
+    });
+    await startFill();
+
+    const counts = await Promise.all([
+      fillSearchIndex(prisma),
+      fillSearchIndex(prisma),
+      fillSearchIndex(prisma),
+    ]);
+
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(330);
+    expect(await prisma.searchEntry.count()).toBe(660);
+    expect(await prisma.searchFill.count({ where: { finishedAt: null } })).toBe(
+      0,
+    );
   });
 
   it("removes rows whose record is gone, and keeps a record saved during the fill", async () => {

@@ -42,9 +42,6 @@ CREATE TABLE "search_fills" (
     CONSTRAINT "search_fills_pkey" PRIMARY KEY ("source")
 );
 
--- AddForeignKey
-ALTER TABLE "search_entries" ADD CONSTRAINT "search_entries_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
 -- The tables whose existing rows are still to be indexed.
 INSERT INTO "search_fills" ("source") VALUES
   ('entities'), ('entity_names'), ('entity_statuses'), ('characters'),
@@ -77,17 +74,21 @@ AS $$
   END
 $$;
 
--- The words of folded text, in order: runs of letters, digits, and the marks
--- that South and Southeast Asian scripts write inside words.
+-- Folded text as its words, separated by one space: runs of letters, digits,
+-- and the marks that South and Southeast Asian scripts write inside words.
+CREATE FUNCTION search_spaced(folded TEXT) RETURNS TEXT
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+  SELECT btrim(regexp_replace(
+    folded, '[^[:alnum:]\u0900-\u0963\u0966-\u109f\u1780-\u17d3]+', ' ', 'g'
+  ))
+$$;
+
+-- The words of folded text, in order.
 CREATE FUNCTION search_split(folded TEXT) RETURNS SETOF TEXT
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-  SELECT word
-  FROM unnest(string_to_array(regexp_replace(
-    folded,
-    '[^[:alnum:]\u0900-\u0963\u0966-\u109f\u1780-\u17d3]+', ' ', 'g'
-  ), ' ')) AS word
-  WHERE word <> ''
+  SELECT unnest(string_to_array(search_spaced(folded), ' '))
 $$;
 
 -- A folded name as names are compared: its words separated by one space, and
@@ -95,48 +96,47 @@ $$;
 CREATE FUNCTION search_name_key(folded TEXT) RETURNS TEXT
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-  SELECT string_agg(word, ' ')
-  FROM search_split(regexp_replace(
+  SELECT nullif(search_spaced(regexp_replace(
     folded, '([[:alnum:]])[''’ʼ](?=[[:alnum:]])', '\1', 'g'
-  )) AS word
+  )), '')
 $$;
 
 -- What a piece of text is found by. Each word is kept whole. A word with an
 -- apostrophe is found with and without it. Scripts written without spaces
 -- give each pair of neighbouring characters.
 CREATE FUNCTION search_words(folded TEXT) RETURNS tsvector
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
 AS $$
-  WITH spaced AS (
-    SELECT CASE
-      WHEN octet_length(folded) = length(folded) THEN folded
-      ELSE regexp_replace(
-        folded,
-        '([\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]+)',
-        ' \1 ', 'g'
-      )
-    END AS txt
-  ), split AS (
-    SELECT word, octet_length(word) <> length(word) AND
-      word ~ '^[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]' AS unspaced
-    FROM spaced, search_split(txt) AS word
-  ), found AS (
-    SELECT word FROM split WHERE NOT unspaced
-    UNION ALL
-    SELECT pair FROM split, LATERAL (
-      SELECT letter || coalesce(lead(letter) OVER (ORDER BY place), '') AS pair
-      FROM unnest(string_to_array(word, NULL)) WITH ORDINALITY AS l(letter, place)
-    ) pairs WHERE unspaced
-    UNION ALL
-    SELECT regexp_replace(joined[1], '[''’ʼ]', '', 'g')
-    FROM regexp_matches(
-      folded, '[[:alnum:]]+(?:[''’ʼ][[:alnum:]]+)+', 'g'
-    ) AS joined
-    WHERE folded ~ '[''’ʼ]'
-  )
-  SELECT array_to_tsvector(
-    coalesce(array_agg(DISTINCT left(word, 60)), ARRAY[]::TEXT[])
-  ) FROM found
+DECLARE
+  rest TEXT := folded;
+  found TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+  -- Most text is ASCII, and has none of these scripts.
+  IF octet_length(folded) <> length(folded) AND folded ~ '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]' THEN
+    rest := regexp_replace(folded, '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]+', ' ', 'g');
+    SELECT coalesce(array_agg(pair), found) INTO found
+    FROM regexp_matches(folded, '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]+', 'g') AS run,
+      search_split(run[1]) AS word,
+      LATERAL (
+        SELECT letter || coalesce(lead(letter) OVER (ORDER BY place), '') AS pair
+        FROM unnest(string_to_array(word, NULL)) WITH ORDINALITY AS l(letter, place)
+      ) AS pairs;
+  END IF;
+  IF folded ~ '[''’ʼ]' THEN
+    rest := concat_ws(' ', rest, (
+      SELECT string_agg(regexp_replace(joined[1], '[''’ʼ]', '', 'g'), ' ')
+      FROM regexp_matches(
+        folded, '[[:alnum:]]+(?:[''’ʼ][[:alnum:]]+)+', 'g'
+      ) AS joined
+    ));
+  END IF;
+  rest := search_spaced(rest);
+  IF rest ~ '\S{61}' THEN
+    rest := regexp_replace(rest, '(\S{60})\S+', '\1', 'g');
+  END IF;
+  -- It sorts the words and keeps each once.
+  RETURN array_to_tsvector(found || string_to_array(rest, ' '));
+END
 $$;
 
 -- The words inside a stored JSON value: its strings and numbers. Ids of
@@ -382,7 +382,9 @@ BEGIN
 END
 $$;
 
--- Keeps the index in step with one source table, in the same transaction.
+-- Keeps the index in step with one source table, in the same transaction. The
+-- triggers name the columns that search_parts reads, so a change to any other
+-- column of a record costs nothing here.
 CREATE FUNCTION search_sync() RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
@@ -390,16 +392,39 @@ DECLARE
   -- TG_TABLE_NAME has the collation "C", which no index on text has: passed
   -- on as it is, it would make every statement read the whole table.
   source_table TEXT := TG_TABLE_NAME;
+  part TEXT;
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    DELETE FROM search_entries
-    WHERE source = source_table
-      AND "partId" = to_jsonb(OLD)->>search_key(source_table);
+    -- By its column rather than as JSON, which would read all its text. A
+    -- world that is deleted has no index rows left when its records go.
+    IF source_table IN ('characters', 'locations', 'organizations', 'items') THEN
+      part := OLD."entityId";
+    ELSIF source_table = 'style_guides' THEN
+      part := OLD."projectId";
+    ELSE
+      part := OLD.id;
+    END IF;
+    DELETE FROM search_entries WHERE source = source_table AND "partId" = part;
   ELSIF TG_OP = 'INSERT' THEN
     PERFORM search_write(source_table, NULL, to_jsonb(NEW));
   ELSE
     PERFORM search_write(source_table, to_jsonb(OLD), to_jsonb(NEW));
   END IF;
+  RETURN NULL;
+END
+$$;
+
+-- Removes a deleted world from the index. This is a trigger and not a cascading
+-- foreign key because a cascade needs an index on "projectId" over all rows.
+-- With one, Postgres plans a search for a common word as a read of all the
+-- world's texts, which takes several times as long as the index on words. Each
+-- statement here can use one of the partial indexes.
+CREATE FUNCTION search_forget_world() RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  DELETE FROM search_entries WHERE "projectId" = OLD.id AND "isName";
+  DELETE FROM search_entries WHERE "projectId" = OLD.id AND NOT "isName";
   RETURN NULL;
 END
 $$;
