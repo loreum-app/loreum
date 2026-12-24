@@ -30,7 +30,9 @@ Texts are those the export gives, with links as plain words. When a linked chara
 
 The API writes and reads the format with fflate and saxes, which it already uses for archives and SVG images. A spreadsheet library would add a large dependency for one table of text.
 
-An uploaded sheet is untrusted. The API reads three parts of the archive at most, checks their stated sizes before it unpacks them, refuses a document type declaration, and limits the file, the rows, and the length of a cell. A formula, a number, or an error value in a cell that is read is refused with the row's number, since the words that were meant are gone.
+An uploaded sheet is untrusted, and a small archive can unpack to gigabytes whatever sizes it states. The API reads a sheet in a thread of its own, so other requests are answered meanwhile, and stops it at limits on time, memory, the bytes that are really unpacked, the rows, and the text. It refuses an archive that has a name twice and a document type declaration. A formula, a number, or an error value in a cell that is read is refused with the row's number, since the words that were meant are gone.
+
+A workbook can have other sheets, such as a translator's notes or the summary that Numbers adds. The API reads the first sheet that has the columns of a translation sheet.
 
 ## Data
 

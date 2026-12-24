@@ -8,7 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
-import { readXlsx, writeXlsx } from "./xlsx";
+import { readXlsx } from "./read-xlsx";
+import { writeXlsx } from "./xlsx";
 
 const HALT = clientId("linehalt");
 const SWEAR = clientId("lineswear");
@@ -136,7 +137,7 @@ describe("Voice scripts and translation sheets (integration)", () => {
 
   /** The rows of a file by their column titles, without empty cells. */
   async function rowsIn(file: Buffer): Promise<Row[]> {
-    const [heading, ...rows] = await readXlsx(file, 1000);
+    const [heading, ...rows] = await readXlsx(file, { maxRows: 1000 });
     const textOf = (cell: object | undefined) =>
       (cell as { text: string }).text;
     return rows.map(({ cells }) =>

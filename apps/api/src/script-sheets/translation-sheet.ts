@@ -1,7 +1,9 @@
 import { BadRequestException } from "@nestjs/common";
 import { SCRIPT_SHEET_LIMITS } from "@loreum/types";
 import { languageCode } from "./languages";
-import { MAX_CELL_LENGTH, readXlsx, type Cell, type SheetRow } from "./xlsx";
+import { MAX_CELL_LENGTH } from "./xlsx";
+import { readXlsx } from "./read-xlsx";
+import type { Cell, SheetRow } from "./xlsx-reader";
 
 /** A filled row of an uploaded translation sheet. */
 export interface SheetTranslation {
@@ -31,7 +33,10 @@ export async function readTranslationSheet(file: Buffer): Promise<{
   /** How many rows have no translation. */
   empty: number;
 }> {
-  const [heading, ...rows] = await readXlsx(file, SCRIPT_SHEET_LIMITS.rows);
+  const [heading, ...rows] = await readXlsx(file, {
+    maxRows: SCRIPT_SHEET_LIMITS.rows,
+    titles: ["Id", "Original"],
+  });
   const columns = columnsOf(heading);
   const seen = new Map<string, number>();
   const translations: SheetTranslation[] = [];

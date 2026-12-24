@@ -1,6 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { readXlsx, writeXlsx, type SheetRow } from "./xlsx";
+import { readXlsx } from "./read-xlsx";
+import { writeXlsx } from "./xlsx";
+import type { SheetRow } from "./xlsx-reader";
 
 const columns = [
   { title: "Id", width: 20 },
@@ -43,7 +45,7 @@ describe("Spreadsheet files", () => {
   ])("keep %s", async (_case, text) => {
     const file = await writeXlsx("Lines", columns, [["a1", text]]);
 
-    expect(plain(await readXlsx(file, 10))).toEqual([
+    expect(plain(await readXlsx(file, { maxRows: 10 }))).toEqual([
       [1, { text: "Id" }, { text: "Text" }],
       [2, { text: "a1" }, { text }],
     ]);
@@ -68,7 +70,7 @@ describe("Spreadsheet files", () => {
       },
     );
 
-    expect(await readXlsx(file, 10)).toEqual([
+    expect(await readXlsx(file, { maxRows: 10 })).toEqual([
       { number: 1, cells: new Map([[0, { text: "Id" }]]) },
       { number: 4, cells: new Map([[2, { text: "Bonjour" }]]) },
     ]);
@@ -79,7 +81,7 @@ describe("Spreadsheet files", () => {
       '<row><c><f>1+1</f><v>2</v></c><c><v>45000</v></c><c t="e"><v>#REF!</v></c><c t="str"><v>words</v></c></row>',
     );
 
-    expect(plain(await readXlsx(file, 10))).toEqual([
+    expect(plain(await readXlsx(file, { maxRows: 10 }))).toEqual([
       [
         1,
         { problem: "formula" },
@@ -105,28 +107,168 @@ describe("Spreadsheet files", () => {
       workbook("", { "xl/worksheets/sheet1.xml": "<worksheet><row>" }),
     ],
   ])("are refused when the file %s", async (_case, file) => {
-    await expect(readXlsx(file, 10)).rejects.toThrow(
+    await expect(readXlsx(file, { maxRows: 10 })).rejects.toThrow(
       "This file isn't an Excel workbook. Save the sheet as .xlsx and upload that file.",
     );
   });
 
-  it("are refused when a part unpacks to more than the limit", async () => {
-    const file = zipSync({
-      "xl/workbook.xml": new Uint8Array(61 * 1024 * 1024),
+  describe("made to do harm", () => {
+    const MB = 1024 * 1024;
+    const TOO_LARGE =
+      "This workbook is too large once unpacked. Split the sheet and upload the parts one after another.";
+
+    /** Writes a number into every directory entry and header of an archive. */
+    function restate(file: Uint8Array, size: number) {
+      const bytes = Buffer.from(file);
+      for (const [signature, offset] of [
+        [0x04034b50, 22],
+        [0x02014b50, 24],
+      ] as const) {
+        const mark = Buffer.alloc(4);
+        mark.writeUInt32LE(signature);
+        for (let at = 0; (at = bytes.indexOf(mark, at)) >= 0; at += 4) {
+          bytes.writeUInt32LE(size, at + offset);
+        }
+      }
+      return bytes;
+    }
+
+    /** Reads a file, and says how long nothing else could run meanwhile. */
+    async function reading(file: Uint8Array) {
+      let longest = 0;
+      let last = performance.now();
+      const tick = () => {
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+      };
+      const timer = setInterval(tick, 5);
+      const outcome = await readXlsx(file, { maxRows: 20_000 }).then(
+        (rows) => `${rows.length} rows`,
+        (error: Error) => error.message,
+      );
+      tick();
+      clearInterval(timer);
+      return { outcome, longest };
+    }
+
+    it.each([
+      [
+        "a part that states 100 bytes and unpacks to 512 MB",
+        () =>
+          restate(
+            zipSync({ "xl/workbook.xml": new Uint8Array(512 * MB) }),
+            100,
+          ),
+        TOO_LARGE,
+      ],
+      [
+        "parts that are too large only together",
+        () => {
+          const text = " ".repeat(45 * MB);
+          return workbook("", {
+            "xl/sharedStrings.xml": `<sst>${text}</sst>`,
+            "xl/worksheets/sheet1.xml": `<worksheet>${text}</worksheet>`,
+            "xl/workbook.xml": `<workbook xmlns:r="r">${text}<sheets><sheet r:id="rId1"/></sheets></workbook>`,
+          });
+        },
+        TOO_LARGE,
+      ],
+      [
+        "one long text that many cells share",
+        () =>
+          workbook(
+            `<row>${'<c t="s"><v>0</v></c>'.repeat(50)}</row>`.repeat(1000),
+            {
+              "xl/sharedStrings.xml": `<sst><si><t>${"a".repeat(MB)}</t></si></sst>`,
+            },
+          ),
+        TOO_LARGE,
+      ],
+    ])(
+      "is refused with %s, while the API goes on",
+      async (_case, file, message) => {
+        const { outcome, longest } = await reading(file());
+
+        expect(outcome).toBe(message);
+        expect(longest).toBeLessThan(500);
+      },
+      30_000,
+    );
+
+    it("is refused when two parts have the same name", async () => {
+      const file = Buffer.from(
+        workbook("", { "xl/worksheets/sheet2.xml": "<worksheet/>" }),
+      );
+      const other = Buffer.from("sheet2.xml");
+      for (let at = 0; (at = file.indexOf(other, at)) >= 0; at += 1) {
+        file.write("sheet1.xml", at);
+      }
+
+      expect((await reading(file)).outcome).toMatch(
+        /^This file isn't an Excel workbook/,
+      );
     });
 
-    expect(file.length).toBeLessThan(1024 * 1024);
-    await expect(readXlsx(file, 10)).rejects.toThrow(
-      "This workbook is too large once unpacked.",
-    );
+    it("is refused when reading takes too long", async () => {
+      const file = await writeXlsx("Lines", columns, [["a", "b"]]);
+
+      await expect(
+        readXlsx(file, { maxRows: 10 }, { limitMs: 0 }),
+      ).rejects.toThrow(TOO_LARGE);
+    });
+
+    it("doesn't keep the files after it waiting", async () => {
+      const bomb = zipSync({ "xl/workbook.xml": new Uint8Array(200 * MB) });
+      const file = await writeXlsx("Lines", columns, [["a", "b"]]);
+
+      const outcomes = await Promise.all([bomb, bomb, bomb, file].map(reading));
+
+      expect(outcomes.map(({ outcome }) => outcome)).toEqual([
+        TOO_LARGE,
+        TOO_LARGE,
+        TOO_LARGE,
+        "2 rows",
+      ]);
+    });
+  });
+
+  describe("with several sheets", () => {
+    const sheet = (...cells: string[]) =>
+      `<worksheet><sheetData><row>${cells.map((text) => `<c t="inlineStr"><is><t>${text}</t></is></c>`).join("")}</row></sheetData></worksheet>`;
+    const several = (first: string, second: string) =>
+      workbook("", {
+        "xl/workbook.xml":
+          '<workbook xmlns:r="r"><sheets><sheet r:id="a"/><sheet r:id="b"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels":
+          '<Relationships><Relationship Id="b" Target="worksheets/sheet2.xml"/><Relationship Id="a" Target="/xl/worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": first,
+        "xl/worksheets/sheet2.xml": second,
+      });
+    const read = async (file: Uint8Array) =>
+      plain(await readXlsx(file, { maxRows: 10, titles: ["Id", "Text"] }));
+
+    it("give the one with the wanted titles, wherever it is", async () => {
+      const wanted = sheet("Text", "Notes", "Id");
+      const rows = [[1, { text: "Text" }, { text: "Notes" }, { text: "Id" }]];
+
+      expect(await read(several(sheet("Summary"), wanted))).toEqual(rows);
+      expect(await read(several(wanted, sheet("Id")))).toEqual(rows);
+    });
+
+    it("give the first one when none has them", async () => {
+      expect(await read(several(sheet("Id"), sheet("Notes")))).toEqual([
+        [1, { text: "Id" }],
+      ]);
+    });
   });
 
   it("are refused when they have more rows than the limit", async () => {
     const file = await writeXlsx("Lines", columns, [["a"], ["b"], ["c"]]);
 
-    await expect(readXlsx(file, 2)).rejects.toThrow(
+    await expect(readXlsx(file, { maxRows: 2 })).rejects.toThrow(
       "This sheet has more than 2 rows.",
     );
-    expect(await readXlsx(file, 3)).toHaveLength(4);
+    expect(await readXlsx(file, { maxRows: 3 })).toHaveLength(4);
   });
 });

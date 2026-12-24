@@ -51,11 +51,12 @@ function marksIn(text: string): string[] {
 }
 
 function without(list: readonly string[], taken: readonly string[]): string[] {
-  const left = [...taken];
+  const left = new Map<string, number>();
+  for (const mark of taken) left.set(mark, (left.get(mark) ?? 0) + 1);
   return list.filter((mark) => {
-    const index = left.indexOf(mark);
-    if (index >= 0) left.splice(index, 1);
-    return index < 0;
+    const count = left.get(mark) ?? 0;
+    if (count > 0) left.set(mark, count - 1);
+    return count === 0;
   });
 }
 

@@ -40,4 +40,15 @@ describe("Comparing a translation's marks with its original's", () => {
   it("treats a brace that is never closed as text", () => {
     expect(compareMarks("A { brace and %s", "Une { et %s")).toEqual(none);
   });
+
+  it("are compared quickly in texts made of nothing else", () => {
+    // As long as a cell gets: every mark differs from the other text's.
+    const original = Array.from({ length: 5_000 }, (_, i) => `{${i}}`).join("");
+    const start = performance.now();
+
+    for (let row = 0; row < 20; row += 1)
+      compareMarks(original, "* ".repeat(16_000));
+
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
 });
