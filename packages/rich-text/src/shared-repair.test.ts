@@ -1,0 +1,362 @@
+import { describe, expect, it } from "vitest";
+import type { Editor } from "@tiptap/core";
+import * as Y from "yjs";
+import { serializeSections } from "./markdown.js";
+import { sectionMarker, type DraftSection } from "./section-markers.js";
+import {
+  SHARED_DOCUMENT_LIMITS,
+  readSharedDocument,
+  repairSharedDocument,
+  writeSharedDocument,
+} from "./shared.js";
+import { FEAST, FEAST_LINE, section } from "./test-samples.js";
+import {
+  FIELD,
+  join,
+  load,
+  read,
+  save,
+  schema,
+  store,
+  sync,
+} from "./test-shared.js";
+
+const fragmentOf = (shared: Y.Doc) => shared.getXmlFragment(FIELD);
+
+const element = (name: string, ...children: (Y.XmlElement | Y.XmlText)[]) => {
+  const made = new Y.XmlElement(name);
+  made.insert(0, children);
+  return made;
+};
+
+/** The element with `words` in it that has the given name. */
+function elementOf(shared: Y.Doc, name: string, words: string): Y.XmlElement {
+  const all = [...fragmentOf(shared).createTreeWalker(() => true)];
+  const found = all.filter(
+    (one): one is Y.XmlElement =>
+      one instanceof Y.XmlElement &&
+      one.nodeName === name &&
+      one.toString().includes(words),
+  );
+  if (!found.length) throw new Error(`There is no ${name} with "${words}"`);
+  return found.at(-1)!;
+}
+
+function removeElement(shared: Y.Doc, name: string, words: string) {
+  const gone = elementOf(shared, name, words);
+  const parent = gone.parent as Y.XmlElement;
+  parent.delete(parent.toArray().indexOf(gone), 1);
+}
+
+/** Copies of one document after each author removed something else. */
+function merged(
+  text: string,
+  removals: [name: string, words: string][],
+  sections: DraftSection[] = [],
+) {
+  const { snapshot, state } = store(text, sections);
+  const copies = removals.map(([name, words]) => {
+    const copy = load(state);
+    removeElement(copy, name, words);
+    return copy;
+  });
+  const server = load(state);
+  sync(server, ...copies);
+  return { snapshot, server };
+}
+
+const damages: [string, string, [string, string][], string][] = [
+  [
+    "a list without items",
+    "Before\n\n- one\n- two",
+    [
+      ["listItem", "one"],
+      ["listItem", "two"],
+    ],
+    "Before\n\n-",
+  ],
+  [
+    "a quote without blocks",
+    "Before\n\n> one\n>\n> two",
+    [
+      ["paragraph", "one"],
+      ["paragraph", "two"],
+    ],
+    "Before\n\n>",
+  ],
+  [
+    "a list item that starts with a nested list",
+    "- one\n  - two",
+    [["paragraph", "one"]],
+    "- - two",
+  ],
+  [
+    "a table without rows",
+    "Before\n\n| one |\n| - |\n| two |",
+    [
+      ["tableRow", "one"],
+      ["tableRow", "two"],
+    ],
+    "Before\n\n|   |\n| - |",
+  ],
+  [
+    "a table without cells",
+    "Before\n\n| one | two |\n| - | - |",
+    [
+      ["tableHeader", "one"],
+      ["tableHeader", "two"],
+    ],
+    "Before\n\n|   |\n| - |\n|   |",
+  ],
+  [
+    "a text without blocks",
+    "one\n\ntwo",
+    [
+      ["paragraph", "one"],
+      ["paragraph", "two"],
+    ],
+    "",
+  ],
+];
+
+describe("repairing a shared document", () => {
+  it.each(damages)("restores %s", (_, text, removals, repaired) => {
+    const { snapshot, server } = merged(text, removals);
+    expect(repairSharedDocument(fragmentOf(server), schema)).toEqual({
+      changed: true,
+      separated: [],
+    });
+    expect(save(server, snapshot).text).toBe(repaired);
+  });
+
+  it("refuses to read a damaged document, and leaves it as it is", () => {
+    const { server } = merged(damages[0]![1], damages[0]![2]);
+    const before = fragmentOf(server).toString();
+    expect(() => read(server)).toThrow(
+      expect.objectContaining({ name: "RichTextError", reason: "damaged" }),
+    );
+    expect(fragmentOf(server).toString()).toBe(before);
+  });
+
+  it("fills a secret section that lost all its blocks, and keeps its id", () => {
+    const { snapshot, server } = merged(
+      FEAST_LINE,
+      [
+        ["paragraph", "one"],
+        ["paragraph", "two"],
+      ],
+      [section(FEAST, "one\n\ntwo")],
+    );
+    repairSharedDocument(fragmentOf(server), schema);
+    expect(save(server, snapshot)).toEqual({
+      text: FEAST_LINE,
+      sections: [section(FEAST, "")],
+    });
+  });
+
+  it.each(damages)(
+    "changes nothing the second time, and is the same on two servers: %s",
+    (_, text, removals) => {
+      const { server } = merged(text, removals);
+      const other = load(Y.encodeStateAsUpdate(server));
+      repairSharedDocument(fragmentOf(server), schema);
+      repairSharedDocument(fragmentOf(other), schema);
+      expect(Y.encodeStateAsUpdate(other)).toEqual(
+        Y.encodeStateAsUpdate(server),
+      );
+      const once = Y.encodeStateAsUpdate(server);
+      sync(server, other);
+      expect(repairSharedDocument(fragmentOf(server), schema)).toEqual({
+        changed: false,
+        separated: [],
+      });
+      expect(Y.encodeStateAsUpdate(server)).toEqual(once);
+    },
+  );
+
+  it.each(damages)(
+    "keeps text once when two servers repair different states at once: %s",
+    (_, text, removals) => {
+      const { server } = merged(`${text}\n\nLast`, removals);
+      const other = load(Y.encodeStateAsUpdate(server));
+      const last = elementOf(other, "paragraph", "Last").get(0) as Y.XmlText;
+      last.insert(4, " words");
+      repairSharedDocument(fragmentOf(server), schema);
+      repairSharedDocument(fragmentOf(other), schema);
+      sync(server, other);
+      repairSharedDocument(fragmentOf(server), schema);
+      const { textContent } = read(server);
+      expect(textContent.match(/Last words/g)).toHaveLength(1);
+      expect(textContent.match(/two/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    },
+  );
+
+  it("keeps an item that an author adds to the list while it is repaired", () => {
+    const { snapshot, state } = store("- one\n- two");
+    const [first, second, late] = [load(state), load(state), load(state)];
+    removeElement(first, "listItem", "one");
+    removeElement(second, "listItem", "two");
+    elementOf(late, "bulletList", "one").insert(1, [
+      element("listItem", element("paragraph", new Y.XmlText("new"))),
+    ]);
+    const server = load(state);
+    sync(server, first, second);
+    repairSharedDocument(fragmentOf(server), schema);
+    sync(server, late);
+    expect(save(server, snapshot).text).toContain("- new");
+  });
+
+  it("takes marks off code that can't have them, and keeps the code", () => {
+    const { snapshot, state } = store("```\nlet a\n```");
+    const server = load(state);
+    const code = elementOf(server, "codeBlock", "let").get(0) as Y.XmlText;
+    code.format(0, 3, { bold: {} });
+    repairSharedDocument(fragmentOf(server), schema);
+    expect(save(server, snapshot).text).toBe("```\nlet a\n```");
+  });
+
+  it("refuses content of a later release, and leaves it there", () => {
+    const shared = new Y.Doc();
+    fragmentOf(shared).insert(0, [element("fromLaterRelease")]);
+    expect(() => repairSharedDocument(fragmentOf(shared), schema)).toThrow(
+      expect.objectContaining({ reason: "unknown-content" }),
+    );
+    expect(fragmentOf(shared).length).toBe(1);
+  });
+});
+
+describe("two secret sections with one id", () => {
+  /** Two authors moved the section at once, and one then changed it. */
+  function twice() {
+    const { snapshot, state } = store(`One\n\n${FEAST_LINE}\n\nTwo`, [
+      section(FEAST, "The duke did it."),
+    ]);
+    const [first, second] = [load(state), load(state)];
+    const server = load(state);
+    const move = (shared: Y.Doc, index: number, more: string) => {
+      const fragment = fragmentOf(shared);
+      const moved = (fragment.get(1) as Y.XmlElement).clone() as Y.XmlElement;
+      fragment.delete(1, 1);
+      fragment.insert(index, [moved]);
+      const text = (moved.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+      text.insert(text.length, more);
+    };
+    move(first, 0, "");
+    move(second, 2, " In the hall.");
+    sync(server, first, second);
+    return { snapshot, server };
+  }
+
+  it("is refused when the sections are read or written", () => {
+    const { snapshot, server } = twice();
+    expect(() => read(server)).toThrow(
+      expect.objectContaining({ reason: "damaged" }),
+    );
+    const one = schema.nodes.restrictedSection!.createAndFill({ id: FEAST })!;
+    const doc = schema.topNodeType.create(null, [one, one]);
+    expect(() => serializeSections(doc, "", snapshot)).toThrow(
+      expect.objectContaining({ reason: "damaged" }),
+    );
+  });
+
+  it("keeps both bodies secret, and only the first under the id that was shared", () => {
+    const { snapshot, server } = twice();
+    const { changed, separated } = repairSharedDocument(
+      fragmentOf(server),
+      schema,
+    );
+    expect(changed).toBe(true);
+    expect(separated).toEqual([
+      { id: expect.stringMatching(/^[a-z0-9]{24}$/), copyOf: FEAST },
+    ]);
+    const { id } = separated[0]!;
+    expect(save(server, snapshot)).toEqual({
+      text: `${FEAST_LINE}\n\nOne\n\nTwo\n\n${sectionMarker(id)}`,
+      sections: [
+        section(FEAST, "The duke did it."),
+        // Nobody was given the new section.
+        section(id, "The duke did it. In the hall.", null),
+      ],
+    });
+  });
+
+  it("gets the same new id on two servers that hold different states", () => {
+    const { server } = twice();
+    const other = load(Y.encodeStateAsUpdate(server));
+    fragmentOf(other).insert(0, [element("paragraph", new Y.XmlText("New"))]);
+    const [one, two] = [server, other].map((shared) =>
+      repairSharedDocument(fragmentOf(shared), schema),
+    );
+    expect(two).toEqual(one);
+    sync(server, other);
+    expect(repairSharedDocument(fragmentOf(server), schema).changed).toBe(
+      false,
+    );
+  });
+});
+
+describe("an author's editor on a damaged document", () => {
+  const editorText = (editor: Editor) => editor.state.doc.textContent;
+
+  it("deletes nothing, waits for the repair, and then can be used", () => {
+    const { state } = store("Before\n\n- one\n- two");
+    const { editor, shared } = join(state);
+    const [first, second] = [load(state), load(state)];
+    removeElement(first, "listItem", "one");
+    removeElement(second, "listItem", "two");
+    sync(shared, first, second);
+    expect(editor.isEditable).toBe(false);
+    expect(fragmentOf(shared).toString()).toContain("<bulletlist");
+    editor.commands.insertContentAt(1, "Lost? ");
+    expect(editorText(editor)).not.toContain("Lost");
+
+    const repaired = load(Y.encodeStateAsUpdate(shared));
+    repairSharedDocument(fragmentOf(repaired), schema);
+    sync(repaired, shared);
+    expect(editor.isEditable).toBe(true);
+    editor.commands.insertContentAt(1, "Now ");
+    expect(editorText(editor)).toContain("Now Before");
+    expect(read(shared).textContent).toBe("Now Before");
+  });
+});
+
+describe("a document that is too large to convert", () => {
+  const tooComplex = expect.objectContaining({
+    name: "RichTextError",
+    reason: "too-complex",
+  });
+
+  it("is refused before it is read, repaired or written", () => {
+    const shared = new Y.Doc();
+    const fragment = fragmentOf(shared);
+    fragment.insert(
+      0,
+      Array.from({ length: SHARED_DOCUMENT_LIMITS.nodes + 1 }, () =>
+        element("paragraph"),
+      ),
+    );
+    expect(() => readSharedDocument(fragment, schema)).toThrow(tooComplex);
+    expect(() => repairSharedDocument(fragment, schema)).toThrow(tooComplex);
+
+    const doc = schema.topNodeType.create(
+      null,
+      Array.from({ length: SHARED_DOCUMENT_LIMITS.nodes + 1 }, () =>
+        schema.nodes.paragraph!.create(),
+      ),
+    );
+    const empty = new Y.Doc();
+    expect(() => writeSharedDocument(fragmentOf(empty), doc)).toThrow(
+      tooComplex,
+    );
+    expect(fragmentOf(empty).length).toBe(0);
+  });
+
+  it("is refused when its blocks are nested too deeply", () => {
+    const shared = new Y.Doc();
+    let nested = element("paragraph");
+    for (let i = 0; i <= SHARED_DOCUMENT_LIMITS.depth; i++)
+      nested = element("blockquote", nested);
+    fragmentOf(shared).insert(0, [nested]);
+    expect(() => read(shared)).toThrow(tooComplex);
+  });
+});

@@ -1,21 +1,11 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { Editor, getSchema } from "@tiptap/core";
-import { Collaboration } from "@tiptap/extension-collaboration";
+import { describe, expect, it } from "vitest";
+import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import * as Y from "yjs";
 import { KEPT_MARKS, MARKED_NODES } from "./inline-marks.js";
-import {
-  parseMarkdown,
-  serializeMarkdown,
-  serializeSections,
-  type MarkdownSnapshot,
-} from "./markdown.js";
+import { parseMarkdown, serializeMarkdown } from "./markdown.js";
 import type { DraftSection } from "./section-markers.js";
-import {
-  readSharedDocument,
-  sharedDocumentExtensions,
-  writeSharedDocument,
-} from "./shared.js";
+import { readSharedDocument, writeSharedDocument } from "./shared.js";
 import {
   FEAST,
   FEAST_LINE,
@@ -24,9 +14,19 @@ import {
   section,
   sectionSamples,
 } from "./test-samples.js";
-
-const FIELD = "text";
-const schema = getSchema(sharedDocumentExtensions({ sections: true }));
+import {
+  FIELD,
+  closeEditors,
+  find,
+  join,
+  load,
+  randomNumbers,
+  read,
+  save,
+  schema,
+  store,
+  sync,
+} from "./test-shared.js";
 
 const samples: Record<string, { text: string; sections: DraftSection[] }> = {
   ...Object.fromEntries(
@@ -41,75 +41,6 @@ const samples: Record<string, { text: string; sections: DraftSection[] }> = {
     ]),
   ),
 };
-
-const editors: Editor[] = [];
-
-beforeAll(() => {
-  // jsdom has no ClipboardEvent, which pasteHTML makes.
-  vi.stubGlobal("ClipboardEvent", class extends Event {});
-});
-
-afterEach(() => {
-  editors.splice(0).forEach((editor) => editor.destroy());
-});
-
-/** The stored state of a text, as a server makes it. */
-function store(text: string, sections: DraftSection[] = []) {
-  const snapshot = parseMarkdown(schema, text, sections);
-  const shared = new Y.Doc();
-  writeSharedDocument(shared.getXmlFragment(FIELD), snapshot.doc);
-  return { snapshot, state: Y.encodeStateAsUpdate(shared) };
-}
-
-function load(state: Uint8Array): Y.Doc {
-  const shared = new Y.Doc();
-  Y.applyUpdate(shared, state);
-  return shared;
-}
-
-function read(shared: Y.Doc) {
-  return readSharedDocument(shared.getXmlFragment(FIELD), schema);
-}
-
-function save(shared: Y.Doc, snapshot: MarkdownSnapshot) {
-  const doc = read(shared);
-  const text = serializeMarkdown(doc, snapshot);
-  return { text, sections: serializeSections(doc, text, snapshot) };
-}
-
-/** An author's editor on the stored state, and their copy of the document. */
-function join(state: Uint8Array) {
-  const element = document.createElement("div");
-  document.body.append(element);
-  const shared = load(state);
-  const editor = new Editor({
-    element,
-    extensions: [
-      ...sharedDocumentExtensions({ sections: true }),
-      Collaboration.configure({ document: shared, field: FIELD }),
-    ],
-  });
-  editors.push(editor);
-  return { editor, shared };
-}
-
-/** Sends each document what it lacks of the others. */
-function sync(...documents: Y.Doc[]) {
-  for (const from of documents)
-    for (const to of documents)
-      if (from !== to)
-        Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
-}
-
-/** The start of the first node of a type. */
-function find(editor: Editor, type: string): number {
-  let found = -1;
-  editor.state.doc.descendants((node, pos) => {
-    if (found === -1 && node.type.name === type) found = pos;
-  });
-  if (found === -1) throw new Error(`There is no ${type} in the document`);
-  return found;
-}
 
 describe("a text kept in a shared document", () => {
   it.each(Object.entries(samples))(
@@ -301,15 +232,6 @@ it("keeps every mark on every inline node of the schema", () => {
   expect(Object.keys(schema.marks).sort()).toEqual([...KEPT_MARKS].sort());
 });
 
-/** The same numbers on every run, so that a failure can be repeated. */
-function randomNumbers(seed: number) {
-  let state = Math.imul(seed, 2654435761);
-  return (below: number) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return Math.floor((state / 2 ** 32) * below);
-  };
-}
-
 it("gives three authors the same text after random edits made at the same time", () => {
   const text = `Some **bold [[Kael]]** text\n\n- one [[Ilsa]]\n- *two* 😀\n\n${FEAST_LINE}\n\n| a | [[b]] |\n| - | - |\n| c | d |\n`;
   for (let seed = 1; seed <= 15; seed++) {
@@ -349,6 +271,6 @@ it("gives three authors the same text after random edits made at the same time",
       expect(serializeMarkdown(editor.state.doc), `seed ${seed}`).toBe(
         serializeMarkdown(read(shared)),
       );
-    editors.splice(0).forEach((editor) => editor.destroy());
+    closeEditors();
   }
 }, 60_000);

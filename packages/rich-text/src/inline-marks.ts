@@ -34,6 +34,11 @@ type MarkAttributes = Mark["attrs"] | null;
 
 const attributeFor = (mark: string) => `${mark}Mark`;
 
+/** The attributes that say which marks a node has. */
+export const MARK_ATTRIBUTES: ReadonlySet<string> = new Set(
+  KEPT_MARKS.map(attributeFor),
+);
+
 /** Whether nodes of this type keep their marks as attributes too. */
 function keepsMarks(type: NodeType): boolean {
   return (
@@ -68,18 +73,10 @@ function marksFromAttributes(node: PMNode): Mark[] {
 }
 
 /** An inline node with the marks its attributes say it has. */
-function withOwnMarks(node: PMNode): PMNode {
+export function withOwnMarks(node: PMNode): PMNode {
   return keepsMarks(node.type)
     ? node.mark(Mark.setFrom(marksFromAttributes(node)))
     : node;
-}
-
-/** A document read from Yjs, with the marks its inline nodes lost there. */
-export function restoreMarks(node: PMNode): PMNode {
-  if (node.isLeaf) return withOwnMarks(node);
-  const children: PMNode[] = [];
-  node.forEach((child) => children.push(restoreMarks(child)));
-  return node.type.create(node.attrs, children, node.marks);
 }
 
 /**
