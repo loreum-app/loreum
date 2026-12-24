@@ -6,16 +6,8 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
-import {
-  AuditLedgerService,
-  compareLockOrder,
-} from "../audit/audit-ledger.service";
-import {
-  absorbCascade,
-  captureRecord,
-  lockRecord,
-  Tx,
-} from "../audit/record-snapshot";
+import { AuditLedgerService } from "../audit/audit-ledger.service";
+import type { Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
@@ -314,31 +306,12 @@ export class EntityTypesService {
             where: { itemTypeId: itemType.id },
             select: { entityId: true },
           })
-        )
-          .map((i) => i.entityId)
-          // In the order every multi-record write locks records, so they
-          // rarely deadlock with each other.
-          .sort((a, b) =>
-            compareLockOrder(
-              { targetModel: "Entity", targetId: a },
-              { targetModel: "Entity", targetId: b },
-            ),
-          );
+        ).map((i) => i.entityId);
 
         if (before) {
           before.pointers = before.pointers.filter((p) => p.table !== "item");
         }
-        for (const entityId of entityIds) {
-          const ref = {
-            projectId,
-            model: "Entity" as const,
-            targetId: entityId,
-          };
-          await lockRecord(tx, ref);
-          if (!before) continue;
-          const entity = await captureRecord(tx, ref, { dependents: true });
-          if (entity) absorbCascade(before, entity);
-        }
+        await ledger.captureDeletedWith(before, projectId, entityIds);
         await tx.entity.deleteMany({ where: { id: { in: entityIds } } });
       }
 

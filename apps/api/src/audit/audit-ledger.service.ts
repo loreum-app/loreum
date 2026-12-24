@@ -52,8 +52,8 @@ import {
   relationshipPeriod,
 } from "../relationships/relationship-view";
 import {
-  findOverlappingMembership,
-  lockMembershipPair,
+  firstOverlapping,
+  lockMembershipPairs,
 } from "../relationships/relationship-writes";
 import {
   DescribableEntry,
@@ -74,6 +74,7 @@ import {
   isRenameableModel,
   isSourceModel,
   reindexSource,
+  reindexSources,
   RenameableModel,
   SourceModel,
 } from "../references/reference-index";
@@ -93,7 +94,9 @@ import {
   isReversible,
   LedgerModel,
   legacyMembershipSet,
+  captureEntitiesDeletedWith,
   lockRecord,
+  lockRecords,
   lockRenames,
   RecordSnapshot,
   restoreDeleted,
@@ -167,6 +170,16 @@ export interface LedgerWriter {
       newName?: string;
     },
   ): Promise<RecordSnapshot | null>;
+  /**
+   * For a delete that takes whole other records with it: locks them, and adds
+   * what their delete removes and clears to `before`, the capture of the
+   * record the entry is about. The entry and its undo then cover them all.
+   */
+  captureDeletedWith(
+    before: RecordSnapshot | null,
+    projectId: string,
+    entityIds: readonly string[],
+  ): Promise<void>;
   /**
    * Appends the entry. Resolves to the id of the group the entry belongs to
    * (its own id when it opens one or is a rename), or undefined when it
@@ -540,6 +553,17 @@ export class AuditLedgerService {
         return captureRecord(tx, ref, {
           dependents: purpose === "delete",
         });
+      },
+      captureDeletedWith: async (before, projectId, entityIds) => {
+        await assertWritable(projectId);
+        const refs = entityIds
+          .map((targetId) => ({ targetModel: "Entity", targetId }))
+          .sort(compareLockOrder);
+        await lockRecords(
+          tx,
+          refs.map((ref) => refOf(projectId, ref)),
+        );
+        if (before) await captureEntitiesDeletedWith(tx, before, entityIds);
       },
       record: async (input) => {
         await assertWritable(input.projectId);
@@ -1130,9 +1154,10 @@ export class AuditLedgerService {
         ref,
         ...conversationsOfCards(ref),
       ]);
-      for (const ref of locked.sort(compareLockOrder)) {
-        await lockRecord(tx, refOf(projectId, ref));
-      }
+      await lockRecords(
+        tx,
+        locked.sort(compareLockOrder).map((ref) => refOf(projectId, ref)),
+      );
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
         omit: { sequence: false },
@@ -2147,13 +2172,17 @@ async function lockRestoredMemberships(
       pairs.set(`${source}:${target}`, [source, target]);
     }
   }
-  for (const id of [...records].sort()) {
-    await lockRecord(tx, { projectId, model: "Relationship", targetId: id });
-  }
-  for (const key of [...pairs.keys()].sort()) {
-    const [source, target] = pairs.get(key)!;
-    await lockMembershipPair(tx, projectId, source, target);
-  }
+  await lockRecords(
+    tx,
+    [...records]
+      .sort()
+      .map((targetId) => ({ projectId, model: "Relationship", targetId })),
+  );
+  await lockMembershipPairs(
+    tx,
+    projectId,
+    [...pairs.keys()].sort().map((key) => pairs.get(key)!),
+  );
 }
 
 /**
@@ -2178,12 +2207,24 @@ async function assertRestoredMembershipsDontOverlap(
     orderBy: { id: "asc" },
   });
   const { mode } = await loadStatusCalendar(tx, projectId);
-  for (const membership of restored) {
-    const overlapping = await findOverlappingMembership(
-      tx,
+  const pairOf = (row: { sourceEntityId: string; targetEntityId: string }) =>
+    `${row.sourceEntityId}:${row.targetEntityId}`;
+  const ofPair = new Map<string, typeof restored>();
+  for (const membership of await tx.relationship.findMany({
+    where: {
       projectId,
-      membership.sourceEntityId,
-      membership.targetEntityId,
+      kind: "membership",
+      sourceEntityId: { in: restored.map((row) => row.sourceEntityId) },
+      targetEntityId: { in: restored.map((row) => row.targetEntityId) },
+    },
+    include: relationshipInclude,
+  })) {
+    const pair = pairOf(membership);
+    ofPair.set(pair, [...(ofPair.get(pair) ?? []), membership]);
+  }
+  for (const membership of restored) {
+    const overlapping = firstOverlapping(
+      ofPair.get(pairOf(membership)) ?? [],
       relationshipPeriod(membership, mode),
       membership.id,
       mode,
@@ -2278,19 +2319,22 @@ async function reindexRestored(
   projectId: string,
   restore: RecordSnapshot,
 ): Promise<void> {
-  const seen = new Set<string>();
+  const sources = new Map<SourceModel, Set<string>>();
   for (const rows of [restore.rows, restore.cascade]) {
     for (const [table, list] of Object.entries(rows)) {
       const source = SOURCE_TABLES[table as Table];
       if (!source || !list) continue;
       const [model, key] = source;
+      const ids = sources.get(model) ?? new Set();
+      sources.set(model, ids);
       for (const row of list) {
         const id = row[key];
-        if (typeof id !== "string" || seen.has(`${model}:${id}`)) continue;
-        seen.add(`${model}:${id}`);
-        await reindexSource(tx, projectId, model, id);
+        if (typeof id === "string") ids.add(id);
       }
     }
+  }
+  for (const [model, ids] of sources) {
+    if (ids.size) await reindexSources(tx, projectId, model, [...ids]);
   }
 }
 
