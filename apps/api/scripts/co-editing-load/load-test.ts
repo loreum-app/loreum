@@ -45,6 +45,31 @@ let tags = 0;
 const lengthOf = (index: number) =>
   index % 10 === 0 ? 40_000 : index % 3 === 0 ? 15_000 : 3_000;
 
+const paragraphs = (count: number, words: string) =>
+  Array.from({ length: count }, () => words).join("\n\n");
+
+/** Texts that a form replaces as a whole while they are open. */
+const REPLACED: [name: string, body: (letter: string) => string][] = [
+  ["3,000 short paragraphs", (letter) => paragraphs(3_000, letter)],
+  // Nearly as many as SHARED_DOCUMENT_LIMITS lets be opened.
+  ["5,900 short paragraphs", (letter) => paragraphs(5_900, letter)],
+  [
+    "97,500 characters of dialogue",
+    (letter) => paragraphs(3_900, `"${letter}, wait for the tide."`),
+  ],
+  [
+    "a table of 330 rows and 10 columns",
+    (letter) => {
+      const row = (cell: string) => `|${` ${cell} |`.repeat(10)}`;
+      const rows = Array.from({ length: 329 }, () =>
+        row(`${letter} salt road`),
+      );
+      return [row(letter), row("---"), ...rows].join("\n");
+    },
+  ],
+  ["6,500 short paragraphs", (letter) => paragraphs(6_500, letter)],
+];
+
 async function prepareReaders(): Promise<void> {
   const owner = await worlds.addPerson();
   const world = await worlds.addWorld(owner, "read-world");
@@ -292,9 +317,8 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   async replace() {
-    for (const paragraphs of [8_000, 24_000, 33_000]) {
-      const lines = (letter: string) =>
-        Array.from({ length: paragraphs }, () => letter).join("\n\n");
+    for (const [name, body] of REPLACED) {
+      const lines = (letter: string) => `${letter}\n\n${body(letter)}`;
       const owner = await worlds.addPerson();
       const world = await worlds.addWorld(owner, `world-${(tags += 1)}`);
       const writer = await addWriter(owner, world, lines("a"));
@@ -313,7 +337,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       );
       if (refused.status !== 201) {
         console.log(
-          `\n## ${paragraphs} paragraphs\nNot opened: ${refused.status} ${await refused.text()}`,
+          `\n## ${name}\nNot opened: ${refused.status} ${await refused.text()}`,
         );
         continue;
       }
@@ -349,7 +373,7 @@ const scenarios: Record<string, () => Promise<void>> = {
         };
       });
       await report(
-        `Replacing ${paragraphs} paragraphs in an open text`,
+        `Replacing ${name} in an open text`,
         [writer],
         seen,
         seen.result,

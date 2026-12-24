@@ -1905,7 +1905,7 @@ While `CO_EDITING_ENABLED` is off, the routes answer 404 and the socket doesn't 
 A text that can't be edited together answers 409 with one of these as `error`:
 
 - `schema_changed`: the page was built with another `schemaVersion`. Reload it, and merge nothing.
-- `too_complex`: the text can't be shown with formatting. Edit it in the record's form.
+- `too_complex`: the text can't be shown with formatting, or has too many paragraphs, list items, or table cells to be edited together. Edit it in the record's form.
 
 #### `POST /projects/:projectSlug/collab/page-tickets` - Built
 

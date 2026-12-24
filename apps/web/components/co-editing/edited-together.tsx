@@ -5,12 +5,14 @@ import { usePathname } from "next/navigation";
 import type { CollabModel, SecretSection } from "@loreum/types";
 import { useAuth } from "@/lib/auth-context";
 import { leftCopies, type TextPlace } from "@/lib/co-editing/kept-copies";
+import type { Ending } from "@/lib/co-editing/shared-text";
 import { clearDraft, readDraft } from "@/lib/drafts";
 import { useTellEditing } from "@/lib/live/live-page";
 import { useProject, useWritesTogether } from "@/lib/project-context";
 import { readableText, type SectionedText } from "@/lib/text-sections";
 import { SectionGrantsContext } from "../rich-text/secret-section";
 import { SectionEditButton } from "../workspace/section-edit";
+import { ENDINGS } from "./messages";
 import { TogetherLoader } from "./together-loader";
 import { WordsPanel } from "./words-panel";
 
@@ -83,10 +85,31 @@ interface Props {
  */
 export function EditedTogether({ text, form, ...props }: Props) {
   const together = useWritesTogether();
-  const [usesForm, setUsesForm] = useState(false);
-  if (!text || !together || usesForm) return form(usesForm);
+  const [inForm, setInForm] = useState<{ because?: Ending } | null>(null);
+  if (!text || !together) return form(false);
+  if (inForm)
+    return (
+      <>
+        <WhyInForm because={inForm.because} />
+        {form(true)}
+      </>
+    );
   return (
-    <Together {...props} text={text} onUseForm={() => setUsesForm(true)} />
+    <Together
+      {...props}
+      text={text}
+      onUseForm={(because) => setInForm({ because })}
+    />
+  );
+}
+
+/** Says above the form why the text can't be edited together. */
+export function WhyInForm({ because }: { because?: Ending }) {
+  if (!because) return null;
+  return (
+    <p role="status" className="mb-3 rounded-lg border px-3 py-2.5 text-sm">
+      {ENDINGS[because]}
+    </p>
   );
 }
 
@@ -112,7 +135,7 @@ function Together({
   children,
 }: Omit<Props, "text" | "form"> & {
   text: RecordText;
-  onUseForm: () => void;
+  onUseForm: (because?: Ending) => void;
 }) {
   const userId = useAuth().user?.id;
   const place = useTextPlace(text, title);
@@ -196,7 +219,9 @@ function Together({
               })
             }
             // The form opens with the text as it is now.
-            onUseForm={() => void reloaded().then(onUseForm)}
+            onUseForm={(because) =>
+              void reloaded().then(() => onUseForm(because))
+            }
           />
         </SectionGrantsContext.Provider>
       ) : (

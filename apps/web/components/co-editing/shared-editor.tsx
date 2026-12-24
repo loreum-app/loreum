@@ -230,8 +230,9 @@ export function SharedEditor({
               className="border-t px-3 py-1.5 text-xs text-destructive"
             >
               Your last changes can&apos;t be saved, because the text is too
-              complex: it has too many lists or quotes inside one another, or
-              too large a table. Make it simpler to go on.
+              complex: it has too many paragraphs, too many lists or quotes
+              inside one another, or too large a table. Make it simpler to go
+              on.
             </p>
           )}
         </>

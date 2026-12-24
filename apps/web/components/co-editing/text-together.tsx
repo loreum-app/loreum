@@ -40,8 +40,11 @@ export interface TextTogetherProps {
    * closes the text without waiting for that.
    */
   onDone?: () => void;
-  /** Goes on in the record's own form. */
-  onUseForm: () => void;
+  /**
+   * Goes on in the record's own form; `because` is why the text can't be
+   * edited together, when that is the reason.
+   */
+  onUseForm: (because?: Ending) => void;
 }
 
 /** How long Done waits for the server before it says what is missing. */
@@ -96,8 +99,8 @@ export function TextTogether({
     useForm.current = onUseForm;
   });
   useEffect(() => {
-    if (formTakesOver) useForm.current();
-  }, [formTakesOver]);
+    if (formTakesOver) useForm.current(ending);
+  }, [formTakesOver, ending]);
 
   const finish = useCallback(async () => {
     if (!onDone) return;
@@ -155,7 +158,7 @@ export function TextTogether({
           ending={ending}
           place={place}
           onReopen={reopen}
-          onUseForm={() => leave(onUseForm)}
+          onUseForm={() => leave(() => onUseForm(ending ?? undefined))}
         />
       ) : open ? (
         <>
@@ -193,7 +196,7 @@ export function TextTogether({
           message={openingMessage(state).text}
           stuck={openingMessage(state).problem}
           onRetry={text.connectNow}
-          onUseForm={() => leave(onUseForm)}
+          onUseForm={() => leave(() => onUseForm(ending ?? undefined))}
         />
       )}
 

@@ -376,6 +376,41 @@ describe("Storing texts that are written together", () => {
       await eventually(() => expect(saves(hers)).toBeGreaterThan(0));
     });
 
+    it("keeps the words of a text that grows past what can be edited together, also after everyone left, and saves it once it is shorter", async () => {
+      const tides = await addTides("Start.");
+      const hers = await open(tides);
+      typeAfter(hers.document, "Start", "ed");
+      hers.document.transact(() => {
+        for (let i = 0; i < 6_000; i += 1) {
+          addBlock(hers.document, paragraph(`Wave ${i}.`));
+        }
+      });
+      const tooMany = {
+        type: "unsaved",
+        reason: "too_complex",
+        message:
+          "The text has too many paragraphs, list items, or table cells to be edited together. Make it shorter to save it.",
+      };
+      const told = (room: CollabRoomTab) =>
+        eventually(() =>
+          expect(room.notices).toContainEqual(expect.objectContaining(tooMany)),
+        );
+      await told(hers);
+      expect(await storedContent()).toBe("Start.");
+      hers.tab.leave();
+      await eventually(() => expect(blue.module.get(CollabRooms).size).toBe(0));
+
+      const again = await open(tides);
+      await told(again);
+      expect(blocksOf(again.document)).toEqual([
+        "Started.",
+        ...Array.from({ length: 6_000 }, (_, i) => `Wave ${i}.`),
+      ]);
+      again.document.getXmlFragment(COLLAB_FRAGMENT).delete(2, 5_999);
+
+      await becomes(text("Started.", "Wave 0."));
+    });
+
     it("repairs what is typed while a save is running", async () => {
       const tides = await addTides(text("Start.", "- one\n- two"));
       const { documents, room, live } = await openDirectly(tides);

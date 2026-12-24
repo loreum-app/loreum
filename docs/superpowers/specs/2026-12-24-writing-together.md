@@ -114,18 +114,18 @@ After commit the ledger publishes the changed record on Redis (`RecordChanges`),
 5. **Keep reading tables the same way.** `parseMarkdown` decides from the size of the text and its sections whether tables are shown as tables, and returns the decision as `tables` in the snapshot. Store it when the document is created, and pass it to every later `parseMarkdown` for that document. Otherwise a text that grows past the limit would turn its tables into lines while authors type in them.
 6. **Store only what can be opened again.** `serializeMarkdown` can write a text that `parseMarkdown` refuses, such as one whose tables have more than 15,000 `|` characters, or one nested too deeply. Every later save would then fail. Before storing, call `assertParseable(text, sections, { tables })` with the stored `tables`. It throws `too-complex` with a message that says what is too much. When it throws, keep the state in `unsavedState`, don't save, and send the authors the message; the next save that passes holds everything.
 7. **Handle `RichTextError`** by its `reason`:
-   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 50,000 elements and texts or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state in `unsavedState`, don't save, and tell the authors ("unsaved"). If an outside write makes the text too complex, keep the state the same way and close the room; the next ticket request answers `too_complex`.
+   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 12,000 elements and texts, about 6,000 short paragraphs, or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state in `unsavedState`, don't save, and tell the authors ("unsaved"). If an outside write makes the text too complex, keep the state the same way and close the room; the next ticket request answers `too_complex`.
    - `damaged` after a repair: the document has content in a place where no author's editor can put it. The merges covered by the tests never lead to this, but a client that writes invalid content does. The room checks each change when it arrives (`unreadable-content.ts`), deletes what the sender added of this kind, and closes only the sender's socket, so that what others type is not set aside. If such content still reaches a save, close the room, keep the state for recovery, and start a new `epoch` from the saved text.
    - `damaged` while saving: a section has no valid id, or two have the same. Repair the document and save again.
    - `unknown-content`: a later release wrote it. Refuse to open the document, and never repair it. An open one is kept in `unsavedState` under its epoch, and its room closes. From a client, it is removed on arrival like the content above.
 
 **`CHANGE_VERSION`** in `packages/rich-text/src/shared-copy.ts` is part of what identifies the changes of repairs and outside writes. Increase it whenever either does something different for the same document. Otherwise two releases that run during a deploy make different changes under one identity, and their documents no longer agree.
 
-Replacing very many blocks in one write is slow inside Yjs, on the server and in each browser: about 1 s for 8,000 short paragraphs and 10 s for 33,000. Prose of 85,000 characters with a rename on every line takes 0.2 s.
+Replacing very many blocks in one write is slow inside Yjs, on the server and in each browser: 0.6 s for 5,900 short paragraphs, 0.9 s for 8,000, and 4.6 s for 24,000. The limit of 12,000 elements keeps that pause at about half a second. The limit applies when a text is opened and when it is saved, so a client can still send more into an open text, up to the size limit of its room. Prose of 85,000 characters with a rename on every line takes 0.2 s.
 
 **What an outside write keeps.** Blocks are matched by content, and sections only by id, so words typed at the same moment stay in the block and section where they were typed. A block that the outside write removes takes the words typed in it at that moment with it; the browser of the person who typed them offers them to be copied, because no history entry has them. A block that is moved, or turned into another kind of block, counts as removed and added. Empty paragraphs are left alone, because Markdown can't hold them. When a write shortens a run of equal blocks, such as empty rows or list items, the last ones are removed, because authors fill them from the top. A block without words is reused for new content in its place, so that words typed in it stay in the text. In the browser, the editor knows which of the equal blocks was deleted.
 
-**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. A table beyond that is kept as written, in one block. In a text that has more than 10,000 `|` characters together with its sections, tables are shown as plain lines, and an edit leaves the other lines as they were. A document that was opened with tables keeps them up to 15,000. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
+**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. Several authors can write together in about 3,900 of them, because each cell is three elements. A table beyond that is kept as written, in one block. In a text that has more than 10,000 `|` characters together with its sections, tables are shown as plain lines, and an edit leaves the other lines as they were. A document that was opened with tables keeps them up to 15,000. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
 
 **Editor changes:**
 
@@ -229,17 +229,20 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 
 **Load test.** `ops/test/co-editing-load.sh`, measured on 2026-12-24 with the production build on 6 cores shared by the API, Postgres, and Redis, and simulated authors who typed without a break. The targets are 2 s from the last key to saved, no word unsaved for more than 10 s, and 20 s to stop. Times are the median and the 95th percentile. "Requests" are ordinary ones that people made meanwhile.
 
-| Case                                       | Last key to saved | Oldest unsaved word | Longest pause | Memory | Requests      |
-| ------------------------------------------ | ----------------- | ------------------- | ------------- | ------ | ------------- |
-| 50 texts, one author each                  | 2.1 / 2.5 s       | 5.9 / 8.3 s         | 28 ms         | 0.8 GB | 29 / 83 ms    |
-| 100 texts                                  | 2.2 / 3.1 s       | 6.2 / 8.5 s         | 78 ms         | 0.8 GB | 51 / 149 ms   |
-| 200 texts                                  | 8.1 / 9.4 s       | 11.6 / 15.2 s       | 96 ms         | 1.1 GB | 100 / 307 ms  |
-| 200 texts, before connections were limited | 10.0 / 12.5 s     | up to 19.3 s        | 199 ms        | 1.1 GB | 12.2 / 18.5 s |
-| 10 people in one text                      | 5.6 / 8.5 s       | 9.1 / 11.4 s        | 112 ms        | 1.1 GB | 20 / 44 ms    |
-| 97,000 characters of prose, 2 authors      | 3.0 / 7.7 s       | 7.7 / 9.4 s         | 23 ms         | 0.7 GB | 20 / 43 ms    |
-| 97,000 characters of dense formatting      | 4.0 / 7.9 s       | 9.1 / 10.8 s        | 79 ms         | 0.7 GB | 20 / 44 ms    |
-| A form replaces 8,000 paragraphs           | 3.9 s             | 7.1 s               | 0.9 s         | 0.8 GB | 22 ms / 1.2 s |
-| A form replaces 24,000 paragraphs          | 9.4 s             | 26.6 s              | 4.6 s         | 1.1 GB | 37 ms / 8.0 s |
+| Case                                          | Last key to saved | Oldest unsaved word | Longest pause | Memory | Requests      |
+| --------------------------------------------- | ----------------- | ------------------- | ------------- | ------ | ------------- |
+| 50 texts, one author each                     | 2.1 / 2.5 s       | 5.9 / 8.3 s         | 28 ms         | 0.8 GB | 29 / 83 ms    |
+| 100 texts                                     | 2.2 / 3.1 s       | 6.2 / 8.5 s         | 78 ms         | 0.8 GB | 51 / 149 ms   |
+| 200 texts                                     | 8.1 / 9.4 s       | 11.6 / 15.2 s       | 96 ms         | 1.1 GB | 100 / 307 ms  |
+| 200 texts, before connections were limited    | 10.0 / 12.5 s     | up to 19.3 s        | 199 ms        | 1.1 GB | 12.2 / 18.5 s |
+| 10 people in one text                         | 5.6 / 8.5 s       | 9.1 / 11.4 s        | 112 ms        | 1.1 GB | 20 / 44 ms    |
+| 97,000 characters of prose, 2 authors         | 3.0 / 7.7 s       | 7.7 / 9.4 s         | 23 ms         | 0.7 GB | 20 / 43 ms    |
+| 97,000 characters of dense formatting         | 4.0 / 7.9 s       | 9.1 / 10.8 s        | 79 ms         | 0.7 GB | 20 / 44 ms    |
+| A form replaces 5,900 paragraphs              | 3.5 s             | 5.7 s               | 0.4 s         | 0.6 GB | 24 / 185 ms   |
+| A form replaces 97,500 characters of dialogue | 3.4 s             | 7.9 s               | 0.3 s         | 0.7 GB | 21 / 130 ms   |
+| A form replaces a table of 3,300 cells        | 3.8 s             | 6.0 s               | 0.3 s         | 0.8 GB | 20 / 143 ms   |
+| 8,000 paragraphs, over the limit              | 3.9 s             | 7.1 s               | 0.9 s         | 0.8 GB | 22 ms / 1.2 s |
+| 24,000 paragraphs, over the limit             | 9.4 s             | 26.6 s              | 4.6 s         | 1.1 GB | 37 ms / 8.0 s |
 
 | Case                                                     | Result                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -247,9 +250,9 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 | 200 connections lost at once                             | back after 7.3 s, the last after 19.3 s; requests 490 ms / 3.2 s                          |
 | Switch between two processes, 100 texts, 30 open in both | everyone back after 12.4 s, the last after 16.1 s                                         |
 | 12 rounds of 100 texts opened, written in, and closed    | heap 142 MB after the 2nd round and 149 MB after the last, resident memory 826 and 839 MB |
-| 33,000 paragraphs                                        | not opened for writing together, because they exceed 50,000 elements                      |
+| 6,500 paragraphs                                         | not opened for writing together, because they exceed 12,000 elements                      |
 
-No word was lost or stored twice in any case. In a text with several authors, the others go on typing after someone's last key, so it is saved at the 10 s limit. One process keeps to the targets with about 100 texts written in without a break. Beyond that the queries of the saves use all of its main thread. The pause of a replacement is Yjs' cleanup of the many deleted blocks, whose time grows with the square of their number.
+No word was lost or stored twice in any case. In a text with several authors, the others go on typing after someone's last key, so it is saved at the 10 s limit. One process keeps to the targets with about 100 texts written in without a break. Beyond that the queries of the saves use all of its main thread. The pause of a replacement is Yjs' cleanup of the many deleted blocks, whose time grows with the square of their number. The two cases over the limit were measured before it was lowered, and are the reason for it.
 
 ## 12. Work packages
 

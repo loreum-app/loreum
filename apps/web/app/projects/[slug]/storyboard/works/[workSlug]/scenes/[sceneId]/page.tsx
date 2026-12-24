@@ -50,7 +50,11 @@ import {
   useWritesTogether,
 } from "@/lib/project-context";
 import { cn } from "@/lib/utils";
-import { useTextPlace } from "@/components/co-editing/edited-together";
+import {
+  useTextPlace,
+  WhyInForm,
+} from "@/components/co-editing/edited-together";
+import type { Ending } from "@/lib/co-editing/shared-text";
 import type { TextTogetherProps } from "@/components/co-editing/text-together";
 import { TogetherLoader } from "@/components/co-editing/together-loader";
 import { WordsPanel } from "@/components/co-editing/words-panel";
@@ -111,8 +115,11 @@ export default function WriteScenePage() {
   const readOnly = useWorldReadOnly();
   const writesTogether = useWritesTogether();
   // The scene whose text can't be written together, so it has Save.
-  const [formSceneId, setFormSceneId] = useState<string | null>(null);
-  const together = writesTogether && formSceneId !== params.sceneId;
+  const [inForm, setInForm] = useState<{
+    sceneId: string;
+    because?: Ending;
+  } | null>(null);
+  const together = writesTogether && inForm?.sceneId !== params.sceneId;
   const [togetherWords, setTogetherWords] = useState<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const base = `/projects/${params.slug}/storyboard`;
@@ -628,24 +635,29 @@ export default function WriteScenePage() {
                   scene={scene}
                   onWordCount={setTogetherWords}
                   onSaved={() => void reloadText().catch(() => {})}
-                  onUseForm={() => {
+                  onUseForm={(because) => {
                     // The form opens with the text as it is now.
                     void reloadText()
                       .catch(() => {})
-                      .then(() => setFormSceneId(scene.id));
+                      .then(() => setInForm({ sceneId: scene.id, because }));
                   }}
                 />
               </div>
             ) : (
-              <ReferenceTextarea
-                projectSlug={params.slug}
-                aria-label={manuscriptLabel(title)}
-                value={text}
-                onValueChange={setText}
-                rows={MANUSCRIPT_ROWS}
-                placeholder={MANUSCRIPT_PLACEHOLDER}
-                className={cn("mt-6", MANUSCRIPT_CLASSES)}
-              />
+              <div className="mt-6">
+                {inForm?.sceneId === scene.id && (
+                  <WhyInForm because={inForm.because} />
+                )}
+                <ReferenceTextarea
+                  projectSlug={params.slug}
+                  aria-label={manuscriptLabel(title)}
+                  value={text}
+                  onValueChange={setText}
+                  rows={MANUSCRIPT_ROWS}
+                  placeholder={MANUSCRIPT_PLACEHOLDER}
+                  className={MANUSCRIPT_CLASSES}
+                />
+              </div>
             )}
             <nav
               aria-label="Scenes"
