@@ -67,7 +67,7 @@ import {
   EntryDescription,
   entityRefValues,
 } from "./describe-entry";
-import { referenceKey, splitTarget } from "@loreum/references";
+import { referenceKey } from "@loreum/references";
 import {
   isPrefixSafeTypeName,
   isReferenceSafeName,
@@ -76,7 +76,10 @@ import {
 } from "../references/name-rules";
 import {
   isRenameableModel,
+  interpret,
   isSourceModel,
+  loadPrefixes,
+  type ProjectPrefixes,
   reindexSource,
   RenameableModel,
   SourceModel,
@@ -94,13 +97,13 @@ import {
   deleteCreated,
   expandStored,
   isOutlineModel,
+  grantsOfDeleted,
   isReversible,
   LedgerModel,
-  LeftOut,
-  leftOutData,
   legacyMembershipSet,
   lockRecord,
   lockRenames,
+  mergeRows,
   RecordSnapshot,
   recordsOfGrants,
   restoreDeleted,
@@ -110,10 +113,11 @@ import {
   Table,
   tryLockRenames,
   Tx,
+  unsharedData,
   updateViews,
   viewOf,
 } from "./record-snapshot";
-import { planUnsharing, sharingNotice } from "./section-unsharing";
+import { NOTHING_UNSHARED, planUnsharing } from "./undo-unsharing";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -1043,10 +1047,11 @@ export class AuditLedgerService {
           names.to !== null &&
           referenceKey(names.from) !== referenceKey(names.to),
       );
+    const prefixes = await loadPrefixes(this.prisma, projectId);
     const isRewrite = (row: (typeof group)[number]) =>
       rename !== undefined &&
       row.operation === "UPDATE" &&
-      isLinkRewrite(row, rename);
+      isLinkRewrite(row, rename, prefixes);
     const allowed =
       edits.length > 0 &&
       group.every(
@@ -1067,11 +1072,11 @@ export class AuditLedgerService {
    * first entry of an operation (a rename) also reverses the rest of it (the
    * reference rewrites); every part is checked before anything changes.
    *
-   * A secret section that gets earlier words back, or comes back after it was
-   * deleted, is shared with nobody (see planUnsharing). Who a grant reaches
-   * changes over time (a player joins, or is given a character), so it doesn't
-   * say who could read the older words. An UNDO entry can't be undone, so only
-   * an author sharing the section again lets anyone read them.
+   * Something secret that gets earlier words back, or comes back after it was
+   * deleted, is shared with nobody (see planUnsharing). An UNDO entry can't be
+   * undone, so only an author sharing it again lets anyone read it. A player's
+   * undo leaves all sharing as it is: they undo only their own edits to a
+   * character they read in full, and could type the same words again.
    *
    * The returned `notices` tell the person what the undo left out.
    */
@@ -1111,11 +1116,24 @@ export class AuditLedgerService {
       });
       if (!entry) throw new NotFoundException("Ledger entry not found");
       assertUndoable(entry);
-      const { losing } = await planUnsharing(
-        tx,
-        withRestoreData([...(await undoneWith(tx, entry)), entry]),
-      );
-      return { notices: sharingNotice(losing, "will") };
+      const entries = withRestoreData([
+        ...(await undoneWith(tx, entry)),
+        entry,
+      ]);
+      const plan = await planUnsharing(tx, entries);
+      const notices = plan.notices("will");
+      for (const deleted of entries) {
+        if (deleted.operation !== "DELETE" || !deleted.restore) continue;
+        const { rows, cascade } = deleted.restore;
+        const grants = await grantsOfDeleted(
+          tx,
+          deleted,
+          mergeRows(rows, cascade),
+          plan.unshared,
+        );
+        notices.push(...grants.notices);
+      }
+      return { notices: [...new Set(notices)] };
     });
   }
 
@@ -1216,19 +1234,33 @@ export class AuditLedgerService {
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
       }
-      // Decided for the whole undo: of a batch that changed a section twice,
-      // only the words it ends with count.
-      const { unshared, losing } = await planUnsharing(
-        tx,
-        withRestoreData([...group, entry]),
-      );
-      const notices = sharingNotice(losing, "did");
+      const plan =
+        viewer.role === "PLAYER"
+          ? NOTHING_UNSHARED
+          : await planUnsharing(tx, withRestoreData([...group, entry]));
+      const notices = plan.notices("did");
       for (const member of group) {
-        const { leftOut } = await reverseEntry(tx, member, actor, unshared);
-        notices.push(...leftOut.notices);
+        const { notShared } = await reverseEntry(
+          tx,
+          member,
+          actor,
+          plan.unshared,
+        );
+        notices.push(...notShared);
       }
-      const undone = await reverseEntry(tx, entry, actor, unshared);
-      notices.push(...undone.leftOut.notices);
+      const undone = await reverseEntry(tx, entry, actor, plan.unshared);
+      notices.push(...undone.notShared);
+      if (plan.unshared.size) {
+        await tx.ledgerEntry.update({
+          where: { id: undone.entry.id },
+          data: {
+            restoreData: json(
+              unsharedData(refOf(projectId, entry), plan.unshared),
+            ),
+          },
+          select: { id: true },
+        });
+      }
       return { ...undone.entry, notices: [...new Set(notices)] };
     });
   }
@@ -2006,6 +2038,7 @@ function nameOfView(data: unknown): string | null {
 function isLinkRewrite(
   entry: { targetModel: string; beforeData: unknown; afterData: unknown },
   rename: { from: string; to: string },
+  prefixes: ProjectPrefixes,
 ): boolean {
   if (!isSourceModel(entry.targetModel)) return false;
   const before = entry.beforeData as Record<string, unknown> | null;
@@ -2015,9 +2048,7 @@ function isLinkRewrite(
   // Each link to either name reads "[[@]]", keeping its shown text.
   const sameLinks = (text: string) =>
     text.replace(LINK, (link: string, target: string, shown = "") =>
-      names.has(referenceKey(splitTarget(target).name))
-        ? `[[@${shown}]]`
-        : link,
+      names.has(interpret(target, prefixes).key) ? `[[@${shown}]]` : link,
     );
   const normalized = (value: unknown): unknown =>
     typeof value === "string"
@@ -2050,8 +2081,7 @@ function nameIn(data: unknown): string | null {
 
 /**
  * Reverses one entry: appends its UNDO entry, claims it, and restores, leaving
- * the sections in `unshared` shared with nobody. The UNDO entry keeps the
- * grants it left out.
+ * the things in `unshared` shared with nobody (see planUnsharing).
  */
 async function reverseEntry(
   tx: Tx,
@@ -2090,7 +2120,7 @@ async function reverseEntry(
   }
 
   const restore = restoreOf(entry);
-  let leftOut: LeftOut = { grants: [], notices: [] };
+  let notShared: string[] = [];
   switch (entry.operation) {
     case "CREATE":
       await deleteCreated(tx, current);
@@ -2102,12 +2132,12 @@ async function reverseEntry(
         if (isLegacyMembershipEdit(entry, restore)) {
           await assertLegacyMembershipsUnchanged(tx, entry, restore!);
         }
-        leftOut.grants = await restoreUpdated(tx, entry, restore!, unshared);
+        await restoreUpdated(tx, entry, restore!, unshared);
         await recordUndoneRename(tx, entry, current);
       }
       break;
     case "DELETE":
-      leftOut = await restoreDeleted(tx, entry, restore!, unshared);
+      notShared = await restoreDeleted(tx, entry, restore!, unshared);
       break;
   }
   await assertRestoredMembershipsDontOverlap(
@@ -2129,16 +2159,10 @@ async function reverseEntry(
   );
   const undone = await tx.ledgerEntry.update({
     where: { id: undoEntry.id },
-    data: {
-      beforeData: json(beforeView),
-      afterData: json(afterView),
-      ...(leftOut.grants.length && {
-        restoreData: json(leftOutData(ref, leftOut.grants)),
-      }),
-    },
+    data: { beforeData: json(beforeView), afterData: json(afterView) },
     omit: { restoreData: true },
   });
-  return { entry: undone, leftOut };
+  return { entry: undone, notShared };
 }
 
 /** An entry's restore data, with the fields stored only in its view put back. */

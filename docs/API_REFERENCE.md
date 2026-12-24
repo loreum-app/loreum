@@ -1600,13 +1600,13 @@ One entry, in the shape above. A player gets 404 for an entry that isn't theirs.
 
 Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights.
 
-A secret section that gets other words back, or comes back after it or its record was deleted, is shared with nobody until an author shares it again. A section whose words stay the same keeps its sharing; the old name that the undo of a rename puts back in a link doesn't count as other words. An undo can't be undone, so nothing but sharing the section again brings its sharing back.
+Something secret that a grant can be about (a record, or one of its other names, status changes, or secret sections) is shared with nobody after an undo gives it earlier words back, or brings it back after a delete, until an author shares it again. What it says includes names, texts, field values, dates, and links to other records; positions, order, colors, and `secrets` don't count. It keeps its sharing when an undo leaves its words the same; the old name that the undo of a rename puts back in a link doesn't count as other words. Undoing an older change of who knows it doesn't share it again either. A player's own undo leaves all sharing as it is. An undo can't be undone, so nothing but sharing it again brings its sharing back.
 
-The response also has `notices`, one sentence for each thing the undo didn't share with players again: the sections above, and, for the undo of a character's delete, a record whose sharing was undone since the delete and a secret section whose words may have changed since.
+The response also has `notices`: sentences that name what the undo left shared with nobody, up to five records in each, and what the undo of a character's delete didn't share with that character again, because sharing it was undone since the delete or its words may have changed.
 
 #### `GET /projects/:projectSlug/history/:id/undo` - Built
 
-What undoing the entry would do now, as `{ notices }`: a sentence that says how many secret sections would get their earlier words back and be shared with nobody, or an empty list. It changes nothing. An entry that is an undo or can't be undone gets 400, and one already undone 409. A player always gets an empty list.
+What undoing the entry would do now, as `{ notices }`: the sentences the undo would answer with, in the future tense, or an empty list. It changes nothing. An entry that is an undo or can't be undone gets 400, and one already undone 409. A player always gets an empty list.
 
 ---
 

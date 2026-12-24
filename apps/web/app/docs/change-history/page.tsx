@@ -75,11 +75,12 @@ export default function ChangeHistoryDocsPage() {
         record of what happened stays complete.
       </P>
       <P>
-        When an undo gives a secret section its earlier words back, or brings
-        back a deleted one, Loreum shares that section with nobody until you
-        share it again. Someone may have joined your world or been given a
-        character since those words were written. Loreum tells you before you
-        confirm and after the undo.
+        When an undo gives something secret its earlier words back, or brings it
+        back after you deleted it, Loreum shares it with nobody until you share
+        it again. This applies to secret sections, secret names and status
+        changes, and whole secret records. Someone may have joined your world or
+        been given a character since those words were written. Loreum tells you
+        what is affected before you confirm and after the undo.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

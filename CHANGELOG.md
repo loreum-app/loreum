@@ -4,7 +4,9 @@
 
 ### Fixes
 
-- When an undo brings back older words of a secret section, only you and your co-authors can read it until you share it again.
+- When an undo brings back something secret or its older words, only you and your co-authors can read it until you share it again.
+- Undo names the secrets it stops sharing.
+- A player can undo renaming their character to a name with a colon.
 
 ## [0.16.3] - 2026-12-24
 

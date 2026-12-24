@@ -795,9 +795,13 @@ describe("Who knows what (integration)", () => {
     });
 
     it("restores a deleted record's lost start as lost", async () => {
-      await setKnowledge("lore", loreId, [
-        toKael({ from: { eventId: siege } }),
-      ]);
+      // A secret record would come back known to nobody.
+      await setKnowledge(
+        "lore",
+        loreId,
+        [toKael({ from: { eventId: siege } })],
+        false,
+      );
       await deleteAsOldRelease(siege);
       await as(owner, "delete", world("/lore/the-betrayal")).expect((res) =>
         expect(res.status).toBeLessThan(300),
@@ -806,6 +810,7 @@ describe("Who knows what (integration)", () => {
       await undoLatest(loreId);
 
       expect(await theGrant()).toMatchObject({ from: LOST, active: false });
+      await changeKnowledge("lore", loreId, { secret: true });
       expect(await loreStatus(mira)).toBe(404);
     });
   });
@@ -938,7 +943,7 @@ describe("Who knows what (integration)", () => {
       expect((await getKnowledge("lore", loreId)).grants).toEqual([]);
     });
 
-    it("keeps later reveals when an edit of an other name before them is undone", async () => {
+    it("keeps the reveals of an other name when an edit that added another one is undone", async () => {
       await as(owner, "patch", world("/entities/sena"))
         .send({ names: [{ name: "The Gray Knife", secret: true }] })
         .expect(200);
@@ -948,7 +953,10 @@ describe("Who knows what (integration)", () => {
       await setKnowledge("name", name.id, [toKael()]);
       await as(owner, "patch", world("/entities/sena"))
         .send({
-          names: [{ id: name.id, name: "The Pale Knife", secret: true }],
+          names: [
+            { name: "Sen" },
+            { id: name.id, name: "The Gray Knife", secret: true },
+          ],
         })
         .expect(200);
 
@@ -958,7 +966,7 @@ describe("Who knows what (integration)", () => {
       expect(grants.map((grant) => grant.character?.name)).toEqual(["Kael"]);
     });
 
-    it("brings back who knew a deleted record when the deletion is undone", async () => {
+    it("brings back a deleted secret record known to nobody when the deletion is undone", async () => {
       await setKnowledge("lore", loreId, [toKael({ note: "Overheard." })]);
       await as(owner, "delete", world("/lore/the-betrayal")).expect((res) =>
         expect(res.status).toBeLessThan(300),
@@ -967,10 +975,8 @@ describe("Who knows what (integration)", () => {
 
       await undoLatest(loreId);
 
-      expect((await getKnowledge("lore", loreId)).grants).toMatchObject([
-        { character: { id: kaelId }, note: "Overheard." },
-      ]);
-      expect(await loreStatus(mira)).toBe(200);
+      expect((await getKnowledge("lore", loreId)).grants).toEqual([]);
+      expect(await loreStatus(mira)).toBe(404);
     });
 
     describe("when sharing changed since", () => {
@@ -1027,7 +1033,7 @@ describe("Who knows what (integration)", () => {
           .expect(200);
         const reveal = await setKnowledge("lore", loreId, [toKael()]);
         await as(owner, "patch", world("/lore/the-betrayal"))
-          .send({ content: "The duke sold the city twice." })
+          .send({ tags: ["betrayal"] })
           .expect(200);
         const { id: edit } = await prisma.ledgerEntry.findFirstOrThrow({
           where: { projectId, targetId: loreId },
@@ -1053,7 +1059,7 @@ describe("Who knows what (integration)", () => {
       });
     });
 
-    it("brings back what a deleted character knew, and who knew their relationships, when the deletion is undone", async () => {
+    it("brings back what a deleted character knew, but not who knew the character and its relationships, when the deletion is undone", async () => {
       const bond = await make("/relationships", {
         sourceEntitySlug: "kael",
         targetEntitySlug: "sena",
@@ -1074,12 +1080,8 @@ describe("Who knows what (integration)", () => {
       expect((await getKnowledge("lore", loreId)).grants).toMatchObject([
         { character: { id: kaelId } },
       ]);
-      expect((await getKnowledge("relationship", bond)).grants).toMatchObject([
-        { audience: "ALL_PLAYERS" },
-      ]);
-      expect((await getKnowledge("entity", kaelId)).grants).toMatchObject([
-        { character: { id: kaelId } },
-      ]);
+      expect((await getKnowledge("relationship", bond)).grants).toEqual([]);
+      expect((await getKnowledge("entity", kaelId)).grants).toEqual([]);
     });
 
     it.each<[string, () => KnowledgeGrantInput[]]>([
@@ -1309,7 +1311,10 @@ describe("Who knows what (integration)", () => {
         });
         expect([createEntries, changeEntries]).toEqual([1, 2]);
         expect(changed).toEqual([tomasId]);
-        expect(await grantsOf(kind, id)).toEqual(["Kael"]);
+        // The article gets its earlier text back; the others had none.
+        expect(await grantsOf(kind, id)).toEqual(
+          kind === "lore" ? [] : ["Kael"],
+        );
         const [field, value] = Object.entries(change)[0]!;
         const read = await as(owner, "get", world(address(id)));
         if (read.status === 200) expect(read.body[field]).not.toBe(value);

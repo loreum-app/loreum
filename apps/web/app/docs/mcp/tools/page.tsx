@@ -379,7 +379,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "undo_change",
         access: "write",
         summary:
-          "Undo one history entry, as the history page does, with the same rules: a change made to the record afterwards has to be undone first. Undoing a write tool call undoes all of it. The result says when a secret section got its earlier words back and is shared with nobody until you share it again.",
+          "Undo one history entry, as the history page does, with the same rules: a change made to the record afterwards has to be undone first. Undoing a write tool call undoes all of it. The result names anything secret that got its earlier words back and is shared with nobody until you share it again.",
       },
       {
         name: "delete",

@@ -411,6 +411,26 @@ describe("What players can derive (integration)", () => {
   });
 
   describe("undoing a rename", () => {
+    it("is allowed when the new name has a colon that isn't after a kind of record", async () => {
+      await as(owner, "post", world("/lore"))
+        .send({ title: "Harbor", content: "Ask [[Kael]]." })
+        .expect(201);
+      await as(player, "patch", world("/entities/kael"))
+        .send({ name: "Unit 7: Sable" })
+        .expect(200);
+      const rename = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, targetId: kaelId, operation: "UPDATE" },
+        orderBy: { sequence: "desc" },
+      });
+
+      await as(player, "post", world(`/history/${rename.id}/undo`)).expect(200);
+
+      const harbor = await prisma.loreArticle.findFirstOrThrow({
+        where: { title: "Harbor" },
+      });
+      expect(harbor.content).toBe("Ask [[Kael]].");
+    });
+
     /** The player's rename of Kael, which rewrites the link in Vela. */
     async function renameKael() {
       await as(owner, "post", world("/entities"))
