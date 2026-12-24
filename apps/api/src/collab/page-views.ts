@@ -57,7 +57,7 @@ export class PageViews {
       const visibility = await viewer.visibility();
       const shown = await visibility.redact(await this.read(viewer, page));
       return createHash("sha256")
-        .update(JSON.stringify(shown, withoutEditTimes))
+        .update(JSON.stringify(shown, asShown))
         .digest("base64");
     } catch (error) {
       if (error instanceof NotFoundException) return null;
@@ -89,9 +89,12 @@ export class PageViews {
 }
 
 /**
- * A record's `updatedAt` also moves when only a part of it that the player
- * can't see was changed, so it doesn't count as a change of the page.
+ * Leaves out what differs without the page showing anything else, because it
+ * can come from a part that the player can't see. A record's `updatedAt` moves
+ * with every edit, and an empty text reads as null once it holds a hidden
+ * section.
  */
-function withoutEditTimes(key: string, value: unknown): unknown {
-  return key === "updatedAt" ? undefined : value;
+function asShown(key: string, value: unknown): unknown {
+  if (key === "updatedAt") return undefined;
+  return value === "" ? null : value;
 }

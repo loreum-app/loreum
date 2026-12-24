@@ -26,6 +26,8 @@ import {
   type Session,
 } from "../test/world-members";
 import { CollabBus } from "./collab-bus";
+import { CollabRooms } from "./collab-rooms";
+import { PageUpdates } from "./page-updates";
 import { PageViews } from "./page-views";
 
 const SECTION = newSectionId();
@@ -79,8 +81,10 @@ describe("Telling open pages to load again", () => {
     kaelPage = { page: { kind: "Entity", id: kael.id } };
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     tabs.closeAll();
+    // The next test empties the tables, which a page still being read locks.
+    await module.get(PageUpdates, { strict: false })["reading"];
     vi.restoreAllMocks();
   });
 
@@ -99,15 +103,18 @@ describe("Telling open pages to load again", () => {
       .expect(200);
 
   /**
-   * Runs `act` and waits until the server has read the player's page after
-   * it, so that a notice would have been sent.
+   * What the server tells open pages because of `act`. It reads the player's
+   * page once more after `act` is stored: a read it made earlier, such as for
+   * the records of the test's setup, may not have seen the change.
    */
-  async function afterPageIsRead(act: () => PromiseLike<unknown>) {
-    const read = vi.spyOn(module.get(PageViews, { strict: false }), "digest");
+  async function toldBecauseOf(act: () => PromiseLike<unknown>) {
+    const tell = vi.spyOn(module.get(CollabRooms, { strict: false }), "tell");
     await act();
+    const read = vi.spyOn(module.get(PageViews, { strict: false }), "digest");
+    module.get(PageUpdates, { strict: false }).worldChanged(projectId);
     await eventually(() => expect(read).toHaveBeenCalled());
     await Promise.all(read.mock.results.map(({ value }) => value));
-    read.mockRestore();
+    return tell.mock.calls.map(([, notice]) => notice);
   }
 
   describe("an author's page", () => {
@@ -163,8 +170,11 @@ describe("Telling open pages to load again", () => {
         () => change(`entities/${kael.slug}`, { secrets: "He did it." }).then(),
       ],
       [
-        "the authors' notes change",
-        () => change(`entities/${kael.slug}`, { notes: "Rewrite." }).then(),
+        "the voice notes, which only authors read, change",
+        () =>
+          change(`entities/${kael.slug}`, {
+            character: { voiceNotes: "Clipped." },
+          }).then(),
       ],
       [
         "a secret section is added to the text",
@@ -175,14 +185,23 @@ describe("Telling open pages to load again", () => {
           }).then(),
       ],
       [
+        "a text that was emptied gets a secret section",
+        async () => {
+          await change(`entities/${kael.slug}`, { description: "" });
+          await change(`entities/${kael.slug}`, {
+            description: sectionMarker(SECTION),
+            sections: [{ id: SECTION, field: "description", body: "Hidden." }],
+          });
+        },
+      ],
+      [
         "another record changes",
         () => create("lore", { title: "Tides", content: "Open." }),
       ],
     ])("is told nothing when %s", async (_what, act) => {
       const mira = await tabs.openPage(player, slug, kaelPage);
 
-      await afterPageIsRead(act);
-      expect(mira.changes).toBe(1);
+      expect(await toldBecauseOf(act)).toEqual([]);
 
       // The room still works: what the player may read arrives.
       await change(`entities/${kael.slug}`, { summary: "A sailor." });
