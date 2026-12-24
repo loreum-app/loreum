@@ -183,7 +183,7 @@ sequenceDiagram
 - A save merges the live document into the stored one under the record's lock, so two API processes can have one text open.
 - Text that can't be saved, such as one over the length limit, is stored apart from the saved text until a save fits. A document that can't be read is kept for recovery, and a new one starts from the saved text under another epoch.
 - A secret section that authors remove keeps its row, and who may read it, until the room closes, so that undoing the removal brings both back. No reader sees it meanwhile. A copied or pasted section gets a new id that nobody has access to.
-- `MarkdownThread` converts texts over 4,000 characters in a worker thread, because a long text would hold up every request for up to several seconds.
+- `MarkdownThread` parses, repairs and writes texts over 4,000 characters in a worker thread, because a long text would hold up every request for up to several seconds.
 - A document never keeps changes that build on ones it doesn't have, because Yjs would go through them again for every later change. The server drops them during a client's first sync, which repeats them, and closes the socket for a new sync after it.
 - `CollabLimits` holds the limits on messages, sockets, rooms, and document size.
 - When its blue/green slot stops being live, a process stores its texts and closes its sockets (see "Co-editing sockets" in DEPLOYMENT.md).
