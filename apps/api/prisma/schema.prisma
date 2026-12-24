@@ -1930,6 +1930,10 @@ model StoryFact {
   /// The other name keys this fact and those merged into it have had, for
   /// reading the words of history entries and of the previous release.
   formerNameKeys   String[]      @default([])
+  /// Whether a condition or outcome ever said that this yes/no fact is no. The
+  /// database then reads the previous release's "Has the key: no" as that.
+  /// Triggers set it, and nothing clears it.
+  saidNo           Boolean       @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt

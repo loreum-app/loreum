@@ -344,6 +344,7 @@ export class StoryFactsService {
               ...from.formerNameKeys,
             ]),
           ].filter((key) => key !== into.nameKey),
+          saidNo: into.saidNo || from.saidNo,
         },
       });
       const operationId = await ledger.record({

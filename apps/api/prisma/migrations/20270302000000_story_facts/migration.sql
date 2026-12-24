@@ -3,10 +3,10 @@
 -- writing them. The triggers at the end turn what it writes into uses.
 -- See docs/superpowers/specs/2026-12-24-story-facts-and-checker.md.
 --
--- The foreign keys and triggers lock projects, quest_nodes, quest_paths, and
--- conversation_lines. Without a limit, waiting for a long query would make
--- every later request on those tables wait too. On a timeout nothing is
--- changed.
+-- The foreign keys and triggers lock projects, quest_nodes, quest_paths,
+-- conversation_lines, and ledger_entries. Without a limit, waiting for a long
+-- query would make every later request on those tables wait too. On a timeout
+-- nothing is changed.
 
 BEGIN;
 
@@ -30,6 +30,7 @@ CREATE TABLE "story_facts" (
     "exportKey" TEXT NOT NULL,
     "mergedExportKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "formerNameKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "saidNo" BOOLEAN NOT NULL DEFAULT false,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -110,9 +111,9 @@ $$;
 --
 -- It differs from readPhrase in two ways, for the previous release's sake. To
 -- that release "Met: no" is a phrase of its own, so it says that "Met" is no
--- only where a condition or outcome already says so. And a name that a fact
--- had before is read when no fact has it now, because an open page or an undo
--- there can still send it.
+-- only once a condition or outcome has said so in this release ("saidNo"). And
+-- a name that a fact had before is read when no fact has it now, because an
+-- open page or an undo there can still send it.
 CREATE FUNCTION story_facts_read_phrase(
   project TEXT, phrase TEXT, is_condition BOOLEAN
 ) RETURNS TABLE ("factId" TEXT, "operator" "StoryFactOperator", "value" TEXT)
@@ -133,12 +134,7 @@ BEGIN
       SELECT f."id", yes_no, 'false'
       FROM "story_facts" f
       WHERE f."projectId" = project AND f."type" = 'BOOLEAN'
-        AND f."nameKey" = story_facts_name_key(left(said, -4))
-        AND EXISTS (
-          SELECT 1 FROM "story_fact_uses" u
-          WHERE u."projectId" = project AND u."factId" = f."id"
-            AND u."value" = 'false'
-        );
+        AND f."saidNo" AND f."nameKey" = story_facts_name_key(left(said, -4));
     IF FOUND THEN RETURN; END IF;
   END IF;
 
@@ -198,13 +194,46 @@ BEGIN
   IF FOUND THEN RETURN; END IF;
 
   RETURN QUERY
-    SELECT min(f."id"), yes_no, 'true'
-    FROM "story_facts" f
-    WHERE f."projectId" = project AND f."type" = 'BOOLEAN'
-      AND story_facts_name_key(said) = ANY (f."formerNameKeys")
+    SELECT min(r."id"), yes_no, min(r."value")
+    FROM (
+      SELECT f."id", 'true'
+      FROM "story_facts" f
+      WHERE f."projectId" = project AND f."type" = 'BOOLEAN'
+        AND story_facts_name_key(said) = ANY (f."formerNameKeys")
+      UNION ALL
+      SELECT f."id", 'false'
+      FROM "story_facts" f
+      WHERE f."projectId" = project AND f."type" = 'BOOLEAN' AND f."saidNo"
+        AND right(said, 4) = ': no'
+        AND story_facts_name_key(left(said, -4)) = ANY (f."formerNameKeys")
+    ) r ("id", "value")
     HAVING count(*) = 1;
 END
 $$;
+
+-- Keeps "saidNo": a use with the value 'false' sets it, and putting a fact's
+-- earlier row back doesn't clear it.
+CREATE FUNCTION story_facts_said_no() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE "story_facts" SET "saidNo" = TRUE
+  WHERE "id" = NEW."factId" AND "type" = 'BOOLEAN' AND NOT "saidNo";
+  RETURN NULL;
+END
+$$;
+CREATE TRIGGER "story_fact_uses_said_no" AFTER INSERT ON "story_fact_uses"
+  FOR EACH ROW WHEN (NEW."value" = 'false') EXECUTE FUNCTION story_facts_said_no();
+
+CREATE FUNCTION story_facts_keep_said_no() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW."saidNo" := TRUE;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER "story_facts_keep_said_no" BEFORE UPDATE ON "story_facts"
+  FOR EACH ROW WHEN (OLD."saidNo" AND NOT NEW."saidNo")
+  EXECUTE FUNCTION story_facts_keep_said_no();
 
 -- The yes/no fact with this name, made if there is none.
 CREATE FUNCTION story_facts_yes_no(project TEXT, named TEXT) RETURNS TEXT
@@ -407,6 +436,22 @@ CREATE TRIGGER "conversation_lines_story_facts_update" AFTER UPDATE ON "conversa
     AND (OLD."onlyIf" IS DISTINCT FROM NEW."onlyIf"
       OR OLD."makesTrue" IS DISTINCT FROM NEW."makesTrue")
   ) EXECUTE FUNCTION story_facts_on_write();
+
+-- The previous release doesn't know facts. It would mark a change to one as
+-- undone and leave the fact as it is, so its undo is refused. With this code
+-- it answers 409 and asks to try again, which works after the switch.
+CREATE FUNCTION story_facts_refuse_undo() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'The previous release can''t undo changes to story facts'
+    USING ERRCODE = 'lock_not_available';
+END
+$$;
+CREATE TRIGGER "ledger_entries_story_facts_undo" BEFORE INSERT ON "ledger_entries"
+  FOR EACH ROW WHEN (
+    NEW."operation" = 'UNDO' AND NEW."targetModel" = 'StoryFact'
+    AND current_setting('loreum.story_facts', TRUE) IS DISTINCT FROM 'on'
+  ) EXECUTE FUNCTION story_facts_refuse_undo();
 
 -- ── Backfill ──────────────────────────────────────────────────────────────
 

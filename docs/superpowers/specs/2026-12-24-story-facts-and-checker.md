@@ -17,6 +17,7 @@ Out of scope: what a character or player knows (see `2026-12-23-knowledge-and-se
 - `story_facts.type` is `BOOLEAN`, `NUMBER`, or `TEXT`. A fact keeps its type, so an undo can never put a number condition back on a text fact.
 - Names are unique in a world, ignoring case (`nameKey`). A new name can't end with `: no`, which says in words that a yes/no fact doesn't hold.
 - `formerNameKeys` holds the names a fact had before, and those of the facts merged into it. Words written before a rename or a merge are read with them.
+- `saidNo` tells whether a condition or outcome ever said that a yes/no fact is no. Only the reading of the previous release's words uses it.
 - `exportKey` holds the words that the fact's id in the game data export is made from. It is the fact's first name, so ids exported before facts were records stay the same, and a rename doesn't change them. When another fact of the world already has that key, a short code follows it.
 - `mergedExportKeys` holds the export keys of the facts merged into this one, so a game can find what replaced an id it saved.
 - A use belongs to exactly one card, path, or line, and to a fact of the same world. The database refuses to delete a fact that is in use.
@@ -67,10 +68,12 @@ The previous release shows a number condition as a phrase. When it saves, delete
 
 Two rules for that release's words differ from this release's:
 
-- To the previous release `Met: no` is a phrase like any other. The database reads it as "Met is no" only when a condition or outcome already says that about "Met". Otherwise it is a yes/no fact of its own, with its own exported id, in whatever order the phrases are read. While a fact called "Met: no" exists, this release refuses to say that "Met" is no, and asks for that fact to be renamed.
+- To the previous release `Met: no` is a phrase like any other. The database reads it as "Met is no" only once a condition or outcome has said that about "Met" in this release, which `saidNo` keeps. Otherwise it is a yes/no fact of its own, with its own exported id, in whatever order the phrases are read. While a fact called "Met: no" exists, this release refuses to say that "Met" is no, and asks for that fact to be renamed.
 - Words of an outcome on a number, used as a condition, or the reverse, would make a fact that reads like another. Its name gets " (yes or no)" at the end.
 
 A phrase that a card, path, or line already had keeps its meaning when the list changes.
+
+The previous release would mark a change to a fact as undone and leave the fact as it is, so the database refuses its undo entries for facts.
 
 An entry that the previous release recorded holds words and no uses. Undoing it finds the facts by the names they had at the time of the entry: any earlier name of a fact that existed then, and the first name of a fact that the upgrade made. When two facts fit, or the fact was deleted, the undo is refused with the reason. Words that never had a fact make one.
 

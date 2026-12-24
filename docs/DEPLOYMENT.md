@@ -353,16 +353,19 @@ note and needs a maintenance window.
 
   - A phrase that ends in ": no" stays a fact of its own, as it is to the
     previous release. The exception is a phrase that is new to a card, path,
-    or line, when something already says that the same fact is no. "Has the
-    key: no" then means that fact.
+    or line, after someone used the new release to say that the same fact is
+    no. "Has the key: no" then means that fact.
   - A phrase that would read like a number or text fact, such as the name
     "Approval" alone, becomes a yes/no fact with " (yes or no)" after its
     name.
+  - The previous release answers 409, with "Another change to this world is in
+    progress", when someone undoes a change to a fact there. The undo works in
+    the new release.
 
   After a rollback:
 
-  - The previous release can't undo creating, changing, merging, or deleting a
-    fact.
+  - The previous release goes on refusing to undo creating, changing, merging,
+    or deleting a fact.
   - An incremental export fails for a world whose facts changed after its
     cursor. A full export works and leaves the facts out.
 

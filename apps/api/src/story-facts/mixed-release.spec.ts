@@ -155,21 +155,64 @@ describe("Story facts beside the previous release (integration)", () => {
     expect(conditions[0]!.fact.id).toBe(key.body.id);
   });
 
-  it("reads the words a fact had before it was renamed, which an open page still sends", async () => {
+  it("keeps a condition that a fact is no when the previous release deletes its line and undoes that", async () => {
+    await changeLines([{ id: HELLO, onlyIf: ["Has the key: no"] }]);
+    const { rows } = await previous.query<{ line: object }>(
+      `DELETE FROM "conversation_lines" l WHERE "id" = $1 RETURNING to_jsonb(l) AS line`,
+      [HELLO],
+    );
+
+    await previous.query(
+      `INSERT INTO "conversation_lines"
+       SELECT * FROM jsonb_populate_record(NULL::"conversation_lines", $1)`,
+      [rows[0]!.line],
+    );
+
+    const { conditions } = await firstLine();
+    expect(conditions.map(({ fact, value }) => [fact.name, value])).toEqual([
+      ["Has the key", false],
+    ]);
+  });
+
+  it.each([
+    ["Has the key", true],
+    ["Has the key: no", false],
+  ])(
+    'reads "%s" after the fact was renamed, which an open page still sends',
+    async (phrase, value) => {
+      const key = await world
+        .call("post", "/story-facts", { name: "Has the key" })
+        .expect(201);
+      await changeLines([{ id: HELLO, onlyIf: [phrase] }]);
+      await world
+        .call("patch", `/story-facts/${key.body.id}`, { name: "Owns the key" })
+        .expect(200);
+
+      await previousSaves([phrase, "Met the smith"]);
+
+      const { conditions } = await firstLine();
+      expect(conditions.map((use) => [use.fact.name, use.value])).toEqual([
+        ["Owns the key", value],
+        ["Met the smith", true],
+      ]);
+    },
+  );
+
+  it("doesn't let the previous release mark a fact's rename as undone, which it can't undo", async () => {
     const key = await world
       .call("post", "/story-facts", { name: "Has the key" })
       .expect(201);
-    await changeLines([{ id: HELLO, onlyIf: ["Has the key"] }]);
     await world
       .call("patch", `/story-facts/${key.body.id}`, { name: "Owns the key" })
       .expect(200);
+    const undo = `
+      INSERT INTO "ledger_entries" ("id", "projectId", "operation", "targetModel", "targetId", "reversible", "actorType", "actorId")
+      VALUES ('undoneentry', $1, 'UNDO', $2, $3, false, 'USER', 'someone')`;
 
-    await previousSaves(["Has the key", "Met the smith"]);
-
-    expect((await firstLine()).conditions).toEqual([
-      holds("Owns the key"),
-      holds("Met the smith"),
-    ]);
+    await expect(
+      previous.query(undo, [world.projectId, "StoryFact", key.body.id]),
+    ).rejects.toMatchObject({ code: "55P03" });
+    await previous.query(undo, [world.projectId, "Conversation", "any"]);
   });
 
   it("makes a yes/no fact of its own when it uses the words of an outcome as a condition", async () => {

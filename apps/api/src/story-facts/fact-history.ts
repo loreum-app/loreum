@@ -38,6 +38,7 @@ interface NamedFact {
   formerNameKeys: string[];
   exportKey: string;
   mergedExportKeys: string[];
+  saidNo: boolean;
   type: FactRef["type"];
   startValue: string;
   createdAt: Date;
@@ -181,11 +182,12 @@ function readingsThen(
       .filter(({ type }) => type === "BOOLEAN")
       .map((fact) => ({ fact, use: yesNoUse(fact.id, part, value) }));
   const readings = yesNo(key, true);
-  // Before the upgrade, ": no" was part of a phrase like any other.
+  // Before the upgrade, ": no" was part of a phrase like any other, and to the
+  // previous release it still was (see story_facts_read_phrase).
   if (key.endsWith(NO)) {
     readings.push(
       ...yesNo(key.slice(0, -NO.length), false).filter(
-        ({ fact }) => fact.createdAt <= recordedAt,
+        ({ fact }) => fact.saidNo && fact.createdAt <= recordedAt,
       ),
     );
   }
