@@ -38,7 +38,7 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await request(path, options);
+  const res = await send(path, options);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
@@ -51,8 +51,9 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
 export async function downloadFile(
   path: string,
   filename: string,
+  options?: RequestInit,
 ): Promise<void> {
-  const res = await request(path);
+  const res = await request(path, options);
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
   link.href = url;
@@ -70,7 +71,7 @@ export async function apiWithHistoryEntry<T>(
   path: string,
   options?: RequestInit,
 ): Promise<{ data: T; historyEntryId: string | null }> {
-  const res = await request(path, options);
+  const res = await send(path, options);
   const historyEntryId = res.headers.get("Loreum-History-Entry");
   const data =
     res.status === 204 ? (undefined as T) : ((await res.json()) as T);
@@ -120,6 +121,13 @@ function viewAsHeaders(path: string): Record<string, string> {
   };
 }
 
+/** Sends a request, and tells the listeners of one that may change a world. */
+async function send(path: string, options?: RequestInit): Promise<Response> {
+  const res = await request(path, options);
+  announceWorldWrite(path, options?.method?.toUpperCase());
+  return res;
+}
+
 /** Sends a request with the session's CSRF token; throws ApiError unless it succeeds. */
 async function request(path: string, options?: RequestInit): Promise<Response> {
   const csrfToken = getCsrfToken();
@@ -156,6 +164,5 @@ async function request(path: string, options?: RequestInit): Promise<Response> {
     }
     throw new ApiError(res.status, body, message);
   }
-  announceWorldWrite(path, options?.method?.toUpperCase());
   return res;
 }

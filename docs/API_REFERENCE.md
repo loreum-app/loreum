@@ -355,8 +355,10 @@ Each refusal's body is `{ statusCode, error, message }`, and `error` is one of t
 | 429    | `full_export_used`        | The project had a completed full export in the last 24 hours                                                                   | Seconds until a full export is allowed |
 | 429    | `full_export_starts_used` | The project started 3 full exports in the last 24 hours                                                                        | Seconds until a full export is allowed |
 | 429    | `rate_limited`            | The client went over the export rate limit, as for any route                                                                   | Seconds until the window resets        |
-| 429    | `download_limit_used`     | The project used the day's Markdown or game data exports                                                                       | Seconds until another is allowed       |
+| 429    | `download_limit_used`     | The project used the day's Markdown, game data, or manuscript exports                                                          | Seconds until another is allowed       |
 | 422    | `too_many_files`          | The world has more records than one ZIP archive can hold (Markdown only)                                                       | -                                      |
+| 422    | `manuscript_empty`        | The chosen chapters have no text                                                                                               | -                                      |
+| 422    | `manuscript_too_large`    | The chosen chapters have too much text or too many pictures for one file, or took too long to write                            | -                                      |
 | 503    | `server_busy`             | The API process is already streaming as many exports as it allows                                                              | 30                                     |
 | 410    | `cursor_too_old`          | `since` was issued more than a week ago, or reaches past the history the project keeps; run a full export instead              | -                                      |
 | 400    | `cursor_invalid`          | `since` is not a cursor this server issued for this project                                                                    | -                                      |
@@ -378,6 +380,24 @@ The project as Markdown files in a ZIP archive, to read or to open in a notes ap
 The project's quests, conversations, and sheets as JSON tables for a game engine, in a ZIP archive described in [GAME_DATA_EXPORT.md](GAME_DATA_EXPORT.md). The same people and keys as the JSON export can call it. `?secrets=omit` leaves out secret records, secret sections, secrets, and notes; the default is `include`, and any other value gets `400`.
 
 Both archives are streamed from one database snapshot, have the JSON export's rate limit, and are closed after 10 minutes. Each user and each project has one archive running at a time, and each API process streams at most 2. These limits, and the rate limit, are counted apart from the JSON export's, so an archive never blocks a backup, and archives don't count against the full export allowance. A project can start 10 Markdown and 50 game data exports in any 24 hours; another gets `429` with `Retry-After`. An archive that fails while it is sent is cut off, so a ZIP file that doesn't open is incomplete.
+
+#### `POST /projects/:slug/export/manuscript` - Built
+
+A work's text as a Word document or an EPUB 3 file. The owner and active Authors/GMs can call it, and so can their API keys for the project, including read-only keys. It changes nothing.
+
+| Field        | Type     | Required | Validation                                                                                                      |
+| ------------ | -------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `work`       | string   | yes      | The work's slug                                                                                                 |
+| `format`     | enum     | yes      | `docx`, `epub`                                                                                                  |
+| `layout`     | enum     | yes      | `standard`, `plain`. An EPUB has one layout, so it ignores this.                                                |
+| `headings`   | enum     | yes      | `numbered` ("Episode 3: Low Water", with the name of the part from the work's format) or `titles`               |
+| `chapterIds` | string[] | no       | 1 to 1,000 ids of the work's chapters, in any order; the whole work when left out                               |
+| `author`     | string   | yes      | Max 200 chars. Written in the file as given; empty for none. No name from the account is ever added.            |
+| `language`   | string   | yes      | A BCP 47 tag such as `en-GB`. It sets the file's language, reading direction, and paper size (US Letter or A4). |
+
+The file has each scene's text in reading order, and leaves out chapters without text. `[[Links]]` are written as their words, and HTML comments are removed. Titles and summaries of scenes, style notes, chapter notes, and comments are not in it; scene text can't hold secret sections. Pictures are the project's own images, re-encoded without their metadata; a picture at any other address is written as its caption and never fetched.
+
+One file holds up to 3 million characters, 200 pictures, and 60 MB of pictures. The file is made before the response begins, in at most 75 seconds, and is sent with its `Content-Length`, so a shorter body is incomplete. It uses the archives' slots and rate limit (see above), and a project can start 50 in any 24 hours.
 
 #### `GET /projects/:slug/export/allowance` - Built
 

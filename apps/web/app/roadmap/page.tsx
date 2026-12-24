@@ -631,6 +631,12 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
+        title: "Manuscript download",
+        description:
+          "A novel, film, season, game, or campaign as a Word document in a standard manuscript layout, or as an EPUB",
+        status: "done",
+      },
+      {
         title: "Offline desktop app",
         description: "Work without internet and sync when you reconnect",
         status: "planned",

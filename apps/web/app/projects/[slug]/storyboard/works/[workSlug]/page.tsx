@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import {
+  useIsAuthor,
   useProject,
   useWorldReadOnly,
   WhenWritable,
@@ -91,6 +92,7 @@ import {
   sectionDraftKey,
   useSectionEdit,
 } from "@/components/workspace/section-edit";
+import { DownloadManuscriptButton } from "@/components/storyboard/download-manuscript";
 import { DraftStatusChip } from "@/components/storyboard/draft-status-chip";
 import {
   PartQuests,
@@ -272,6 +274,7 @@ type PendingDelete =
 export default function WorkDetailPage() {
   const params = useRouteParams<{ slug: string; workSlug: string }>();
   const readOnly = useWorldReadOnly();
+  const isAuthor = useIsAuthor();
   const { project } = useProject();
   const router = useRouter();
   const base = `/projects/${params.slug}/storyboard`;
@@ -803,13 +806,24 @@ export default function WorkDetailPage() {
       meta={`${statusLabel(work.status)} · ${formatWords(totals.words)}`}
       error={error ?? outline.error}
       actions={
-        <Link
-          href={manuscriptHref}
-          className={buttonVariants({ variant: "outline" })}
-        >
-          <BookOpen />
-          Read manuscript
-        </Link>
+        <>
+          <Link
+            href={manuscriptHref}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <BookOpen />
+            Read manuscript
+          </Link>
+          {isAuthor && (
+            <DownloadManuscriptButton
+              projectSlug={params.slug}
+              work={work}
+              chapters={outline.order.flatMap(
+                ({ chapterId }) => chapters[chapterId] ?? [],
+              )}
+            />
+          )}
+        </>
       }
     />
   );

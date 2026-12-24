@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- You can download a work, or chosen chapters of it, as a Word document or an EPUB.
+
 ## [0.16.0] - 2026-12-23
 
 Map layers, regions whose borders change over the story, and plot structures.

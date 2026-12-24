@@ -41,10 +41,10 @@ export class FileNames {
 /** A Content-Disposition value that saves the response under this name. */
 export function attachment(
   name: string,
-  suffix: string,
+  suffix: string | null,
   extension: string,
 ): string {
-  const file = `${safeFileName(name)}-${suffix}.${extension}`;
+  const file = `${safeFileName(name)}${suffix ? `-${suffix}` : ""}.${extension}`;
   const ascii = file.replace(/[^\x20-\x7e]/g, "_");
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file)}`;
 }

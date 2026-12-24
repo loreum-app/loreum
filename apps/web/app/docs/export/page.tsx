@@ -31,6 +31,11 @@ export default function ExportDocsPage() {
       <P>
         Open <Ui>Settings</Ui> in the world sidebar and go to <Ui>Export</Ui>.
         The world&apos;s owner and Authors/GMs with admin rights can export it.
+        To download a story&apos;s text as a Word document or an EPUB, see{" "}
+        <DocLink href="/docs/storyboard#download">
+          Download as Word or EPUB
+        </DocLink>
+        .
       </P>
       <DefinitionTable
         head={["Export", "What you get"]}

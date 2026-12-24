@@ -25,6 +25,23 @@ export interface ProjectSummaryResponse {
   counts: ProjectSummaryCounts;
 }
 
+/** What a download of a work's text as a book file is asked for. */
+export interface ManuscriptDownload {
+  /** The work's slug. */
+  work: string;
+  format: "docx" | "epub";
+  /** How a Word file is laid out; an EPUB has one layout. */
+  layout: "standard" | "plain";
+  /** Whether headings have the part's name and number before its title. */
+  headings: "numbered" | "titles";
+  /** The parts to download; all of them when left out. */
+  chapterIds?: string[];
+  /** Written in the file as typed; empty for none. */
+  author: string;
+  /** The text's language, as a BCP 47 tag such as "en-GB". */
+  language: string;
+}
+
 /** Whether a project may have a full export now, from GET /projects/:slug/export/allowance. */
 export interface FullExportAllowance {
   /** `unknown` while the limits cannot be read. */
