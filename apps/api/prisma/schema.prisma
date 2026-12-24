@@ -406,6 +406,7 @@ model Project {
   // Storyboard
   plotlines      Plotline[]
   plotStructures PlotStructure[]
+  textDocuments  TextDocument[]
   works          Work[]
   quests         Quest[]
   conversations  Conversation[]
@@ -2495,6 +2496,60 @@ model TextSection {
   @@index([loreArticleId])
   @@index([timelineEventId])
   @@map("text_sections")
+}
+
+/// The shared document of a text that authors edit together (co-editing). The
+/// record's own column stays the text everyone reads: `state` always holds
+/// what `syncedText` and `syncedSections` say, and a column that differs from
+/// them was changed by something else, whose change is then merged in. A
+/// release without this table only makes the row out of date.
+model TextDocument {
+  id        String @id @default(cuid())
+  projectId String
+  /// The text: a record by model and id, and its field. There is no foreign
+  /// key to the record; a daily job deletes rows whose record is gone.
+  model     String
+  targetId  String
+  field     String
+
+  /// Names one start of the document. Copies from two epochs can't be merged.
+  epoch         String
+  /// COLLAB_SCHEMA_VERSION of the release that last wrote the state.
+  schemaVersion Int
+  /// Raised by every write of the row.
+  version       Int    @default(1)
+  /// Whether tables are shown as tables, decided when the epoch started.
+  tables        Boolean
+
+  /// A Yjs update that holds the whole document.
+  state          Bytes
+  syncedText     String @db.Text
+  /// The secret sections in syncedText: [{ "id": string, "body": string }].
+  syncedSections Json
+
+  /// Sections that authors removed from the open text. Their rows, and with
+  /// them who they are shared with, are kept until the room closes, so that
+  /// undoing the removal brings both back.
+  removedSectionIds String[] @default([])
+  /// The author whose save removed the last of them.
+  removedById       String?
+
+  /// The state with changes that can't be saved as text yet, such as those of
+  /// a text over the length limit, and who made them.
+  unsavedState Bytes?
+  unsavedByIds String[] @default([])
+  /// The last state that could not be read or merged, kept so that an operator
+  /// can recover words from it.
+  damagedState Bytes?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([model, targetId, field])
+  @@index([projectId])
+  @@map("text_documents")
 }
 
 /// Every email the API tried to send, without its body (see OutboundMail).
