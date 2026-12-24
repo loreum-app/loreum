@@ -89,9 +89,11 @@ After commit the ledger publishes the changed record on Redis (`RecordChanges`),
 - Load Yjs and `@loreum/rich-text` with static imports in the API, so there is one copy of Yjs.
 - Two authors typing at once in a text of one block both keep their words.
 
-**Sharing the worker threads.** One slow text must not delay everyone's saves, so `MarkdownThread` has two threads and shares them by how long each person's texts took lately, with a half-life of one minute. Whoever used least goes first, nobody has both threads, and one thread takes only the texts of people who used less than 2 s. A person who used more than that also gets no conversions on the main thread. At most 40 conversions wait for one person, and 200 in all. A text that failed is refused at once while its content is the same; one that took longer than 25 s is tried again after 10 minutes.
+**Sharing the worker threads.** One slow text must not delay everyone's saves, so `MarkdownThread` has two threads and shares them by how long each person's texts took lately, with a half-life of one minute. Whoever used least goes first, nobody has both threads, and one thread takes only the texts of people who used less than 2 s. A person who used more than that also gets no conversions on the main thread. At most 40 conversions wait for one person, and 200 in all. A text that failed is refused at once while its content is the same; one that used more than 25 s of processor time is tried again after 10 minutes. A conversion that waited 60 s without using that much counts as a busy server, and the save is tried again.
 
-**Stopping.** A stopping server saves its texts until 5 s before its limit. It then stores what is left in `unsavedState` without converting it, and the first author who opens such a text starts a save.
+**Sharing the database.** Saves and refreshes use at most 4 of the process's 10 connections at once, and opening texts uses 2, so ordinary requests always find one free. None is held during a conversion (`database-turns.ts`).
+
+**Stopping.** A stopping server saves its texts until 5 s before its limit. It then stores what is left in `unsavedState` without converting it, unless a save that was still running has stored all of it, and the first author who opens such a text starts a save.
 
 **A save that keeps failing.** After 3 failures in a row for a reason other than those below, the state is kept in `unsavedState` and the authors are told ("unsaved", `refused`). When storing that fails too, the database is unavailable and the save is only tried again. The character U+0000, which PostgreSQL can't store, is removed when a text is read from its document.
 
@@ -112,18 +114,18 @@ After commit the ledger publishes the changed record on Redis (`RecordChanges`),
 5. **Keep reading tables the same way.** `parseMarkdown` decides from the size of the text and its sections whether tables are shown as tables, and returns the decision as `tables` in the snapshot. Store it when the document is created, and pass it to every later `parseMarkdown` for that document. Otherwise a text that grows past the limit would turn its tables into lines while authors type in them.
 6. **Store only what can be opened again.** `serializeMarkdown` can write a text that `parseMarkdown` refuses, such as one whose tables have more than 15,000 `|` characters, or one nested too deeply. Every later save would then fail. Before storing, call `assertParseable(text, sections, { tables })` with the stored `tables`. It throws `too-complex` with a message that says what is too much. When it throws, keep the state in `unsavedState`, don't save, and send the authors the message; the next save that passes holds everything.
 7. **Handle `RichTextError`** by its `reason`:
-   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 50,000 elements and texts or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state in `unsavedState`, don't save, and tell the authors ("unsaved"). If an outside write makes the text too complex, keep the state the same way and close the room; the next ticket request answers `too_complex`.
+   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 12,000 elements and texts, about 6,000 short paragraphs, or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state in `unsavedState`, don't save, and tell the authors ("unsaved"). If an outside write makes the text too complex, keep the state the same way and close the room; the next ticket request answers `too_complex`.
    - `damaged` after a repair: the document has content in a place where no author's editor can put it. The merges covered by the tests never lead to this, but a client that writes invalid content does. The room checks each change when it arrives (`unreadable-content.ts`), deletes what the sender added of this kind, and closes only the sender's socket, so that what others type is not set aside. If such content still reaches a save, close the room, keep the state for recovery, and start a new `epoch` from the saved text.
    - `damaged` while saving: a section has no valid id, or two have the same. Repair the document and save again.
    - `unknown-content`: a later release wrote it. Refuse to open the document, and never repair it. An open one is kept in `unsavedState` under its epoch, and its room closes. From a client, it is removed on arrival like the content above.
 
 **`CHANGE_VERSION`** in `packages/rich-text/src/shared-copy.ts` is part of what identifies the changes of repairs and outside writes. Increase it whenever either does something different for the same document. Otherwise two releases that run during a deploy make different changes under one identity, and their documents no longer agree.
 
-Replacing very many blocks in one write is slow inside Yjs, on the server and in each browser: about 1 s for 8,000 short paragraphs and 10 s for 33,000. Prose of 85,000 characters with a rename on every line takes 0.2 s.
+Replacing very many blocks in one write is slow inside Yjs, on the server and in each browser: 0.6 s for 5,900 short paragraphs, 0.9 s for 8,000, and 4.6 s for 24,000. The limit of 12,000 elements keeps that pause at about half a second. The limit applies when a text is opened and when it is saved, so a client can still send more into an open text, up to the size limit of its room. Prose of 85,000 characters with a rename on every line takes 0.2 s.
 
 **What an outside write keeps.** Blocks are matched by content, and sections only by id, so words typed at the same moment stay in the block and section where they were typed. A block that the outside write removes takes the words typed in it at that moment with it; the browser of the person who typed them offers them to be copied, because no history entry has them. A block that is moved, or turned into another kind of block, counts as removed and added. Empty paragraphs are left alone, because Markdown can't hold them. When a write shortens a run of equal blocks, such as empty rows or list items, the last ones are removed, because authors fill them from the top. A block without words is reused for new content in its place, so that words typed in it stay in the text. In the browser, the editor knows which of the equal blocks was deleted.
 
-**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. A table beyond that is kept as written, in one block. In a text that has more than 10,000 `|` characters together with its sections, tables are shown as plain lines, and an edit leaves the other lines as they were. A document that was opened with tables keeps them up to 15,000. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
+**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. Several authors can write together in about 3,900 of them, because each cell is three elements. A table beyond that is kept as written, in one block. In a text that has more than 10,000 `|` characters together with its sections, tables are shown as plain lines, and an edit leaves the other lines as they were. A document that was opened with tables keeps them up to 15,000. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
 
 **Editor changes:**
 
@@ -151,7 +153,7 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 
 - **Only the owner and Authors/GMs join rooms.** Players never do, even for a text without sections, because a refusal would reveal that one exists. Players keep today's form and Save on their own characters; their saves reach the room through reconciliation.
 - **A removed section can come back.** Deleting its row deletes who it was granted to, so Ctrl+Z two seconds later would lose the grants. The id can also come back much later: from a browser that was offline, a cut and paste between two texts of the record, or a state that was never saved. A save therefore deletes the section at once, as any other writer does, and stores its body and grants in `removed_sections`. A room's save that brings the id back under the same record gives it the grants back when its words are those that were removed. Grants of players who left meanwhile, or that start at a deleted event, stay gone.
-- **Nobody reads other words than before.** When the words differ, no grant is left, or the section was deleted in a form, through MCP, or by Restore, it comes back shared with nobody, and its id is added to `unsharedSectionIds`. Restore and forms never give grants back. A daily job empties the body and grants after 30 days, unless the record has unsaved words. The row stays until its record is deleted, so that a later return is still announced.
+- **Nobody reads other words than before.** When the words differ, no grant is left, or the section was deleted in a form, through MCP, by Undo, or by Restore, it comes back shared with nobody, and its id is added to `unsharedSectionIds`. Restore and forms never give grants back. A daily job empties the body and grants after 30 days, unless the record has unsaved words. It deletes the row after a year, or with its record; until then, a return is still announced.
 - **The notice waits for an author who can act on it.** `sections-separated` holds every section in `unsharedSectionIds` that nobody can read. The room sends it to everyone who may edit when a section is added, and to each of them on joining, until a client answers `sections-seen` or the section is shared.
 - **A pasted section gets a new id** when its own belongs to another record, or to another text that still has it, or was removed from another record, where it can come back.
 - Grant counts stay out of the shared document.
@@ -163,7 +165,7 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 - `live-slot` changes before `traffic-slot`, by up to 30 s. An old slot that stops being live waits 45 s, saves its rooms, closes sockets with "service restart", and refuses joins. Clients reconnect with random delay. A reverted switch cancels the timer.
 - The installed `loreum-deploy` comes from the live release and does not build `packages/rich-text`. Deploy 0.17.0 with its own copy of the script.
 - During the overlap, text syncs between slots at each save; cursors don't.
-- `shutDown` gains a first step: save rooms, close sockets, then `server.close`.
+- `shutDown` gains a first step: save rooms, close sockets, then `server.close`. From then on each answer closes its connection, because Node otherwise waits for as long as a client sends requests over one it keeps open.
 - `/v1/health` reports open rooms. No Caddy change is expected.
 
 ## 7. Offline and stale clients
@@ -224,6 +226,33 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 - **Conflicts:** same field, different fields, same new value.
 - **Seats:** billing off with no plan, Pro, and complimentary Team; two people accepting the last seat; billing start.
 - **Browser:** two sessions, going offline, keyboard and screen-reader status.
+
+**Load test.** `ops/test/co-editing-load.sh`, measured on 2026-12-24 with the production build on 6 cores shared by the API, Postgres, and Redis, and simulated authors who typed without a break. The targets are 2 s from the last key to saved, no word unsaved for more than 10 s, and 20 s to stop. Times are the median and the 95th percentile. "Requests" are ordinary ones that people made meanwhile.
+
+| Case                                          | Last key to saved | Oldest unsaved word | Longest pause | Memory | Requests      |
+| --------------------------------------------- | ----------------- | ------------------- | ------------- | ------ | ------------- |
+| 50 texts, one author each                     | 2.1 / 2.5 s       | 5.9 / 8.3 s         | 28 ms         | 0.8 GB | 29 / 83 ms    |
+| 100 texts                                     | 2.2 / 3.1 s       | 6.2 / 8.5 s         | 78 ms         | 0.8 GB | 51 / 149 ms   |
+| 200 texts                                     | 8.1 / 9.4 s       | 11.6 / 15.2 s       | 96 ms         | 1.1 GB | 100 / 307 ms  |
+| 200 texts, before connections were limited    | 10.0 / 12.5 s     | up to 19.3 s        | 199 ms        | 1.1 GB | 12.2 / 18.5 s |
+| 10 people in one text                         | 5.6 / 8.5 s       | 9.1 / 11.4 s        | 112 ms        | 1.1 GB | 20 / 44 ms    |
+| 97,000 characters of prose, 2 authors         | 3.0 / 7.7 s       | 7.7 / 9.4 s         | 23 ms         | 0.7 GB | 20 / 43 ms    |
+| 97,000 characters of dense formatting         | 4.0 / 7.9 s       | 9.1 / 10.8 s        | 79 ms         | 0.7 GB | 20 / 44 ms    |
+| A form replaces 5,900 paragraphs              | 3.5 s             | 5.7 s               | 0.4 s         | 0.6 GB | 24 / 185 ms   |
+| A form replaces 97,500 characters of dialogue | 3.4 s             | 7.9 s               | 0.3 s         | 0.7 GB | 21 / 130 ms   |
+| A form replaces a table of 3,300 cells        | 3.8 s             | 6.0 s               | 0.3 s         | 0.8 GB | 20 / 143 ms   |
+| 8,000 paragraphs, over the limit              | 3.9 s             | 7.1 s               | 0.9 s         | 0.8 GB | 22 ms / 1.2 s |
+| 24,000 paragraphs, over the limit             | 9.4 s             | 26.6 s              | 4.6 s         | 1.1 GB | 37 ms / 8.0 s |
+
+| Case                                                     | Result                                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Restart with 200 texts being written                     | stopped in 20.3 s, ready 4.7 s later, everyone back 13.9 s after that                     |
+| 200 connections lost at once                             | back after 7.3 s, the last after 19.3 s; requests 490 ms / 3.2 s                          |
+| Switch between two processes, 100 texts, 30 open in both | everyone back after 12.4 s, the last after 16.1 s                                         |
+| 12 rounds of 100 texts opened, written in, and closed    | heap 142 MB after the 2nd round and 149 MB after the last, resident memory 826 and 839 MB |
+| 6,500 paragraphs                                         | not opened for writing together, because they exceed 12,000 elements                      |
+
+No word was lost or stored twice in any case. In a text with several authors, the others go on typing after someone's last key, so it is saved at the 10 s limit. One process keeps to the targets with about 100 texts written in without a break. Beyond that the queries of the saves use all of its main thread. The pause of a replacement is Yjs' cleanup of the many deleted blocks, whose time grows with the square of their number. The two cases over the limit were measured before it was lowered, and are the reason for it.
 
 ## 12. Work packages
 

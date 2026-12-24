@@ -1,4 +1,4 @@
-import { createServer, request, type Server } from "http";
+import { Agent, createServer, request, type Server } from "http";
 import type { AddressInfo } from "net";
 import { afterEach, describe, expect, it } from "vitest";
 import { shutDown } from "./shutdown";
@@ -24,9 +24,9 @@ describe("shutDown", () => {
     return (server.address() as AddressInfo).port;
   }
 
-  function get(port: number) {
+  function get(port: number, agent?: Agent) {
     return new Promise<{ status: number; body: string }>((resolve, reject) => {
-      request({ host: "127.0.0.1", port }, (res) => {
+      request({ host: "127.0.0.1", port, agent }, (res) => {
         let body = "";
         res.on("data", (chunk: Buffer) => (body += chunk.toString()));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
@@ -71,5 +71,32 @@ describe("shutDown", () => {
     });
 
     await expect(get(port)).rejects.toMatchObject({ code: "ECONNREFUSED" });
+  });
+
+  it("ends although a client keeps sending requests over a connection it keeps open", async () => {
+    const port = await slowServer([]);
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    let polling = true;
+    const poll = async () => {
+      while (polling) await get(port, agent).catch(() => (polling = false));
+    };
+    const polled = poll();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const stopped = shutDown({
+      sockets: { stop: async () => {} },
+      server: server!,
+      workers: { stop: async () => {} },
+      closeApp: async () => {},
+    }).then(() => "stopped");
+    const outcome = await Promise.race([
+      stopped,
+      new Promise((resolve) => setTimeout(resolve, 2_000, "still waiting")),
+    ]);
+    polling = false;
+    await polled;
+    agent.destroy();
+
+    expect(outcome).toBe("stopped");
   });
 });

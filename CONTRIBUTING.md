@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Loreum! This guide covers everyth
 
 ### Prerequisites
 
-- Node.js 22.12+
+- Node.js 22.19+
 - pnpm 12 (`corepack enable` picks up the pinned version from `package.json`)
 - Docker (for PostgreSQL and Redis)
 

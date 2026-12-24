@@ -51,7 +51,7 @@ export function TogetherLoader(props: TextTogetherProps) {
           >
             Try again
           </Button>
-          <Button size="sm" variant="ghost" onClick={props.onUseForm}>
+          <Button size="sm" variant="ghost" onClick={() => props.onUseForm()}>
             Write without live editing
           </Button>
         </span>

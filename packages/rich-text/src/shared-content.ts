@@ -12,12 +12,13 @@ import { MARKDOWN_LIMITS } from "./markdown.js";
 
 /**
  * The most a shared document may hold, its secret sections included. Yjs
- * takes time that grows with the square of the elements a change replaces, for
- * everyone who receives it: seconds at this limit.
+ * takes time that grows with the square of the elements a change replaces, in
+ * the API and for everyone who receives it: about half a second at this limit
+ * and four seconds at four times as many.
  */
 export const SHARED_DOCUMENT_LIMITS = {
-  /** Elements and texts. A table of 10,000 cells has about 30,000. */
-  nodes: 50_000,
+  /** Elements and texts: two for a paragraph, three for a table cell. */
+  nodes: 12_000,
   characters: 2_000_000,
   /** Elements inside one another; a nested list item takes two. */
   depth: 2 * MARKDOWN_LIMITS.nesting + 10,
@@ -36,7 +37,12 @@ function grow(size: Size, attributes: object, depth: number, text = 0) {
   const { nodes, characters } = SHARED_DOCUMENT_LIMITS;
   if (depth > SHARED_DOCUMENT_LIMITS.depth)
     throw new RichTextError("too-complex", "The document is nested too deeply");
-  if (size.nodes > nodes || size.characters > characters)
+  if (size.nodes > nodes)
+    throw new RichTextError(
+      "too-complex",
+      "The text has too many paragraphs, list items, or table cells to be edited together. Make it shorter to save it.",
+    );
+  if (size.characters > characters)
     throw new RichTextError("too-complex", "The document is too large");
 }
 

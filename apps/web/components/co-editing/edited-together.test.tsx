@@ -169,6 +169,9 @@ describe("choosing the editor", () => {
 
     await screen.findByText("The open form");
     expect(reload).toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "This text is too complex to be edited together: it has very many paragraphs, list items, or table cells, or lists and quotes deep inside one another. You can go on in its form, where you save it yourself.",
+    );
   });
 
   it("says that Loreum is busy while a text has to wait to be opened", async () => {

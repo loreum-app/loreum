@@ -171,7 +171,8 @@ reading committed state while a change is saved (since 0.13.0). That sum
 times the number of API processes, plus room for migrations and scripts,
 must stay below Postgres `max_connections`. The API
 refuses to start if either variable is set to something other than a positive
-integer.
+integer. Co-editing uses up to 6 of the `DATABASE_POOL_SIZE` connections, so
+keep it at 10 or more while `CO_EDITING_ENABLED` is on.
 
 ### Web (`apps/web/.env`)
 
@@ -1564,6 +1565,11 @@ slots (including switches under load), and a backup and restore of the
 development database with the signature and tampering checks, in a Linux
 container. It needs Docker and the
 Compose Postgres running.
+
+**Load-testing co-editing.** `ops/test/co-editing-load.sh` builds the API and
+measures it while simulated authors write, in containers of its own that it
+removes at the end. It needs Docker on Linux and 10 free cores. The usage
+notes at the top of the script list its settings.
 
 ### Moving to blue/green
 

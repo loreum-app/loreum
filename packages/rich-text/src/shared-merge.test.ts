@@ -1219,19 +1219,21 @@ it("keeps the tables of an open text that grows past the limit for tables", () =
     Array.from({ length: count }, (_, i) => `| r${from + i} | b | c |`).join(
       "\n",
     );
-  const before = `Start\n\n| a | b | c |\n| - | - | - |\n${rows(0, 2490)}\n\nEnd`;
+  // The limit counts every "|" of the text, also in its code.
+  const code = "```\n" + "|".repeat(9_500) + "\n```";
+  const before = `Start\n\n| a | b | c |\n| - | - | - |\n${rows(0, 115)}\n\n${code}\n\nEnd`;
   const { snapshot, state } = store(before);
   expect(snapshot.tables).toBe(true);
   const { editor, shared } = join(state);
   type(editor, "Start", " hello");
-  const grown = before.replace("\n\nEnd", `\n${rows(2490, 20)}\n\nEnd`);
+  const grown = before.replace("\n\n```", `\n${rows(115, 20)}\n\n\`\`\``);
   expect(parseMarkdown(schema, grown).tables).toBe(false);
   const { tables } = snapshot;
   const { doc } = parseMarkdown(schema, grown, [], { tables });
   Y.applyUpdate(shared, outsideWriteUpdate(state, FIELD, doc));
-  type(editor, "r2505", " there");
+  type(editor, "r130", " there");
   const saved = save(shared, snapshot).text;
   expect(read(shared).child(1).type.name).toBe("table");
   expect(saved).toContain("Start hello\n\n| a");
-  expect(saved).toMatch(/\n\| r2505 there +\| b/);
+  expect(saved).toMatch(/\n\| r130 there +\| b/);
 }, 60_000);

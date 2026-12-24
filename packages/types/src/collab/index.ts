@@ -87,8 +87,9 @@ export interface CollabTicketRequest {
  * request:
  * - schema_changed: the page is from another release. Ask for a reload, and
  *   merge nothing.
- * - too_complex: the text can't be shown with formatting. Edit it in the
- *   record's own form, which is what saves it.
+ * - too_complex: the text can't be shown with formatting, or has too many
+ *   paragraphs, list items, or table cells. Edit it in the record's own form,
+ *   which is what saves it.
  */
 export type CollabTextRefusal = "schema_changed" | "too_complex";
 

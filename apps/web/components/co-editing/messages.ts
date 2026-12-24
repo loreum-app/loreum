@@ -107,7 +107,7 @@ export const ENDINGS: Record<Ending, string> = {
   reload:
     "Loreum was updated while this page was open. Reload the page to go on writing.",
   "too-complex":
-    "This text is too complex to be edited together. You can go on in its form, where you save it yourself.",
+    "This text is too complex to be edited together: it has very many paragraphs, list items, or table cells, or lists and quotes deep inside one another. You can go on in its form, where you save it yourself.",
   "turned-off":
     "Live editing was turned off. You can go on in the text's form, where you save it yourself.",
 };

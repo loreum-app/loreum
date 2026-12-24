@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import * as Y from "yjs";
-import { serializeMarkdown, serializeSections } from "./markdown.js";
+import {
+  parseMarkdown,
+  serializeMarkdown,
+  serializeSections,
+} from "./markdown.js";
 import { sectionMarker, type DraftSection } from "./section-markers.js";
 import {
   SHARED_DOCUMENT_LIMITS,
@@ -480,6 +484,33 @@ describe("an author's editor on a damaged document", () => {
     editor.commands.insertContentAt(1, "Now ");
     expect(editorText(editor)).toContain("Now Before");
     expect(read(shared).textContent).toBe("Now Before");
+  });
+});
+
+describe("how much a shared document may hold", () => {
+  const share = (text: string) => {
+    const { doc } = parseMarkdown(schema, text);
+    writeSharedDocument(fragmentOf(new Y.Doc()), doc);
+  };
+
+  it("fits 100,000 characters of dialogue in short lines", () => {
+    const line = '"Wait for the tide."';
+    share(Array.from({ length: 4_500 }, () => line).join("\n\n"));
+  });
+
+  it("fits a table of 330 rows and 10 columns", () => {
+    const row = `|${" a salt road |".repeat(10)}`;
+    share([row, `|${" --- |".repeat(10)}`, ...Array(329).fill(row)].join("\n"));
+  });
+
+  it("says that a text with more paragraphs has too many to be edited together", () => {
+    expect(() => share(Array(6_001).fill("a").join("\n\n"))).toThrow(
+      expect.objectContaining({
+        reason: "too-complex",
+        message:
+          "The text has too many paragraphs, list items, or table cells to be edited together. Make it shorter to save it.",
+      }),
+    );
   });
 });
 

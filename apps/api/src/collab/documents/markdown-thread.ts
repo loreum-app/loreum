@@ -21,6 +21,8 @@ const INLINE_STATE_BYTES = 10_000;
 
 /** After this long, half of a person's use is forgotten. */
 const USE_HALF_LIFE_MS = 60_000;
+/** The shortest wait before a conversion's time is looked at again. */
+const CHECK_AGAIN_MS = 20;
 /** Failures and people remembered at most; the oldest are forgotten first. */
 const REMEMBERED = 1_000;
 
@@ -40,7 +42,15 @@ interface Lane {
   /** Takes only the texts of people who used little lately. */
   reserved: boolean;
   worker: Worker | null;
-  running: { job: Job; startedAt: number; timer: NodeJS.Timeout } | null;
+  running: Run | null;
+}
+
+interface Run {
+  job: Job;
+  startedAt: number;
+  /** The processor time the thread had used before. */
+  usedBefore: Promise<number>;
+  timer: NodeJS.Timeout;
 }
 
 /**
@@ -55,8 +65,14 @@ interface Lane {
 @Injectable()
 export class MarkdownThread implements OnModuleDestroy {
   // Fields, so that tests can lower them.
-  /** The longest a conversion may take; the known worst are under 15 s. */
+  /**
+   * The most processor time a conversion may use; the known worst use less
+   * than 15 s. Time that its thread waits for a processor doesn't count, so
+   * a busy server doesn't make a text too complex.
+   */
   taskMs = 25_000;
+  /** The longest a conversion may take; then the server is too busy for it. */
+  waitMs = 60_000;
   /** How long a text that took too long is refused without trying again. */
   forgetTimeoutMs = 10 * 60_000;
   /** Someone who used more than this lately isn't given the reserved thread. */
@@ -85,7 +101,8 @@ export class MarkdownThread implements OnModuleDestroy {
    *
    * Throws RichTextError, with the reason "too-complex" also when the
    * conversion takes too long, and at once when the same text failed before.
-   * Throws MarkdownBusy when too many conversions wait.
+   * Throws MarkdownBusy when too many conversions wait, or when the server is
+   * too busy to finish this one.
    */
   async convert<T extends MarkdownTask>(
     task: T,
@@ -168,11 +185,13 @@ export class MarkdownThread implements OnModuleDestroy {
       if (!job) continue;
       this.waiting.splice(this.waiting.indexOf(job), 1);
       const worker = (lane.worker ??= this.startWorker(lane));
-      const timer = setTimeout(
-        () => void this.stop(lane, new TookTooLong()),
-        this.taskMs,
-      );
-      lane.running = { job, startedAt: performance.now(), timer };
+      lane.running = {
+        job,
+        startedAt: performance.now(),
+        // A thread that is still starting can't say, and used next to nothing.
+        usedBefore: processorTimeOf(worker).catch(() => 0),
+        timer: setTimeout(() => void this.checkTime(lane), this.taskMs),
+      };
       worker.postMessage(job.task);
     }
   }
@@ -216,6 +235,35 @@ export class MarkdownThread implements OnModuleDestroy {
     );
     worker.on("exit", () => failed(new Error("The Markdown thread stopped")));
     return worker;
+  }
+
+  /** Stops the conversion that runs, if it used its time or waited too long. */
+  private async checkTime(lane: Lane): Promise<void> {
+    const { worker, running } = lane;
+    if (!worker || !running) return;
+    const used = await Promise.all([
+      processorTimeOf(worker),
+      running.usedBefore,
+    ])
+      .then(([now, before]) => now - before)
+      // The thread ended, which its "exit" event handles.
+      .catch(() => 0);
+    if (lane.running !== running) return;
+    const waited = performance.now() - running.startedAt;
+    if (used >= this.taskMs) {
+      await this.stop(lane, new TookTooLong());
+    } else if (waited >= this.waitMs) {
+      await this.stop(
+        lane,
+        new MarkdownBusy("The server is too busy to convert the text"),
+      );
+    } else {
+      const left = Math.min(this.taskMs - used, this.waitMs - waited);
+      running.timer = setTimeout(
+        () => void this.checkTime(lane),
+        Math.max(left, CHECK_AGAIN_MS),
+      );
+    }
   }
 
   /** Ends the thread and fails its conversion; the next one starts another. */
@@ -277,6 +325,12 @@ class TookTooMuch extends RichTextError {
   constructor() {
     super("too-complex", "The text takes too much memory to convert");
   }
+}
+
+/** The processor time a thread used so far, in milliseconds. */
+async function processorTimeOf(worker: Worker): Promise<number> {
+  const { user, system } = await worker.cpuUsage();
+  return (user + system) / 1_000;
 }
 
 function dropOldest(map: Map<string, unknown>): void {
