@@ -35,6 +35,27 @@ Accented Latin letters lose their accent; ß, æ, œ, ø, đ, ð, ł, þ, and ı
 
 Send a slug percent-encoded in a URL path, as HTTP clients do with non-ASCII characters: `GET /v1/projects/%D1%84%D0%BE%D1%80%D1%82%D1%83%D0%BD%D0%B0`. The API decodes it before looking it up, and a project's MCP URL (`/v1/mcp/<slug>`) and OAuth resource URL use the encoded form.
 
+### Updating a record that someone else may have changed
+
+The `PATCH` of an entity, lore article, relationship, timeline event, era, plotline, plot point, work, chapter, scene, or style guide can carry `expected`: values of the record as the API last returned them, by their name in the response.
+
+```json
+{ "summary": "A retired sailor.", "expected": { "summary": "A sailor." } }
+```
+
+When one of them is different now, the API saves nothing and answers 409 with their names:
+
+```json
+{
+  "statusCode": 409,
+  "error": "changed_meanwhile",
+  "message": "Someone else changed this since you opened it, so nothing was saved. Load it again and check your changes.",
+  "fields": ["summary"]
+}
+```
+
+An object such as `character` or `customFields` can hold only the keys to compare, and a key without a stored value counts as `null`. An empty text and `null` are equal. A name that the response doesn't have is refused with 400. Without `expected`, the update replaces what is stored.
+
 ---
 
 ## Authentication
@@ -335,7 +356,7 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 #### `GET /projects/:slug` - Built
 
-Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), `coEditingEnabled`, whether authors [write texts together](#writing-together), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret.
+Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), `coEditingEnabled`, whether authors [write texts together](#writing-together), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret. For every member, the two responses hold `liveUpdates: true` while an open page can [hear of changes](#post-projectsprojectslugcollabpage-tickets---built).
 
 #### `GET /projects/:slug/export` - Built
 
@@ -1871,7 +1892,7 @@ Returns `{ plotlines: [...], works: [...] }`. A plotline leaves out the plot poi
 
 ## Writing together
 
-While `CO_EDITING_ENABLED` is off, the route answers 404 and the socket doesn't exist. Only signed-in sessions of the owner and Authors/GMs can use either; API keys and AI connections can't. The types are in `packages/types/src/collab`.
+While `CO_EDITING_ENABLED` is off, the routes answer 404 and the socket doesn't exist. Only signed-in sessions can use them; API keys and AI connections can't. The rooms of texts and records are for the owner and Authors/GMs, and every member can get a ticket for the page they have open. The types are in `packages/types/src/collab`.
 
 #### `POST /projects/:projectSlug/collab/tickets` - Built
 
@@ -1886,6 +1907,12 @@ A text that can't be edited together answers 409 with one of these as `error`:
 - `schema_changed`: the page was built with another `schemaVersion`. Reload it, and merge nothing.
 - `too_complex`: the text can't be shown with formatting. Edit it in the record's form.
 
+#### `POST /projects/:projectSlug/collab/page-tickets` - Built
+
+`{ page?: { kind, id? } }`. A ticket for the room of an open page, which tells it when to load again. `kind` is `Entity` or `LoreArticle` with the record's `id`, or `Timeline` or `Relationships` without one. An author can leave out `page`, and hears of every change in the world. A player must send it, and hears of a change only when what they may read of that page is different. A player gets the same 404 for a record that is hidden from them and one that doesn't exist.
+
+The response is that of `collab/tickets`, with `epoch` null.
+
 #### `WebSocket /collab` - Built
 
 Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the token, and one socket can join several rooms. The request must come from the web app's origin (403 otherwise). It is refused with 429 after too many connections from one address, and with 503 while this server is not accepting sockets or is full.
@@ -1895,9 +1922,11 @@ Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the tok
 - `{ type: "unsaved", save, reason, message }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. `message` says it in words for the authors. The server keeps the changes, also after a restart, and the next save that fits holds them. Someone who joins a text that holds such changes gets the message too, with the number of the last save, which can be 0.
 - `{ type: "sections-separated", ids }`: nobody can read these secret sections, though no author decided that. Each is a copy, was pasted from another text, or came back after it was removed and no longer has its readers. Only connections with the mode `edit` get it, when a section is added and on joining. It always lists all of them.
 - A client that sends `{ type: "save-now" }` as a stateless message makes the server save at once, and gets `saving` and `saved` (or `unsaved`) as the answer, also when there was nothing to save. Send it after each sync, because a save that ended while the client was away was not announced to it.
+- `{ type: "changed" }` in a page's room: load the page's data again. It is sent on every joining, because a change can have been missed before, and at most every 2 seconds afterwards.
+- A client in a record's room sends `{ type: "editing", editing }` when it opens or closes one of the record's forms or texts. The people in that room's roster have `editing` accordingly.
 - A client sends `{ type: "sections-seen", ids }` once an author has seen that notice. Until then, or until someone shares the section, the notice is sent again to everyone who joins.
 - In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
-- Close codes: 1012, connect again with new tickets, because the server restarts, the text's document was started again under another epoch, the server lacks a change that the client's last one builds on, or it removed content from the client's last change that no editor writes; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
+- Close codes: 1012, connect again with new tickets, because the server restarts, the text's document was started again under another epoch, the server lacks a change that the client's last one builds on, or it removed content from the client's last change that no editor writes, which has the reason `content removed`; 4403, access changed or the record is gone, so ask for new tickets, whose answers say what is left; 4413, the text is too large; 4429, a limit was reached.
 
 ---
 
@@ -2010,7 +2039,7 @@ Read (all credentials):
 | `list_plot_structures`               | —                                          | Built-in and own plot structures with their beats                                                                                                                                                                                                                                                                                 |
 | `get_work`                           | `workSlug`                                 | Work with chapters                                                                                                                                                                                                                                                                                                                |
 | `list_scenes`                        | `chapterId`                                | Scenes with their outline, draft status, POV, location, plotline, and word count; prose comes from `get_scene_manuscript`                                                                                                                                                                                                         |
-| `get_scene_manuscript`               | `sceneId`, `offset?`, `maxCharacters?`     | One scene's prose a page at a time, with the previous and next scene                                                                                                                                                                                                                                                              |
+| `get_scene_manuscript`               | `sceneId`, `offset?`, `maxCharacters?`     | One scene's prose a page at a time, with its `contentHash` and the previous and next scene                                                                                                                                                                                                                                        |
 | `get_style_guide`                    | —                                          | The world's style guide                                                                                                                                                                                                                                                                                                           |
 | `list_maps`                          | —                                          | Maps with their image, the place each shows, and pin counts                                                                                                                                                                                                                                                                       |
 | `get_map`                            | `mapSlug`, `at?`, `within?`, `entitySlug?` | A map with its layers, pins, routes, regions, and journeys, with lengths when the map has a scale; with `at`, where entities are then (`onTheWay` with progress during a journey) and the events and scenes within `within` of it; with `entitySlug`, the places that entity went, with `byRoute` on a stop reached along a route |
@@ -2031,7 +2060,7 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                                                                        |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                                                                             |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). To avoid replacing a text that changed since the client read it, updates of entities, lore articles, plotlines, and works accept `shownTexts`, the texts as they were read, and scene updates and manuscript writes accept `baseContentHash`; when either is out of date, the call is refused and nothing is saved. A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
 
 In `maps`, layers are named: `layer` on a pin, route, or region is a layer's name, and `set_layers` adds a layer or changes the one with that name (`newName` renames it), then applies `order`, the names of all the layers. `set_regions` draws regions, or changes the ones with the given `id`, with their `shapes` in the format of [the REST route](#map-layers-and-regions).
 

@@ -182,10 +182,10 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 
 ## 8. Records
 
-- **Presence and refresh** use the same socket, with an authors-only room per record. The docs planned SSE for updates (`docs/API_REFERENCE.md:1836`); I reject it because these pages already need a socket for presence. Update the docs.
-- `afterCommit` publishes the changed records on Redis. Pages refetch, but an open form keeps its values.
-- **Same-value conflict.** Forms send `expected`: the opening value of each changed field. The server compares under the lock. If the stored value matches neither the opening nor the new value, it returns 409 with field, their value, who and when, and saves nothing. Choosing "Save my 16" resends with the new expected value.
-- Custom fields already merge by key (`entities.service.ts:665-706`), so forms must send only the keys they changed. MCP omits `expected` and behaves as today.
+- **Presence** uses the same socket, with an authors-only room per record. A separate SSE stream was rejected because these pages already need a socket.
+- **Refresh** uses a room per person and page, so that a player's page can hear something else than an author's. `afterCommit` publishes the changed records on Redis. An author's page hears "changed" after any change in the world. For a player's page, the server reads the page as that player and says "changed" only when a digest of it differs from the last one, so neither a notice nor its timing tells of a hidden record. The page then loads its usual requests again, but an open form keeps its values.
+- **Same-value conflict.** Forms send `expected`: the opening value of each changed field. The server compares under the lock. If a stored value differs, it returns 409 `changed_meanwhile` with the names of the fields and saves nothing. The form reads the record again, merges what only one person changed, and shows both values for what both changed. Choosing one saves it over the value that was shown.
+- Custom fields already merge by key (`entities.service.ts:665-706`), so forms must send only the keys they changed. MCP tools that replace a whole text take the text it was written from (`shownTexts`), or for a scene its hash (`baseContentHash`). Clients that send neither replace what is stored, as before; History has the earlier version.
 - Apply it in `useSectionEdit`, the event sheet, relationships and the style guide.
 
 ## 9. Seats

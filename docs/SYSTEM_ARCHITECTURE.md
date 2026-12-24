@@ -138,7 +138,7 @@ sequenceDiagram
 
 ### 3b. Writing Together
 
-The owner and Authors/GMs of a world edit a text together over one WebSocket (`apps/api/src/collab`). Each text is a room with its own Yjs document, which merges concurrent typing, and each record has a room without a text that shows who has it open. In the web app, `lib/co-editing` holds the connection and the unsaved changes, and `components/co-editing` the editor.
+The owner and Authors/GMs of a world edit a text together over one WebSocket (`apps/api/src/collab`). Each text is a room with its own Yjs document, which merges concurrent typing, and each record has a room without a text that shows who has it open and who is editing it. Each open page of the workspace also has a room of its own, which tells it when to load again. In the web app, `lib/co-editing` holds a text's connection and unsaved changes, and `components/co-editing` the editor. `lib/live` and `components/live` hold a page's connection, load the page again, and merge a form's changes with a co-author's.
 
 ```mermaid
 sequenceDiagram
@@ -175,7 +175,9 @@ sequenceDiagram
 **Key design decisions:**
 
 - A ticket replaces the session cookie on the socket. Validating a session can rotate its token, and a socket can't store the new cookie dependably. The upgrade request must also carry the web app's exact origin.
-- Players never join. They are refused by role before the record is looked up, so a refusal says nothing about secret sections.
+- Players never join the room of a text or record. They are refused by role before the record is looked up, so a refusal says nothing about secret sections.
+- A player's page has a room that only this player joins. After a change in the world, `PageUpdates` reads the page as the player sees it and compares its digest with the last one. The player hears of a change only when the digest differs, so a change to a hidden record is silent. An author's page hears of every change in the world. The notice names no record, and the page loads its data through the usual routes, which apply the usual access rules.
+- A form sends the values it was opened with (`expected`), and the API compares them with the stored ones under the record's lock. When one differs, nothing is saved, and the form merges what only one person changed and asks about the rest.
 - `AccessChanges.publish` announces over Redis that a member, plan, session, or world changed, and every API process checks the sockets concerned at once. A check of all sockets every 30 seconds covers a lost announcement.
 - The server writes each person's name into their presence. A client can send only its own cursor.
 - `RoomDocuments` is the interface for loading and storing a document, and `TextDocuments` (`collab/documents`) implements it. A document stays in memory until its save succeeds, also after everyone left.
@@ -191,7 +193,6 @@ sequenceDiagram
 - While `CO_EDITING_ENABLED` is off, for players, and for a text too complex to share, the record's own form with Save is used.
 - `CollabLimits` holds the limits on messages, sockets, rooms, and document size.
 - When its blue/green slot stops being live, a process stores its texts and closes its sockets (see "Co-editing sockets" in DEPLOYMENT.md).
-- Record rooms will also carry notices of changes made elsewhere, in place of a separate event stream.
 
 ### 3c. AI Query via MCP
 

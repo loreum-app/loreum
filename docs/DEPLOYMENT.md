@@ -347,7 +347,8 @@ note and needs a maintenance window.
 
   Leave `CO_EDITING_ENABLED` unset for the deploy, and turn it on once 0.16 has
   drained. While it is off, nothing reads or writes the table except the daily
-  cleanup, and texts are saved as before.
+  cleanup, and texts are saved as before. The Roadmap and Compare pages list
+  live editing as available from the deploy on, so don't leave a long gap.
 
   0.16 ignores the table, so a rollback needs no step. It saves the texts
   themselves, and 0.17.0 merges those changes into the shared documents when

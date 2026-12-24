@@ -8,6 +8,10 @@
 - Texts save by themselves while you write, and say when they are saved.
 - You can go on writing when the connection drops. Your changes are saved when you reconnect.
 - A scene's page has its history, where you can restore an earlier version.
+- Open pages show what others save without a reload, for players too.
+- You can see who else has a record open, and who is editing it.
+- When two authors change the same record, both changes are kept, and Loreum asks which to keep where they differ.
+- AI assistants can check that a text hasn't changed before they replace it.
 
 ### Fixes
 
