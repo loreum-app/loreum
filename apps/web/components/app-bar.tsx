@@ -10,6 +10,7 @@ import {
   Users,
   Network,
   Clock,
+  Dices,
   MapPinned,
   ScrollText,
   Layers,
@@ -53,6 +54,12 @@ const productItems: NavItem[] = [
     title: "Templates",
     description: "Pre-built world structures to start from",
     href: "/templates",
+  },
+  {
+    icon: Dices,
+    title: "Generators",
+    description: "Names, characters, places, and quests",
+    href: "/generators",
   },
   {
     icon: ArrowUpRight,

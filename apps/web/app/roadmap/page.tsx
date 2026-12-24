@@ -609,8 +609,8 @@ const phases: RoadmapPhase[] = [
       {
         title: "Free generators",
         description:
-          "Character, name, location, and monster generators with no account required",
-        status: "planned",
+          "Names, characters, places, organizations, items, creatures, and quests, with no account required",
+        status: "done",
       },
       {
         title: "Workspace search",

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Features
+
+- Free generators for names, characters, places, organizations, items, creatures, and quests, with no account needed.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.
