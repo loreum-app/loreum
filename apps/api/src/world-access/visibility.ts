@@ -4,7 +4,12 @@ import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { resolveEntitySlug } from "../entities/entity-slugs";
 import { secretRowsWhere, type SecretsShown } from "../entities/shown-secrets";
-import { loadStoryCutoff, type StoryCutoff } from "../projects/story-cutoff";
+import {
+  loadStoryCutoff,
+  namesAsOf,
+  type StoryCutoff,
+  type WorldCutoff,
+} from "../projects/story-cutoff";
 import {
   loadWorldKnowledge,
   revealedTo,
@@ -158,7 +163,7 @@ type BoundingEvents = ReadonlyMap<string, readonly string[]>;
  * changed after it is built.
  */
 interface WorldHiding {
-  cutoff: StoryCutoff | null;
+  cutoff: WorldCutoff | null;
   secret: {
     entities: ReadonlySet<string>;
     lore: ReadonlySet<string>;
@@ -449,6 +454,7 @@ function hiddenFor(
   // consults.
   const player = options.audience === "player";
   const events = union(cutoff?.events ?? [], secret.events);
+  const isWithheldEvent = (id: string) => events.has(id);
   const linkHidden = (id: string) =>
     entities.has(id) || events.has(id) || !!cutoff?.scenes.has(id);
   const unwrittenBeats = [...world.storyboard.bareBeats]
@@ -493,7 +499,7 @@ function hiddenFor(
     entities,
     // A hidden entity is reached by no name, so it keeps no cutoff name.
     asOf: new Map(
-      [...(cutoff?.asOf ?? [])].filter(
+      [...(cutoff ? namesAsOf(cutoff, isWithheldEvent) : [])].filter(
         ([entityId]) => !own.has(entityId) && !entities.has(entityId),
       ),
     ),
