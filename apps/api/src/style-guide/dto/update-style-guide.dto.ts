@@ -1,5 +1,6 @@
 import { IsString, IsOptional, IsIn } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import type { UpdateStyleGuideRequest } from "@loreum/types";
 
 const POV_VALUES = [
@@ -11,6 +12,9 @@ const POV_VALUES = [
 const TENSE_VALUES = ["past", "present"] as const;
 
 export class UpdateStyleGuideDto implements UpdateStyleGuideRequest {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional({ enum: POV_VALUES })
   @IsOptional()
   @IsString()

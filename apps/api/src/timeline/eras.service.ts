@@ -8,7 +8,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { secretFlag } from "../world-access/record-secrets";
 import { writeKnowledge } from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
-import type { Visibility } from "../world-access/visibility";
+import { Visibility } from "../world-access/visibility";
+import { assertAsExpected } from "../audit/expected-values";
 import {
   AuditLedgerService,
   compareLockOrder,
@@ -76,17 +77,21 @@ export class ErasService {
     return this.prisma.era.findMany({
       where: { projectId, ...reader.where.era() },
       orderBy: { sortOrder: "asc" },
-      include: {
-        _count: {
-          select: { timelineEvents: { where: reader.where.event() } },
-        },
-        // Lore articles about the era, listed with it on the timeline.
-        loreArticles: {
-          orderBy: { title: "asc" as const },
-          select: { id: true, title: true, slug: true },
-        },
-      },
+      include: this.listInclude(reader),
     });
+  }
+
+  private listInclude(reader: Visibility) {
+    return {
+      _count: {
+        select: { timelineEvents: { where: reader.where.event() } },
+      },
+      // Lore articles about the era, listed with it on the timeline.
+      loreArticles: {
+        orderBy: { title: "asc" as const },
+        select: { id: true, title: true, slug: true },
+      },
+    };
   }
 
   async findBySlug(projectId: string, slug: string, db: Tx = this.prisma) {
@@ -112,6 +117,12 @@ export class ErasService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Era", era.id, "update");
+      await assertAsExpected(dto.expected, () =>
+        tx.era.findUniqueOrThrow({
+          where: { id: era.id },
+          include: this.listInclude(Visibility.all()),
+        }),
+      );
       assertRange(dto.startDate ?? era.startDate, dto.endDate ?? era.endDate);
 
       let newSlug = slug;

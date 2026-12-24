@@ -7,8 +7,12 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 
 export class UpdateChapterDto {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

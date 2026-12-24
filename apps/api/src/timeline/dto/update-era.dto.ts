@@ -7,6 +7,7 @@ import {
   MaxLength,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   RecordKnowledge,
@@ -14,6 +15,9 @@ import {
 } from "../../knowledge/dto/knowledge.dto";
 
 export class UpdateEraDto {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

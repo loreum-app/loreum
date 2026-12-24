@@ -1,3 +1,4 @@
+import type { ExpectsValues } from "../api/types";
 import type { EntityNameBoundInput } from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
 import type { RelationshipKind } from "./types";
@@ -24,7 +25,7 @@ export interface CreateRelationshipRequest {
   knowledge?: RecordKnowledgeChange;
 }
 
-export interface UpdateRelationshipRequest {
+export interface UpdateRelationshipRequest extends ExpectsValues {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
   label?: string;

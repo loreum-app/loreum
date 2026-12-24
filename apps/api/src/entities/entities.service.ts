@@ -27,6 +27,7 @@ import {
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { Tx } from "../audit/record-snapshot";
 import { resolveTagNames } from "../tags/tag-names";
 import {
@@ -1357,6 +1358,18 @@ export class EntitiesService {
       where: { id },
       include: listInclude,
     });
+    await assertAsExpected(dto.expected, async () =>
+      writer.redact(
+        await this.hubView(
+          tx,
+          await tx.entity.findUniqueOrThrow({
+            where: { id },
+            include: hubInclude,
+          }),
+          writer,
+        ),
+      ),
+    );
     await this.assertReferences(tx, projectId, dto);
     this.assertFieldsMatchType(entity.type, dto);
 

@@ -14,6 +14,7 @@ import { Tx } from "../audit/record-snapshot";
 import { resolveTagNames } from "../tags/tag-names";
 import { resolveEntitySlugs } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { CreateLoreArticleDto } from "./dto/create-lore-article.dto";
 import { UpdateLoreArticleDto } from "./dto/update-lore-article.dto";
 import { generateUniqueSlug } from "../common/utils/slug";
@@ -303,6 +304,9 @@ export class LoreService {
         article.id,
         "update",
         { newName: dto.title },
+      );
+      await assertAsExpected(dto.expected, async () =>
+        this.authorView(tx, await this.findRow(projectId, slug, tx)),
       );
 
       const data: Prisma.LoreArticleUncheckedUpdateInput = {};

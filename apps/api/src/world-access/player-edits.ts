@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { referenceKey } from "@loreum/references";
+import { ChangedMeanwhile } from "../audit/expected-values";
 import type { Tx } from "../audit/record-snapshot";
 import { targetsByKeys } from "../references/reference-index";
 import { SECTION_FIELDS } from "../sections/section-text";
@@ -35,6 +36,7 @@ export const PLAYER_ENTITY_FIELDS = new Set([
   "backstory",
   "secrets",
   "shownTexts",
+  "expected",
   "names",
   "namesPatch",
   "character",
@@ -274,7 +276,7 @@ export const PLAYER_SNAPSHOT_KEYS: ReadonlySet<string> = new Set([
   ...[...PLAYER_ENTITY_FIELDS].flatMap((field) =>
     field === "namesPatch"
       ? ["names"]
-      : field === "character" || field === "shownTexts"
+      : ["character", "shownTexts", "expected"].includes(field)
         ? []
         : [field],
   ),
@@ -363,7 +365,12 @@ async function assertOwnImageMentions(
     await visibility.sectionsIn(Object.values(held), db),
   );
   // What they were shown isn't written.
-  const written = JSON.stringify({ ...dto, shownTexts: undefined, ...texts });
+  const written = JSON.stringify({
+    ...dto,
+    shownTexts: undefined,
+    expected: undefined,
+    ...texts,
+  });
   const stored = JSON.stringify(entity);
   // Pictures in the world that someone else uploaded, named in the change
   // and not already in the character's text.
@@ -443,7 +450,8 @@ async function assertNamesFree(
  * For a player's change that names their character: turns any refusal the
  * write gives into PLAYER_NAME_REFUSED, so no refusal says more about the
  * world's other names than the shared-name check does. Other refusals pass,
- * and so does TextChangedSinceShown, which says nothing about names.
+ * and so do TextChangedSinceShown and ChangedMeanwhile, which say nothing
+ * about names the player can't read.
  */
 export function playerNameRefusal(changes: Record<string, unknown>) {
   const names = namesTheCharacter(changes);
@@ -451,6 +459,7 @@ export function playerNameRefusal(changes: Record<string, unknown>) {
     if (
       names &&
       !(error instanceof TextChangedSinceShown) &&
+      !(error instanceof ChangedMeanwhile) &&
       (error instanceof BadRequestException ||
         error instanceof ConflictException)
     ) {
