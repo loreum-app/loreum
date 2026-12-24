@@ -2,10 +2,13 @@ import { Extension } from "@tiptap/core";
 import { Plugin, type EditorState } from "@tiptap/pm/state";
 import {
   ySyncPluginKey,
+  yUndoPluginKey,
   type ProsemirrorBinding,
   type SyncPluginOptions,
   type SyncPluginState,
+  type UndoPluginState,
 } from "@tiptap/y-tiptap";
+import { keepOthersWords } from "./shared-undo.js";
 import { writeShared } from "./shared-write.js";
 
 /*
@@ -70,6 +73,9 @@ export const SharedEditing = Extension.create({
           init(_, state) {
             const binding = syncState(state)?.binding;
             if (binding) writeWithSharedWriter(binding);
+            const undo = yUndoPluginKey.getState(state) as
+              UndoPluginState | undefined;
+            if (undo) keepOthersWords(undo.undoManager);
           },
           apply: () => undefined,
         },
