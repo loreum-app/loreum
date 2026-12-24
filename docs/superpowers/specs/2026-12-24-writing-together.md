@@ -91,6 +91,8 @@ After commit the ledger publishes the changed record on Redis (`RecordChanges`),
 
 **Sharing the worker threads.** One slow text must not delay everyone's saves, so `MarkdownThread` has two threads and shares them by how long each person's texts took lately, with a half-life of one minute. Whoever used least goes first, nobody has both threads, and one thread takes only the texts of people who used less than 2 s. A person who used more than that also gets no conversions on the main thread. At most 40 conversions wait for one person, and 200 in all. A text that failed is refused at once while its content is the same; one that used more than 25 s of processor time is tried again after 10 minutes. A conversion that waited 60 s without using that much counts as a busy server, and the save is tried again.
 
+**Sharing the database.** Saves and refreshes use at most 4 of the process's 10 connections at once, and opening texts uses 2, so ordinary requests always find one free. None is held during a conversion (`database-turns.ts`).
+
 **Stopping.** A stopping server saves its texts until 5 s before its limit. It then stores what is left in `unsavedState` without converting it, unless a save that was still running has stored all of it, and the first author who opens such a text starts a save.
 
 **A save that keeps failing.** After 3 failures in a row for a reason other than those below, the state is kept in `unsavedState` and the authors are told ("unsaved", `refused`). When storing that fails too, the database is unavailable and the save is only tried again. The character U+0000, which PostgreSQL can't store, is removed when a text is read from its document.
@@ -163,7 +165,7 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 - `live-slot` changes before `traffic-slot`, by up to 30 s. An old slot that stops being live waits 45 s, saves its rooms, closes sockets with "service restart", and refuses joins. Clients reconnect with random delay. A reverted switch cancels the timer.
 - The installed `loreum-deploy` comes from the live release and does not build `packages/rich-text`. Deploy 0.17.0 with its own copy of the script.
 - During the overlap, text syncs between slots at each save; cursors don't.
-- `shutDown` gains a first step: save rooms, close sockets, then `server.close`.
+- `shutDown` gains a first step: save rooms, close sockets, then `server.close`. From then on each answer closes its connection, because Node otherwise waits for as long as a client sends requests over one it keeps open.
 - `/v1/health` reports open rooms. No Caddy change is expected.
 
 ## 7. Offline and stale clients
@@ -224,6 +226,30 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 - **Conflicts:** same field, different fields, same new value.
 - **Seats:** billing off with no plan, Pro, and complimentary Team; two people accepting the last seat; billing start.
 - **Browser:** two sessions, going offline, keyboard and screen-reader status.
+
+**Load test.** `ops/test/co-editing-load.sh`, measured on 2026-12-24 with the production build on 6 cores shared by the API, Postgres, and Redis, and simulated authors who typed without a break. The targets are 2 s from the last key to saved, no word unsaved for more than 10 s, and 20 s to stop. Times are the median and the 95th percentile. "Requests" are ordinary ones that people made meanwhile.
+
+| Case                                       | Last key to saved | Oldest unsaved word | Longest pause | Memory | Requests      |
+| ------------------------------------------ | ----------------- | ------------------- | ------------- | ------ | ------------- |
+| 50 texts, one author each                  | 2.1 / 2.5 s       | 5.9 / 8.3 s         | 28 ms         | 0.8 GB | 29 / 83 ms    |
+| 100 texts                                  | 2.2 / 3.1 s       | 6.2 / 8.5 s         | 78 ms         | 0.8 GB | 51 / 149 ms   |
+| 200 texts                                  | 8.1 / 9.4 s       | 11.6 / 15.2 s       | 96 ms         | 1.1 GB | 100 / 307 ms  |
+| 200 texts, before connections were limited | 10.0 / 12.5 s     | up to 19.3 s        | 199 ms        | 1.1 GB | 12.2 / 18.5 s |
+| 10 people in one text                      | 5.6 / 8.5 s       | 9.1 / 11.4 s        | 112 ms        | 1.1 GB | 20 / 44 ms    |
+| 97,000 characters of prose, 2 authors      | 3.0 / 7.7 s       | 7.7 / 9.4 s         | 23 ms         | 0.7 GB | 20 / 43 ms    |
+| 97,000 characters of dense formatting      | 4.0 / 7.9 s       | 9.1 / 10.8 s        | 79 ms         | 0.7 GB | 20 / 44 ms    |
+| A form replaces 8,000 paragraphs           | 3.9 s             | 7.1 s               | 0.9 s         | 0.8 GB | 22 ms / 1.2 s |
+| A form replaces 24,000 paragraphs          | 9.4 s             | 26.6 s              | 4.6 s         | 1.1 GB | 37 ms / 8.0 s |
+
+| Case                                                     | Result                                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Restart with 200 texts being written                     | stopped in 20.3 s, ready 4.7 s later, everyone back 13.9 s after that                     |
+| 200 connections lost at once                             | back after 7.3 s, the last after 19.3 s; requests 490 ms / 3.2 s                          |
+| Switch between two processes, 100 texts, 30 open in both | everyone back after 12.4 s, the last after 16.1 s                                         |
+| 12 rounds of 100 texts opened, written in, and closed    | heap 142 MB after the 2nd round and 149 MB after the last, resident memory 826 and 839 MB |
+| 33,000 paragraphs                                        | not opened for writing together, because they exceed 50,000 elements                      |
+
+No word was lost or stored twice in any case. In a text with several authors, the others go on typing after someone's last key, so it is saved at the 10 s limit. One process keeps to the targets with about 100 texts written in without a break. Beyond that the queries of the saves use all of its main thread. The pause of a replacement is Yjs' cleanup of the many deleted blocks, whose time grows with the square of their number.
 
 ## 12. Work packages
 
