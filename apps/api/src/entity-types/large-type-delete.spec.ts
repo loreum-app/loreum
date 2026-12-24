@@ -51,6 +51,14 @@ describe("Deleting a type together with its records (integration)", () => {
     for (const { entityId } of records) {
       await reindexSource(prisma, project.id, "Entity", entityId);
     }
+    const undoEntryOf = async (targetId: string) => {
+      const entry = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { targetId },
+      });
+      await call("post", `/${project.slug}/history/${entry.id}/undo`).expect(
+        200,
+      );
+    };
     return {
       projectId: project.id,
       recordIds: records.map(({ entityId }) => entityId).sort(),
@@ -59,13 +67,13 @@ describe("Deleting a type together with its records (integration)", () => {
           "delete",
           `/${project.slug}/entity-types/${type.slug}?entities=delete`,
         ).expect(204),
-      undo: async () => {
-        const entry = await prisma.ledgerEntry.findFirstOrThrow({
-          where: { targetModel: "ItemType", targetId: type.id },
-        });
-        await call("post", `/${project.slug}/history/${entry.id}/undo`).expect(
-          200,
-        );
+      undo: () => undoEntryOf(type.id),
+      /** An undo after the delete can have taken away what a grant shared. */
+      undoAnotherChange: async () => {
+        const passerby = await call("post", `/${project.slug}/entities`)
+          .send({ type: "CHARACTER", name: "Passerby" })
+          .expect(201);
+        await undoEntryOf(passerby.body.id);
       },
     };
   }
@@ -125,8 +133,9 @@ describe("Deleting a type together with its records (integration)", () => {
     const queries: Record<string, number[]> = { delete: [], undo: [] };
     for (const count of [4, 40]) {
       await cleanDatabase(prisma);
-      const { deleteType, undo } = await world(count);
+      const { deleteType, undoAnotherChange, undo } = await world(count);
       queries.delete!.push(await queriesOfWrite(deleteType));
+      await undoAnotherChange();
       queries.undo!.push(await queriesOfWrite(undo));
     }
 

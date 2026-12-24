@@ -361,6 +361,8 @@ note and needs a maintenance window.
        `20270310000400_search_entries_names_by_project_index` build indexes
        with `CREATE INDEX CONCURRENTLY`. If one fails, drop the invalid index
        before running the migrations again.
+     - `20270310000500_search_write_speed` replaces the function that writes
+       index rows with a faster one.
   3. Nothing else is needed. The API adds existing records to the index in
      the background, starting within five minutes, and the search page says
      that some records may be missing until it is done. This query lists what
@@ -377,6 +379,7 @@ note and needs a maintenance window.
   `pnpm --filter api search:rebuild`. Search keeps working meanwhile, and the
   command can be run again after a failure.
 
+- **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no
   maintenance window.

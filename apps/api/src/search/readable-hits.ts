@@ -81,7 +81,9 @@ function isOpen(hit: SearchHit, reader: Visibility): boolean {
     reader.hides(hit.recordId) ||
     hit.gates.some((id) => reader.hides(id)) ||
     (STORYBOARD.has(hit.kind) && !reader.readsStoryboard) ||
-    !reader.shows({ id: hit.partId, secret: hit.secret })
+    !(isNameAtCutoff(hit, reader)
+      ? !hit.secret
+      : reader.shows({ id: hit.partId, secret: hit.secret }))
   ) {
     return false;
   }
@@ -94,6 +96,14 @@ function isOpen(hit: SearchHit, reader: Visibility): boolean {
     (hit.field === "secrets" && reader.readsSecretsOf(hit.recordId))
   );
 }
+
+/**
+ * Whether it is the name that the reader sees its entity by at the story
+ * cutoff. Its row can be hidden because of when the name ends, and the name
+ * still finds the entity (see Visibility.where.knownName).
+ */
+const isNameAtCutoff = (hit: SearchHit, reader: Visibility) =>
+  hit.source === "entity_names" && reader.hidden!.asOfNames.has(hit.partId);
 
 /**
  * Whether the reader may open the record that a hit is a part of, by the
