@@ -4,6 +4,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
+import { refreshWords } from "../story-facts/fact-uses";
 import { digestOf, excerptOf, textDigest } from "./view-text";
 
 /**
@@ -30,6 +31,7 @@ export type LedgerModel =
   | "Plotline"
   | "PlotPoint"
   | "PlotStructure"
+  | "StoryFact"
   | "Work"
   | "Chapter"
   | "Scene"
@@ -113,6 +115,8 @@ export type Table =
   | "questNode"
   | "questNodeCharacter"
   | "questPath"
+  | "storyFact"
+  | "storyFactUse"
   | "knowledgeGrant";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
@@ -149,6 +153,11 @@ export interface RecordSnapshot {
    * change altered or removed, and an undo leaves the set's other rows alone.
    */
   addedKeys?: TableRows;
+  /**
+   * Set on quests and conversations whose entry was recorded before 0.18.0,
+   * which stored conditions and outcomes only in words.
+   */
+  usesInWords?: boolean;
 }
 
 export interface RecordRef {
@@ -210,6 +219,9 @@ const INSERT_ORDER: Table[] = [
   "questNode",
   "questNodeCharacter",
   "questPath",
+  "storyFact",
+  // After the cards, paths, and lines that hold them.
+  "storyFactUse",
   // After everything a grant can be about.
   "knowledgeGrant",
 ];
@@ -263,6 +275,8 @@ const TABLE_KEY: Record<Table, string[]> = {
   questNode: ["id"],
   questNodeCharacter: ["nodeId", "entityId"],
   questPath: ["id"],
+  storyFact: ["id"],
+  storyFactUse: ["id"],
   knowledgeGrant: ["id"],
 };
 
@@ -430,6 +444,12 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["fromNodeId", "questNode", "id"],
     ["toNodeId", "questNode", "id"],
   ],
+  storyFactUse: [
+    ["factId", "storyFact", "id"],
+    ["nodeId", "questNode", "id"],
+    ["pathId", "questPath", "id"],
+    ["lineId", "conversationLine", "id"],
+  ],
   // Grants whose member or section is gone are left out of a restore first;
   // see restorableGrants.
   knowledgeGrant: [
@@ -501,6 +521,8 @@ const NOUN: Record<Table, [string, string]> = {
   questNode: ["quest card", "quest cards"],
   questNodeCharacter: ["quest card appearance", "quest card appearances"],
   questPath: ["quest path", "quest paths"],
+  storyFact: ["story fact", "story facts"],
+  storyFactUse: ["condition or outcome", "conditions and outcomes"],
   knowledgeGrant: ["reveal", "reveals"],
 };
 
@@ -514,6 +536,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Plotline: "plotline",
   PlotPoint: "plotPoint",
   PlotStructure: "plotStructure",
+  StoryFact: "storyFact",
   Work: "work",
   Chapter: "chapter",
   Scene: "scene",
@@ -654,13 +677,22 @@ function linkSets(
         questNode: { questId: targetId },
         questNodeCharacter: { node: { questId: targetId } },
         questPath: { questId: targetId },
+        storyFactUse: usesInQuest(targetId),
       };
     case "Conversation":
-      return { conversationLine: { conversationId: targetId } };
+      return {
+        conversationLine: { conversationId: targetId },
+        storyFactUse: { line: { conversationId: targetId } },
+      };
     default:
       return {};
   }
 }
+
+/** The conditions and outcomes of a quest's cards and paths. */
+const usesInQuest = (questId: string): Row => ({
+  OR: [{ node: { questId } }, { path: { questId } }],
+});
 
 /** Only project creation and deletion cannot be reversed from the ledger. */
 export function isReversible(
@@ -897,6 +929,8 @@ async function captureRecordRows(
       }));
     case "PlotStructure":
       return single("plotStructure", { id });
+    case "StoryFact":
+      return single("storyFact", { id });
     case "Work":
       return single("work", { id });
     case "Chapter":
@@ -926,11 +960,15 @@ async function captureRecordRows(
           node: { questId: id },
         }),
         questPath: await rowsWhere(tx, "questPath", { questId: id }),
+        storyFactUse: await rowsWhere(tx, "storyFactUse", usesInQuest(id)),
       }));
     case "Conversation":
       return single("conversation", { id }, async () => ({
         conversationLine: await rowsWhere(tx, "conversationLine", {
           conversationId: id,
+        }),
+        storyFactUse: await rowsWhere(tx, "storyFactUse", {
+          line: { conversationId: id },
         }),
       }));
     case "StyleGuide":
@@ -1287,6 +1325,13 @@ async function captureDependents(
         cascade: {},
         pointers: await pointersTo(tx, "questNode", "conversationId", id),
       };
+    case "StoryFact":
+      return {
+        cascade: {
+          storyFactUse: await rowsWhere(tx, "storyFactUse", { factId: id }),
+        },
+        pointers: [],
+      };
     default:
       return { cascade: {}, pointers: [] };
   }
@@ -1351,6 +1396,7 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   conversation: ["conversation", "name"],
   quest: ["quest", "name"],
   questNode: ["questNode", "title"],
+  storyFact: ["storyFact", "name"],
   entityName: ["entityName", "name"],
   entityStatus: ["entityStatus", "status"],
 };
@@ -1700,8 +1746,8 @@ export function updateViews(
 
 /** The owned sets of the models whose rows have ids and texts of their own. */
 const PART_TABLES: Partial<Record<LedgerModel, Table[]>> = {
-  Quest: ["questNode", "questNodeCharacter", "questPath"],
-  Conversation: ["conversationLine"],
+  Quest: ["questNode", "questNodeCharacter", "questPath", "storyFactUse"],
+  Conversation: ["conversationLine", "storyFactUse"],
 };
 
 /** The ids of the cards, paths, and lines that two snapshots don't share. */
@@ -1716,11 +1762,24 @@ function changedParts(
       before.rows[table] ?? [],
       after.rows[table] ?? [],
     );
-    // A card also changes with the characters that appear on it.
-    const key = table === "questNodeCharacter" ? "nodeId" : "id";
-    for (const row of [...changed, ...added]) ids.add(String(row[key]));
+    for (const row of [...changed, ...added]) ids.add(partOf(table, row));
   }
   return ids;
+}
+
+/**
+ * The card, path, or line that a row is, or is part of: a card also changes
+ * with the characters that appear on it, and with its conditions.
+ */
+function partOf(table: Table, row: Row): string {
+  switch (table) {
+    case "questNodeCharacter":
+      return String(row.nodeId);
+    case "storyFactUse":
+      return String(row.nodeId ?? row.pathId ?? row.lineId);
+    default:
+      return String(row.id);
+  }
 }
 
 /** The earlier rows that were altered or removed, and the rows that are new. */
@@ -1797,6 +1856,9 @@ export function viewOf(
   }
   if (snapshot.model === "PlotStructure") {
     Object.assign(view, beatsView(view.beats));
+  }
+  if (snapshot.model === "StoryFact" && view.type === "BOOLEAN") {
+    view.startValue = view.startValue === "true" ? "Yes" : "No";
   }
   if (snapshot.model === "Quest") {
     Object.assign(view, flowchartView(snapshot, parts));
@@ -1954,10 +2016,7 @@ function flowchartView(
       return path.label ? `${String(path.label)} (${ends})` : ends;
     }),
     pathOrder: digestOf(paths.map((path) => [path.id, path.sortOrder])),
-    conditions: digestOf([
-      nodes.map((node) => [node.id, node.makesTrue]),
-      paths.map((path) => [path.id, path.onlyIf, path.makesTrue]),
-    ]),
+    conditions: usesDigest(snapshot, [...nodes, ...paths]),
   };
 }
 
@@ -2002,10 +2061,26 @@ function linesView(snapshot: RecordSnapshot, parts?: ReadonlySet<string>): Row {
         line.outcome,
       ]),
     ),
-    conditions: digestOf(
-      lines.map((line) => [line.id, line.onlyIf, line.makesTrue]),
-    ),
+    conditions: usesDigest(snapshot, lines),
   };
+}
+
+/** A digest of what these cards, paths, or lines check and change. */
+function usesDigest(snapshot: RecordSnapshot, parts: Row[]): string {
+  const ids = new Set(parts.map((part) => String(part.id)));
+  return digestOf(
+    (snapshot.rows.storyFactUse ?? [])
+      .map((use) => [
+        partOf("storyFactUse", use),
+        Number(use.sortOrder),
+        use.factId,
+        use.operator,
+        use.value,
+      ])
+      .filter(([part]) => ids.has(String(part)))
+      .map((use) => JSON.stringify(use))
+      .sort(),
+  );
 }
 
 function bySequence(a: Row, b: Row): number {
@@ -2718,6 +2793,58 @@ export async function restoreDeleted(
   if (snapshot.model === "TimelineEvent") {
     await relinkDetached(tx, projectId, snapshot.targetId);
   }
+  await matchUsesAndWords(tx, projectId, snapshot);
+}
+
+/**
+ * Makes the conditions and outcomes of the cards, paths, and lines an undo
+ * put back agree with their words (StoryFactUse in schema.prisma). The uses
+ * are what counts, except for an entry that has only words, which are read
+ * the way the database reads the previous release's writes.
+ */
+async function matchUsesAndWords(
+  tx: Tx,
+  projectId: string,
+  { model, rows, usesInWords }: RecordSnapshot,
+): Promise<void> {
+  if (model !== "Quest" && model !== "Conversation") return;
+  const idsOf = (...tables: Table[]) => [
+    ...new Set(
+      tables.flatMap((table) =>
+        (rows[table] ?? []).map((row) => String(row.id)),
+      ),
+    ),
+  ];
+  if (usesInWords) {
+    const nodeIds = idsOf("questNode");
+    await tx.$queryRaw`
+      SELECT 1 FROM (
+        SELECT story_facts_sync(${projectId}, 'nodeId', "id", '{}', "makesTrue")
+        FROM "quest_nodes" WHERE "id" = ANY (${nodeIds})
+      ) read`;
+    await tx.$queryRaw`
+      SELECT 1 FROM (
+        SELECT story_facts_sync(${projectId}, 'pathId', "id", "onlyIf", "makesTrue")
+        FROM "quest_paths" WHERE "id" = ANY (${idsOf("questPath")})
+      ) read`;
+    await tx.$queryRaw`
+      SELECT 1 FROM (
+        SELECT story_facts_sync(${projectId}, 'lineId', "id", "onlyIf", "makesTrue")
+        FROM "conversation_lines" WHERE "id" = ANY (${idsOf("conversationLine")})
+      ) read`;
+    return;
+  }
+  // A use can be put back on a card, path, or line that itself didn't change.
+  const owners = (column: string) =>
+    (rows.storyFactUse ?? []).flatMap((use) =>
+      use[column] ? [String(use[column])] : [],
+    );
+  const where = (ids: string[]) => ({ id: { in: ids } });
+  await refreshWords(tx, {
+    nodeId: where([...idsOf("questNode"), ...owners("nodeId")]),
+    pathId: where([...idsOf("questPath"), ...owners("pathId")]),
+    lineId: where([...idsOf("conversationLine"), ...owners("lineId")]),
+  });
 }
 
 /**
@@ -2895,6 +3022,7 @@ export async function restoreUpdated(
   await insertRows(tx, projectId, {
     knowledgeGrant: await stillAbout(tx, keptGrants),
   });
+  await matchUsesAndWords(tx, projectId, snapshot);
 }
 
 /**
@@ -3123,6 +3251,25 @@ export interface StoredRestore extends RecordSnapshot {
   mapLayers?: Pick<RecordSnapshot, "rows" | "pointers"> & {
     /** The key and layerId of each pin and route that was on a layer. */
     onLayers: TableRows;
+  };
+  /**
+   * The conditions and outcomes of a quest or conversation, kept apart for the
+   * same reason: 0.17 restores them from their words. Always present on those
+   * two, so an entry without it was recorded by an older release.
+   */
+  storyFacts?: Pick<RecordSnapshot, "rows">;
+}
+
+/** Moves what 0.17 can't read out of `rows`. */
+function separateStoryFacts(snapshot: StoredRestore): StoredRestore {
+  if (snapshot.model !== "Quest" && snapshot.model !== "Conversation") {
+    return snapshot;
+  }
+  const { storyFactUse, ...rows } = snapshot.rows;
+  return {
+    ...snapshot,
+    rows,
+    storyFacts: { rows: storyFactUse ? { storyFactUse } : {} },
   };
 }
 
@@ -3376,6 +3523,16 @@ export function changedRowsOnly(
         canonicalRows({ [table]: after.rows[table] ?? [] });
     if (!unchanged) rows[table] = list;
   }
+  // An undo deletes a changed path and inserts it again, which takes its
+  // conditions and outcomes with it, so all of them are kept.
+  const paths = new Set((rows.questPath ?? []).map((row) => row.id));
+  const uses = (before.rows.storyFactUse ?? []).filter(
+    (use) => paths.has(use.pathId) || rows.storyFactUse?.includes(use),
+  );
+  if (uses.length) {
+    rows.storyFactUse = uses;
+    addedKeys.storyFactUse ??= [];
+  }
   return { ...before, rows, ...(partTables && { addedKeys }) };
 }
 
@@ -3390,15 +3547,17 @@ export function compactForStorage(
 ): StoredRestore {
   // Outline rows are lists of ids and positions; the view holds only names.
   if (!view || isOutlineModel(full.model)) return full;
-  const snapshot = separateMapLayers(
-    separateKnowledge(
-      separateQuestLinks(
-        withoutUnneededStructure(
-          withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
-          after,
+  const snapshot = separateStoryFacts(
+    separateMapLayers(
+      separateKnowledge(
+        separateQuestLinks(
+          withoutUnneededStructure(
+            withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
+            after,
+          ),
         ),
+        { isUpdate: after !== null },
       ),
-      { isUpdate: after !== null },
     ),
   );
   const sets = ownedSets(snapshot.model, snapshot.targetId);
@@ -3435,6 +3594,7 @@ export function expandStored(
     questLinks,
     knowledge,
     mapLayers,
+    storyFacts,
     ...snapshot
   } = stored;
   const layered = (group: TableRows) =>
@@ -3443,6 +3603,7 @@ export function expandStored(
     ...layered(stored.rows),
     ...knowledge?.rows,
     ...mapLayers?.rows,
+    ...storyFacts?.rows,
   };
   for (const [name, fields] of Object.entries(fromView)) {
     const table = name as Table;
@@ -3455,9 +3616,12 @@ export function expandStored(
     }
     rows[table] = [row];
   }
+  const holdsUses =
+    snapshot.model === "Quest" || snapshot.model === "Conversation";
   return {
     ...snapshot,
     rows,
+    ...(holdsUses && !storyFacts && { usesInWords: true }),
     ...((questLinks || knowledge || mapLayers) && {
       cascade: {
         ...layered(snapshot.cascade),

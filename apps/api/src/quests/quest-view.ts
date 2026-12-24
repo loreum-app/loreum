@@ -7,6 +7,7 @@ import type {
 } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { factUsesSelect, usesView } from "../story-facts/fact-uses";
 import {
   conversationOutlines,
   type ConversationOutline,
@@ -90,7 +91,7 @@ export const questSelect = {
       description: true,
       x: true,
       y: true,
-      makesTrue: true,
+      factUses: factUsesSelect,
       location: { select: entityRefSelect },
       timelineEvent: { select: { id: true, name: true } },
       characters: {
@@ -107,8 +108,7 @@ export const questSelect = {
       fromNodeId: true,
       toNodeId: true,
       label: true,
-      onlyIf: true,
-      makesTrue: true,
+      factUses: factUsesSelect,
       sortOrder: true,
       endingLineId: true,
     },
@@ -123,9 +123,12 @@ function questNode(
   row: QuestRow["nodes"][number],
   outlines: Outlines,
 ): QuestNode {
-  const { conversation, location, characters, ...node } = row;
+  const { conversation, location, characters, factUses, ...node } = row;
+  const { outcomes, makesTrue } = usesView(factUses);
   return {
     ...node,
+    outcomes,
+    makesTrue,
     title: conversation?.name ?? node.title,
     location: entityRef(location),
     characters: characters.map(({ entity }) => entityRef(entity)),
@@ -149,7 +152,9 @@ export function pathsFrom(
   rows: QuestRow["paths"],
   outlines: Outlines,
 ): QuestPath[] {
-  const stored = rows.filter((path) => path.fromNodeId === node.id);
+  const stored = rows
+    .filter((path) => path.fromNodeId === node.id)
+    .map(({ factUses, ...path }) => ({ ...path, ...usesView(factUses) }));
   if (!node.conversation) return stored;
   const endings = (outlines.get(node.conversation.id)?.endings ?? []).map(
     (ending, index) => {
@@ -159,6 +164,8 @@ export function pathsFrom(
         fromNodeId: node.id,
         toNodeId: row?.toNodeId ?? null,
         label: ending.text,
+        conditions: ending.conditions,
+        outcomes: ending.outcomes,
         onlyIf: ending.onlyIf,
         makesTrue: ending.makesTrue,
         sortOrder: index,
@@ -175,6 +182,8 @@ export function pathsFrom(
       fromNodeId: node.id,
       toNodeId: otherwise?.toNodeId ?? null,
       label: "",
+      conditions: [],
+      outcomes: [],
       onlyIf: [],
       makesTrue: [],
       sortOrder: endings.length,

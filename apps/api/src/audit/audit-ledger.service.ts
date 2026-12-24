@@ -106,6 +106,7 @@ import {
   updateViews,
   viewOf,
 } from "./record-snapshot";
+import { refreshWordsOf } from "../story-facts/fact-uses";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -1129,6 +1130,7 @@ export class AuditLedgerService {
       const locked = [found, ...members].flatMap((ref) => [
         ref,
         ...conversationsOfCards(ref),
+        ...factsOfUses(ref),
       ]);
       for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
@@ -1817,6 +1819,20 @@ function conversationsOfCards(entry: {
   );
 }
 
+/**
+ * The facts of the conditions and outcomes an undo puts back, locked for the
+ * same reason as conversationsOfCards.
+ */
+function factsOfUses(entry: {
+  restoreData: Prisma.JsonValue;
+}): { targetModel: string; targetId: string }[] {
+  const restore = entry.restoreData as unknown as StoredRestore | null;
+  const uses = restore?.storyFacts?.rows.storyFactUse ?? [];
+  return [...new Set(uses.map(({ factId }) => String(factId)))].map(
+    (targetId) => ({ targetModel: "StoryFact", targetId }),
+  );
+}
+
 function assertUndoable(entry: EntryRow): void {
   if (entry.operation === "UNDO") {
     throw new BadRequestException("An undo can't itself be undone.");
@@ -2022,6 +2038,9 @@ async function reverseEntry(
         }
         await restoreUpdated(tx, entry, restore!);
         await recordUndoneRename(tx, entry, current);
+        if (entry.targetModel === "StoryFact") {
+          await refreshWordsOf(tx, entry.targetId);
+        }
       }
       break;
     case "DELETE":

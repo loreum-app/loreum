@@ -23,11 +23,19 @@ import {
 } from "@loreum/types";
 import { QuestNodeKind as QuestNodeKinds } from "../../../generated/prisma/client";
 import { PROSE_MAX } from "../../common/prose-limits";
+import type {
+  StoryConditionInputDto,
+  StoryOutcomeInputDto,
+} from "../../story-facts/dto/story-fact.dto";
+import {
+  ConditionsField,
+  OutcomesField,
+  WordsField,
+} from "../../story-facts/dto/uses-fields";
 import { QUEST_FIELD_LIMITS, QUEST_POSITION_LIMIT } from "../field-limits";
 
 const CLIENT_ID_NOTE =
   "An id of 20 to 32 lower-case letters and digits, which you make up for a new row";
-const PHRASES_NOTE = `Up to ${QUEST_LIMITS.phrases} short phrases of ${QUEST_LIMITS.phraseLength} characters each`;
 
 export class QuestNodeInputDto implements QuestNodeInput {
   @ApiProperty({ description: CLIENT_ID_NOTE })
@@ -110,10 +118,10 @@ export class QuestNodeInputDto implements QuestNodeInput {
   @IsString({ each: true })
   characterIds?: string[];
 
-  @ApiPropertyOptional({ type: [String], description: PHRASES_NOTE })
-  @ValidateIf((_, value) => value !== undefined)
-  @IsArray()
-  @IsString({ each: true })
+  @OutcomesField()
+  outcomes?: StoryOutcomeInputDto[];
+
+  @WordsField("outcomes")
   makesTrue?: string[];
 }
 
@@ -147,16 +155,16 @@ export class QuestPathInputDto implements QuestPathInput {
   @MaxLength(QUEST_FIELD_LIMITS.name)
   label?: string;
 
-  @ApiPropertyOptional({ type: [String], description: PHRASES_NOTE })
-  @ValidateIf((_, value) => value !== undefined)
-  @IsArray()
-  @IsString({ each: true })
+  @ConditionsField()
+  conditions?: StoryConditionInputDto[];
+
+  @WordsField("conditions")
   onlyIf?: string[];
 
-  @ApiPropertyOptional({ type: [String], description: PHRASES_NOTE })
-  @ValidateIf((_, value) => value !== undefined)
-  @IsArray()
-  @IsString({ each: true })
+  @OutcomesField()
+  outcomes?: StoryOutcomeInputDto[];
+
+  @WordsField("outcomes")
   makesTrue?: string[];
 
   @ApiPropertyOptional({

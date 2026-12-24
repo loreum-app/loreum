@@ -32,9 +32,10 @@ import {
 } from "./game-data-sheets";
 import {
   conversationRows,
-  FactsUsed,
+  ExportedFacts,
   questRows,
   storyConversationSelect,
+  storyFactSelect,
   storyQuestSelect,
   type StoryContext,
   type StoryRows,
@@ -190,7 +191,12 @@ export async function writeGameData(
     });
   };
 
-  const facts = new FactsUsed();
+  const facts = new ExportedFacts(
+    await tx.storyFact.findMany({
+      where: { projectId },
+      select: storyFactSelect,
+    }),
+  );
   const story: StoryContext = {
     secrets,
     isSecret: (id) => secretIds.has(id),
@@ -198,8 +204,8 @@ export async function writeGameData(
   };
   for (const table of FIXED_TABLES) {
     if (table === FACTS) {
-      // Written after every condition and outcome that names a fact.
-      await writeTable(table, [facts.rows()]);
+      // Written after every outcome, which decide SetByStory.
+      await writeTable(table, [facts.rows(story)]);
     } else if (table === RECORDS) {
       await writeTable(
         table,
@@ -356,7 +362,7 @@ async function* storyRows(
   tx: Tx,
   projectId: string,
   table: GameTable,
-  facts: FactsUsed,
+  facts: ExportedFacts,
   context: StoryContext,
 ): AsyncGenerator<GameRow[]> {
   const rowsOf = (rows: StoryRows) => rows[table.name] ?? [];

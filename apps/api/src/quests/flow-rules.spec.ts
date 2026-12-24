@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { QuestFlowChange } from "@loreum/types";
-import { applyFlowChange, type Flow } from "./flow-rules";
+import { applyFlowChange, type Flow, type FlowChange } from "./flow-rules";
 
 const ARRIVE = "arrivearrivearrivearrive";
 const DECIDE = "decidedecidedecidedecide";
@@ -14,6 +13,8 @@ const SMUGGLER = "conversation-smuggler";
 const AGREES = "ending-agrees";
 const REFUSES = "ending-refuses";
 const SELLS = "ending-sells";
+const HAS_KEY = { factId: "key", operator: "EQUALS", value: "true" } as const;
+const GETS_KEY = { factId: "key", operator: "SET", value: "true" } as const;
 const ENDINGS = new Map([
   [KEEPER, new Set([AGREES, REFUSES])],
   [SMUGGLER, new Set([SELLS])],
@@ -26,14 +27,14 @@ const card = {
   locationId: null,
   timelineEventId: null,
   conversationId: null,
-  makesTrue: [],
+  outcomes: [],
   characterIds: [],
 };
 const path = {
   toNodeId: null,
   label: "",
-  onlyIf: [],
-  makesTrue: [],
+  conditions: [],
+  outcomes: [],
   sortOrder: 0,
   endingLineId: null,
 };
@@ -71,8 +72,7 @@ const FLOW: Flow = {
   ],
 };
 
-const apply = (change: QuestFlowChange) =>
-  applyFlowChange(FLOW, change, ENDINGS);
+const apply = (change: FlowChange) => applyFlowChange(FLOW, change, ENDINGS);
 
 describe("changing a quest's flowchart", () => {
   it("leads incoming paths nowhere and drops outgoing ones when a card is deleted", () => {
@@ -119,17 +119,14 @@ describe("changing a quest's flowchart", () => {
     expect(flow.paths[1]).toEqual({ ...FLOW.paths[1], toNodeId: ARRIVE });
   });
 
-  it("trims phrases and drops empty ones and repeats that differ only in case", () => {
+  it("replaces a card's outcomes and an option's conditions with those sent", () => {
     const flow = apply({
-      nodes: [
-        {
-          id: ARRIVE,
-          makesTrue: [" Has the key ", "has the KEY", "  ", "Door is open"],
-        },
-      ],
+      nodes: [{ id: ARRIVE, outcomes: [GETS_KEY] }],
+      paths: [{ id: "spare", conditions: [HAS_KEY] }],
     });
 
-    expect(flow.nodes[0]!.makesTrue).toEqual(["Has the key", "Door is open"]);
+    expect(flow.nodes[0]).toEqual({ ...FLOW.nodes[0], outcomes: [GETS_KEY] });
+    expect(flow.paths[1]).toEqual({ ...FLOW.paths[1], conditions: [HAS_KEY] });
   });
 
   it("drops the paths of a card's earlier conversation when it gets another", () => {
@@ -176,7 +173,7 @@ describe("changing a quest's flowchart", () => {
     expect(flow.paths).toEqual(FLOW.paths);
   });
 
-  it.each<[string, QuestFlowChange, string]>([
+  it.each<[string, FlowChange, string]>([
     [
       "a second path from a step",
       { paths: [{ id: NEW_ID, fromNodeId: ARRIVE }] },
@@ -199,7 +196,7 @@ describe("changing a quest's flowchart", () => {
     ],
     [
       "conditions on a conversation card's path",
-      { paths: [{ id: "talk-agrees", onlyIf: ["Has the key"] }] },
+      { paths: [{ id: "talk-agrees", conditions: [HAS_KEY] }] },
       'The path "talk-agrees" leaves a conversation card, so its label and conditions are set on the ending\'s line.',
     ],
     [
@@ -278,23 +275,6 @@ describe("changing a quest's flowchart", () => {
       "a card both changed and deleted",
       { nodes: [{ id: ARRIVE }], deleteNodeIds: [ARRIVE] },
       `The card "${ARRIVE}" is both changed and deleted.`,
-    ],
-    [
-      "more than 20 phrases on a card",
-      {
-        nodes: [
-          {
-            id: ARRIVE,
-            makesTrue: Array.from({ length: 21 }, (_, i) => `Phrase ${i}`),
-          },
-        ],
-      },
-      "A list of conditions holds at most 20 phrases.",
-    ],
-    [
-      "a phrase longer than 200 characters",
-      { nodes: [{ id: ARRIVE, makesTrue: ["a".repeat(201)] }] },
-      "A condition is at most 200 characters.",
     ],
   ])("refuses %s", (_what, change, message) => {
     expect(() => apply(change)).toThrow(message);

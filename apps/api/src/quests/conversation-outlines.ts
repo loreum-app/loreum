@@ -1,5 +1,10 @@
-import type { QuestEntityRef } from "@loreum/types";
+import type {
+  QuestEntityRef,
+  StoryCondition,
+  StoryOutcome,
+} from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
+import { factUsesSelect, usesView } from "../story-facts/fact-uses";
 import { inReadingOrder } from "./line-rules";
 import { entityRef, entityRefSelect } from "./linked-records";
 
@@ -7,6 +12,8 @@ import { entityRef, entityRefSelect } from "./linked-records";
 export interface ConversationEnding {
   id: string;
   text: string;
+  conditions: StoryCondition[];
+  outcomes: StoryOutcome[];
   onlyIf: string[];
   makesTrue: string[];
 }
@@ -60,8 +67,7 @@ export async function conversationOutlines(
             id: true,
             conversationId: true,
             text: true,
-            onlyIf: true,
-            makesTrue: true,
+            factUses: factUsesSelect,
           },
         })
       : [],
@@ -120,7 +126,10 @@ export async function conversationOutlines(
           ),
           endings: endingsOf(id)
             .sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0))
-            .map(({ conversationId: _, ...ending }) => ending),
+            .map(({ conversationId: _, factUses, ...ending }) => ({
+              ...ending,
+              ...usesView(factUses),
+            })),
         },
       ];
     }),

@@ -3,7 +3,13 @@ import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
-import { clientId, questWorld, type QuestWorld } from "../test/quest-world";
+import {
+  clientId,
+  holds,
+  makes,
+  questWorld,
+  type QuestWorld,
+} from "../test/quest-world";
 
 const HELLO = clientId("linehello");
 const STAY = clientId("linestay");
@@ -86,6 +92,8 @@ describe("Conversations (integration)", () => {
       sortOrder: 0,
       speaker: null,
       direction: null,
+      conditions: [],
+      outcomes: [],
       onlyIf: [],
       makesTrue: [],
       goesToId: null,
@@ -114,6 +122,7 @@ describe("Conversations (integration)", () => {
           id: WARNING,
           kind: "LINE",
           text: "You again?",
+          conditions: [holds("Met the keeper")],
           onlyIf: ["Met the keeper"],
         },
         {
@@ -154,6 +163,7 @@ describe("Conversations (integration)", () => {
           kind: "ENDING",
           parentId: LEAVE,
           text: "Leaves",
+          outcomes: [makes("Met the keeper")],
           makesTrue: ["Met the keeper"],
         },
       ],

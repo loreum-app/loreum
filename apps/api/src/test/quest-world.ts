@@ -1,7 +1,8 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import request from "supertest";
-import type { WorldKind } from "@loreum/types";
+import { expect } from "vitest";
+import type { StoryCondition, StoryOutcome, WorldKind } from "@loreum/types";
 import type { PrismaService } from "../prisma/prisma.service";
 import { createAuthenticatedUser } from "./helpers";
 import { worldMembersFixture, type Session } from "./world-members";
@@ -15,6 +16,25 @@ type Method = "get" | "post" | "patch" | "put" | "delete";
 export function clientId(name: string): string {
   return name.toLowerCase().padEnd(20, "0");
 }
+
+/** What the API returns for the words `name`, about a yes/no fact. */
+const yesNo = (name: string) => ({
+  fact: {
+    id: expect.any(String) as string,
+    name,
+    type: "BOOLEAN" as const,
+    startValue: false,
+  },
+  value: true,
+});
+export const holds = (name: string): StoryCondition => ({
+  ...yesNo(name),
+  operator: "EQUALS",
+});
+export const makes = (name: string): StoryOutcome => ({
+  ...yesNo(name),
+  operator: "SET",
+});
 
 /**
  * A world with quests, its owner, and requests as anyone in it. The app needs

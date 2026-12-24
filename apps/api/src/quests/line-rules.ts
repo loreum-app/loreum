@@ -6,8 +6,15 @@ import {
   type ConversationLineInput,
   type ConversationLineKind,
 } from "@loreum/types";
-import { storedPhrases } from "./phrases";
+import type { StoredUse, WithStoredUses } from "../story-facts/fact-uses";
 import { assertClientId, assertDistinctIds } from "./row-changes";
+
+type LineInput = WithStoredUses<ConversationLineInput>;
+
+/** A request's change, with its conditions and outcomes as they are stored. */
+export type LineChange = Omit<ConversationLineChange, "lines"> & {
+  lines?: LineInput[];
+};
 
 /** A line as stored. */
 export interface TreeLine {
@@ -18,8 +25,8 @@ export interface TreeLine {
   text: string;
   speakerId: string | null;
   direction: string | null;
-  onlyIf: string[];
-  makesTrue: string[];
+  conditions: StoredUse[];
+  outcomes: StoredUse[];
   goesToId: string | null;
   difficulty: string | null;
   outcome: CheckOutcome | null;
@@ -70,7 +77,7 @@ export function inReadingOrder<T extends TreePosition>(
  */
 export function applyLineChange(
   lines: readonly TreeLine[],
-  change: ConversationLineChange,
+  change: LineChange,
 ): TreeLine[] {
   const inputs = change.lines ?? [];
   assertDistinctIds("line", inputs, change.deleteLineIds ?? []);
@@ -128,7 +135,7 @@ function withFollowing(
   return deleted;
 }
 
-function lineFields(input: ConversationLineInput): Partial<TreeLine> {
+function lineFields(input: LineInput): Partial<TreeLine> {
   return {
     ...(input.parentId !== undefined && { parentId: input.parentId }),
     ...(input.sortOrder !== undefined && { sortOrder: input.sortOrder }),
@@ -137,10 +144,8 @@ function lineFields(input: ConversationLineInput): Partial<TreeLine> {
     ...(input.direction !== undefined && {
       direction: input.direction?.trim() || null,
     }),
-    ...(input.onlyIf !== undefined && { onlyIf: storedPhrases(input.onlyIf) }),
-    ...(input.makesTrue !== undefined && {
-      makesTrue: storedPhrases(input.makesTrue),
-    }),
+    ...(input.conditions !== undefined && { conditions: input.conditions }),
+    ...(input.outcomes !== undefined && { outcomes: input.outcomes }),
     ...(input.goesToId !== undefined && { goesToId: input.goesToId }),
     ...(input.difficulty !== undefined && {
       difficulty: input.difficulty?.trim() || null,
@@ -149,7 +154,7 @@ function lineFields(input: ConversationLineInput): Partial<TreeLine> {
   };
 }
 
-function newLine(input: ConversationLineInput): TreeLine {
+function newLine(input: LineInput): TreeLine {
   assertClientId("line", input.id);
   if (input.kind === undefined) {
     throw new BadRequestException(`The new line "${input.id}" needs a kind.`);
@@ -162,8 +167,8 @@ function newLine(input: ConversationLineInput): TreeLine {
     text: "",
     speakerId: null,
     direction: null,
-    onlyIf: [],
-    makesTrue: [],
+    conditions: [],
+    outcomes: [],
     goesToId: null,
     difficulty: null,
     outcome: null,
@@ -171,10 +176,7 @@ function newLine(input: ConversationLineInput): TreeLine {
   };
 }
 
-function changedLine(
-  current: TreeLine,
-  input: ConversationLineInput,
-): TreeLine {
+function changedLine(current: TreeLine, input: LineInput): TreeLine {
   if (input.kind !== undefined && input.kind !== current.kind) {
     throw new BadRequestException(
       `The line "${current.id}" is a ${current.kind} and keeps its kind.`,
@@ -197,7 +199,7 @@ function changedLine(
 function placeLast(
   byId: Map<string, TreeLine>,
   before: readonly TreeLine[],
-  inputs: readonly ConversationLineInput[],
+  inputs: readonly LineInput[],
 ): void {
   const parentBefore = new Map(before.map((line) => [line.id, line.parentId]));
   const unplaced = new Set(
@@ -282,7 +284,7 @@ function assertLine(line: TreeLine, byId: ReadonlyMap<string, TreeLine>): void {
   }
   if (
     line.kind === "SECTION" &&
-    (line.parentId !== null || line.onlyIf.length || line.makesTrue.length)
+    (line.parentId !== null || line.conditions.length || line.outcomes.length)
   ) {
     throw new BadRequestException(
       `The SECTION "${line.id}" only has a name, so it can't have a parentId or conditions.`,

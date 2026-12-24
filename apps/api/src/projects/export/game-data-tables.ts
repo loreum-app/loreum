@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
+import { factNameKey } from "@loreum/references";
 import { slugify } from "../../common/utils/slug";
-import { phraseKey } from "../../quests/phrases";
 
 /*
  * The tables of a game data export (docs/GAME_DATA_EXPORT.md). Each table is
@@ -243,58 +243,73 @@ export const CONVERSATION_LINES: GameTable = {
 export const FACTS: GameTable = {
   name: "Facts",
   description:
-    "Every story fact that a condition reads or an outcome changes, such as having met someone.",
+    "Every story fact, which conditions read and outcomes change, such as having met someone or a companion's approval.",
   columns: [
-    rowId(
-      "The fact's id, made from its words. Changing the words makes another fact.",
-    ),
-    text("DisplayName", "The fact in the writer's words."),
+    rowId("The fact's id, made from its first name. Renaming it keeps the id."),
+    text("DisplayName", "The fact's name."),
+    text("Description", "The writer's notes. Empty when secrets are left out."),
     choice(
       "Type",
-      ["Boolean"],
+      ["Boolean", "Number", "Text"],
       "What the fact's values are. Later exports may add types.",
       true,
     ),
     text("DefaultValue", "The value at the start of the game, as text."),
     boolean(
       "SetByStory",
-      "Whether an outcome changes it. When false, your game decides it, as for Persuasion 14 or higher.",
+      "Whether an outcome changes it. When false, your game decides it, as for a skill or the time of day.",
     ),
+    {
+      name: "MergedIds",
+      type: "texts",
+      description:
+        "Ids of facts the writer merged into this one, so a game can find them in its saved data.",
+    },
   ],
 };
 
 const factUse = (
   verb: string,
-  operator: string,
+  operators: readonly string[],
   owners: readonly string[],
 ): GameColumn[] => [
   choice("OwnerTable", owners, "The table the owner is in."),
   { name: "OwnerId", type: "id", description: `The row that ${verb} it.` },
   order,
   id("FactId", "Facts", "The fact."),
-  choice("Operator", [operator], "Later exports may add operators.", true),
+  choice("Operator", operators, "Later exports may add operators.", true),
   text("Value", "The value, as text in the form the fact's Type uses."),
 ];
 
 export const CONDITIONS: GameTable = {
   name: "Conditions",
-  description: "One row per fact that a path or line needs.",
+  description:
+    "One row per condition of a path or line. All of an owner's conditions must hold.",
   columns: [
-    rowId("The condition's id: its owner's and its fact's."),
-    ...factUse("needs", "Equals", ["QuestPaths", "ConversationLines"]),
+    rowId(
+      "The condition's id: its owner's and its fact's, with a number after the first on one fact.",
+    ),
+    ...factUse(
+      "needs",
+      ["Equals", "NotEquals", "AtLeast", "AtMost", "MoreThan", "LessThan"],
+      ["QuestPaths", "ConversationLines"],
+    ),
   ],
 };
 
 export const OUTCOMES: GameTable = {
   name: "Outcomes",
-  description: "One row per fact that a step, path, or line changes.",
+  description:
+    "One row per change that a step, path, or line makes to a fact, in order.",
   columns: [
-    rowId("The outcome's id: its owner's and its fact's."),
-    ...factUse("changes", "Set", [
-      "QuestSteps",
-      "QuestPaths",
-      "ConversationLines",
-    ]),
+    rowId(
+      "The outcome's id: its owner's and its fact's, with a number after the first on one fact.",
+    ),
+    ...factUse(
+      "changes",
+      ["Set", "Add", "Subtract"],
+      ["QuestSteps", "QuestPaths", "ConversationLines"],
+    ),
   ],
 };
 
@@ -399,12 +414,12 @@ export function shortHash(value: string): string {
 }
 
 /**
- * The id of the fact a phrase names. Phrases that are the same condition get
- * the same id, and no two others do: words of plain letters and digits read
- * as written, and anything else gets a hash of the phrase.
+ * The id of the fact with an export key. Keys that differ only in case get the
+ * same id, and no two others do: words of plain letters and digits read as
+ * written, and anything else gets a hash of the key.
  */
-export function factId(phrase: string): string {
-  const key = phraseKey(phrase);
+export function factId(exportKey: string): string {
+  const key = factNameKey(exportKey);
   // "none" is the empty name in Unreal Engine.
   if (/^[a-z0-9]+(?: [a-z0-9]+)*$/.test(key) && key.length <= 64) {
     if (key !== "none") return key.replaceAll(" ", "_");

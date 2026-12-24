@@ -1,9 +1,14 @@
-import { playScript } from "@loreum/references";
+import { factValueText, playScript } from "@loreum/references";
+import type { StoryCondition, StoryOutcome } from "@loreum/types";
 import type { Prisma } from "../../../generated/prisma/client";
 import type { ConversationOutline } from "../../quests/conversation-outlines";
 import { inReadingOrder } from "../../quests/line-rules";
-import { phraseKey } from "../../quests/phrases";
 import { pathsFrom, questSelect } from "../../quests/quest-view";
+import {
+  factUsesSelect,
+  outcomesOf,
+  usesView,
+} from "../../story-facts/fact-uses";
 import { factId, type GameRow } from "./game-data-tables";
 
 /* Quests and conversations as rows of the game data tables. */
@@ -13,7 +18,7 @@ export const storyConversationSelect = {
   id: true,
   name: true,
   notes: true,
-  lines: true,
+  lines: { include: { factUses: factUsesSelect } },
 } satisfies Prisma.ConversationSelect;
 
 type QuestRecord = Prisma.QuestGetPayload<{ select: typeof storyQuestSelect }>;
@@ -54,60 +59,105 @@ const LINE_KIND = {
   SECTION: "Section",
 } as const;
 
-/** The facts the exported rows use, by id. */
-export class FactsUsed {
-  private readonly facts = new Map<string, { text: string; set: boolean }>();
+const FACT_TYPE = {
+  BOOLEAN: "Boolean",
+  NUMBER: "Number",
+  TEXT: "Text",
+} as const;
+const OPERATOR = {
+  EQUALS: "Equals",
+  NOT_EQUALS: "NotEquals",
+  AT_LEAST: "AtLeast",
+  AT_MOST: "AtMost",
+  MORE_THAN: "MoreThan",
+  LESS_THAN: "LessThan",
+  SET: "Set",
+  ADD: "Add",
+  SUBTRACT: "Subtract",
+} as const;
 
-  use(phrase: string, set: boolean): string {
-    const id = factId(phrase);
-    const known = this.facts.get(id);
-    if (known) known.set ||= set;
-    else this.facts.set(id, { text: phrase.trim(), set });
-    return id;
+export const storyFactSelect = {
+  id: true,
+  name: true,
+  type: true,
+  description: true,
+  startValue: true,
+  exportKey: true,
+  mergedExportKeys: true,
+} satisfies Prisma.StoryFactSelect;
+
+type FactRecord = Prisma.StoryFactGetPayload<{
+  select: typeof storyFactSelect;
+}>;
+
+/** The world's facts, and which of them the exported outcomes change. */
+export class ExportedFacts {
+  private readonly ids: ReadonlyMap<string, string>;
+  private readonly changed = new Set<string>();
+
+  constructor(private readonly facts: readonly FactRecord[]) {
+    this.ids = new Map(facts.map((fact) => [fact.id, factId(fact.exportKey)]));
   }
 
-  rows(): GameRow[] {
-    return [...this.facts]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([id, { text, set }]) => ({
-        Name: id,
-        DisplayName: text,
-        Type: "Boolean",
-        DefaultValue: "false",
-        SetByStory: set,
-      }));
+  /** The fact's id in the export. */
+  idOf(id: string): string {
+    return this.ids.get(id)!;
+  }
+
+  markChanged(id: string): void {
+    this.changed.add(id);
+  }
+
+  rows(context: StoryContext): GameRow[] {
+    return this.facts
+      .map((fact) => ({
+        Name: this.idOf(fact.id),
+        DisplayName: fact.name,
+        Description: context.secrets ? (fact.description ?? "") : "",
+        Type: FACT_TYPE[fact.type],
+        DefaultValue: fact.startValue,
+        SetByStory: this.changed.has(fact.id),
+        MergedIds: fact.mergedExportKeys.map(factId),
+      }))
+      .sort((a, b) => (a.Name < b.Name ? -1 : 1));
   }
 }
 
 /** The condition and outcome rows of one step, path, or line. */
 function factRows(
   owner: { table: string; id: string },
-  phrases: { onlyIf?: readonly string[]; makesTrue: readonly string[] },
-  facts: FactsUsed,
+  uses: {
+    conditions?: readonly StoryCondition[];
+    outcomes: readonly StoryOutcome[];
+  },
+  facts: ExportedFacts,
 ) {
   const rows = (
-    list: readonly string[],
+    list: readonly (StoryCondition | StoryOutcome)[],
     use: "if" | "then",
-    operator: string,
   ): GameRow[] => {
-    const distinct = new Map(list.map((phrase) => [phraseKey(phrase), phrase]));
-    distinct.delete("");
-    return [...distinct.values()].map((phrase, index) => {
-      const fact = facts.use(phrase, use === "then");
+    const timesUsed = new Map<string, number>();
+    return list.map(({ fact, operator, value }, index) => {
+      const id = facts.idOf(fact.id);
+      const time = (timesUsed.get(id) ?? 0) + 1;
+      timesUsed.set(id, time);
       return {
-        Name: `${owner.id}_${use}_${fact}`,
+        // No fact's id has two underscores in a row, so a second use of one
+        // fact can't get the name of another fact's row.
+        Name: `${owner.id}_${use}_${id}${time > 1 ? `__${time}` : ""}`,
         OwnerTable: owner.table,
         OwnerId: owner.id,
         SortOrder: index,
-        FactId: fact,
-        Operator: operator,
-        Value: "true",
+        FactId: id,
+        Operator: OPERATOR[operator],
+        Value: factValueText(value),
       };
     });
   };
+  for (const { fact } of uses.outcomes) facts.markChanged(fact.id);
   return {
-    conditions: rows(phrases.onlyIf ?? [], "if", "Equals"),
-    outcomes: rows(phrases.makesTrue, "then", "Set"),
+    conditions: rows(uses.conditions ?? [], "if"),
+    outcomes: rows(uses.outcomes, "then"),
   };
 }
 
@@ -116,7 +166,7 @@ const namesOf = (rows: readonly GameRow[]) => rows.map((row) => row.Name);
 export function questRows(
   quest: QuestRecord,
   outlines: ReadonlyMap<string, ConversationOutline>,
-  facts: FactsUsed,
+  facts: ExportedFacts,
   context: StoryContext,
 ): StoryRows {
   const shown = (entity: { id: string } | null) =>
@@ -128,11 +178,15 @@ export function questRows(
   const paths = quest.nodes.flatMap((node) =>
     pathsFrom(node, quest.paths, outlines),
   );
+  const nodes = quest.nodes.map((node) => ({
+    ...node,
+    outcomes: outcomesOf(node.factUses),
+  }));
   const { startNodeIds } = playScript({
-    quest: { nodes: quest.nodes, paths },
+    quest: { nodes, paths },
     conversations: [],
   });
-  const steps = quest.nodes.map((node): GameRow => {
+  const steps = nodes.map((node): GameRow => {
     const used = factRows({ table: "QuestSteps", id: node.id }, node, facts);
     outcomes.push(...used.outcomes);
     return {
@@ -200,7 +254,7 @@ export function questRows(
 
 export function conversationRows(
   conversation: ConversationRecord,
-  facts: FactsUsed,
+  facts: ExportedFacts,
   context: StoryContext,
 ): StoryRows {
   const conditions: GameRow[] = [];
@@ -220,7 +274,7 @@ export function conversationRows(
   const rows = lines.map((line): GameRow => {
     const used = factRows(
       { table: "ConversationLines", id: line.id },
-      line,
+      usesView(line.factUses),
       facts,
     );
     conditions.push(...used.conditions);

@@ -1,0 +1,734 @@
+import type { INestApplication } from "@nestjs/common";
+import type { TestingModule } from "@nestjs/testing";
+import type { Conversation, Quest, StoryFact } from "@loreum/types";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { PrismaService } from "../prisma/prisma.service";
+import { cleanDatabase, createTestApp } from "../test/helpers";
+import {
+  clientId,
+  holds,
+  makes,
+  questWorld,
+  type QuestWorld,
+} from "../test/quest-world";
+
+const ARRIVE = clientId("cardarrive");
+const DECIDE = clientId("carddecide");
+const TRADE = clientId("pathtrade");
+const FIGHT = clientId("pathfight");
+const HELLO = clientId("linehello");
+
+describe("Story facts (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let world: QuestWorld;
+
+  beforeAll(async () => {
+    process.env.QUESTS_ENABLED = "true";
+    process.env.COLLABORATION_ENABLED = "true";
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    delete process.env.QUESTS_ENABLED;
+    delete process.env.COLLABORATION_ENABLED;
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  /** The quest "Relay" with a step and a choice, and the conversation "Talk". */
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    world = await questWorld(app, prisma, module, "VIDEO_GAME");
+    await world.call("post", "/quests", { name: "Relay" }).expect(201);
+    await changeFlow({
+      nodes: [
+        { id: ARRIVE, kind: "STEP", title: "Arrive" },
+        { id: DECIDE, kind: "CHOICE", title: "Decide", y: 200 },
+      ],
+      paths: [
+        { id: TRADE, fromNodeId: DECIDE, label: "Trade" },
+        { id: FIGHT, fromNodeId: DECIDE, label: "Fight" },
+      ],
+    }).expect(200);
+    await world.call("post", "/conversations", { name: "Talk" }).expect(201);
+    await changeLines([{ id: HELLO, kind: "LINE", text: "Hello." }]).expect(
+      200,
+    );
+  });
+
+  const changeFlow = (change: object) =>
+    world.call("patch", "/quests/relay/flow", change);
+  const changeLines = (lines: object[]) =>
+    world.call("patch", "/conversations/talk/lines", { lines });
+
+  async function create(name: string, rest: object = {}): Promise<StoryFact> {
+    const res = await world.call("post", "/story-facts", { name, ...rest });
+    expect(res.status, res.text).toBe(201);
+    return res.body;
+  }
+  const facts = async (): Promise<StoryFact[]> =>
+    (await world.call("get", "/story-facts").expect(200)).body;
+  const quest = async (): Promise<Quest> =>
+    (await world.call("get", "/quests/relay").expect(200)).body;
+  const talk = async (): Promise<Conversation> =>
+    (await world.call("get", "/conversations/talk").expect(200)).body;
+  const card = async (id: string) =>
+    (await quest()).nodes.find((node) => node.id === id)!;
+  const option = async (id: string) =>
+    (await quest()).paths.find((path) => path.id === id)!;
+  const historyCount = () =>
+    prisma.ledgerEntry.count({ where: { projectId: world.projectId } });
+
+  describe("a fact", () => {
+    it("starts at no, 0, or no text unless its author chooses a value", async () => {
+      await create("Has the vault key");
+      await create("Approval", { type: "NUMBER" });
+      await create("Faction", { type: "TEXT" });
+      await create("Gold", {
+        type: "NUMBER",
+        startValue: 12.5,
+        description: " In the purse. ",
+      });
+
+      expect(
+        (await facts()).map((fact) => [
+          fact.name,
+          fact.type,
+          fact.startValue,
+          fact.description,
+        ]),
+      ).toEqual([
+        ["Approval", "NUMBER", 0, null],
+        ["Faction", "TEXT", "", null],
+        ["Gold", "NUMBER", 12.5, "In the purse."],
+        ["Has the vault key", "BOOLEAN", false, null],
+      ]);
+    });
+
+    it.each<[string, object, string]>([
+      [
+        "a number as the start of a yes/no fact",
+        { name: "Met the smith", startValue: 1 },
+        "The starting value must be yes or no.",
+      ],
+      [
+        "a number sent as text",
+        { name: "Approval", type: "NUMBER", startValue: "5" },
+        "The starting value must be a number.",
+      ],
+      [
+        "a number with four decimals",
+        { name: "Approval", type: "NUMBER", startValue: 0.1234 },
+        "The starting value can have at most 3 decimals.",
+      ],
+      ["a blank name", { name: "  " }, "A fact needs a name."],
+      [
+        "a name that reads as the opposite of a yes/no fact",
+        { name: "Met the smith: no" },
+        "The name of a fact can't end with \": no\", which says that a yes/no fact doesn't hold.",
+      ],
+    ])("refuses %s", async (_what, body, message) => {
+      const res = await world.call("post", "/story-facts", body).expect(400);
+
+      expect(res.body.message).toBe(message);
+      expect(await prisma.storyFact.count()).toBe(0);
+    });
+
+    it("refuses a name another fact has, ignoring case", async () => {
+      await create("Approval", { type: "NUMBER" });
+
+      const res = await world
+        .call("post", "/story-facts", { name: " APPROVAL " })
+        .expect(409);
+
+      expect(res.body.message).toBe(
+        'This world already has a fact called "Approval".',
+      );
+    });
+
+    it("is made once when two people make it at the same moment", async () => {
+      const both = await Promise.all([
+        world.call("post", "/story-facts", { name: "Met the smith" }),
+        world.call("post", "/story-facts", { name: "met the smith" }),
+      ]);
+
+      expect(both.map((res) => res.status).sort()).toEqual([201, 409]);
+      expect(await prisma.storyFact.count()).toBe(1);
+    });
+  });
+
+  describe("in conditions and outcomes", () => {
+    it("is checked and changed by id, with an operator for its type", async () => {
+      const approval = await create("Approval", { type: "NUMBER" });
+      const faction = await create("Faction", { type: "TEXT" });
+
+      await changeFlow({
+        nodes: [
+          {
+            id: ARRIVE,
+            outcomes: [
+              { factId: approval.id, operator: "ADD", value: 2 },
+              { factId: faction.id, operator: "SET", value: "Guild" },
+            ],
+          },
+        ],
+        paths: [
+          {
+            id: TRADE,
+            conditions: [
+              { factId: approval.id, operator: "AT_LEAST", value: 2 },
+              { factId: faction.id, operator: "NOT_EQUALS", value: "Crown" },
+            ],
+          },
+        ],
+      }).expect(200);
+
+      const approvalRef = {
+        id: approval.id,
+        name: "Approval",
+        type: "NUMBER",
+        startValue: 0,
+      };
+      const factionRef = {
+        id: faction.id,
+        name: "Faction",
+        type: "TEXT",
+        startValue: "",
+      };
+      expect(await card(ARRIVE)).toMatchObject({
+        outcomes: [
+          { fact: approvalRef, operator: "ADD", value: 2 },
+          { fact: factionRef, operator: "SET", value: "Guild" },
+        ],
+        makesTrue: ["Approval goes up by 2", 'Faction becomes "Guild"'],
+      });
+      expect(await option(TRADE)).toMatchObject({
+        conditions: [
+          { fact: approvalRef, operator: "AT_LEAST", value: 2 },
+          { fact: factionRef, operator: "NOT_EQUALS", value: "Crown" },
+        ],
+        onlyIf: ["Approval is at least 2", 'Faction is not "Crown"'],
+      });
+    });
+
+    it("is read from words, which make a new yes/no fact when they name none", async () => {
+      await create("Approval", { type: "NUMBER" });
+
+      await changeLines([
+        {
+          id: HELLO,
+          onlyIf: [" approval is more than 3 ", "Met the smith", ""],
+          makesTrue: ["met THE smith: no", "Approval goes down by 1.5"],
+        },
+      ]).expect(200);
+
+      const [line] = (await talk()).lines;
+      expect(line!.onlyIf).toEqual([
+        "Approval is more than 3",
+        "Met the smith",
+      ]);
+      expect(line!.makesTrue).toEqual([
+        "Met the smith: no",
+        "Approval goes down by 1.5",
+      ]);
+      expect((await facts()).map((fact) => fact.name)).toEqual([
+        "Approval",
+        "Met the smith",
+      ]);
+    });
+
+    it("drops a repeated condition but keeps adding the same amount twice", async () => {
+      const approval = await create("Approval", { type: "NUMBER" });
+      const more = { factId: approval.id, operator: "ADD", value: 1 };
+      const enough = { factId: approval.id, operator: "AT_LEAST", value: 1 };
+
+      await changeLines([
+        { id: HELLO, conditions: [enough, enough], outcomes: [more, more] },
+      ]).expect(200);
+
+      const [line] = (await talk()).lines;
+      expect(line!.onlyIf).toEqual(["Approval is at least 1"]);
+      expect(line!.makesTrue).toEqual([
+        "Approval goes up by 1",
+        "Approval goes up by 1",
+      ]);
+    });
+
+    it.each<[string, (ids: Record<string, string>) => object, string]>([
+      [
+        "comparing the size of a yes/no fact",
+        ({ key }) => ({
+          conditions: [{ factId: key, operator: "AT_LEAST", value: true }],
+        }),
+        '"Has the key" is a yes/no fact, so a condition on it can use EQUALS, not AT_LEAST.',
+      ],
+      [
+        "adding to a text",
+        ({ faction }) => ({
+          outcomes: [{ factId: faction, operator: "ADD", value: "Guild" }],
+        }),
+        '"Faction" is a text, so an outcome on it can use SET, not ADD.',
+      ],
+      [
+        "a text as the value of a number",
+        ({ approval }) => ({
+          conditions: [{ factId: approval, operator: "EQUALS", value: "5" }],
+        }),
+        'The value for "Approval" must be a number, because it is a number.',
+      ],
+      [
+        "an empty text",
+        ({ faction }) => ({
+          conditions: [{ factId: faction, operator: "EQUALS", value: "" }],
+        }),
+        'The value for "Faction" can\'t be empty, because it is a text.',
+      ],
+      [
+        "a fact the world doesn't have",
+        () => ({
+          conditions: [
+            { factId: "elsewhere", operator: "EQUALS", value: true },
+          ],
+        }),
+        'factId "elsewhere" is not a story fact in this world.',
+      ],
+      [
+        "the bare name of a number",
+        () => ({ onlyIf: ["approval"] }),
+        '"Approval" is a number, so a condition or outcome also needs a value, such as "Approval is 5".',
+      ],
+      [
+        "both forms of one list",
+        ({ key }) => ({
+          conditions: [{ factId: key, operator: "EQUALS", value: true }],
+          onlyIf: ["Has the key"],
+        }),
+        "Send either conditions or onlyIf.",
+      ],
+      [
+        "21 conditions",
+        () => ({ onlyIf: Array.from({ length: 21 }, (_, i) => `Fact ${i}`) }),
+        "A list holds at most 20 conditions or outcomes.",
+      ],
+      [
+        "words of 201 characters that name no fact",
+        () => ({ onlyIf: ["a".repeat(201)] }),
+        "A condition is at most 200 characters.",
+      ],
+    ])("refuses %s and saves nothing", async (_what, uses, message) => {
+      const ids = {
+        key: (await create("Has the key")).id,
+        approval: (await create("Approval", { type: "NUMBER" })).id,
+        faction: (await create("Faction", { type: "TEXT" })).id,
+      };
+      const entries = await historyCount();
+
+      const res = await changeLines([
+        { id: HELLO, text: "Halt.", ...uses(ids) },
+      ]).expect(400);
+
+      expect(res.body.message).toBe(message);
+      expect((await talk()).lines[0]).toMatchObject({
+        text: "Hello.",
+        conditions: [],
+        outcomes: [],
+      });
+      expect(await prisma.storyFact.count()).toBe(3);
+      expect(await historyCount()).toBe(entries);
+    });
+
+    it("doesn't use another world's fact", async () => {
+      const other = await prisma.project.create({
+        data: {
+          name: "Other",
+          slug: "other",
+          ownerId: world.owner.userId,
+          kind: "VIDEO_GAME",
+        },
+      });
+      const foreign = await prisma.storyFact.create({
+        data: {
+          projectId: other.id,
+          name: "Secret plan",
+          nameKey: "secret plan",
+          exportKey: "secret plan",
+        },
+      });
+
+      const res = await changeLines([
+        {
+          id: HELLO,
+          conditions: [{ factId: foreign.id, operator: "EQUALS", value: true }],
+        },
+      ]).expect(400);
+      await world
+        .call("patch", `/story-facts/${foreign.id}`, { name: "Mine" })
+        .expect(404);
+      await world.call("delete", `/story-facts/${foreign.id}`).expect(404);
+
+      expect(res.text).not.toContain("Secret plan");
+    });
+  });
+
+  it("lists every place that checks or changes each fact", async () => {
+    const approval = await create("Approval", { type: "NUMBER" });
+    await changeFlow({
+      nodes: [{ id: ARRIVE, makesTrue: ["Approval becomes 3"] }],
+      paths: [{ id: TRADE, onlyIf: ["Approval is at least 5"] }],
+    }).expect(200);
+    await changeLines([
+      { id: HELLO, makesTrue: ["Approval goes up by 2"] },
+    ]).expect(200);
+
+    const { id } = await quest();
+    const conversation = await talk();
+    const inQuest = { kind: "quest", id, name: "Relay", slug: "relay" };
+    expect(await facts()).toEqual([
+      {
+        id: approval.id,
+        name: "Approval",
+        type: "NUMBER",
+        startValue: 0,
+        description: null,
+        updatedAt: expect.any(String),
+        checkedBy: [
+          {
+            ...inQuest,
+            part: { id: TRADE, text: "Trade" },
+            operator: "AT_LEAST",
+            value: 5,
+          },
+        ],
+        changedBy: [
+          {
+            ...inQuest,
+            part: { id: ARRIVE, text: "Arrive" },
+            operator: "SET",
+            value: 3,
+          },
+          {
+            kind: "conversation",
+            id: conversation.id,
+            name: "Talk",
+            slug: "talk",
+            part: { id: HELLO, text: "Hello." },
+            operator: "ADD",
+            value: 2,
+          },
+        ],
+      },
+    ]);
+  });
+
+  describe("renaming a fact", () => {
+    it("changes its name everywhere it is used, keeps its id, and can be undone", async () => {
+      const key = await create("Has the key");
+      await changeFlow({
+        paths: [{ id: TRADE, onlyIf: ["Has the key"] }],
+      }).expect(200);
+
+      const renamed = await world
+        .call("patch", `/story-facts/${key.id}`, { name: "Has the vault key" })
+        .expect(200);
+
+      expect(renamed.body.id).toBe(key.id);
+      expect(await option(TRADE)).toMatchObject({
+        conditions: [holds("Has the vault key")],
+        onlyIf: ["Has the vault key"],
+      });
+
+      await world.undo(renamed).expect(200);
+
+      expect(await option(TRADE)).toMatchObject({
+        conditions: [holds("Has the key")],
+        onlyIf: ["Has the key"],
+      });
+      const [stored] = await prisma.questPath.findMany({
+        where: { id: TRADE },
+      });
+      expect(stored!.onlyIf).toEqual(["Has the key"]);
+    });
+
+    it("sends what uses the fact in the next backup of changes", async () => {
+      const key = await create("Has the key");
+      await changeFlow({
+        paths: [{ id: TRADE, onlyIf: ["Has the key"] }],
+      }).expect(200);
+      const full = await world.call("get", "/export").expect(200);
+
+      await world
+        .call("patch", `/story-facts/${key.id}`, { name: "Has the vault key" })
+        .expect(200);
+
+      const changes = await world
+        .call("get", `/export?since=${encodeURIComponent(full.body.cursor)}`)
+        .expect(200);
+      expect(changes.body).toMatchObject({
+        storyFacts: [{ id: key.id, name: "Has the vault key" }],
+        storyFactUses: [
+          { factId: key.id, pathId: TRADE, operator: "EQUALS", value: "true" },
+        ],
+        quests: [{ slug: "relay" }],
+        conversations: [],
+      });
+      expect(
+        changes.body.quests[0].paths.find(
+          (path: { id: string }) => path.id === TRADE,
+        ).onlyIf,
+      ).toEqual(["Has the vault key"]);
+    });
+
+    it("lets a new fact have the old name, with another id in the game data export", async () => {
+      const key = await create("Has the key");
+      await world
+        .call("patch", `/story-facts/${key.id}`, { name: "Has the vault key" })
+        .expect(200);
+
+      const next = await create("Has the key");
+
+      const keys = await prisma.storyFact.findMany({
+        select: { id: true, exportKey: true },
+      });
+      const exportKeyOf = new Map(keys.map((row) => [row.id, row.exportKey]));
+      expect(exportKeyOf.get(key.id)).toBe("has the key");
+      expect(exportKeyOf.get(next.id)).toMatch(/^has the key [0-9a-f]{8}$/);
+    });
+
+    it("refuses another fact's name", async () => {
+      await create("Approval", { type: "NUMBER" });
+      const key = await create("Has the key");
+
+      await world
+        .call("patch", `/story-facts/${key.id}`, { name: "approval" })
+        .expect(409);
+
+      expect((await facts()).map((fact) => fact.name)).toEqual([
+        "Approval",
+        "Has the key",
+      ]);
+    });
+  });
+
+  describe("merging facts", () => {
+    async function twoKeys() {
+      const kept = await create("Has the key");
+      const other = await create("Owns the key");
+      await changeFlow({
+        nodes: [{ id: ARRIVE, makesTrue: ["Owns the key", "Has the key"] }],
+        paths: [
+          { id: TRADE, onlyIf: ["Has the key", "Owns the key"] },
+          { id: FIGHT, onlyIf: ["Owns the key: no"] },
+        ],
+      }).expect(200);
+      await changeLines([{ id: HELLO, onlyIf: ["Owns the key"] }]).expect(200);
+      const merge = () =>
+        world.call("post", `/story-facts/${other.id}/merge`, {
+          intoFactId: kept.id,
+        });
+      return { kept, other, merge };
+    }
+
+    it("moves every use to the kept fact, without repeating a condition", async () => {
+      const { kept, merge } = await twoKeys();
+
+      const res = await merge().expect(200);
+
+      expect(res.body.id).toBe(kept.id);
+      expect((await facts()).map((fact) => fact.id)).toEqual([kept.id]);
+      expect((await card(ARRIVE)).outcomes).toEqual([makes("Has the key")]);
+      expect((await option(TRADE)).conditions).toEqual([holds("Has the key")]);
+      expect((await option(FIGHT)).onlyIf).toEqual(["Has the key: no"]);
+      expect((await talk()).lines[0]!.onlyIf).toEqual(["Has the key"]);
+      const stored = await prisma.storyFact.findUniqueOrThrow({
+        where: { id: kept.id },
+      });
+      expect(stored.mergedExportKeys).toEqual(["owns the key"]);
+    });
+
+    it("puts both facts and all their uses back when it is undone", async () => {
+      const { merge } = await twoKeys();
+      const read = async () => {
+        const { updatedAt: _, ...questNow } = await quest();
+        const { updatedAt: __, ...talkNow } = await talk();
+        return {
+          quest: questNow,
+          talk: talkNow,
+          facts: (await facts()).map(({ updatedAt: ___, ...fact }) => fact),
+        };
+      };
+      const before = await read();
+      const merged = await merge().expect(200);
+
+      await world.undo(merged).expect(200);
+
+      expect(await read()).toEqual(before);
+    });
+
+    it("refuses facts of different types", async () => {
+      const key = await create("Has the key");
+      const approval = await create("Approval", { type: "NUMBER" });
+
+      const res = await world
+        .call("post", `/story-facts/${key.id}/merge`, {
+          intoFactId: approval.id,
+        })
+        .expect(400);
+
+      expect(res.body.message).toBe(
+        '"Has the key" and "Approval" have different types, so they can\'t be merged.',
+      );
+    });
+  });
+
+  describe("deleting a fact", () => {
+    it("is refused with the places that use it", async () => {
+      const key = await create("Has the key");
+      await changeFlow({
+        paths: [{ id: TRADE, onlyIf: ["Has the key"] }],
+      }).expect(200);
+      await changeLines([{ id: HELLO, makesTrue: ["Has the key"] }]).expect(
+        200,
+      );
+
+      const res = await world
+        .call("delete", `/story-facts/${key.id}`)
+        .expect(409);
+
+      expect(res.body.message).toBe(
+        '"Has the key" is used by the quest "Relay" and the conversation "Talk". Remove it there first, or merge it into another fact.',
+      );
+      expect(await facts()).toHaveLength(1);
+    });
+
+    it("brings an unused fact back with the same id when it is undone", async () => {
+      const gold = await create("Gold", { type: "NUMBER", startValue: 5 });
+      const deleted = await world
+        .call("delete", `/story-facts/${gold.id}`)
+        .expect(204);
+      expect(await facts()).toEqual([]);
+
+      await world.undo(deleted).expect(200);
+
+      expect(await facts()).toMatchObject([
+        { id: gold.id, name: "Gold", type: "NUMBER", startValue: 5 },
+      ]);
+    });
+
+    it("never leaves a condition without its fact when both happen at once", async () => {
+      for (let round = 0; round < 5; round++) {
+        const key = await create(`Key ${round}`);
+        const [saved, deleted] = await Promise.all([
+          changeLines([
+            {
+              id: HELLO,
+              conditions: [{ factId: key.id, operator: "EQUALS", value: true }],
+            },
+          ]),
+          world.call("delete", `/story-facts/${key.id}`),
+        ]);
+
+        expect([
+          [200, 409],
+          [400, 204],
+        ]).toContainEqual([saved.status, deleted.status]);
+      }
+    });
+  });
+
+  describe("undoing a change of a conversation", () => {
+    it("puts back its number conditions", async () => {
+      await create("Approval", { type: "NUMBER" });
+      await changeLines([
+        { id: HELLO, onlyIf: ["Approval is at least 5"] },
+      ]).expect(200);
+      const before = (await talk()).lines;
+      const changed = await changeLines([
+        { id: HELLO, onlyIf: ["Approval is at least 6"] },
+      ]).expect(200);
+
+      await world.undo(changed).expect(200);
+
+      expect((await talk()).lines).toEqual(before);
+    });
+
+    it("uses the new name of a fact that was renamed since", async () => {
+      const key = await create("Has the key");
+      await changeLines([{ id: HELLO, onlyIf: ["Has the key"] }]).expect(200);
+      const emptied = await changeLines([{ id: HELLO, onlyIf: [] }]).expect(
+        200,
+      );
+      await world
+        .call("patch", `/story-facts/${key.id}`, { name: "Has the vault key" })
+        .expect(200);
+
+      await world.undo(emptied).expect(200);
+
+      const [line] = (await talk()).lines;
+      expect(line!.conditions).toEqual([holds("Has the vault key")]);
+      expect(line!.onlyIf).toEqual(["Has the vault key"]);
+    });
+  });
+
+  describe("who may use story facts", () => {
+    it("lets a co-author write them", async () => {
+      const author = await world.join("AUTHOR", "Ada");
+
+      await world
+        .as(author, "post", "/story-facts", { name: "Has the key" })
+        .expect(201);
+    });
+
+    it("answers a player the same whether or not a fact exists", async () => {
+      const key = await create("Has the key");
+      const player = await world.join("PLAYER", "Tess");
+
+      for (const [method, path] of [
+        ["get", "/story-facts"],
+        ["post", "/story-facts"],
+        ["get", "/story-check"],
+        ["patch", `/story-facts/${key.id}`],
+        ["post", `/story-facts/${key.id}/merge`],
+        ["delete", `/story-facts/${key.id}`],
+      ] as const) {
+        const body = { name: "Has the key", intoFactId: key.id };
+        const res = await world.as(player, method, path, body).expect(403);
+        expect(res.text).not.toContain("Has the key");
+      }
+      expect(await prisma.storyFact.count()).toBe(1);
+    });
+
+    it("shows a player no history of a fact", async () => {
+      const key = await create("Has the key");
+      const player = await world.join("PLAYER", "Tess");
+
+      for (const path of ["/history", `/history?targetId=${key.id}`]) {
+        const res = await world.as(player, "get", path);
+        expect(res.text).not.toContain("Has the key");
+        expect(res.text).not.toContain(key.id);
+      }
+    });
+
+    it("refuses to write facts in a Story world and hides them while quests are off", async () => {
+      const key = await create("Has the key");
+      await prisma.project.update({
+        where: { id: world.projectId },
+        data: { kind: "STORY" },
+      });
+      await world.call("post", "/story-facts", { name: "New" }).expect(400);
+      await world
+        .call("patch", `/story-facts/${key.id}`, { name: "New" })
+        .expect(400);
+      await world.call("delete", `/story-facts/${key.id}`).expect(400);
+
+      process.env.QUESTS_ENABLED = "false";
+      try {
+        await world.call("get", "/story-facts").expect(404);
+        await world.call("get", "/story-check").expect(404);
+      } finally {
+        process.env.QUESTS_ENABLED = "true";
+      }
+    });
+  });
+});

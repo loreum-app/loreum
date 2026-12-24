@@ -409,6 +409,7 @@ model Project {
   works          Work[]
   quests         Quest[]
   conversations  Conversation[]
+  storyFacts     StoryFact[]
 
   // Style guide
   styleGuide StyleGuide?
@@ -904,11 +905,11 @@ model TimelineEvent {
   loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts         EntityName[]   @relation("EntityNameStart")
-  nameEnds           EntityName[]   @relation("EntityNameEnd")
+  nameStarts         EntityName[]     @relation("EntityNameStart")
+  nameEnds           EntityName[]     @relation("EntityNameEnd")
   // Relationships whose period starts or ends at this event
-  relationshipStarts Relationship[] @relation("RelationshipStart")
-  relationshipEnds   Relationship[] @relation("RelationshipEnd")
+  relationshipStarts Relationship[]   @relation("RelationshipStart")
+  relationshipEnds   Relationship[]   @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges      EntityStatus[]
   // Shapes that map regions take on at this event
@@ -1635,9 +1636,9 @@ model MapRegion {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  map    Map       @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
-  layer  MapLayer? @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
-  entity Entity?   @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
+  map    Map              @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  layer  MapLayer?        @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
+  entity Entity?          @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
   shapes MapRegionShape[]
 
   /// Target of the composite foreign key that keeps a shape inside its map.
@@ -1750,7 +1751,7 @@ model QuestNode {
   timelineEventId String?
   /// Set on CONVERSATION cards only (quest_nodes_conversation_check).
   conversationId  String?
-  /// Phrases that become true once the party gets here.
+  /// The outcomes in words, for the previous release (see StoryFactUse).
   makesTrue       String[]      @default([])
 
   quest         Quest                @relation(fields: [projectId, questId], references: [projectId, id], onDelete: Cascade)
@@ -1761,6 +1762,7 @@ model QuestNode {
   characters    QuestNodeCharacter[]
   pathsOut      QuestPath[]          @relation("QuestPathFrom")
   pathsIn       QuestPath[]          @relation("QuestPathTo")
+  factUses      StoryFactUse[]
 
   @@unique([projectId, id])
   /// Target of the paths' foreign keys, which keep both ends in one quest.
@@ -1797,6 +1799,8 @@ model QuestPath {
   /// An option's text. Empty for a step, and for a conversation's ending,
   /// whose text is its line's.
   label        String   @default("")
+  /// The conditions and outcomes in words, for the previous release (see
+  /// StoryFactUse).
   onlyIf       String[] @default([])
   makesTrue    String[] @default([])
   sortOrder    Int      @default(0)
@@ -1809,6 +1813,8 @@ model QuestPath {
   from  QuestNode  @relation("QuestPathFrom", fields: [questId, fromNodeId], references: [questId, id], onDelete: Cascade)
   // NoAction: checked when the statement ends, so deleting a quest still works.
   to    QuestNode? @relation("QuestPathTo", fields: [questId, toNodeId], references: [questId, id], onDelete: NoAction)
+
+  factUses StoryFactUse[]
 
   @@unique([fromNodeId, endingLineId])
   @@index([questId, fromNodeId])
@@ -1854,6 +1860,8 @@ model ConversationLine {
   speakerId      String?
   /// How it's said, such as "lowering his voice".
   direction      String?
+  /// The conditions and outcomes in words, for the previous release (see
+  /// StoryFactUse).
   onlyIf         String[]             @default([])
   makesTrue      String[]             @default([])
   /// The LINE or SECTION a JUMP continues at.
@@ -1870,12 +1878,99 @@ model ConversationLine {
   // Deleting a line deletes the jumps to it.
   goesTo       ConversationLine?  @relation("LineJump", fields: [conversationId, goesToId], references: [conversationId, id], onDelete: Cascade)
   jumpsHere    ConversationLine[] @relation("LineJump")
+  factUses     StoryFactUse[]
 
   @@unique([conversationId, id])
   @@index([conversationId, parentId, sortOrder])
   @@index([conversationId, goesToId])
   @@index([speakerId])
   @@map("conversation_lines")
+}
+
+enum StoryFactType {
+  BOOLEAN
+  NUMBER
+  TEXT
+}
+
+/// The first six are conditions and the last three are outcomes.
+enum StoryFactOperator {
+  EQUALS
+  NOT_EQUALS
+  AT_LEAST
+  AT_MOST
+  MORE_THAN
+  LESS_THAN
+  SET
+  ADD
+  SUBTRACT
+}
+
+/// Something the story remembers, such as whether the player has the vault
+/// key. Quests and conversations check it and change it. What a character or
+/// player knows is separate (see KnowledgeGrant).
+/// See docs/superpowers/specs/2026-12-24-story-facts-and-checker.md.
+model StoryFact {
+  id               String        @id @default(cuid())
+  projectId        String
+  name             String
+  /// The name as names are compared: trimmed and in lower case.
+  nameKey          String
+  /// For authors only, like the fact itself.
+  description      String?       @db.Text
+  /// A fact keeps its type.
+  type             StoryFactType @default(BOOLEAN)
+  /// "true" or "false", a number, or the text itself, as every value of a use.
+  startValue       String        @default("false")
+  /// The words the fact's id in the game data export is made from: its first
+  /// name, so a rename doesn't change that id.
+  exportKey        String
+  /// The export keys of facts merged into this one.
+  mergedExportKeys String[]      @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  project Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uses    StoryFactUse[]
+
+  @@unique([projectId, nameKey])
+  @@unique([projectId, exportKey])
+  /// Target of the uses' foreign key, which keeps them inside one world.
+  @@unique([projectId, id])
+  @@map("story_facts")
+}
+
+/// A condition or outcome of a card, a path, or a line: exactly one of nodeId,
+/// pathId, and lineId is set (story_fact_uses_owner_check). It is part of the
+/// state of the quest or conversation that holds it.
+///
+/// The owner's onlyIf and makesTrue hold the same in words. When the previous
+/// release writes those, a trigger writes the uses. They are dropped in a
+/// later release.
+model StoryFactUse {
+  id        String            @id @default(cuid())
+  projectId String
+  factId    String
+  operator  StoryFactOperator
+  value     String
+  /// The place among the owner's conditions, or among its outcomes.
+  sortOrder Int               @default(0)
+  nodeId    String?
+  pathId    String?
+  lineId    String?
+
+  // NoAction: deleting a fact that is in use is refused.
+  fact StoryFact         @relation(fields: [projectId, factId], references: [projectId, id], onDelete: NoAction)
+  node QuestNode?        @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  path QuestPath?        @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  line ConversationLine? @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, factId])
+  @@index([nodeId])
+  @@index([pathId])
+  @@index([lineId])
+  @@map("story_fact_uses")
 }
 
 // ============================================================================

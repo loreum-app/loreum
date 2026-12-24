@@ -1,16 +1,24 @@
+import { factPhrase } from "@loreum/references";
 import type {
   Conversation,
   ConversationLine,
   PlayerQuest,
   Quest,
+  StoryCondition,
+  StoryOutcome,
 } from "@loreum/types";
 
-/** Phrases after a line or option, such as " (only if: Has the lamp)". */
-function conditions(part: { onlyIf?: string[]; makesTrue: string[] }): string {
+/** What follows a line or option, such as " (only if: Has the lamp)". */
+function conditions(part: {
+  conditions?: StoryCondition[];
+  outcomes: StoryOutcome[];
+}): string {
   const notes = [
-    ...(part.onlyIf?.length ? [`only if: ${part.onlyIf.join(", ")}`] : []),
-    ...(part.makesTrue.length
-      ? [`makes true: ${part.makesTrue.join(", ")}`]
+    ...(part.conditions?.length
+      ? [`only if: ${part.conditions.map(factPhrase).join(", ")}`]
+      : []),
+    ...(part.outcomes.length
+      ? [`then: ${part.outcomes.map(factPhrase).join(", ")}`]
       : []),
   ];
   return notes.length ? ` (${notes.join("; ")})` : "";

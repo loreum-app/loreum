@@ -1,10 +1,16 @@
 import {
   calculatedValues,
+  factPhrase,
   formatFieldValue,
   isTableRows,
   type CalculatedValues,
 } from "@loreum/references";
-import { WORK_FORMAT_RULES, type TableColumn } from "@loreum/types";
+import {
+  WORK_FORMAT_RULES,
+  type StoryCondition,
+  type StoryOutcome,
+  type TableColumn,
+} from "@loreum/types";
 import type { Prisma } from "../../../generated/prisma/client";
 import { dateLabel, statusCalendarOf } from "../../entities/entity-statuses";
 import {
@@ -22,6 +28,7 @@ import { conversationOutlines } from "../../quests/conversation-outlines";
 import { inReadingOrder } from "../../quests/line-rules";
 import { pathsFrom, questSelect } from "../../quests/quest-view";
 import { loadPrefixes } from "../../references/reference-index";
+import { factUsesSelect, usesView } from "../../story-facts/fact-uses";
 import { Visibility } from "../../world-access/visibility";
 import { FileNames, safeFileName } from "./file-names";
 import { pages } from "./pages";
@@ -85,8 +92,22 @@ const facts = (rows: (readonly [string, string | null | undefined])[]) =>
     )
     .join("\n");
 
-const phrases = (label: string, list: readonly string[]) =>
-  list.length ? ` (${label}: ${list.map(oneLine).join("; ")})` : "";
+/** Conditions and outcomes after a path or line, such as " (only if: X)". */
+function usesText({
+  conditions,
+  outcomes,
+}: {
+  conditions: readonly StoryCondition[];
+  outcomes: readonly StoryOutcome[];
+}): string {
+  const said = (list: readonly (StoryCondition | StoryOutcome)[]) =>
+    list.map((use) => oneLine(factPhrase(use))).join("; ");
+  const notes = [
+    ...(conditions.length ? [`only if: ${said(conditions)}`] : []),
+    ...(outcomes.length ? [`then: ${said(outcomes)}`] : []),
+  ];
+  return notes.length ? ` (${notes.join("; ")})` : "";
+}
 
 /**
  * Writes a world as Markdown files to read or to open in a notes app: one
@@ -144,8 +165,37 @@ export async function writeMarkdown(
   await writeTimeline();
   await writeLore();
   await writeStoryboard();
+  await writeStoryFacts();
   await writeQuests();
   await writeNotes();
+
+  async function writeStoryFacts() {
+    const rows = await tx.storyFact.findMany({
+      where: { projectId },
+      orderBy: [{ nameKey: "asc" }, byId],
+    });
+    if (!rows.length) return;
+    const types = { BOOLEAN: "yes or no", NUMBER: "number", TEXT: "text" };
+    const start = ({ type, startValue }: (typeof rows)[number]) =>
+      type === "BOOLEAN" ? (startValue === "true" ? "yes" : "no") : startValue;
+    await file(
+      "",
+      "story-facts",
+      markdown(
+        "# Story facts",
+        ...rows.map((fact) =>
+          markdown(
+            `## ${oneLine(fact.name)}`,
+            facts([
+              ["Type", types[fact.type]],
+              ["At the start", start(fact)],
+            ]),
+            fact.description,
+          ),
+        ),
+      ),
+    );
+  }
 
   async function writeEntities() {
     const builtIn = new Map(
@@ -627,7 +677,7 @@ export async function writeMarkdown(
                     ? titleOf.get(path.toNodeId)
                     : "nowhere yet";
                   const label = oneLine(shown(path.label));
-                  return `- ${label ? `${label}: ` : ""}leads to ${to}${phrases("only if", path.onlyIf)}${phrases("makes true", path.makesTrue)}`;
+                  return `- ${label ? `${label}: ` : ""}leads to ${to}${usesText(path)}`;
                 },
               );
               return markdown(
@@ -639,7 +689,7 @@ export async function writeMarkdown(
                     "With",
                     node.characters.map(({ entity }) => entity.name).join(", "),
                   ],
-                  ["Makes true", node.makesTrue.join("; ")],
+                  ["Outcomes", usesView(node.factUses).makesTrue.join("; ")],
                 ]),
                 shown(node.description),
                 paths.join("\n"),
@@ -656,7 +706,12 @@ export async function writeMarkdown(
         orderBy: byId,
         take: LONG_BATCH,
         include: {
-          lines: { include: { speaker: { select: { name: true } } } },
+          lines: {
+            include: {
+              speaker: { select: { name: true } },
+              factUses: factUsesSelect,
+            },
+          },
         },
       }),
     );
@@ -684,7 +739,7 @@ export async function writeMarkdown(
           const direction = line.direction
             ? ` (${oneLine(shown(line.direction))})`
             : "";
-          return `${"  ".repeat(level)}- ${result}${spoken}${direction}${phrases("only if", line.onlyIf)}${phrases("makes true", line.makesTrue)}`;
+          return `${"  ".repeat(level)}- ${result}${spoken}${direction}${usesText(usesView(line.factUses))}`;
         });
         await file(
           "conversations",

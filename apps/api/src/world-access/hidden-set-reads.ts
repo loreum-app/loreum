@@ -97,6 +97,7 @@ export const HIDDEN_SET_READS = {
     "targetLabel",
   ],
   Scene: ["chapter", "id", "projectId", "timelineEventId"],
+  StoryFact: ["id", "projectId"],
   TimelineEvent: [
     "date",
     "dateValue",

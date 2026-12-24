@@ -1,7 +1,12 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Conversation, Quest } from "@loreum/types";
+import type {
+  Conversation,
+  Quest,
+  StoryCheckResult,
+  StoryFact,
+} from "@loreum/types";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -13,7 +18,9 @@ const QUEST_TOOLS = [
   "get_quest",
   "list_conversations",
   "get_conversation",
-  "list_quest_phrases",
+  "list_story_facts",
+  "check_story",
+  "story_facts",
   "conversations",
   "quests",
 ];
@@ -270,6 +277,107 @@ describe("MCP quest tools (integration)", () => {
     expect(text).toBe(
       "# Meeting\n\n## Lines\n\n- Mira: Will you help?\n  - Reply: Yes.\n    - Ending: Agrees",
     );
+  });
+
+  it("creates a number fact, uses it by its words, and lists where", async () => {
+    const made = await call<{ results: { create: StoryFact[] } }>(
+      "story_facts",
+      { create: [{ name: "Approval", type: "NUMBER", startValue: 10 }] },
+    );
+    const approval = made.results.create[0]!;
+    const { lineIds } = await writeQuest();
+    await call("conversations", {
+      edit_lines: [
+        {
+          conversationSlug: "meeting",
+          lines: [
+            {
+              id: lineIds.yes,
+              onlyIf: ["Approval is at least 5"],
+              makesTrue: ["Approval goes up by 2", "Met Mira"],
+            },
+          ],
+        },
+      ],
+    });
+
+    const listed = await call<StoryFact[]>("list_story_facts", {});
+
+    const place = {
+      kind: "conversation",
+      name: "Meeting",
+      slug: "meeting",
+      part: { id: lineIds.yes, text: "Yes." },
+    };
+    expect(listed).toMatchObject([
+      {
+        id: approval.id,
+        type: "NUMBER",
+        startValue: 10,
+        checkedBy: [{ ...place, operator: "AT_LEAST", value: 5 }],
+        changedBy: [{ ...place, operator: "ADD", value: 2 }],
+      },
+      {
+        name: "Met Mira",
+        type: "BOOLEAN",
+        checkedBy: [],
+        changedBy: [{ ...place, operator: "SET", value: true }],
+      },
+    ]);
+  });
+
+  it("renames a fact and merges it into another", async () => {
+    const made = await call<{ results: { create: StoryFact[] } }>(
+      "story_facts",
+      { create: [{ name: "Trust", type: "NUMBER" }, { name: "Has the key" }] },
+    );
+    const [trust, key] = made.results.create;
+    const { lineIds } = await writeQuest();
+    await call("conversations", {
+      edit_lines: [
+        {
+          conversationSlug: "meeting",
+          lines: [{ id: lineIds.yes, makesTrue: ["Owns the key"] }],
+        },
+      ],
+    });
+    const owns = (await call<StoryFact[]>("list_story_facts", {})).find(
+      (fact) => fact.name === "Owns the key",
+    )!;
+
+    await call("story_facts", {
+      update: [{ factId: trust!.id, name: "Approval" }],
+      merge: [{ factId: owns.id, intoFactId: key!.id }],
+    });
+
+    const listed = await call<StoryFact[]>("list_story_facts", {});
+    expect(listed.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: trust!.id, name: "Approval" },
+      { id: key!.id, name: "Has the key" },
+    ]);
+    expect(listed[1]!.changedBy.map((use) => use.part.id)).toEqual([
+      lineIds.yes,
+    ]);
+  });
+
+  it("checks the story and names the line with a problem", async () => {
+    const { lineIds } = await writeQuest();
+    await call("conversations", {
+      edit_lines: [
+        {
+          conversationSlug: "meeting",
+          lines: [
+            { id: "no", kind: "REPLY", parentId: lineIds.hello, text: "No." },
+          ],
+        },
+      ],
+    });
+
+    const { problems } = await call<StoryCheckResult>("check_story", {});
+
+    expect(problems).toMatchObject([
+      { kind: "dead-end", certain: true, place: { slug: "meeting" } },
+    ]);
   });
 
   it("offers a player's connection the shown quests and no other quest tool", async () => {

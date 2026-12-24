@@ -387,6 +387,29 @@ const SECTIONS: Section[] = [
         include: { lines: { orderBy: byId } },
       }),
   },
+  // The database makes facts and their uses without a history entry when it
+  // reads a condition that the previous release stored in words, so every
+  // export sends both whole.
+  {
+    key: "storyFacts",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.storyFact.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  {
+    key: "storyFactUses",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.storyFactUse.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
   // Comments and notes aren't in the world's history, so every export sends
   // them whole. Deleted comments stay, without their text, as the head of
   // their replies.
@@ -446,6 +469,7 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
   Map: "maps",
   Quest: "quests",
   Conversation: "conversations",
+  StoryFact: null,
   ItemType: null,
   StyleGuide: null,
   EntityFieldSchema: null,
@@ -517,6 +541,8 @@ const ROW_HOLDER: Record<
   questPath: { section: "quests", column: "questId" },
   conversation: { section: "conversations", column: "id" },
   conversationLine: { section: "conversations", column: "conversationId" },
+  storyFact: null,
+  storyFactUse: null,
   image: null,
   knowledgeGrant: null,
   textSection: null,
@@ -1144,6 +1170,7 @@ export class ProjectExportService {
     };
     const reorderedWorks: string[] = [];
     const reorderedPlotlines: string[] = [];
+    const changedFacts: string[] = [];
     let categoriesReordered = false;
 
     for (const { targetModel, targetId } of entries) {
@@ -1156,6 +1183,7 @@ export class ProjectExportService {
       else if (model === "WorkOutline") reorderedWorks.push(targetId);
       else if (model === "PlotlineOutline") reorderedPlotlines.push(targetId);
       else if (model === "LoreCategoryOrder") categoriesReordered = true;
+      else if (model === "StoryFact") changedFacts.push(targetId);
     }
 
     // Rows a change removed or altered besides its own record: rows deleted
@@ -1192,6 +1220,26 @@ export class ProjectExportService {
     // those rows by their own id; the export sends them with the record that holds them.
     for (const [table, ids] of namedRows) {
       add(ROW_HOLDER[table]!.section, await holderIdsOf(tx, table, ids));
+    }
+
+    // A new name for a fact changes onlyIf and makesTrue wherever it is used.
+    if (changedFacts.length) {
+      const uses = await tx.storyFactUse.findMany({
+        where: { projectId, factId: { in: changedFacts } },
+        select: {
+          node: { select: { questId: true } },
+          path: { select: { questId: true } },
+          line: { select: { conversationId: true } },
+        },
+      });
+      add(
+        "quests",
+        uses.flatMap(({ node, path }) => (node ?? path)?.questId ?? []),
+      );
+      add(
+        "conversations",
+        uses.flatMap(({ line }) => line?.conversationId ?? []),
+      );
     }
 
     // A reorder changes the position of every child, so all of them are sent.
@@ -1624,6 +1672,11 @@ export class ProjectExportService {
         _max: { updatedAt: true },
       }),
       conversations: await tx.conversation.aggregate({
+        where: inProject,
+        _count: true,
+        _max: { updatedAt: true },
+      }),
+      storyFacts: await tx.storyFact.aggregate({
         where: inProject,
         _count: true,
         _max: { updatedAt: true },

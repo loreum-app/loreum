@@ -666,7 +666,7 @@ describe("Canary leak test (integration)", () => {
       tags: ["zqxcanary-tag"],
     });
     // A quest players see, whose giver, place, notes, and flowchart they
-    // don't; a hidden quest; and a conversation. A Story world refuses to
+    // don't; a hidden quest; a conversation; and a story fact. A Story world refuses to
     // write them, so the world is a tabletop game meanwhile.
     await prisma.project.update({
       where: { id: projectId },
@@ -740,6 +740,11 @@ describe("Canary leak test (integration)", () => {
           onlyIf: [`${CANARY} phrase`],
         },
       ],
+    });
+    await post("/story-facts", {
+      name: `${CANARY} obsidian fact`,
+      type: "NUMBER",
+      description: `${CANARY} obsidian fact description`,
     });
     await post("/quests", {
       name: "Zqxeveryone Errand",

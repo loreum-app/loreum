@@ -328,6 +328,7 @@ async function loadWorldHiding(
     bareBeats,
     quests,
     conversations,
+    storyFacts,
   ] = await Promise.all([
     hiddenEntityList.length
       ? db.relationship.findMany({
@@ -353,6 +354,7 @@ async function loadWorldHiding(
       select: { id: true, shownToPlayers: true },
     }),
     db.conversation.findMany({ where: { projectId }, select: { id: true } }),
+    db.storyFact.findMany({ where: { projectId }, select: { id: true } }),
   ]);
   return {
     cutoff,
@@ -389,6 +391,7 @@ async function loadWorldHiding(
       unshown: union(
         ids(quests.filter((quest) => !quest.shownToPlayers)),
         ids(conversations),
+        ids(storyFacts),
       ),
     },
   };

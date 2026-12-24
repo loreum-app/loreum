@@ -15,6 +15,7 @@ import {
   it,
   vi,
 } from "vitest";
+import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharedRedis } from "../redis/shared-redis";
 import {
@@ -227,15 +228,12 @@ describe("Markdown and game data exports (integration)", () => {
       kind: "REPLY",
       parentId: clientId("open"),
       text: "I'll help.",
-      onlyIf: ["Met Mira"],
-      makesTrue: ["Swore to the king"],
     });
     await line("refuse", {
       kind: "REPLY",
       parentId: clientId("open"),
       sortOrder: 1,
       text: "Never.",
-      onlyIf: ["Persuasion 14 or higher"],
     });
     await line("sworn", {
       kind: "ENDING",
@@ -268,7 +266,7 @@ describe("Markdown and game data exports (integration)", () => {
           ...data,
         },
       });
-    await card("arrive", { title: "Arrive", makesTrue: ["met mira"] }, 0);
+    await card("arrive", { title: "Arrive" }, 0);
     await card(
       "talk",
       { kind: "CONVERSATION", conversationId: conversation.id },
@@ -294,6 +292,76 @@ describe("Markdown and game data exports (integration)", () => {
         },
       ],
     });
+
+    const fact = async (name: string, data: object = {}) => {
+      const key = name.toLowerCase();
+      const { id } = await prisma.storyFact.create({
+        data: {
+          projectId,
+          name,
+          nameKey: key,
+          exportKey: key,
+          type: "BOOLEAN",
+          startValue: "false",
+          ...data,
+        },
+      });
+      return id;
+    };
+    // Renamed after an export: its id there is still made from "Met Mira".
+    const metMira = await fact("Knows Mira", {
+      exportKey: "met mira",
+      description: "She remembers a face.",
+    });
+    const swore = await fact("Swore to the king");
+    const persuasion = await fact("Persuasion 14 or higher");
+    const approval = await fact("Approval", {
+      type: "NUMBER",
+      startValue: "10",
+      mergedExportKeys: ["trust"],
+    });
+    await fact("Faction", { type: "TEXT", startValue: "None" });
+    const agrees = { lineId: clientId("agree") };
+    const uses: Omit<Prisma.StoryFactUseCreateManyInput, "projectId">[] = [
+      {
+        nodeId: clientId("arrive"),
+        factId: metMira,
+        operator: "SET",
+        value: "true",
+      },
+      { ...agrees, factId: metMira, operator: "EQUALS", value: "true" },
+      {
+        ...agrees,
+        factId: approval,
+        operator: "AT_LEAST",
+        value: "5",
+        sortOrder: 1,
+      },
+      { ...agrees, factId: swore, operator: "SET", value: "true" },
+      {
+        ...agrees,
+        factId: approval,
+        operator: "ADD",
+        value: "2.5",
+        sortOrder: 1,
+      },
+      {
+        ...agrees,
+        factId: approval,
+        operator: "SUBTRACT",
+        value: "1",
+        sortOrder: 2,
+      },
+      {
+        lineId: clientId("refuse"),
+        factId: persuasion,
+        operator: "EQUALS",
+        value: "true",
+      },
+    ];
+    await prisma.storyFactUse.createMany({
+      data: uses.map((use) => ({ ...use, projectId })),
+    });
   });
 
   describe("game data", () => {
@@ -318,9 +386,9 @@ describe("Markdown and game data exports (integration)", () => {
         ["QuestPaths", 2],
         ["Conversations", 1],
         ["ConversationLines", 4],
-        ["Conditions", 2],
-        ["Outcomes", 2],
-        ["Facts", 3],
+        ["Conditions", 3],
+        ["Outcomes", 4],
+        ["Facts", 5],
         ["Records", 3],
         ["Sheet_Characters", 2],
         ["Sheet_Creatures", 1],
@@ -421,42 +489,101 @@ describe("Markdown and game data exports (integration)", () => {
       });
     });
 
-    it("writes conditions and outcomes as rows about typed facts, one fact for each phrase", async () => {
+    it("writes every fact with its type and starting value, under the id of its first name", async () => {
       const archive = await files("game-data");
 
-      expect(row(archive, "Facts", "met_mira")).toEqual({
-        Name: "met_mira",
-        DisplayName: "met mira",
-        Type: "Boolean",
-        DefaultValue: "false",
-        SetByStory: true,
+      expect(
+        table(archive, "Facts").map((fact) => [
+          fact.Name,
+          fact.DisplayName,
+          fact.Description,
+          fact.Type,
+          fact.DefaultValue,
+          fact.SetByStory,
+          fact.MergedIds,
+        ]),
+      ).toEqual([
+        ["approval", "Approval", "", "Number", "10", true, ["trust"]],
+        ["faction", "Faction", "", "Text", "None", false, []],
+        [
+          "met_mira",
+          "Knows Mira",
+          "She remembers a face.",
+          "Boolean",
+          "false",
+          true,
+          [],
+        ],
+        [
+          "persuasion_14_or_higher",
+          "Persuasion 14 or higher",
+          "",
+          "Boolean",
+          "false",
+          false,
+          [],
+        ],
+        [
+          "swore_to_the_king",
+          "Swore to the king",
+          "",
+          "Boolean",
+          "false",
+          true,
+          [],
+        ],
+      ]);
+    });
+
+    it("leaves a fact's description out when secrets are left out", async () => {
+      const archive = await files("game-data?secrets=omit");
+
+      expect(row(archive, "Facts", "met_mira")).toMatchObject({
+        DisplayName: "Knows Mira",
+        Description: "",
       });
-      expect(
-        table(archive, "Facts")
-          .filter((fact) => !fact.SetByStory)
-          .map((fact) => fact.DisplayName),
-      ).toEqual(["Persuasion 14 or higher"]);
-      const agree = row(archive, "ConversationLines", clientId("agree"))!;
-      expect(agree.ConditionIds).toEqual([`${clientId("agree")}_if_met_mira`]);
-      expect(
-        row(archive, "Conditions", `${clientId("agree")}_if_met_mira`),
-      ).toEqual({
-        Name: `${clientId("agree")}_if_met_mira`,
-        OwnerTable: "ConversationLines",
-        OwnerId: clientId("agree"),
-        SortOrder: 0,
-        FactId: "met_mira",
-        Operator: "Equals",
-        Value: "true",
+    });
+
+    it("writes conditions and outcomes in order, with a name of its own for a second change to one fact", async () => {
+      const archive = await files("game-data");
+      const agree = clientId("agree");
+      const uses = (name: string) =>
+        table(archive, name)
+          .filter((use) => use.OwnerId === agree)
+          .map((use) => [
+            use.Name,
+            use.SortOrder,
+            use.FactId,
+            use.Operator,
+            use.Value,
+          ]);
+
+      expect(uses("Conditions")).toEqual([
+        [`${agree}_if_met_mira`, 0, "met_mira", "Equals", "true"],
+        [`${agree}_if_approval`, 1, "approval", "AtLeast", "5"],
+      ]);
+      expect(uses("Outcomes")).toEqual([
+        [
+          `${agree}_then_swore_to_the_king`,
+          0,
+          "swore_to_the_king",
+          "Set",
+          "true",
+        ],
+        [`${agree}_then_approval`, 1, "approval", "Add", "2.5"],
+        [`${agree}_then_approval__2`, 2, "approval", "Subtract", "1"],
+      ]);
+      expect(row(archive, "ConversationLines", agree)).toMatchObject({
+        ConditionIds: [`${agree}_if_met_mira`, `${agree}_if_approval`],
+        OutcomeIds: [
+          `${agree}_then_swore_to_the_king`,
+          `${agree}_then_approval`,
+          `${agree}_then_approval__2`,
+        ],
       });
       expect(
         row(archive, "Outcomes", `${clientId("arrive")}_then_met_mira`),
-      ).toMatchObject({
-        OwnerTable: "QuestSteps",
-        FactId: "met_mira",
-        Operator: "Set",
-        Value: "true",
-      });
+      ).toMatchObject({ OwnerTable: "QuestSteps", Operator: "Set" });
     });
 
     it("writes sheets with a typed column per field and a table for each table on them", async () => {
@@ -810,6 +937,7 @@ describe("Markdown and game data exports (integration)", () => {
         "characters/mira.md",
         "conversations/at-the-pier.md",
         "quests/the-last-ferry.md",
+        "story-facts.md",
         "types/creatures/eel.md",
       ]);
       expect(archive["README.md"]).toContain("This export contains secrets.");
@@ -857,7 +985,7 @@ Hoarse voice.
 ## Lines
 
 - **The Drowned King:** You came.
-  - **Reply:** I'll help. (only if: Met Mira) (makes true: Swore to the king)
+  - **Reply:** I'll help. (only if: Knows Mira; Approval is at least 5; then: Swore to the king; Approval goes up by 2.5; Approval goes down by 1)
     - **Ending:** Sworn
   - **Reply:** Never. (only if: Persuasion 14 or higher)
 `);

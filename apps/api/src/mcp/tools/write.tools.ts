@@ -370,6 +370,17 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     ],
   },
   {
+    name: "story_facts",
+    title: "Create and edit story facts",
+    description:
+      "Create, rename, and merge story facts: what the story remembers, such as whether the party met someone, a companion's approval, or the faction they joined. Quests and conversations check facts in conditions and change them with outcomes, so create a number or a text here before a quest or conversation uses it. list_story_facts has the ids. To remove a fact that nothing uses, use the delete tool.",
+    steps: [
+      { key: "create", operation: "create_story_fact" },
+      { key: "update", operation: "update_story_fact" },
+      { key: "merge", operation: "merge_story_facts" },
+    ],
+  },
+  {
     name: "conversations",
     title: "Create and edit conversations",
     description:
@@ -585,6 +596,11 @@ export const DELETE_KINDS: Record<string, DeleteKind> = {
     needs: ["slug"],
     args: (i) => ({ conversationSlug: i.slug }),
   },
+  story_fact: {
+    operation: "delete_story_fact",
+    needs: ["id"],
+    args: (i) => ({ factId: i.id }),
+  },
 };
 
 const ITEM_FIELDS: (keyof DeleteItem)[] = [
@@ -629,7 +645,8 @@ const deleteDescription = (
   withQuests
     ? `
 - quest (slug): with its flowchart; its conversations stay.
-- conversation (slug): with its lines. Refused while a quest uses it.`
+- conversation (slug): with its lines. Refused while a quest uses it.
+- story_fact (id from list_story_facts). Refused while a condition or outcome uses it.`
     : ""
 }
 ${SLUG_SOURCES} Either every item is deleted or, when one fails, nothing is. The call is one entry in the world's history, so undo_change with the returned historyEntryId restores everything it deleted, with its links. Returns {historyEntryId, results}. ${ERROR_NOTE}`;
@@ -1070,7 +1087,7 @@ export function registerWriteTools(
         .max(64)
         .optional()
         .describe(
-          "Id, for relationship, timeline_event, plot_point, plot_structure, chapter, and scene; the image's id for gallery_image; the route's, region's, or layer's for map_route, map_region, and map_layer",
+          `Id, for relationship, timeline_event, plot_point, plot_structure, chapter, ${withQuests ? "scene, and story_fact" : "and scene"}; the image's id for gallery_image; the route's, region's, or layer's for map_route, map_region, and map_layer`,
         ),
       name: z
         .string()
