@@ -50,7 +50,7 @@ export function statusOf(state: SharedTextState): Status {
   if (reads) return quiet("You can read this text, but not change it.");
   switch (status.kind) {
     case "unsaved":
-      return problem(status.message);
+      return problem(`Not saved yet. ${status.message}`);
     case "late":
       return problem(
         kept

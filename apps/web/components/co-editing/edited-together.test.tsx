@@ -300,7 +300,7 @@ describe("when a save doesn't get through", () => {
     await waitFor(() => expect(server.text).toContain("Too much."));
     press("Done");
 
-    await screen.findByText("This text is too long.");
+    await screen.findByText("Not saved yet. This text is too long.");
     await screen.findByText(
       "Readers don't see your last changes yet. You can close the text and go on later.",
     );
