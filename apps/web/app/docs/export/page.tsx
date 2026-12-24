@@ -82,6 +82,15 @@ export default function ExportDocsPage() {
             "What the story remembers as a yes or no, a number, or a text, what each choice needs, and what it changes",
           ],
           [
+            "A Translations table for each language",
+            <>
+              What translators sent back in{" "}
+              <DocLink href="/docs/voice-and-translation">
+                translation sheets
+              </DocLink>
+            </>,
+          ],
+          [
             "Records, Fields, and a Sheet table for each type",
             "Characters, places, organizations, creatures, and items, with a column for each field you designed",
           ],

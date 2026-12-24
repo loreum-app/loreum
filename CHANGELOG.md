@@ -6,6 +6,7 @@
 - The new story checker finds lines nobody can reach, conditions that can never be met, and dead ends.
 - You can download quests, conversations, and character and item sheets as game data for a game engine.
 - You can download a world as Markdown files.
+- You can download voice scripts and translation sheets that show what changed since the last ones, and upload translations.
 
 ## [0.16.3] - 2026-12-24
 
