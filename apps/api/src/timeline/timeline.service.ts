@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import type { EventDeletionImpact } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
@@ -33,6 +34,7 @@ import {
   type TimelineMode,
 } from "./era-calendar";
 import { withNamesAndAges } from "../entities/entity-moments";
+import { eventDeletionImpact } from "./event-deletion-impact";
 import { assertJourneyTravelers } from "./journey-travelers";
 import { createSections, saveSections } from "../sections/section-writes";
 import { withSectionsFor } from "../sections/section-reads";
@@ -537,6 +539,25 @@ export class TimelineService {
     });
   }
 
+  /** What deleting an event would show players or the public. Authors only. */
+  async deletionImpact(
+    projectId: string,
+    id: string,
+  ): Promise<EventDeletionImpact> {
+    // One snapshot, so what is hidden and what is listed agree.
+    return this.prisma.$transaction(
+      async (tx) => {
+        const event = await tx.timelineEvent.findFirst({
+          where: { id, projectId },
+          select: { id: true },
+        });
+        if (!event) throw new NotFoundException("Timeline event not found");
+        return eventDeletionImpact(tx, projectId, event.id);
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
+  }
+
   async delete(
     projectId: string,
     id: string,
@@ -552,8 +573,9 @@ export class TimelineService {
       );
 
       // Entity names and relationships whose period starts or ends at this
-      // event keep its date, so the period stays where it was, and the
-      // delete then sets their foreign keys to null. Each bound also records
+      // event, and map region shapes that start at it, keep its date, so the
+      // period stays where it was, and the delete then sets their foreign
+      // keys to null. Each bound also records
       // the event it lost as its detached event id. Undoing the delete
       // (relinkDetached in audit/record-snapshot.ts) links every bound still
       // marked with this event again, and the copied dates are ignored once
@@ -584,6 +606,10 @@ export class TimelineService {
       await tx.relationship.updateMany({
         where: { endEventId: event.id },
         data: keptEnd,
+      });
+      await tx.mapRegionShape.updateMany({
+        where: { projectId, startEventId: event.id },
+        data: keptStart,
       });
 
       // Status changes at this event keep its start date in the same way and

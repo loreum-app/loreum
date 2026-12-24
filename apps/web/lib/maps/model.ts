@@ -52,9 +52,14 @@ export interface MapModel {
    * after the story cutoff, whose event ends at the cutoff.
    */
   untoldArrivals: ReadonlySet<string>;
+  /** Journeys the map doesn't draw, because the reader hid their layer. */
+  hiddenJourneys: ReadonlySet<string>;
 }
 
-export function buildMapModel(view: MapView): MapModel {
+export function buildMapModel(
+  view: MapView,
+  hiddenJourneys: ReadonlySet<string> = new Set(),
+): MapModel {
   const lives = new Map<string, MapLife>(
     view.travelers.map((traveler) => [
       traveler.id,
@@ -88,6 +93,7 @@ export function buildMapModel(view: MapView): MapModel {
           : [],
       ),
     ),
+    hiddenJourneys,
   };
 }
 
@@ -157,6 +163,7 @@ export function onTheWayAt(
   for (const position of positionsAt(model.counted, model.lives, at)) {
     const journey = position.journey;
     if (!journey || (position.dead && !includeDead)) continue;
+    if (model.hiddenJourneys.has(journey.eventId)) continue;
     const from = model.pinsById.get(position.locationId);
     const to = model.pinsById.get(journey.toLocationId);
     const traveler = model.travelersById.get(position.entityId);
@@ -347,7 +354,7 @@ export interface PathLeg {
  * The legs of a traveler's path up to `at` that this map can draw: each
  * from one pinned place to the next, following the route drawn between
  * them (see travelLeg in @loreum/references). A stop at a place off the
- * map breaks the path there.
+ * map breaks the path there, and a journey on a hidden layer is left out.
  */
 export function pathLegs(
   model: MapModel,
@@ -360,7 +367,10 @@ export function pathLegs(
     const from = model.pinsById.get(path[index - 1]!.locationId);
     const arrival = path[index]!;
     const to = model.pinsById.get(arrival.locationId);
-    if (from && to) {
+    const hidden =
+      arrival.source.kind === "event" &&
+      model.hiddenJourneys.has(arrival.source.id);
+    if (from && to && !hidden) {
       const journeyRoute =
         arrival.source.kind === "event"
           ? (model.journeyRoutes.get(arrival.source.id) ?? null)
@@ -482,6 +492,7 @@ export function journeysUnderWay(model: MapModel, at: number): MapEvent[] {
   return model.view.events.filter(
     (event) =>
       event.fromLocationId !== null &&
+      !model.hiddenJourneys.has(event.id) &&
       event.start <= at &&
       (at < event.end ||
         (at === event.end && model.untoldArrivals.has(event.id))),

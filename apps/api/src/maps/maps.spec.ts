@@ -179,6 +179,7 @@ describe("Maps (integration)", () => {
           x: 0.5,
           y: 0.5,
           waypoint: false,
+          layerId: null,
           maps: [{ slug: "coruscant-city", name: "Coruscant City" }],
         },
       ]);
@@ -411,6 +412,7 @@ describe("Maps (integration)", () => {
           name: "The Ember Road",
           waypoints: forwards ? waypoints : [...waypoints].reverse(),
           eventId: null,
+          layerId: null,
         },
       ]);
       const view = await call("get", `/maps/${galaxy.slug}`).expect(200);
@@ -1119,6 +1121,7 @@ describe("Maps (integration)", () => {
           name: "tatooine road",
           waypoints: [{ x: 0.5, y: 0.5 }],
           eventId: null,
+          layerId: null,
         },
       ]);
     });
@@ -1141,6 +1144,7 @@ describe("Maps (integration)", () => {
           x: 0.9,
           y: 0.5,
           waypoint: false,
+          layerId: null,
           maps: [{ slug: "echo-base", name: "Echo Base" }],
         },
         expect.objectContaining({ slug: "tatooine" }),

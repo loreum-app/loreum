@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { Editor } from "@tiptap/core";
-import type { TimelineEvent } from "@loreum/types";
+import type { EventDeletionImpact, TimelineEvent } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import {
@@ -57,6 +57,7 @@ function renderCard({
   placement = { start: 100, end: null },
   calendar = CALENDAR,
   save = vi.fn<Save>(async () => {}),
+  remove = vi.fn<() => void>(),
   startInEditMode = false,
   onEditStateChange = vi.fn<(state: CardEditState | null) => void>(),
 }: {
@@ -64,6 +65,7 @@ function renderCard({
   placement?: { start: number; end: number | null };
   calendar?: ChartCalendar;
   save?: ReturnType<typeof vi.fn<Save>>;
+  remove?: () => void;
   startInEditMode?: boolean;
   onEditStateChange?: (state: CardEditState | null) => void;
 } = {}) {
@@ -82,7 +84,7 @@ function renderCard({
         editing={{
           draftKey: "project-1/event-1/timeline-card",
           save,
-          remove: () => {},
+          remove,
           startInEditMode,
           onEditStateChange,
         }}
@@ -379,6 +381,76 @@ describe("EventCard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onEditStateChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("deleting from the EventCard", () => {
+  const NOTHING: EventDeletionImpact = {
+    mapRegions: [],
+    relationships: [],
+    names: [],
+    statuses: [],
+    loreArticles: [],
+    scenes: [],
+    plotPoints: [],
+  };
+
+  /** Clicks Delete on a card whose check answers with `impact`. */
+  async function clickDelete(impact: () => Promise<unknown>) {
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/projects/reach/timeline/event-1/deletion-impact"
+        ? impact()
+        : [],
+    );
+    const remove = vi.fn();
+    renderCard({ remove });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    });
+    return remove;
+  }
+
+  it("deletes at once when it would show nobody anything new", async () => {
+    const remove = await clickDelete(async () => NOTHING);
+
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks first when someone would start to see something, and deletes nothing on Cancel", async () => {
+    const remove = await clickDelete(async () => ({
+      ...NOTHING,
+      loreArticles: [
+        { id: "l1", title: "The End", slug: "the-end", seenBy: "public" },
+      ],
+    }));
+
+    const dialog = within(
+      screen.getByRole("dialog", { name: 'Delete "Founding of Saltmere"?' }),
+    );
+    expect(
+      dialog.getByRole("list", { name: "Readers of your public wiki" }),
+    ).toHaveTextContent("Lore article: The End");
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("asks when it couldn't check what the delete would show, and deletes if the writer still wants to", async () => {
+    const remove = await clickDelete(async () => {
+      throw new Error("offline");
+    });
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("alert")).toHaveTextContent(
+      "Loreum couldn't check what this would show",
+    );
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: "Delete anyway" }));
+    });
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 });
 

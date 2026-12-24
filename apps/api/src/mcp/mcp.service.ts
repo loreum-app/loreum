@@ -17,6 +17,7 @@ import { EntityFieldSchemasService } from "../entity-field-schemas/entity-field-
 import { EntityTypesService } from "../entity-types/entity-types.service";
 import { BuiltInTypesService } from "../built-in-types/built-in-types.service";
 import { StoryboardService } from "../storyboard/storyboard.service";
+import { PlotStructuresService } from "../storyboard/plot-structures.service";
 import { RelationshipsService } from "../relationships/relationships.service";
 import { LoreService } from "../lore/lore.service";
 import { LoreCategoriesService } from "../lore/lore-categories.service";
@@ -61,6 +62,7 @@ import { CommentsService } from "../comments/comments.service";
 import { NotesService } from "../notes/notes.service";
 import { MapsService } from "../maps/maps.service";
 import { MapViewService } from "../maps/map-view.service";
+import { MapLayersService } from "../maps/map-layers.service";
 import { ConversationsService } from "../quests/conversations.service";
 import { QuestsService } from "../quests/quests.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -93,6 +95,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private entityTypesService: EntityTypesService,
     private builtInTypesService: BuiltInTypesService,
     private storyboardService: StoryboardService,
+    private plotStructuresService: PlotStructuresService,
     private relationshipsService: RelationshipsService,
     private loreService: LoreService,
     private loreCategoriesService: LoreCategoriesService,
@@ -106,6 +109,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private galleryService: GalleryService,
     private mapsService: MapsService,
     private mapViewService: MapViewService,
+    private mapLayersService: MapLayersService,
     private questsService: QuestsService,
     private conversationsService: ConversationsService,
     private remoteImageFetcher: RemoteImageFetcher,
@@ -284,10 +288,18 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
       projects: this.projectsService,
       worldAccess: this.worldAccess,
     });
-    if (!isPlayer) registerStoryboardTools(reg, ctx, this.storyboardService);
+    if (!isPlayer) {
+      registerStoryboardTools(
+        reg,
+        ctx,
+        this.storyboardService,
+        this.plotStructuresService,
+      );
+    }
     registerMapTools(reg, ctx, {
       maps: this.mapsService,
       mapViews: this.mapViewService,
+      layers: this.mapLayersService,
       worldAccess: this.worldAccess,
     });
     if (this.config.quests.enabled) {

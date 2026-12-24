@@ -218,7 +218,7 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "story",
     title: "Create and edit the storyboard",
     description:
-      "Create and edit the storyboard: plotlines and their plot points, and works with their chapters, scenes, and scene prose (the manuscript). Works and plotlines run before what they contain. Chapters and scenes are addressed by id, so add scenes to a new chapter in a later call, once you have its id. To remove any of these, use the delete tool.",
+      "Create and edit the storyboard: plotlines and their plot points, the structures plotlines can start from, and works with their chapters, scenes, and scene prose (the manuscript). Works and plotlines run before what they contain. Chapters and scenes are addressed by id, so add scenes to a new chapter in a later call, once you have its id. To remove any of these, use the delete tool.",
     steps: [
       { key: "create_plotlines", operation: "create_plotline" },
       {
@@ -272,6 +272,13 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
         operation: "reorder_plot_points",
         refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
       },
+      // After the plot points, so a call can finish a plotline and save it.
+      {
+        key: "save_plot_structures",
+        operation: "save_plot_structure",
+        refers: [{ kind: "plotline", fields: ["plotlineSlug"] }],
+      },
+      { key: "update_plot_structures", operation: "update_plot_structure" },
     ],
   },
   {
@@ -330,13 +337,19 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     name: "maps",
     title: "Create and edit maps",
     description:
-      "Create maps from uploaded images (upload_image first), rename them, replace their image, set the place a map shows and its scale, pin location entities on them, and draw routes between pins: roads that travel paths follow, and journeys' own routes. Timeline events and scenes set at pinned locations show on the map over time, and journeys (timeline events with travelledFromSlug) move their travelers along the way. To remove a map, a pin, or a route, use the delete tool.",
+      "Create maps from uploaded images (upload_image first), rename them, replace their image, set the place a map shows and its scale, pin location entities on them, draw routes between pins (roads that travel paths follow, and journeys' own routes), draw regions such as a kingdom's borders, which can change over the story, and group pins, routes, and regions on layers, which can be secret. Timeline events and scenes set at pinned locations show on the map over time, and journeys (timeline events with travelledFromSlug) move their travelers along the way. To remove a map or a pin, route, region, or layer of one, use the delete tool.",
     steps: [
       { key: "create", operation: "create_map" },
       {
         key: "update",
         operation: "update_map",
         renames: { kind: "map", from: "mapSlug", to: { result: "slug" } },
+        refers: [{ kind: "map", fields: ["mapSlug"] }],
+      },
+      // Before what can be put on a layer.
+      {
+        key: "set_layers",
+        operation: "set_map_layers",
         refers: [{ kind: "map", fields: ["mapSlug"] }],
       },
       {
@@ -347,6 +360,11 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
       {
         key: "set_routes",
         operation: "set_map_routes",
+        refers: [{ kind: "map", fields: ["mapSlug"] }],
+      },
+      {
+        key: "set_regions",
+        operation: "set_map_regions",
         refers: [{ kind: "map", fields: ["mapSlug"] }],
       },
     ],
@@ -512,6 +530,11 @@ export const DELETE_KINDS: Record<string, DeleteKind> = {
     needs: ["id"],
     args: (i) => ({ plotPointId: i.id }),
   },
+  plot_structure: {
+    operation: "delete_plot_structure",
+    needs: ["id"],
+    args: (i) => ({ structureId: i.id }),
+  },
   work: {
     operation: "delete_work",
     needs: ["slug"],
@@ -541,6 +564,16 @@ export const DELETE_KINDS: Record<string, DeleteKind> = {
     operation: "remove_map_route",
     needs: ["slug", "id"],
     args: (i) => ({ mapSlug: i.slug, routeId: i.id }),
+  },
+  map_region: {
+    operation: "remove_map_region",
+    needs: ["slug", "id"],
+    args: (i) => ({ mapSlug: i.slug, regionId: i.id }),
+  },
+  map_layer: {
+    operation: "remove_map_layer",
+    needs: ["slug", "id"],
+    args: (i) => ({ mapSlug: i.slug, layerId: i.id }),
   },
   quest: {
     operation: "delete_quest",
@@ -578,18 +611,21 @@ const deleteDescription = (
 - relationship (id).
 - org_member (slug of the organization, characterSlug): deletes the character's membership in the organization; both entities are kept. Refused when the pair has more than one membership: the error lists their relationship ids, and you delete one as a relationship (id) instead.
 - gallery_image (slug of the entity, id of the image): the first remaining image becomes the profile image if this was it.
-- timeline_event (id): linked scenes and plot points are kept but unlinked; other names, statuses, and relationships whose period starts or ends at it keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again.
+- timeline_event (id): linked scenes and plot points are kept but unlinked; other names, statuses, and relationships whose period starts or ends at it, and shapes of map regions that start at it, keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again. Deleting an event that is secret or after the story cutoff can show players or the public what it was hiding; check get_timeline_event_deletion_impact first, and tell the user what it lists.
 - era (slug): its events are kept with their dates.
 - lore_article (slug): sub-articles become top-level.
 - lore_category (name): its articles become uncategorized.
 - plotline (slug): with its plot points.
 - plot_point (id).
+- plot_structure (id): one of the world's own; plotlines made from it stay as they are.
 - work (slug): with its chapters, scenes, and their prose.
 - chapter (id): with its scenes and their prose.
 - scene (id): with its prose.
-- map (slug): with its pins and routes; the locations stay.
+- map (slug): with its layers, pins, routes, and regions; the locations stay.
 - map_pin (slug of the map, locationSlug): takes the location's pin off the map, with the routes that end there.
-- map_route (slug of the map, id of the route from get_map): takes the route off the map; its pins stay.${
+- map_route (slug of the map, id of the route from get_map): takes the route off the map; its pins stay.
+- map_region (slug of the map, id of the region from get_map): takes the region off the map; its place or organization stays.
+- map_layer (slug of the map, id of the layer from get_map): what is on it moves to the base layer, so players then see what was on a secret layer; tell the user before deleting one.${
   withQuests
     ? `
 - quest (slug): with its flowchart; its conversations stay.
@@ -1026,7 +1062,7 @@ export function registerWriteTools(
         .max(200)
         .optional()
         .describe(
-          `Slug, for entity, entity_type, era, lore_article, plotline, work, ${withQuests ? "map, quest, and conversation" : "and map"}; the entity's slug for gallery_image, the organization's for org_member, and the map's for map_pin and map_route`,
+          `Slug, for entity, entity_type, era, lore_article, plotline, work, ${withQuests ? "map, quest, and conversation" : "and map"}; the entity's slug for gallery_image, the organization's for org_member, and the map's for map_pin, map_route, map_region, and map_layer`,
         ),
       id: z
         .string()
@@ -1034,7 +1070,7 @@ export function registerWriteTools(
         .max(64)
         .optional()
         .describe(
-          "Id, for relationship, timeline_event, plot_point, chapter, and scene; the image's id for gallery_image, the route's for map_route",
+          "Id, for relationship, timeline_event, plot_point, plot_structure, chapter, and scene; the image's id for gallery_image; the route's, region's, or layer's for map_route, map_region, and map_layer",
         ),
       name: z
         .string()

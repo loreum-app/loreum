@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { BookOpen, Milestone, Plus } from "lucide-react";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
+import { newPlotlineHref } from "@/lib/plotlines/structures";
 import { formatWords } from "@/lib/storyboard";
-import { CreatePlotlineDialog } from "@/components/dialogs/create-plotline-dialog";
 import { CreateWorkDialog } from "@/components/dialogs/create-work-dialog";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
@@ -23,7 +23,6 @@ export default function StoryboardPage() {
   const params = useRouteParams<{ slug: string }>();
   const readOnly = useWorldReadOnly();
   const lists = useStoryboardLists(params.slug);
-  const [plotlineDialogOpen, setPlotlineDialogOpen] = useState(false);
   const [workDialogOpen, setWorkDialogOpen] = useState(false);
 
   if (lists.loading) {
@@ -45,10 +44,13 @@ export default function StoryboardPage() {
     </Button>
   );
   const newPlotline = (
-    <Button variant="outline" onClick={() => setPlotlineDialogOpen(true)}>
+    <Link
+      href={newPlotlineHref(params.slug)}
+      className={buttonVariants({ variant: "outline" })}
+    >
       <Plus />
       New plotline
-    </Button>
+    </Link>
   );
   const base = `/projects/${params.slug}/storyboard`;
 
@@ -124,15 +126,6 @@ export default function StoryboardPage() {
         </WorkspaceSection>
       </div>
 
-      <CreatePlotlineDialog
-        open={plotlineDialogOpen}
-        onOpenChange={setPlotlineDialogOpen}
-        projectSlug={params.slug}
-        onCreated={(plotline) => {
-          lists.setPlotlines((prev) => [...prev, plotline]);
-          setPlotlineDialogOpen(false);
-        }}
-      />
       <CreateWorkDialog
         open={workDialogOpen}
         onOpenChange={setWorkDialogOpen}

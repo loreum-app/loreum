@@ -4,6 +4,7 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
+import { cn } from "@/lib/utils";
 import {
   useProject,
   useWorldReadOnly,
@@ -15,27 +16,10 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
+import type { ScenePlace } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Combobox } from "@loreum/ui/combobox";
 import { DropdownMenuItem } from "@loreum/ui/dropdown-menu";
-import { Input } from "@loreum/ui/input";
-import { Label } from "@loreum/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@loreum/ui/select";
-import {
-  FileText,
-  Milestone,
-  Pencil,
-  Plus,
-  Quote,
-  Trash2,
-  X,
-} from "lucide-react";
+import { FileText, Milestone, Pencil, Plus, Quote, Trash2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
   adoptDraft,
@@ -47,15 +31,35 @@ import {
   useStoredDraft,
 } from "@/lib/drafts";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { useGuidanceHidden } from "@/lib/plotlines/guidance";
+import {
+  isWritten,
+  percentInput,
+  placeSentence,
+  positionFrom,
+  worksOf,
+} from "@/lib/plotlines/places";
+import { newPlotlineHref } from "@/lib/plotlines/structures";
 import { moveBy, moveItem } from "@/lib/storyboard";
+import { PlaceStrip } from "@/components/storyboard/place-strip";
+import {
+  emptyPoint,
+  PlotPointForm,
+  type EntityOption,
+  type PointFormValues,
+  type TimelineOption,
+} from "@/components/storyboard/plot-point-form";
+import { SaveStructureDialog } from "@/components/storyboard/save-structure-dialog";
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
-import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
+import {
+  confirmNavigation,
+  useUnsavedChangesGuard,
+} from "@/lib/unsaved-changes";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { HistorySection } from "@/components/history-section";
 import { LoadFailure } from "@/components/load-failure";
 import { InlineReferences } from "@/components/references/inline-references";
-import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { EntityRecord } from "@/components/workspace/entity-record";
 import { SignalPanel } from "@/components/signal-panel";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -77,7 +81,10 @@ interface PlotPoint {
   title: string;
   description: string | null;
   label: string | null;
+  guidance: string | null;
+  targetPosition: number | null;
   scene: { id: string; title: string | null } | null;
+  scenePlace: ScenePlace | null;
   timelineEvent: { id: string; name: string; date: string } | null;
   entities: {
     entity: { id: string; name: string; slug: string; type: string };
@@ -91,60 +98,17 @@ interface Plotline {
   slug: string;
   description: string | null;
   thematicStatement: string | null;
+  structureName: string | null;
   sortOrder: number;
   parentPlotline: { id: string; name: string; slug: string } | null;
   childPlotlines: { id: string; name: string; slug: string }[];
   plotPoints: PlotPoint[];
 }
 
-interface EntityOption {
-  id: string;
-  name: string;
-  slug: string;
-  type: string;
-}
-
-interface TimelineOption {
-  id: string;
-  name: string;
-  date: string;
-}
-
-const PLOT_POINT_TYPES = [
-  "hook",
-  "inciting incident",
-  "first plot point",
-  "rising action",
-  "midpoint",
-  "second plot point",
-  "crisis",
-  "climax",
-  "resolution",
-  "denouement",
-];
-
 const ENTITY_ROUTE: Record<string, string> = {
   CHARACTER: "characters",
   LOCATION: "locations",
   ORGANIZATION: "organizations",
-};
-
-interface PointFormValues {
-  title: string;
-  description: string;
-  label: string;
-  entitySlugs: string[];
-  locationSlug: string;
-  timelineEventId: string;
-}
-
-const emptyPoint: PointFormValues = {
-  title: "",
-  description: "",
-  label: "",
-  entitySlugs: [],
-  locationSlug: "",
-  timelineEventId: "",
 };
 
 function pointValues(point: PlotPoint): PointFormValues {
@@ -155,6 +119,9 @@ function pointValues(point: PlotPoint): PointFormValues {
     entitySlugs: point.entities.map((pe) => pe.entity.slug),
     locationSlug: point.location?.slug ?? "",
     timelineEventId: point.timelineEvent?.id ?? "",
+    sceneId: point.scene?.id ?? "",
+    guidance: point.guidance ?? "",
+    position: percentInput(point.targetPosition),
   };
 }
 
@@ -233,6 +200,10 @@ export default function PlotlineDetailPage() {
     setPointDraft(null);
   });
   const [pendingDelete, setPendingDelete] = useState<PlotPoint | null>(null);
+  const [savingStructure, setSavingStructure] = useState(false);
+  const [guidanceHidden, setGuidanceHidden] = useGuidanceHidden(
+    plotline?.id ?? "",
+  );
 
   const [entities, setEntities] = useState<EntityOption[]>([]);
   const [timelineEvents, setTimelineEvents] = useState<TimelineOption[]>([]);
@@ -361,6 +332,12 @@ export default function PlotlineDetailPage() {
   const handleSubmitPoint = async () => {
     if (!plotline || !pointDraft || !pointDraft.values.title.trim()) return;
     const v = pointDraft.values;
+    const targetPosition = positionFrom(
+      v.position,
+      editedPoint?.targetPosition ?? null,
+    );
+    // The form explains it and doesn't submit.
+    if (targetPosition === undefined) return;
     setSubmittingPoint(true);
     setError(null);
     try {
@@ -376,6 +353,9 @@ export default function PlotlineDetailPage() {
               entitySlugs: v.entitySlugs,
               locationSlug: v.locationSlug || null,
               timelineEventId: v.timelineEventId || null,
+              sceneId: v.sceneId || null,
+              guidance: v.guidance.trim() || null,
+              targetPosition,
             }),
           },
         );
@@ -392,6 +372,9 @@ export default function PlotlineDetailPage() {
               entitySlugs: v.entitySlugs.length ? v.entitySlugs : undefined,
               locationSlug: v.locationSlug || undefined,
               timelineEventId: v.timelineEventId || undefined,
+              sceneId: v.sceneId || undefined,
+              guidance: v.guidance.trim() || undefined,
+              targetPosition: targetPosition ?? undefined,
             }),
           },
         );
@@ -451,6 +434,7 @@ export default function PlotlineDetailPage() {
           onChange={(values) => setPointDraft({ ...pointDraft, values })}
           entities={entities}
           timelineEvents={timelineEvents}
+          savedPoint={editedPoint ?? null}
           createEntity={createEntity}
           createTimelineEvent={createTimelineEvent}
           onSubmit={handleSubmitPoint}
@@ -460,6 +444,15 @@ export default function PlotlineDetailPage() {
         />
       </>
     );
+
+  const editPoint = (point: PlotPoint) =>
+    leavePoint(() =>
+      setPointDraft({ id: point.id, values: pointValues(point) }),
+    );
+  const inOrder = order.order.flatMap((id) => points[id] ?? []);
+  const written = inOrder.filter(isWritten).length;
+  const severalWorks = worksOf(inOrder).length > 1;
+  const hasGuidance = inOrder.some((point) => point.guidance);
 
   const sectionKey = (section: string) =>
     sectionDraftKey(project.id, plotline.id, section);
@@ -475,7 +468,7 @@ export default function PlotlineDetailPage() {
       deleteDescription="This removes the plotline and its plot points. Scenes stay, unlinked from it. You can restore it from the project history."
       deleteLabel="Delete plotline"
       onDelete={handleDelete}
-      meta={`${order.order.length} ${order.order.length === 1 ? "plot point" : "plot points"}`}
+      meta={`${order.order.length} ${order.order.length === 1 ? "plot point" : "plot points"}${plotline.structureName ? `, started from ${plotline.structureName}` : ""}`}
       error={error ?? order.error}
     />
   );
@@ -558,11 +551,29 @@ export default function PlotlineDetailPage() {
         icon={Milestone}
         count={order.order.length}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {order.saving && (
               <span className="eyebrow text-muted-foreground">
                 Saving order
               </span>
+            )}
+            {hasGuidance && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setGuidanceHidden(!guidanceHidden)}
+              >
+                {guidanceHidden ? "Show guidance" : "Hide guidance"}
+              </Button>
+            )}
+            {!readOnly && inOrder.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => leavePoint(() => setSavingStructure(true))}
+              >
+                Save as a structure
+              </Button>
             )}
             {!pointDraft && !readOnly && (
               <Button
@@ -577,6 +588,14 @@ export default function PlotlineDetailPage() {
           </div>
         }
       >
+        {inOrder.length > 0 && (
+          <div className="mb-4 space-y-4">
+            <PlaceStrip points={inOrder} />
+            <p className="text-sm text-muted-foreground">
+              {written} of {inOrder.length} written
+            </p>
+          </div>
+        )}
         {order.order.length === 0 && !pointDraft ? (
           <div className="rounded-xl border border-dashed py-12 text-center">
             <p className="mb-1 font-medium">No plot points yet</p>
@@ -610,25 +629,32 @@ export default function PlotlineDetailPage() {
             >
               <ol
                 aria-label="Plot points"
-                className={
-                  order.order.length ? "divide-y rounded-xl border" : "hidden"
-                }
+                className={order.order.length ? "space-y-2.5" : "hidden"}
               >
                 {order.order.map((id, index) => {
                   const point = points[id];
                   if (!point) return null;
                   if (pointDraft?.id === point.id) {
                     return (
-                      <li key={id} className="p-4">
+                      <li key={id} className="rounded-xl border bg-card p-4">
+                        {point.guidance && !guidanceHidden && (
+                          <Guidance text={point.guidance} className="mb-4" />
+                        )}
                         {pointForm(`point-${id}`)}
                       </li>
                     );
                   }
+                  const filled = isWritten(point);
+                  const place = placeSentence(point, severalWorks);
                   return (
                     <SortableRow
                       key={id}
                       id={id}
-                      className="first:rounded-t-xl last:rounded-b-xl"
+                      className={
+                        filled
+                          ? "rounded-xl border bg-card"
+                          : "rounded-xl border border-dashed"
+                      }
                     >
                       {(handle) => (
                         <div className="flex items-start gap-2 px-2 py-3 sm:px-3">
@@ -642,14 +668,20 @@ export default function PlotlineDetailPage() {
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-baseline gap-2">
                               <span className="font-medium">{point.title}</span>
-                              {point.label && (
+                              {point.label && point.label !== point.title && (
                                 <span className="rounded-md border px-1.5 py-px text-xs text-muted-foreground">
                                   {point.label}
                                 </span>
                               )}
                             </div>
+                            {point.guidance && !guidanceHidden && (
+                              <Guidance
+                                text={point.guidance}
+                                className="mt-1"
+                              />
+                            )}
                             {point.description && (
-                              <p className="mt-1 text-sm text-muted-foreground">
+                              <p className="mt-1 text-sm">
                                 <InlineReferences
                                   projectSlug={params.slug}
                                   text={point.description}
@@ -660,8 +692,25 @@ export default function PlotlineDetailPage() {
                               point={point}
                               projectSlug={params.slug}
                             />
+                            {place && (
+                              <p className="mt-1.5 text-sm text-muted-foreground">
+                                {place}
+                              </p>
+                            )}
                           </div>
                           <WhenWritable>
+                            <Button
+                              size="sm"
+                              variant={filled ? "ghost" : "outline"}
+                              aria-label={
+                                filled
+                                  ? `Edit ${point.title}`
+                                  : `Write this: ${point.title}`
+                              }
+                              onClick={() => editPoint(point)}
+                            >
+                              {filled ? "Edit" : "Write this"}
+                            </Button>
                             <RowMenu
                               label={`Actions for plot point ${point.title}`}
                               onMoveUp={
@@ -676,14 +725,7 @@ export default function PlotlineDetailPage() {
                               }
                             >
                               <DropdownMenuItem
-                                onClick={() =>
-                                  leavePoint(() =>
-                                    setPointDraft({
-                                      id: point.id,
-                                      values: pointValues(point),
-                                    }),
-                                  )
-                                }
+                                onClick={() => editPoint(point)}
                               >
                                 <Pencil />
                                 Edit plot point
@@ -737,8 +779,34 @@ export default function PlotlineDetailPage() {
         confirmLabel="Delete plot point"
         onConfirm={confirmDeletePoint}
       />
+      {savingStructure && (
+        <SaveStructureDialog
+          projectSlug={params.slug}
+          plotline={plotline}
+          onClose={() => setSavingStructure(false)}
+          onSaved={(structure) =>
+            confirmNavigation(() =>
+              router.push(newPlotlineHref(params.slug, structure.id)),
+            )
+          }
+        />
+      )}
       {pickerCreateDialog}
     </EntityRecord>
+  );
+}
+
+/** What a plot point is for, from its structure. */
+function Guidance({ text, className }: { text: string; className?: string }) {
+  return (
+    <p
+      className={cn(
+        "max-w-[68ch] text-sm whitespace-pre-line text-muted-foreground",
+        className,
+      )}
+    >
+      {text}
+    </p>
   );
 }
 
@@ -750,6 +818,15 @@ function PointFacts({
   projectSlug: string;
 }) {
   const links = [
+    ...(point.scene && point.scenePlace
+      ? [
+          {
+            key: `scene-${point.scene.id}`,
+            href: `/projects/${projectSlug}/storyboard/works/${point.scenePlace.work.slug}/scenes/${point.scene.id}`,
+            label: `Scene: ${point.scene.title || "Untitled scene"}`,
+          },
+        ]
+      : []),
     ...point.entities.map(({ entity }) => ({
       key: entity.id,
       href: `/projects/${projectSlug}/entities/${ENTITY_ROUTE[entity.type] ?? entity.type.toLowerCase()}/${entity.slug}`,
@@ -779,185 +856,5 @@ function PointFacts({
         </span>
       )}
     </p>
-  );
-}
-
-function PlotPointForm({
-  idPrefix,
-  projectSlug,
-  values,
-  onChange,
-  entities,
-  timelineEvents,
-  createEntity,
-  createTimelineEvent,
-  onSubmit,
-  onCancel,
-  submitLabel,
-  submitting,
-}: {
-  idPrefix: string;
-  projectSlug: string;
-  values: PointFormValues;
-  onChange: (values: PointFormValues) => void;
-  entities: EntityOption[];
-  timelineEvents: TimelineOption[];
-  createEntity: (
-    name: string,
-    type: "LOCATION" | undefined,
-    select: (slug: string) => void,
-  ) => void;
-  createTimelineEvent: (name: string, select: (id: string) => void) => void;
-  onSubmit: () => void;
-  onCancel: () => void;
-  submitLabel: string;
-  submitting: boolean;
-}) {
-  const set = <K extends keyof PointFormValues>(
-    key: K,
-    value: PointFormValues[K],
-  ) => onChange({ ...values, [key]: value });
-  const addEntity = (slug: string) =>
-    slug &&
-    !values.entitySlugs.includes(slug) &&
-    set("entitySlugs", [...values.entitySlugs, slug]);
-
-  return (
-    <form
-      className="space-y-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSubmit();
-      }}
-    >
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_13rem]">
-        <div className="space-y-1.5">
-          <Label htmlFor={`${idPrefix}-title`}>Title</Label>
-          <Input
-            id={`${idPrefix}-title`}
-            value={values.title}
-            onChange={(e) => set("title", e.target.value)}
-            placeholder="Plot point title"
-            autoFocus
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={`${idPrefix}-type`}>Type</Label>
-          <Select
-            value={values.label}
-            onValueChange={(v) => set("label", v ?? "")}
-          >
-            <SelectTrigger id={`${idPrefix}-type`} className="w-full">
-              <SelectValue placeholder="Select type..." />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={null}>None</SelectItem>
-              {PLOT_POINT_TYPES.map((l) => (
-                <SelectItem key={l} value={l}>
-                  {l}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-description`}>Description</Label>
-        <ReferenceTextarea
-          id={`${idPrefix}-description`}
-          projectSlug={projectSlug}
-          value={values.description}
-          onValueChange={(v) => set("description", v)}
-          rows={2}
-          placeholder="Details"
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label>Entities</Label>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {values.entitySlugs.map((slug) => {
-            const name = entities.find((e) => e.slug === slug)?.name ?? slug;
-            return (
-              <span
-                key={slug}
-                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
-              >
-                {name}
-                <button
-                  type="button"
-                  aria-label={`Remove ${name}`}
-                  className="text-muted-foreground hover:text-foreground"
-                  onClick={() =>
-                    set(
-                      "entitySlugs",
-                      values.entitySlugs.filter((s) => s !== slug),
-                    )
-                  }
-                >
-                  <X aria-hidden className="size-3" />
-                </button>
-              </span>
-            );
-          })}
-          <Combobox
-            options={entities
-              .filter((e) => !values.entitySlugs.includes(e.slug))
-              .map((e) => ({ value: e.slug, label: e.name }))}
-            value=""
-            onValueChange={addEntity}
-            placeholder="Add entity..."
-            searchPlaceholder="Search entities..."
-            createLabel="New entity"
-            onCreate={(name) => createEntity(name, undefined, addEntity)}
-          />
-        </div>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label>Location</Label>
-          <Combobox
-            options={entities
-              .filter((e) => e.type === "LOCATION")
-              .map((e) => ({ value: e.slug, label: e.name }))}
-            value={values.locationSlug}
-            onValueChange={(v) => set("locationSlug", v)}
-            placeholder="Link a location..."
-            searchPlaceholder="Search locations..."
-            createLabel="New location"
-            onCreate={(name) =>
-              createEntity(name, "LOCATION", (slug) =>
-                set("locationSlug", slug),
-              )
-            }
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label>Timeline event</Label>
-          <Combobox
-            options={timelineEvents.map((e) => ({
-              value: e.id,
-              label: e.name,
-              sublabel: e.date,
-            }))}
-            value={values.timelineEventId}
-            onValueChange={(v) => set("timelineEventId", v)}
-            placeholder="Link a timeline event..."
-            searchPlaceholder="Search events..."
-            createLabel="New timeline event"
-            onCreate={(name) =>
-              createTimelineEvent(name, (id) => set("timelineEventId", id))
-            }
-          />
-        </div>
-      </div>
-      <div className="flex gap-2">
-        <Button type="submit" disabled={submitting || !values.title.trim()}>
-          {submitting ? "Saving..." : submitLabel}
-        </Button>
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   );
 }

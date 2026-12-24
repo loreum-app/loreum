@@ -67,6 +67,9 @@ COLLABORATION_ENABLED=false
 # Creating secret sections in a text. Turn on only after the previous deploy
 # color is drained; see the 0.15.0 upgrade note.
 SECRET_SECTIONS_ENABLED=false
+# Making a map's layer secret. Turn on only after the previous deploy color is
+# drained; see the 0.16.0 upgrade note.
+MAP_LAYERS_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
@@ -324,6 +327,71 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **0.16.0, map layers:** Expand-only migrations and no maintenance window.
+  Until `MAP_LAYERS_ENABLED` is on, the API refuses to make a layer secret.
+  Other changes to layers and regions work, and a layer that is already
+  secret stays hidden.
+
+  1. Leave `MAP_LAYERS_ENABLED` unset and deploy. The migrations, in order:
+     - `20270201000000_map_layers_and_regions` adds the `map_layers`,
+       `map_regions`, and `map_region_shapes` tables and a nullable `layerId` on `map_placements` and
+       `map_routes`. It gives up after waiting 5 seconds for a lock, and then
+       changes nothing. If it fails with "canceling statement due to lock
+       timeout", run
+       `pnpm --filter api exec prisma migrate resolve --rolled-back 20270201000000_map_layers_and_regions`
+       and then the migrations again.
+     - `20270201000100_map_placements_layer_index` and
+       `20270201000200_map_routes_layer_index` build indexes with
+       `CREATE INDEX CONCURRENTLY`. If one fails, drop the invalid index
+       before running the migrations again.
+     - `20270201000300_map_layer_keys` validates two foreign keys, without
+       blocking reads or writes.
+       Until the previous slot has drained, avoid deleting timeline events that
+       start a region's borders: 0.15.0 deletes them without keeping their date,
+       so the borders are left off the map until their author gives them a new
+       start.
+  2. When the previous slot has drained, set `MAP_LAYERS_ENABLED=true` in
+     `/opt/loreum-shared/env/api.env` and restart the live slot's API
+     (`pm2 restart loreum-api-<slot> --update-env`), which drops requests for
+     up to a minute.
+
+  0.15.0 has no layers, so while it is live after a rollback, players and the
+  public wiki see every pin and route on a secret layer. Before rolling back,
+  list the worlds that would show something:
+
+  ```sql
+  SELECT DISTINCT p.slug FROM map_layers l
+  JOIN projects p ON p.id = l."projectId" WHERE l.secret;
+  ```
+
+  If it lists any, prefer fixing forward. Layers and regions stay stored
+  during a rollback. Avoid deleting or undoing changes to maps there: 0.15.0
+  doesn't record or restore layers, so a map, pin, or route it puts back is on
+  the base layer in 0.16.0. Avoid deleting timeline events there too: a region's
+  shape that starts at one loses its date, and is left off the map until its
+  author gives it a new start.
+
+- **0.16.0, plot structures:** Expand-only migrations and no maintenance
+  window.
+  - `20270202000000_plot_structures` adds the `plot_structures` table, and
+    nullable columns on `plotlines` and `plot_points`. It gives up after
+    waiting 5 seconds for a lock, and then changes nothing. If it fails with
+    "canceling statement due to lock timeout", run
+    `pnpm --filter api exec prisma migrate resolve --rolled-back 20270202000000_plot_structures`
+    and then the migrations again.
+  - `20270202000100_plot_points_target_position_check` validates a check,
+    without blocking reads or writes.
+
+  After a rollback, 0.15.0 keeps the structures and shows plotlines made from
+  one as ordinary plotlines. While it is live:
+  - An incremental export fails for a world whose plot structures changed
+    after its cursor. A full export works and leaves the structures out.
+  - 0.15.0 can't undo a change to a structure, or one whose undo has to
+    restore a plotline's structure or a plot point's guidance or usual place.
+  - Avoid deleting plotlines and plot points that came from a structure:
+    0.15.0 deletes them without recording their guidance and usual places, so
+    an undo brings them back without those.
 
 - **0.15.0:** Expand-only migrations and no maintenance window.
 

@@ -305,6 +305,25 @@ function jsonObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
+const PLOT_POINT_ORDER = [
+  { sequenceNumber: "asc" as const },
+  { id: "asc" as const },
+];
+
+/**
+ * The plot points of one plotline, in order, that readers see. They are
+ * numbered from 1 without the hidden ones, so a gap in the numbers doesn't
+ * show that there are others.
+ */
+function shownPlotPoints<P extends { id: string; sequenceNumber: number }>(
+  points: P[],
+  cutoff: StoryCutoff | null,
+): P[] {
+  return points
+    .filter((point) => !hides(cutoff, "plotPoints", point.id))
+    .map((point, index) => ({ ...point, sequenceNumber: index + 1 }));
+}
+
 @Injectable()
 export class PublicWikiService {
   constructor(
@@ -612,6 +631,11 @@ export class PublicWikiService {
       sceneSettings,
       ...rest
     } = shown;
+    const pointNumbers = await this.plotPointNumbers(
+      project.id,
+      shown.plotPointEntities.map(({ plotPoint }) => plotPoint.plotline.slug),
+      cutoff,
+    );
     const calendar = await loadStatusCalendar(this.prisma, project.id);
     const lives = await loadEntityLives(
       this.prisma,
@@ -671,6 +695,12 @@ export class PublicWikiService {
         width: image.width,
         height: image.height,
       })),
+      plotPointEntities: shown.plotPointEntities.map(({ plotPoint }) => ({
+        plotPoint: {
+          ...plotPoint,
+          sequenceNumber: pointNumbers.get(plotPoint.id)!,
+        },
+      })),
       loreArticleEntities: shown.loreArticleEntities.map((link) => ({
         loreArticle: {
           ...link.loreArticle,
@@ -709,6 +739,31 @@ export class PublicWikiService {
         ? calculatedValues(fieldSchema, fieldValues, { links })
         : {},
     });
+  }
+
+  /** The number readers see on each shown plot point of these plotlines. */
+  private async plotPointNumbers(
+    projectId: string,
+    plotlineSlugs: string[],
+    cutoff: StoryCutoff,
+  ): Promise<Map<string, number>> {
+    if (!plotlineSlugs.length) return new Map();
+    const plotlines = await this.prisma.plotline.findMany({
+      where: { projectId, slug: { in: plotlineSlugs } },
+      select: {
+        plotPoints: {
+          orderBy: PLOT_POINT_ORDER,
+          select: { id: true, sequenceNumber: true },
+        },
+      },
+    });
+    return new Map(
+      plotlines.flatMap(({ plotPoints }) =>
+        shownPlotPoints(plotPoints, cutoff).map(
+          (point) => [point.id, point.sequenceNumber] as const,
+        ),
+      ),
+    );
   }
 
   /**
@@ -889,7 +944,7 @@ export class PublicWikiService {
           description: true,
           thematicStatement: true,
           plotPoints: {
-            orderBy: { sequenceNumber: "asc" },
+            orderBy: PLOT_POINT_ORDER,
             select: {
               id: true,
               title: true,
@@ -949,9 +1004,7 @@ export class PublicWikiService {
     return this.imageUrls.resolve({
       plotlines: plotlines.map((plotline) => ({
         ...plotline,
-        plotPoints: plotline.plotPoints.filter(
-          (p) => !hides(cutoff, "plotPoints", p.id),
-        ),
+        plotPoints: shownPlotPoints(plotline.plotPoints, cutoff),
       })),
       // Every location of each scene, main first, as `locations`.
       works: works.map((work) => ({
@@ -988,7 +1041,7 @@ export class PublicWikiService {
           select: { name: true, slug: true },
         },
         plotPoints: {
-          orderBy: { sequenceNumber: "asc" },
+          orderBy: PLOT_POINT_ORDER,
           select: {
             id: true,
             title: true,
@@ -1011,13 +1064,10 @@ export class PublicWikiService {
     );
     return this.imageUrls.resolve({
       ...plotline,
-      plotPoints: plotline.plotPoints
-        .filter((p) => !hides(cutoff, "plotPoints", p.id))
-        .map((p) => ({
-          ...p,
-          timelineEvent:
-            p.timelineEvent && openEventEnd(p.timelineEvent, cutoff),
-        })),
+      plotPoints: shownPlotPoints(plotline.plotPoints, cutoff).map((p) => ({
+        ...p,
+        timelineEvent: p.timelineEvent && openEventEnd(p.timelineEvent, cutoff),
+      })),
     });
   }
 

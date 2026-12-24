@@ -404,10 +404,11 @@ model Project {
   entityFormerSlugs EntityFormerSlug[]
 
   // Storyboard
-  plotlines     Plotline[]
-  works         Work[]
-  quests        Quest[]
-  conversations Conversation[]
+  plotlines      Plotline[]
+  plotStructures PlotStructure[]
+  works          Work[]
+  quests         Quest[]
+  conversations  Conversation[]
 
   // Style guide
   styleGuide StyleGuide?
@@ -503,6 +504,7 @@ model Entity {
 
   // Maps
   mapPlacements MapPlacement[]
+  mapRegions    MapRegion[]
   mapsShowing   Map[]           @relation("MapLocation")
   eventsSetHere TimelineEvent[] @relation("TimelineEventLocation")
   journeysFrom  TimelineEvent[] @relation("TimelineEventTravelledFrom")
@@ -909,6 +911,8 @@ model TimelineEvent {
   relationshipEnds   Relationship[] @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges      EntityStatus[]
+  // Shapes that map regions take on at this event
+  mapRegionShapes    MapRegionShape[]
 
   // Who knows what: grants for this event, grants that hold from it, and the
   // world whose players' present it is
@@ -1189,6 +1193,9 @@ model Plotline {
   description       String?            @db.Text
   thematicStatement String?            @db.Text
   parentPlotlineId  String?
+  /// The structure it started from, by name: editing or deleting the
+  /// structure changes nothing here.
+  structureName     String?
   sortOrder         Int                @default(0)
 
   createdAt DateTime @default(now())
@@ -1208,6 +1215,26 @@ model Plotline {
   @@map("plotlines")
 }
 
+/// A structure the writer made, which a plotline can start from. Plotlines
+/// copy its beats and never refer to it. Built-in structures are in
+/// packages/types (BUILT_IN_PLOT_STRUCTURES).
+model PlotStructure {
+  id          String  @id @default(cuid())
+  projectId   String
+  name        String
+  description String? @db.Text
+  /// A list of 1 to 60 PlotBeat (packages/types), in order.
+  beats       Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, name])
+  @@map("plot_structures")
+}
+
 /// projectId repeats the plotline's, and is part of the plotline foreign key so
 /// it always matches; the plot point's links key on it.
 model PlotPoint {
@@ -1219,6 +1246,11 @@ model PlotPoint {
   title           String
   description     String?            @db.Text
   label           String?
+  /// What the beat is for, copied from the structure.
+  guidance        String?            @db.Text
+  /// Where the beat usually falls in the story, from 0 to 1. Null for a step
+  /// with no place in it. Checked by the database.
+  targetPosition  Float?
   sceneId         String?
   timelineEventId String?
   locationId      String?
@@ -1465,6 +1497,8 @@ model Map {
   locations  Location[]
   placements MapPlacement[]
   routes     MapRoute[]
+  layers     MapLayer[]
+  regions    MapRegion[]
   // NoAction like galleries: an image row is deleted only once nothing uses it.
   image      Image?         @relation(fields: [projectId, imageId], references: [projectId, id], onDelete: NoAction)
   location   Entity?        @relation("MapLocation", fields: [locationId], references: [id], onDelete: SetNull)
@@ -1488,15 +1522,19 @@ model MapPlacement {
   entityId  String
   x         Float
   y         Float
+  /// The layer the pin is on; null for the map's base layer.
+  layerId   String?
 
-  map    Map    @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
-  entity Entity @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  map    Map       @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  entity Entity    @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: Cascade)
+  layer  MapLayer? @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
 
   routesFrom MapRoute[] @relation("MapRouteFrom")
   routesTo   MapRoute[] @relation("MapRouteTo")
 
   @@id([mapId, entityId])
   @@index([entityId])
+  @@index([mapId, layerId])
   @@map("map_placements")
 }
 
@@ -1524,6 +1562,8 @@ model MapRoute {
   waypoints    Json
   /// The journey this route belongs to; null for a road.
   eventId      String?
+  /// The layer the route is on; null for the map's base layer.
+  layerId      String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1533,11 +1573,116 @@ model MapRoute {
   to    MapPlacement   @relation("MapRouteTo", fields: [mapId, toEntityId], references: [mapId, entityId], onDelete: Cascade)
   // Deleting a journey's event deletes its routes.
   event TimelineEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  layer MapLayer?      @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
 
   @@unique([eventId, mapId])
+  @@index([mapId, layerId])
   @@index([mapId, fromEntityId])
   @@index([mapId, toEntityId])
   @@map("map_routes")
+}
+
+/// A named group of a map's pins, routes, and regions that a reader can show
+/// or hide. Part of the map's state in the ledger, like pins. What has no
+/// layer is on the map's base layer, which has no row. Players and the public
+/// never receive a secret layer or anything on it (see maps/map-contents.ts).
+///
+/// Pins, routes, and regions refer to a layer by (mapId, layerId), so a layer
+/// always belongs to their own map. Deleting a layer moves what is on it to
+/// the base layer: those foreign keys clear only layerId, with a column list
+/// (ON DELETE SET NULL ("layerId")) that Prisma can't express.
+model MapLayer {
+  id           String  @id @default(cuid())
+  projectId    String
+  mapId        String
+  name         String
+  sortOrder    Int     @default(0)
+  /// Whether the layer is shown when a reader first opens the map.
+  shownAtFirst Boolean @default(true)
+  secret       Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  map        Map            @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  placements MapPlacement[]
+  routes     MapRoute[]
+  regions    MapRegion[]
+
+  /// Target of the composite foreign keys that keep a layer inside its map.
+  @@unique([mapId, id])
+  @@index([projectId, mapId])
+  @@map("map_layers")
+}
+
+/// An area drawn on a map, such as a kingdom's borders. Part of the map's
+/// state in the ledger, like pins. Its borders are its shapes, which change
+/// over the story; everything else about it stays the same. A region that belongs to a record is
+/// hidden from a reader who may not see the record.
+model MapRegion {
+  id        String  @id @default(cuid())
+  projectId String
+  mapId     String
+  /// The layer the region is on; null for the map's base layer.
+  layerId   String?
+  name      String
+  /// One of MAP_REGION_COLORS in @loreum/types.
+  color     String
+  /// The place or organization the region belongs to. Deleting it keeps the
+  /// region; the foreign key clears only entityId (see MapLayer).
+  entityId  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  map    Map       @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  layer  MapLayer? @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
+  entity Entity?   @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
+  shapes MapRegionShape[]
+
+  /// Target of the composite foreign key that keeps a shape inside its map.
+  @@unique([projectId, mapId, id])
+  @@index([mapId, layerId])
+  @@index([projectId, entityId])
+  @@map("map_regions")
+}
+
+/// A region's borders from one point in the story until its next shape. Part
+/// of the map's state in the ledger, like its region.
+///
+/// It starts at the start of the timeline, at an event, or on a date, by the
+/// rules of EntityName's start: deleting the event copies its date here and
+/// keeps its id in `startDetachedEventId`, and undoing the delete links it
+/// again. While `startEventId` is set, the date columns are ignored.
+model MapRegionShape {
+  id        String @id @default(cuid())
+  projectId String
+  mapId     String
+  regionId  String
+  /// 0-based order the author gave; breaks ties between shapes at one date.
+  position  Int
+  /// The corners in order, 3 to 500 of them: [{ "x": 0.4, "y": 0.6 }, ...],
+  /// fractions of the image like pins. The last joins the first. Stored
+  /// exactly as sent, so regions can share corners. Empty when the region is
+  /// off the map from here on.
+  points    Json
+
+  /// Whether the shape applies from the start of the timeline. A shape that
+  /// is neither from the start nor at an event or date lost its event to a
+  /// release that doesn't keep the date; only authors see it.
+  fromTimelineStart    Boolean @default(false)
+  startEventId         String?
+  startDate            String?
+  startDateValue       Float?
+  startDetachedEventId String?
+
+  region     MapRegion      @relation(fields: [projectId, mapId, regionId], references: [projectId, mapId, id], onDelete: Cascade)
+  // The foreign key clears only startEventId (see MapLayer).
+  startEvent TimelineEvent? @relation(fields: [projectId, startEventId], references: [projectId, id], onDelete: SetNull)
+
+  @@index([projectId, mapId, regionId])
+  @@index([projectId, startEventId])
+  @@map("map_region_shapes")
 }
 
 // ============================================================================

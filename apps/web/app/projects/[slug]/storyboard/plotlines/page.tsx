@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { Milestone, Plus } from "lucide-react";
-import { Button } from "@loreum/ui/button";
-import { CreatePlotlineDialog } from "@/components/dialogs/create-plotline-dialog";
+import { buttonVariants } from "@loreum/ui/button";
+import { newPlotlineHref, structuresHref } from "@/lib/plotlines/structures";
 import { LoadFailure } from "@/components/load-failure";
 import { ListHeader } from "@/components/workspace/entity-list";
 import {
@@ -18,7 +18,6 @@ export default function PlotlinesPage() {
   const params = useRouteParams<{ slug: string }>();
   const readOnly = useWorldReadOnly();
   const lists = useStoryboardLists(params.slug);
-  const [dialogOpen, setDialogOpen] = useState(false);
 
   if (lists.loading) {
     return (
@@ -32,10 +31,10 @@ export default function PlotlinesPage() {
   }
 
   const newPlotline = (
-    <Button onClick={() => setDialogOpen(true)}>
+    <Link href={newPlotlineHref(params.slug)} className={buttonVariants()}>
       <Plus />
       New plotline
-    </Button>
+    </Link>
   );
 
   return (
@@ -45,7 +44,17 @@ export default function PlotlinesPage() {
         title="Plotlines"
         description="Story arcs and subplots, each with its beats in order."
         count={lists.plotlines.length}
-        actions={readOnly ? undefined : newPlotline}
+        actions={
+          <>
+            <Link
+              href={structuresHref(params.slug)}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Your structures
+            </Link>
+            {!readOnly && newPlotline}
+          </>
+        }
       />
       <div className="mt-8">
         {lists.plotlines.length ? (
@@ -59,15 +68,6 @@ export default function PlotlinesPage() {
           />
         )}
       </div>
-      <CreatePlotlineDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        projectSlug={params.slug}
-        onCreated={(plotline) => {
-          lists.setPlotlines((prev) => [...prev, plotline]);
-          setDialogOpen(false);
-        }}
-      />
     </div>
   );
 }

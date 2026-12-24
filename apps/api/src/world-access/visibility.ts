@@ -1,4 +1,5 @@
 import { NotFoundException } from "@nestjs/common";
+import { isPlotPointWritten } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { resolveEntitySlug } from "../entities/entity-slugs";
@@ -38,6 +39,9 @@ import {
  * or a quest not shown to players. It lifts nothing else: the story cutoff
  * still hides what it hides, the `secrets` field stays with the authors, and
  * the public never sees more for a grant.
+ *
+ * The public sees the storyboard without the plot points that nothing has
+ * been written in (see bareBeats).
  *
  * The rules are kept as sets of hidden record ids, as the story cutoff
  * already did, so one projection (Visibility.redact) applies them to any
@@ -178,7 +182,14 @@ interface WorldHiding {
   storyboard: {
     scenes: ReadonlySet<string>;
     plotPoints: ReadonlySet<string>;
-    /** Works, chapters, and plotlines. */
+    /**
+     * Plot points with nothing written in them besides links (see
+     * isPlotPointWritten), each with the ids of the scene, event, place, and
+     * entities it links to. The public sees one only while it sees one of
+     * those: an unwritten point would show the author's plan.
+     */
+    bareBeats: ReadonlyMap<string, readonly string[]>;
+    /** Works, chapters, plotlines, and plot structures. */
     other: ReadonlySet<string>;
   };
   quests: {
@@ -212,17 +223,57 @@ const union = (...lists: Iterable<string>[]) => {
   return out;
 };
 
+/** See WorldHiding's bareBeats. A deleted event leaves no link behind. */
+async function loadBareBeats(
+  db: Tx,
+  projectId: string,
+  withoutEventId: string | undefined,
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const beats = await db.plotPoint.findMany({
+    // A point without a label has a title of the writer's own.
+    where: { projectId, label: { not: null } },
+    select: {
+      id: true,
+      title: true,
+      label: true,
+      description: true,
+      sceneId: true,
+      timelineEventId: true,
+      locationId: true,
+      entities: { select: { entityId: true } },
+    },
+  });
+  return new Map(
+    beats
+      .filter((beat) => !isPlotPointWritten({ ...beat, linked: false }))
+      .map((beat) => [
+        beat.id,
+        [
+          beat.sceneId,
+          beat.timelineEventId,
+          beat.locationId,
+          ...beat.entities.map(({ entityId }) => entityId),
+        ].filter((id): id is string => id !== null && id !== withoutEventId),
+      ]),
+  );
+}
+
+/** With `withoutEventId`, what the world would hide without that event. */
 async function loadWorldHiding(
   db: Tx,
   projectId: string,
+  { withoutEventId }: { withoutEventId?: string } = {},
 ): Promise<WorldHiding> {
   const secretOnly = { projectId, secret: true };
   const [cutoff, entities, lore, events, eras, relationships, names, statuses] =
     await Promise.all([
-      loadStoryCutoff(db, projectId),
+      loadStoryCutoff(db, projectId, { withoutEventId }),
       db.entity.findMany({ where: secretOnly, select: { id: true } }),
       db.loreArticle.findMany({ where: secretOnly, select: { id: true } }),
-      db.timelineEvent.findMany({ where: secretOnly, select: { id: true } }),
+      db.timelineEvent.findMany({
+        where: { ...secretOnly, id: { not: withoutEventId } },
+        select: { id: true },
+      }),
       db.era.findMany({ where: secretOnly, select: { id: true } }),
       db.relationship.findMany({ where: secretOnly, select: { id: true } }),
       db.entityName.findMany({
@@ -272,7 +323,9 @@ async function loadWorldHiding(
     chapters,
     scenes,
     plotlines,
+    plotStructures,
     plotPoints,
+    bareBeats,
     quests,
     conversations,
   ] = await Promise.all([
@@ -292,7 +345,9 @@ async function loadWorldHiding(
     db.chapter.findMany({ where: { projectId }, select: { id: true } }),
     db.scene.findMany({ where: { projectId }, select: { id: true } }),
     db.plotline.findMany({ where: { projectId }, select: { id: true } }),
+    db.plotStructure.findMany({ where: { projectId }, select: { id: true } }),
     db.plotPoint.findMany({ where: { projectId }, select: { id: true } }),
+    loadBareBeats(db, projectId, withoutEventId),
     db.quest.findMany({
       where: { projectId },
       select: { id: true, shownToPlayers: true },
@@ -321,7 +376,13 @@ async function loadWorldHiding(
     storyboard: {
       scenes: ids(scenes),
       plotPoints: ids(plotPoints),
-      other: union(ids(works), ids(chapters), ids(plotlines)),
+      bareBeats,
+      other: union(
+        ids(works),
+        ids(chapters),
+        ids(plotlines),
+        ids(plotStructures),
+      ),
     },
     quests: {
       shown: ids(quests.filter((quest) => quest.shownToPlayers)),
@@ -387,10 +448,16 @@ function hiddenFor(
   // than scenes and plot points join the scenes set, which every check
   // consults.
   const player = options.audience === "player";
+  const events = union(cutoff?.events ?? [], secret.events);
+  const linkHidden = (id: string) =>
+    entities.has(id) || events.has(id) || !!cutoff?.scenes.has(id);
+  const unwrittenBeats = [...world.storyboard.bareBeats]
+    .filter(([, links]) => links.every(linkHidden))
+    .map(([id]) => id);
   const hidden: StoryCutoff = {
     at: cutoff?.at ?? Number.POSITIVE_INFINITY,
     label: cutoff?.label ?? "",
-    events: union(cutoff?.events ?? [], secret.events),
+    events,
     eras: union(cutoff?.eras ?? [], secret.eras),
     lore: union(cutoff?.lore ?? [], secret.lore),
     scenes: player
@@ -398,7 +465,7 @@ function hiddenFor(
       : new Set(cutoff?.scenes ?? []),
     plotPoints: player
       ? new Set(world.storyboard.plotPoints)
-      : new Set(cutoff?.plotPoints ?? []),
+      : union(cutoff?.plotPoints ?? [], unwrittenBeats),
     names: union(
       cutoff?.names ?? [],
       secret.names,
@@ -612,6 +679,78 @@ export async function loadPlayerReadings(
       granted,
     };
   };
+}
+
+/** How one restricted reader reads a world now, and after a change. */
+export interface ReadingChange {
+  audience: LoadReaderOptions["audience"];
+  before: Visibility;
+  after: Visibility;
+}
+
+/**
+ * How each restricted reader reads a world now, and how they would once an
+ * event was deleted. What it bounds keeps its date, so another secret event
+ * or the story cutoff can still hide it. What is only linked to it has no
+ * date then. Grants from the event stay as active as they were.
+ *
+ * The readers are the public, unless the world is private, and the world's
+ * players. A world without players is read as someone who joins it would.
+ */
+export async function loadReadingsWithoutEvent(
+  db: Tx,
+  projectId: string,
+  eventId: string,
+): Promise<ReadingChange[]> {
+  const [project, members, world, worldAfter, knowledge] = await Promise.all([
+    db.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { visibility: true },
+    }),
+    db.worldMember.findMany({
+      where: { projectId, role: "PLAYER", status: { not: "REMOVED" } },
+      select: { id: true, characters: { select: { entityId: true } } },
+    }),
+    loadWorldHiding(db, projectId),
+    loadWorldHiding(db, projectId, { withoutEventId: eventId }),
+    loadWorldKnowledge(db, projectId),
+  ]);
+  const players = members.map(({ id, characters }) => ({
+    memberId: id as string | null,
+    ownCharacterIds: characters.map(({ entityId }) => entityId),
+  }));
+  if (!players.length) players.push({ memberId: null, ownCharacterIds: [] });
+
+  const readingChange = (
+    options: LoadReaderOptions,
+    lifted: ReadonlySet<string>,
+  ): ReadingChange => {
+    const reading = (hiding: WorldHiding) =>
+      Visibility.of(
+        options.audience,
+        hiddenFor(hiding, options, lifted).hidden,
+        options.ownCharacterIds,
+      );
+    return {
+      audience: options.audience,
+      before: reading(world),
+      after: reading(worldAfter),
+    };
+  };
+  return [
+    ...(project.visibility === "PRIVATE"
+      ? []
+      : [readingChange(PUBLIC_READER, NOTHING_LIFTED)]),
+    ...players.map((player) =>
+      readingChange(
+        { audience: "player", ...player },
+        revealedTo(knowledge, {
+          memberId: player.memberId,
+          characterIds: new Set(player.ownCharacterIds),
+        }),
+      ),
+    ),
+  ];
 }
 
 /**

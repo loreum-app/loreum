@@ -158,6 +158,20 @@ export function registerTimelineTools(
   );
 
   reg.tool(
+    "get_timeline_event_deletion_impact",
+    {
+      title: "Check what deleting a timeline event would show players",
+      description:
+        "What players or the public wiki would start to see if a timeline event were deleted, each with seenBy: players, public, or both. A secret event hides the regions on maps whose borders change at it (mapRegions), relationships, other names, and statuses that start, end, or happen at it. An event after the world's story cutoff hides the loreArticles and scenes linked to it, and the plotPoints linked to it or to those scenes. Only what nothing else would hide is listed. Call this before deleting an event that is secret or after the cutoff, and tell the user what it lists.",
+      access: "read",
+      // It names hidden records, as its REST route ("read-all") does.
+      roles: "authors",
+      input: z.object({ eventId: idArg("timeline event") }),
+    },
+    async ({ eventId }) => deps.timeline.deletionImpact(ctx.projectId, eventId),
+  );
+
+  reg.tool(
     "list_eras",
     {
       title: "List eras",

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { MAX_ROUTE_WAYPOINTS } from "@loreum/references";
-import type { MapPin, MapPoint, MapRoute, MapSummary } from "@loreum/types";
+import type { MapPoint, MapSummary } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
@@ -19,6 +19,8 @@ import { generateUniqueSlug } from "../common/utils/slug";
 import { resolveEntitySlug } from "../common/utils/resolve-slugs";
 import { CreateMapDto } from "./dto/create-map.dto";
 import { UpdateMapDto } from "./dto/update-map.dto";
+import { pinsOf, pinsShownTo, routesOf } from "./map-contents";
+import { pointsOnImage, type StoredPoint } from "./map-points";
 
 export const mapSummarySelect = {
   id: true,
@@ -45,40 +47,8 @@ export interface PinPlacement {
   locationSlug: string;
   x: number;
   y: number;
-}
-
-/** The pins of a map with the other maps that show each pinned place. */
-export async function pinsOf(db: Tx, mapId: string): Promise<MapPin[]> {
-  const placements = await db.mapPlacement.findMany({
-    where: { mapId },
-    orderBy: [{ entity: { name: "asc" } }, { entityId: "asc" }],
-    select: {
-      x: true,
-      y: true,
-      entity: {
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          location: { select: { waypoint: true } },
-          mapsShowing: {
-            where: { id: { not: mapId } },
-            orderBy: [{ name: "asc" }, { id: "asc" }],
-            select: { slug: true, name: true },
-          },
-        },
-      },
-    },
-  });
-  return placements.map(({ x, y, entity }) => ({
-    entityId: entity.id,
-    name: entity.name,
-    slug: entity.slug,
-    x,
-    y,
-    waypoint: entity.location?.waypoint ?? false,
-    maps: entity.mapsShowing,
-  }));
+  /** See PlacePinRequest.layerId. */
+  layerId?: string | null;
 }
 
 function assertOnImage(placement: { x: number; y: number }): void {
@@ -106,6 +76,11 @@ export interface RouteDrawing {
    * belongs to; it must join the journey's two places. Left out for a road.
    */
   eventId?: string | null;
+  /**
+   * The layer to draw it on; null for the base layer. Left out, a new route
+   * goes on the base layer and a replaced one stays where it is.
+   */
+  layerId?: string | null;
 }
 
 /** The longest distance unit, such as "days' ride". */
@@ -143,10 +118,8 @@ export function mapScale(change: {
 export interface RouteChange {
   waypoints?: MapPoint[];
   name?: string | null;
+  layerId?: string | null;
 }
-
-/** A waypoint as stored in a route's JSON column. */
-type StoredPoint = { x: number; y: number };
 
 /** Waypoints as stored: only x and y, checked to be on the image. */
 function routeWaypoints(waypoints: readonly MapPoint[]): StoredPoint[] {
@@ -155,21 +128,7 @@ function routeWaypoints(waypoints: readonly MapPoint[]): StoredPoint[] {
       `A route has at most ${MAX_ROUTE_WAYPOINTS} waypoints.`,
     );
   }
-  return waypoints.map((point) => {
-    for (const value of [point?.x, point?.y]) {
-      if (
-        typeof value !== "number" ||
-        !Number.isFinite(value) ||
-        value < 0 ||
-        value > 1
-      ) {
-        throw new BadRequestException(
-          "A waypoint's x and y are fractions of the image, from 0 to 1.",
-        );
-      }
-    }
-    return { x: point.x, y: point.y };
-  });
+  return pointsOnImage(waypoints, "A waypoint");
 }
 
 /** A route's name as stored: trimmed, and null when empty. */
@@ -181,54 +140,6 @@ function routeName(name: string | null | undefined): string | null {
     );
   }
   return trimmed || null;
-}
-
-function storedWaypoints(routeId: string, value: unknown): MapPoint[] {
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (point: unknown) =>
-        typeof point === "object" &&
-        point !== null &&
-        typeof (point as MapPoint).x === "number" &&
-        typeof (point as MapPoint).y === "number",
-    )
-  ) {
-    throw new Error(`Map route ${routeId} has malformed waypoints`);
-  }
-  return value.map((point: MapPoint) => ({ x: point.x, y: point.y }));
-}
-
-/** The routes of a map, by the names of their ends. */
-export async function routesOf(db: Tx, mapId: string): Promise<MapRoute[]> {
-  const rows = await db.mapRoute.findMany({
-    where: { mapId },
-    select: {
-      id: true,
-      fromEntityId: true,
-      toEntityId: true,
-      name: true,
-      waypoints: true,
-      eventId: true,
-      from: { select: { entity: { select: { name: true } } } },
-      to: { select: { entity: { select: { name: true } } } },
-    },
-  });
-  return rows
-    .sort(
-      (a, b) =>
-        a.from.entity.name.localeCompare(b.from.entity.name) ||
-        a.to.entity.name.localeCompare(b.to.entity.name) ||
-        a.id.localeCompare(b.id),
-    )
-    .map((row) => ({
-      id: row.id,
-      fromEntityId: row.fromEntityId,
-      toEntityId: row.toEntityId,
-      name: row.name,
-      waypoints: storedWaypoints(row.id, row.waypoints),
-      eventId: row.eventId,
-    }));
 }
 
 /**
@@ -246,8 +157,8 @@ export class MapsService {
 
   /**
    * The maps the reader may see: a restricted reader doesn't see the map of
-   * a hidden place, as on the public wiki, and pins count only places they
-   * may see.
+   * a hidden place, as on the public wiki, and only pins they may see are
+   * counted.
    */
   async list(projectId: string, reader: Visibility): Promise<MapSummary[]> {
     const rows = await this.prisma.map.findMany({
@@ -267,7 +178,7 @@ export class MapsService {
         ...mapSummarySelect,
         _count: {
           select: {
-            placements: { where: { entity: reader.where.entity() } },
+            placements: { where: pinsShownTo(reader) },
           },
         },
       },
@@ -409,6 +320,7 @@ export class MapsService {
           );
         }
         seen.add(entityId);
+        const layerId = await layerOnMap(tx, map.id, placement.layerId);
         await tx.mapPlacement.upsert({
           where: { mapId_entityId: { mapId: map.id, entityId } },
           create: {
@@ -417,8 +329,9 @@ export class MapsService {
             entityId,
             x: placement.x,
             y: placement.y,
+            layerId,
           },
-          update: { x: placement.x, y: placement.y },
+          update: { x: placement.x, y: placement.y, layerId },
         });
       }
       await this.recordMapChange(ledger, projectId, map.id, before);
@@ -545,6 +458,8 @@ export class MapsService {
       toSlug: string;
       waypoints: MapPoint[];
       newPin?: { x: number; y: number };
+      /** The layer for the route and the new pin. */
+      layerId?: string | null;
     },
     audit?: AuditContext,
   ): Promise<string> {
@@ -569,7 +484,14 @@ export class MapsService {
           );
         }
         await tx.mapPlacement.create({
-          data: { projectId, mapId: map.id, entityId, ...journey.newPin },
+          data: {
+            projectId,
+            mapId: map.id,
+            entityId,
+            x: journey.newPin.x,
+            y: journey.newPin.y,
+            layerId: await layerOnMap(tx, map.id, journey.layerId),
+          },
         });
       }
       const routeId = await this.drawRoute(
@@ -581,6 +503,7 @@ export class MapsService {
           toSlug: journey.toSlug,
           waypoints: journey.waypoints,
           eventId: journey.eventId,
+          layerId: journey.layerId,
         },
         waypoints,
         null,
@@ -590,7 +513,7 @@ export class MapsService {
     });
   }
 
-  /** Reshapes or renames a route as one update of the map. */
+  /** Reshapes, renames, or moves a route to a layer as one update of the map. */
   async updateRoute(
     projectId: string,
     mapSlug: string,
@@ -608,7 +531,10 @@ export class MapsService {
       const before = await ledger.capture(projectId, "Map", map.id, "update");
       const updated = await tx.mapRoute.updateMany({
         where: { id: routeId, mapId: map.id },
-        data,
+        data: {
+          ...data,
+          layerId: await layerOnMap(tx, map.id, change.layerId),
+        },
       });
       if (updated.count === 0) {
         throw new NotFoundException("This map has no such route.");
@@ -691,6 +617,7 @@ export class MapsService {
     const eventId = drawing.eventId
       ? await this.journeyJoining(tx, projectId, drawing.eventId, fromId, toId)
       : null;
+    const layerId = await layerOnMap(tx, mapId, drawing.layerId);
     const existing = await tx.mapRoute.findFirst({
       where: eventId
         ? { mapId, eventId }
@@ -714,12 +641,12 @@ export class MapsService {
       // are written too.
       await tx.mapRoute.update({
         where: { id: existing.id },
-        data: { ...ends, name },
+        data: { ...ends, name, layerId },
       });
       return existing.id;
     }
     const created = await tx.mapRoute.create({
-      data: { mapId, ...ends, name, eventId },
+      data: { mapId, ...ends, name, eventId, layerId },
       select: { id: true },
     });
     return created.id;
@@ -823,4 +750,26 @@ function resolveLocationSlug(
   slug: string,
 ): Promise<string> {
   return resolveEntitySlug(db, projectId, slug, "locationSlug", "LOCATION");
+}
+
+/**
+ * A layer to write on something of this map: its id once checked to be a
+ * layer of the map, null for the base layer, and undefined to change nothing.
+ */
+export async function layerOnMap(
+  db: Tx,
+  mapId: string,
+  layerId: string | null | undefined,
+): Promise<string | null | undefined> {
+  if (layerId === null || layerId === undefined) return layerId;
+  const layer = await db.mapLayer.findUnique({
+    where: { mapId_id: { mapId, id: layerId } },
+    select: { id: true },
+  });
+  if (!layer) {
+    throw new BadRequestException(
+      `layerId "${layerId}" is not a layer of this map.`,
+    );
+  }
+  return layer.id;
 }

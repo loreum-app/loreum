@@ -27,13 +27,8 @@ import {
   zeroSide,
 } from "../timeline/era-calendar";
 import { mapRangeUpTo } from "../galaxy/galaxy.service";
-import {
-  mapSummary,
-  mapSummarySelect,
-  MapsService,
-  pinsOf,
-  routesOf,
-} from "./maps.service";
+import { mapSummary, mapSummarySelect, MapsService } from "./maps.service";
+import { contentsOf, contentsShownTo, pinsShownTo } from "./map-contents";
 import {
   eventVisits,
   sceneVisits,
@@ -111,12 +106,12 @@ export class MapViewService {
 
     const map = await this.prisma.map.findUnique({
       where: { projectId_slug: { projectId, slug: mapSlug } },
-      // Pins count only places the reader may see.
+      // Only pins the reader may see are counted.
       select: {
         ...mapSummarySelect,
         _count: {
           select: {
-            placements: { where: { entity: reader.where.entity() } },
+            placements: { where: pinsShownTo(reader) },
           },
         },
       },
@@ -127,12 +122,11 @@ export class MapViewService {
     }
 
     // One snapshot, so a visit never names an event or scene the view lacks.
-    const [pins, routes, eventRows, sceneRows, eraRows] =
+    const [stored, eventRows, sceneRows, eraRows] =
       await this.prisma.$transaction(
         async (tx) =>
           Promise.all([
-            pinsOf(tx, map.id),
-            routesOf(tx, map.id),
+            contentsOf(tx, { projectId, id: map.id }),
             tx.timelineEvent.findMany({
               where: { projectId, locationId: { not: null } },
               orderBy: visitEventOrder,
@@ -201,6 +195,10 @@ export class MapViewService {
         { isolationLevel: "RepeatableRead" },
       );
 
+    const { layers, pins, routes, regions, hidesJourney } = contentsShownTo(
+      reader,
+      stored,
+    );
     const shownEntity = (id: string | null | undefined): id is string =>
       typeof id === "string" && !hides(cutoff, "entities", id);
     /** The shown entities linked to an event or scene, by shown name. */
@@ -224,6 +222,18 @@ export class MapViewService {
       // A journey is left out when the cutoff hides the place it leaves from.
       const fromLocationId = row.travelledFromId;
       if (fromLocationId !== null && !shownEntity(fromLocationId)) return [];
+      // So is one the map would show going to, from, or along something on a
+      // secret layer.
+      if (
+        fromLocationId !== null &&
+        hidesJourney({
+          id: row.id,
+          locationId: row.locationId,
+          travelledFromId: fromLocationId,
+        })
+      ) {
+        return [];
+      }
       // An event running past the cutoff shows as running up to it, and a
       // journey's arrival after the cutoff isn't told (see map-positions).
       const endsAfterCutoff = cutoff !== null && extent.end > cutoff.at;
@@ -338,16 +348,13 @@ export class MapViewService {
       }),
     );
 
-    const shownPins = pins
-      .filter((pin) => shownEntity(pin.entityId))
-      .map((pin) => ({ ...pin, ...cutoff?.asOf.get(pin.entityId) }));
     // Pins come ordered by their places' stored names.
     const pinsInShownOrder = cutoff?.asOf.size
-      ? shownPins.sort(
+      ? [...pins].sort(
           (a, b) =>
             a.name.localeCompare(b.name) || (a.entityId < b.entityId ? -1 : 1),
         )
-      : shownPins;
+      : pins;
     // Routes come ordered by the stored names of the places they join.
     const placeNames = new Map(
       locationRows.map((row) => [row.id, shownName(cutoff, row)]),
@@ -383,6 +390,9 @@ export class MapViewService {
     for (const era of eras) positions.push(era.start, era.end);
     for (const event of events) positions.push(event.start, event.end);
     for (const scene of scenes) positions.push(scene.at);
+    for (const { at } of regions.flatMap((region) => region.shapes)) {
+      if (at !== null) positions.push(at);
+    }
     const range = rangeOf(positions);
 
     return {
@@ -410,20 +420,20 @@ export class MapViewService {
             }
           : range,
       eras,
+      layers,
       // A pin's other maps show the pinned place, so they are shown with it.
       // A pin names its place by entityId, which showAsOf doesn't treat as
-      // the place's own id, so the name it goes by at the cutoff is set above.
+      // the place's own id, so contentsShownTo sets the name it goes by at the
+      // cutoff.
       pins: pinsInShownOrder,
       // A route is shown only when both places it joins are, and a
       // journey's route only with its journey.
       routes: routesInShownOrder(
         routes.filter(
-          (route) =>
-            shownEntity(route.fromEntityId) &&
-            shownEntity(route.toEntityId) &&
-            (route.eventId === null || shownJourneys.has(route.eventId)),
+          (route) => route.eventId === null || shownJourneys.has(route.eventId),
         ),
       ),
+      regions,
       events,
       scenes,
       visits,

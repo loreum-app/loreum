@@ -29,6 +29,7 @@ export type LedgerModel =
   | "Era"
   | "Plotline"
   | "PlotPoint"
+  | "PlotStructure"
   | "Work"
   | "Chapter"
   | "Scene"
@@ -71,6 +72,9 @@ export type Table =
   | "tag"
   | "itemType"
   | "map"
+  | "mapLayer"
+  | "mapRegion"
+  | "mapRegionShape"
   | "mapPlacement"
   | "mapRoute"
   | "era"
@@ -94,6 +98,7 @@ export type Table =
   | "loreArticleTag"
   | "textSection"
   | "plotline"
+  | "plotStructure"
   | "work"
   | "chapter"
   | "scene"
@@ -167,6 +172,10 @@ const INSERT_ORDER: Table[] = [
   "organization",
   "item",
   "map",
+  // Before what can be on a layer.
+  "mapLayer",
+  "mapRegion",
+  "mapRegionShape",
   "mapPlacement",
   "relationship",
   "entityTag",
@@ -185,6 +194,7 @@ const INSERT_ORDER: Table[] = [
   // After every record whose text can hold a section.
   "textSection",
   "plotline",
+  "plotStructure",
   "work",
   "chapter",
   "scene",
@@ -212,6 +222,9 @@ const TABLE_KEY: Record<Table, string[]> = {
   tag: ["id"],
   itemType: ["id"],
   map: ["id"],
+  mapLayer: ["id"],
+  mapRegion: ["id"],
+  mapRegionShape: ["id"],
   mapPlacement: ["mapId", "entityId"],
   mapRoute: ["id"],
   era: ["id"],
@@ -235,6 +248,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   loreArticleTag: ["loreArticleId", "tagId"],
   textSection: ["id"],
   plotline: ["id"],
+  plotStructure: ["id"],
   work: ["id"],
   chapter: ["id"],
   scene: ["id"],
@@ -294,9 +308,21 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["imageId", "image", "id"],
     ["locationId", "entity", "id"],
   ],
+  mapLayer: [["mapId", "map", "id"]],
+  mapRegion: [
+    ["mapId", "map", "id"],
+    ["layerId", "mapLayer", "id"],
+    ["entityId", "entity", "id"],
+  ],
+  mapRegionShape: [
+    ["mapId", "map", "id"],
+    ["regionId", "mapRegion", "id"],
+    ["startEventId", "timelineEvent", "id"],
+  ],
   mapPlacement: [
     ["mapId", "map", "id"],
     ["entityId", "entity", "id"],
+    ["layerId", "mapLayer", "id"],
   ],
   // These name the ends for labels and check the places exist. The pins the
   // ends refer to (map_placements) are checked by the database; see
@@ -306,6 +332,7 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["fromEntityId", "entity", "id"],
     ["toEntityId", "entity", "id"],
     ["eventId", "timelineEvent", "id"],
+    ["layerId", "mapLayer", "id"],
   ],
   timelineEvent: [
     ["eraId", "era", "id"],
@@ -433,6 +460,9 @@ const NOUN: Record<Table, [string, string]> = {
   tag: ["tag", "tags"],
   itemType: ["entity type", "entity types"],
   map: ["map", "maps"],
+  mapLayer: ["map layer", "map layers"],
+  mapRegion: ["map region", "map regions"],
+  mapRegionShape: ["map region shape", "map region shapes"],
   mapPlacement: ["map pin", "map pins"],
   mapRoute: ["map route", "map routes"],
   era: ["era", "eras"],
@@ -456,6 +486,7 @@ const NOUN: Record<Table, [string, string]> = {
   loreArticleTag: ["lore tag link", "lore tag links"],
   textSection: ["secret section", "secret sections"],
   plotline: ["plotline", "plotlines"],
+  plotStructure: ["plot structure", "plot structures"],
   work: ["work", "works"],
   chapter: ["chapter", "chapters"],
   scene: ["scene", "scenes"],
@@ -482,6 +513,7 @@ const MAIN_TABLE: Record<LedgerModel, Table> = {
   Era: "era",
   Plotline: "plotline",
   PlotPoint: "plotPoint",
+  PlotStructure: "plotStructure",
   Work: "work",
   Chapter: "chapter",
   Scene: "scene",
@@ -611,6 +643,9 @@ function linkSets(
       };
     case "Map":
       return {
+        mapLayer: { mapId: targetId },
+        mapRegion: { mapId: targetId },
+        mapRegionShape: { mapId: targetId },
         mapPlacement: { mapId: targetId },
         mapRoute: { mapId: targetId },
       };
@@ -860,6 +895,8 @@ async function captureRecordRows(
           plotPointId: id,
         }),
       }));
+    case "PlotStructure":
+      return single("plotStructure", { id });
     case "Work":
       return single("work", { id });
     case "Chapter":
@@ -876,6 +913,9 @@ async function captureRecordRows(
       return single("tag", { id });
     case "Map":
       return single("map", { id }, async () => ({
+        mapLayer: await rowsWhere(tx, "mapLayer", { mapId: id }),
+        mapRegion: await rowsWhere(tx, "mapRegion", { mapId: id }),
+        mapRegionShape: await rowsWhere(tx, "mapRegionShape", { mapId: id }),
         mapPlacement: await rowsWhere(tx, "mapPlacement", { mapId: id }),
         mapRoute: await rowsWhere(tx, "mapRoute", { mapId: id }),
       }));
@@ -1125,6 +1165,7 @@ async function captureDependents(
           // After the locationId pointers, so they are put back first.
           ...(await journeysArrivingAt(tx, id)),
           ...(await pointersTo(tx, "map", "locationId", id)),
+          ...(await pointersTo(tx, "mapRegion", "entityId", id)),
           ...(await pointersTo(tx, "quest", "giverId", id)),
           ...(await pointersTo(tx, "quest", "locationId", id)),
           ...(await pointersTo(tx, "questNode", "locationId", id)),
@@ -1160,6 +1201,7 @@ async function captureDependents(
           ...(await pointersTo(tx, "relationship", "endEventId", id)),
           ...(await pointersTo(tx, "questNode", "timelineEventId", id)),
           ...(await pointersTo(tx, "knowledgeGrant", "fromEventId", id)),
+          ...(await pointersTo(tx, "mapRegionShape", "startEventId", id)),
           ...(await playersNowAt(tx, ref.projectId, own.timelineEvent![0]!)),
         ],
       };
@@ -1296,6 +1338,7 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   tag: ["tag", "name"],
   itemType: ["itemType", "name"],
   map: ["map", "name"],
+  mapLayer: ["mapLayer", "name"],
   era: ["era", "name"],
   timelineEvent: ["timelineEvent", "name"],
   loreArticle: ["loreArticle", "title"],
@@ -1449,6 +1492,10 @@ function setView(
       return ["other locations", labelOf(snapshot, row.entityId)];
     case "sceneArc":
       return ["other plotlines", labelOf(snapshot, row.plotlineId)];
+    case "mapLayer":
+      return ["layers", layerEntryView(row)];
+    case "mapRegion":
+      return ["regions", regionEntryView(snapshot, row)];
     case "mapPlacement":
       return ["pins", pinEntryView(snapshot, row)];
     case "mapRoute":
@@ -1508,6 +1555,35 @@ function routeEntryView(snapshot: RecordSnapshot, row: Row): string {
   return row.eventId
     ? `${label}, journey ${labelOf(snapshot, row.eventId)}`
     : label;
+}
+
+/** One layer for the history view, e.g. `Smugglers' caves (secret)`. */
+function layerEntryView(row: Row): string {
+  const notes = [
+    row.secret ? "secret" : null,
+    row.shownAtFirst ? null : "hidden at first",
+  ].filter(Boolean);
+  return `${String(row.name)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+}
+
+/**
+ * When a region takes on a shape, for the history view, e.g. `The Marches
+ * from Battle of the Ford`, or `The Marches off the map from 1204-05-01`.
+ */
+function regionTimeView(snapshot: RecordSnapshot, shape: Row): string {
+  const region = snapshot.rows.mapRegion?.find(
+    (row) => row.id === shape.regionId,
+  );
+  const off = (shape.points as unknown[]).length === 0 ? " off the map" : "";
+  const from = periodPhrase(snapshot, shape) ?? "without a date";
+  return `${String(region?.name)}${off} ${from}`;
+}
+
+/** One region for the history view, e.g. `The Marches (House Vane)`. */
+function regionEntryView(snapshot: RecordSnapshot, row: Row): string {
+  return row.entityId
+    ? `${String(row.name)} (${labelOf(snapshot, row.entityId)})`
+    : String(row.name);
 }
 
 /**
@@ -1714,18 +1790,13 @@ export function viewOf(
 
   for (const [key, values] of lists) view[key] = [...values].sort();
 
-  // A digest of each route's waypoints, so the history can tell a reshaped
-  // route from an unchanged one without storing or listing coordinates.
-  if (snapshot.model === "Map" && snapshot.rows.mapRoute) {
-    view.routeShapes = Object.fromEntries(
-      [...snapshot.rows.mapRoute]
-        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
-        .map((row) => [String(row.id), digestOf(row.waypoints)]),
-    );
-  }
+  if (snapshot.model === "Map") Object.assign(view, mapView(snapshot));
 
   if (snapshot.rows.textSection?.length) {
     Object.assign(view, sectionsView(snapshot.rows.textSection));
+  }
+  if (snapshot.model === "PlotStructure") {
+    Object.assign(view, beatsView(view.beats));
   }
   if (snapshot.model === "Quest") {
     Object.assign(view, flowchartView(snapshot, parts));
@@ -1751,6 +1822,56 @@ function byRowId(a: Row, b: Row): number {
 }
 
 /**
+ * What a map's lists of pins, routes, regions, and layers don't say: digests
+ * of each route's and region's points, so the history can tell a reshaped one
+ * from an unchanged one without storing or listing coordinates, and of the
+ * regions' colors, the layers' order, and which layer everything is on; and
+ * when regions take on their shapes.
+ */
+function mapView(snapshot: RecordSnapshot): Row {
+  const rowsOf = (table: Table) =>
+    [...(snapshot.rows[table] ?? [])].sort(byRowId);
+  const shapes = (rows: Row[], points: string) =>
+    Object.fromEntries(
+      rows.map((row) => [String(row.id), digestOf(row[points])]),
+    );
+  const routes = rowsOf("mapRoute");
+  const regions = rowsOf("mapRegion");
+  const pins = [...(snapshot.rows.mapPlacement ?? [])].map((row) => ({
+    id: row.entityId,
+    layerId: row.layerId,
+  }));
+  return {
+    routeShapes: shapes(routes, "waypoints"),
+    regionShapes: Object.fromEntries(
+      regions.map((region) => [
+        String(region.id),
+        digestOf(
+          rowsOf("mapRegionShape")
+            .filter((shape) => shape.regionId === region.id)
+            .map((shape) => [shape.id, shape.points]),
+        ),
+      ]),
+    ),
+    regionTimes: rowsOf("mapRegionShape")
+      .filter((shape) => !shape.fromTimelineStart)
+      .map((shape) => regionTimeView(snapshot, shape))
+      .sort(),
+    regionColors: digestOf(regions.map((row) => [row.id, row.color])),
+    layerOrder: digestOf(
+      rowsOf("mapLayer")
+        .sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder))
+        .map((row) => row.id),
+    ),
+    contentLayers: digestOf(
+      [...pins.sort(byRowId), ...routes, ...regions]
+        .filter((row) => row.layerId != null)
+        .map((row) => [row.id, row.layerId]),
+    ),
+  };
+}
+
+/**
  * The secret sections of a record's text for the history view, named by the
  * start of their words, with digests that show a change past it. Ordered by
  * id, so that an edit doesn't reorder them.
@@ -1762,6 +1883,20 @@ function sectionsView(rows: Row[]): Row {
       (row) => excerptOf(String(row.body)) || "(no text yet)",
     ),
     sectionTexts: sections.map((row) => textDigest(String(row.body))),
+  };
+}
+
+/**
+ * A plot structure's beats for the history view, by name, with a digest that
+ * shows a change to a beat's guidance or usual position.
+ */
+function beatsView(stored: unknown): Row {
+  const beats = Array.isArray(stored) ? (stored as Row[]) : [];
+  return {
+    beats: beats.map((beat) => String(beat.name)),
+    beatDetails: digestOf(
+      beats.map((beat) => [beat.guidance, beat.targetPosition]),
+    ),
   };
 }
 
@@ -2291,8 +2426,8 @@ async function restorableGrants(
 }
 
 /**
- * A status change's, other name's, or relationship's link to a timeline
- * event.
+ * A status change's, other name's, relationship's, or map region shape's link
+ * to a timeline event.
  */
 interface EventLink {
   field: string;
@@ -2317,6 +2452,15 @@ const PLAYERS_NOW_LINK: EventLink = {
 };
 
 const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
+  mapRegionShape: [
+    {
+      field: "startEventId",
+      date: "startDate",
+      dateValue: "startDateValue",
+      detached: "startDetachedEventId",
+      end: false,
+    },
+  ],
   project: [PLAYERS_NOW_LINK],
   knowledgeGrant: [
     {
@@ -2375,6 +2519,7 @@ const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
  * and status changes belong to a project through their entity.
  */
 const EVENT_LINK_SCOPE: Partial<Record<Table, (projectId: string) => Row>> = {
+  mapRegionShape: (projectId) => ({ projectId }),
   entityStatus: (projectId) => ({ entity: { projectId } }),
   entityName: (projectId) => ({ entity: { projectId } }),
   relationship: (projectId) => ({ projectId }),
@@ -2608,15 +2753,49 @@ async function relinkDetached(
 }
 
 /**
+ * A map's earlier pins and routes, with the layer each is on now where the
+ * history entry doesn't say which it was on. A release older than 0.16.0
+ * records no layers, and its undo must not move something from a secret layer
+ * to the base layer, which everyone sees.
+ */
+async function withLayersKept(
+  tx: Tx,
+  mapId: string,
+  rows: TableRows,
+): Promise<TableRows> {
+  const out: TableRows = { ...rows };
+  for (const table of LAYERED_TABLES) {
+    if (!rows[table]?.some((row) => row.layerId === undefined)) continue;
+    const keyOf = (row: Row) => JSON.stringify(keyWhere(table, row));
+    const now = new Map(
+      (await rowsWhere(tx, table, { mapId })).map((row) => [
+        keyOf(row),
+        row.layerId,
+      ]),
+    );
+    out[table] = rows[table].map((row) =>
+      row.layerId === undefined
+        ? { ...row, layerId: now.get(keyOf(row)) ?? null }
+        : row,
+    );
+  }
+  return out;
+}
+
+/**
  * Owned sets whose rows other rows refer to with ON DELETE CASCADE: a map's
  * routes end at its pins, and a quest's paths and card appearances belong to
  * its cards. Reversing an UPDATE keeps the rows of these sets that the
  * earlier state also has and writes them back in place, because deleting and
  * re-inserting them would delete their dependents too, such as the routes of
  * a map when only a pin was moved. A conversation's lines refer to each other
- * the same way, and who a secret section was granted to refers to it.
+ * the same way, and who a secret section was granted to refers to it. Deleting
+ * a map's layer takes what is on it off the layer, and deleting a region
+ * deletes its shapes.
  */
 const RESTORED_IN_PLACE = new Set<Table>([
+  "mapLayer",
+  "mapRegion",
   "mapPlacement",
   "questNode",
   "conversationLine",
@@ -2632,7 +2811,13 @@ export async function restoreUpdated(
   const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const sets = ownedSets(snapshot.model, snapshot.targetId);
-  const toWrite = await reconcileEventLinks(tx, projectId, snapshot.rows);
+  const toWrite = await reconcileEventLinks(
+    tx,
+    projectId,
+    snapshot.model === "Map"
+      ? await withLayersKept(tx, snapshot.targetId, snapshot.rows)
+      : snapshot.rows,
+  );
   const keptGrants = toWrite.knowledgeGrant
     ? []
     : await grantsToKeep(tx, snapshot, toWrite);
@@ -2928,6 +3113,88 @@ export interface StoredRestore extends RecordSnapshot {
    * reason: 0.14 has neither, and restores the rest without them.
    */
   knowledge?: Pick<RecordSnapshot, "rows" | "cascade" | "pointers">;
+  /**
+   * A map's layers and regions, links from regions and their shapes, and
+   * which layer pins and routes were on, kept apart for the same reason: 0.15
+   * has no layers, and restores the pins and routes without them. Present
+   * whenever the snapshot holds pins or routes, so an entry without it was
+   * recorded by 0.15.
+   */
+  mapLayers?: Pick<RecordSnapshot, "rows" | "pointers"> & {
+    /** The key and layerId of each pin and route that was on a layer. */
+    onLayers: TableRows;
+  };
+}
+
+/** Tables of 0.15 whose rows name the layer they are on. */
+const LAYERED_TABLES = ["mapPlacement", "mapRoute"] as const;
+
+/** Moves what 0.15 can't read out of `rows`, `cascade`, and `pointers`. */
+function separateMapLayers(snapshot: StoredRestore): StoredRestore {
+  const { mapLayer, mapRegion, mapRegionShape, ...rows } = snapshot.rows;
+  const isRegion = (pointer: PointerRestore) =>
+    pointer.table === "mapRegion" || pointer.table === "mapRegionShape";
+  const pointers = snapshot.pointers.filter(isRegion);
+  const onLayers: TableRows = {};
+  const withoutLayers = (group: TableRows): TableRows => {
+    const out = { ...group };
+    for (const table of LAYERED_TABLES) {
+      const list = group[table];
+      if (!list) continue;
+      onLayers[table] = [
+        ...(onLayers[table] ?? []),
+        ...list
+          .filter((row) => row.layerId != null)
+          .map((row) => ({ ...keyWhere(table, row), layerId: row.layerId })),
+      ];
+      out[table] = list.map(({ layerId: _, ...row }) => row);
+    }
+    return out;
+  };
+  const separated = {
+    rows: withoutLayers(rows),
+    cascade: withoutLayers(snapshot.cascade),
+  };
+  if (
+    !mapLayer &&
+    !mapRegion &&
+    !mapRegionShape &&
+    !pointers.length &&
+    !Object.keys(onLayers).length
+  ) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    ...separated,
+    pointers: snapshot.pointers.filter((pointer) => !isRegion(pointer)),
+    mapLayers: {
+      rows: {
+        ...(mapLayer && { mapLayer }),
+        ...(mapRegion && { mapRegion }),
+        ...(mapRegionShape && { mapRegionShape }),
+      },
+      pointers,
+      onLayers,
+    },
+  };
+}
+
+/** Puts back the layers that separateMapLayers took off pins and routes. */
+function onTheirLayers(group: TableRows, onLayers: TableRows): TableRows {
+  const out = { ...group };
+  for (const table of LAYERED_TABLES) {
+    if (!group[table]) continue;
+    const keyOf = (row: Row) => JSON.stringify(keyWhere(table, row));
+    const layers = new Map(
+      (onLayers[table] ?? []).map((row) => [keyOf(row), row.layerId]),
+    );
+    out[table] = group[table].map((row) => ({
+      ...row,
+      layerId: layers.get(keyOf(row)) ?? null,
+    }));
+  }
+  return out;
 }
 
 /** Moves what 0.14 can't read out of `rows`, `cascade`, and `pointers`. */
@@ -3031,6 +3298,45 @@ function withoutUnneededFormat(
   return { ...snapshot, rows: { ...snapshot.rows, work: [row] } };
 }
 
+/** What plotlines and plot points copy from a structure. */
+const STRUCTURE_COLUMNS: Partial<Record<Table, string[]>> = {
+  plotline: ["structureName"],
+  plotPoint: ["guidance", "targetPosition"],
+};
+
+/**
+ * Leaves out what a plotline or plot point has from a structure where an undo
+ * doesn't need it, because 0.15 has no such columns and can't write a row that
+ * names them: the columns an update kept, and the empty ones of a deleted row.
+ */
+function withoutUnneededStructure(
+  snapshot: RecordSnapshot,
+  after: RecordSnapshot | null,
+): RecordSnapshot {
+  const trimmed = (tables: TableRows): TableRows => {
+    const result = { ...tables };
+    for (const [name, columns] of Object.entries(STRUCTURE_COLUMNS)) {
+      const table = name as Table;
+      const now = after?.rows[table]?.[0];
+      result[table] = tables[table]?.map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(
+            ([column, value]) =>
+              !columns.includes(column) || value !== (now?.[column] ?? null),
+          ),
+        ),
+      );
+      if (!result[table]) delete result[table];
+    }
+    return result;
+  };
+  return {
+    ...snapshot,
+    rows: trimmed(snapshot.rows),
+    cascade: trimmed(snapshot.cascade),
+  };
+}
+
 /** The default of works.format in schema.prisma. */
 const DEFAULT_WORK_FORMAT: WorkFormat = "NOVEL";
 
@@ -3084,11 +3390,16 @@ export function compactForStorage(
 ): StoredRestore {
   // Outline rows are lists of ids and positions; the view holds only names.
   if (!view || isOutlineModel(full.model)) return full;
-  const snapshot = separateKnowledge(
-    separateQuestLinks(
-      withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
+  const snapshot = separateMapLayers(
+    separateKnowledge(
+      separateQuestLinks(
+        withoutUnneededStructure(
+          withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
+          after,
+        ),
+      ),
+      { isUpdate: after !== null },
     ),
-    { isUpdate: after !== null },
   );
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const rows: TableRows = {};
@@ -3119,8 +3430,20 @@ export function expandStored(
   stored: StoredRestore,
   view: Row | null,
 ): RecordSnapshot {
-  const { fromView = {}, questLinks, knowledge, ...snapshot } = stored;
-  const rows: TableRows = { ...stored.rows, ...knowledge?.rows };
+  const {
+    fromView = {},
+    questLinks,
+    knowledge,
+    mapLayers,
+    ...snapshot
+  } = stored;
+  const layered = (group: TableRows) =>
+    mapLayers ? onTheirLayers(group, mapLayers.onLayers) : group;
+  const rows: TableRows = {
+    ...layered(stored.rows),
+    ...knowledge?.rows,
+    ...mapLayers?.rows,
+  };
   for (const [name, fields] of Object.entries(fromView)) {
     const table = name as Table;
     const row = { ...rows[table]![0] };
@@ -3135,9 +3458,9 @@ export function expandStored(
   return {
     ...snapshot,
     rows,
-    ...((questLinks || knowledge) && {
+    ...((questLinks || knowledge || mapLayers) && {
       cascade: {
-        ...snapshot.cascade,
+        ...layered(snapshot.cascade),
         ...questLinks?.cascade,
         ...knowledge?.cascade,
       },
@@ -3145,6 +3468,7 @@ export function expandStored(
         ...snapshot.pointers,
         ...(questLinks?.pointers ?? []),
         ...(knowledge?.pointers ?? []),
+        ...(mapLayers?.pointers ?? []),
       ],
     }),
   };

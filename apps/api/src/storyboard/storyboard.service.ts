@@ -44,6 +44,8 @@ import { UpdateChapterDto } from "./dto/update-chapter.dto";
 import { UpdateSceneDto } from "./dto/update-scene.dto";
 import type { SceneDraftStatus } from "./dto/scene-draft-status";
 import { assertCompleteOrder } from "./reorder";
+import { SCENE_READING_ORDER, withScenePlaces } from "./scene-places";
+import { PlotStructuresService } from "./plot-structures.service";
 import { AppConfig } from "../config/app.config";
 import { resolveTargets } from "../references/reference-index";
 import {
@@ -166,6 +168,7 @@ export class StoryboardService {
     private prisma: PrismaService,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
+    private structures: PlotStructuresService,
   ) {}
 
   // ── Overview ──
@@ -352,6 +355,14 @@ export class StoryboardService {
 
   // ── Plotlines ──
 
+  /**
+   * Creates a plotline, blank or with a plot point for each beat of a
+   * structure. The points are part of the plotline's history entry, so one
+   * undo removes them all.
+   *
+   * This and the other writes of plotlines and plot points also return the
+   * history entry they recorded, or null when they recorded none.
+   */
   async createPlotline(
     projectId: string,
     dto: CreatePlotlineDto,
@@ -372,6 +383,7 @@ export class StoryboardService {
             "parentPlotlineSlug",
           )
         : undefined;
+      const structure = await this.structures.chosen(tx, projectId, dto);
 
       const created = await tx.plotline.create({
         data: {
@@ -381,18 +393,50 @@ export class StoryboardService {
           description: dto.description,
           thematicStatement: dto.thematicStatement,
           parentPlotlineId,
+          structureName: structure?.name,
         },
         include: { childPlotlines: true },
       });
 
-      await ledger.record({
+      const operationId = await ledger.record({
         projectId,
         operation: "CREATE",
         model: "Plotline",
         targetId: created.id,
+        opensOperation: structure !== null,
       });
 
-      return created;
+      const plotPoints = [];
+      for (const [index, beat] of (structure?.beats ?? []).entries()) {
+        const point = await tx.plotPoint.create({
+          data: {
+            projectId,
+            plotlineId: created.id,
+            sequenceNumber: index + 1,
+            title: beat.name,
+            label: beat.name,
+            guidance: beat.guidance,
+            targetPosition: beat.targetPosition,
+          },
+          include: plotPointInclude,
+        });
+        await ledger.record({
+          projectId,
+          operation: "CREATE",
+          model: "PlotPoint",
+          targetId: point.id,
+          operationId,
+        });
+        plotPoints.push(point);
+      }
+
+      return {
+        plotline: {
+          ...created,
+          plotPoints: await withScenePlaces(tx, projectId, plotPoints),
+        },
+        historyEntryId: ledger.entryIdFor("Plotline", created.id) ?? null,
+      };
     });
   }
 
@@ -407,12 +451,8 @@ export class StoryboardService {
     });
   }
 
-  async findPlotlineBySlug(
-    projectId: string,
-    slug: string,
-    db: Tx = this.prisma,
-  ) {
-    const plotline = await db.plotline.findUnique({
+  async findPlotlineBySlug(projectId: string, slug: string) {
+    const plotline = await this.prisma.plotline.findUnique({
       where: { projectId_slug: { projectId, slug } },
       include: {
         childPlotlines: true,
@@ -424,7 +464,14 @@ export class StoryboardService {
       },
     });
     if (!plotline) throw new NotFoundException("Plotline not found");
-    return plotline;
+    return {
+      ...plotline,
+      plotPoints: await withScenePlaces(
+        this.prisma,
+        projectId,
+        plotline.plotPoints,
+      ),
+    };
   }
 
   async updatePlotline(
@@ -434,7 +481,7 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
+      const plotline = await this.plotlineToChange(tx, projectId, slug);
       const before = await ledger.capture(
         projectId,
         "Plotline",
@@ -475,13 +522,29 @@ export class StoryboardService {
         before,
       });
 
-      return updated;
+      return {
+        plotline: {
+          ...updated,
+          plotPoints: await withScenePlaces(tx, projectId, updated.plotPoints),
+        },
+        historyEntryId: ledger.entryIdFor("Plotline", updated.id) ?? null,
+      };
     });
   }
 
+  /** The plotline a write at this address changes. */
+  private async plotlineToChange(tx: Tx, projectId: string, slug: string) {
+    const plotline = await tx.plotline.findUnique({
+      where: { projectId_slug: { projectId, slug } },
+      select: { id: true, name: true },
+    });
+    if (!plotline) throw new NotFoundException("Plotline not found");
+    return plotline;
+  }
+
   async deletePlotline(projectId: string, slug: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const plotline = await this.findPlotlineBySlug(projectId, slug, tx);
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
+      const plotline = await this.plotlineToChange(tx, projectId, slug);
       const before = await ledger.capture(
         projectId,
         "Plotline",
@@ -511,6 +574,9 @@ export class StoryboardService {
         mainOf.map((scene) => scene.id),
         operationId,
       );
+      return {
+        historyEntryId: ledger.entryIdFor("Plotline", plotline.id) ?? null,
+      };
     });
   }
 
@@ -561,6 +627,8 @@ export class StoryboardService {
           title: dto.title,
           description: dto.description,
           label: dto.label,
+          guidance: dto.guidance,
+          targetPosition: dto.targetPosition,
           sceneId: dto.sceneId,
           timelineEventId: dto.timelineEventId,
           locationId,
@@ -578,7 +646,11 @@ export class StoryboardService {
         targetId: created.id,
       });
 
-      return created;
+      const [withPlace] = await withScenePlaces(tx, projectId, [created]);
+      return {
+        plotPoint: withPlace!,
+        historyEntryId: ledger.entryIdFor("PlotPoint", created.id) ?? null,
+      };
     });
   }
 
@@ -605,6 +677,9 @@ export class StoryboardService {
       if (dto.title !== undefined) data.title = dto.title;
       if (dto.description !== undefined) data.description = dto.description;
       if (dto.label !== undefined) data.label = dto.label;
+      if (dto.guidance !== undefined) data.guidance = dto.guidance;
+      if (dto.targetPosition !== undefined)
+        data.targetPosition = dto.targetPosition;
       if (dto.sequenceNumber !== undefined)
         data.sequenceNumber = dto.sequenceNumber;
       if (dto.sceneId !== undefined) data.sceneId = dto.sceneId;
@@ -651,12 +726,16 @@ export class StoryboardService {
         before,
       });
 
-      return updated;
+      const [withPlace] = await withScenePlaces(tx, projectId, [updated]);
+      return {
+        plotPoint: withPlace!,
+        historyEntryId: ledger.entryIdFor("PlotPoint", updated.id) ?? null,
+      };
     });
   }
 
   async deletePlotPoint(projectId: string, id: string, audit?: AuditContext) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
+    return this.auditLedger.transact(audit, async (tx, ledger) => {
       const point = await tx.plotPoint.findFirst({
         where: { id, plotline: { projectId } },
         select: { id: true, plotlineId: true },
@@ -674,6 +753,7 @@ export class StoryboardService {
         targetId: id,
         before,
       });
+      return { historyEntryId: ledger.entryIdFor("PlotPoint", id) ?? null };
     });
   }
 
@@ -687,47 +767,54 @@ export class StoryboardService {
     plotPointIds: string[],
     audit?: AuditContext,
   ) {
-    await this.auditLedger.transact(audit, async (tx, ledger) => {
-      const plotline = await tx.plotline.findUnique({
-        where: { projectId_slug: { projectId, slug: plotlineSlug } },
-        select: { id: true },
-      });
-      if (!plotline) throw new NotFoundException("Plotline not found");
-      const before = await ledger.capture(
-        projectId,
-        "PlotlineOutline",
-        plotline.id,
-        "update",
-      );
-      const points = await tx.plotPoint.findMany({
-        where: { plotlineId: plotline.id },
-        select: { id: true, sequenceNumber: true },
-      });
-      const ids = new Set(points.map((p) => p.id));
-      assertCompleteOrder(plotPointIds, ids, ids, {
-        one: "plot point",
-        many: "plot points",
-        parent: "plotline",
-      });
-
-      const position = new Map(points.map((p) => [p.id, p.sequenceNumber]));
-      for (const [index, id] of plotPointIds.entries()) {
-        if (position.get(id) === index + 1) continue;
-        await tx.plotPoint.update({
-          where: { id },
-          data: { sequenceNumber: index + 1 },
+    const historyEntryId = await this.auditLedger.transact(
+      audit,
+      async (tx, ledger) => {
+        const plotline = await tx.plotline.findUnique({
+          where: { projectId_slug: { projectId, slug: plotlineSlug } },
+          select: { id: true },
         });
-      }
+        if (!plotline) throw new NotFoundException("Plotline not found");
+        const before = await ledger.capture(
+          projectId,
+          "PlotlineOutline",
+          plotline.id,
+          "update",
+        );
+        const points = await tx.plotPoint.findMany({
+          where: { plotlineId: plotline.id },
+          select: { id: true, sequenceNumber: true },
+        });
+        const ids = new Set(points.map((p) => p.id));
+        assertCompleteOrder(plotPointIds, ids, ids, {
+          one: "plot point",
+          many: "plot points",
+          parent: "plotline",
+        });
 
-      await ledger.record({
-        projectId,
-        operation: "UPDATE",
-        model: "PlotlineOutline",
-        targetId: plotline.id,
-        before,
-      });
-    });
-    return this.findPlotlineBySlug(projectId, plotlineSlug);
+        const position = new Map(points.map((p) => [p.id, p.sequenceNumber]));
+        for (const [index, id] of plotPointIds.entries()) {
+          if (position.get(id) === index + 1) continue;
+          await tx.plotPoint.update({
+            where: { id },
+            data: { sequenceNumber: index + 1 },
+          });
+        }
+
+        await ledger.record({
+          projectId,
+          operation: "UPDATE",
+          model: "PlotlineOutline",
+          targetId: plotline.id,
+          before,
+        });
+        return ledger.entryIdFor("PlotlineOutline", plotline.id) ?? null;
+      },
+    );
+    return {
+      plotline: await this.findPlotlineBySlug(projectId, plotlineSlug),
+      historyEntryId,
+    };
   }
 
   // ── Works ──
@@ -1259,12 +1346,7 @@ export class StoryboardService {
 
     const order = await this.prisma.scene.findMany({
       where: { chapter: { workId: scene.chapter.work.id } },
-      orderBy: [
-        { chapter: { sequenceNumber: "asc" } },
-        { chapterId: "asc" },
-        { sequenceNumber: "asc" },
-        { id: "asc" },
-      ],
+      orderBy: SCENE_READING_ORDER,
       select: { id: true, title: true, sequenceNumber: true },
     });
     const at = order.findIndex((s) => s.id === id);
@@ -1351,12 +1433,7 @@ export class StoryboardService {
   async findScenesByWork(projectId: string, workId: string) {
     const scenes = await this.prisma.scene.findMany({
       where: { chapter: { workId, work: { projectId } } },
-      orderBy: [
-        { chapter: { sequenceNumber: "asc" } },
-        { chapterId: "asc" },
-        { sequenceNumber: "asc" },
-        { id: "asc" },
-      ],
+      orderBy: SCENE_READING_ORDER,
       omit: { content: true },
       include: sceneListInclude,
     });

@@ -8,6 +8,7 @@ import { BookOpen, ChevronRight, Milestone } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { formatWords } from "@/lib/storyboard";
 import { useWorldReadOnly } from "@/lib/project-context";
+import { useStoryboardNotices } from "./storyboard-notices";
 import { countParts, WorkFormatIcon } from "./work-format";
 
 export type WorkListItem = Work & {
@@ -29,7 +30,8 @@ const plural = (n: number, one: string, many: string) =>
 
 /**
  * Loads a project's works and plotlines for the storyboard list pages, with
- * an error message and a retry when the request fails.
+ * an error message and a retry when the request fails. Loads them again after
+ * an undo offered on a storyboard page.
  */
 export function useStoryboardLists(projectSlug: string) {
   const [works, setWorks] = useState<WorkListItem[]>([]);
@@ -37,6 +39,7 @@ export function useStoryboardLists(projectSlug: string) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const { undone } = useStoryboardNotices();
 
   useEffect(() => {
     let stale = false;
@@ -62,7 +65,7 @@ export function useStoryboardLists(projectSlug: string) {
     return () => {
       stale = true;
     };
-  }, [projectSlug, attempt]);
+  }, [projectSlug, attempt, undone]);
 
   return {
     works,

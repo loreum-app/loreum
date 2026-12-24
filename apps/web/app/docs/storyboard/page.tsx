@@ -34,6 +34,40 @@ export default function StoryboardDocsPage() {
         the scene that tells it. Drag a plot point by its handle to reorder it,
         or use Move up and Move down in its menu.
       </P>
+      <P>
+        A plot point counts as written when it has a description, a title of its
+        own, or a link to a scene, event, place, or entity. A title that only
+        repeats the plot point&apos;s type doesn&apos;t count. The plotline page
+        shows how many are written, and draws the others with a dashed border.
+      </P>
+      <H3 id="structures">Starting from a structure</H3>
+      <P>
+        A new plotline can start blank or from a plot structure, such as Save
+        the Cat. You see the structure&apos;s plot points before you create
+        anything. The plotline gets a copy of them, so you can rename, reorder,
+        add, and delete them freely.
+      </P>
+      <P>
+        Each copied plot point keeps its guidance, which says what it is for,
+        and most also have a usual position in the story. Once you link a scene,
+        the page compares the two, for example &quot;Usually around 50%. Yours
+        is at 62%.&quot; Your place is counted in words within the scene&apos;s
+        work, or in scenes while the work has no words. You can edit a plot
+        point&apos;s guidance and usual position in its form, and hide the
+        guidance on a plotline in your browser.
+      </P>
+      <P>
+        Save as a structure on a plotline keeps its plot points&apos; order,
+        names, guidance, and usual positions as a structure of this world. Your
+        structures on the Plotlines page lists the ones you saved, where you can
+        rename, edit, and delete them. Plotlines you already started from a
+        structure stay as they are.
+      </P>
+      <P>
+        The <DocLink href="/docs/public-wiki">public wiki</DocLink> leaves out
+        guidance, usual positions, and the plot points that aren&apos;t written
+        yet.
+      </P>
 
       <H2 id="works">Works and chapters</H2>
       <P>
@@ -134,14 +168,16 @@ export default function StoryboardDocsPage() {
         items={[
           <>
             <Code>get_storyboard</Code>, <Code>get_plotline</Code>,{" "}
-            <Code>get_work</Code>, and <Code>list_scenes</Code> read the
-            storyboard, and <Code>get_scene_manuscript</Code> reads a
-            scene&apos;s prose a page at a time.
+            <Code>list_plot_structures</Code>, <Code>get_work</Code>, and{" "}
+            <Code>list_scenes</Code> read the storyboard, and{" "}
+            <Code>get_scene_manuscript</Code> reads a scene&apos;s prose a page
+            at a time.
           </>,
           <>
             <Code>story</Code> creates and updates plotlines, plot points,
             works, chapters, and scenes, replaces or appends to a scene&apos;s
-            prose, and changes their order. <Code>delete</Code> removes them.
+            prose, changes their order, and saves plotlines as structures.{" "}
+            <Code>delete</Code> removes them.
           </>,
         ]}
       />

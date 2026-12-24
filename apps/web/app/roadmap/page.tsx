@@ -105,12 +105,6 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
-        title: "Point-in-time restore",
-        description:
-          "Roll the whole world back to a moment in its history, with a preview first.",
-        status: "planned",
-      },
-      {
         title: "Expanded MCP tools",
         description:
           "Read and write tools for the timeline, eras, lore articles, scenes, chapters, works, and plot points, plus cross-content search.",
@@ -234,26 +228,16 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
+        title: "Export",
+        description:
+          "Full and incremental JSON export through the API for backups, with download links and content fingerprints for every image file and a check of when the next full export is allowed.",
+        status: "done",
+      },
+      {
         title: "Worlds directory",
         description:
           "A sortable directory of public worlds that loads more as you browse.",
         status: "done",
-      },
-      {
-        title: "Export",
-        description:
-          "Full and incremental JSON export through the API for backups, with download links and content fingerprints for every image file and a check of when the next full export is allowed; Markdown export and a download button are planned",
-        status: "in-progress",
-      },
-      {
-        title: "Full-text search",
-        description: "Search across all content with filters",
-        status: "planned",
-      },
-      {
-        title: "Migration tools",
-        description: "Import from World Anvil, Notion, and text files",
-        status: "planned",
       },
     ],
   },
@@ -314,12 +298,6 @@ const phases: RoadmapPhase[] = [
         status: "done",
       },
       {
-        title: "Relationship map refinements",
-        description:
-          "A design pass on the 3D relationship map to make it easier to read and navigate.",
-        status: "planned",
-      },
-      {
         title: "Lore on the timeline",
         description:
           "A lore article can be about an event or era, and the timeline lists it there, in the workspace and on the public wiki.",
@@ -373,6 +351,12 @@ const phases: RoadmapPhase[] = [
         title: "Security audit",
         description:
           "A full review of sign-in, access, input handling, and libraries, with every finding fixed.",
+        status: "done",
+      },
+      {
+        title: "Usage limits and monitoring",
+        description:
+          "Rate limits shared across servers, request metrics, alerts when one client floods the API, and an admin dashboard of sign-ups and usage",
         status: "done",
       },
     ],
@@ -448,7 +432,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "World members",
         description:
-          "Invite players and readers to a world with an invite link, and choose who stays active when your plan changes",
+          "Invite players and readers to a world, and choose who stays active when your plan changes",
         status: "done",
       },
       {
@@ -546,14 +530,15 @@ const phases: RoadmapPhase[] = [
     items: [
       {
         title: "Map layers and regions",
-        description: "Layers on a map, and drawn regions such as borders",
-        status: "planned",
+        description:
+          "Layers to show, hide, or keep secret, and drawn regions whose borders change over the story",
+        status: "done",
       },
       {
-        title: "Plot structure templates",
+        title: "Plot structures",
         description:
-          "The Hero's Journey, Save the Cat, and the Snowflake Method, or your own structure",
-        status: "planned",
+          "Start a plotline from a well-known story outline, such as the Hero's Journey or Save the Cat, or one of your own. It fills in the plot points, each with a note on what it is for.",
+        status: "done",
       },
     ],
   },
@@ -634,15 +619,15 @@ const phases: RoadmapPhase[] = [
     description: "Desktop support, webhooks, and an ecosystem.",
     items: [
       {
-        title: "Usage limits and monitoring",
-        description:
-          "Rate limits shared across servers, request metrics, alerts when one client floods the API, and an admin dashboard of sign-ups and usage",
-        status: "done",
-      },
-      {
         title: "Quick play controls",
         description:
           "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+        status: "planned",
+      },
+      {
+        title: "Game data export",
+        description:
+          "Quests, conversations, and the stat sheets of characters, creatures, and items as simple JSON tables with ids that never change, ready to import into Unreal, Unity, Godot, or an engine of your own",
         status: "planned",
       },
       {
@@ -666,6 +651,41 @@ const phases: RoadmapPhase[] = [
         title: "Discovery and magic systems",
         description:
           "Track technologies, magic schools, spells, and their interactions",
+        status: "planned",
+      },
+    ],
+  },
+  {
+    version: "Later",
+    name: "No release chosen yet",
+    description: "Planned, without a place in the order above.",
+    items: [
+      {
+        title: "Point-in-time restore",
+        description:
+          "Roll the whole world back to a moment in its history, with a preview first.",
+        status: "planned",
+      },
+      {
+        title: "Workspace search",
+        description:
+          "Search your whole world from one place while you work, with filters",
+        status: "planned",
+      },
+      {
+        title: "Export from the app",
+        description: "A download button, and Markdown as well as JSON",
+        status: "planned",
+      },
+      {
+        title: "Migration tools",
+        description: "Import from World Anvil, Notion, and text files",
+        status: "planned",
+      },
+      {
+        title: "Relationship map refinements",
+        description:
+          "A design pass on the 3D relationship map to make it easier to read and navigate.",
         status: "planned",
       },
     ],
@@ -706,7 +726,7 @@ export default function RoadmapPage() {
 
       <div className="mt-14 divide-y border-y">
         {phases.map((phase) => {
-          const shipped = phase.items.every((item) => item.status === "done");
+          const done = phase.items.filter((item) => item.status === "done");
           return (
             <section
               key={phase.version}
@@ -718,7 +738,11 @@ export default function RoadmapPage() {
                     <span className="mr-3 text-signal-text">
                       {phase.version}
                     </span>
-                    {shipped ? "Shipped" : "In progress or planned"}
+                    {done.length === phase.items.length
+                      ? "Shipped"
+                      : done.length > 0
+                        ? "In progress"
+                        : "Planned"}
                   </p>
                   <h2 className="mt-3 text-2xl tracking-[-0.03em]">
                     {phase.name}

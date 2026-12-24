@@ -15,7 +15,10 @@ import {
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import type {
+  MapContents,
+  MapLayer,
   MapPin,
+  MapRegion,
   MapRoute,
   MapSummary,
   MapView,
@@ -29,9 +32,16 @@ import { setHistoryEntryHeader } from "../audit/history-entry-header";
 import { CreateMapDto } from "./dto/create-map.dto";
 import { PlacePinDto } from "./dto/place-pin.dto";
 import { CreateMapRouteDto, UpdateMapRouteDto } from "./dto/map-route.dto";
+import {
+  CreateMapLayerDto,
+  ReorderMapLayersDto,
+  UpdateMapLayerDto,
+} from "./dto/map-layer.dto";
+import { SaveMapRegionsDto } from "./dto/map-region.dto";
 import { UpdateMapDto } from "./dto/update-map.dto";
 import { RecordJourneyDto } from "./dto/record-journey.dto";
 import { JourneysService } from "./journeys.service";
+import { MapLayersService } from "./map-layers.service";
 import { MapViewService } from "./map-view.service";
 import { MapsService } from "./maps.service";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
@@ -47,6 +57,7 @@ export class MapsController {
     private mapsService: MapsService,
     private mapViews: MapViewService,
     private journeys: JourneysService,
+    private mapLayers: MapLayersService,
   ) {}
 
   @WorldAccess("read")
@@ -147,7 +158,7 @@ export class MapsController {
     const { pins, historyEntryId } = await this.mapsService.placePins(
       project.id,
       mapSlug,
-      [{ locationSlug, x: dto.x, y: dto.y }],
+      [{ locationSlug, x: dto.x, y: dto.y, layerId: dto.layerId }],
       auditContextFromUser(user),
     );
     setHistoryEntryHeader(res, historyEntryId);
@@ -225,7 +236,7 @@ export class MapsController {
 
   @WorldAccess("author")
   @Patch(":mapSlug/routes/:routeId")
-  @ApiOperation({ summary: "Reshape or rename a route" })
+  @ApiOperation({ summary: "Reshape or rename a route, or move it to a layer" })
   async updateRoute(
     @Param("mapSlug") mapSlug: string,
     @Param("routeId") routeId: string,
@@ -265,5 +276,137 @@ export class MapsController {
     );
     setHistoryEntryHeader(res, historyEntryId);
     return routes;
+  }
+
+  @WorldAccess("author")
+  @Post(":mapSlug/layers")
+  @ApiOperation({ summary: "Add a layer to a map" })
+  async createLayer(
+    @Param("mapSlug") mapSlug: string,
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: CreateMapLayerDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapLayer[]> {
+    const { project } = viewer;
+    const { layers, historyEntryId } = await this.mapLayers.createLayer(
+      project.id,
+      mapSlug,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return layers;
+  }
+
+  @WorldAccess("author")
+  @Put(":mapSlug/layers/order")
+  @ApiOperation({ summary: "Order a map's layers" })
+  async reorderLayers(
+    @Param("mapSlug") mapSlug: string,
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: ReorderMapLayersDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapLayer[]> {
+    const { project } = viewer;
+    const { layers, historyEntryId } = await this.mapLayers.reorderLayers(
+      project.id,
+      mapSlug,
+      dto.layerIds,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return layers;
+  }
+
+  @WorldAccess("author")
+  @Patch(":mapSlug/layers/:layerId")
+  @ApiOperation({ summary: "Rename a layer, or change who sees it and when" })
+  async updateLayer(
+    @Param("mapSlug") mapSlug: string,
+    @Param("layerId") layerId: string,
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: UpdateMapLayerDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapLayer[]> {
+    const { project } = viewer;
+    const { layers, historyEntryId } = await this.mapLayers.updateLayer(
+      project.id,
+      mapSlug,
+      layerId,
+      dto,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return layers;
+  }
+
+  @WorldAccess("author")
+  @Delete(":mapSlug/layers/:layerId")
+  @ApiOperation({
+    summary: "Delete a layer; what is on it moves to the base layer",
+  })
+  async removeLayer(
+    @Param("mapSlug") mapSlug: string,
+    @Param("layerId") layerId: string,
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapContents> {
+    const { project } = viewer;
+    const { contents, historyEntryId } = await this.mapLayers.deleteLayer(
+      project.id,
+      mapSlug,
+      layerId,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return contents;
+  }
+
+  @WorldAccess("author")
+  @Patch(":mapSlug/regions")
+  @ApiOperation({
+    summary: "Draw and change regions of a map, all or nothing",
+  })
+  async saveRegions(
+    @Param("mapSlug") mapSlug: string,
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Body() dto: SaveMapRegionsDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapRegion[]> {
+    const { project } = viewer;
+    const { regions, historyEntryId } = await this.mapLayers.saveRegions(
+      project.id,
+      mapSlug,
+      dto.regions,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return regions;
+  }
+
+  @WorldAccess("author")
+  @Delete(":mapSlug/regions/:regionId")
+  @ApiOperation({ summary: "Remove a region from a map" })
+  async removeRegion(
+    @Param("mapSlug") mapSlug: string,
+    @Param("regionId") regionId: string,
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MapRegion[]> {
+    const { project } = viewer;
+    const { regions, historyEntryId } = await this.mapLayers.deleteRegion(
+      project.id,
+      mapSlug,
+      regionId,
+      auditContextFromUser(user),
+    );
+    setHistoryEntryHeader(res, historyEntryId);
+    return regions;
   }
 }

@@ -305,10 +305,10 @@ describe("MCP write, delete, and history tools (integration)", () => {
       ).toEqual([]);
     });
 
-    it("tells clients what deleting a timeline event does to periods and statuses", () => {
+    it("tells clients what deleting a timeline event does to periods, statuses, and region shapes", () => {
       const description = byName("delete").description ?? "";
       expect(description).toContain(
-        "other names, statuses, and relationships whose period starts or ends at it keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again",
+        "other names, statuses, and relationships whose period starts or ends at it, and shapes of map regions that start at it, keep its date and are marked needsEvent until they get a new event, and undoing the delete links them to it again",
       );
     });
 
@@ -757,6 +757,81 @@ describe("MCP write, delete, and history tools (integration)", () => {
           "tags failed, so nothing was saved: 101 changes is more than the 100 one call can make; split them across calls",
       });
       expect(await prisma.tag.count({ where: { projectId } })).toBe(0);
+    });
+
+    describe("plot structures", () => {
+      type Listed = {
+        builtIn: { key: string; beats: object[] }[];
+        own: { id: string; name: string; beats: object[] }[];
+      };
+      const structures = async () =>
+        (await rw.call<Listed>("list_plot_structures", {})).data;
+
+      it("starts a plotline from a built-in structure, which one undo removes with its points", async () => {
+        const { builtIn, own } = await structures();
+        expect(builtIn.map(({ key, beats }) => [key, beats.length])).toEqual([
+          ["HEROS_JOURNEY", 12],
+          ["SAVE_THE_CAT", 15],
+          ["SNOWFLAKE_METHOD", 10],
+        ]);
+        expect(own).toEqual([]);
+
+        const { historyEntryId } = await write<Change>("story", {
+          create_plotlines: [
+            { name: "Main Arc", builtInStructure: "SAVE_THE_CAT" },
+          ],
+        });
+        const plotline = await rw.call<{ plotPoints: object[] }>(
+          "get_plotline",
+          { plotlineSlug: "main-arc" },
+        );
+        expect(plotline.data.plotPoints).toHaveLength(15);
+        expect(plotline.data.plotPoints[8]).toMatchObject({
+          title: "Midpoint",
+          label: "Midpoint",
+          targetPosition: 0.5,
+        });
+
+        await write("undo_change", { entryId: historyEntryId });
+        expect(await prisma.plotline.count()).toBe(0);
+        expect(await prisma.plotPoint.count()).toBe(0);
+      });
+
+      it("saves, edits, uses, and deletes one of the world's own", async () => {
+        await write("story", {
+          create_plotlines: [
+            { name: "Main Arc", builtInStructure: "HEROS_JOURNEY" },
+          ],
+        });
+        await write("story", {
+          save_plot_structures: [{ name: "Quest", plotlineSlug: "main-arc" }],
+        });
+        const [quest] = (await structures()).own;
+        expect(quest).toMatchObject({ name: "Quest" });
+        expect(quest!.beats).toHaveLength(12);
+
+        await write("story", {
+          update_plot_structures: [
+            {
+              structureId: quest!.id,
+              beats: [{ name: "Departure", targetPosition: 0.1 }],
+            },
+          ],
+        });
+        await write("story", {
+          create_plotlines: [{ name: "Side Arc", structureId: quest!.id }],
+        });
+        await write("delete", {
+          items: [{ kind: "plot_structure", id: quest!.id }],
+        });
+
+        expect((await structures()).own).toEqual([]);
+        const points = await prisma.plotPoint.findMany({
+          where: { plotline: { slug: "side-arc" } },
+          select: { title: true, targetPosition: true },
+        });
+        expect(points).toEqual([{ title: "Departure", targetPosition: 0.1 }]);
+      });
     });
 
     it("creates a work and its chapters in one call, and one undo removes them newest first", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
@@ -37,7 +37,11 @@ import {
 import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
-import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { DeleteEventDialog } from "@/components/delete-event-dialog";
+import {
+  checkEventDeletion,
+  type EventDeletionCheck,
+} from "@/lib/event-deletion";
 import { WhoKnows } from "@/components/knowledge/who-knows";
 import { knowledgeToSave, type GrantsChange } from "@/lib/knowledge";
 import { unreadableDateMessage } from "@/components/calendar-date-field";
@@ -112,6 +116,10 @@ export function EditTimelineEventSheet({
   const [grants, setGrants] = useState<GrantsChange | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletionCheck, setDeletionCheck] =
+    useState<EventDeletionCheck>("loading");
+  // Counts the checks, so a late answer to an earlier one is dropped.
+  const latestCheck = useRef(0);
   const [error, setError] = useState<string | null>(null);
   // Which date pickers hold text that is not a date. Only the pickers set
   // these, so they always match what the fields show.
@@ -241,6 +249,15 @@ export function EditTimelineEventSheet({
     } finally {
       setSaving(false);
     }
+  };
+
+  const askToDelete = async () => {
+    latestCheck.current += 1;
+    const asked = latestCheck.current;
+    setDeletionCheck("loading");
+    setConfirmingDelete(true);
+    const check = await checkEventDeletion(projectSlug, event.id);
+    if (asked === latestCheck.current) setDeletionCheck(check);
   };
 
   const handleDelete = async () => {
@@ -482,7 +499,7 @@ export function EditTimelineEventSheet({
           <Button
             variant="destructive"
             size="sm"
-            onClick={() => setConfirmingDelete(true)}
+            onClick={() => void askToDelete()}
           >
             <Trash2 />
             Delete
@@ -492,11 +509,11 @@ export function EditTimelineEventSheet({
           </Button>
         </SheetFooter>
       </SheetContent>
-      <ConfirmDeleteDialog
+      <DeleteEventDialog
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
-        title={`Delete "${event.name}"?`}
-        description="This removes the event from the timeline. You can restore it from the world's history."
+        event={event}
+        check={deletionCheck}
         onConfirm={handleDelete}
       />
     </Sheet>

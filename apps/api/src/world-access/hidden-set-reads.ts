@@ -47,7 +47,20 @@ export const HIDDEN_SET_READS = {
   ],
   Era: ["endDate", "id", "projectId", "secret", "startDate"],
   LoreArticle: ["eraId", "id", "projectId", "secret", "timelineEventId"],
-  PlotPoint: ["id", "plotline", "projectId", "sceneId", "timelineEventId"],
+  PlotPoint: [
+    "description",
+    "entities",
+    "id",
+    "label",
+    "locationId",
+    "plotline",
+    "projectId",
+    "sceneId",
+    "timelineEventId",
+    "title",
+  ],
+  PlotPointEntity: ["entityId", "plotPointId"],
+  PlotStructure: ["id", "projectId"],
   Plotline: ["id", "projectId"],
   Project: [
     "id",
@@ -148,15 +161,17 @@ async function readRowsOf(db: Tx, model: string, id: string): Promise<string> {
     }
   }
   const rows = await Promise.all(
-    reads.map(([readModel, where]) =>
-      delegate(db, readModel).findMany({
+    reads.map(([readModel, where]) => {
+      const fields = readStoredFields(readModel as ReadModel);
+      return delegate(db, readModel).findMany({
         where,
-        select: Object.fromEntries(
-          readStoredFields(readModel as ReadModel).map((f) => [f, true]),
-        ),
-        orderBy: { id: "asc" },
-      }),
-    ),
+        select: Object.fromEntries(fields.map((f) => [f, true])),
+        // A join row has no id; its fields together are its key.
+        orderBy: fields.includes("id")
+          ? { id: "asc" }
+          : fields.map((f) => ({ [f]: "asc" })),
+      });
+    }),
   );
   return JSON.stringify(rows);
 }

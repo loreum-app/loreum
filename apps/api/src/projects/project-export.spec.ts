@@ -272,6 +272,7 @@ describe("Project export (integration)", () => {
         "loreArticles",
         "tags",
         "plotlines",
+        "plotStructures",
         "plotPoints",
         "works",
         "chapters",
@@ -507,6 +508,7 @@ describe("Project export (integration)", () => {
         "loreArticles",
         "tags",
         "plotlines",
+        "plotStructures",
         "plotPoints",
         "works",
         "chapters",
@@ -624,6 +626,124 @@ describe("Project export (integration)", () => {
         expect(applied).toEqual(content(now));
       });
 
+      it("exports a map's layers and regions, and matches a fresh export after a region's place is deleted and after the delete is undone", async () => {
+        const map = await prisma.map.create({
+          data: {
+            projectId,
+            name: "Moons",
+            slug: "moons",
+            imageId,
+            width: 3,
+            height: 2,
+          },
+        });
+        const layer = await prisma.mapLayer.create({
+          data: {
+            projectId,
+            mapId: map.id,
+            name: "Bases",
+            sortOrder: 0,
+            secret: true,
+          },
+        });
+        const base = (
+          await send("post", entities, {
+            type: "LOCATION",
+            name: "Great Temple",
+          }).expect(201)
+        ).body;
+        const region = await prisma.mapRegion.create({
+          data: {
+            projectId,
+            mapId: map.id,
+            layerId: layer.id,
+            entityId: base.id,
+            name: "Temple grounds",
+            color: "green",
+          },
+        });
+        const event = await prisma.timelineEvent.findFirstOrThrow({
+          where: { projectId },
+        });
+        const points = [
+          { x: 0, y: 0 },
+          { x: 0.1 + 0.2, y: 0 },
+          { x: 1, y: 1 / 3 },
+        ];
+        await prisma.mapRegionShape.createMany({
+          data: [
+            { position: 0, points, fromTimelineStart: true },
+            { position: 1, points: [], startEventId: event.id },
+          ].map((shape) => ({
+            ...shape,
+            projectId,
+            mapId: map.id,
+            regionId: region.id,
+          })),
+        });
+        const mapOf = (body: Body) =>
+          (body.maps as { id: string }[]).find(({ id }) => id === map.id);
+
+        const deleted = await syncAfter(async () => {
+          await send("delete", `${entities}/great-temple`).expect(204);
+        });
+        expect(deleted.applied).toEqual(content(deleted.now));
+        expect(mapOf(deleted.now)).toMatchObject({
+          layers: [{ id: layer.id, name: "Bases", secret: true }],
+          regions: [
+            {
+              name: "Temple grounds",
+              layerId: layer.id,
+              entityId: null,
+              shapes: [
+                { points, fromTimelineStart: true, startEventId: null },
+                {
+                  points: [],
+                  fromTimelineStart: false,
+                  startEventId: event.id,
+                },
+              ],
+            },
+          ],
+        });
+        await nextDay();
+        const entry = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, operation: "DELETE" },
+        });
+
+        const undone = await syncAfter(async () => {
+          await send(
+            "post",
+            `/v1/projects/yavin-world/history/${entry.id}/undo`,
+          ).expect(200);
+        });
+
+        expect(undone.applied).toEqual(content(undone.now));
+        expect(mapOf(undone.now)).toMatchObject({
+          regions: [{ layerId: layer.id, entityId: base.id }],
+        });
+        await nextDay();
+
+        const eventDeleted = await syncAfter(async () => {
+          await send(
+            "delete",
+            `/v1/projects/yavin-world/timeline/${event.id}`,
+          ).expect(204);
+        });
+
+        expect(eventDeleted.applied).toEqual(content(eventDeleted.now));
+        expect(mapOf(eventDeleted.now)).toMatchObject({
+          regions: [
+            {
+              shapes: [
+                { points },
+                { startEventId: null, startDetachedEventId: event.id },
+              ],
+            },
+          ],
+        });
+      });
+
       it("matches a fresh export after a tag is deleted", async () => {
         await linkLuke();
 
@@ -727,6 +847,94 @@ describe("Project export (integration)", () => {
             settings: [{ entityId: dagobah!.id, position: 0 }],
           },
         ]);
+      });
+
+      describe("in a world with plot structures", () => {
+        const STORYBOARD = "/v1/projects/yavin-world/storyboard";
+        let structureId: string;
+
+        beforeEach(async () => {
+          await send("post", `${STORYBOARD}/plotlines`, {
+            name: "Rebellion",
+            builtInStructure: "HEROS_JOURNEY",
+          }).expect(201);
+          const saved = await send("post", `${STORYBOARD}/structures`, {
+            name: "Rescue",
+            plotlineSlug: "rebellion",
+          }).expect(201);
+          structureId = saved.body.id;
+        });
+
+        it("exports the structure's beats, and what a plotline copied from one", async () => {
+          const { body } = await exportOf("yavin-world").expect(200);
+
+          expect(body.plotStructures).toEqual([
+            {
+              id: structureId,
+              projectId,
+              name: "Rescue",
+              description: null,
+              beats: expect.any(Array),
+              createdAt: expect.any(String),
+              updatedAt: expect.any(String),
+            },
+          ]);
+          expect(body.plotStructures[0].beats).toHaveLength(12);
+          expect(body.plotlines).toMatchObject([
+            { name: "Rebellion", structureName: "Hero's Journey" },
+          ]);
+          expect(body.plotPoints).toHaveLength(12);
+          expect(body.plotPoints).toContainEqual(
+            expect.objectContaining({
+              title: "Ordeal",
+              label: "Ordeal",
+              guidance: expect.stringContaining("greatest fear"),
+              targetPosition: null,
+            }),
+          );
+        });
+
+        it("matches a fresh export after a structure is edited and another plotline starts from it", async () => {
+          const { applied, now } = await syncAfter(async () => {
+            await send("patch", `${STORYBOARD}/structures/${structureId}`, {
+              beats: [{ name: "Capture", targetPosition: 0.25 }],
+            }).expect(200);
+            await send("post", `${STORYBOARD}/plotlines`, {
+              name: "Escape",
+              structureId,
+            }).expect(201);
+          });
+
+          expect(applied).toEqual(content(now));
+          expect(now.plotPoints).toHaveLength(13);
+        });
+
+        it("matches a fresh export after a structure is deleted, and after the delete is undone", async () => {
+          const deleted = await syncAfter(async () => {
+            await send(
+              "delete",
+              `${STORYBOARD}/structures/${structureId}`,
+            ).expect(204);
+          });
+          expect(deleted.applied).toEqual(content(deleted.now));
+          expect(deleted.now.plotStructures).toEqual([]);
+          await nextDay();
+          const entry = await prisma.ledgerEntry.findFirstOrThrow({
+            where: { projectId, operation: "DELETE" },
+          });
+
+          const undone = await syncAfter(async () => {
+            await send(
+              "post",
+              `/v1/projects/yavin-world/history/${entry.id}/undo`,
+            ).expect(200);
+          });
+
+          expect(undone.applied).toEqual(content(undone.now));
+          expect(undone.now.plotStructures).toMatchObject([
+            { id: structureId, name: "Rescue" },
+          ]);
+        });
       });
 
       it("matches a fresh export after an entity delete is undone", async () => {

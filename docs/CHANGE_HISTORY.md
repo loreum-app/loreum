@@ -80,7 +80,7 @@ Actor columns are plain ids, not foreign keys. A revoked key or a removed connec
 
 ### Logged models
 
-Everything a user can create or edit inside a world: `Entity` and its extensions (`Character`, `Location`, `Organization`, `Item`), `ItemType`, `Relationship`, `Era`, `TimelineEvent`, `TimelineEventEntity`, `LoreArticle`, `LoreArticleEntity`, `Tag`, `EntityTag`, `LoreArticleTag`, `Plotline`, `PlotPoint`, `Work`, `Chapter`, `Scene`, `SceneCharacter`, `Map`, and the editable `Project` fields (name, description, visibility).
+Everything a user can create or edit inside a world: `Entity` and its extensions (`Character`, `Location`, `Organization`, `Item`), `ItemType`, `Relationship`, `Era`, `TimelineEvent`, `TimelineEventEntity`, `LoreArticle`, `LoreArticleEntity`, `Tag`, `EntityTag`, `LoreArticleTag`, `Plotline`, `PlotPoint`, `PlotStructure`, `Work`, `Chapter`, `Scene`, `SceneCharacter`, `Map`, and the editable `Project` fields (name, description, visibility).
 
 **Not logged:** credentials (`ApiKey`, OAuth tables), billing, and account data. Deleting a project is not revertable, and its history goes with it.
 

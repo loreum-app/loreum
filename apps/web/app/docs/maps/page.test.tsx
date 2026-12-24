@@ -21,6 +21,8 @@ describe("the maps guide", () => {
       "Record a journey",
       "Waypoints",
       "Scale and distances",
+      "Layers",
+      "Regions",
       "Choose what the map shows",
       "Undo and change history",
       "Read-only worlds",

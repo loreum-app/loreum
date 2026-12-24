@@ -53,6 +53,12 @@ import {
   type DateDraft,
 } from "@/components/calendar-date-field";
 import { SecretBadge } from "@/components/secret-controls";
+import { DeleteEventDialog } from "@/components/delete-event-dialog";
+import {
+  checkEventDeletion,
+  revealedByDeletion,
+  type EventDeletionCheck,
+} from "@/lib/event-deletion";
 
 interface Neighbor {
   id: string;
@@ -512,20 +518,56 @@ function EditableEvent({
     return () => onEditStateChange(null);
   }, [section.editing, section.dirty, section.cancel, onEditStateChange]);
 
+  // The chart deletes at once and offers undo, and asks first only when
+  // players or the public would start to see something, or might.
+  const [checkingDelete, setCheckingDelete] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [deletionCheck, setDeletionCheck] =
+    useState<EventDeletionCheck>("loading");
+  // A card closed while the check runs must not delete or ask any more.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const deleteEvent = () => {
     section.cancel();
     remove();
   };
+  const requestDelete = async () => {
+    setCheckingDelete(true);
+    const check = await checkEventDeletion(projectSlug, event.id);
+    if (!mounted.current) return;
+    setCheckingDelete(false);
+    if (check !== "failed" && !revealedByDeletion(check).length) {
+      deleteEvent();
+      return;
+    }
+    setDeletionCheck(check);
+    setConfirming(true);
+  };
   const deleteButton = (
-    <Button
-      variant="outline"
-      size="sm"
-      className="self-start text-destructive"
-      onClick={deleteEvent}
-    >
-      <Trash2 />
-      Delete
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="self-start text-destructive"
+        onClick={() => void requestDelete()}
+        disabled={checkingDelete}
+      >
+        <Trash2 />
+        Delete
+      </Button>
+      <DeleteEventDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        event={event}
+        check={deletionCheck}
+        onConfirm={async () => deleteEvent()}
+      />
+    </>
   );
 
   if (!section.editing) {

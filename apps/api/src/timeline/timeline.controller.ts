@@ -14,6 +14,7 @@ import {
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import type { Response } from "express";
+import type { EventDeletionImpact } from "@loreum/types";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
@@ -78,6 +79,20 @@ export class TimelineController {
       id,
       await viewer.visibility(),
     );
+  }
+
+  // It names hidden records: authors only.
+  @WorldAccess("read-all")
+  @Get(":id/deletion-impact")
+  @ApiOperation({
+    summary: "What players or the public would see if this event were deleted",
+  })
+  async deletionImpact(
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+  ): Promise<EventDeletionImpact> {
+    const { project } = viewer;
+    return this.timelineService.deletionImpact(project.id, id);
   }
 
   @WorldAccess("author")

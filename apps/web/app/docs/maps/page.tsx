@@ -14,7 +14,7 @@ import {
 export const metadata = {
   title: "Maps and journeys",
   description:
-    "Upload maps of your world, pin your locations, draw routes, record journeys, and see where everyone was at any point in the story.",
+    "Upload maps of your world, pin your locations, draw routes and regions, record journeys, and see where everyone was at any point in the story.",
 };
 
 export default function MapsDocsPage() {
@@ -379,6 +379,116 @@ export default function MapsDocsPage() {
         <Ui>Clear scale</Ui> removes the scale.
       </P>
 
+      <H2 id="layers">Layers</H2>
+      <P>
+        Layers sort what is on a map into groups that anyone can hide, such as
+        trade roads or political borders. Everything starts on the{" "}
+        <Ui>Base map</Ui>, which is always shown. Under <Ui>Layers</Ui>, clear
+        the box beside a layer to hide its pins, routes, journeys, and regions.
+        Your browser remembers the choice for each map, and nobody else&apos;s
+        view changes.
+      </P>
+      <Steps
+        items={[
+          <>
+            Choose <Ui>Add layer</Ui> and give the layer a <Ui>Name</Ui>.
+          </>,
+          <>
+            Clear <Ui>Shown at first</Ui> if the layer should start hidden when
+            someone first opens the map.
+          </>,
+          <>
+            In a world with other people, check <Ui>Secret</Ui> if only the
+            writers should see the layer and what is on it.
+          </>,
+          <>
+            Choose <Ui>Save layer</Ui>.
+          </>,
+        ]}
+      />
+      <P>
+        <Ui>New pins, roads, journeys, and regions go on</Ui> sets the layer for
+        whatever you add next. To move a pin or a route that is already on the
+        map, click it and choose another <Ui>Layer</Ui>. The button beside a
+        layer&apos;s count opens its settings, where you can rename it, move it
+        up or down the list, or delete it. When you delete a layer, everything
+        on it moves to the base map, so what was on a secret layer becomes
+        visible.
+      </P>
+
+      <H2 id="regions">Regions</H2>
+      <P>
+        A region is an area of the map, such as a kingdom, a forest, or a
+        guild&apos;s territory. Clicking one shows its name and a link to the
+        location or organization it belongs to.
+      </P>
+      <Steps
+        items={[
+          <>
+            Under <Ui>Regions</Ui>, choose <Ui>Draw a region</Ui>.
+          </>,
+          <>
+            Click the map at each corner. <Ui>Backspace</Ui> takes back the last
+            corner, and <Ui>Esc</Ui> stops without saving.
+          </>,
+          <>
+            Click the first corner again, or press <Ui>Enter</Ui>, to finish.
+          </>,
+          <>
+            Give the region a <Ui>Name</Ui> and a color, and choose the location
+            or organization it <Ui>Belongs to</Ui>.
+          </>,
+          <>
+            Choose <Ui>Save region</Ui>.
+          </>,
+        ]}
+      />
+      <P>
+        To change a region, click it. Drag a corner to move it, drag a small
+        circle between two corners to add one, and double-click a corner to
+        remove it. The app saves nothing until you choose <Ui>Save changes</Ui>,
+        and <Ui>Cancel</Ui> drops your changes.
+      </P>
+
+      <H3 id="shared-borders">Regions that share a border</H3>
+      <P>
+        With <Ui>Snap to neighboring regions</Ui> on, corners join the borders
+        close to them, and a new region follows a neighbor&apos;s border between
+        two points on it. Hold <Ui>Alt</Ui> to place a corner freely.
+      </P>
+      <P>
+        With <Ui>Move shared borders together</Ui> on, a corner that several
+        regions share moves in all of them. The panel names the other regions
+        that change, and one save covers them all.
+      </P>
+
+      <H3 id="borders-over-time">Borders over time</H3>
+      <P>
+        A region&apos;s borders can change during the story. The map draws the
+        borders that apply at the time on the slider.
+      </P>
+      <Steps
+        items={[
+          "Click the region, then move the time slider to the moment its borders change.",
+          <>
+            Under <Ui>Borders over time</Ui>, choose{" "}
+            <Ui>Change borders from</Ui> that event or date.{" "}
+            <Ui>Choose another time...</Ui> lets you pick any event or date.
+          </>,
+          "Move the corners. The borders before that time stay as they were, for neighbors that share them too.",
+          <>
+            Choose <Ui>Save changes</Ui>.
+          </>,
+        ]}
+      />
+      <P>
+        <Ui>Remove from the map from</Ui> takes the region off the map from that
+        time on, and <Ui>Start this region at</Ui> leaves it off the map until
+        then. A change that starts at an event moves with the event when you
+        change its date. <Ui>Start</Ui> beside a change sets another time for
+        it, and <Ui>Remove</Ui> removes it.
+      </P>
+
       <H2 id="show">Choose what the map shows</H2>
       <P>
         Under <Ui>Show</Ui>, you can turn <Ui>Routes</Ui>, <Ui>Journeys</Ui>,{" "}
@@ -395,16 +505,18 @@ export default function MapsDocsPage() {
 
       <H2 id="undo">Undo and change history</H2>
       <P>
-        The app saves each change to a map as you make it, and records it in the
-        world&apos;s{" "}
+        The app saves each change to a map as you make it, except changes to
+        layers and regions, which you save yourself. It records every saved
+        change in the world&apos;s{" "}
         <DocLink href="/docs/change-history">change history</DocLink>.{" "}
         <Ui>Undo</Ui> at the top of the map, or <Ui>Ctrl</Ui> + <Ui>Z</Ui>,
         undoes your changes from this visit one at a time, most recent first.
         Older changes can be undone from <Ui>History</Ui> in the world sidebar.
       </P>
       <P>
-        <Ui>Delete map</Ui> (the bin) removes the map with its pins and routes.
-        The locations stay, and you can restore the map from <Ui>History</Ui>.
+        <Ui>Delete map</Ui> (the bin) removes the map with its layers, regions,
+        pins, and routes. The locations stay, and you can restore the map from{" "}
+        <Ui>History</Ui>.
       </P>
 
       <H2 id="read-only">Read-only worlds</H2>
@@ -412,8 +524,8 @@ export default function MapsDocsPage() {
         When a world is read-only because the owner&apos;s plan covers fewer
         worlds than they have, its maps still open with the time slider, the
         side panel, following, measuring, and the <Ui>Show</Ui> choices. The
-        buttons that create, edit, and delete maps, pins, routes, journeys, and
-        scales are hidden.
+        buttons that create, edit, and delete maps, layers, regions, pins,
+        routes, journeys, and scales are hidden.
       </P>
 
       <H2 id="wiki">On the public wiki</H2>
@@ -428,13 +540,15 @@ export default function MapsDocsPage() {
         The wiki&apos;s maps leave out what the world&apos;s story cutoff hides,
         including maps of places it hides. Secret status changes are left out
         too, so a secret death doesn&apos;t stop a character on the public map.
+        Secret layers are left out with everything on them.
       </Callout>
 
       <H2 id="ai">From an AI client</H2>
       <P>
         An AI client connected over MCP can read your maps and where characters
         are at any time. With write access it can also create and edit maps, pin
-        locations, draw routes, and record journeys as timeline events. The{" "}
+        locations, draw routes, add layers and regions, and record journeys as
+        timeline events. The{" "}
         <DocLink href="/docs/mcp/tools#maps">tool reference</DocLink> lists the
         map tools, and <DocLink href="/docs/mcp">Connect AI with MCP</DocLink>{" "}
         explains how to set up a client.

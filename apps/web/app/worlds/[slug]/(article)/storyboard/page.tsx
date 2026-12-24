@@ -120,7 +120,7 @@ export default async function StoryboardPage({ params }: Props) {
                             >
                               {point.title}
                             </Link>
-                            {point.label && (
+                            {point.label && point.label !== point.title && (
                               <span className="ml-2 text-xs font-normal text-muted-foreground">
                                 {point.label}
                               </span>

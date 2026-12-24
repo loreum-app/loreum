@@ -1,6 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Era, KnowledgeGrant, TimelineEvent } from "@loreum/types";
+import type {
+  Era,
+  EventDeletionImpact,
+  KnowledgeGrant,
+  TimelineEvent,
+} from "@loreum/types";
 import { api } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
@@ -68,6 +73,17 @@ const ILSA_LINK: TimelineEvent["entities"][number] = {
   entity: { id: "ilsa", name: "Ilsa", slug: "ilsa", type: "CHARACTER" },
 };
 
+/** The deletion impact of an event that hides nothing. */
+const NOTHING_SHOWN: EventDeletionImpact = {
+  mapRegions: [],
+  relationships: [],
+  names: [],
+  statuses: [],
+  loreArticles: [],
+  scenes: [],
+  plotPoints: [],
+};
+
 const KAEL_KNOWS: KnowledgeGrant = {
   id: "grant-kael",
   audience: "CHARACTER",
@@ -80,8 +96,9 @@ const KAEL_KNOWS: KnowledgeGrant = {
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
-  // The event sheet loads eras, the calendar, entities, locations, and
-  // backlinks; there are no eras, locations, or backlinks.
+  // The event sheet loads eras, the calendar, entities, locations,
+  // backlinks, and who knows the event; there are no eras, locations,
+  // backlinks, or grants, and deleting an event shows players nothing.
   vi.mocked(api).mockImplementation(async (path: string) =>
     path.endsWith("/timeline-config")
       ? CONFIG
@@ -91,7 +108,11 @@ beforeEach(() => {
             path.endsWith("/entities?type=LOCATION") ||
             path.includes("/backlinks?")
           ? []
-          : {},
+          : path.includes("/knowledge/")
+            ? { secret: false, grants: [] }
+            : path.endsWith("/deletion-impact")
+              ? NOTHING_SHOWN
+              : {},
   );
 });
 
@@ -442,7 +463,9 @@ describe("EditTimelineEventSheet", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    });
     const dialog = await screen.findByRole("dialog", {
       name: 'Delete "Founding of Saltmere"?',
     });
@@ -454,6 +477,144 @@ describe("EditTimelineEventSheet", () => {
     expect(Object.keys({ ...window.localStorage })).toEqual([
       "loreum:section-draft:project-1/event-2/timeline-card",
     ]);
+  });
+
+  describe("deleting an event that hides something", () => {
+    const secretEvent = { ...FOUNDING, secret: true };
+
+    /** Opens the sheet and its delete dialog; the check answers with `impact`. */
+    async function askToDelete(impact: () => Promise<unknown>) {
+      const load = vi.mocked(api).getMockImplementation()!;
+      vi.mocked(api).mockImplementation(async (path, options) =>
+        path === "/projects/reach/timeline/event-1/deletion-impact"
+          ? impact()
+          : load(path, options),
+      );
+      const onDeleted = vi.fn();
+      render(
+        <EditTimelineEventSheet
+          open
+          onOpenChange={() => {}}
+          projectSlug="reach"
+          event={secretEvent}
+          onUpdated={() => {}}
+          onDeleted={onDeleted}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: 'Delete "Founding of Saltmere"?',
+      });
+      return { dialog: within(dialog), onDeleted };
+    }
+
+    it("names every kind of record the delete would show, under who would see it", async () => {
+      const ilsa = { name: "Ilsa", slug: "ilsa" };
+      const oren = { name: "Oren", slug: "oren" };
+      const impact: EventDeletionImpact = {
+        mapRegions: [
+          {
+            id: "r1",
+            name: "Marches",
+            map: { name: "Coast", slug: "coast" },
+            seenBy: "both",
+          },
+        ],
+        relationships: [
+          {
+            id: "r2",
+            label: "Sworn to",
+            source: ilsa,
+            target: oren,
+            seenBy: "both",
+          },
+        ],
+        names: [
+          { id: "n1", name: "The Gray Hand", entity: oren, seenBy: "players" },
+        ],
+        statuses: [
+          { id: "s1", status: "Exiled", entity: ilsa, seenBy: "players" },
+        ],
+        loreArticles: [
+          { id: "l1", title: "The End", slug: "the-end", seenBy: "both" },
+        ],
+        scenes: [
+          {
+            id: "c1",
+            title: null,
+            work: { title: "Book", slug: "book" },
+            seenBy: "public",
+          },
+        ],
+        plotPoints: [
+          {
+            id: "p1",
+            title: "Betrayal",
+            plotline: { name: "War", slug: "war" },
+            seenBy: "public",
+          },
+        ],
+      };
+
+      const { dialog, onDeleted } = await askToDelete(async () => impact);
+
+      const lists = await dialog.findAllByRole("list");
+      expect(
+        lists.map((list) => [
+          list.getAttribute("aria-label"),
+          within(list)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        ]),
+      ).toEqual([
+        [
+          "Players and readers of your public wiki",
+          [
+            'Borders of "Marches" on the map Coast',
+            "Relationship: Ilsa, Sworn to, Oren",
+            "Lore article: The End",
+          ],
+        ],
+        [
+          "Players",
+          ["Other name of Oren: The Gray Hand", "Status of Ilsa: Exiled"],
+        ],
+        [
+          "Readers of your public wiki",
+          ["Scene in Book: untitled", "Plot point in War: Betrayal"],
+        ],
+      ]);
+      expect(onDeleted).not.toHaveBeenCalled();
+    });
+
+    it("holds the delete back until it knows what players would see", async () => {
+      let answer = (_impact: unknown) => {};
+      const { dialog } = await askToDelete(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
+
+      await act(async () => answer(NOTHING_SHOWN));
+
+      expect(dialog.getByRole("button", { name: "Delete" })).toBeEnabled();
+      expect(dialog.queryByRole("listitem")).toBeNull();
+    });
+
+    it("says when it couldn't check, and deletes only if the writer still wants to", async () => {
+      const { dialog, onDeleted } = await askToDelete(async () => {
+        throw new Error("offline");
+      });
+      expect(await dialog.findByRole("alert")).toHaveTextContent(
+        "Loreum couldn't check what this would show",
+      );
+      expect(onDeleted).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(dialog.getByRole("button", { name: "Delete anyway" }));
+      });
+
+      expect(onDeleted.mock.calls).toEqual([["event-1"]]);
+    });
   });
 
   describe("the entities involved", () => {
