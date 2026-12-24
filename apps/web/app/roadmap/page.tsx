@@ -622,12 +622,12 @@ const phases: RoadmapPhase[] = [
         title: "Game data export",
         description:
           "Quests, conversations, and the stat sheets of characters, creatures, and items as simple JSON tables with ids that never change, ready to import into Unreal, Unity, Godot, or an engine of your own",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Export from the app",
         description: "Download your whole world as JSON or as Markdown files",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Manuscript download",

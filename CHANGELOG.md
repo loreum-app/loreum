@@ -4,6 +4,8 @@
 
 - Story facts can be a yes or no, a number, or a text, and a new page lists every fact and where it is used.
 - The new story checker finds lines nobody can reach, conditions that can never be met, and dead ends.
+- You can download quests, conversations, and character and item sheets as game data for a game engine.
+- You can download a world as Markdown files.
 
 ## [0.16.3] - 2026-12-24
 
