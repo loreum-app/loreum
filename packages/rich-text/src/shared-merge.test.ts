@@ -4,7 +4,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import * as Y from "yjs";
 import { parseMarkdown } from "./markdown.js";
 import { sectionMarker, type DraftSection } from "./section-markers.js";
-import { SECTION } from "./secret-sections.js";
+import { SECTION, makeSection } from "./secret-sections.js";
 import { outsideWriteUpdate, repairSharedDocument } from "./shared.js";
 import { FEAST, FEAST_LINE, VIAL, section } from "./test-samples.js";
 import {
@@ -37,8 +37,14 @@ const outsideWrite = (
   state: Uint8Array,
   text: string,
   sections: DraftSection[] = [],
+  live?: Uint8Array,
 ): Uint8Array =>
-  outsideWriteUpdate(state, FIELD, parseMarkdown(schema, text, sections).doc);
+  outsideWriteUpdate(
+    state,
+    FIELD,
+    parseMarkdown(schema, text, sections).doc,
+    live,
+  );
 
 /** The position just after the first occurrence of `words`. */
 function after(editor: Editor, words: string): number {
@@ -249,6 +255,60 @@ describe("an outside write while an author is typing", () => {
     },
   );
 
+  const LONG = "one two three four five six seven eight nine ten";
+
+  it.each([
+    ["near the start", "two", "nine"],
+    ["near the end", "nine", "two"],
+  ])(
+    "keeps words in place when a reference is added elsewhere in the line, %s",
+    (_, linked, typedAt) => {
+      const changed = LONG.replace(linked, `[[${linked}]]`);
+      const { text } = typeDuring(LONG, changed, typedAt, " hello");
+      expect(text).toBe(changed.replace(typedAt, `${typedAt} hello`));
+    },
+  );
+
+  it("keeps words that were not saved yet in place, wherever a reference is added", () => {
+    const words = LONG.split(" ");
+    for (const linked of words)
+      for (const typedAt of words.filter((word) => word !== linked)) {
+        const { snapshot, state } = store(LONG);
+        const { editor, shared } = join(state);
+        type(editor, typedAt, " hello");
+        const changed = LONG.replace(linked, `[[${linked}]]`);
+        const live = Y.encodeStateAsUpdate(shared);
+        Y.applyUpdate(shared, outsideWrite(state, changed, [], live));
+        expect(save(shared, snapshot).text).toBe(
+          changed.replace(typedAt, `${typedAt} hello`),
+        );
+        closeEditors();
+      }
+  }, 60_000);
+
+  it("doesn't bring back words that were deleted but not saved yet", () => {
+    const { snapshot, state } = store(LONG);
+    const { editor, shared } = join(state);
+    const end = after(editor, "ten");
+    editor.commands.deleteRange({ from: end - " ten".length, to: end });
+    const live = Y.encodeStateAsUpdate(shared);
+    const changed = LONG.replace("eight", "[[eight]]");
+    Y.applyUpdate(shared, outsideWrite(state, changed, [], live));
+    expect(save(shared, snapshot).text).toBe(changed.replace(" ten", ""));
+  });
+
+  it("keeps every word typed on both sides of a new reference before it was saved", () => {
+    const { snapshot, state } = store(LONG);
+    const { editor, shared } = join(state);
+    type(editor, "two", " hello");
+    type(editor, "nine", " there");
+    const live = Y.encodeStateAsUpdate(shared);
+    const changed = LONG.replace("five", "[[five]]");
+    Y.applyUpdate(shared, outsideWrite(state, changed, [], live));
+    const words = save(shared, snapshot).text.split(" ").sort();
+    expect(words).toEqual([...changed.split(" "), "hello", "there"].sort());
+  });
+
   it("adds an outside change once when two servers write it from one state", () => {
     const { snapshot, state } = store("One\n\nTwo");
     const { editor, shared } = join(state);
@@ -341,6 +401,37 @@ describe("two authors who edit at the same moment", () => {
       structs: [{ content: { str: "!" } }],
       ds: { clients: new Map() },
     });
+  });
+
+  it("writes the line once when both add a reference, one near each end", () => {
+    const { snapshot, state } = store("one two three four five six");
+    const [one, two] = [join(state), join(state)];
+    const add = (editor: Editor, at: string, target: string) =>
+      editor.commands.insertContentAt(after(editor, at), {
+        type: "reference",
+        attrs: { target },
+      });
+    add(one.editor, "one ", "Kael");
+    add(two.editor, "five ", "Ilsa");
+    exchange(one.shared, two.shared);
+    expect(save(one.shared, snapshot).text).toBe(
+      "one [[Kael]]two three four five [[Ilsa]]six",
+    );
+    expect(two.editor.getJSON()).toEqual(one.editor.getJSON());
+  });
+
+  it("restores the line when a new reference is undone, with what the other typed", () => {
+    const { snapshot, state } = store("one two three four");
+    const [one, two] = [join(state), join(state)];
+    one.editor.commands.insertContentAt(after(one.editor, "one "), {
+      type: "reference",
+      attrs: { target: "Kael" },
+    });
+    sync(one.shared, two.shared);
+    type(two.editor, "three", " hello");
+    sync(one.shared, two.shared);
+    one.editor.commands.undo();
+    expect(save(one.shared, snapshot).text).toBe("one two three hello four");
   });
 
   it("keeps the words of both in a text that was empty", () => {
@@ -752,7 +843,16 @@ const select = (editor: Editor, random: Random) => {
   );
 };
 
+const LEAVES = [
+  { type: "hardBreak" },
+  { type: "reference", attrs: { target: "Ilsa" } },
+];
+
 const harmless: Edit[] = [
+  (editor, random) => {
+    const { pos } = pick(random, places(editor));
+    editor.commands.insertContentAt(pos, pick(random, LEAVES));
+  },
   (editor, random) => {
     select(editor, random);
     editor.commands.toggleBold();
@@ -889,8 +989,11 @@ function run(
       const changed = pick(random, outside)(random, stored);
       // Two servers may write the same change from the same state.
       const from = Y.encodeStateAsUpdate(server);
+      // The server may have more by now than it saved.
+      if (random(2)) sync(pick(random, authors).shared, server);
+      const live = random(2) ? Y.encodeStateAsUpdate(server) : undefined;
       const [update, again] = [1, 2].map(() =>
-        outsideWrite(from, changed.text, changed.sections),
+        outsideWrite(from, changed.text, changed.sections, live),
       ) as [Uint8Array, Uint8Array];
       Y.applyUpdate(pick(random, authors).shared, again);
       // Authors may get it before what it follows, or much later.
@@ -1004,6 +1107,68 @@ describe("random edits by several authors and outside writes, in any order", () 
     }
     // Otherwise these edits no longer lead to documents that need one.
     expect(repairs).toBeGreaterThan(10);
+  }, 120_000);
+
+  it("keeps every word of one author, never outside its section, while another makes blocks, undoes and redoes", () => {
+    const at = (editor: Editor, random: Random) =>
+      editor.commands.setTextSelection(pick(random, places(editor)).pos);
+    const making: Edit[] = [
+      ...harmless,
+      (editor) => editor.commands.toggleBulletList(),
+      (editor) => editor.commands.toggleBlockquote(),
+      (editor) => editor.commands.toggleHeading({ level: 3 }),
+      (editor) => editor.commands.toggleCodeBlock(),
+      (editor) => editor.commands.insertTable({ rows: 2, cols: 2 }),
+      (editor) => editor.commands.addRowAfter(),
+      (editor) => editor.commands.addColumnBefore(),
+      (editor) => {
+        const made = makeSection(editor.state);
+        if (made) editor.view.dispatch(made);
+      },
+    ];
+    for (let seed = 501; seed <= 560; seed++) {
+      const random = randomNumbers(seed);
+      repeatClients(seed);
+      const { state } = store(START.text, START.sections);
+      const [one, two] = [join(state), join(state)];
+      const typed = new Map<string, string | null>();
+      const repair = () => {
+        sync(one.shared, two.shared);
+        const { separated } = repairSharedDocument(
+          fragmentOf(one.shared),
+          schema,
+        );
+        expect(separated, `seed ${seed}`).toEqual([]);
+        sync(one.shared, two.shared);
+      };
+      for (let round = 0; round < 12; round++) {
+        pick(random, [
+          () => {
+            at(one.editor, random);
+            pick(random, making)(one.editor, random, 0);
+          },
+          () => one.editor.commands.undo(),
+          () => one.editor.commands.undo(),
+          () => one.editor.commands.redo(),
+        ])();
+        repair();
+        const { pos, home } = pick(random, places(two.editor));
+        const word = `typed${typed.size}x`;
+        two.editor.view.dispatch(
+          two.editor.state.tr.insertText(` ${word} `, pos),
+        );
+        typed.set(word, home);
+        repair();
+      }
+      const homes = homesOf(two.shared);
+      for (const [word, home] of typed) {
+        expect(homes.has(word), `seed ${seed}: ${word}`).toBe(true);
+        if (home !== null)
+          expect(homes.get(word), `seed ${seed}: ${word}`).not.toContain(null);
+      }
+      expect(two.editor.getJSON()).toEqual(one.editor.getJSON());
+      closeEditors();
+    }
   }, 120_000);
 
   it("keeps a word typed in an equal block unless that block is deleted", () => {

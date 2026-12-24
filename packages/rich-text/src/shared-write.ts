@@ -16,6 +16,7 @@ import { MARK_ATTRIBUTES } from "./inline-marks.js";
 import { asReadBack } from "./markdown.js";
 import { gapsBetween, matchSame, type Pair } from "./sequence-matching.js";
 import { readElement, runsOf, type TextRun } from "./shared-content.js";
+import { unsavedAround, type Unsaved } from "./shared-unsaved.js";
 import { diffText, placeBefore, wordTokens } from "./text-diff.js";
 
 /*
@@ -42,6 +43,8 @@ export interface WriteOptions {
    * as a space, stay where they are.
    */
   fromMarkdown?: boolean;
+  /** What authors changed since the state that the fragment holds. */
+  unsaved?: Unsaved | null;
 }
 
 type SharedNode = XmlElement | XmlText;
@@ -52,13 +55,14 @@ interface Writer {
   schema: Schema;
   meta: BindingMetadata;
   fromMarkdown: boolean;
+  unsaved: Unsaved | null;
 }
 
 /** Makes `parent`, which must be part of a document, hold `node`'s content. */
 export function writeShared(
   parent: XmlFragment,
   node: PMNode,
-  { meta, fromMarkdown = false }: WriteOptions = {},
+  { meta, fromMarkdown = false, unsaved = null }: WriteOptions = {},
 ): void {
   const { doc } = parent;
   if (!doc) throw new Error("The fragment must belong to a Yjs document");
@@ -69,7 +73,7 @@ export function writeShared(
     if (child instanceof XmlElement) readElement(child, schema, used.mapping);
   doc.transact((transaction) => {
     writeBlocks(
-      { doc, transaction, schema, meta: used, fromMarkdown },
+      { doc, transaction, schema, meta: used, fromMarkdown, unsaved },
       parent,
       node,
     );
@@ -356,7 +360,7 @@ function writeStretch(
     if (atom) {
       place += wantedString(runs).length;
       const at = placeBefore(edits, place);
-      [own, rest] = splitTexts(parent, rest, at - done);
+      [own, rest] = splitTexts(writer, parent, rest, at - done);
       done = at;
     }
     previous = writeTexts(parent, previous, own, runs);
@@ -365,31 +369,51 @@ function writeStretch(
   return previous;
 }
 
-/** Divides texts at a place; what follows it in one text moves to a new one. */
+/**
+ * Divides texts at a place. A character can't move to another text in Yjs, and
+ * a node can only be between two texts, so one side of a text that the place
+ * is in has to be copied and deleted. Words that someone types in that side
+ * meanwhile end up beside the other one, and two authors who both copy the
+ * same words add them twice. So the side with the fewest unsaved changes is
+ * copied, and of two without any the shorter one.
+ */
 function splitTexts(
+  { unsaved }: Writer,
   parent: XmlElement,
   texts: XmlText[],
   place: number,
 ): [XmlText[], XmlText[]] {
   let left = place;
   for (const [i, text] of texts.entries()) {
-    if (left >= text.length && (left > 0 || text.length === 0)) {
-      left -= text.length;
+    const { length } = text;
+    if (left >= length && (left > 0 || length === 0)) {
+      left -= length;
       continue;
     }
     if (left === 0) return [texts.slice(0, i), texts.slice(i)];
-    const tail: TextRun[] = [];
-    let at = 0;
-    for (const { insert, attributes } of runsOf(text)) {
-      const cut = insert.slice(Math.max(0, left - at));
-      if (cut) tail.push({ insert: cut, attributes: attributes ?? {} });
-      at += insert.length;
-    }
-    text.delete(left, text.length - left);
+    const changes = unsaved
+      ? unsavedAround(unsaved, text, left)
+      : { before: 0, after: 0 };
+    const copiesStart =
+      changes.before === changes.after
+        ? left < length - left
+        : changes.before < changes.after;
+    const [from, to] = copiesStart ? [0, left] : [left, length];
     const moved = new XmlText();
-    moved.applyDelta(tail);
-    parent.insertAfter(text, [moved]);
-    return [texts.slice(0, i + 1), [moved, ...texts.slice(i + 1)]];
+    moved.applyDelta(
+      slice(runsOf(text), from, to).map(({ insert, attributes = {} }) => ({
+        insert,
+        attributes,
+      })),
+    );
+    text.delete(from, to - from);
+    if (copiesStart) parent.insert(parent.toArray().indexOf(text), [moved]);
+    else parent.insertAfter(text, [moved]);
+    const halves = copiesStart ? [moved, text] : [text, moved];
+    return [
+      [...texts.slice(0, i), halves[0]!],
+      [halves[1]!, ...texts.slice(i + 1)],
+    ];
   }
   return [texts, []];
 }
