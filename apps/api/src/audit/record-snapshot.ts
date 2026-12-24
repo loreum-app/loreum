@@ -4,6 +4,13 @@ import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
+import {
+  removedBefore,
+  rememberReaders,
+  reportWithoutReaders,
+  type SectionRecord,
+} from "../sections/removed-sections";
+import { SECTION_SOURCE } from "../sections/section-reads";
 import { isSectionModel } from "../sections/section-text";
 import { digestsById } from "./section-digests";
 import { digestOf, excerptOf, textDigest } from "./view-text";
@@ -3144,6 +3151,14 @@ export async function restoreUpdated(
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, []);
   await assertNamesAvailable(tx, toWrite);
+  const { model, targetId } = snapshot;
+  const sectionRecord = isSectionModel(model)
+    ? { projectId, model, recordId: targetId }
+    : null;
+  const returning =
+    sectionRecord && toWrite.textSection
+      ? await rememberSections(tx, sectionRecord, toWrite.textSection)
+      : [];
 
   // Cleared before any row is written, so a card the earlier state lacks can
   // be deleted while no path leads to it.
@@ -3207,6 +3222,33 @@ export async function restoreUpdated(
   await insertRows(tx, projectId, {
     knowledgeGrant: await stillAbout(tx, keptGrants),
   });
+  if (sectionRecord) await reportWithoutReaders(tx, sectionRecord, returning);
+}
+
+/**
+ * Remembers that the secret sections an undo is about to delete had readers,
+ * so that authors are told when one comes back without them. Returns the ids
+ * of removed sections that the undo brings back.
+ */
+async function rememberSections(
+  tx: Tx,
+  record: SectionRecord,
+  rows: Row[],
+): Promise<string[]> {
+  const kept = rows.map((row) => String(row.id));
+  await rememberReaders(
+    tx,
+    record,
+    await tx.textSection.findMany({
+      where: {
+        [SECTION_SOURCE[record.model]]: record.recordId,
+        id: { notIn: kept },
+      },
+      select: { id: true, body: true },
+    }),
+    false,
+  );
+  return removedBefore(tx, record, kept);
 }
 
 /**

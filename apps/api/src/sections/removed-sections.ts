@@ -136,6 +136,36 @@ export async function reportUnshared(
   }
 }
 
+/** Those of these sections that were removed from this record before. */
+export async function removedBefore(
+  db: Db,
+  { model, recordId }: SectionRecord,
+  ids: readonly string[],
+): Promise<string[]> {
+  const rows = await db.removedSection.findMany({
+    where: { id: { in: [...ids] }, model, recordId },
+    select: { id: true },
+  });
+  return rows.map(({ id }) => id);
+}
+
+/** Lists those of these sections that exist and that nobody can read. */
+export async function reportWithoutReaders(
+  db: Db,
+  record: SectionRecord,
+  ids: readonly string[],
+): Promise<void> {
+  if (!ids.length) return;
+  await reportUnshared(
+    db,
+    record,
+    await db.textSection.findMany({
+      where: { id: { in: [...ids] }, knowledgeGrants: { none: {} } },
+      select: { id: true, field: true },
+    }),
+  );
+}
+
 /** A grant of a removed section, and when that was removed. */
 interface KeptGrant {
   grant: KnowledgeGrant;

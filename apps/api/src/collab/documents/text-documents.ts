@@ -84,6 +84,8 @@ const SWEEP_AFTER_MS = DAY_MS;
 const SWEEP_BATCH = 500;
 /** How long who could read a removed section can be put back. */
 const REMOVED_SECTIONS_KEPT_MS = 30 * DAY_MS;
+/** How long a removed section that comes back is still noticed. */
+const REMOVED_SECTIONS_KNOWN_MS = 365 * DAY_MS;
 
 /**
  * How often a text is converted again because something else changed it
@@ -365,12 +367,15 @@ export class TextDocuments extends RoomDocuments {
   }
 
   /**
-   * Empties what is kept of sections removed more than 30 days ago. The rows
-   * stay, so that a section that comes back later is still noticed. Those of
-   * a record with unsaved words are kept, which can hold a section again.
+   * Empties what is kept of sections removed more than 30 days ago, except
+   * for a record with unsaved words, which can hold a section again. The rows
+   * stay for a year, so that a section that comes back is still noticed.
    */
   private async forgetRemovedSections(now: Date): Promise<void> {
     const before = new Date(+now - REMOVED_SECTIONS_KEPT_MS);
+    await this.prisma.removedSection.deleteMany({
+      where: { removedAt: { lt: new Date(+now - REMOVED_SECTIONS_KNOWN_MS) } },
+    });
     for (let after = ""; ;) {
       const rows = await this.prisma.removedSection.findMany({
         where: { id: { gt: after } },
@@ -824,7 +829,9 @@ export class TextDocuments extends RoomDocuments {
    * Stores the live state apart from the saved text, where readers don't see
    * it. The next save that fits holds it, unless the document has another
    * epoch by now: then it can't be merged and is kept only for recovery.
-   * Resolves to whether it can still be saved.
+   * Without `unsaved`, a state that the saved one has all of is left out,
+   * such as one whose save finished meanwhile. Resolves to whether the state
+   * can still be saved.
    */
   private keep(
     room: TextRoom,
@@ -841,6 +848,7 @@ export class TextDocuments extends RoomDocuments {
         await this.keepDamaged(tx, row.id, [live]);
         return false;
       }
+      if (!unsaved && holdsAllOf(row.state, live)) return true;
       const { version } = await tx.textDocument.update({
         where: { id: row.id },
         data: {
@@ -1086,6 +1094,17 @@ function sharedTextOf(
 /** Yjs' updates as Prisma takes them. */
 function bytes(update: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(update);
+}
+
+/** Whether applying `other` to a document of `state` would change nothing. */
+function holdsAllOf(state: Uint8Array, other: Uint8Array): boolean {
+  const document = new Doc();
+  applyUpdate(document, state);
+  let changed = false;
+  document.on("update", () => (changed = true));
+  applyUpdate(document, other);
+  document.destroy();
+  return !changed;
 }
 
 function joined(states: (Uint8Array | null)[]): Uint8Array<ArrayBuffer> | null {

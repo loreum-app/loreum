@@ -1021,6 +1021,52 @@ describe("Storing texts that are written together", () => {
       await comesBackUnshared(hers);
     });
 
+    it("says that a section deleted by an undo came back without its readers", async () => {
+      const tides = await addTides(text("Open.", "Later."));
+      const hers = await open(tides);
+      await api(dana, "patch", "/lore/tides", {
+        content: withHeir,
+        sections: [{ ...heir, field: "content" }],
+      }).expect(200);
+      await eventually(() => expect(blocksOf(hers.document)).toHaveLength(3));
+      await share(heir.id);
+      const [added] = await historyOf(tides.id);
+      await api(dana, "post", `/history/${added!.id}/undo`).expect(200);
+      await eventually(() =>
+        expect(blocksOf(hers.document)).toEqual(["Open.", "Later."]),
+      );
+
+      addBlock(hers.document, section(heir.id, heir.body));
+
+      await comesBackUnshared(hers);
+    });
+
+    it("says that an undo brought back a section without its readers", async () => {
+      const mira = await fixture.join(dana, slug, "PLAYER", "Mira");
+      const tides = await addTides(withHeir, [heir]);
+      const hers = await open(tides);
+      await prisma.knowledgeGrant.create({
+        data: {
+          projectId,
+          sectionId: heir.id,
+          audience: "MEMBER",
+          memberId: mira.memberId,
+        },
+      });
+      await api(dana, "patch", "/lore/tides", {
+        content: text("Open.", "Later."),
+        sections: [{ ...heir, field: "content" }],
+      }).expect(200);
+      const [removal] = await historyOf(tides.id);
+      await api(dana, "delete", `/members/${mira.memberId}`).expect((res) =>
+        expect(res.status).toBeLessThan(300),
+      );
+
+      await api(dana, "post", `/history/${removal!.id}/undo`).expect(200);
+
+      await comesBackUnshared(hers);
+    });
+
     it("moves its readers with a section that is cut from one text and pasted in another of the record", async () => {
       const kael = (
         await api(dana, "post", "/entities", {
@@ -1421,8 +1467,34 @@ describe("Storing texts that are written together", () => {
 
       expect((await hers.tab.closed).code).toBe(1012);
       expect(await storedContent()).toBe(`${"> ".repeat(300)}deep`);
-      expect((await storedDocument()).unsavedState).not.toBeNull();
+      expect(await keptBlocks()).toEqual(["Started."]);
     });
+
+    it("keeps words that weren't saved yet apart when a form makes the text too complex", async () => {
+      const tides = await addTides("Start.");
+      const { documents, room, live } = await openDirectly(tides);
+      typeAfter(live, "Start", "ed");
+      await prisma.loreArticle.update({
+        where: { id: tides.id },
+        data: { content: `${"> ".repeat(300)}deep` },
+      });
+
+      await expect(documents.refresh(room, live)).rejects.toThrow(
+        RoomRestarted,
+      );
+
+      expect((await storedDocument()).unsavedState).not.toBeNull();
+      expect(await keptBlocks()).toEqual(["Started."]);
+    });
+
+    /** The stored document with its unsaved changes. */
+    const keptBlocks = async () => {
+      const { state, unsavedState } = await storedDocument();
+      const kept = new Y.Doc();
+      Y.applyUpdate(kept, state);
+      if (unsavedState) Y.applyUpdate(kept, unsavedState);
+      return blocksOf(kept);
+    };
   });
 
   describe("a long text", () => {
@@ -1544,6 +1616,32 @@ describe("Storing texts that are written together", () => {
       document
         .getXmlFragment(COLLAB_FRAGMENT)
         .insert(0, [new Y.XmlText("loose")]);
+
+    it("leaves nothing unsaved when a save that was running finishes while the server stops", async () => {
+      const tides = await addTides();
+      const { documents, room, live } = await openDirectly(tides);
+      typeAfter(live, "comes in", " fast");
+      const form = await heldTransaction(
+        prisma,
+        (tx) =>
+          tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`LoreArticle:${projectId}:${tides.id}`}))`,
+      );
+      const saving = documents.save(room, live, [dana.userId]);
+      await sessionsWait(prisma);
+
+      const storing = documents.storeUnsaved(room, live, [dana.userId]);
+      await sessionsWait(prisma, 2);
+      await form.commit();
+      await Promise.all([saving, storing]);
+
+      expect(await storedContent()).toBe(
+        text("The tide comes in fast.", "Boats wait."),
+      );
+      expect(await storedDocument()).toMatchObject({
+        unsavedState: null,
+        unsavedByIds: [],
+      });
+    });
 
     it("doesn't keep a stopping server from storing what was typed", async () => {
       const tides = await addTides("Start.");
@@ -1690,6 +1788,20 @@ describe("Storing texts that are written together", () => {
         expect((await putBack(text)).sections).toEqual([
           { ...heir, sharedWith: ["ALL_PLAYERS"] },
         ]);
+      });
+
+      it("deletes them after a year, whatever the record holds", async () => {
+        const { documents, live } = await removed();
+        await prisma.textDocument.updateMany({
+          data: { unsavedState: new Uint8Array(Y.encodeStateAsUpdate(live)) },
+        });
+
+        await documents.sweep(inDays(364));
+        const before = await prisma.removedSection.count();
+        await documents.sweep(inDays(366));
+
+        expect(before).toBe(1);
+        expect(await prisma.removedSection.count()).toBe(0);
       });
 
       it("deletes them with their record", async () => {

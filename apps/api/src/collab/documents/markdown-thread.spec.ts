@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { COLLAB_FRAGMENT } from "@loreum/types";
 import { MarkdownBusy, MarkdownThread } from "./markdown-thread";
@@ -127,6 +128,26 @@ describe("MarkdownThread", () => {
       reason: "too-complex",
     });
     thread.taskMs = 25_000;
+
+    await expect(thread.convert(slow, ["Dana"])).resolves.toMatchObject({
+      separated: [],
+    });
+  }, 30_000);
+
+  it("calls a text too complex only for the time its thread worked, not for what it waited for a processor", async () => {
+    thread = new MarkdownThread();
+    thread.taskMs = 300;
+    thread.waitMs = 600;
+    const starved = vi
+      .spyOn(Worker.prototype, "cpuUsage")
+      .mockResolvedValue({ user: 0, system: 0 });
+    const slow = slowTask("slow");
+    await expect(thread.convert(slow, ["Dana"])).rejects.toBeInstanceOf(
+      MarkdownBusy,
+    );
+    starved.mockRestore();
+    thread.taskMs = 25_000;
+    thread.waitMs = 60_000;
 
     await expect(thread.convert(slow, ["Dana"])).resolves.toMatchObject({
       separated: [],
