@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { Editor, type JSONContent } from "@tiptap/core";
+import { Editor, getSchema, type JSONContent } from "@tiptap/core";
 import { documentExtensions, richTextSchema } from "./schema.js";
 import {
   MARKDOWN_LIMITS,
@@ -7,7 +7,7 @@ import {
   parseMarkdown,
   serializeMarkdown,
 } from "./markdown.js";
-import { markdownSamples } from "./test-samples.js";
+import { FEAST, FEAST_LINE, markdownSamples, section } from "./test-samples.js";
 
 let editor: Editor | null = null;
 
@@ -95,6 +95,56 @@ describe("saving after an edit", () => {
     editor.commands.insertContentAt(positionAfter(editor, "One"), " two");
 
     expect(save()).toBe("One two\r\n\r\n- a\r\n- b\r\n");
+  });
+
+  it.each([
+    ["a line break in a paragraph", "One\r\ntwo\r\n", "One more\r\ntwo\r\n"],
+    ["code", "```\r\nOne\r\ntwo\r\n```", "```\r\nOne more\r\ntwo\r\n```"],
+    [
+      "a task list in a quote",
+      "> One\r\n>\r\n> - [ ] a\r\n> - [ ] b",
+      "> One more\r\n>\r\n> - [ ] a\r\n> - [ ] b",
+    ],
+    [
+      "two lists next to each other",
+      "One\r\n\r\n- a\r\n\r\n* b",
+      "One more\r\n\r\n- a\r\n\r\n* b",
+    ],
+  ])("keeps the Windows line endings of %s", (_, source, saved) => {
+    const { editor, save } = open(source);
+    editor.commands.insertContentAt(positionAfter(editor, "One"), " more");
+
+    expect(save()).toBe(saved);
+  });
+
+  it.each([
+    ["a quote", "> One\n>\n> - [ ] a\n> - [ ] b"],
+    ["a list", "1. One\n\n   - [ ] a\n   - [ ] b\n     more"],
+    ["a list in a quote", "> - One\n>\n>   - [ ] a\n>   - [ ] b"],
+  ])(
+    "writes a task list in %s without repeating the marks around it",
+    (_, source) => {
+      const { editor, save } = open(source);
+      editor.commands.insertContentAt(positionAfter(editor, "One"), " more");
+
+      expect(save()).toBe(source.replace("One", "One more"));
+    },
+  );
+
+  it("writes a table that is kept as source once with Windows line endings", () => {
+    const table = `${"|a".repeat(5000)}|\r\n${"|-".repeat(5000)}|\r\n|b|\r\n|c|\r\n|d|\r\n|e|`;
+    const snapshot = parseMarkdown(
+      richTextSchema,
+      `One\r\n\r\n${table}`,
+      null,
+      {
+        tables: true,
+      },
+    );
+    expect(snapshot.doc.child(1).type.name).toBe("markdownBlock");
+    expect(serializeMarkdown(snapshot.doc, { ...snapshot, blocks: [] })).toBe(
+      `One\r\n\r\n${table}`,
+    );
   });
 
   it("drops a deleted block and the blank lines around it", () => {
@@ -266,6 +316,40 @@ describe("writing new content", () => {
     expect(write([list("a"), list("b")])).toBe("- a\n\n* b");
   });
 
+  it.each(["bulletList", "orderedList"])(
+    "keeps a paragraph above a nested %s that starts with an empty item",
+    (type) => {
+      const item = (...content: JSONContent[]) => ({
+        type: "listItem",
+        content,
+      });
+      const written = write([
+        {
+          type: "bulletList",
+          content: [
+            item(paragraph(text("one")), {
+              type,
+              content: [item(paragraph()), item(paragraph(text("two")))],
+            }),
+          ],
+        },
+      ]);
+      const first = parseMarkdown(richTextSchema, written)
+        .doc.child(0)
+        .child(0);
+      expect(first.toJSON().content).toEqual([
+        paragraph(text("one")),
+        expect.objectContaining({
+          type,
+          content: [
+            expect.objectContaining({ content: [{ type: "paragraph" }] }),
+            expect.objectContaining({ content: [paragraph(text("two"))] }),
+          ],
+        }),
+      ]);
+    },
+  );
+
   it("writes nothing for empty paragraphs", () => {
     expect(
       write([paragraph(), paragraph(text("Only this")), paragraph()]),
@@ -430,20 +514,120 @@ describe("a very large text", () => {
     expect(serializeMarkdown(doc, snapshot)).toBe(lines(10_000, "b"));
     expect(performance.now() - start).toBeLessThan(6000);
   }, 20_000);
+});
 
-  it.each([">", "- ", "1. "])(
-    "refuses a text with %j repeated far too often, with an error that says so",
-    (marker) => {
-      const nested = (depth: number) =>
-        parseMarkdown(richTextSchema, `${marker.repeat(depth)}a`);
-      expect(() => nested(50_000)).toThrow(
-        expect.objectContaining({
-          name: "RichTextError",
-          reason: "too-complex",
-        }),
-      );
-      const { doc } = nested(MARKDOWN_LIMITS.nesting);
-      expect(doc.textContent).toBe("a");
+describe("a text with more table cells than are shown as tables", () => {
+  const { tablePipes } = MARKDOWN_LIMITS;
+  const table = (pipes: number) =>
+    `| a | b | c |\n| - | - | - |\n${Array.from({ length: Math.ceil(pipes / 4) }, (_, i) => `| d${i} | e | f |`).join("\n")}`;
+  const types = (source: string, options?: { tables: boolean }) =>
+    parseMarkdown(
+      richTextSchema,
+      source,
+      null,
+      options,
+    ).doc.content.content.map(({ type }) => type.name);
+
+  it("keeps every row as it was when a letter is typed in one", () => {
+    // Each table is small enough to be shown as one by itself.
+    const half = table(tablePipes * 0.6);
+    const source = `Before *it*\n\n${half}\n\n${half}`;
+    const { editor, save } = open(source);
+    editor.commands.insertContentAt(positionAfter(editor, "d17 "), "x ");
+    expect(save()).toBe(source.replace("| d17 ", "| d17 x "));
+  });
+
+  it("escapes only what the typed words need, never the rows", () => {
+    const source = table(tablePipes);
+    const { editor, save } = open(source);
+    editor.commands.insertContentAt(positionAfter(editor, "d17 "), "*x* ");
+    const saved = save();
+    expect(saved).toBe(source.replace("| d17 ", "| d17 \\*x\\* "));
+  });
+
+  it("decides for the text and its sections together", () => {
+    const schema = getSchema(documentExtensions({ sections: true }));
+    const half = table(tablePipes / 2);
+    const { doc, tables } = parseMarkdown(schema, `${half}\n\n${FEAST_LINE}`, [
+      section(FEAST, half),
+    ]);
+    expect(tables).toBe(false);
+    expect(doc.child(0).type.name).toBe("paragraph");
+    expect(doc.child(1).child(0).type.name).toBe("paragraph");
+  });
+
+  it("reads the text as the caller says, so that an open document keeps its tables", () => {
+    expect(types(table(100), { tables: false })).toEqual(["paragraph"]);
+    expect(types(table(tablePipes))).toEqual(["paragraph"]);
+    expect(types(table(tablePipes), { tables: true })).toEqual(["table"]);
+    expect(() =>
+      types(table(MARKDOWN_LIMITS.openTablePipes), { tables: true }),
+    ).toThrow(expect.objectContaining({ reason: "too-complex" }));
+  }, 30_000);
+});
+
+describe("a text that is nested very deeply", () => {
+  const tooComplex = expect.objectContaining({
+    name: "RichTextError",
+    reason: "too-complex",
+  });
+  const parse = (source: string) => parseMarkdown(richTextSchema, source);
+  const { nesting } = MARKDOWN_LIMITS;
+  const indented = (depth: number) =>
+    Array.from({ length: depth }, (_, i) => `${"  ".repeat(i)}- a`).join("\n");
+
+  it.each<[string, (depth: number) => string]>([
+    ["quotes", (depth) => `${">".repeat(depth)}a`],
+    ["lists on one line", (depth) => `${"- ".repeat(depth)}a`],
+    ["numbered lists on one line", (depth) => `${"1. ".repeat(depth)}a`],
+    ["lists that end in a rule", (depth) => `${"+ ".repeat(depth)}- - -`],
+    [
+      "bold and italic text",
+      (depth) => `${"*a **b ".repeat(depth / 2)}${"c** d*".repeat(depth / 2)}`,
+    ],
+    ["quotes inside a footnote", (depth) => `[^1]: ${">".repeat(depth - 1)}a`],
+  ])(
+    "opens up to the limit and is refused beyond it: %s",
+    (_, nested) => {
+      expect(() => parse(nested(nesting))).not.toThrow();
+      expect(() => parse(nested(nesting + 2))).toThrow(tooComplex);
+      const start = performance.now();
+      expect(() => parse(nested(20_000))).toThrow(tooComplex);
+      expect(performance.now() - start).toBeLessThan(3000);
     },
+    30_000,
   );
+
+  it("is refused when only the indentation shows the depth", () => {
+    expect(() => parse(indented(nesting + 1))).toThrow(tooComplex);
+    expect(() =>
+      parse(`${indented(150)}\n${"  ".repeat(150)}${"- ".repeat(100)}a`),
+    ).toThrow(tooComplex);
+  }, 30_000);
+
+  it.each([
+    ["a rule of many spaced dashes", "- ".repeat(202)],
+    ["a rule of many stars in a quote", `> ${"* ".repeat(202)}`],
+    ["a line of > in fenced code", `\`\`\`\n${">".repeat(201)}\n\`\`\``],
+    ["a line of > in indented code", `    ${">".repeat(201)}`],
+    ["a line of > in HTML", `<pre>\n${">".repeat(201)}\n</pre>`],
+    [
+      "nested stars in fenced code",
+      `\`\`\`\n${"*a ".repeat(201)}${"b* ".repeat(201)}\n\`\`\``,
+    ],
+    ["many separate words in italics", "*a* ".repeat(500)],
+    ["many stars that close nothing", "*a ".repeat(500)],
+    ["many brackets in code", `\`${"[".repeat(300)}${"]".repeat(300)}\``],
+  ])("opens and saves %s", (_, source) => {
+    const snapshot = parse(source);
+    expect(serializeMarkdown(snapshot.doc, snapshot)).toBe(source);
+  });
+
+  it("is not written, because it could not be opened again", () => {
+    const { blockquote, doc: top, paragraph } = richTextSchema.nodes;
+    let block = paragraph!.create(null, richTextSchema.text("a"));
+    for (let i = 0; i < 20_000; i++) block = blockquote!.create(null, block);
+    const doc = top!.create(null, block);
+    expect(() => serializeMarkdown(doc)).toThrow(tooComplex);
+  });
 });

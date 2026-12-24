@@ -5,6 +5,8 @@
  * text can use it without loading them.
  */
 
+import { RichTextError } from "./errors.js";
+
 /** A section of a text that is being edited. */
 export interface DraftSection {
   id: string;
@@ -15,7 +17,15 @@ export interface DraftSection {
 
 const MARKER = /^[ \t]*<!-- loreum:section ([\w-]+) -->[ \t]*$/;
 
+/** Whether a marker can hold `id`, so that the section is found again. */
+export function isSectionId(id: unknown): id is string {
+  return typeof id === "string" && /^[\w-]+$/.test(id);
+}
+
+/** Throws RichTextError for an id that couldn't be read back. */
 export function sectionMarker(id: string): string {
+  if (!isSectionId(id))
+    throw new RichTextError("damaged", "A secret section has no valid id");
   return `<!-- loreum:section ${id} -->`;
 }
 
