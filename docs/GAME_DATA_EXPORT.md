@@ -45,7 +45,7 @@ schemas/Sheet_Creatures.schema.json
 - **Rows.** `Name` is the row's id and is unique in its table, ignoring case. Every row has every column.
 - **Columns.** A column has one type in every row. No value is `null`: text and ids are `""`, numbers are `0`, and lists are `[]` when empty.
 - **References.** A column ending in `Id` or `Ids` holds the `Name` of rows in another table. The schema says which. `MergedIds` is the exception: it names facts that no longer have a row.
-- **Renaming.** Renaming a character, quest, fact, or field label changes no id and no column. Renaming one of your own types renames its sheet's table and file; the manifest's `typeId` stays the same.
+- **Renaming.** Renaming a character, quest, fact, or field label changes no id and no column, and neither does adding a field. Renaming one of your own types renames its sheet's table and file; the manifest's `typeId` stays the same.
 - **Order.** Rows are sorted by the id of the record they belong to, so two exports compare well in version control. Use `SortOrder` for the order a player sees.
 - **Text.** `Summary`, `Description`, and `Backstory` are Markdown. Links such as `[[Mira|the ferryman]]` become the words they show.
 
@@ -114,17 +114,19 @@ The columns of a sheet come from the fields you designed for the type, named aft
 
 A field whose name the table already uses gets `Field` after it, such as `NameField`. When two names would still be the same, ignoring case, a short code tells them apart, such as `HitPoints_1a2b3c4d`, and the manifest's `warnings` name each one that has a code.
 
-- **Fields.** Every field whose columns would share a name gets a code. This happens with keys that differ only in underscores or capitals, such as `hit_points` and `hitpoints`, and with a key that spells out another field's column:
+- **Fields.** A field gets its names when you add it and keeps them for good, whatever you do to its label, its place, or other fields. When another field has the plain name already, the new one gets a code. This happens with keys that differ only in underscores or capitals, such as `hit_points` and `hitpoints`, and with a key that spells out another field's column:
   - a pool `hp` and a field `hp_max`
   - a link `patron` and a field `patron_id`
   - a calculated field `initiative` and a field `initiative_text`
   - the fields `name` and `name_field`
+- **Deleted fields.** No other field gets the name of a field you deleted. A field that you add again with the same key gets its old name back.
+- **Changed types.** A field that you give another type keeps its name. Where the new type has other columns, they are named after it: a number `HitPoints` that becomes a pool has `HitPointsCurrent` and `HitPointsMax`. If you change it back, the column is `HitPoints` again.
+- **Tables.** The `<Field>` in `Sheet_<Type>_<Field>` and the columns of that table keep their names in the same way.
 - **Types.** The oldest type keeps the plain name, and only the newer ones get a code.
 
-An existing name changes in these cases:
+A sheet's name, and with it the start of the names of its table fields' tables, changes in these cases:
 
-- You add a field whose column would have the same name as an existing field's. Both columns then have a code, and so do the file and rows of a table field.
-- You remove such a field. The one that is left loses its code.
+- You rename the type.
 - You delete or rename the older of two types that share a name. The oldest one left takes the plain name.
 - You rename an older type so that it shares a newer one's name. The newer one then gets a code.
 

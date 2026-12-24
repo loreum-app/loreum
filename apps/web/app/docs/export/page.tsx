@@ -61,9 +61,10 @@ export default function ExportDocsPage() {
         Each table is a list of rows with the same columns. A row&apos;s{" "}
         <Code>Name</Code> is its id, which stays the same when you rename the
         character or quest, so a new export updates your game&apos;s data
-        without breaking links between tables. When you add a field whose column
-        would have the same name as another&apos;s, both columns get new names,
-        and <Code>manifest.json</Code> lists them under <Code>warnings</Code>.
+        without breaking links between tables. A field&apos;s column keeps its
+        name for good. When you add a field whose column would have the same
+        name as another&apos;s, the new column&apos;s name gets a short code,
+        and <Code>manifest.json</Code> lists it under <Code>warnings</Code>.
       </P>
       <DefinitionTable
         head={["Tables", "What they hold"]}

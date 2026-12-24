@@ -372,6 +372,15 @@ note and needs a maintenance window.
   - An incremental export fails for a world whose facts changed after its
     cursor. A full export works and leaves the facts out.
 
+- **Next release, names of custom fields in game data:** Expand and migrate,
+  and no maintenance window. `20270303000000_field_export_names` adds a table
+  and gives up after waiting 5 seconds for a lock, like the story facts
+  migration. `20270303000100_field_export_names_backfill` stores the name of
+  each existing field, 100 worlds at a time, and can be run again. The previous
+  release doesn't read or write the table, so what it saves can't change a name.
+  A field that it adds gets its name at the next save of its type, or the next
+  game data export, in the new release.
+
 - **0.16.0, map layers:** Expand-only migrations and no maintenance window.
   Until `MAP_LAYERS_ENABLED` is on, the API refuses to make a layer secret.
   Other changes to layers and regions work, and a layer that is already
