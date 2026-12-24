@@ -1681,6 +1681,7 @@ export class ProjectExportService {
         _count: true,
         _max: { updatedAt: true },
       }),
+      storyFactUses: await usesFingerprint(tx, projectId),
       images: await tx.image.aggregate({
         where: inProject,
         _count: true,
@@ -1714,6 +1715,22 @@ export class ProjectExportService {
     const hash = createHash("sha256").update(JSON.stringify(fingerprint));
     return `"${hash.digest("hex").slice(0, 32)}"`;
   }
+}
+
+/**
+ * Changes with any condition or outcome. They have no time of their own, and
+ * the database writes some without touching the quest or conversation. The
+ * hashes are combined in any order, so nothing is sorted.
+ */
+async function usesFingerprint(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+) {
+  const [uses] = await tx.$queryRaw<{ count: number; hash: string | null }[]>`
+    SELECT count(*)::int AS "count",
+           bit_xor(hashtextextended(u::text, 0))::text AS "hash"
+    FROM "story_fact_uses" u WHERE u."projectId" = ${projectId}`;
+  return uses;
 }
 
 /**

@@ -389,6 +389,48 @@ describe("Project export (integration)", () => {
     expect(changed.headers.etag).not.toBe(etag);
   });
 
+  it("answers a conditional export with 200 once a condition was read from words", async () => {
+    const { id: conversationId } = await prisma.conversation.create({
+      data: { projectId, name: "Talk", slug: "talk" },
+    });
+    const line = await prisma.conversationLine.create({
+      data: {
+        id: "talkline0000000000000",
+        projectId,
+        conversationId,
+        kind: "LINE",
+        text: "Hello.",
+        sortOrder: 0,
+      },
+    });
+    const fact = await prisma.storyFact.create({
+      data: {
+        projectId,
+        name: "Has the key",
+        nameKey: "has the key",
+        exportKey: "has the key",
+      },
+    });
+    const first = await exportOf("yavin-world").expect(200);
+    // As the database does for the previous release, without a history entry.
+    await prisma.storyFactUse.create({
+      data: {
+        projectId,
+        factId: fact.id,
+        operator: "EQUALS",
+        value: "true",
+        lineId: line.id,
+      },
+    });
+    await nextDay();
+
+    const again = await exportOf("yavin-world", {
+      "If-None-Match": first.headers.etag as string,
+    }).expect(200);
+
+    expect(again.body.storyFactUses).toMatchObject([{ factId: fact.id }]);
+  });
+
   it("answers a conditional export with 200 once resized copies of an image are stored", async () => {
     const first = await exportOf("yavin-world").expect(200);
     // As the variant backfill stores a copy, without a history entry.
