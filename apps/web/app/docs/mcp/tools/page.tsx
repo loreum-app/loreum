@@ -27,7 +27,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "search_project",
         access: "read",
         summary:
-          "Full-text search across entities, lore articles, timeline events, and scenes. Returns slugs and ids for the other tools.",
+          "Finds every kind of record by its names and texts, best match first, and allows for typos in names. Returns slugs and ids for the other tools.",
       },
       {
         name: "list_tags",
@@ -445,7 +445,7 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
         name: "search",
         access: "read",
         summary:
-          "The same search as search_project, in the result shape ChatGPT connectors require.",
+          "The same search as search_project over the records that fetch can open, in the result shape ChatGPT connectors require.",
       },
       {
         name: "fetch",
