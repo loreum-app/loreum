@@ -5,7 +5,11 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { countWords } from "@loreum/references";
-import type { RestorePreview, SecretSectionInput } from "@loreum/types";
+import type {
+  HistoryText,
+  RestorePreview,
+  SecretSectionInput,
+} from "@loreum/types";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -14,10 +18,17 @@ import {
   sectionFieldsOf,
   type SectionModel,
 } from "../sections/section-text";
-import { pickTexts, saveSections } from "../sections/section-writes";
-import { Visibility } from "../world-access/visibility";
+import {
+  changesSections,
+  pickTexts,
+  planAuthorSections,
+  type SectionChanges,
+  writeSectionChanges,
+} from "../sections/section-writes";
 import { AuditLedgerService } from "./audit-ledger.service";
 import type { AuditContext } from "./audit.types";
+import { fieldLabel } from "./describe-entry";
+import { exposedPassages } from "./exposed-passages";
 import {
   captureRecord,
   type LedgerModel,
@@ -39,28 +50,22 @@ interface Version {
 
 /** What restoring a version writes, read from the version and the record. */
 interface RestorePlan {
-  version: Version;
+  /** Every text the restore stores, by field. */
   texts: Record<string, string | null>;
-  sections: SectionPlan;
+  sections: SectionPlan | null;
 }
 
+/** The part of a restore that can touch the record's secret sections. */
 interface SectionPlan {
-  /** The version's sections, with the words they had then. */
-  restored: SecretSectionInput[];
-  /** Those of them the record has, with other words. */
-  reworded: SecretSectionInput[];
-  /** Those of them deleted since. */
-  returning: SecretSectionInput[];
-  /** Sections of the restored texts that the version doesn't have. */
-  removed: SecretSectionInput[];
+  model: SectionModel;
+  changes: SectionChanges;
+  /** The restored texts, as they are now. */
+  replaced: Record<string, string | null>;
+  /** The record's sections, as they are now. */
+  current: SecretSectionInput[];
+  /** Sections kept in a restored text that had them elsewhere in the version. */
+  staying: string[];
 }
-
-const NO_SECTIONS: SectionPlan = {
-  restored: [],
-  reworded: [],
-  returning: [],
-  removed: [],
-};
 
 /** Puts a record's text back to how a history entry left it. */
 @Injectable()
@@ -72,8 +77,9 @@ export class TextRestoreService {
   ) {}
 
   /**
-   * What a restore of the entry would do to the record's secret sections now.
-   * Refuses an entry that can't be restored, like restore. For authors only.
+   * What a restore of the entry would do now to the record's secret sections
+   * and to who can read their words. Refuses what restore refuses. For authors
+   * only.
    */
   async preview(projectId: string, entryId: string): Promise<RestorePreview> {
     const { targetModel, targetId } = await this.ledger.findById(
@@ -81,18 +87,12 @@ export class TextRestoreService {
       entryId,
     );
     const model = targetModel as LedgerModel;
-    const { sections } = await this.prisma.$transaction(async (tx) => {
+    const plan = await this.prisma.$transaction(async (tx) => {
       const ref = { projectId, model, targetId };
       const current = await captureRecord(tx, ref, { dependents: false });
-      return planRestore(tx, projectId, entryId, model, current);
+      return this.plan(tx, projectId, entryId, model, current);
     });
-    return {
-      sections: {
-        reworded: sections.reworded.length,
-        returning: sections.returning.length,
-        removed: sections.removed.length,
-      },
-    };
+    return previewOf(plan);
   }
 
   /**
@@ -117,19 +117,18 @@ export class TextRestoreService {
     const restoredId = await this.ledger.transact(actor, async (tx, ledger) => {
       const before = await ledger.capture(projectId, model, targetId, "update");
       // Read under the record's lock: automatic saves can extend the entry.
-      const plan = await planRestore(tx, projectId, entryId, model, before);
-      const saved = isSectionModel(model)
-        ? await this.saveSectionsOf(tx, model, plan)
-        : { texts: {}, sectionsChanged: false };
-      const stored = recordRowOf(before!);
-      const data: Record<string, unknown> = { ...plan.texts, ...saved.texts };
-      if (
-        !saved.sectionsChanged &&
-        Object.keys(data).every(
-          (field) => (data[field] ?? null) === (stored[field] ?? null),
-        )
-      ) {
-        throw new ConflictException("This version is the current text.");
+      const plan = await this.plan(tx, projectId, entryId, model, before);
+      const data: Record<string, unknown> = { ...plan.texts };
+      if (plan.sections) {
+        const { model, changes } = plan.sections;
+        await writeSectionChanges(
+          tx,
+          { projectId, model, recordId: targetId },
+          changes,
+        );
+        await tx.knowledgeGrant.deleteMany({
+          where: { sectionId: { in: reworded(changes) } },
+        });
       }
       if (model === "Scene" && "content" in data) {
         data.wordCount = countWords(String(data.content ?? ""));
@@ -147,90 +146,155 @@ export class TextRestoreService {
     return this.ledger.findById(projectId, restoredId);
   }
 
-  /** Saves the plan's sections, and returns the texts to store with them. */
-  private async saveSectionsOf(
+  /**
+   * What restoring the entry does to the record as `current` has it. The
+   * preview and the restore both follow it, so it makes every check of the
+   * restore.
+   */
+  private async plan(
+    tx: Tx,
+    projectId: string,
+    entryId: string,
+    model: LedgerModel,
+    current: RecordSnapshot | null,
+  ): Promise<RestorePlan> {
+    const version = await tx.ledgerEntry.findFirst({
+      where: { id: entryId, projectId },
+    });
+    if (!version) throw new NotFoundException("Ledger entry not found");
+    const fields = textsOfVersion(version).map((text) => text.field);
+    if (!fields.length) {
+      throw new BadRequestException(
+        "This entry changed no text that can be restored.",
+      );
+    }
+    if (!current) {
+      throw new ConflictException(
+        `This version can't be restored: the ${recordNoun(model)} no longer exists.`,
+      );
+    }
+    const view = version.afterData as Record<string, string | null>;
+    const restored = Object.fromEntries(
+      fields.map((field) => [field, view[field] ?? null]),
+    );
+    const sections = isSectionModel(model)
+      ? await this.planSections(tx, model, version, restored, current)
+      : null;
+    const texts = { ...restored, ...sections?.changes.texts };
+    const stored = recordRowOf(current);
+    if (
+      !(sections && changesSections(sections.changes)) &&
+      Object.keys(texts).every(
+        (field) => (texts[field] ?? null) === (stored[field] ?? null),
+      )
+    ) {
+      throw new ConflictException("This version is the current text.");
+    }
+    return { texts, sections };
+  }
+
+  private async planSections(
     tx: Tx,
     model: SectionModel,
-    { version, texts, sections }: RestorePlan,
-  ) {
-    const saved = await saveSections(tx, this.config, {
-      projectId: version.projectId,
-      model,
-      recordId: version.targetId,
-      sent: pickTexts(texts, sectionFieldsOf(model)),
-      // Listed without a marker in the text, a section is deleted.
-      sections: [...sections.restored, ...sections.removed].map(
-        ({ id, field, body }) => ({ id, field, body }),
-      ),
-      writer: Visibility.all(),
-    });
-    await tx.knowledgeGrant.deleteMany({
-      where: { sectionId: { in: sections.reworded.map(({ id }) => id) } },
-    });
-    return saved;
-  }
-}
-
-/** Throws when the entry has no text to restore or `current` is gone. */
-async function planRestore(
-  tx: Tx,
-  projectId: string,
-  entryId: string,
-  model: LedgerModel,
-  current: RecordSnapshot | null,
-): Promise<RestorePlan> {
-  const version = await tx.ledgerEntry.findFirst({
-    where: { id: entryId, projectId },
-  });
-  if (!version) throw new NotFoundException("Ledger entry not found");
-  const fields = textsOfVersion(version).map((text) => text.field);
-  if (!fields.length) {
-    throw new BadRequestException(
-      "This entry changed no text that can be restored.",
+    version: Version,
+    restored: Record<string, string | null>,
+    snapshot: RecordSnapshot,
+  ): Promise<SectionPlan> {
+    const fields = sectionFieldsOf(model);
+    const sent = pickTexts(restored, fields);
+    const stored = pickTexts(recordRowOf(snapshot), fields);
+    const wanted = await sectionsOfVersion(tx, model, version, sent);
+    const current = (snapshot.rows.textSection ??
+      []) as unknown as SecretSectionInput[];
+    const known = new Set(
+      Object.values(
+        pickTexts((version.afterData ?? {}) as object, fields),
+      ).flatMap(markerIds),
     );
-  }
-  if (!current) {
-    throw new ConflictException(
-      `This version can't be restored: the ${recordNoun(model)} no longer exists.`,
-    );
-  }
-  const view = version.afterData as Record<string, string | null>;
-  const texts = Object.fromEntries(
-    fields.map((field) => [field, view[field] ?? null]),
-  );
-  const sections = isSectionModel(model)
-    ? await planSections(tx, model, version, texts, current)
-    : NO_SECTIONS;
-  return { version, texts, sections };
-}
-
-async function planSections(
-  tx: Tx,
-  model: SectionModel,
-  version: Version,
-  texts: Record<string, string | null>,
-  current: RecordSnapshot,
-): Promise<SectionPlan> {
-  const sent = pickTexts(texts, sectionFieldsOf(model));
-  const restored = await sectionsOfVersion(tx, model, version, sent);
-  const stored = recordRowOf(current);
-  const rows = (current.rows.textSection ??
-    []) as unknown as SecretSectionInput[];
-  const bodies = new Map(rows.map(({ id, body }) => [id, body]));
-  const kept = new Set(restored.map((section) => section.id));
-  return {
-    restored,
-    reworded: restored.filter(
-      ({ id, body }) => bodies.has(id) && bodies.get(id) !== body,
-    ),
-    returning: restored.filter(({ id }) => !bodies.has(id)),
-    removed: rows.filter(
+    const kept = new Set(wanted.map(({ id }) => id));
+    const others = current.filter(
       ({ id, field }) =>
-        !kept.has(id) &&
-        field in sent &&
-        markerIds(stored[field] as string | null).includes(id),
-    ),
+        !kept.has(id) && field in sent && markerIds(stored[field]).includes(id),
+    );
+    const changes = await planAuthorSections(
+      tx,
+      this.config,
+      {
+        projectId: version.projectId,
+        model,
+        recordId: version.targetId,
+        // Listed without a marker in the text, a section is deleted. One that
+        // the version had in another text isn't new, so it isn't listed, and
+        // its marker stays.
+        sections: [...wanted, ...others.filter(({ id }) => !known.has(id))].map(
+          ({ id, field, body }) => ({ id, field, body }),
+        ),
+      },
+      sent,
+      stored,
+    );
+    return {
+      model,
+      changes,
+      replaced: pickTexts(stored, Object.keys(sent)),
+      current,
+      staying: others.filter(({ id }) => known.has(id)).map(({ id }) => id),
+    };
+  }
+}
+
+/** The sections that get other words. */
+function reworded({ updated }: SectionChanges): string[] {
+  return updated
+    .filter(({ from, to }) => from.body !== to.body)
+    .map(({ to }) => to.id);
+}
+
+function previewOf({ sections }: RestorePlan): RestorePreview {
+  if (!sections) {
+    return {
+      sections: { reworded: 0, returning: 0, removed: 0, staying: 0 },
+      otherTexts: [],
+      exposed: [],
+    };
+  }
+  const { model, changes, replaced, current, staying } = sections;
+  return {
+    sections: {
+      reworded: reworded(changes).length,
+      returning: changes.created.length,
+      removed: changes.deleted.length,
+      staying: staying.length,
+    },
+    otherTexts: otherTexts(model, changes, replaced),
+    exposed: [
+      ...new Set(
+        Object.entries(replaced).flatMap(([field, text]) =>
+          exposedPassages({
+            restored: changes.texts[field] ?? "",
+            current: text ?? "",
+            sections: current.map(({ body }) => body),
+          }),
+        ),
+      ),
+    ],
   };
+}
+
+/** The texts that aren't restored and lose a section to one that is. */
+function otherTexts(
+  model: SectionModel,
+  { updated }: SectionChanges,
+  replaced: Record<string, string | null>,
+): HistoryText[] {
+  const fields = updated
+    .filter(({ from, to }) => from.field !== to.field)
+    .map(({ from }) => from.field)
+    .filter((field) => !(field in replaced));
+  return [...new Set(fields)].map((field) => ({
+    field,
+    label: fieldLabel(model, field),
+  }));
 }
 
 /**

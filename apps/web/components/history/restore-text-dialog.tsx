@@ -132,6 +132,24 @@ function RestoreTextContent({
         </ul>
       )}
 
+      {preview && preview.exposed.length > 0 && (
+        <section
+          aria-label="Secret now"
+          className="rounded-md border border-destructive/50 p-3 text-sm"
+        >
+          <p className="font-medium">
+            {preview.exposed.length === 1
+              ? "This passage is in a secret section now. After the restore, everyone who can read this record will see it."
+              : "These passages are in a secret section now. After the restore, everyone who can read this record will see them."}
+          </p>
+          <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-y-auto break-words pl-5">
+            {preview.exposed.map((passage) => (
+              <li key={passage}>{passage}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -152,8 +170,8 @@ function RestoreTextContent({
 }
 
 /** What a restore does to the secret sections, one sentence for each effect. */
-function sectionEffects({ sections }: RestorePreview): string[] {
-  const { reworded, returning, removed } = sections;
+function sectionEffects({ sections, otherTexts }: RestorePreview): string[] {
+  const { reworded, returning, removed, staying } = sections;
   const count = (n: number) => `${n} secret section${n === 1 ? "" : "s"}`;
   return [
     ...(reworded
@@ -173,6 +191,17 @@ function sectionEffects({ sections }: RestorePreview): string[] {
           `${count(removed)} added since then ${removed === 1 ? "is" : "are"} removed from the text.`,
         ]
       : []),
+    ...(staying
+      ? [
+          staying === 1
+            ? `${count(1)} stays in this text, because that version had it in another one.`
+            : `${count(staying)} stay in this text, because that version had them in another one.`,
+        ]
+      : []),
+    ...otherTexts.map(
+      ({ label }) =>
+        `${label} changes too, because a secret section moves back from it.`,
+    ),
   ];
 }
 

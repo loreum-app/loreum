@@ -51,8 +51,15 @@ const RESTORE = "/projects/saltmere/history/entry1/restore";
 let restore: () => Promise<unknown>;
 let preview: () => Promise<unknown>;
 
-const sections = (reworded: number, returning: number, removed: number) => ({
-  sections: { reworded, returning, removed },
+const sections = (
+  reworded: number,
+  returning: number,
+  removed: number,
+  staying = 0,
+) => ({
+  sections: { reworded, returning, removed, staying },
+  otherTexts: [] as { field: string; label: string }[],
+  exposed: [] as string[],
 });
 
 beforeEach(() => {
@@ -168,6 +175,43 @@ it("doesn't offer to restore a version the server says it can't", async () => {
     "This version can't be restored.",
   );
   expect(restoreButton(dialog)).toBeDisabled();
+});
+
+it("names another text that changes too, and a section that stays", async () => {
+  preview = async () => ({
+    ...sections(0, 0, 0, 1),
+    otherTexts: [{ field: "backstory", label: "Backstory" }],
+  });
+  const dialog = await openDialog();
+
+  const list = await within(dialog).findByRole("list", {
+    name: "Secret sections",
+  });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "1 secret section stays in this text, because that version had it in another one.",
+    "Backstory changes too, because a secret section moves back from it.",
+  ]);
+});
+
+it("warns about each passage that is secret now and would be open again", async () => {
+  preview = async () => ({
+    ...sections(0, 0, 0),
+    exposed: ["Vela betrayed Kael."],
+  });
+  const dialog = await openDialog();
+
+  const warning = await within(dialog).findByRole("region", {
+    name: "Secret now",
+  });
+  expect(warning).toHaveTextContent(
+    "This passage is in a secret section now. After the restore, everyone who can read this record will see it.",
+  );
+  expect(warning).toHaveTextContent("Vela betrayed Kael.");
+  expect(restoreButton(dialog)).toBeEnabled();
 });
 
 it("says after an undo what wasn't shared again, until dismissed", async () => {

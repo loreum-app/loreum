@@ -132,8 +132,8 @@ export interface UndoneEntry extends HistoryEntry {
 }
 
 /**
- * GET /projects/:slug/history/:id/restore: how many of the record's secret
- * sections restoring the entry would change now.
+ * GET /projects/:slug/history/:id/restore: what restoring the entry would do
+ * now to the record's secret sections and to who can read their words.
  */
 export interface RestorePreview {
   sections: {
@@ -143,7 +143,16 @@ export interface RestorePreview {
     returning: number;
     /** Were added since, and are deleted. */
     removed: number;
+    /** Stay in the text, because the version had them in another text. */
+    staying: number;
   };
+  /** Texts the entry didn't change that lose a section to one it did. */
+  otherTexts: HistoryText[];
+  /**
+   * Passages of the restored open text that are in a secret section now.
+   * Everyone who can read the record could read them again.
+   */
+  exposed: string[];
 }
 
 export interface HistoryListResponse {

@@ -97,9 +97,17 @@ export default function ChangeHistoryDocsPage() {
         earlier words back, or that was deleted since then, is shared with
         nobody until you share it again. A section whose words stay the same
         stays shared as it is. A section you added after that version is removed
-        from the text. The confirmation says which of these will happen, and
+        from the text, and a section you moved in from another text of the
+        record stays. The confirmation says which of these will happen, and
         undoing the restore brings back the sections it replaced and whom you
         shared them with.
+      </P>
+      <P>
+        An older version can have open sentences that you have since moved into
+        a secret section. The confirmation shows those sentences, because
+        everyone who can read the record will see them after the restore. It
+        doesn&apos;t show sentences of one or two words, or ones you have
+        reworded since, so read the version before you confirm.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

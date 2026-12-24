@@ -9,7 +9,7 @@ import {
 } from "vitest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
-import type { HistoryEntry } from "@loreum/types";
+import { type HistoryEntry, SECTION_LIMITS } from "@loreum/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
@@ -76,6 +76,24 @@ describe("Restoring an older version of a text (integration)", () => {
     );
     return res.body.entries;
   }
+
+  const previewOf = (entryId: string) =>
+    api(dana, "get", `/history/${entryId}/restore`);
+  const preview = async (entryId: string) =>
+    (await previewOf(entryId).expect(200)).body;
+  /** A preview with these counts of sections, and nothing else to tell. */
+  const effects = (sections: object, more: object = {}) => ({
+    sections: {
+      reworded: 0,
+      returning: 0,
+      removed: 0,
+      staying: 0,
+      ...sections,
+    },
+    otherTexts: [],
+    exposed: [],
+    ...more,
+  });
 
   const restore = (entryId: string, session: Session = dana) =>
     api(session, "post", `/history/${entryId}/restore`);
@@ -430,13 +448,8 @@ describe("Restoring an older version of a text (integration)", () => {
 
     it("says beforehand what a restore does to the secret sections", async () => {
       const version = await withHeir();
-      const preview = async (entryId: string) =>
-        (await api(dana, "get", `/history/${entryId}/restore`).expect(200))
-          .body;
       await saveTides({ content: text("Opened.", marker("heir")) });
-      expect(await preview(version.id)).toEqual({
-        sections: { reworded: 0, returning: 0, removed: 0 },
-      });
+      expect(await preview(version.id)).toEqual(effects({}));
 
       await saveTides({
         content: text("Opened.", marker("heir"), marker("map")),
@@ -445,9 +458,9 @@ describe("Restoring an older version of a text (integration)", () => {
           { id: id("map"), field: "content", body: "The map." },
         ],
       });
-      expect(await preview(version.id)).toEqual({
-        sections: { reworded: 1, returning: 0, removed: 1 },
-      });
+      expect(await preview(version.id)).toEqual(
+        effects({ reworded: 1, removed: 1 }),
+      );
 
       await saveTides({
         content: "Open.",
@@ -456,10 +469,174 @@ describe("Restoring an older version of a text (integration)", () => {
           { id: id("map"), field: "content", body: "The map." },
         ],
       });
-      expect(await preview(version.id)).toEqual({
-        sections: { reworded: 0, returning: 1, removed: 0 },
-      });
+      expect(await preview(version.id)).toEqual(effects({ returning: 1 }));
       expect(await storedTides()).toBe("Open.");
+    });
+
+    it("names the sentences that are open again and secret now", async () => {
+      await saveTides({
+        content: text("The tide rises. Vela betrayed Kael.", marker("heir")),
+      });
+      const [version] = await historyOf(tides);
+      await saveTides({
+        content: text("The tide rises.", marker("heir")),
+        sections: [heir("Kael is the heir. Vela betrayed Kael.")],
+      });
+
+      expect(await preview(version!.id)).toEqual(
+        effects({ reworded: 1 }, { exposed: ["Vela betrayed Kael."] }),
+      );
+    });
+
+    describe("in several texts", () => {
+      const mark = (field: string) => ({
+        id: id("mark"),
+        field,
+        body: "Branded.",
+      });
+      const save = (body: object) =>
+        api(dana, "patch", "/entities/kael", body).expect(200);
+      const latest = async (kaelId: string) => (await historyOf(kaelId))[0]!.id;
+      const storedKael = () =>
+        prisma.entity.findFirstOrThrow({
+          where: { projectId, slug: "kael" },
+          select: { description: true, backstory: true },
+        });
+      let kaelId: string;
+
+      beforeEach(async () => {
+        const res = await api(dana, "post", "/entities", {
+          type: "CHARACTER",
+          name: "Kael",
+        }).expect(201);
+        kaelId = res.body.id;
+      });
+
+      it("keeps a section that the version had in another text", async () => {
+        await save({
+          backstory: text("Born at sea.", marker("mark")),
+          sections: [mark("backstory")],
+        });
+        await save({ description: "Tall." });
+        const version = await latest(kaelId);
+        await save({
+          description: text("Short.", marker("mark")),
+          backstory: "Born at sea.",
+          sections: [mark("description")],
+        });
+        await prisma.knowledgeGrant.create({
+          data: { projectId, sectionId: id("mark"), audience: "ALL_PLAYERS" },
+        });
+
+        expect(await preview(version)).toEqual(effects({ staying: 1 }));
+        await restore(version).expect(200);
+
+        const kael = await storedKael();
+        expect(kael.description).toContain("Tall.");
+        expect(kael.description).toContain(marker("mark"));
+        expect(await prisma.knowledgeGrant.count()).toBe(1);
+      });
+
+      it("says which other text a section is taken back from", async () => {
+        await save({
+          description: text("Tall.", marker("mark")),
+          sections: [mark("description")],
+        });
+        const version = await latest(kaelId);
+        await save({
+          description: "Short.",
+          backstory: text("Born at sea.", marker("mark")),
+          sections: [mark("backstory")],
+        });
+
+        expect(await preview(version)).toEqual(
+          effects(
+            {},
+            { otherTexts: [{ field: "backstory", label: "Backstory" }] },
+          ),
+        );
+        await restore(version).expect(200);
+
+        expect(await storedKael()).toEqual({
+          description: text("Tall.", marker("mark")),
+          backstory: "Born at sea.",
+        });
+      });
+    });
+
+    describe("refuses in the preview what the restore refuses", () => {
+      /** A version with the section, which was deleted since. */
+      const versionOfDeleted = async () => {
+        const version = await withHeir();
+        await saveTides({
+          content: "Open.",
+          sections: [heir("Kael is the heir.")],
+        });
+        return version.id;
+      };
+      const refusals = async (entryId: string) => {
+        const [first, second] = [
+          await previewOf(entryId),
+          await restore(entryId),
+        ];
+        expect([first.status, first.body.message]).toEqual([
+          second.status,
+          second.body.message,
+        ]);
+        return [first.status, first.body.message];
+      };
+
+      it("when secret sections are switched off", async () => {
+        const version = await versionOfDeleted();
+        process.env.SECRET_SECTIONS_ENABLED = "false";
+
+        expect(await refusals(version)).toEqual([
+          400,
+          "Secret sections can't be created on this server yet.",
+        ]);
+      });
+
+      it("when another record uses the section's id", async () => {
+        const version = await versionOfDeleted();
+        await api(dana, "post", "/lore", {
+          title: "Storms",
+          content: marker("heir"),
+          sections: [heir("Another.")],
+        }).expect(201);
+
+        expect(await refusals(version)).toEqual([
+          409,
+          `The id "${id("heir")}" is already used by a secret section in another record. Use a new id.`,
+        ]);
+      });
+
+      it("when the record would have too many sections", async () => {
+        const version = await versionOfDeleted();
+        await prisma.textSection.createMany({
+          data: Array.from({ length: SECTION_LIMITS.sections }, (_, n) => ({
+            id: id(`s${n}x`),
+            projectId,
+            loreArticleId: tides,
+            field: "content",
+            body: "More.",
+          })),
+        });
+
+        expect(await refusals(version)).toEqual([
+          400,
+          `A record can have at most ${SECTION_LIMITS.sections} secret sections.`,
+        ]);
+      });
+
+      it("when the version is the current text", async () => {
+        const version = await withHeir();
+        await saveTides({ tags: ["sea"] });
+
+        expect(await refusals(version.id)).toEqual([
+          409,
+          "This version is the current text.",
+        ]);
+      });
     });
 
     describe("shared with a character that is deleted meanwhile", () => {

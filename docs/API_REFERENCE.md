@@ -1608,19 +1608,23 @@ The response also has `notices`, one sentence for each thing the undo didn't sha
 
 #### `GET /projects/:projectSlug/history/:id/restore` - Built
 
-What restoring the entry would do to the record's secret sections now, as `{ sections: { reworded, returning, removed } }`: how many get the words they had then, how many come back after being deleted, and how many are removed because they were added since. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below, except that the version already being the current text is reported only by the `POST`.
+What restoring the entry would do now, as `{ sections: { reworded, returning, removed, staying }, otherTexts, exposed }`. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below.
+
+- `sections` counts the record's secret sections that get the words they had then, that come back after being deleted, that are removed because they were added since, and that stay in the text because the version had them in another one.
+- `otherTexts` lists, as `{ field, label }`, the texts the entry didn't change that lose a section to one it did.
+- `exposed` lists sentences of the restored open text that are in a secret section now. After the restore, everyone who can read the record can read them. Sentences of one or two words are left out.
 
 #### `POST /projects/:projectSlug/history/:id/restore` - Built
 
 Puts the texts an entry changed back to the version it left, and returns the new entry. Authors/GMs only; the route takes no body. The restore is a change like any other, so the text it replaces stays in the history and can be undone or restored in turn. Only the texts in `restorableTexts` change; the record's other fields keep their values.
 
-[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change is then shared with nobody, and so is a section that was deleted since. A section whose words stay the same stays shared as it is. A section added since is removed from the text. Undoing the restore brings back the replaced sections and whom they were shared with.
+[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change is then shared with nobody, and so is a section that was deleted since. A section whose words stay the same stays shared as it is. A section added since is removed from the text, and one that the version had in another text stays. Undoing the restore brings back the replaced sections and whom they were shared with.
 
-| Status | When                                                                                                                                          |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | The entry changed no text that can be restored.                                                                                               |
-| 404    | The history no longer has the entry, or it belongs to another world.                                                                          |
-| 409    | The version is the current text, the record no longer exists, or the history can't tell which words one of the version's secret sections had. |
+| Status | When                                                                                                                                                                                           |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The entry changed no text that can be restored, or a deleted secret section can't come back because the record has too many or the server doesn't allow new ones yet.                          |
+| 404    | The history no longer has the entry, or it belongs to another world.                                                                                                                           |
+| 409    | The version is the current text, the record no longer exists, another record uses the id of a deleted section, or the history can't tell which words one of the version's secret sections had. |
 
 ---
 
