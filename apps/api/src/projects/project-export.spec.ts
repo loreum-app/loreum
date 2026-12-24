@@ -257,6 +257,7 @@ describe("Project export (integration)", () => {
       [
         "format",
         "version",
+        "containsSecrets",
         "exportedAt",
         "since",
         "cursor",

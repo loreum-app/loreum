@@ -38,6 +38,7 @@ import { UpdateProjectDto } from "./dto/update-project.dto";
 import { UpdateWorldCreditDto } from "./dto/update-world-credit.dto";
 import { SearchQueryDto } from "./dto/search-query.dto";
 import { ExportImageLinksDto } from "./dto/export-image-links.dto";
+import { GameDataExportQueryDto } from "./dto/game-data-export-query.dto";
 import { Viewer, WorldAccess } from "../world-access/world-access.decorator";
 import { WorldAccessGuard } from "../world-access/world-access.guard";
 import type { WorldViewer } from "../world-access/world-viewer";
@@ -87,12 +88,65 @@ export class ProjectsController {
     @Res() res: Response,
   ) {
     const { project } = viewer;
-    this.metrics.exports.inc();
-    void this.abuse.record("export", trackerOf(req));
+    this.countExport(req);
 
     await this.exportService.write(
       project.id,
       { caller: user.id, since, ifNoneMatch: req.headers["if-none-match"] },
+      res,
+    );
+  }
+
+  private countExport(req: Request) {
+    this.metrics.exports.inc();
+    void this.abuse.record("export", trackerOf(req));
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/markdown")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a project as Markdown files in a ZIP archive, secrets included",
+  })
+  async exportMarkdown(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    this.countExport(req);
+    await this.exportService.writeArchive(
+      viewer.project.id,
+      { format: "markdown", caller: user.id, secrets: true },
+      res,
+    );
+  }
+
+  @WorldAccess("admin")
+  @UseGuards(WorldAccessGuard)
+  @Get(":slug/export/game-data")
+  @Throttle(THROTTLE_TIERS.export)
+  @ApiOperation({
+    summary:
+      "Download a project's quests, conversations, and sheets as JSON tables for a game engine, in a ZIP archive",
+  })
+  async exportGameData(
+    @User() user: AuthUser,
+    @Viewer() viewer: WorldViewer,
+    @Query() query: GameDataExportQueryDto,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    this.countExport(req);
+    await this.exportService.writeArchive(
+      viewer.project.id,
+      {
+        format: "game-data",
+        caller: user.id,
+        secrets: query.secrets !== "omit",
+      },
       res,
     );
   }

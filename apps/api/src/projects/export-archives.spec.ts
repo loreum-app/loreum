@@ -1,0 +1,801 @@
+import type { INestApplication } from "@nestjs/common";
+import type { TestingModule } from "@nestjs/testing";
+import { strFromU8, unzipSync } from "fflate";
+import request from "supertest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { PrismaService } from "../prisma/prisma.service";
+import { SharedRedis } from "../redis/shared-redis";
+import {
+  cleanDatabase,
+  createAuthenticatedUser,
+  createTestApp,
+} from "../test/helpers";
+import { clientId } from "../test/quest-world";
+import { MAX_ARCHIVE_STARTS } from "./project-export.service";
+
+type Row = Record<string, unknown> & { Name: string };
+
+describe("Markdown and game data exports (integration)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let module: TestingModule;
+  let owner: { id: string; cookie: string };
+  let projectId: string;
+  /** Record ids by slug. */
+  let ids: Record<string, string>;
+
+  beforeAll(async () => {
+    // Members and secret records exist only while collaboration is on.
+    process.env.COLLABORATION_ENABLED = "true";
+    ({ app, prisma, module } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await cleanDatabase(prisma);
+    await app.close();
+  });
+
+  async function signIn(email: string) {
+    const auth = await createAuthenticatedUser(prisma, module, { email });
+    return { id: auth.user.id, cookie: auth.cookie };
+  }
+
+  function get(path: string, cookie = owner.cookie) {
+    return request(app.getHttpServer())
+      .get(`/v1/projects/saltmere/export/${path}`)
+      .set("Cookie", cookie)
+      .buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => done(null, Buffer.concat(chunks)));
+      });
+  }
+
+  async function files(path: string): Promise<Record<string, string>> {
+    const res = await get(path).expect(200);
+    return Object.fromEntries(
+      Object.entries(unzipSync(res.body as Buffer)).map(([name, data]) => [
+        name,
+        strFromU8(data),
+      ]),
+    );
+  }
+
+  const table = (archive: Record<string, string>, name: string) =>
+    JSON.parse(archive[`tables/${name}.json`] ?? "[]") as Row[];
+  const row = (archive: Record<string, string>, name: string, id: string) =>
+    table(archive, name).find((candidate) => candidate.Name === id);
+
+  async function entity(
+    type: "CHARACTER" | "LOCATION" | "ITEM",
+    slug: string,
+    data: object,
+  ) {
+    const created = await prisma.entity.create({
+      data: { projectId, type, slug, name: slug, ...data },
+    });
+    ids[slug] = created.id;
+    return created.id;
+  }
+
+  /**
+   * Saltmere: Mira gives a quest that branches at a conversation with the
+   * secret Drowned King. Creatures have a sheet with every kind of field.
+   */
+  beforeEach(async () => {
+    await cleanDatabase(prisma);
+    owner = await signIn("owner@example.com");
+    ids = {};
+    const project = await prisma.project.create({
+      data: {
+        name: "Saltmere",
+        slug: "saltmere",
+        ownerId: owner.id,
+        kind: "VIDEO_GAME",
+      },
+    });
+    projectId = project.id;
+
+    await prisma.entityFieldSchema.create({
+      data: {
+        projectId,
+        entityType: "CHARACTER",
+        fieldSchema: [
+          { key: "strength", label: "Strength", type: "number" },
+          {
+            key: "strength_modifier",
+            label: "Strength modifier",
+            type: "calculated",
+            formula: "floor((strength - 10) / 2)",
+            format: "signed",
+          },
+          { key: "patron", label: "Patron", type: "entity_ref" },
+        ],
+      },
+    });
+    const creatures = await prisma.itemType.create({
+      data: {
+        projectId,
+        name: "Creatures",
+        slug: "creatures",
+        fieldSchema: [
+          { key: "hit_points", label: "Hit points", type: "pool" },
+          { key: "armored", label: "Armored", type: "boolean" },
+          {
+            key: "habitats",
+            label: "Habitats",
+            type: "multi_select",
+            options: ["Marsh", "Sea"],
+          },
+          { key: "speed", label: "Speed", type: "number", unit: "m" },
+          {
+            key: "attacks",
+            label: "Attacks",
+            type: "table",
+            columns: [
+              { key: "attack", label: "Attack", type: "text" },
+              { key: "damage", label: "Damage", type: "dice" },
+              { key: "bonus", label: "Bonus", type: "number" },
+            ],
+          },
+        ],
+      },
+    });
+    await entity("CHARACTER", "drowned-king", {
+      name: "The Drowned King",
+      secret: true,
+      character: { create: {} },
+    });
+    await entity("CHARACTER", "mira", {
+      name: "Mira",
+      summary: "Runs the [[Location:Ferry House|ferry]].",
+      description: "Tall.\n\n<!-- loreum:section sectionmira000000000 -->",
+      secrets: "Serves the king.",
+      notes: "Hoarse voice.",
+      character: {
+        create: {
+          species: "Human",
+          customFields: { strength: 7, patron: ids["drowned-king"] },
+        },
+      },
+    });
+    await prisma.textSection.create({
+      data: {
+        id: "sectionmira000000000",
+        projectId,
+        entityId: ids.mira,
+        field: "description",
+        body: "She has gills.",
+      },
+    });
+    await entity("ITEM", "eel", {
+      name: "Marsh eel",
+      item: {
+        create: {
+          itemTypeId: creatures.id,
+          fields: {
+            hit_points: { current: 9, max: 12 },
+            armored: false,
+            habitats: ["Marsh", "Sea"],
+            speed: "fast",
+            attacks: [
+              {
+                id: "rbite",
+                cells: { attack: "Bite", damage: "1d6", bonus: 2 },
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const conversation = await prisma.conversation.create({
+      data: { projectId, name: "At the pier", slug: "at-the-pier" },
+    });
+    const line = (id: string, data: object) =>
+      prisma.conversationLine.create({
+        data: {
+          id: clientId(id),
+          projectId,
+          conversationId: conversation.id,
+          kind: "LINE",
+          ...data,
+        },
+      });
+    await line("open", {
+      text: "You came.",
+      speakerId: ids["drowned-king"],
+    });
+    await line("agree", {
+      kind: "REPLY",
+      parentId: clientId("open"),
+      text: "I'll help.",
+      onlyIf: ["Met Mira"],
+      makesTrue: ["Swore to the king"],
+    });
+    await line("refuse", {
+      kind: "REPLY",
+      parentId: clientId("open"),
+      sortOrder: 1,
+      text: "Never.",
+      onlyIf: ["Persuasion 14 or higher"],
+    });
+    await line("sworn", {
+      kind: "ENDING",
+      parentId: clientId("agree"),
+      text: "Sworn",
+    });
+    ids.conversation = conversation.id;
+
+    const quest = await prisma.quest.create({
+      data: {
+        projectId,
+        name: "The last ferry",
+        slug: "the-last-ferry",
+        summary: "Cross the water.",
+        notes: "The king is the ferryman.",
+        reward: "20 silver",
+        giverId: ids.mira,
+      },
+    });
+    ids.quest = quest.id;
+    const card = (id: string, data: object, y: number) =>
+      prisma.questNode.create({
+        data: {
+          id: clientId(id),
+          projectId,
+          questId: quest.id,
+          kind: "STEP",
+          x: 0,
+          y,
+          ...data,
+        },
+      });
+    await card("arrive", { title: "Arrive", makesTrue: ["met mira"] }, 0);
+    await card(
+      "talk",
+      { kind: "CONVERSATION", conversationId: conversation.id },
+      100,
+    );
+    await card("done", { kind: "ENDING", title: "Across" }, 200);
+    await prisma.questPath.createMany({
+      data: [
+        {
+          id: clientId("pathone"),
+          projectId,
+          questId: quest.id,
+          fromNodeId: clientId("arrive"),
+          toNodeId: clientId("talk"),
+        },
+        {
+          id: clientId("pathtwo"),
+          projectId,
+          questId: quest.id,
+          fromNodeId: clientId("talk"),
+          toNodeId: clientId("done"),
+          endingLineId: clientId("sworn"),
+        },
+      ],
+    });
+  });
+
+  describe("game data", () => {
+    it("lists its tables in the manifest, each with a schema and the rows it says", async () => {
+      const archive = await files("game-data");
+      const manifest = JSON.parse(archive["manifest.json"]!);
+
+      expect(manifest).toMatchObject({
+        format: "loreum-game-data",
+        version: 1,
+        world: { id: projectId, name: "Saltmere", slug: "saltmere" },
+        containsSecrets: true,
+      });
+      expect(
+        manifest.tables.map(
+          (entry: { name: string; rows: number }) =>
+            [entry.name, entry.rows] as const,
+        ),
+      ).toEqual([
+        ["Quests", 1],
+        ["QuestSteps", 3],
+        ["QuestPaths", 2],
+        ["Conversations", 1],
+        ["ConversationLines", 4],
+        ["Conditions", 2],
+        ["Outcomes", 2],
+        ["Facts", 3],
+        ["Records", 3],
+        ["Fields", 12],
+        ["Sheet_Characters", 2],
+        ["Sheet_Creatures", 1],
+        ["Sheet_Creatures_Attacks", 1],
+      ]);
+      expect(Object.keys(archive).sort()).toEqual(
+        [
+          "manifest.json",
+          ...manifest.tables.flatMap(
+            (entry: { file: string; schema: string }) => [
+              entry.file,
+              entry.schema,
+            ],
+          ),
+        ].sort(),
+      );
+    });
+
+    it("gives every row every column its schema names, and never null", async () => {
+      const archive = await files("game-data");
+      const manifest = JSON.parse(archive["manifest.json"]!);
+
+      for (const { name, schema } of manifest.tables) {
+        const { required } = JSON.parse(archive[schema]!).items;
+        for (const tableRow of table(archive, name)) {
+          expect(Object.keys(tableRow)).toEqual(required);
+          expect(Object.values(tableRow)).not.toContain(null);
+        }
+      }
+    });
+
+    it("writes a quest's steps and paths, naming a conversation's paths by its endings", async () => {
+      const archive = await files("game-data");
+
+      expect(table(archive, "Quests")).toEqual([
+        {
+          Name: ids.quest,
+          DisplayName: "The last ferry",
+          Summary: "Cross the water.",
+          Status: "Planned",
+          GiverId: ids.mira,
+          LocationId: "",
+          Reward: "20 silver",
+          RecommendedLevel: "",
+          StartStepIds: [clientId("arrive")],
+          Notes: "The king is the ferryman.",
+        },
+      ]);
+      expect(row(archive, "QuestSteps", clientId("talk"))).toEqual({
+        Name: clientId("talk"),
+        QuestId: ids.quest,
+        Kind: "Conversation",
+        DisplayName: "At the pier",
+        Description: "",
+        LocationId: "",
+        CharacterIds: [],
+        ConversationId: ids.conversation,
+        OutcomeIds: [],
+      });
+      expect(
+        row(archive, "QuestPaths", `${clientId("talk")}_${clientId("sworn")}`),
+      ).toEqual({
+        Name: `${clientId("talk")}_${clientId("sworn")}`,
+        QuestId: ids.quest,
+        FromStepId: clientId("talk"),
+        ToStepId: clientId("done"),
+        SortOrder: 0,
+        Label: "Sworn",
+        EndingLineId: clientId("sworn"),
+        ConditionIds: [],
+        OutcomeIds: [],
+      });
+    });
+
+    it("writes a conversation's lines with what follows each", async () => {
+      const archive = await files("game-data");
+
+      expect(table(archive, "Conversations")).toMatchObject([
+        { Name: ids.conversation, StartLineIds: [clientId("open")] },
+      ]);
+      expect(row(archive, "ConversationLines", clientId("open"))).toEqual({
+        Name: clientId("open"),
+        ConversationId: ids.conversation,
+        ParentId: "",
+        SortOrder: 0,
+        Kind: "Line",
+        Text: "You came.",
+        SpeakerId: ids["drowned-king"],
+        SpeakerLeftOut: false,
+        Direction: "",
+        GoesToId: "",
+        Difficulty: "",
+        Outcome: "None",
+        NextLineIds: [clientId("agree"), clientId("refuse")],
+        ConditionIds: [],
+        OutcomeIds: [],
+      });
+    });
+
+    it("writes conditions and outcomes as rows about typed facts, one fact for each phrase", async () => {
+      const archive = await files("game-data");
+
+      expect(row(archive, "Facts", "met_mira")).toEqual({
+        Name: "met_mira",
+        DisplayName: "met mira",
+        Type: "Boolean",
+        DefaultValue: "false",
+        SetByStory: true,
+      });
+      expect(
+        table(archive, "Facts")
+          .filter((fact) => !fact.SetByStory)
+          .map((fact) => fact.DisplayName),
+      ).toEqual(["Persuasion 14 or higher"]);
+      const agree = row(archive, "ConversationLines", clientId("agree"))!;
+      expect(agree.ConditionIds).toEqual([`${clientId("agree")}_if_met_mira`]);
+      expect(
+        row(archive, "Conditions", `${clientId("agree")}_if_met_mira`),
+      ).toEqual({
+        Name: `${clientId("agree")}_if_met_mira`,
+        OwnerTable: "ConversationLines",
+        OwnerId: clientId("agree"),
+        SortOrder: 0,
+        FactId: "met_mira",
+        Operator: "Equals",
+        Value: "true",
+      });
+      expect(
+        row(archive, "Outcomes", `${clientId("arrive")}_then_met_mira`),
+      ).toMatchObject({
+        OwnerTable: "QuestSteps",
+        FactId: "met_mira",
+        Operator: "Set",
+        Value: "true",
+      });
+    });
+
+    it("writes sheets with a typed column per field and a table for each table on them", async () => {
+      const archive = await files("game-data");
+
+      expect(row(archive, "Sheet_Characters", ids.mira!)).toEqual({
+        Name: ids.mira,
+        DisplayName: "Mira",
+        Kind: "",
+        Species: "Human",
+        Age: "",
+        Role: "",
+        Gender: "",
+        Pronouns: "",
+        Unset: ["Age", "Role", "Gender", "Pronouns"],
+        Strength: 7,
+        StrengthModifier: -2,
+        StrengthModifierText: "\u22122",
+        PatronId: ids["drowned-king"],
+      });
+      expect(table(archive, "Sheet_Creatures")).toEqual([
+        {
+          Name: ids.eel,
+          DisplayName: "Marsh eel",
+          Kind: "",
+          Unset: ["Speed"],
+          HitPointsCurrent: 9,
+          HitPointsMax: 12,
+          Armored: false,
+          Habitats: ["Marsh", "Sea"],
+          Speed: 0,
+        },
+      ]);
+      expect(table(archive, "Sheet_Creatures_Attacks")).toEqual([
+        {
+          Name: `${ids.eel}_rbite`,
+          RecordId: ids.eel,
+          SortOrder: 0,
+          Unset: [],
+          Attack: "Bite",
+          Damage: "1d6",
+          Bonus: 2,
+        },
+      ]);
+      expect(JSON.parse(archive["manifest.json"]!).warnings).toEqual([
+        {
+          table: "Sheet_Creatures",
+          row: ids.eel,
+          column: "Speed",
+          message: "The stored value isn't a number.",
+        },
+      ]);
+    });
+
+    it("keeps every id when records are renamed", async () => {
+      const before = await files("game-data");
+      await prisma.entity.update({
+        where: { id: ids.mira },
+        data: { name: "Mirabel", slug: "mirabel" },
+      });
+      await prisma.quest.update({
+        where: { id: ids.quest },
+        data: { name: "The first ferry", slug: "the-first-ferry" },
+      });
+
+      const after = await files("game-data");
+
+      const rowIds = (archive: Record<string, string>) =>
+        Object.keys(archive)
+          .filter((name) => name.startsWith("tables/"))
+          .map((name) => [
+            name,
+            (JSON.parse(archive[name]!) as Row[]).map((r) => r.Name),
+          ]);
+      expect(rowIds(after)).toEqual(rowIds(before));
+      expect(row(after, "Records", ids.mira!)!.DisplayName).toBe("Mirabel");
+    });
+
+    it("leaves out secret records, secret text, and notes when asked, and names none of them", async () => {
+      const archive = await files("game-data?secrets=omit");
+
+      expect(JSON.parse(archive["manifest.json"]!).containsSecrets).toBe(false);
+      expect(row(archive, "Records", ids.mira!)).toMatchObject({
+        Summary: "Runs the ferry.",
+        Description: "Tall.",
+        Secrets: "",
+        Notes: "",
+      });
+      expect(row(archive, "ConversationLines", clientId("open"))).toMatchObject(
+        {
+          Text: "You came.",
+          SpeakerId: "",
+          SpeakerLeftOut: true,
+        },
+      );
+      expect(row(archive, "Sheet_Characters", ids.mira!)).toMatchObject({
+        PatronId: "",
+      });
+      const everything = Object.values(archive).join("\n");
+      for (const secret of [
+        ids["drowned-king"]!,
+        "The Drowned King",
+        "gills",
+        "Serves the king",
+        "Hoarse",
+        "The king is the ferryman",
+      ]) {
+        expect(everything).not.toContain(secret);
+      }
+    });
+
+    it("refuses a secrets value it doesn't know", async () => {
+      await get("game-data?secrets=none").expect(400);
+    });
+
+    it("exports an empty world as a manifest alone", async () => {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { slug: "old" },
+      });
+      await prisma.project.create({
+        data: { name: "Saltmere", slug: "saltmere", ownerId: owner.id },
+      });
+
+      const archive = await files("game-data");
+
+      expect(Object.keys(archive)).toEqual(["manifest.json"]);
+    });
+
+    it("exports more records than one page of rows", async () => {
+      await prisma.entity.createMany({
+        data: Array.from({ length: 450 }, (_, i) => ({
+          projectId,
+          type: "LOCATION" as const,
+          name: `Isle ${i}`,
+          slug: `isle-${i}`,
+        })),
+      });
+
+      const archive = await files("game-data");
+
+      const records = table(archive, "Records");
+      expect(records).toHaveLength(453);
+      expect(new Set(records.map((record) => record.Name)).size).toBe(453);
+      expect(table(archive, "Sheet_Locations")).toHaveLength(450);
+    });
+  });
+
+  describe("Markdown", () => {
+    it("writes a file for each record, with its secrets marked", async () => {
+      const archive = await files("markdown");
+
+      expect(Object.keys(archive).sort()).toEqual([
+        "README.md",
+        "characters/drowned-king.md",
+        "characters/mira.md",
+        "conversations/at-the-pier.md",
+        "quests/the-last-ferry.md",
+        "types/creatures/eel.md",
+      ]);
+      expect(archive["README.md"]).toContain("This export contains secrets.");
+      expect(archive["characters/mira.md"]).toBe(`# Mira
+
+- **Type:** Character
+- **Species:** Human
+
+Runs the ferry.
+
+## Sheet
+
+- **Strength:** 7
+- **Strength modifier:** \u22122
+- **Patron:** The Drowned King
+
+## Description
+
+Tall.
+
+She has gills.
+
+## Secrets
+
+Serves the king.
+
+## Notes
+
+Hoarse voice.
+`);
+      expect(archive["characters/drowned-king.md"]).toContain("**Secret**");
+      expect(archive["types/creatures/eel.md"]).toContain(
+        "| Attack | Damage | Bonus |\n| --- | --- | --- |\n| Bite | 1d6 | 2 |",
+      );
+    });
+
+    it("writes a quest's branches and a conversation's replies under the lines they follow", async () => {
+      const archive = await files("markdown");
+
+      expect(archive["quests/the-last-ferry.md"]).toContain(
+        "## At the pier\n\n- **Kind:** conversation\n\n- Sworn: leads to Across",
+      );
+      expect(archive["conversations/at-the-pier.md"]).toBe(`# At the pier
+
+## Lines
+
+- **The Drowned King:** You came.
+  - **Reply:** I'll help. (only if: Met Mira) (makes true: Swore to the king)
+    - **Ending:** Sworn
+  - **Reply:** Never. (only if: Persuasion 14 or higher)
+`);
+    });
+
+    it("holds the exporter's own private notes and no one else's", async () => {
+      const other = await signIn("other@example.com");
+      await prisma.memberNote.createMany({
+        data: [
+          { projectId, authorUserId: owner.id, title: "Mine", body: "Mine." },
+          { projectId, authorUserId: other.id, title: "Theirs", body: "No." },
+          {
+            projectId,
+            authorUserId: other.id,
+            title: "Shared",
+            body: "All.",
+            audience: "PARTY",
+          },
+        ],
+      });
+
+      const archive = await files("markdown");
+
+      expect(
+        Object.keys(archive)
+          .filter((name) => name.startsWith("notes/"))
+          .sort(),
+      ).toEqual(["notes/mine.md", "notes/shared.md"]);
+    });
+
+    it("writes lore, the timeline, relationships, and chapters", async () => {
+      await prisma.loreArticle.create({
+        data: {
+          projectId,
+          title: "../Tides",
+          slug: "tides",
+          content: "High twice a day. [[Mira]] knows.",
+        },
+      });
+      await prisma.timelineEvent.create({
+        data: { projectId, name: "The flood", date: "1204", sortOrder: 0 },
+      });
+      await prisma.relationship.create({
+        data: {
+          projectId,
+          sourceEntityId: ids.mira!,
+          targetEntityId: ids["drowned-king"]!,
+          label: "serves",
+          secret: true,
+        },
+      });
+      const work = await prisma.work.create({
+        data: {
+          projectId,
+          title: "Low water",
+          slug: "low-water",
+          chronologicalOrder: 1,
+          releaseOrder: 1,
+        },
+      });
+      await prisma.chapter.create({
+        data: {
+          projectId,
+          workId: work.id,
+          title: "The pier",
+          sequenceNumber: 1,
+          scenes: {
+            create: { sequenceNumber: 1, title: "Dawn", content: "Fog." },
+          },
+        },
+      });
+
+      const archive = await files("markdown");
+
+      expect(archive["lore/tides.md"]).toBe(
+        "# ../Tides\n\nHigh twice a day. Mira knows.\n",
+      );
+      expect(archive["timeline.md"]).toContain(
+        "## The flood\n\n- **Date:** 1204",
+      );
+      expect(archive["relationships.md"]).toContain(
+        "- **Mira** to **The Drowned King**: serves (secret)",
+      );
+      expect(archive["works/low-water/01-the-pier.md"]).toBe(
+        "# Chapter 1: The pier\n\n## Dawn\n\n### Text\n\nFog.\n",
+      );
+    });
+  });
+
+  describe.each(["markdown", "game-data"] as const)("%s access", (format) => {
+    it("downloads under a name made from the world's address", async () => {
+      const res = await get(format).expect(200);
+
+      expect(res.headers["content-type"]).toBe("application/zip");
+      expect(res.headers["cache-control"]).toBe("private, no-store");
+      expect(res.headers["content-disposition"]).toBe(
+        `attachment; filename="saltmere-${format}.zip"; filename*=UTF-8''saltmere-${format}.zip`,
+      );
+    });
+
+    it("refuses everyone the JSON export refuses", async () => {
+      await request(app.getHttpServer())
+        .get(`/v1/projects/saltmere/export/${format}`)
+        .expect(401);
+      const stranger = await signIn("stranger@example.com");
+      const asStranger = await get(format, stranger.cookie);
+      const jsonAsStranger = await get("", stranger.cookie);
+      expect(asStranger.status).toBe(jsonAsStranger.status);
+      expect(asStranger.status).toBeGreaterThanOrEqual(403);
+
+      const statuses: Record<string, number> = {};
+      for (const [who, member] of Object.entries({
+        player: { role: "PLAYER", isAdmin: false },
+        author: { role: "AUTHOR", isAdmin: false },
+        admin: { role: "AUTHOR", isAdmin: true },
+      } as const)) {
+        const { id, cookie } = await signIn(`${who}@example.com`);
+        await prisma.worldMember.create({
+          data: { projectId, userId: id, ...member },
+        });
+        statuses[who] = (await get(format, cookie)).status;
+      }
+      expect(statuses).toEqual({ player: 403, author: 403, admin: 200 });
+    });
+
+    it("has its own daily limit and leaves the full export's alone", async () => {
+      const now = Date.now();
+      await app
+        .get(SharedRedis)
+        .zadd(
+          `export:archive-starts:${format}:${projectId}`,
+          ...Array.from({ length: MAX_ARCHIVE_STARTS[format] }, (_, i) => [
+            now - 1000,
+            `start-${i}`,
+          ]).flat(),
+        );
+
+      const refused = await request(app.getHttpServer())
+        .get(`/v1/projects/saltmere/export/${format}`)
+        .set("Cookie", owner.cookie)
+        .expect(429);
+
+      expect(refused.body.error).toBe("download_limit_used");
+      expect(Number(refused.headers["retry-after"])).toBeGreaterThan(86_000);
+      const allowance = await request(app.getHttpServer())
+        .get("/v1/projects/saltmere/export/allowance")
+        .set("Cookie", owner.cookie)
+        .expect(200);
+      expect(allowance.body).toMatchObject({ state: "allowed", startsUsed: 0 });
+    });
+  });
+});

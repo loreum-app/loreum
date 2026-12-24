@@ -6,6 +6,7 @@ import { ProjectThemePanel } from "@/components/project-theme-panel";
 import { WorldCreditPanel } from "@/components/world-credit-panel";
 import { ConnectAiPanel } from "@/components/connect-ai-panel";
 import { ApiKeysPanel } from "@/components/api-keys-panel";
+import { ExportPanel } from "@/components/export-panel";
 import { useWorldAccess } from "@/lib/members";
 
 export default function SettingsPage() {
@@ -35,6 +36,7 @@ export default function SettingsPage() {
             <ApiKeysPanel projectSlug={params.slug} />
           </>
         )}
+        {isAdmin && <ExportPanel />}
       </div>
     </div>
   );

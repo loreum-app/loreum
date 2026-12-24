@@ -144,7 +144,7 @@ function questNode(
  * conversation that ends any other way, comes last. It is always listed while
  * the conversation has no endings, so the card can lead somewhere.
  */
-function pathsFrom(
+export function pathsFrom(
   node: QuestRow["nodes"][number],
   rows: QuestRow["paths"],
   outlines: Outlines,

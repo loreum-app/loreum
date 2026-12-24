@@ -25,7 +25,8 @@ export default function WorldsDocsPage() {
       <P>
         Each world has a name, a description, a visibility setting, and its own
         MCP URL. World-wide settings, including visibility, timeline
-        configuration, connected AI apps, and API keys, are under{" "}
+        configuration, connected AI apps, API keys, and{" "}
+        <DocLink href="/docs/export">exports</DocLink>, are under{" "}
         <Ui>Settings</Ui> in the world sidebar.
       </P>
 
