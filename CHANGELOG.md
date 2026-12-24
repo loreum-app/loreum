@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-24
+
+A corrected Compare page and an updated roadmap.
+
+### Fixes
+
+- The Compare page has current facts about World Anvil, Campfire, Notion, and Loreum.
+- The Roadmap page lists new planned features, and no longer a desktop app.
+
 ## [0.16.1] - 2026-12-23
 
 Fixes for public wiki pages.

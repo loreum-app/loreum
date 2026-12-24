@@ -562,8 +562,9 @@ const phases: RoadmapPhase[] = [
   },
   {
     version: "v0.18",
-    name: "AI and advanced",
-    description: "AI-powered features for Pro.",
+    name: "AI, search, and game stories",
+    description:
+      "AI built into the app, plus better ways to find, check, and export your work.",
     items: [
       {
         title: "Optional in-app AI",
@@ -611,17 +612,10 @@ const phases: RoadmapPhase[] = [
           "Character, name, location, and monster generators with no account required",
         status: "planned",
       },
-    ],
-  },
-  {
-    version: "v0.19",
-    name: "Platform",
-    description: "Desktop support, webhooks, and an ecosystem.",
-    items: [
       {
-        title: "Quick play controls",
+        title: "Workspace search",
         description:
-          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+          "Press Ctrl+K to search your whole world, with the best matches first, filters, and room for typos",
         status: "planned",
       },
       {
@@ -631,8 +625,63 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Offline desktop app",
-        description: "Work without internet and sync when you reconnect",
+        title: "Export from the app",
+        description: "Download your whole world as JSON or as Markdown files",
+        status: "planned",
+      },
+      {
+        title: "Manuscript download",
+        description: "Save a book or script as a Word document or an EPUB",
+        status: "planned",
+      },
+      {
+        title: "Story checker",
+        description:
+          "Find lines nobody can reach, conditions nothing makes true, and quests that can get stuck",
+        status: "planned",
+      },
+      {
+        title: "Story facts with numbers and text",
+        description:
+          "Track values such as a companion's approval, use them in conditions, and see every fact on one page",
+        status: "planned",
+      },
+    ],
+  },
+  {
+    version: "v0.19",
+    name: "Platform",
+    description:
+      "Dialogue production, imports, webhooks, and new ways to see a story.",
+    items: [
+      {
+        title: "Voice scripts and translation sheets",
+        description:
+          "One spreadsheet row for each line of dialogue, with lines that changed since the last recording or translation marked",
+        status: "planned",
+      },
+      {
+        title: "Import from other tools",
+        description:
+          "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil",
+        status: "planned",
+      },
+      {
+        title: "Unlinked names",
+        description:
+          "Find names in your text that match an entry but aren't linked to it yet",
+        status: "planned",
+      },
+      {
+        title: "Story grid",
+        description:
+          "See scenes against characters, plotlines, or places in one grid",
+        status: "planned",
+      },
+      {
+        title: "Quick play controls",
+        description:
+          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
         status: "planned",
       },
       {
@@ -656,6 +705,25 @@ const phases: RoadmapPhase[] = [
     ],
   },
   {
+    version: "v0.20",
+    name: "Calendars and families",
+    description: "Invented calendars and family trees.",
+    items: [
+      {
+        title: "Invented calendars",
+        description:
+          "Your own months, weekdays, leap days, and moons, used by every date in the world",
+        status: "planned",
+      },
+      {
+        title: "Family tree",
+        description:
+          "Parents, children, and partners drawn as a tree, from the relationships you already have",
+        status: "planned",
+      },
+    ],
+  },
+  {
     version: "Later",
     name: "No release chosen yet",
     description: "Planned, without a place in the order above.",
@@ -664,22 +732,6 @@ const phases: RoadmapPhase[] = [
         title: "Point-in-time restore",
         description:
           "Roll the whole world back to a moment in its history, with a preview first.",
-        status: "planned",
-      },
-      {
-        title: "Workspace search",
-        description:
-          "Search your whole world from one place while you work, with filters",
-        status: "planned",
-      },
-      {
-        title: "Export from the app",
-        description: "A download button, and Markdown as well as JSON",
-        status: "planned",
-      },
-      {
-        title: "Migration tools",
-        description: "Import from World Anvil, Notion, and text files",
         status: "planned",
       },
       {
