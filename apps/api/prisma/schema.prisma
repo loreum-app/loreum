@@ -2551,10 +2551,11 @@ model WorldMember {
   /// The owner chose to keep this member active while the account has more
   /// members than its plan allows (see PlanLimitsService).
   keptOverLimit Boolean      @default(false)
-  /// Joined while billing was off, so plan limits never count or touch this
-  /// membership, as with grandfathered worlds. Set when billing first starts
-  /// (PlanLimitsService.recordBillingStart) and on joining while it is off;
-  /// cleared when the member's role changes.
+  /// Plan limits never count or touch this membership, as with grandfathered
+  /// worlds. Set on players who join while billing is off, and on every
+  /// player when it first starts (PlanLimitsService.recordBillingStart);
+  /// cleared when the member's role changes. Authors/GMs have it only from
+  /// before they took seats; a new one never gets it.
   grandfathered Boolean      @default(false)
   /// Authors/GMs only: the admin rights switch.
   isAdmin       Boolean      @default(true)

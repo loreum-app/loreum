@@ -626,12 +626,14 @@ note and needs a maintenance window.
   the queue at once, since their text holds the link or code; a job that
   fails every try stays in the failed set for 30 days.
 
-  Members are grandfathered the way worlds are. Everyone who is a member
-  when the API first starts with `BILLING_ENABLED=true`, and everyone who
-  joins while it is off, never counts toward a plan's Author/GM seats or
-  players and never becomes read-only. A grandfathered member whose role
-  the owner changes counts from then on, and members who join after
-  billing has started count.
+  Players are grandfathered the way worlds are. Everyone who is a player
+  when the API first starts with `BILLING_ENABLED=true`, and every player
+  who joins while it is off, never counts toward a plan's players and never
+  becomes read-only. From 0.17.0, a new Author/GM always takes a seat, and
+  the first start with billing on doesn't change that; one already marked
+  as grandfathered by an earlier release stays so and takes none. A
+  grandfathered member whose role the owner changes counts from then on,
+  and members who join after billing has started count.
 
   After a rollback to 0.12.1, types saved with the new field types (dice,
   pool, table, calculated) are readable, but 0.12.1 refuses to save their
