@@ -2,8 +2,10 @@ import type { AnyExtension } from "@tiptap/core";
 import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import type { XmlFragment } from "yjs";
+import { Doc, applyUpdate, type XmlFragment } from "yjs";
+import { isSection } from "./block-matching.js";
 import { SECTION } from "./secret-sections.js";
+import { isSectionId } from "./section-markers.js";
 import { RichTextError } from "./errors.js";
 import { documentExtensions, type DocumentOptions } from "./schema.js";
 import {
@@ -12,6 +14,7 @@ import {
   readChildren,
 } from "./shared-content.js";
 import { SharedEditing } from "./shared-editing.js";
+import { changeInCopy } from "./shared-copy.js";
 import { writeShared } from "./shared-write.js";
 
 export { SHARED_DOCUMENT_LIMITS } from "./shared-content.js";
@@ -47,16 +50,41 @@ export function sharedDocumentExtensions({
  * Markdown. Only what differs is written, down to the words, so what other
  * authors change at the same time is kept, and a secret section's element is
  * only ever used for the section with its id. Empty paragraphs, which
- * Markdown can't hold, stay.
+ * Markdown can't hold, stay. Of equal blocks in a row the first ones stay.
  *
- * What the fragment has and `doc` doesn't is deleted. So write into a copy
- * that holds the text `doc` was changed from, and merge the update into the
- * document that authors have open. Throws RichTextError, and writes nothing,
- * when `doc` is too large to share.
+ * What the fragment has and `doc` doesn't is deleted, so use this only for a
+ * document that nobody has open, such as a new one, and outsideWriteUpdate
+ * for any other. Throws RichTextError, and writes nothing, when `doc` is too
+ * large to share.
  */
 export function writeSharedDocument(fragment: XmlFragment, doc: PMNode): void {
   assertShareable(doc);
   writeShared(fragment, doc, { keepEmptyParagraphs: true });
+}
+
+/**
+ * The update that makes a stored document hold `doc`, for a text that
+ * something other than its open document changed. `state` is the stored state
+ * and must hold the text that `doc` was changed from; merge the update into
+ * the state and into the document that authors have open.
+ *
+ * The same state and `doc` always give the same update, so merging it twice
+ * adds nothing. Two different texts written from one state give two changes
+ * that both apply, so store the merged state before anyone else can write
+ * from the old one. Throws RichTextError when `doc` is too large to share.
+ */
+export function outsideWriteUpdate(
+  state: Uint8Array,
+  field: string,
+  doc: PMNode,
+): Uint8Array {
+  assertShareable(doc);
+  const stored = new Doc();
+  applyUpdate(stored, state);
+  const key = `write ${JSON.stringify([field, doc.toJSON()])}`;
+  return changeInCopy(stored, key, (copy) =>
+    writeSharedDocument(copy.getXmlFragment(field), doc),
+  ).update;
 }
 
 /**
@@ -80,7 +108,10 @@ export function readSharedDocument(
     });
   }
   const ids = new Set<unknown>();
-  doc.forEach(({ type, attrs }) => {
+  doc.forEach((node) => {
+    const { type, attrs } = node;
+    if (isSection(node) && !isSectionId(attrs.id))
+      throw new RichTextError("damaged", "A secret section has no valid id");
     if (type.name !== SECTION) return;
     if (ids.has(attrs.id))
       throw new RichTextError("damaged", "Two secret sections have one id");

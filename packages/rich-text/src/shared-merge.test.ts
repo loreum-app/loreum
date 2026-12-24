@@ -5,15 +5,18 @@ import * as Y from "yjs";
 import { parseMarkdown } from "./markdown.js";
 import { sectionMarker, type DraftSection } from "./section-markers.js";
 import { SECTION } from "./secret-sections.js";
-import { repairSharedDocument, writeSharedDocument } from "./shared.js";
+import { outsideWriteUpdate, repairSharedDocument } from "./shared.js";
 import { FEAST, FEAST_LINE, VIAL, section } from "./test-samples.js";
 import {
   FIELD,
   closeEditors,
+  find,
   join,
   load,
+  openEditor,
   randomNumbers,
   read,
+  repeatClients,
   save,
   schema,
   store,
@@ -30,19 +33,12 @@ const VIAL_LINE = sectionMarker(VIAL);
 const fragmentOf = (shared: Y.Doc) => shared.getXmlFragment(FIELD);
 
 /** What a server merges when the stored text became `text`. */
-function outsideWrite(
+const outsideWrite = (
   state: Uint8Array,
   text: string,
   sections: DraftSection[] = [],
-): Uint8Array {
-  const server = load(state);
-  const before = Y.encodeStateVector(server);
-  writeSharedDocument(
-    fragmentOf(server),
-    parseMarkdown(schema, text, sections).doc,
-  );
-  return Y.encodeStateAsUpdate(server, before);
-}
+): Uint8Array =>
+  outsideWriteUpdate(state, FIELD, parseMarkdown(schema, text, sections).doc);
 
 /** The position just after the first occurrence of `words`. */
 function after(editor: Editor, words: string): number {
@@ -215,6 +211,15 @@ describe("an outside write while an author is typing", () => {
     expect(save(shared, snapshot).text).toBe("One\n\nhello\n\nTwo\n\nThree");
   });
 
+  it("adds an outside change once when two servers write it from one state", () => {
+    const { snapshot, state } = store("One\n\nTwo");
+    const { editor, shared } = join(state);
+    type(editor, "Two", " hello");
+    for (let server = 0; server < 2; server++)
+      Y.applyUpdate(shared, outsideWrite(state, "One\n\nNew\n\nTwo"));
+    expect(save(shared, snapshot).text).toBe("One\n\nNew\n\nTwo hello");
+  });
+
   it("changes nothing in the shared document when the text is the same", () => {
     const { state } = store("- a\n- [[b]]\n\n**c** d");
     expect(outsideWrite(state, "- a\n- [[b]]\n\n**c** d")).toEqual(
@@ -270,6 +275,240 @@ describe("two authors who edit at the same moment", () => {
   });
 });
 
+/** Deletes the node of a type at an index. */
+function deleteNode(editor: Editor, type: string, index: number) {
+  const from = find(editor, type, index);
+  const { nodeSize } = editor.state.doc.nodeAt(from)!;
+  editor.view.dispatch(editor.state.tr.delete(from, from + nodeSize));
+}
+
+/** Types at the start of the paragraph at an index. */
+const typeIn = (editor: Editor, paragraph: number, words: string) =>
+  editor.view.dispatch(
+    editor.state.tr.insertText(words, find(editor, "paragraph", paragraph) + 1),
+  );
+
+// With text after them, because the editor adds an empty line after the last
+// block of a text when that is a list or a table.
+const EMPTY_TABLE = "| a | b |\n| - | - |\n|  |  |\n|  |  |\n|  |  |\n\nEnd";
+const EMPTY_LIST = "- \n- \n- \n\nEnd";
+
+describe("blocks that hold the same", () => {
+  /** Two authors on three empty paragraphs. */
+  function emptyParagraphs() {
+    const { state } = store("Start");
+    const first = join(state);
+    for (let i = 0; i < 3; i++)
+      first.editor.commands.insertContentAt(
+        first.editor.state.doc.content.size,
+        { type: "paragraph" },
+      );
+    return [first, join(Y.encodeStateAsUpdate(first.shared))] as const;
+  }
+
+  function twoAuthors(text: string) {
+    const { state } = store(text);
+    return [join(state), join(state)] as const;
+  }
+
+  type Author = ReturnType<typeof join>;
+
+  /** Both act at once; returns the paragraphs both then have. */
+  function atOnce(
+    [one, two]: readonly [Author, Author],
+    first: (editor: Editor) => void,
+    second: (editor: Editor) => void,
+  ): string[] {
+    first(one.editor);
+    second(two.editor);
+    exchange(one.shared, two.shared);
+    expect(two.editor.getJSON()).toEqual(one.editor.getJSON());
+    const texts: string[] = [];
+    read(one.shared).descendants((node) => {
+      if (node.type.name === "paragraph") texts.push(node.textContent);
+    });
+    return texts;
+  }
+
+  it("keeps words typed in the last of three empty paragraphs when the first is deleted", () => {
+    expect(
+      atOnce(
+        emptyParagraphs(),
+        (editor) => deleteNode(editor, "paragraph", 1),
+        (editor) => typeIn(editor, 3, "hello"),
+      ),
+    ).toEqual(["Start", "", "hello"]);
+  });
+
+  it("keeps them after both authors received changes from each other", () => {
+    const authors = emptyParagraphs();
+    atOnce(
+      authors,
+      (editor) => typeIn(editor, 0, "One "),
+      (editor) =>
+        editor.commands.insertContentAt(0, [
+          { type: "paragraph" },
+          { type: "paragraph" },
+        ]),
+    );
+    expect(
+      atOnce(
+        authors,
+        (editor) => deleteNode(editor, "paragraph", 0),
+        (editor) => typeIn(editor, 1, "hello"),
+      ),
+    ).toEqual(["hello", "One Start", "", "", ""]);
+  });
+
+  it.each([0, 1, 2])(
+    "keeps words typed in the other empty list items when item %i is deleted",
+    (deleted) => {
+      for (const typed of [0, 1, 2].filter((item) => item !== deleted)) {
+        const texts = atOnce(
+          twoAuthors(EMPTY_LIST),
+          (editor) => deleteNode(editor, "listItem", deleted),
+          (editor) => typeIn(editor, typed, "hello"),
+        );
+        const expected = ["", "", "", "End"];
+        expected[typed] = "hello";
+        expected.splice(deleted, 1);
+        expect(texts).toEqual(expected);
+      }
+    },
+  );
+
+  it.each([1, 2, 3])(
+    "keeps words typed in the other rows of an empty table when row %i is deleted",
+    (deleted) => {
+      for (const typed of [1, 2, 3].filter((row) => row !== deleted)) {
+        const texts = atOnce(
+          twoAuthors(EMPTY_TABLE),
+          (editor) => deleteNode(editor, "tableRow", deleted),
+          (editor) => typeIn(editor, typed * 2 + 1, "hello"),
+        );
+        const expected = ["a", "b", "", "", "", "", "", "", "End"];
+        expected[typed * 2 + 1] = "hello";
+        expected.splice(deleted * 2, 2);
+        expect(texts).toEqual(expected);
+      }
+    },
+  );
+
+  /** Two authors on a table that one of them just inserted: 3 rows of 3. */
+  function newTable() {
+    const { state } = store("End");
+    const first = join(state);
+    first.editor.commands.setTextSelection(1);
+    first.editor.commands.insertTable({ rows: 3, cols: 3 });
+    return [first, join(Y.encodeStateAsUpdate(first.shared))] as const;
+  }
+
+  it.each<[string, (editor: Editor) => void, number]>([
+    ["the first row is deleted", (editor) => editor.commands.deleteRow(), 6],
+    [
+      "the first column is deleted",
+      (editor) => editor.commands.deleteColumn(),
+      6,
+    ],
+    ["a row is added", (editor) => editor.commands.addRowBefore(), 12],
+    ["a column is added", (editor) => editor.commands.addColumnBefore(), 12],
+  ])(
+    "keeps words typed in the last cell of a new table when %s",
+    (_, change, cells) => {
+      const texts = atOnce(
+        newTable(),
+        (editor) => {
+          editor.commands.setTextSelection(find(editor, "paragraph") + 1);
+          change(editor);
+        },
+        (editor) => typeIn(editor, 8, "hello"),
+      );
+      expect(texts).toEqual([
+        ...Array<string>(cells - 1).fill(""),
+        "hello",
+        "End",
+      ]);
+    },
+  );
+
+  it.each([
+    ["an empty list", EMPTY_LIST, "- \n- \n\nEnd", 0],
+    [
+      "an empty table",
+      EMPTY_TABLE,
+      "| a | b |\n| - | - |\n|  |  |\n|  |  |\n\nEnd",
+      3,
+    ],
+    ["equal paragraphs", "Same\n\nSame\n\nSame", "Same\n\nSame", 0],
+    [
+      "equal paragraphs before one that stays",
+      "One\n\nSame\n\nSame\n\nSame\n\nEnd",
+      "Two\n\nSame\n\nSame\n\nEnd",
+      1,
+    ],
+  ])(
+    "removes the last ones when an outside write shortens %s",
+    (_, before, changed, typed) => {
+      const { state } = store(before);
+      const { editor, shared } = join(state);
+      const update = outsideWrite(state, changed);
+      typeIn(editor, typed, "hello ");
+      Y.applyUpdate(shared, update);
+      expect(read(shared).textContent).toContain("hello ");
+    },
+  );
+
+  it("keeps words typed in an empty cell when an outside write adds a column", () => {
+    const { state } = store(EMPTY_TABLE);
+    const { editor, shared } = join(state);
+    const update = outsideWrite(
+      state,
+      "| a | b | c |\n| - | - | - |\n|  |  |  |\n|  |  |  |\n|  |  |  |\n\nEnd",
+    );
+    typeIn(editor, 5, "hello");
+    Y.applyUpdate(shared, update);
+    expect(read(shared).textContent).toBe("abchelloEnd");
+  });
+
+  it("keeps words typed in an empty item when an outside write fills the list", () => {
+    const { state } = store(EMPTY_LIST);
+    const { editor, shared } = join(state);
+    const update = outsideWrite(state, "- one\n- two\n- three\n\nEnd");
+    typeIn(editor, 0, "hello ");
+    Y.applyUpdate(shared, update);
+    expect(read(shared).textContent).toMatch(/hello/);
+  });
+});
+
+it("keeps words typed at the moment another author's editor is opened again", () => {
+  const { snapshot, state } = store("");
+  const [one, two] = [join(state), join(state)];
+  // Two texts are then next to each other in the paragraph.
+  one.editor.commands.insertContentAt(1, "one ");
+  two.editor.commands.insertContentAt(1, "two ");
+  exchange(one.shared, two.shared);
+  const saved = [one, two].map(({ editor, shared }, i) => {
+    const [reopened, other] = [
+      load(Y.encodeStateAsUpdate(shared)),
+      load(Y.encodeStateAsUpdate([two, one][i]!.shared)),
+    ];
+    // The same author, who made one of the two texts.
+    reopened.clientID = shared.clientID;
+    editor.destroy();
+    const typing = openEditor(other);
+    typing.view.dispatch(
+      typing.state.tr.insertText("hello", typing.state.doc.content.size - 1),
+    );
+    openEditor(reopened);
+    exchange(reopened, other);
+    return save(reopened, snapshot).text;
+  });
+  expect(saved).toEqual([
+    expect.stringContaining("hello"),
+    expect.stringContaining("hello"),
+  ]);
+});
+
 function pressBackspace(editor: Editor) {
   const event = new KeyboardEvent("keydown", { key: "Backspace" });
   editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, event));
@@ -289,6 +528,24 @@ const START = {
   sections: [
     section(FEAST, "The duke did it.\n\n- poison\n- wine"),
     section(VIAL, "The vial was blue."),
+  ],
+};
+
+/** Many blocks that are the same as the one before them. */
+const EQUAL = {
+  text: `Same words.\n\nSame words.\n\nSame words.\n\n- \n- \n- \n\n${FEAST_LINE}\n\n| a | b |\n| - | - |\n|  |  |\n|  |  |\n|  |  |\n\n${VIAL_LINE}\n\nEnd.`,
+  sections: [
+    section(FEAST, "Same.\n\nSame.\n\n- \n- "),
+    section(VIAL, "Same.\n\nSame."),
+  ],
+};
+
+/** Blocks that two authors who each remove a part leave empty. */
+const FRAGILE = {
+  text: `- one\n- two\n\n${FEAST_LINE}\n\n> one\n>\n> two\n\n| one |\n| - |\n| two |\n\n${VIAL_LINE}\n\nEnd.`,
+  sections: [
+    section(FEAST, "one\n\ntwo"),
+    section(VIAL, "- one\n- two\n\n1. three\n2. four"),
   ],
 };
 
@@ -393,7 +650,7 @@ const removals: typeof additions = [
   },
 ];
 
-type Edit = (editor: Editor, random: Random) => void;
+type Edit = (editor: Editor, random: Random, author: number) => void;
 
 const select = (editor: Editor, random: Random) => {
   const [one, two] = [
@@ -414,7 +671,9 @@ const harmless: Edit[] = [
   },
   (editor, random) => {
     editor.commands.setTextSelection(pick(random, places(editor)).pos);
-    editor.commands.enter();
+    // In an empty list item, Enter removes the item.
+    if (editor.state.selection.$from.parent.content.size > 0)
+      editor.commands.enter();
   },
 ];
 
@@ -440,27 +699,92 @@ const deleting: Edit[] = [
   (editor) => editor.commands.undo(),
 ];
 
+/** Edits that fit the schema, but often not together with another author's. */
+const breaking: Edit[] = [
+  // Each author removes another one of the two blocks in a list or quote.
+  (editor, random, author) => {
+    const { doc, tr } = editor.state;
+    const parts: [number, number][] = [];
+    doc.descendants((node, pos) => {
+      if (node.isTextblock || node.childCount !== 2) return;
+      const [first, second] = [node.child(0), node.child(1)];
+      const start = pos + 1 + (author % 2 ? first.nodeSize : 0);
+      parts.push([start, start + (author % 2 ? second : first).nodeSize]);
+    });
+    // Few to choose from, so that they often pick the same one.
+    if (parts.length)
+      editor.view.dispatch(tr.delete(...pick(random, parts.slice(0, 2))));
+  },
+  // Two authors who move one section both insert it.
+  (editor, random) => {
+    const { doc, tr } = editor.state;
+    let from = -1;
+    doc.forEach((node, offset) => {
+      if (node.type.name === SECTION) from = offset;
+    });
+    if (from === -1) return;
+    const moved = doc.nodeAt(from)!;
+    tr.delete(from, from + moved.nodeSize);
+    const starts = [0];
+    tr.doc.forEach((node, offset) => starts.push(offset + node.nodeSize));
+    editor.view.dispatch(tr.insert(pick(random, starts), moved));
+  },
+  (editor) => editor.commands.undo(),
+  (editor) => editor.commands.redo(),
+];
+
+const sectionsOf = (editor: Editor): [id: string, words: string][] =>
+  editor.state.doc.content.content
+    .filter(({ type }) => type.name === SECTION)
+    .map((node) => [node.attrs.id as string, node.textContent]);
+
 /** Runs one seed; returns the saved text's homes of every word typed. */
 function run(
   seed: number,
   authorCount: number,
   outside: typeof additions,
   edits: Edit[],
+  start: Text = START,
+  editsOf = 3,
 ) {
   const random = randomNumbers(seed);
-  const { snapshot, state } = store(START.text, START.sections);
+  repeatClients(seed);
+  const { snapshot, state } = store(start.text, start.sections);
   const authors = Array.from({ length: authorCount }, () => join(state));
+  let repairs = 0;
   const server = load(state);
   const typed = new Map<string, string | null>();
   const repair = (shared: Y.Doc) => {
-    const { separated } = repairSharedDocument(fragmentOf(shared), schema);
-    for (const { id, copyOf } of separated) copies.set(id, copyOf);
+    const { changed, separated } = repairSharedDocument(
+      fragmentOf(shared),
+      schema,
+    );
+    if (changed) repairs++;
+    for (const { id, copyOf } of separated)
+      if (copyOf !== null) copies.set(id, copyOf);
   };
-  // Sections that a repair gave a new id, and the one each is a copy of.
+  // Sections that got a new id, and the one each is a copy of.
   const copies = new Map<string, string>();
   for (let round = 0; round < 6; round++) {
-    for (const { editor } of authors) {
-      if (random(3) === 0) pick(random, edits)(editor, random);
+    for (const [i, author] of authors.entries()) {
+      // An author leaves the text and opens it again, with its document kept.
+      if (random(8) === 0) {
+        author.editor.destroy();
+        author.editor = openEditor(author.shared);
+      }
+      const { editor } = author;
+      // Editing waits for the repair of a damaged document.
+      if (!editor.isEditable) continue;
+      if (random(editsOf) === 0) {
+        const before = sectionsOf(editor);
+        pick(random, edits)(editor, random, i);
+        // The editor gives the second of two equal sections an id if it moves.
+        for (const [id, words] of sectionsOf(editor)) {
+          const moved = before.find(([, same]) => same === words);
+          if (moved && !before.some(([known]) => known === id))
+            copies.set(id, moved[0]);
+        }
+      }
       const { pos, home } = pick(random, places(editor));
       const word = `typed${typed.size}x`;
       const { doc, tr } = editor.state;
@@ -475,11 +799,12 @@ function run(
       repair(server);
       const stored = save(server, snapshot);
       const changed = pick(random, outside)(random, stored);
-      const update = outsideWrite(
-        Y.encodeStateAsUpdate(server),
-        changed.text,
-        changed.sections,
-      );
+      // Two servers may write the same change from the same state.
+      const from = Y.encodeStateAsUpdate(server);
+      const [update, again] = [1, 2].map(() =>
+        outsideWrite(from, changed.text, changed.sections),
+      ) as [Uint8Array, Uint8Array];
+      Y.applyUpdate(pick(random, authors).shared, again);
       // Authors may get it before what it follows, or much later.
       const receiver = pick(random, [server, ...authors.map((a) => a.shared)]);
       Y.applyUpdate(receiver, update);
@@ -512,6 +837,7 @@ function run(
   return {
     typed: new Map([...typed].map(([word, home]) => [word, original(home)])),
     homes: new Map(homes),
+    repairs,
   };
 }
 
@@ -543,4 +869,116 @@ describe("random edits by several authors and outside writes, in any order", () 
       closeEditors();
     }
   }, 120_000);
+
+  it("does both in a text with many equal blocks", () => {
+    for (let seed = 201; seed <= 230; seed++) {
+      const kept = run(seed, 2, additions, harmless, EQUAL);
+      for (const [word, home] of kept.typed)
+        expect(kept.homes.get(word), `seed ${seed}: ${word}`).toEqual(
+          new Set([home]),
+        );
+      closeEditors();
+      const { typed, homes } = run(
+        seed,
+        2,
+        [...additions, ...removals],
+        [...harmless, ...deleting],
+        EQUAL,
+      );
+      for (const [word, found] of homes)
+        expect(found, `seed ${seed}: ${word}`).toEqual(
+          new Set([typed.get(word)]),
+        );
+      closeEditors();
+    }
+  }, 120_000);
+
+  it("never moves a word to another section while authors break, undo and redo", () => {
+    let repairs = 0;
+    for (let seed = 301; seed <= 350; seed++) {
+      const result = run(
+        seed,
+        2 + (seed % 2),
+        [...additions, ...removals],
+        breaking,
+        FRAGILE,
+        1,
+      );
+      repairs += result.repairs;
+      for (const [word, found] of result.homes) {
+        const home = result.typed.get(word);
+        // An undo can take a section's id away until the repair.
+        if (home === "")
+          expect(found, `seed ${seed}: ${word}`).not.toContain(null);
+        else expect(found, `seed ${seed}: ${word}`).toEqual(new Set([home]));
+      }
+      closeEditors();
+    }
+    // Otherwise these edits no longer lead to documents that need one.
+    expect(repairs).toBeGreaterThan(10);
+  }, 120_000);
+
+  it("keeps a word typed in an equal block unless that block is deleted", () => {
+    const kinds = [
+      { text: "- \n- \n- \n- \n- \n\nEnd", type: "listItem" },
+      { text: "> - \n> - \n> - \n> - \n\nEnd", type: "listItem" },
+      {
+        text: `| a |\n| - |\n${"|  |\n".repeat(5)}\nEnd`,
+        type: "tableRow",
+      },
+      { text: "a\n\n".repeat(5), type: "paragraph" },
+    ];
+    for (let seed = 401; seed <= 480; seed++) {
+      const random = randomNumbers(seed);
+      repeatClients(seed);
+      const { text, type: kind } = pick(random, kinds);
+      const { state } = store(text);
+      const [one, two] = [join(state), join(state)];
+      for (let round = 0; round < 3; round++) {
+        const blocks: { from: number; to: number }[] = [];
+        one.editor.state.doc.descendants((node, pos) => {
+          if (node.type.name === kind)
+            blocks.push({ from: pos, to: pos + node.nodeSize });
+        });
+        const deleted = random(blocks.length);
+        const typedIn =
+          (deleted + 1 + random(blocks.length - 1)) % blocks.length;
+        const place = TextSelection.near(
+          two.editor.state.doc.resolve(blocks[typedIn]!.from + 1),
+        ).from;
+        deleteNode(one.editor, kind, deleted);
+        two.editor.view.dispatch(
+          two.editor.state.tr.insertText(`word${round}x`, place),
+        );
+        exchange(one.shared, two.shared);
+        expect(two.editor.getJSON()).toEqual(one.editor.getJSON());
+        expect(read(one.shared).textContent, `seed ${seed}`).toContain(
+          `word${round}x`,
+        );
+      }
+      closeEditors();
+    }
+  }, 120_000);
 });
+
+it("keeps the tables of an open text that grows past the limit for tables", () => {
+  const rows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => `| r${from + i} | b | c |`).join(
+      "\n",
+    );
+  const before = `Start\n\n| a | b | c |\n| - | - | - |\n${rows(0, 2490)}\n\nEnd`;
+  const { snapshot, state } = store(before);
+  expect(snapshot.tables).toBe(true);
+  const { editor, shared } = join(state);
+  type(editor, "Start", " hello");
+  const grown = before.replace("\n\nEnd", `\n${rows(2490, 20)}\n\nEnd`);
+  expect(parseMarkdown(schema, grown).tables).toBe(false);
+  const { tables } = snapshot;
+  const { doc } = parseMarkdown(schema, grown, [], { tables });
+  Y.applyUpdate(shared, outsideWriteUpdate(state, FIELD, doc));
+  type(editor, "r2505", " there");
+  const saved = save(shared, snapshot).text;
+  expect(read(shared).child(1).type.name).toBe("table");
+  expect(saved).toContain("Start hello\n\n| a");
+  expect(saved).toMatch(/\n\| r2505 there +\| b/);
+}, 60_000);

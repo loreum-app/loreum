@@ -9,9 +9,11 @@ import {
 } from "./sequence-matching.js";
 
 /*
- * Which block of a changed text is which block of the text before. Blocks are
- * matched by what they hold, and secret sections by their id alone, so what
- * is known about one section is never applied to another.
+ * Which block of a changed text is which block of the text before. An editor
+ * keeps the node objects of blocks that an edit left alone, so those come
+ * first: they tell apart blocks that hold the same, such as empty lines. The
+ * other blocks are matched by what they hold, and secret sections by their id
+ * alone, so what is known about one section is never applied to another.
  */
 
 /** Attributes in an order that doesn't depend on how the object was made. */
@@ -104,8 +106,8 @@ function sharedCharacters(a: Words, b: Words): number {
 
 /** Up to this many pairs of changed blocks are all compared. */
 const COMPARE_ALL = 2500;
-/** In a longer stretch, a word in more blocks than this says nothing. */
-const COMMON_WORD = 4;
+/** A word or child in more blocks than this says nothing about a block. */
+const COMMON = 4;
 
 /** Pairs of changed blocks that share the most of their text. */
 function matchSimilar(before: PMNode[], after: PMNode[]): Pair[] {
@@ -115,6 +117,7 @@ function matchSimilar(before: PMNode[], after: PMNode[]): Pair[] {
     if (!found) words.set(block, (found = wordsOf(block)));
     return found;
   };
+  if (before.length * after.length === 1) return [];
   const candidates: Candidate[] = [];
   const compare = (b: number, a: number) => {
     const [from, to] = [before[b]!, after[a]!];
@@ -132,35 +135,74 @@ function matchSimilar(before: PMNode[], after: PMNode[]): Pair[] {
     for (const word of known(block).counts.keys()) {
       const found = places.get(word);
       if (!found) places.set(word, [a]);
-      else if (found.length <= COMMON_WORD) found.push(a);
+      else if (found.length <= COMMON) found.push(a);
     }
   });
   before.forEach((block, b) => {
     const votes = new Map<number, number>();
     for (const word of known(block).counts.keys()) {
       const found = places.get(word) ?? [];
-      if (found.length > COMMON_WORD) continue;
+      if (found.length > COMMON) continue;
       for (const a of found) votes.set(a, (votes.get(a) ?? 0) + word.length);
     }
     [...votes]
       .sort(([, x], [, y]) => y - x)
-      .slice(0, COMMON_WORD)
+      .slice(0, COMMON)
       .forEach(([a]) => compare(b, a));
   });
   return heaviestChain(candidates);
 }
 
-/**
- * Pairs each block that is still in the text, changed or not, with what it
- * is now, in order. A single block between two matched ones is taken for the
- * same block rewritten, so that words typed in it at that moment are kept.
- * With `inColumns`, blocks that take each other's place are too.
- */
-export function matchBlocks(
-  before: PMNode[],
-  after: PMNode[],
-  { inColumns = false } = {},
-): Pair[] {
+/** Blocks that are the same objects, which an edit left alone. */
+function matchUntouched(before: PMNode[], after: PMNode[]): Pair[] {
+  const numbers = new Map(before.map((block, b) => [block, b]));
+  if (!after.some((block) => numbers.has(block))) return [];
+  const key = (block: PMNode) => String(numbers.get(block) ?? "");
+  return matchSame({
+    before: before.length,
+    after: after.length,
+    same: (b, a) => before[b] === after[a],
+    beforeKey: (b) => key(before[b]!),
+    afterKey: (a) => key(after[a]!),
+    weight: (number) => before[Number(number)]!.nodeSize,
+  });
+}
+
+/** Blocks that still hold some of the same objects, such as a table's row. */
+function matchParents(before: PMNode[], after: PMNode[]): Pair[] {
+  const homes = new Map<PMNode, number[]>();
+  before.forEach((block, b) => {
+    if (block.isTextblock) return;
+    // A new table has one object for many of its empty cells.
+    block.forEach((child) => {
+      const found = homes.get(child);
+      if (!found) homes.set(child, [b]);
+      else if (found.length <= COMMON) found.push(b);
+    });
+  });
+  const candidates: Candidate[] = [];
+  after.forEach((block, a) => {
+    if (block.isTextblock) return;
+    const weights = new Map<number, number>();
+    block.forEach((child) => {
+      const found = homes.get(child) ?? [];
+      if (found.length > COMMON) return;
+      for (const b of found)
+        weights.set(b, (weights.get(b) ?? 0) + child.nodeSize);
+    });
+    for (const [b, weight] of weights) {
+      const from = before[b]!;
+      if (
+        isSection(block) ? isSameSection(from, block) : from.type === block.type
+      )
+        candidates.push({ before: b, after: a, weight });
+    }
+  });
+  return heaviestChain(candidates);
+}
+
+/** Blocks that hold the same, and sections with the same id. */
+function matchEqual(before: PMNode[], after: PMNode[]): Pair[] {
   const key = (block: PMNode) =>
     isSection(block)
       ? JSON.stringify([block.type.name, block.attrs.id])
@@ -168,8 +210,7 @@ export function matchBlocks(
   const sizes = new Map<string, number>();
   for (const block of before)
     if (isSection(block)) sizes.set(key(block), block.nodeSize);
-  const pairs: Pair[] = [];
-  const same = matchSame({
+  const pairs = matchSame({
     before: before.length,
     after: after.length,
     same: (b, a) => isSameBlock(before[b]!, after[a]!),
@@ -177,29 +218,89 @@ export function matchBlocks(
     afterKey: (a) => key(after[a]!),
     weight: (found) => sizes.get(found) ?? found.length,
   });
-  pairs.push(...same);
+  return keepFirst(pairs, before);
+}
 
-  const inPlace = (b: number, a: number) => {
-    const [from, to] = [before[b]!, after[a]!];
-    if (from.type === to.type && !isSection(from)) pairs.push([b, a]);
-  };
-  for (const gap of gapsBetween(same, before.length, after.length)) {
-    const from = before.slice(gap.beforeFrom, gap.beforeTo);
-    const to = after.slice(gap.afterFrom, gap.afterTo);
-    if (!from.length || !to.length) continue;
-    const similar = from.length * to.length > 1 ? matchSimilar(from, to) : [];
-    for (const [b, a] of similar)
-      pairs.push([gap.beforeFrom + b, gap.afterFrom + a]);
-    for (const rest of gapsBetween(similar, from.length, to.length)) {
-      const count = rest.beforeTo - rest.beforeFrom;
-      if (count !== rest.afterTo - rest.afterFrom) continue;
-      if (count !== 1 && !inColumns) continue;
-      for (let i = 0; i < count; i++)
-        inPlace(
-          gap.beforeFrom + rest.beforeFrom + i,
-          gap.afterFrom + rest.afterFrom + i,
-        );
+/**
+ * Nothing tells which of several equal blocks in a row were removed. The
+ * first ones are kept, because empty rows and items are filled from the top,
+ * so those are the ones an author is most likely typing in.
+ */
+function keepFirst(pairs: readonly Pair[], before: PMNode[]): Pair[] {
+  let [nextB, nextA] = [0, 0];
+  return pairs.map(([b, a]) => {
+    let kept = b;
+    let removed = b - nextB - (a - nextA);
+    const block = before[b]!;
+    while (
+      removed > 0 &&
+      !isSection(block) &&
+      isSameBlock(before[kept - 1]!, block)
+    ) {
+      kept--;
+      removed--;
     }
+    [nextB, nextA] = [kept + 1, a + 1];
+    return [kept, a];
+  });
+}
+
+/**
+ * Pairs for blocks without a match. A single block is taken for the same
+ * block rewritten, so that words typed in it at that moment are kept, and
+ * with `inColumns` so are blocks that take each other's place. A block
+ * without words becomes the next new one: words typed in it stay in the text.
+ */
+function matchRest(
+  before: PMNode[],
+  after: PMNode[],
+  inColumns: boolean,
+): Pair[] {
+  const pairs: Pair[] = [];
+  const inPlace = before.length === after.length;
+  let next = 0;
+  before.forEach((block, b) => {
+    if (isSection(block)) return;
+    const rewritten = inPlace && (before.length === 1 || inColumns);
+    if (!rewritten && outline(block) !== "") return;
+    let a = inPlace ? b : next;
+    if (!inPlace) while (a < after.length && after[a]!.type !== block.type) a++;
+    if (after[a]?.type !== block.type) return;
+    pairs.push([b, a]);
+    next = a + 1;
+  });
+  return pairs;
+}
+
+/**
+ * Pairs each block that is still in the text, changed or not, with what it
+ * is now, in order.
+ */
+export function matchBlocks(
+  before: PMNode[],
+  after: PMNode[],
+  { inColumns = false } = {},
+): Pair[] {
+  const steps = [
+    matchUntouched,
+    matchParents,
+    matchEqual,
+    matchSimilar,
+    (from: PMNode[], to: PMNode[]) => matchRest(from, to, inColumns),
+  ];
+  let pairs: Pair[] = [];
+  for (const step of steps) {
+    // Each step only matches what the ones before it left.
+    const found = gapsBetween(pairs, before.length, after.length).flatMap(
+      ({ beforeFrom, beforeTo, afterFrom, afterTo }): Pair[] =>
+        beforeFrom === beforeTo || afterFrom === afterTo
+          ? []
+          : step(
+              before.slice(beforeFrom, beforeTo),
+              after.slice(afterFrom, afterTo),
+            ).map(([b, a]) => [beforeFrom + b, afterFrom + a]),
+    );
+    pairs = [...pairs, ...found].sort(([a], [b]) => a - b);
   }
-  return pairs.sort(([a], [b]) => a - b);
+  return pairs;
 }

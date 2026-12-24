@@ -33,18 +33,33 @@ afterEach(() => {
 
 export function closeEditors() {
   editors.splice(0).forEach((editor) => editor.destroy());
+  clients = null;
+}
+
+let clients: ((below: number) => number) | null = null;
+
+/** Makes the ids of the documents that follow the same on every run. */
+export function repeatClients(seed: number) {
+  clients = randomNumbers(seed);
+}
+
+/** Yjs orders what two clients insert in one place by their ids. */
+function newDocument(): Y.Doc {
+  const shared = new Y.Doc();
+  if (clients) shared.clientID = clients(2 ** 32);
+  return shared;
 }
 
 /** The stored state of a text, as a server makes it. */
 export function store(text: string, sections: DraftSection[] = []) {
   const snapshot = parseMarkdown(schema, text, sections);
-  const shared = new Y.Doc();
+  const shared = newDocument();
   writeSharedDocument(shared.getXmlFragment(FIELD), snapshot.doc);
   return { snapshot, state: Y.encodeStateAsUpdate(shared) };
 }
 
 export function load(state: Uint8Array): Y.Doc {
-  const shared = new Y.Doc();
+  const shared = newDocument();
   Y.applyUpdate(shared, state);
   return shared;
 }
@@ -61,9 +76,14 @@ export function save(shared: Y.Doc, snapshot: MarkdownSnapshot) {
 
 /** An author's editor on the stored state, and their copy of the document. */
 export function join(state: Uint8Array) {
+  const shared = load(state);
+  return { editor: openEditor(shared), shared };
+}
+
+/** An editor on a document that is already in use. */
+export function openEditor(shared: Y.Doc): Editor {
   const element = document.createElement("div");
   document.body.append(element);
-  const shared = load(state);
   const editor = new Editor({
     element,
     extensions: [
@@ -76,7 +96,7 @@ export function join(state: Uint8Array) {
     ],
   });
   editors.push(editor);
-  return { editor, shared };
+  return editor;
 }
 
 /** Sends each document what it lacks of the others. */
@@ -87,14 +107,16 @@ export function sync(...documents: Y.Doc[]) {
         Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
 }
 
-/** The start of the first node of a type. */
-export function find(editor: Editor, type: string): number {
-  let found = -1;
+/** The start of a node of a type: the first one, or the one at `index`. */
+export function find(editor: Editor, type: string, index = 0): number {
+  const found: number[] = [];
   editor.state.doc.descendants((node, pos) => {
-    if (found === -1 && node.type.name === type) found = pos;
+    if (node.type.name === type) found.push(pos);
   });
-  if (found === -1) throw new Error(`There is no ${type} in the document`);
-  return found;
+  const start = found[index];
+  if (start === undefined)
+    throw new Error(`There is no ${type} ${index} in the document`);
+  return start;
 }
 
 /** The same numbers on every run, so that a failure can be repeated. */

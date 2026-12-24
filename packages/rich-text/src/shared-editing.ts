@@ -64,10 +64,14 @@ export const SharedEditing = Extension.create({
   addProseMirrorPlugins() {
     return [
       new Plugin({
-        view(view) {
-          const binding = syncState(view.state)?.binding;
-          if (binding) writeWithSharedWriter(binding);
-          return {};
+        state: {
+          // The binding is made with the state, and joins texts when it first
+          // shows the document, before the view of any later plugin is made.
+          init(_, state) {
+            const binding = syncState(state)?.binding;
+            if (binding) writeWithSharedWriter(binding);
+          },
+          apply: () => undefined,
         },
       }),
     ];

@@ -1,25 +1,22 @@
 import { Fragment, type NodeType, type Schema } from "@tiptap/pm/model";
 import { updateYFragment } from "@tiptap/y-tiptap";
 import {
-  Doc,
   XmlElement,
   XmlText,
   applyUpdate,
-  encodeSnapshot,
-  encodeStateAsUpdate,
-  encodeStateVector,
   findRootTypeKey,
-  snapshot,
   type XmlFragment,
 } from "yjs";
 import { RichTextError } from "./errors.js";
-import { SECTION } from "./secret-sections.js";
+import { isSectionId } from "./section-markers.js";
+import { MISSING_SECTION, SECTION } from "./secret-sections.js";
 import {
   assertConvertible,
   markTypeOf,
   runsOf,
   unknownContent,
 } from "./shared-content.js";
+import { changeInCopy, digest } from "./shared-copy.js";
 
 /*
  * Repairing what a merge can break. Each author's change fits the schema, but
@@ -28,28 +25,33 @@ import {
  *
  * A repair only adds what is missing. It never deletes an element that could
  * hold words, because another author may be typing in it, and never copies
- * text, because two repairs would then both add it.
+ * text, because two repairs of different states would both add it. The one
+ * exception is a table cell with two paragraphs that both have words: there
+ * is no other way to keep both.
  */
 
 export interface SeparatedSection {
   /** The new id of the section. */
   id: string;
-  /** The id it had, which another section in the document keeps. */
-  copyOf: string;
+  /**
+   * The id it had, which another section in the document keeps, or null when
+   * it had no valid id.
+   */
+  copyOf: string | null;
 }
 
 export interface SharedRepair {
   changed: boolean;
-  /** Sections that got an id of their own, because another had the same. */
+  /**
+   * Sections that got a new id, because another had the same or theirs was
+   * lost. Nobody was given access to them.
+   */
   separated: SeparatedSection[];
 }
 
-/** Changes whenever a repair would do something else for the same document. */
-const REPAIR_VERSION = 1;
-
 /**
  * Makes the document `fragment` is in fit `schema` again, keeping all of its
- * text, and gives each secret section an id of its own. Repairing a valid
+ * text, and gives each secret section a valid id of its own. Repairing a valid
  * document changes nothing.
  *
  * Every process that repairs the same state makes the same update, so the
@@ -68,16 +70,11 @@ export function repairSharedDocument(
   if (!repair(fragment, schema, false).changed)
     return { changed: false, separated: [] };
 
-  // The repair is made in a copy, as a client that only this state leads to.
-  const copy = new Doc();
-  applyUpdate(copy, encodeStateAsUpdate(doc));
-  const state = encodeSnapshot(snapshot(doc));
-  let client = digest(state, REPAIR_VERSION) >>> 0;
-  while (copy.store.clients.has(client)) client = (client + 1) >>> 0;
-  copy.clientID = client;
-  const copied = copy.getXmlFragment(findRootTypeKey(fragment));
-  const result = copy.transact(() => repair(copied, schema, true));
-  applyUpdate(doc, encodeStateAsUpdate(copy, encodeStateVector(doc)), origin);
+  const name = findRootTypeKey(fragment);
+  const { result, update } = changeInCopy(doc, "repair", (copy) =>
+    repair(copy.getXmlFragment(name), schema, true),
+  );
+  applyUpdate(doc, update, origin);
   return result;
 }
 
@@ -88,9 +85,30 @@ function repair(
   write: boolean,
 ): SharedRepair {
   const result: SharedRepair = { changed: false, separated: [] };
+  dropLostMarkers(fragment, write, result);
   repairBlocks(fragment, schema.topNodeType, write, result);
   separateSections(fragment, write, result);
   return result;
+}
+
+/** Without its id, a missing section says nothing, and it holds no words. */
+function dropLostMarkers(
+  fragment: XmlFragment,
+  write: boolean,
+  result: SharedRepair,
+) {
+  const lost = fragment
+    .toArray()
+    .filter(
+      (child) =>
+        child instanceof XmlElement &&
+        child.nodeName === MISSING_SECTION &&
+        !isSectionId(child.getAttribute("id")),
+    );
+  if (lost.length) result.changed = true;
+  if (!write) return;
+  for (const child of lost)
+    fragment.delete(fragment.toArray().indexOf(child), 1);
 }
 
 /** The first section with an id keeps it, and who may read it. */
@@ -99,22 +117,45 @@ function separateSections(
   write: boolean,
   result: SharedRepair,
 ) {
-  const taken = new Set<unknown>();
-  for (const child of fragment.toArray()) {
-    if (!(child instanceof XmlElement) || child.nodeName !== SECTION) continue;
-    const copyOf = child.getAttribute("id") ?? "";
-    if (!taken.has(copyOf)) {
+  const sections = fragment
+    .toArray()
+    .filter(
+      (child): child is XmlElement =>
+        child instanceof XmlElement && child.nodeName === SECTION,
+    );
+  const idOf = (section: XmlElement) => {
+    const id: unknown = section.getAttribute("id");
+    return isSectionId(id) ? id : null;
+  };
+  const used = new Set(sections.map(idOf));
+  const taken = new Set<string>();
+  for (const section of sections) {
+    const copyOf = idOf(section);
+    if (copyOf !== null && !taken.has(copyOf)) {
       taken.add(copyOf);
       continue;
     }
-    const { client, clock } = child._item!.id;
-    const id = sectionIdFrom(`${copyOf} ${client} ${clock}`);
+    // From the element alone, so that it gets this id again after an undo.
+    const { client, clock } = section._item!.id;
+    let id = sectionIdFrom(`${client} ${clock}`);
+    for (let i = 1; used.has(id); i++)
+      id = sectionIdFrom(`${client} ${clock} ${i}`);
+    used.add(id);
+    taken.add(id);
     result.changed = true;
     result.separated.push({ id, copyOf });
     if (!write) continue;
-    child.setAttribute("id", id);
-    child.removeAttribute("grantCount");
+    section.setAttribute("id", id);
+    section.removeAttribute("grantCount");
   }
+}
+
+/** Moves what a line holds to the end of the line before it. */
+function appendLine(line: XmlElement, moved: XmlElement) {
+  const content = moved
+    .toArray()
+    .map((child) => child.clone() as XmlElement | XmlText);
+  line.insert(line.length, [new XmlText(" "), ...content]);
 }
 
 function repairBlocks(
@@ -154,11 +195,17 @@ function repairBlocks(
       const filled = missing && match.matchFragment(missing);
       next = filled?.matchType(childType) ?? null;
       if (!missing || !next) {
-        // Two repairs of an empty table cell may each add a paragraph.
-        const empty = child.nodeName === "paragraph" && child.length === 0;
-        if (!empty) throw beyondRepair(type);
+        // Two repairs of an empty table cell may each add a paragraph, and
+        // an author can then type in each.
+        if (
+          child.nodeName !== "paragraph" ||
+          previous?.nodeName !== "paragraph"
+        )
+          throw beyondRepair(type);
         result.changed = true;
-        if (write) parent.delete(parent.toArray().indexOf(child), 1);
+        if (!write) continue;
+        if (child.length > 0) appendLine(previous, child);
+        parent.delete(parent.toArray().indexOf(child), 1);
         continue;
       }
       add(previous, missing);
@@ -219,22 +266,6 @@ function beyondRepair(type: NodeType): RichTextError {
     "damaged",
     `The content of a ${type.name} can't be repaired`,
   );
-}
-
-/** A number that is the same for the same bytes; not a safe hash. */
-function digest(bytes: Uint8Array, seed: number): number {
-  let [a, b] = [0xdeadbeef ^ seed, 0x41c6ce57 ^ seed];
-  for (const byte of bytes) {
-    a = Math.imul(a ^ byte, 2654435761);
-    b = Math.imul(b ^ byte, 1597334677);
-  }
-  a =
-    Math.imul(a ^ (a >>> 16), 2246822507) ^
-    Math.imul(b ^ (b >>> 13), 3266489909);
-  b =
-    Math.imul(b ^ (b >>> 16), 2246822507) ^
-    Math.imul(a ^ (a >>> 13), 3266489909);
-  return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
 /** An id in the form of newSectionId, always the same for the same text. */

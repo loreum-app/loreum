@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import * as Y from "yjs";
-import { serializeSections } from "./markdown.js";
+import { serializeMarkdown, serializeSections } from "./markdown.js";
 import { sectionMarker, type DraftSection } from "./section-markers.js";
 import {
   SHARED_DOCUMENT_LIMITS,
@@ -294,6 +294,106 @@ describe("two secret sections with one id", () => {
     expect(repairSharedDocument(fragmentOf(server), schema).changed).toBe(
       false,
     );
+  });
+});
+
+describe("a secret section without an id that a marker can hold", () => {
+  const broken = expect.objectContaining({ reason: "damaged" });
+
+  function withId(id: string | null) {
+    const { snapshot, state } = store(`One\n\n${FEAST_LINE}`, [
+      section(FEAST, "The duke did it."),
+    ]);
+    const server = load(state);
+    const secret = elementOf(server, "restrictedSection", "duke");
+    if (id === null) secret.removeAttribute("id");
+    else secret.setAttribute("id", id);
+    return { snapshot, server };
+  }
+
+  it.each([null, "", "two words", "a -->\n<!-- b"])(
+    "is refused when it is %j, and gets an id that nobody was given access to",
+    (id) => {
+      const { snapshot, server } = withId(id);
+      const other = load(Y.encodeStateAsUpdate(server));
+      expect(() => read(server)).toThrow(broken);
+      const { separated } = repairSharedDocument(fragmentOf(server), schema);
+      expect(separated).toEqual([
+        { id: expect.stringMatching(/^[a-z0-9]{24}$/), copyOf: null },
+      ]);
+      expect(save(server, snapshot)).toEqual({
+        text: `One\n\n${sectionMarker(separated[0]!.id)}`,
+        sections: [section(separated[0]!.id, "The duke did it.", null)],
+      });
+      repairSharedDocument(fragmentOf(other), schema);
+      expect(Y.encodeStateAsUpdate(other)).toEqual(
+        Y.encodeStateAsUpdate(server),
+      );
+    },
+  );
+
+  it("gets the same new id when an undo takes that id away", () => {
+    const { server } = withId("");
+    const [first] = repairSharedDocument(fragmentOf(server), schema).separated;
+    elementOf(server, "restrictedSection", "duke").removeAttribute("id");
+    const [second] = repairSharedDocument(fragmentOf(server), schema).separated;
+    expect(second).toEqual(first);
+  });
+
+  it("gets another id when a second section already has the one it would get", () => {
+    const { server } = withId("");
+    const copy = load(Y.encodeStateAsUpdate(server));
+    const { id } = repairSharedDocument(fragmentOf(copy), schema).separated[0]!;
+    const taken = element(
+      "restrictedSection",
+      element("paragraph", new Y.XmlText("Other")),
+    );
+    taken.setAttribute("id", id);
+    fragmentOf(server).insert(0, [taken]);
+    const { separated } = repairSharedDocument(fragmentOf(server), schema);
+    expect(separated).toHaveLength(1);
+    expect(separated[0]!.id).not.toBe(id);
+    expect(() => read(server)).not.toThrow();
+  });
+
+  it("is never written with a marker that can't be read back", () => {
+    const { snapshot } = withId(FEAST);
+    const doc = schema.topNodeType.create(
+      null,
+      schema.nodes.restrictedSection!.createAndFill({ id: "" })!,
+    );
+    expect(() => serializeMarkdown(doc, snapshot)).toThrow(broken);
+    expect(() => serializeSections(doc, "", snapshot)).toThrow(broken);
+  });
+
+  it("is dropped when it only stood for a section that was missing", () => {
+    const { snapshot, state } = store("One");
+    const server = load(state);
+    fragmentOf(server).insert(0, [element("missingSection")]);
+    expect(() => read(server)).toThrow(broken);
+    repairSharedDocument(fragmentOf(server), schema);
+    expect(save(server, snapshot).text).toBe("One");
+  });
+});
+
+describe("a table cell with two paragraphs", () => {
+  it("keeps the words of both, in one paragraph", () => {
+    const { snapshot, state } = store("| a |\n| - |\n| one |\n\nEnd");
+    const server = load(state);
+    const words = new Y.XmlText("two ");
+    words.insert(4, "bold", { bold: {} });
+    const reference = element("reference");
+    reference.setAttribute("target", "Kael");
+    elementOf(server, "tableCell", "one").insert(1, [
+      element("paragraph", words, reference),
+    ]);
+    const other = load(Y.encodeStateAsUpdate(server));
+    expect(repairSharedDocument(fragmentOf(server), schema).changed).toBe(true);
+    expect(save(server, snapshot).text).toContain(
+      "| one two **bold**[[Kael]] |",
+    );
+    repairSharedDocument(fragmentOf(other), schema);
+    expect(Y.encodeStateAsUpdate(other)).toEqual(Y.encodeStateAsUpdate(server));
   });
 });
 
