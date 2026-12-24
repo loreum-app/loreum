@@ -1316,7 +1316,7 @@ Finds the records of a world by their names and texts, best match first. Members
 }
 ```
 
-`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. A query that takes longer than 3 seconds is refused with 503.
+`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. Refusals: 429 when the caller already has 8 searches running or waiting, or is over the [rate limit](#rate-limits-and-fair-use); 503 when a query takes longer than 3 seconds, or when many searches are running and this one waited 5 seconds. A client can try again after either.
 
 ---
 
@@ -2087,7 +2087,7 @@ Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. See Rate limits and fair use.
+Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. Searches have lower limits, counted per person. See Rate limits and fair use.
 
 ---
 
@@ -2099,11 +2099,12 @@ A valid API key or OAuth access token is counted on its own, so many users behin
 | --------------- | ---------- | -------------- | ---------- |
 | Default         | 10         | 50             | 200        |
 | MCP             | 40         | 200            | 1,000      |
+| Search          | 8          | 40             | 150        |
 | Image downloads | 60         | 300            | 1,200      |
 | Project export  | 2          | 5              | 10         |
 | Metrics scrape  | 2          | 10             | 30         |
 
-Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The MCP tools `search_project` and `search` are also held to the search limits, with one count per person for all their keys and connections; a refusal there is a tool error. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
 
 Scheduled backups of your own projects are fine. A well-behaved job:
 

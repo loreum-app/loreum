@@ -331,9 +331,10 @@ note and needs a maintenance window.
 - **Unreleased, workspace search:** Expand-only migrations and no maintenance
   window. The first migration creates the `pg_trgm` and `btree_gin`
   extensions, which a database role may do when it has `CREATE` on the
-  database.
+  database. The role in the Compose files has it.
 
-  1. Before deploying, connect as the role in `DATABASE_URL` and check it:
+  1. Only where the API connects as a role of your own, connect as that role
+     before deploying and check it:
 
      ```sql
      SELECT has_database_privilege(current_user, current_database(), 'CREATE');
@@ -350,7 +351,7 @@ note and needs a maintenance window.
      - `20270310000000_search_entries` adds the `search_entries` and
        `search_fills` tables and the functions that write them.
      - `20270310000100_search_triggers` adds a trigger to each table that is
-       searched. It gives up after waiting 5 seconds for a lock, and then
+       searched, and one to `projects`. It gives up after waiting 5 seconds for a lock, and then
        changes nothing. If it fails with "canceling statement due to lock
        timeout" or "deadlock detected", run
        `pnpm --filter api exec prisma migrate resolve --rolled-back 20270310000100_search_triggers`
