@@ -32,6 +32,9 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 // The loaded workspace's own parts are not under test.
 vi.mock("@/components/project-sidebar", () => ({ ProjectSidebar: () => null }));
+vi.mock("@/components/search/workspace-search", () => ({
+  WorkspaceSearch: () => null,
+}));
 vi.mock("@/components/bottom-nav", () => ({ BottomNav: () => null }));
 vi.mock("@/components/project-breadcrumbs", () => ({
   ProjectBreadcrumbs: () => null,

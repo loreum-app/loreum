@@ -29,6 +29,7 @@ const labelMap: Record<string, string> = {
   structures: "Plot structures",
   "new-plotline": "New plotline",
   quests: "Quests",
+  search: "Search",
   tags: "Tags",
 };
 
