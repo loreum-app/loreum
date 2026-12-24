@@ -28,6 +28,7 @@ const labelMap: Record<string, string> = {
   storyboard: "Storyboard",
   structures: "Plot structures",
   "new-plotline": "New plotline",
+  grid: "Story grid",
   quests: "Quests",
   tags: "Tags",
 };

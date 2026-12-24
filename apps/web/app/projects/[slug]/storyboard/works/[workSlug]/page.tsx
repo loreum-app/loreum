@@ -46,6 +46,7 @@ import {
   ChevronRight,
   FileText,
   Globe,
+  Grid3x3,
   Lock,
   Pencil,
   PenLine,
@@ -803,13 +804,22 @@ export default function WorkDetailPage() {
       meta={`${statusLabel(work.status)} · ${formatWords(totals.words)}`}
       error={error ?? outline.error}
       actions={
-        <Link
-          href={manuscriptHref}
-          className={buttonVariants({ variant: "outline" })}
-        >
-          <BookOpen />
-          Read manuscript
-        </Link>
+        <>
+          <Link
+            href={`${base}/works/${work.slug}/grid`}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <Grid3x3 />
+            Story grid
+          </Link>
+          <Link
+            href={manuscriptHref}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <BookOpen />
+            Read manuscript
+          </Link>
+        </>
       }
     />
   );
