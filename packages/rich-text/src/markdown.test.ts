@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor, getSchema, type JSONContent } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { documentExtensions, richTextSchema } from "./schema.js";
 import {
   MARKDOWN_LIMITS,
@@ -9,6 +10,7 @@ import {
   serializeMarkdown,
 } from "./markdown.js";
 import { FEAST, FEAST_LINE, markdownSamples, section } from "./test-samples.js";
+import { randomNumbers } from "./test-shared.js";
 
 let editor: Editor | null = null;
 
@@ -280,6 +282,57 @@ describe("a line break", () => {
   ])("%s keeps the words on both sides", (_, block, written) => {
     expect(write([block])).toBe(written);
   });
+
+  it("never changes the words around it, whatever they are", () => {
+    const words = [
+      "a",
+      "foo ",
+      " b",
+      "- x",
+      "1. y",
+      "*",
+      "_",
+      "# h",
+      ">",
+      "|",
+      "a.",
+      "(q)",
+      "==",
+      "---",
+      "&amp;",
+      "[x]",
+      "~",
+      "+",
+      "é",
+      "www.a.b",
+    ];
+    const wrap = (content: JSONContent[]): JSONContent[] => [
+      paragraph(...content),
+      heading(1, ...content),
+      heading(3, ...content),
+      list(paragraph(...content)),
+      { type: "blockquote", content: [paragraph(...content)] },
+      table(...content),
+    ];
+    const wordsIn = (doc: PMNode) => doc.textContent.replace(/\s+/g, "");
+    const random = randomNumbers(1);
+    for (let i = 0; i < 1500; i++) {
+      const content = Array.from({ length: 1 + random(6) }, () => {
+        const marks = ["bold", "italic", "strike"].filter(() => !random(4));
+        return random(3)
+          ? text(words[random(words.length)]!, ...marks)
+          : br(...marks);
+      });
+      const block = wrap(content)[random(6)]!;
+      const written = write([block]);
+      const doc = richTextSchema.nodeFromJSON({
+        type: "doc",
+        content: [block],
+      });
+      const read = parseMarkdown(richTextSchema, written).doc;
+      expect(wordsIn(read), written).toBe(wordsIn(doc));
+    }
+  }, 30_000);
 
   it("before raw HTML that would start a block becomes a space", () => {
     expect(
