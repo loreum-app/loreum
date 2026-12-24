@@ -540,6 +540,175 @@ describe("Undo and who can read something secret (integration)", () => {
       },
     );
 
+    describe("that every player knows", () => {
+      let orrinId: string;
+      const edit = (body: object) => save("patch", "/entities/orrin", body);
+      const NAMES = [{ name: "The Knife" }];
+      const picture = async (name: string) =>
+        (
+          await prisma.image.create({
+            data: {
+              projectId,
+              storageKey: `undo-unshares/${name}.png`,
+              contentType: "image/png",
+              byteSize: 1,
+              width: 1,
+              height: 1,
+            },
+          })
+        ).id;
+      const spiesOn = async () =>
+        (
+          await save("post", "/relationships", {
+            sourceEntitySlug: "orrin",
+            targetEntitySlug: "sena",
+            label: "Spies on",
+            targetLabel: "Is spied on by",
+          })
+        ).body.id as string;
+
+      /** Each makes a change to undo, and returns whose history it is in. */
+      const CHANGES: [string, () => Promise<string>][] = [
+        [
+          "an earlier picture from the web",
+          async () => {
+            await edit({ imageUrl: "https://example.com/knife.png" });
+            await edit({ imageUrl: "https://example.com/clerk.png" });
+            return orrinId;
+          },
+        ],
+        [
+          "a picture taken out of the gallery",
+          async () => {
+            const imageId = await picture("knife");
+            await save("post", "/entities/orrin/images", { imageId });
+            await save("delete", `/entities/orrin/images/${imageId}`);
+            return orrinId;
+          },
+        ],
+        [
+          "an earlier profile picture",
+          async () => {
+            const [knife, clerk] = [
+              await picture("knife"),
+              await picture("clerk"),
+            ];
+            await save("post", "/entities/orrin/images", { imageId: knife });
+            await save("post", "/entities/orrin/images", { imageId: clerk });
+            await save("patch", `/entities/orrin/images/${clerk}`, {
+              isProfile: true,
+            });
+            return orrinId;
+          },
+        ],
+        [
+          "a name that was made secret",
+          async () => {
+            const { body } = await edit({ names: NAMES });
+            const names = [{ id: body.names[0].id, name: "The Knife" }];
+            await edit({ names: names.map((n) => ({ ...n, secret: true })) });
+            return orrinId;
+          },
+        ],
+        [
+          "a status change that was made secret",
+          async () => {
+            const event = await save("post", "/timeline", {
+              name: "Duel",
+              date: "1100-01-01",
+            });
+            const status = { status: "Fallen", eventId: event.body.id };
+            const { body } = await edit({ statuses: [status] });
+            const { id: statusId } = body.statuses[0];
+            await edit({
+              statuses: [{ ...status, id: statusId, secret: true }],
+            });
+            return orrinId;
+          },
+        ],
+        [
+          "ordinary text that was made a secret section",
+          async () => {
+            await edit({ description: text("Open.", OLDER) });
+            await edit({
+              description: text("Open.", marker("orrin")),
+              sections: [
+                { id: id("orrin"), field: "description", body: OLDER },
+              ],
+            });
+            return orrinId;
+          },
+        ],
+        [
+          "a relationship that was made secret",
+          async () => {
+            const relationshipId = await spiesOn();
+            await save("patch", `/relationships/${relationshipId}`, {
+              secret: true,
+            });
+            return relationshipId;
+          },
+        ],
+        [
+          "the earlier label of a relationship",
+          async () => {
+            const relationshipId = await spiesOn();
+            await save("patch", `/relationships/${relationshipId}`, {
+              label: "Knows",
+              targetLabel: "Is known by",
+            });
+            return relationshipId;
+          },
+        ],
+        [
+          "a deleted relationship",
+          async () => {
+            const relationshipId = await spiesOn();
+            await save("delete", `/relationships/${relationshipId}`);
+            return relationshipId;
+          },
+        ],
+        [
+          "a relationship deleted with its other end",
+          async () => {
+            await spiesOn();
+            const { id: senaId } = await prisma.entity.findFirstOrThrow({
+              where: { projectId, slug: "sena" },
+            });
+            await save("delete", "/entities/sena");
+            return senaId;
+          },
+        ],
+      ];
+
+      beforeEach(async () => {
+        const { body } = await save("post", "/entities", {
+          type: "CHARACTER",
+          name: "Orrin",
+          secret: true,
+        });
+        orrinId = body.id;
+        await save("patch", `/knowledge/entity/${orrinId}`, {
+          set: [toAllPlayers],
+        });
+      });
+
+      it.each(CHANGES)(
+        "is shared with nobody once an undo shows its readers %s",
+        async (_what, change) => {
+          const entryId = await latest(await change());
+          await api(mira, "get", "/entities/orrin").expect(200);
+
+          const undone = await undo(entryId);
+
+          await api(mira, "get", "/entities/orrin").expect(404);
+          expect(undone.notices).toEqual([
+            'The entity "Orrin" got its earlier words back and is shared with nobody until you share it again.',
+          ]);
+        },
+      );
+    });
+
     it("keeps its sharing when the undo brings back no words a player reads", async () => {
       const { body: era } = await save("post", "/timeline/eras", {
         name: "Silence",

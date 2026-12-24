@@ -108,8 +108,10 @@ export async function planUnsharing(
     for (const grant of grants) sharedKeys.add(grantKey(grant));
   };
 
+  const revealed: Row[] = [];
   for (const { restore, createdAt } of entries) {
     if (!restore) continue;
+    revealed.push(...(restore.cascade.relationship ?? []));
     // The rows of other records that a delete took with it, such as an
     // entity's relationships, or a type's entities.
     for (const thing of deletedAlong(restore)) {
@@ -124,6 +126,7 @@ export async function planUnsharing(
     }
   }
 
+  const entities = new Map<string, Thing>();
   for (const record of recordsAfter(entries)) {
     const current = await captureRecord(tx, record, { dependents: false });
     const now = current?.rows ?? {};
@@ -137,6 +140,19 @@ export async function planUnsharing(
     );
     const markers = returningMarkers(record.model, now, rows);
     for (const thing of things) {
+      if (thing.kind === "record" && record.model === "Entity") {
+        entities.set(thing.key, thing);
+      }
+      if (thing.kind === "record" && record.model === "Relationship") {
+        const stored = before.get(thing.key);
+        if (
+          !stored ||
+          stored.secret ||
+          bringsWordsBack(stored.words, thing.words, sameWords)
+        ) {
+          revealed.push(...(rows.relationship ?? []));
+        }
+      }
       if (!thing.secret) continue;
       const stored = before.get(thing.key);
       if (!stored || markers.has(thing.key)) returned.set(thing.key, thing);
@@ -163,6 +179,19 @@ export async function planUnsharing(
       if (since.has(thing.key)) again.set(thing.key, thing);
     }
     addGrants(returning);
+  }
+
+  // Only those who know a secret record read its open relationships, so one
+  // that the undo shows them again counts as words of the record.
+  const ends = revealed.filter((row) => !isSecret(row)).flatMap(endsOf);
+  for (const thing of await entitiesAfter(tx, ends, entities)) {
+    if (!thing.secret || returned.has(thing.key)) continue;
+    reworded.set(thing.key, thing);
+    addGrants(
+      await tx.knowledgeGrant.findMany({
+        where: { entityId: thing.record.id },
+      }),
+    );
   }
 
   const lost = (things: Map<string, Thing>) =>
@@ -213,6 +242,41 @@ function recordsAfter(entries: EntryToUndo[]): RecordAfterUndo[] {
     });
   }
   return [...records.values()];
+}
+
+/** The entities at the two ends of a relationship. */
+function endsOf({ sourceEntityId, targetEntityId }: Row): string[] {
+  return [String(sourceEntityId), String(targetEntityId)];
+}
+
+/** These entities as the undo leaves them: its own changes, or as stored. */
+async function entitiesAfter(
+  tx: Tx,
+  ids: string[],
+  changed: ReadonlyMap<string, Thing>,
+): Promise<Thing[]> {
+  const keyOf = (id: string) => `${GRANT_COLUMN.entity}:${id}`;
+  const wanted = [...new Set(ids)];
+  const stored = await tx.entity.findMany({
+    where: { id: { in: wanted.filter((id) => !changed.has(keyOf(id))) } },
+  });
+  return [
+    ...wanted.flatMap((id) => changed.get(keyOf(id)) ?? []),
+    ...stored.flatMap((row) =>
+      thingsOf("Entity", row.id, { entity: [{ ...row }] }),
+    ),
+  ];
+}
+
+/**
+ * The entities whose sharing an undo of this entry may end because of a
+ * relationship it brings back.
+ */
+export function relationshipEnds(restore: RecordSnapshot | null): string[] {
+  return [
+    ...(restore?.rows.relationship ?? []),
+    ...(restore?.cascade.relationship ?? []),
+  ].flatMap(endsOf);
 }
 
 /** The rows after the undo: an entry leaves out the sets it didn't change. */
@@ -272,8 +336,6 @@ const NOT_WORDS = new Set([
   "mapId",
   "waypoint",
   "color",
-  "imageUrl",
-  "isProfile",
   "cropX",
   "cropY",
   // Sharing a record never shows these (see Visibility.redact).
@@ -404,17 +466,15 @@ function recordWords(
     for (const [at, value] of part.words) {
       words.set(
         `${part.key}.${at}`,
-        part.secret ? new SecretPart(value) : value,
+        part.secret && !isEmpty(value) ? SECRET_PART : value,
       );
     }
   }
   return words;
 }
 
-/** A word of a secret part: known now, but not shown by the record's grants. */
-class SecretPart {
-  constructor(readonly value: unknown) {}
-}
+/** Stands for a word of a secret part, which the record's grants don't show. */
+const SECRET_PART = Symbol("secret part");
 
 function namedPart(record: Thing["record"], row: Row): Thing {
   return {
@@ -533,9 +593,11 @@ function bringsWordsBack(
   sameWords: SameWords,
 ): boolean {
   return [...then].some(([at, value]) => {
-    if (value instanceof SecretPart || isEmpty(value)) return false;
-    const stored = now.get(at);
-    const known = stored instanceof SecretPart ? stored.value : stored;
+    if (value === SECRET_PART || isEmpty(value)) return false;
+    const known = now.get(at);
+    // Whoever knows a record hasn't read its secret parts, so one that is no
+    // longer secret tells them something.
+    if (known === SECRET_PART) return true;
     return typeof value === "string" && typeof known === "string"
       ? !sameWords(known, value)
       : canonical(known) !== canonical(value);

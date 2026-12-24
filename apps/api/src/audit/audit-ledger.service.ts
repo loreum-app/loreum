@@ -109,6 +109,7 @@ import {
   restoreDeleted,
   restoreOutline,
   restoreUpdated,
+  stopSharing,
   StoredRestore,
   Table,
   tryLockRenames,
@@ -117,7 +118,11 @@ import {
   updateViews,
   viewOf,
 } from "./record-snapshot";
-import { NOTHING_UNSHARED, planUnsharing } from "./undo-unsharing";
+import {
+  NOTHING_UNSHARED,
+  planUnsharing,
+  relationshipEnds,
+} from "./undo-unsharing";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -1187,6 +1192,12 @@ export class AuditLedgerService {
       const locked: { targetModel: string; targetId: string }[] = [];
       for (const member of [found, ...members]) {
         locked.push(member, ...conversationsOfCards(member));
+        const ends = relationshipEnds(
+          member.restoreData as unknown as RecordSnapshot | null,
+        );
+        for (const targetId of ends) {
+          locked.push({ targetModel: "Entity", targetId });
+        }
         if (member.operation === "DELETE") {
           const shared = await recordsOfGrants(
             tx,
@@ -1251,6 +1262,9 @@ export class AuditLedgerService {
       const undone = await reverseEntry(tx, entry, actor, plan.unshared);
       notices.push(...undone.notShared);
       if (plan.unshared.size) {
+        // Those of the undone records are gone already; these are of the
+        // records at the ends of a relationship.
+        await stopSharing(tx, projectId, plan.unshared);
         await tx.ledgerEntry.update({
           where: { id: undone.entry.id },
           data: {

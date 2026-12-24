@@ -2951,6 +2951,26 @@ export function grantKey(grant: Row): string {
   return `${column}:${String(column && grant[column])}`;
 }
 
+/** Deletes every grant about these things (see grantKey). */
+export async function stopSharing(
+  tx: Tx,
+  projectId: string,
+  keys: ReadonlySet<string>,
+): Promise<void> {
+  const ids = new Map<string, string[]>();
+  for (const key of keys) {
+    const at = key.indexOf(":");
+    const column = key.slice(0, at);
+    ids.set(column, [...(ids.get(column) ?? []), key.slice(at + 1)]);
+  }
+  await tx.knowledgeGrant.deleteMany({
+    where: {
+      projectId,
+      OR: [...ids].map(([column, values]) => ({ [column]: { in: values } })),
+    },
+  });
+}
+
 /**
  * Restore data for an UNDO entry that names, by grantKey, what the undo left
  * shared with nobody. It is the only record of that where nobody knew the
