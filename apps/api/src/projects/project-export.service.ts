@@ -15,6 +15,7 @@ import { ImagesService } from "../images/images.service";
 import { VARIANT_CONTENT_TYPE } from "../images/image-variants";
 import { ExportStopped, ExportWriter } from "./export/export-writer";
 import { attachment } from "./export/file-names";
+import { nameWorldFields } from "./export/field-export-names";
 import { writeGameData } from "./export/game-data-export";
 import {
   markdownRecordCount,
@@ -198,6 +199,17 @@ const SECTIONS: Section[] = [
     incremental: false,
     read: (tx, projectId, where) =>
       tx.itemType.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
+  // Not in the world's history, so every export sends them whole.
+  {
+    key: "fieldExportNames",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.fieldExportName.findMany({
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
@@ -755,6 +767,8 @@ export class ProjectExportService {
     res: Response,
   ): Promise<void> {
     const { format, caller } = options;
+    // Before the snapshot, so that it holds the names it exports.
+    if (format === "game-data") await nameWorldFields(this.prisma, projectId);
     await this.stream(
       this.archives,
       projectId,
@@ -1602,6 +1616,8 @@ export class ProjectExportService {
         _count: true,
         _max: { updatedAt: true },
       }),
+      // A name never changes, and none is ever removed.
+      fieldExportNames: await tx.fieldExportName.count({ where: inProject }),
       entityFieldSchemas: await tx.entityFieldSchema.aggregate({
         where: inProject,
         _count: true,

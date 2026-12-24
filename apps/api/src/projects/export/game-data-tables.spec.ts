@@ -2,7 +2,6 @@ import { readFileSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 import {
-  distinctNames,
   factId,
   FIXED_TABLES,
   namesByAge,
@@ -36,31 +35,6 @@ describe("fact ids", () => {
 
   it("never gives the name an engine reads as no name", () => {
     expect(factId("None")).toMatch(/^none_[0-9a-f]{8}$/);
-  });
-});
-
-describe("column names", () => {
-  const names = (keys: string[], reserved: string[] = []) => {
-    const given = distinctNames(keys, {
-      keyOf: (key) => key,
-      fallback: "Field",
-      reserved,
-    });
-    return keys.map((key) => given.get(key)!.name);
-  };
-
-  it("makes names every engine's language accepts", () => {
-    expect(names(["hit_points", "class", "3rd_eye", "name"], ["Name"])).toEqual(
-      ["HitPoints", "Class", "Field3rdEye", "NameField"],
-    );
-  });
-
-  it("tells apart keys that would share a name, whatever their order", () => {
-    const [first, second] = names(["hit_points", "hitpoints"]);
-
-    expect(first).toMatch(/^HitPoints_[0-9a-f]{8}$/);
-    expect(second).toMatch(/^Hitpoints_[0-9a-f]{8}$/);
-    expect(names(["hitpoints", "hit_points"])).toEqual([second, first]);
   });
 });
 

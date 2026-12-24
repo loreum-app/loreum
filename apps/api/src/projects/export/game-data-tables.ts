@@ -48,7 +48,8 @@ const ids = (
   refersTo: string,
   description: string,
 ): GameColumn => ({ name, type: "ids", refersTo, description });
-const text = (name: string, description: string): GameColumn => ({
+/** A column of text. */
+export const textColumn = (name: string, description: string): GameColumn => ({
   name,
   type: "text",
   description,
@@ -119,8 +120,8 @@ export const QUESTS: GameTable = {
   description: "One row per quest.",
   columns: [
     rowId("The quest's id."),
-    text("DisplayName", "The quest's name."),
-    text("Summary", "Markdown."),
+    textColumn("DisplayName", "The quest's name."),
+    textColumn("Summary", "Markdown."),
     choice(
       "Status",
       ["Planned", "Active", "Completed", "Failed", "Abandoned"],
@@ -128,14 +129,14 @@ export const QUESTS: GameTable = {
     ),
     id("GiverId", "Records", "Who gives the quest."),
     id("LocationId", "Records", "Where the quest is."),
-    text("Reward", "The reward, as the writer described it."),
-    text("RecommendedLevel", "As the writer typed it, such as 3-5."),
+    textColumn("Reward", "The reward, as the writer described it."),
+    textColumn("RecommendedLevel", "As the writer typed it, such as 3-5."),
     ids(
       "StartStepIds",
       "QuestSteps",
       "Where the quest starts. More than one when the writer left several ways in.",
     ),
-    text("Notes", "The writer's notes. Empty when secrets are left out."),
+    textColumn("Notes", "The writer's notes. Empty when secrets are left out."),
   ],
 };
 
@@ -150,8 +151,8 @@ export const QUEST_STEPS: GameTable = {
       ["Step", "Choice", "Conversation", "Ending"],
       "A step has at most one path out, a choice one per option, a conversation one per ending of the conversation, and an ending none.",
     ),
-    text("DisplayName", "The step's title, or the conversation's name."),
-    text("Description", "Markdown."),
+    textColumn("DisplayName", "The step's title, or the conversation's name."),
+    textColumn("Description", "Markdown."),
     id("LocationId", "Records", "Where it happens."),
     ids("CharacterIds", "Records", "Who is there."),
     id("ConversationId", "Conversations", "Set when Kind is Conversation."),
@@ -170,7 +171,7 @@ export const QUEST_PATHS: GameTable = {
     id("FromStepId", "QuestSteps", "The step it leaves."),
     id("ToStepId", "QuestSteps", "Empty while it leads nowhere yet."),
     order,
-    text("Label", "The option's text, or the ending's name."),
+    textColumn("Label", "The option's text, or the ending's name."),
     id(
       "EndingLineId",
       "ConversationLines",
@@ -186,13 +187,13 @@ export const CONVERSATIONS: GameTable = {
   description: "One row per conversation.",
   columns: [
     rowId("The conversation's id."),
-    text("DisplayName", "The conversation's name."),
+    textColumn("DisplayName", "The conversation's name."),
     ids(
       "StartLineIds",
       "ConversationLines",
       "The opening lines, in order. Speak the first whose conditions hold.",
     ),
-    text("Notes", "The writer's notes. Empty when secrets are left out."),
+    textColumn("Notes", "The writer's notes. Empty when secrets are left out."),
   ],
 };
 
@@ -209,7 +210,7 @@ export const CONVERSATION_LINES: GameTable = {
       ["Line", "Reply", "Ending", "Jump", "Check", "Section"],
       "Line is spoken, Reply is picked by the player, Ending ends the conversation, Jump continues at GoesToId, Check tests a skill, and Section groups lines.",
     ),
-    text(
+    textColumn(
       "Text",
       "What is said, the ending's or section's name, or what a check tests.",
     ),
@@ -222,9 +223,12 @@ export const CONVERSATION_LINES: GameTable = {
       "SpeakerLeftOut",
       "Whether the line has a speaker who is secret and was left out.",
     ),
-    text("Direction", "How it is said."),
+    textColumn("Direction", "How it is said."),
     id("GoesToId", "ConversationLines", "Where a jump continues."),
-    text("Difficulty", "What a check has to reach, as the writer typed it."),
+    textColumn(
+      "Difficulty",
+      "What a check has to reach, as the writer typed it.",
+    ),
     choice(
       "Outcome",
       ["None", "Pass", "Fail"],
@@ -246,15 +250,18 @@ export const FACTS: GameTable = {
     "Every story fact, which conditions read and outcomes change, such as having met someone or a companion's approval.",
   columns: [
     rowId("The fact's id, made from its first name. Renaming it keeps the id."),
-    text("DisplayName", "The fact's name."),
-    text("Description", "The writer's notes. Empty when secrets are left out."),
+    textColumn("DisplayName", "The fact's name."),
+    textColumn(
+      "Description",
+      "The writer's notes. Empty when secrets are left out.",
+    ),
     choice(
       "Type",
       ["Boolean", "Number", "Text"],
       "What the fact's values are. Later exports may add types.",
       true,
     ),
-    text("DefaultValue", "The value at the start of the game, as text."),
+    textColumn("DefaultValue", "The value at the start of the game, as text."),
     boolean(
       "SetByStory",
       "Whether an outcome changes it. When false, your game decides it, as for a skill or the time of day.",
@@ -278,7 +285,7 @@ const factUse = (
   order,
   id("FactId", "Facts", "The fact."),
   choice("Operator", operators, "Later exports may add operators.", true),
-  text("Value", "The value, as text in the form the fact's Type uses."),
+  textColumn("Value", "The value, as text in the form the fact's Type uses."),
 ];
 
 export const CONDITIONS: GameTable = {
@@ -319,21 +326,24 @@ export const RECORDS: GameTable = {
     "One row per character, place, organization, and entry of the world's own types. Its sheet has the same id in the table SheetTable names.",
   columns: [
     rowId("The record's id."),
-    text("DisplayName", "The record's name."),
+    textColumn("DisplayName", "The record's name."),
     choice(
       "Type",
       ["Character", "Location", "Organization", "Custom"],
       "Custom for the world's own types, such as creatures and items.",
     ),
-    text("SheetTable", "The table that holds its sheet."),
-    text("Kind", "The kind of character, place, or organization, if any."),
-    text("Summary", "Markdown."),
-    text("Description", "Markdown."),
-    text("Backstory", "Markdown."),
+    textColumn("SheetTable", "The table that holds its sheet."),
+    textColumn(
+      "Kind",
+      "The kind of character, place, or organization, if any.",
+    ),
+    textColumn("Summary", "Markdown."),
+    textColumn("Description", "Markdown."),
+    textColumn("Backstory", "Markdown."),
     boolean("Secret", "Whether the record is marked secret in Loreum."),
-    text("Secrets", "Its secrets. Empty when secrets are left out."),
-    text("Notes", "The writer's notes. Empty when secrets are left out."),
-    text("VoiceNotes", "How it speaks. Empty when secrets are left out."),
+    textColumn("Secrets", "Its secrets. Empty when secrets are left out."),
+    textColumn("Notes", "The writer's notes. Empty when secrets are left out."),
+    textColumn("VoiceNotes", "How it speaks. Empty when secrets are left out."),
   ],
 };
 
@@ -342,14 +352,17 @@ export const FIELDS: GameTable = {
   description: "What each column of the sheet tables is, for labels in a UI.",
   columns: [
     rowId("The table's and the column's names, joined with _."),
-    text("Table", "The sheet table."),
-    text("Column", "The column."),
-    text("FieldKey", "The field's key in Loreum."),
-    text("DisplayName", "The field's label."),
-    text("FieldType", "The field's type in Loreum, such as number or dice."),
-    text("Unit", "The unit, such as rounds."),
-    text("Section", "The part of the sheet it is under."),
-    text("Kind", "The kind of record that has it. Empty for every kind."),
+    textColumn("Table", "The sheet table."),
+    textColumn("Column", "The column."),
+    textColumn("FieldKey", "The field's key in Loreum."),
+    textColumn("DisplayName", "The field's label."),
+    textColumn(
+      "FieldType",
+      "The field's type in Loreum, such as number or dice.",
+    ),
+    textColumn("Unit", "The unit, such as rounds."),
+    textColumn("Section", "The part of the sheet it is under."),
+    textColumn("Kind", "The kind of record that has it. Empty for every kind."),
     { name: "Options", type: "texts", description: "The choices, if any." },
   ],
 };
@@ -452,49 +465,10 @@ export interface DistinctName {
 }
 
 /**
- * Names for `items` that differ from each other and from `reserved` even
- * without regard to case, as Unreal Engine compares them. For items with no
- * lasting order: each of those that would clash gets a hash of its own key,
- * so a name changes when an item it clashes with is added or removed.
- */
-export function distinctNames<T>(
-  items: readonly T[],
-  options: {
-    keyOf: (item: T) => string;
-    fallback: string;
-    reserved: readonly string[];
-    /** Every name an item uses when it is called `base`. */
-    namesOf?: (item: T, base: string) => string[];
-  },
-): Map<T, DistinctName> {
-  const { keyOf, fallback, reserved, namesOf = (_, base) => [base] } = options;
-  const lower = (item: T, base: string) =>
-    namesOf(item, base).map((name) => name.toLowerCase());
-  const taken = new Set(reserved.map((name) => name.toLowerCase()));
-  const bases = new Map<T, string>();
-  const uses = new Map<string, number>();
-  for (const item of items) {
-    let base = pascalName(keyOf(item), fallback);
-    if (lower(item, base).some((name) => taken.has(name))) base += fallback;
-    bases.set(item, base);
-    for (const name of lower(item, base)) {
-      uses.set(name, (uses.get(name) ?? 0) + 1);
-    }
-  }
-  return new Map(
-    [...bases].map(([item, base]) => {
-      const clashes = lower(item, base).some(
-        (name) => uses.get(name)! > 1 || taken.has(name),
-      );
-      const name = clashes ? `${base}_${shortHash(keyOf(item))}` : base;
-      return [item, { name, clashes }];
-    }),
-  );
-}
-
-/**
- * As distinctNames, for items given oldest first: the oldest of those that
- * would clash keeps the plain name, so adding an item changes no other's.
+ * Names for `items`, given oldest first, that differ from each other and from
+ * `reserved` even without regard to case, as Unreal Engine compares them. The
+ * oldest of those that would clash keeps the plain name and the others get a
+ * hash of their own key, so adding an item changes no other's name.
  */
 export function namesByAge<T>(
   items: readonly T[],

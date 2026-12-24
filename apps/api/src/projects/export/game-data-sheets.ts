@@ -6,11 +6,16 @@ import {
   type CalculatedValues,
   type PoolValue,
 } from "@loreum/references";
-import { QUEST_REF_TARGET, type TableColumn } from "@loreum/types";
-import type { FieldDefinition } from "../../entity-field-schemas/field-schema";
 import {
-  distinctNames,
+  QUEST_REF_TARGET,
+  type BuiltInEntityType,
+  type TableColumn,
+} from "@loreum/types";
+import type { FieldDefinition } from "../../entity-field-schemas/field-schema";
+import { hasCode, type FieldNames } from "./field-export-names";
+import {
   shortHash,
+  textColumn,
   type GameColumn,
   type GameRow,
   type GameTable,
@@ -64,11 +69,7 @@ export interface SheetTable {
 
 type Cell = FieldDefinition | TableColumn;
 
-const NAME: GameColumn = {
-  name: "Name",
-  type: "text",
-  description: "The record's id, as in Records.",
-};
+const NAME = textColumn("Name", "The record's id, as in Records.");
 
 const UNSET: GameColumn = {
   name: "Unset",
@@ -77,22 +78,8 @@ const UNSET: GameColumn = {
     "The columns this record has no value for, so an empty value can be told from 0 or false.",
 };
 
-/** The columns a field takes when its name is `base`. */
-function columnNames(cell: Cell, base: string): string[] {
-  switch (cell.type) {
-    case "pool":
-      return [`${base}Current`, `${base}Max`];
-    case "calculated":
-      return [base, `${base}Text`];
-    case "entity_ref":
-      return [`${base}Id`];
-    default:
-      return [base];
-  }
-}
-
-function columnsOf(cell: Cell, base: string): GameColumn[] {
-  const names = columnNames(cell, base);
+/** A field's columns, given their names (see suffixesOf). */
+function columnsOf(cell: Cell, names: readonly string[]): GameColumn[] {
   const described = "description" in cell ? cell.description : undefined;
   const description = described ? `${cell.label}. ${described}` : cell.label;
   switch (cell.type) {
@@ -230,33 +217,35 @@ function fillCells<C extends Cell>(
   return unset;
 }
 
-function named<C extends Cell>(cells: readonly C[], reserved: string[]) {
-  const names = distinctNames(cells, {
-    keyOf: (cell) => cell.key,
-    fallback: "Field",
-    reserved,
-    namesOf: columnNames,
-  });
-  return cells.map((cell) => {
-    const { name: base, clashes } = names.get(cell)!;
-    return { cell, base, clashes, columns: columnsOf(cell, base) };
+const withColumns = <C extends Cell>(
+  cells: readonly C[],
+  names: FieldNames,
+  tableKey: string,
+) =>
+  cells.map((cell) => ({
+    cell,
+    columns: columnsOf(cell, names.of(tableKey, cell)),
+  }));
+
+/** A warning for each field whose name has a code, on its first such column. */
+function clashWarnings(
+  table: string,
+  cells: readonly { cell: Cell; columns: GameColumn[] }[],
+): GameDataWarning[] {
+  return cells.flatMap(({ cell, columns }) => {
+    const coded = columns.find(({ name }) => hasCode(name));
+    if (!coded) return [];
+    return {
+      table,
+      row: "",
+      column: coded.name,
+      message: codeReason("column", cell.key),
+    };
   });
 }
 
-/** A warning for each field whose name has a code, on its first column. */
-function clashWarnings(
-  table: string,
-  cells: readonly { cell: Cell; clashes: boolean; columns: GameColumn[] }[],
-): GameDataWarning[] {
-  return cells
-    .filter(({ clashes }) => clashes)
-    .map(({ cell, columns }) => ({
-      table,
-      row: "",
-      column: columns[0]!.name,
-      message: `Another field would have the same column name as ${cell.key}, so each has a code.`,
-    }));
-}
+const codeReason = (what: "column" | "table", key: string) =>
+  `The plain ${what} name of the field ${key} was already in use, so its name has a code. The name won't change.`;
 
 /** A row of the Fields table. */
 function fieldRow(
@@ -292,25 +281,16 @@ export function sheetTables(sheet: {
   name: string;
   /** What a record of the type is, for the table's description. */
   label: string;
-  ownColumns: readonly GameColumn[];
+  /** A built-in type, or the id of one of the world's own. */
+  typeKey: string;
   schema: readonly FieldDefinition[];
+  names: FieldNames;
 }): SheetTables {
-  const fixed: GameColumn[] = [
-    NAME,
-    { name: "DisplayName", type: "text", description: "The record's name." },
-    {
-      name: "Kind",
-      type: "text",
-      description: "The kind of record, if any.",
-    },
-    ...sheet.ownColumns,
-    UNSET,
-  ];
-  const all = named(
-    sheet.schema,
-    fixed.map((column) => column.name),
+  const cells = withColumns(
+    sheet.schema.filter((field) => field.type !== "table"),
+    sheet.names,
+    "",
   );
-  const cells = all.filter(({ cell }) => cell.type !== "table");
   const fields = cells.flatMap(({ cell, columns }) =>
     columns.map((column) => fieldRow(sheet.name, column, cell, cell)),
   );
@@ -319,7 +299,10 @@ export function sheetTables(sheet: {
     table: {
       name: sheet.name,
       description: `The sheets of ${sheet.label}, one row per record.`,
-      columns: [...fixed, ...cells.flatMap(({ columns }) => columns)],
+      columns: [
+        ...sheetColumns(sheet.typeKey),
+        ...cells.flatMap(({ columns }) => columns),
+      ],
     },
     rows(record, warn) {
       const has = new Set(record.fields.map((field) => field.key));
@@ -341,7 +324,7 @@ export function sheetTables(sheet: {
           warn({ table: sheet.name, row: record.id, column, message }),
       );
       row.Unset = [
-        ...sheet.ownColumns
+        ...ownColumns(sheet.typeKey)
           .map((column) => column.name)
           .filter((name) => !record.own[name]),
         ...unset,
@@ -349,18 +332,19 @@ export function sheetTables(sheet: {
       return [row];
     },
   };
-  const children = all
-    .filter(({ cell }) => cell.type === "table")
-    .map(({ cell: field, base, clashes: renamed }) => {
-      const name = `${sheet.name}_${base}`;
+  const children = sheet.schema
+    .filter((field) => field.type === "table")
+    .map((field) => {
+      const [own] = sheet.names.of("", field);
+      const name = `${sheet.name}_${own}`;
       const child = childTable(sheet, field, name);
       fields.push(...child.fields);
-      if (renamed) {
+      if (hasCode(own!)) {
         clashes.push({
           table: name,
           row: "",
           column: "",
-          message: `Another field would have the same name as ${field.key}, so each has a code.`,
+          message: codeReason("table", field.key),
         });
       }
       clashes.push(...child.clashes);
@@ -369,34 +353,68 @@ export function sheetTables(sheet: {
   return { tables: [main, ...children], fields, clashes };
 }
 
+/** The columns a sheet has without any field of the world's. */
+export function sheetColumns(typeKey: string): GameColumn[] {
+  return [
+    NAME,
+    textColumn("DisplayName", "The record's name."),
+    textColumn("Kind", "The kind of record, if any."),
+    ...ownColumns(typeKey),
+    UNSET,
+  ];
+}
+
+const OWN_COLUMNS: Record<BuiltInEntityType, readonly GameColumn[]> = {
+  CHARACTER: [
+    textColumn("Species", "The character's species."),
+    textColumn("Age", "As the writer typed it."),
+    textColumn("Role", "The character's role in the story."),
+    textColumn("Gender", "The character's gender."),
+    textColumn("Pronouns", "Empty unless the world uses pronouns."),
+  ],
+  LOCATION: [
+    textColumn("Region", "The region it is in."),
+    textColumn("Condition", "Its condition, such as ruins."),
+  ],
+  ORGANIZATION: [
+    {
+      name: "ParentId",
+      type: "id",
+      refersTo: "Records",
+      description: "The organization it is part of.",
+    },
+    textColumn("Ideology", "What it believes in."),
+    textColumn("Territory", "What it holds."),
+  ],
+};
+
+/** The type's own columns, such as a character's Species. */
+const ownColumns = (typeKey: string): readonly GameColumn[] =>
+  OWN_COLUMNS[typeKey as BuiltInEntityType] ?? [];
+
+/** The columns that every table of a table field has. */
+export const childColumns = (sheet = ""): GameColumn[] => [
+  textColumn("Name", "The record's id and the row's own, joined with _."),
+  {
+    name: "RecordId",
+    type: "id",
+    refersTo: sheet,
+    description: "The record whose sheet has the row.",
+  },
+  {
+    name: "SortOrder",
+    type: "integer",
+    description: "The row's place in the record's table, from 0.",
+  },
+  UNSET,
+];
+
 function childTable(
-  sheet: { name: string; label: string },
+  sheet: { name: string; label: string; names: FieldNames },
   field: FieldDefinition,
   name: string,
 ): { table: SheetTable; fields: GameRow[]; clashes: GameDataWarning[] } {
-  const fixed: GameColumn[] = [
-    {
-      name: "Name",
-      type: "text",
-      description: "The record's id and the row's own, joined with _.",
-    },
-    {
-      name: "RecordId",
-      type: "id",
-      refersTo: sheet.name,
-      description: "The record whose sheet has the row.",
-    },
-    {
-      name: "SortOrder",
-      type: "integer",
-      description: "The row's place in the record's table, from 0.",
-    },
-    UNSET,
-  ];
-  const cells = named(
-    field.columns ?? [],
-    fixed.map((column) => column.name),
-  );
+  const cells = withColumns(field.columns ?? [], sheet.names, field.key);
   return {
     fields: cells.flatMap(({ cell, columns }) =>
       columns.map((column) => fieldRow(name, column, cell, field)),
@@ -406,7 +424,10 @@ function childTable(
       table: {
         name,
         description: `${field.label}, from the sheets of ${sheet.label}.`,
-        columns: [...fixed, ...cells.flatMap(({ columns }) => columns)],
+        columns: [
+          ...childColumns(sheet.name),
+          ...cells.flatMap(({ columns }) => columns),
+        ],
       },
       rows(record, warn) {
         const stored = record.values[field.key];

@@ -5,6 +5,7 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
 import type { BuiltInEntityType } from "@loreum/types";
 import { AppConfig } from "../config/app.config";
+import { nameFields } from "../projects/export/field-export-names";
 import { BUILT_IN_TYPE_PLURALS } from "../common/utils/built-in-entity-type";
 import {
   FieldDefinition,
@@ -164,6 +165,7 @@ export class EntityFieldSchemasService {
             this.config.quests.enabled,
           );
       const value = fieldSchemaJson(prepared);
+      if (!switchOnly) await nameFields(tx, projectId, entityType);
       const saved = await tx.entityFieldSchema.upsert({
         where: { projectId_entityType: { projectId, entityType } },
         create: {
@@ -178,6 +180,7 @@ export class EntityFieldSchemasService {
           showSheetOnWiki: change.showSheetOnWiki,
         },
       });
+      if (!switchOnly) await nameFields(tx, projectId, entityType);
       await ledger.record({
         projectId,
         operation: before ? "UPDATE" : "CREATE",

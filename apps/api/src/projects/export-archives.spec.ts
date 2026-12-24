@@ -783,7 +783,7 @@ describe("Markdown and game data exports (integration)", () => {
       });
     }
 
-    it("warns about each field whose column has a code because another's would be the same", async () => {
+    it("warns about a field whose column has a code because another's would be the same", async () => {
       await setCreature(
         [
           { key: "hp", label: "Health", type: "pool" },
@@ -796,21 +796,21 @@ describe("Markdown and game data exports (integration)", () => {
       const archive = await files("game-data");
 
       const [eel] = table(archive, "Sheet_Creatures");
-      const pool = Object.keys(eel!).find((name) => name.endsWith("Current"));
-      const most = Object.keys(eel!).find((name) => /^HpMax_/.test(name));
-      expect(pool).toMatch(/^Hp_[0-9a-f]{8}Current$/);
-      expect(eel).toMatchObject({ [pool!]: 3, [most!]: 5, Speed: 6 });
-      expect(JSON.parse(archive["manifest.json"]!).warnings).toEqual(
-        [
-          { column: pool, key: "hp" },
-          { column: most, key: "hp_max" },
-        ].map(({ column, key }) => ({
+      expect(eel).toMatchObject({
+        HpCurrent: 3,
+        HpMax: 4,
+        HpMax_e007393d: 5,
+        Speed: 6,
+      });
+      expect(JSON.parse(archive["manifest.json"]!).warnings).toEqual([
+        {
           table: "Sheet_Creatures",
           row: "",
-          column,
-          message: `Another field would have the same column name as ${key}, so each has a code.`,
-        })),
-      );
+          column: "HpMax_e007393d",
+          message:
+            "The plain column name of the field hp_max was already in use, so its name has a code. The name won't change.",
+        },
+      ]);
     });
 
     it("lists a pool's maximum as unset, with a warning, when its formula fails", async () => {

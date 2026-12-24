@@ -109,6 +109,7 @@ import {
 import { finishRestoredFact } from "../story-facts/fact-history";
 import { assertHoldersLocked, holdersOf } from "../story-facts/fact-holders";
 import { lockFactNames } from "../story-facts/fact-writes";
+import { nameFields } from "../projects/export/field-export-names";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -1237,6 +1238,12 @@ export class AuditLedgerService {
       await lockRestoredMemberships(tx, projectId, [...group, entry]);
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
+      }
+      for (const { targetModel, targetId } of [entry, ...group]) {
+        // The undo may remove a field that the previous release added.
+        if (targetModel === "ItemType" || targetModel === "EntityFieldSchema") {
+          await nameFields(tx, projectId, targetId);
+        }
       }
       for (const member of group) {
         await reverseEntry(tx, ledger, member, actor);

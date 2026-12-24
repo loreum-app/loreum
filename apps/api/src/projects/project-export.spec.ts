@@ -264,6 +264,7 @@ describe("Project export (integration)", () => {
         "project",
         "entities",
         "itemTypes",
+        "fieldExportNames",
         "entityFieldSchemas",
         "builtInTypeAppearances",
         "relationships",
@@ -564,6 +565,7 @@ describe("Project export (integration)", () => {
       const WHOLE = [
         "project",
         "itemTypes",
+        "fieldExportNames",
         "entityFieldSchemas",
         "builtInTypeAppearances",
         "storyFacts",

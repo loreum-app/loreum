@@ -20,6 +20,7 @@ import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
 import { AppConfig } from "../config/app.config";
+import { nameFields } from "../projects/export/field-export-names";
 import { slugify } from "../common/utils/slug";
 import {
   fieldSchemaJson,
@@ -67,6 +68,7 @@ export class EntityTypesService {
         },
       });
 
+      await nameFields(tx, projectId, created.id);
       await ledger.record({
         projectId,
         operation: "CREATE",
@@ -151,6 +153,7 @@ export class EntityTypesService {
             this.config.quests.enabled,
           ),
         );
+        await nameFields(tx, projectId, itemType.id);
       }
 
       if (dto.name !== undefined) {
@@ -168,6 +171,9 @@ export class EntityTypesService {
         data,
         include: { _count: { select: { items: true } } },
       });
+      if (dto.fieldSchema !== undefined) {
+        await nameFields(tx, projectId, itemType.id);
+      }
 
       await ledger.record({
         projectId,

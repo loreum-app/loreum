@@ -20,7 +20,6 @@ import {
   namesByAge,
   RECORDS,
   tableSchema,
-  type GameColumn,
   type GameRow,
   type GameTable,
 } from "./game-data-tables";
@@ -40,6 +39,7 @@ import {
   type StoryContext,
   type StoryRows,
 } from "./game-data-story";
+import { loadFieldNames } from "./field-export-names";
 import { pages } from "./pages";
 import { exportedText, plainLinks } from "./plain-text";
 import type { ZipFile, ZipStream } from "./zip-stream";
@@ -54,12 +54,6 @@ const MAX_WARNINGS = 1000;
 
 const byId = { id: "asc" } as const;
 
-const text = (name: string, description: string): GameColumn => ({
-  name,
-  type: "text",
-  description,
-});
-
 /** A type of record, with the query for its records and its own columns. */
 interface RecordType {
   sheet: string;
@@ -69,7 +63,6 @@ interface RecordType {
   /** Whether an older type has the name its table would have. */
   clashes: boolean;
   where: Prisma.EntityWhereInput;
-  ownColumns: GameColumn[];
   schema: FieldDefinition[];
 }
 
@@ -160,13 +153,21 @@ export async function writeGameData(
   );
   const prefixes = await loadPrefixes(tx, projectId);
   const types = await recordTypes(tx, projectId);
+  const namesOf = await loadFieldNames(tx, projectId);
+  const fieldNames = (type: RecordType) => {
+    const names = namesOf(typeKeyOf(type));
+    // Only for a field added after nameWorldFields, just before this snapshot.
+    names.complete(type.schema);
+    return names;
+  };
   const sheets = types.map((type) => ({
     type,
     ...sheetTables({
       name: type.sheet,
       label: type.label,
-      ownColumns: type.ownColumns,
+      typeKey: typeKeyOf(type),
       schema: type.schema,
+      names: fieldNames(type),
     }),
   }));
 
@@ -267,6 +268,9 @@ export async function writeGameData(
   await zip.file("manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
+/** What a type's field names are stored under. */
+const typeKeyOf = ({ typeId, where }: RecordType) => typeId ?? `${where.type}`;
+
 async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
   const builtIn = new Map(
     (await tx.entityFieldSchema.findMany({ where: { projectId } })).map(
@@ -289,13 +293,6 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       typeId: null,
       clashes: false,
       where: { type: "CHARACTER" },
-      ownColumns: [
-        text("Species", "The character's species."),
-        text("Age", "As the writer typed it."),
-        text("Role", "The character's role in the story."),
-        text("Gender", "The character's gender."),
-        text("Pronouns", "Empty unless the world uses pronouns."),
-      ],
       schema: builtIn.get("CHARACTER") ?? [],
     },
     {
@@ -304,10 +301,6 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       typeId: null,
       clashes: false,
       where: { type: "LOCATION" },
-      ownColumns: [
-        text("Region", "The region it is in."),
-        text("Condition", "Its condition, such as ruins."),
-      ],
       schema: builtIn.get("LOCATION") ?? [],
     },
     {
@@ -316,16 +309,6 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       typeId: null,
       clashes: false,
       where: { type: "ORGANIZATION" },
-      ownColumns: [
-        {
-          name: "ParentId",
-          type: "id",
-          refersTo: "Records",
-          description: "The organization it is part of.",
-        },
-        text("Ideology", "What it believes in."),
-        text("Territory", "What it holds."),
-      ],
       schema: builtIn.get("ORGANIZATION") ?? [],
     },
     ...custom.map((type): RecordType => ({
@@ -334,7 +317,6 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
       typeId: type.id,
       clashes: names.get(type)!.clashes,
       where: { type: "ITEM", item: { itemTypeId: type.id } },
-      ownColumns: [],
       schema: readFieldSchema(type.fieldSchema),
     })),
     {
@@ -346,7 +328,6 @@ async function recordTypes(tx: Tx, projectId: string): Promise<RecordType[]> {
         type: "ITEM",
         OR: [{ item: null }, { item: { itemTypeId: null } }],
       },
-      ownColumns: [],
       schema: [],
     },
   ];

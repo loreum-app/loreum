@@ -411,6 +411,8 @@ model Project {
   conversations  Conversation[]
   storyFacts     StoryFact[]
 
+  fieldExportNames FieldExportName[]
+
   // Style guide
   styleGuide StyleGuide?
 
@@ -760,6 +762,33 @@ model EntityFieldSchema {
 
   @@id([projectId, entityType])
   @@map("entity_field_schemas")
+}
+
+/// The name of a custom field's column, or of the table a table field makes,
+/// in the game data export. It is given once and kept for good, also after the
+/// field or its type is deleted, so no other field ever gets it and undoing the
+/// delete brings it back. See docs/GAME_DATA_EXPORT.md, "Names".
+model FieldExportName {
+  id        String @id @default(cuid())
+  projectId String
+  /// A built-in type, such as "CHARACTER", or an ItemType's id.
+  typeKey   String
+  /// For a column of a table field, that field's key. Empty for a field.
+  tableKey  String @default("")
+  fieldKey  String
+  /// What the field's type adds to the name, such as "Max" for a pool, which
+  /// has two columns. A field that changes its type gets names for the new ones.
+  suffix    String @default("")
+  /// The whole name, with the suffix. A table's comes after its sheet's name.
+  name      String
+  /// The name in lowercase, as Unreal Engine compares names.
+  nameKey   String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, typeKey, tableKey, fieldKey, suffix], map: "field_export_names_field_key")
+  @@unique([projectId, typeKey, tableKey, nameKey], map: "field_export_names_name_key")
+  @@map("field_export_names")
 }
 
 // ── Built-in type appearance (color per built-in type) ──
