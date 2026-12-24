@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
+import { useLivePage } from "@/lib/live/live-page";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { CreateTimelineEventDialog } from "@/components/dialogs/create-timeline-event-dialog";
@@ -46,7 +47,6 @@ export default function TimelinePage() {
   const readOnly = useWorldReadOnly();
   const [data, setData] = useState<TimelineData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>("gantt");
   const chartRef = useRef<TimelineChartHandle>(null);
 
@@ -58,28 +58,49 @@ export default function TimelinePage() {
   const [eraDialogKey, setEraDialogKey] = useState(0);
   const [editingEra, setEditingEra] = useState<Era | null>(null);
   const [eraSheetOpen, setEraSheetOpen] = useState(false);
+  const [eraSheetKey, setEraSheetKey] = useState(0);
 
-  useEffect(() => {
-    Promise.all([
+  // While the person drags on the chart, or its changes are being saved.
+  const [chartBusy, setChartBusy] = useState(false);
+
+  const load = useCallback(async (): Promise<TimelineData> => {
+    const [events, eras, config] = await Promise.all([
       api<TimelineEvent[]>(`/projects/${params.slug}/timeline`),
       api<Era[]>(`/projects/${params.slug}/timeline/eras`),
       api<TimelineConfig>(`/projects/${params.slug}/timeline-config`),
-    ])
-      .then(([events, eras, config]) => {
-        setData({ events, eras, config });
-        setLoadError(null);
-      })
-      .catch((err: unknown) => {
-        setLoadError(
-          err instanceof ApiError ? err.message : "Couldn't load the timeline",
-        );
-      });
-  }, [params.slug, attempt]);
-
-  const reload = () => setAttempt((n) => n + 1);
+    ]);
+    return { events, eras, config };
+  }, [params.slug]);
+  const reload = useCallback(
+    () =>
+      load().then(
+        (loaded) => {
+          setData(loaded);
+          setLoadError(null);
+        },
+        (err: unknown) => {
+          setLoadError(
+            err instanceof ApiError
+              ? err.message
+              : "Couldn't load the timeline",
+          );
+        },
+      ),
+    [load],
+  );
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  useLivePage({
+    page: { kind: "Timeline" },
+    shown: data,
+    load,
+    show: setData,
+    hold: chartBusy,
+  });
 
   if (loadError && !data) {
-    return <LoadFailure message={loadError} onRetry={reload} />;
+    return <LoadFailure message={loadError} onRetry={() => void reload()} />;
   }
   if (!data) {
     return (
@@ -184,6 +205,7 @@ export default function TimelinePage() {
 
   const openEra = (era: Era) => {
     setEditingEra(era);
+    setEraSheetKey((k) => k + 1);
     setEraSheetOpen(true);
   };
 
@@ -242,7 +264,6 @@ export default function TimelinePage() {
         ) : view === "gantt" ? (
           <>
             <TimelineConfigPanel
-              key={JSON.stringify(config)}
               projectId={project.id}
               projectSlug={params.slug}
               config={config}
@@ -269,6 +290,7 @@ export default function TimelinePage() {
               onDeleted={handleEventDeleted}
               onEraShifted={handleEraShifted}
               onReload={reload}
+              onBusyChange={setChartBusy}
             />
           </>
         ) : (
@@ -311,7 +333,7 @@ export default function TimelinePage() {
 
       {editingEra && (
         <EditEraSheet
-          key={editingEra.id}
+          key={`edit-era-${eraSheetKey}`}
           era={editingEra}
           open={eraSheetOpen}
           onOpenChange={setEraSheetOpen}
@@ -342,6 +364,7 @@ function EditableTimelineChart({
   onDeleted,
   onEraShifted,
   onReload,
+  onBusyChange,
   ref,
 }: {
   ref: React.Ref<TimelineChartHandle>;
@@ -358,7 +381,8 @@ function EditableTimelineChart({
     era: Pick<Era, "id" | "startDate" | "endDate">,
     events: TimelineEvent[],
   ) => void;
-  onReload: () => void;
+  onReload: () => Promise<void>;
+  onBusyChange: (busy: boolean) => void;
 }) {
   const readOnly = useWorldReadOnly();
   const editing = useTimelineEditor({
@@ -373,6 +397,13 @@ function EditableTimelineChart({
     onEraShifted,
     onReload,
   });
+  const [dragging, setDragging] = useState(false);
+  const busy = dragging || editing.saving;
+  useEffect(() => {
+    if (!busy) return;
+    onBusyChange(true);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
   return (
     <TimelineChart
       ref={ref}
@@ -381,6 +412,7 @@ function EditableTimelineChart({
       config={config}
       projectSlug={projectSlug}
       editing={readOnly ? undefined : editing}
+      onDraggingChange={setDragging}
       onEraOpen={
         readOnly
           ? undefined

@@ -86,6 +86,9 @@ export const TIDES = {
 } as const;
 
 const ROOM = "project-1/LoreArticle/article-1/content";
+/** The rooms of a page and its record, which hold no text. */
+const PAGE_ROOM = "project-1/page";
+const RECORD_ROOM = "project-1/record/LoreArticle/article-1";
 
 export class CoEditingServer {
   offline = false;
@@ -108,6 +111,8 @@ export class CoEditingServer {
   /** The reason the room refuses the next tickets with. */
   refusal: string | null = null;
   ticketRequests = 0;
+  /** Whether each author with the record open said that they are editing. */
+  editing: boolean[] = [];
   /** What the room says to everyone who joins, before their first sync. */
   noticesOnJoining: CollabNotice[] = [];
   /** The sections that authors said they have seen. */
@@ -126,13 +131,20 @@ export class CoEditingServer {
   }
 
   /** Answers the web app's calls to `api`. */
-  api = async (path: string): Promise<unknown> => {
+  api = async (path: string, init?: RequestInit): Promise<unknown> => {
     if (this.offline) throw new TypeError("Failed to fetch");
-    if (path.endsWith("/collab/tickets")) {
+    if (/\/collab\/(page-)?tickets$/.test(path)) {
       this.ticketRequests += 1;
       if (this.ticketError) throw this.ticketError;
+      const request = JSON.parse(String(init?.body ?? "{}")) as {
+        field?: string;
+      };
       return {
-        room: ROOM,
+        room: path.endsWith("page-tickets")
+          ? PAGE_ROOM
+          : request.field
+            ? ROOM
+            : RECORD_ROOM,
         ticket: "ticket",
         userId: this.userId,
         mode: this.mode,
@@ -214,6 +226,25 @@ export class CoEditingServer {
     this.open.broadcastStateless(JSON.stringify(notice));
   }
 
+  /** Tells open pages that something in the world changed. */
+  tellPages(): void {
+    this.hocuspocus.documents
+      .get(PAGE_ROOM)
+      ?.broadcastStateless(
+        JSON.stringify({ type: "changed" } satisfies CollabNotice),
+      );
+  }
+
+  showPeopleOnRecord(people: CollabPerson[]): void {
+    this.hocuspocus.documents.get(RECORD_ROOM)?.broadcastStateless(
+      JSON.stringify({
+        type: "roster",
+        you: "",
+        people,
+      } satisfies CollabNotice),
+    );
+  }
+
   showPeople(people: CollabPerson[], you: string): void {
     this.tell({ type: "roster", you, people });
   }
@@ -241,8 +272,8 @@ export class CoEditingServer {
         connectionConfig.readOnly = this.mode === "read";
         return Promise.resolve();
       },
-      onLoadDocument: ({ document }) => {
-        applyUpdate(document, this.stored);
+      onLoadDocument: ({ document, documentName }) => {
+        if (documentName === ROOM) applyUpdate(document, this.stored);
         return Promise.resolve();
       },
       connected: ({ connection }) => {
@@ -263,6 +294,7 @@ export class CoEditingServer {
       onStateless: ({ payload }) => {
         const request = JSON.parse(payload) as CollabRequest;
         if (request.type === "sections-seen") this.seen.push(...request.ids);
+        else if (request.type === "editing") this.editing.push(request.editing);
         else if (!this.savesFail) this.save();
         return Promise.resolve();
       },

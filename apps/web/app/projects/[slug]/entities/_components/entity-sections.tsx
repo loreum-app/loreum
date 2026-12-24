@@ -33,6 +33,7 @@ import {
 import { useMembership } from "@/lib/membership-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { useRouteParams } from "@/lib/use-route-params";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 import {
   EditedTogether,
   type RecordText,
@@ -425,6 +426,9 @@ function RichTextForm({
     initial: sectionedText(value, secretSections?.sections),
     upgradeDraft: upgradeTextDraft,
     startsOpen,
+    // The server compares the text of a player's form with what they read
+    // now (see changedSince), so that form doesn't merge.
+    meanwhile: isPlayer && secretSections ? null : wordsOf({ "": title }),
     onSave: (edited) => {
       const text = edited.text.trim() || null;
       if (!secretSections) return onSave(text);
@@ -510,6 +514,9 @@ export function FactsPanel({
     draftKey,
     initial: Object.fromEntries(
       fields.map((field) => [field.key, values[field.key] ?? ""]),
+    ),
+    meanwhile: wordsOf(
+      Object.fromEntries(fields.map((field) => [field.key, field.label])),
     ),
     onSave: (edited) =>
       onSave(

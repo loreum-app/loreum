@@ -8,6 +8,7 @@ import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
 import { WhenWritable } from "@/lib/project-context";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 import {
   SectionEditButton,
   SectionForm,
@@ -58,6 +59,7 @@ export function RecordHeader({
   const section = useSectionEdit({
     draftKey,
     initial: title,
+    meanwhile: wordsOf({ "": titleLabel }),
     validate: (edited) =>
       edited.trim() ? null : `Enter a ${titleLabel.toLowerCase()}.`,
     onSave: (edited) => onSaveTitle(edited.trim()),

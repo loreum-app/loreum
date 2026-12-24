@@ -9,6 +9,8 @@ import type {
   SecretSectionInput,
 } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import { EVENT_NAMES } from "@/lib/live/event-names";
+import { expectedFor, useLiveUpdates } from "@/lib/live/live-page";
 import { clearRecordDrafts } from "@/lib/drafts";
 import { sectionsOf } from "@/lib/text-sections";
 import {
@@ -85,6 +87,8 @@ export interface TimelineEditing {
   shiftEra: (eraId: string, shift: EraShift) => void;
   undo: () => void;
   redo: () => void;
+  /** While a change is being saved or waits for that. */
+  saving: boolean;
   canUndo: boolean;
   canRedo: boolean;
   notice: ChartNotice | null;
@@ -107,7 +111,7 @@ interface EditorOptions {
     events: TimelineEvent[],
   ) => void;
   /** Reloads events and eras, after an undo or a failure leaves them unknown. */
-  onReload: () => void;
+  onReload: () => Promise<void>;
 }
 
 const NEW_EVENT_NAME = "New event";
@@ -136,13 +140,34 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
   });
 
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const [waitingTasks, setWaitingTasks] = useState(0);
   const enqueue = useCallback((task: () => Promise<void>) => {
-    queue.current = queue.current.then(task);
+    setWaitingTasks((count) => count + 1);
+    queue.current = queue.current
+      .then(task)
+      .finally(() => setWaitingTasks((count) => count - 1));
   }, []);
+
+  /**
+   * The request body of a change, which the server saves only over the values
+   * that the event has in `shown`.
+   */
+  const live = useLiveUpdates();
+  const patchBody = useCallback(
+    (change: EventUpdate, shown: TimelineEvent | undefined) =>
+      JSON.stringify(
+        live && shown
+          ? { ...change, ...expectedFor(change, { ...shown }, EVENT_NAMES) }
+          : change,
+      ),
+    [live],
+  );
 
   // Updates sent or waiting, per event, re-applied over each save's response
   // so a response never hides a newer change that is still on its way.
   const pending = useRef(new Map<string, EventUpdate[]>());
+  // Those events as the server last returned them, without the updates.
+  const stored = useRef(new Map<string, TimelineEvent>());
 
   const [stacks, setStacksState] = useState<UndoStacks>(EMPTY_STACKS);
   const stacksRef = useRef(stacks);
@@ -212,11 +237,17 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
     (eventId: string, change: EventUpdate) =>
       new Promise<void>((resolve, reject) => {
         const current = latest.current.events.find((e) => e.id === eventId);
-        if (!current || Object.keys(change).length === 0) {
+        if (!current) {
+          reject(new ApiError(404, null, "Someone deleted this event."));
+          return;
+        }
+        if (Object.keys(change).length === 0) {
           resolve();
           return;
         }
-        const waiting = [...(pending.current.get(eventId) ?? []), change];
+        const before = pending.current.get(eventId) ?? [];
+        if (before.length === 0) stored.current.set(eventId, current);
+        const waiting = [...before, change];
         pending.current.set(eventId, waiting);
         // Updates hold whole field values, so applying one twice is harmless.
         latest.current.onSaved(applyUpdates(current, waiting));
@@ -227,8 +258,12 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             const { data, historyEntryId } =
               await apiWithHistoryEntry<TimelineEvent>(
                 `/projects/${projectSlug}/timeline/${eventId}`,
-                { method: "PATCH", body: JSON.stringify(change) },
+                {
+                  method: "PATCH",
+                  body: patchBody(change, stored.current.get(eventId)),
+                },
               );
+            stored.current.set(eventId, data);
             const rest = (pending.current.get(eventId) ?? []).slice(1);
             pending.current.set(eventId, rest);
             latest.current.onSaved(applyUpdates(data, rest));
@@ -245,12 +280,13 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             resolve();
           } catch (err) {
             pending.current.delete(eventId);
-            latest.current.onReload();
+            // A form merges with what the page shows, so that comes first.
+            await latest.current.onReload();
             reject(err);
           }
         });
       }),
-    [applyUpdates, enqueue, setStacks],
+    [applyUpdates, enqueue, patchBody, setStacks],
   );
 
   const update = useCallback(
@@ -318,7 +354,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
         setStacks(dropLatestDone);
         notify({ tone: "error", message: failure(err, "undo that change") });
       }
-      latest.current.onReload();
+      await latest.current.onReload();
     });
   }, [enqueue, notify, setStacks]);
 
@@ -349,7 +385,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             tone: "error",
             message: failure(err, `delete "${current.name}"`),
           });
-          latest.current.onReload();
+          await latest.current.onReload();
         }
       });
     },
@@ -418,7 +454,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             tone: "error",
             message: failure(err, `move "${era.name}"`),
           });
-          latest.current.onReload();
+          await latest.current.onReload();
         }
       });
     },
@@ -437,7 +473,10 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
               `${base}/${change.eventId}`,
               {
                 method: "PATCH",
-                body: JSON.stringify(change.patch),
+                body: patchBody(
+                  change.patch,
+                  latest.current.events.find((e) => e.id === change.eventId),
+                ),
               },
             );
           latest.current.onSaved(data);
@@ -471,7 +510,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
         }
       }
     },
-    [sendEraShift],
+    [patchBody, sendEraShift],
   );
 
   const redo = useCallback(() => {
@@ -487,7 +526,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
       } catch (err) {
         setStacks(dropLatestUndone);
         notify({ tone: "error", message: failure(err, "redo that change") });
-        latest.current.onReload();
+        await latest.current.onReload();
       }
     });
   }, [enqueue, notify, redoChange, setStacks]);
@@ -503,6 +542,7 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
     shiftEra,
     undo,
     redo,
+    saving: waitingTasks > 0,
     canUndo: stacks.done.length > 0,
     canRedo: stacks.undone.length > 0,
     notice,

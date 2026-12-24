@@ -25,6 +25,7 @@ import {
   OPEN,
   boundsProblem,
   usePeriodTimeline,
+  boundDraftText,
   type BoundDraft,
 } from "./period-bound-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
@@ -99,6 +100,25 @@ function publicOldAddresses(
     .map((former) => former.slug);
 }
 
+/** A name as it reads in a choice between two versions of it. */
+function nameText(
+  { name, secret, start, end }: NameDraft,
+  names: readonly EntityName[],
+): string {
+  const eventName = (id: string) =>
+    names
+      .flatMap((saved) => [saved.start, saved.end])
+      .find((bound) => bound?.eventId === id)?.eventName ?? undefined;
+  return [
+    name,
+    start.kind !== "open" && `From: ${boundDraftText(start, eventName)}`,
+    end.kind !== "open" && `Until: ${boundDraftText(end, eventName)}`,
+    secret && "Secret",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 let nextRowId = 0;
 function newRowId(): string {
   nextRowId += 1;
@@ -136,6 +156,11 @@ export function NamesSection({
   const section = useSectionEdit<NameDraft[]>({
     draftKey,
     initial: nameDrafts(names),
+    meanwhile: {
+      label: (_path, row) => (row as NameDraft).name || "Other name",
+      show: (_path, row) =>
+        row ? nameText(row as NameDraft, names) : undefined,
+    },
     validate: validateDrafts,
     onSave: (drafts) => onSave(nameInputs(drafts, mode)),
   });

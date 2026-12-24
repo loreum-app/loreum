@@ -14,13 +14,38 @@ import {
   SheetTitle,
 } from "@loreum/ui/sheet";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
-import { EraFormFields, eraRequest, useEraForm } from "@/components/era-form";
+import {
+  EraFormFields,
+  eraFormValues,
+  eraRequest,
+  useEraForm,
+  type EraFormValues,
+} from "@/components/era-form";
+import { LiveRecordForm } from "@/components/live/live-record";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
+import { useRecordForm } from "@/lib/live/use-record-form";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 
+/** The era's start and someone else's new end don't fit, or the reverse. */
+class InvalidEra extends Error {}
+
+const CONFLICT_WORDS = wordsOf(
+  {
+    name: "Name",
+    color: "Color",
+    start: "Start",
+    end: "End",
+    description: "Description",
+    secret: "Who knows this?",
+  },
+  { secret: secretText },
+);
+
 /**
  * Edits or deletes an era. The form reads the era on mount, so give the sheet
- * a new `key` for each era it opens.
+ * a new `key` each time it opens.
  */
 export function EditEraSheet({
   era,
@@ -40,8 +65,21 @@ export function EditEraSheet({
   onDeleted: (era: Era) => void;
 }) {
   const form = useEraForm(era);
-  // The values as last saved, for the unsaved-changes check.
-  const [stored, setStored] = useState(form.values);
+  const edit = useRecordForm<EraFormValues, Era>({
+    record: era,
+    // Eras are read as a list; for one that is gone, the save says so.
+    read: async (last) => {
+      const eras = await api<Era[]>(`/projects/${projectSlug}/timeline/eras`);
+      return eras.find(({ id }) => id === last.id) ?? last;
+    },
+    valuesOf: eraFormValues,
+    values: form.values,
+    setValues: form.set,
+    words: CONFLICT_WORDS,
+    // Grants merge by recipient on the server.
+    names: { knowledge: null },
+  });
+  const stored = edit.opened ?? eraFormValues(era);
   const dirty = JSON.stringify(form.values) !== JSON.stringify(stored);
   const leave = useUnsavedChangesGuard(open && dirty, () => form.set(stored));
 
@@ -64,18 +102,22 @@ export function EditEraSheet({
     setSaving(true);
     setError(null);
     try {
-      const updated = await api<Era>(
-        `/projects/${projectSlug}/timeline/eras/${era.slug}`,
-        { method: "PATCH", body: JSON.stringify(request.body) },
-      );
-      const saved = { ...form.values, grants: null };
-      setStored(saved);
-      form.set(saved);
-      onUpdated(updated);
-      onOpenChange(false);
+      const saved = await edit.save(async ({ values, record, checked }) => {
+        const merged = eraRequest(values);
+        if ("error" in merged) throw new InvalidEra(merged.error);
+        const updated = await api<Era>(
+          `/projects/${projectSlug}/timeline/eras/${record.slug}`,
+          { method: "PATCH", body: JSON.stringify(checked(merged.body)) },
+        );
+        // Nothing is unsaved any more, so closing doesn't ask.
+        form.set({ ...values, grants: null });
+        edit.begin(updated);
+        onUpdated(updated);
+      });
+      if (saved) onOpenChange(false);
     } catch (err) {
       setError(
-        err instanceof ApiError
+        err instanceof ApiError || err instanceof InvalidEra
           ? `Couldn't save: ${err.message}`
           : "Couldn't save. Check your connection and try again.",
       );
@@ -95,46 +137,54 @@ export function EditEraSheet({
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent>
-        <form onSubmit={handleSave} className="flex h-full flex-col">
-          <SheetHeader>
-            <SheetTitle>Edit era</SheetTitle>
-            <SheetDescription>
-              Dragging an event past the era&apos;s edges on the timeline
-              stretches the era to fit it.
-            </SheetDescription>
-          </SheetHeader>
+        <LiveRecordForm model="Era" id={era.id}>
+          {() => (
+            <form onSubmit={handleSave} className="flex h-full flex-col">
+              <SheetHeader>
+                <SheetTitle>Edit era</SheetTitle>
+                <SheetDescription>
+                  Dragging an event past the era&apos;s edges on the timeline
+                  stretches the era to fit it.
+                </SheetDescription>
+              </SheetHeader>
 
-          <div className="flex-1 overflow-y-auto px-4">
-            <EraFormFields
-              idPrefix="edit-era"
-              projectSlug={projectSlug}
-              eraId={era.id}
-              values={form.values}
-              onChange={form.set}
-              config={config}
-            />
-            {error && (
-              <p role="alert" className="mt-4 text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
+              <div className="flex-1 overflow-y-auto px-4">
+                <EraFormFields
+                  idPrefix="edit-era"
+                  projectSlug={projectSlug}
+                  eraId={era.id}
+                  values={form.values}
+                  onChange={form.set}
+                  config={config}
+                />
+                <EditConflicts conflicts={edit.conflicts} className="mt-4" />
+                {error && (
+                  <p role="alert" className="mt-4 text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
+              </div>
 
-          <SheetFooter className="flex-row justify-between">
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => setConfirmingDelete(true)}
-            >
-              <Trash2 />
-              Delete
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving..." : "Save"}
-            </Button>
-          </SheetFooter>
-        </form>
+              <SheetFooter className="flex-row justify-between">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setConfirmingDelete(true)}
+                >
+                  <Trash2 />
+                  Delete
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={saving || edit.conflicts.length > 0}
+                >
+                  {saving ? "Saving..." : "Save"}
+                </Button>
+              </SheetFooter>
+            </form>
+          )}
+        </LiveRecordForm>
       </SheetContent>
       <ConfirmDeleteDialog
         open={confirmingDelete}

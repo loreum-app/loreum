@@ -9,6 +9,8 @@ import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import type { LoreArticle, LoreCategory } from "@loreum/types";
 import { Layers, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { useLivePage, useLoadBySlug } from "@/lib/live/live-page";
+import { LiveRecordPage } from "@/components/live/live-record";
 import { clearRecordDrafts } from "@/lib/drafts";
 import { extractArticleOutline } from "@/lib/article-outline";
 import { sectionsOf } from "@/lib/text-sections";
@@ -38,6 +40,17 @@ import {
   RelatedEntitiesSection,
 } from "./_components/article-sections";
 
+/** What the fields of an article's update are called in the article. */
+const ARTICLE_NAMES: Record<string, string | null> = {
+  parentArticleSlug: "parentArticle",
+  timelineEventId: "timelineEvent",
+  eraSlug: "era",
+  entitySlugs: "entities",
+  tags: "loreArticleTags",
+  // Grants merge by recipient on the server.
+  knowledge: null,
+};
+
 const editedFormat = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
@@ -64,9 +77,28 @@ export default function LoreArticlePage() {
   const [categories, setCategories] = useState<LoreCategory[]>([]);
   const [creatingSubArticle, setCreatingSubArticle] = useState(false);
 
+  const loadArticle = useLoadBySlug<LoreArticle>(
+    `${base}/lore`,
+    params.loreSlug,
+  );
+  const live = useLivePage({
+    ...(article && {
+      page: { kind: "LoreArticle" as const, id: article.id },
+      record: { model: "LoreArticle" as const, id: article.id },
+    }),
+    shown: article,
+    load: loadArticle,
+    show: (updated) => {
+      setArticle(updated);
+      setHistoryKey((k) => k + 1);
+    },
+    saved: article && { ...article },
+    names: ARTICLE_NAMES,
+  });
+
   useEffect(() => {
     let stale = false;
-    api<LoreArticle>(`${base}/lore/${params.loreSlug}`)
+    loadArticle()
       .then((loaded) => {
         if (stale) return;
         setArticle(loaded);
@@ -89,7 +121,7 @@ export default function LoreArticlePage() {
     return () => {
       stale = true;
     };
-  }, [base, params.loreSlug, reloadKey]);
+  }, [loadArticle, reloadKey]);
 
   // Category names for the infobox picker and the sub-article dialog. A
   // failure leaves the pickers without suggestions; typing a name still works.
@@ -127,12 +159,14 @@ export default function LoreArticlePage() {
    */
   const patch = async (body: Record<string, unknown>) => {
     if (!article) return;
-    const updated = await api<LoreArticle>(`${base}/lore/${article.slug}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    });
+    const updated = await live.save(body, (sent) =>
+      api<LoreArticle>(`${base}/lore/${article.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
+    );
     setHistoryKey((k) => k + 1);
-    if (updated.slug !== params.loreSlug) {
+    if (updated.slug !== article.slug) {
       router.replace(`${base}/lore/${updated.slug}`);
     } else {
       // The PATCH response has no ancestor chain; reload for it.
@@ -168,7 +202,7 @@ export default function LoreArticlePage() {
     );
   }
 
-  if (notFound || !article) {
+  if (notFound || !article || live.hidden) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Article not found</p>
@@ -200,226 +234,228 @@ export default function LoreArticlePage() {
     sectionDraftKey(project.id, article.id, section);
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
-      <ArticleHeader
-        projectSlug={params.slug}
-        articleId={article.id}
-        trail={trail}
-        title={article.title}
-        draftKey={draftKey("title")}
-        secret={article.secret}
-        onSave={(values) => patch(values)}
-        onDelete={handleDelete}
-        hasSubArticles={childArticles.length > 0}
-      />
+    <LiveRecordPage live={live} model="LoreArticle" id={article.id}>
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+        <ArticleHeader
+          projectSlug={params.slug}
+          articleId={article.id}
+          trail={trail}
+          title={article.title}
+          draftKey={draftKey("title")}
+          secret={article.secret}
+          onSave={(values) => patch(values)}
+          onDelete={handleDelete}
+          hasSubArticles={childArticles.length > 0}
+        />
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
-        <aside className="min-w-0 lg:col-start-2 lg:row-start-1">
-          <div className="space-y-8">
-            <InfoboxPanel
-              projectSlug={params.slug}
-              article={article}
-              categories={categories.map((c) => c.name)}
-              draftKey={draftKey("infobox")}
-              onSave={(change) => patch({ ...change })}
-              extraRows={[
-                {
-                  label: "Category",
-                  value: article.category ?? "Uncategorized",
-                },
-                ...(article.parentArticle
-                  ? [
-                      {
-                        label: "Sub-article of",
-                        value: (
-                          <Link
-                            href={`${base}/lore/${article.parentArticle.slug}`}
-                            className="underline decoration-signal/60 underline-offset-[3px]"
-                          >
-                            {article.parentArticle.title}
-                          </Link>
-                        ),
-                      },
-                    ]
-                  : []),
-                ...(article.timelineEvent
-                  ? [
-                      {
-                        label: "About the event",
-                        value: (
-                          <Link
-                            href={`${base}/timeline`}
-                            className="hover:underline"
-                          >
-                            {article.timelineEvent.name}
-                          </Link>
-                        ),
-                      },
-                    ]
-                  : []),
-                ...(article.era
-                  ? [
-                      {
-                        label: "About the era",
-                        value: (
-                          <Link
-                            href={`${base}/timeline`}
-                            className="hover:underline"
-                          >
-                            {article.era.name}
-                          </Link>
-                        ),
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Last edited",
-                  value: (
-                    <time dateTime={article.updatedAt}>
-                      {editedFormat.format(new Date(article.updatedAt))}
-                    </time>
-                  ),
-                },
-              ]}
-            />
-            <div className="hidden lg:block">
-              <OnThisPage sections={sections} activeId={activeId} />
-            </div>
-          </div>
-        </aside>
-
-        <div className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-1">
-          <ArticleTextSection
-            projectSlug={params.slug}
-            content={article.content}
-            text={{
-              model: "LoreArticle",
-              id: article.id,
-              field: "content",
-              recordName: article.title,
-              reload: async () => {
-                setArticle(
-                  await api<LoreArticle>(`${base}/lore/${params.loreSlug}`),
-                );
-                setHistoryKey((k) => k + 1);
-              },
-            }}
-            draftKey={draftKey("content")}
-            secretSections={sectionsOf(article)}
-            onSave={(content, sections) => patch({ content, ...sections })}
-          >
-            {sections.length > 0 && (
-              <div className="sticky top-0 z-10 -mx-4 mb-6 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
-                <span className="eyebrow shrink-0 text-muted-foreground">
-                  Contents
-                </span>
-                <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
-                <div className="min-w-0 flex-1">
-                  <SectionSwitcher sections={sections} activeId={activeId} />
-                </div>
-              </div>
-            )}
-            {article.content.trim() ? (
-              <ArticleBody
+        <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
+          <aside className="min-w-0 lg:col-start-2 lg:row-start-1">
+            <div className="space-y-8">
+              <InfoboxPanel
                 projectSlug={params.slug}
-                title={article.title}
-                content={article.content}
-                secretSections={sectionsOf(article)}
+                article={article}
+                categories={categories.map((c) => c.name)}
+                draftKey={draftKey("infobox")}
+                onSave={(change) => patch({ ...change })}
+                extraRows={[
+                  {
+                    label: "Category",
+                    value: article.category ?? "Uncategorized",
+                  },
+                  ...(article.parentArticle
+                    ? [
+                        {
+                          label: "Sub-article of",
+                          value: (
+                            <Link
+                              href={`${base}/lore/${article.parentArticle.slug}`}
+                              className="underline decoration-signal/60 underline-offset-[3px]"
+                            >
+                              {article.parentArticle.title}
+                            </Link>
+                          ),
+                        },
+                      ]
+                    : []),
+                  ...(article.timelineEvent
+                    ? [
+                        {
+                          label: "About the event",
+                          value: (
+                            <Link
+                              href={`${base}/timeline`}
+                              className="hover:underline"
+                            >
+                              {article.timelineEvent.name}
+                            </Link>
+                          ),
+                        },
+                      ]
+                    : []),
+                  ...(article.era
+                    ? [
+                        {
+                          label: "About the era",
+                          value: (
+                            <Link
+                              href={`${base}/timeline`}
+                              className="hover:underline"
+                            >
+                              {article.era.name}
+                            </Link>
+                          ),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Last edited",
+                    value: (
+                      <time dateTime={article.updatedAt}>
+                        {editedFormat.format(new Date(article.updatedAt))}
+                      </time>
+                    ),
+                  },
+                ]}
               />
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                This article has no text yet.
-              </p>
-            )}
-          </ArticleTextSection>
+              <div className="hidden lg:block">
+                <OnThisPage sections={sections} activeId={activeId} />
+              </div>
+            </div>
+          </aside>
 
-          <WorkspaceSection
-            title="Sub-articles"
-            icon={Layers}
-            count={childArticles.length}
-            action={
-              !readOnly && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setCreatingSubArticle(true)}
-                >
-                  <Plus />
-                  New sub-article
-                </Button>
-              )
-            }
-          >
-            {childArticles.length > 0 ? (
-              <ul className="divide-y rounded-xl border">
-                {childArticles.map((child) => (
-                  <li key={child.id}>
-                    <Link
-                      href={`${base}/lore/${child.slug}`}
-                      className="block px-4 py-3 text-sm font-medium transition-colors hover:bg-muted/50"
-                    >
-                      {child.title}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {readOnly
-                  ? "No sub-articles."
-                  : "No sub-articles. Break a long topic into sub-articles to keep each page focused."}
-              </p>
-            )}
-          </WorkspaceSection>
+          <div className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-1">
+            <ArticleTextSection
+              projectSlug={params.slug}
+              content={article.content}
+              text={{
+                model: "LoreArticle",
+                id: article.id,
+                field: "content",
+                recordName: article.title,
+                reload: async () => {
+                  setArticle(await loadArticle());
+                  setHistoryKey((k) => k + 1);
+                },
+              }}
+              draftKey={draftKey("content")}
+              secretSections={sectionsOf(article)}
+              onSave={(content, sections) => patch({ content, ...sections })}
+            >
+              {sections.length > 0 && (
+                <div className="sticky top-0 z-10 -mx-4 mb-6 flex h-11 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
+                  <span className="eyebrow shrink-0 text-muted-foreground">
+                    Contents
+                  </span>
+                  <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+                  <div className="min-w-0 flex-1">
+                    <SectionSwitcher sections={sections} activeId={activeId} />
+                  </div>
+                </div>
+              )}
+              {article.content.trim() ? (
+                <ArticleBody
+                  projectSlug={params.slug}
+                  title={article.title}
+                  content={article.content}
+                  secretSections={sectionsOf(article)}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This article has no text yet.
+                </p>
+              )}
+            </ArticleTextSection>
 
-          <RelatedEntitiesSection
-            projectSlug={params.slug}
-            entities={linkedEntities}
-            draftKey={draftKey("entities")}
-            onSave={(entitySlugs) => patch({ entitySlugs })}
-          />
+            <WorkspaceSection
+              title="Sub-articles"
+              icon={Layers}
+              count={childArticles.length}
+              action={
+                !readOnly && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCreatingSubArticle(true)}
+                  >
+                    <Plus />
+                    New sub-article
+                  </Button>
+                )
+              }
+            >
+              {childArticles.length > 0 ? (
+                <ul className="divide-y rounded-xl border">
+                  {childArticles.map((child) => (
+                    <li key={child.id}>
+                      <Link
+                        href={`${base}/lore/${child.slug}`}
+                        className="block px-4 py-3 text-sm font-medium transition-colors hover:bg-muted/50"
+                      >
+                        {child.title}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {readOnly
+                    ? "No sub-articles."
+                    : "No sub-articles. Break a long topic into sub-articles to keep each page focused."}
+                </p>
+              )}
+            </WorkspaceSection>
 
-          <TagsSection
-            projectSlug={params.slug}
-            tags={(article.loreArticleTags ?? []).map(({ tag }) => tag)}
-            draftKey={draftKey("tags")}
-            onSave={(tags) => patch({ tags })}
-          />
+            <RelatedEntitiesSection
+              projectSlug={params.slug}
+              entities={linkedEntities}
+              draftKey={draftKey("entities")}
+              onSave={(entitySlugs) => patch({ entitySlugs })}
+            />
 
-          <LinkedFromSection
-            projectSlug={params.slug}
-            targetModel="LoreArticle"
-            targetId={article.id}
-            reloadKey={historyKey}
-          />
-          <WorkspaceComments
-            projectSlug={params.slug}
-            targetModel="LoreArticle"
-            targetId={article.id}
-          />
-          <HistorySection
-            projectSlug={params.slug}
-            targetModel="LoreArticle"
-            targetId={article.id}
-            reloadKey={historyKey}
-            onUndone={() => setReloadKey((k) => k + 1)}
-          />
+            <TagsSection
+              projectSlug={params.slug}
+              tags={(article.loreArticleTags ?? []).map(({ tag }) => tag)}
+              draftKey={draftKey("tags")}
+              onSave={(tags) => patch({ tags })}
+            />
+
+            <LinkedFromSection
+              projectSlug={params.slug}
+              targetModel="LoreArticle"
+              targetId={article.id}
+              reloadKey={historyKey}
+            />
+            <WorkspaceComments
+              projectSlug={params.slug}
+              targetModel="LoreArticle"
+              targetId={article.id}
+            />
+            <HistorySection
+              projectSlug={params.slug}
+              targetModel="LoreArticle"
+              targetId={article.id}
+              reloadKey={historyKey}
+              onUndone={() => setReloadKey((k) => k + 1)}
+            />
+          </div>
         </div>
-      </div>
 
-      <CreateLoreArticleDialog
-        open={creatingSubArticle}
-        onOpenChange={setCreatingSubArticle}
-        projectSlug={params.slug}
-        categories={categories.map((c) => c.name)}
-        defaultCategory={article.category}
-        parentArticle={{ slug: article.slug, title: article.title }}
-        onCreated={(created) => {
-          setCreatingSubArticle(false);
-          // Another section of this article can still hold unsaved edits.
-          confirmNavigation(() => router.push(`${base}/lore/${created.slug}`));
-        }}
-      />
-    </div>
+        <CreateLoreArticleDialog
+          open={creatingSubArticle}
+          onOpenChange={setCreatingSubArticle}
+          projectSlug={params.slug}
+          categories={categories.map((c) => c.name)}
+          defaultCategory={article.category}
+          parentArticle={{ slug: article.slug, title: article.title }}
+          onCreated={(created) => {
+            setCreatingSubArticle(false);
+            // Another section of this article can still hold unsaved edits.
+            confirmNavigation(() =>
+              router.push(`${base}/lore/${created.slug}`),
+            );
+          }}
+        />
+      </div>
+    </LiveRecordPage>
   );
 }

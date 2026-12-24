@@ -35,6 +35,11 @@ export function useProject(): ProjectContextValue {
   return ctx;
 }
 
+/** The open world, or null outside a world's workspace. */
+export function useOpenProject(): Project | null {
+  return useContext(ProjectContext)?.project ?? null;
+}
+
 /** The open world's type, or null outside a world's workspace. */
 export function useWorldKind(): WorldKind | null {
   return useContext(ProjectContext)?.project.kind ?? null;

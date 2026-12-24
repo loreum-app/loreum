@@ -77,6 +77,12 @@ import {
 import { useOptimisticOrder } from "@/lib/use-optimistic-order";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
+import { useLivePage, useLoadBySlug } from "@/lib/live/live-page";
+import { labelled, wordsOf } from "@/lib/live/use-meanwhile";
+import { useRecordForm } from "@/lib/live/use-record-form";
+import { LiveRecordForm, LiveRecordPage } from "@/components/live/live-record";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import { DeletedFormWords } from "@/components/storyboard/deleted-form-words";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { HistorySection } from "@/components/history-section";
 import { LoadFailure } from "@/components/load-failure";
@@ -97,7 +103,6 @@ import {
   useQuestsByPart,
 } from "@/components/storyboard/part-quests";
 import { RecordHeader } from "@/components/storyboard/record-header";
-import type { RecordText } from "@/components/co-editing/edited-together";
 import { RecordTextSection } from "@/components/storyboard/record-text-section";
 import {
   DragHandle,
@@ -112,7 +117,9 @@ import {
   WorkFormatIcon,
 } from "@/components/storyboard/work-format";
 import {
+  SCENE_NAMES,
   SceneForm,
+  sceneConflictWords,
   sceneCreateBody,
   sceneFormValues,
   sceneUpdateBody,
@@ -197,6 +204,8 @@ const chapterFormValues = (chapter: Chapter): ChapterForm => ({
   title: chapter.title,
   notes: chapter.notes ?? "",
 });
+
+const CHAPTER_WORDS = labelled({ title: "Title", notes: "Notes" });
 
 type WorkForm = "new-chapter" | "chapter-form" | "scene-form";
 
@@ -327,11 +336,27 @@ export default function WorkDetailPage() {
   const editedChapter = editingChapter
     ? chapters[editingChapter.id]
     : undefined;
+  const loadWork = useLoadBySlug<Work>(`${base}/works`, params.workSlug);
+  const chapterEdit = useRecordForm<ChapterForm | null, Chapter>({
+    record: editedChapter ?? null,
+    // Chapters are read with their work; for one that is gone, the save says so.
+    read: async (last) =>
+      (await loadWork()).chapters.find(({ id }) => id === last.id) ?? last,
+    valuesOf: chapterFormValues,
+    values: editingChapter,
+    setValues: setEditingChapter,
+    words: CHAPTER_WORDS,
+  });
   const chapterDirty =
     editingChapter !== null &&
-    (editingChapter.title !== editedChapter?.title ||
-      editingChapter.notes !== (editedChapter?.notes ?? ""));
-  useStoredDraft(formKey("chapter-form"), editingChapter, chapterDirty);
+    (editingChapter.title !== chapterEdit.opened?.title ||
+      editingChapter.notes !== chapterEdit.opened?.notes);
+  useStoredDraft(
+    formKey("chapter-form"),
+    editingChapter,
+    chapterDirty,
+    chapterEdit.live ? chapterEdit.opened : undefined,
+  );
   const [chapterRestored, markChapterRestored] = useRestoredDraft(chapterDirty);
   const leaveChapter = useUnsavedChangesGuard(chapterDirty, () => {
     discardForm("chapter-form");
@@ -341,11 +366,27 @@ export default function WorkDetailPage() {
     sceneDraft?.target.kind === "edit"
       ? scenes[sceneDraft.target.sceneId]
       : undefined;
+  const { pickers, dialog: pickerDialog } = useScenePickers(params.slug);
+  const sceneEdit = useRecordForm<SceneFormValues, OutlineScene>({
+    record: editedScene ?? null,
+    read: ({ id }) => api<OutlineScene>(`${base}/scenes/${id}`),
+    valuesOf: sceneFormValues,
+    values: sceneDraft?.values ?? sceneFormValues(),
+    setValues: (values) => setSceneDraft((prev) => prev && { ...prev, values }),
+    words: sceneConflictWords(pickers),
+    names: SCENE_NAMES,
+  });
+  const sceneOpened =
+    sceneDraft?.target.kind === "edit" ? sceneEdit.opened : sceneFormValues();
   const sceneDirty =
     sceneDraft !== null &&
-    JSON.stringify(sceneDraft.values) !==
-      JSON.stringify(sceneFormValues(editedScene));
-  useStoredDraft(formKey("scene-form"), sceneDraft, sceneDirty);
+    JSON.stringify(sceneDraft.values) !== JSON.stringify(sceneOpened);
+  useStoredDraft(
+    formKey("scene-form"),
+    sceneDraft,
+    sceneDirty,
+    sceneEdit.live ? sceneOpened : undefined,
+  );
   const [sceneRestored, markSceneRestored] = useRestoredDraft(sceneDirty);
   const leaveScene = useUnsavedChangesGuard(sceneDirty, () => {
     discardForm("scene-form");
@@ -361,16 +402,15 @@ export default function WorkDetailPage() {
   const sensors = useReorderSensors(
     (active, target) => kindOf(active) === kindOf(target),
   );
-  const { pickers, dialog: pickerDialog } = useScenePickers(params.slug);
   const questsByPart = useQuestsByPart(params.slug, project.kind);
 
   const fetchWork = useCallback(async () => {
-    const loaded = await api<Work>(`${base}/works/${params.workSlug}`);
+    const loaded = await loadWork();
     const sceneList = await api<OutlineScene[]>(
       `${base}/scenes?workId=${loaded.id}`,
     );
     return { loaded, sceneList };
-  }, [base, params.workSlug]);
+  }, [base, loadWork]);
 
   const applyWork = useCallback(
     ({ loaded, sceneList }: { loaded: Work; sceneList: OutlineScene[] }) => {
@@ -382,6 +422,27 @@ export default function WorkDetailPage() {
     },
     [replaceOutline],
   );
+
+  const live = useLivePage({
+    ...(work && { record: { model: "Work" as const, id: work.id } }),
+    shown: work && {
+      loaded: { ...work, chapters: Object.values(chapters) },
+      sceneList: Object.values(scenes),
+    },
+    load: fetchWork,
+    show: (data) => {
+      applyWork(data);
+      setHistoryKey((k) => k + 1);
+    },
+    saved: work && { ...work },
+    hold: dragStart !== null || outline.saving,
+  });
+
+  // The open forms count their changes from what they opened with.
+  const openForms = useRef({
+    chapter: chapterEdit.begin,
+    scene: sceneEdit.begin,
+  });
 
   // The work whose kept forms were reopened. Forms are restored on the first
   // load only: a later load (at a renamed work's new address, say) must not
@@ -405,10 +466,25 @@ export default function WorkDetailPage() {
           setNewChapterTitle(restored.newChapterTitle);
           markNewChapterRestored();
         }
-        if (restored.chapterForm) markChapterRestored();
-        setEditingChapter(restored.chapterForm ?? null);
-        if (restored.sceneForm) markSceneRestored();
-        setSceneDraft(restored.sceneForm ?? null);
+        const { chapterForm, sceneForm } = restored;
+        const keyOf = (form: WorkForm) =>
+          workFormKey(project.id, data.loaded.id, form);
+        const chapter = data.loaded.chapters.find(
+          ({ id }) => id === chapterForm?.id,
+        );
+        if (chapter) {
+          markChapterRestored();
+          openForms.current.chapter(chapter, keyOf("chapter-form"));
+        }
+        setEditingChapter(chapterForm ?? null);
+        if (sceneForm) markSceneRestored();
+        const target = sceneForm?.target;
+        const scene =
+          target?.kind === "edit"
+            ? data.sceneList.find(({ id }) => id === target.sceneId)
+            : undefined;
+        if (scene) openForms.current.scene(scene, keyOf("scene-form"));
+        setSceneDraft(sceneForm ?? null);
       })
       .catch((err: unknown) => {
         if (stale) return;
@@ -460,7 +536,7 @@ export default function WorkDetailPage() {
 
   const saveChapterOrder = (next: Outline) =>
     outline.move(next, async () => {
-      await api(`${base}/works/${params.workSlug}/chapters/order`, {
+      await api(`${base}/works/${work!.slug}/chapters/order`, {
         method: "PUT",
         body: JSON.stringify({ chapterIds: next.map((c) => c.chapterId) }),
       });
@@ -577,14 +653,16 @@ export default function WorkDetailPage() {
     body: Partial<Pick<Work, "title" | "synopsis" | "status" | "format">>,
   ) => {
     if (!work) return;
-    const updated = await api<Work>(`${base}/works/${work.slug}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    });
+    const updated = await live.save(body, (sent) =>
+      api<Work>(`${base}/works/${work.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
+    );
     setWork(updated);
     // The order history names the work's parts by its format.
     if (updated.format !== work.format) setHistoryKey((k) => k + 1);
-    if (updated.slug !== params.workSlug) {
+    if (updated.slug !== work.slug) {
       router.replace(`${base}/works/${updated.slug}`);
     }
   };
@@ -601,10 +679,14 @@ export default function WorkDetailPage() {
     setPublishing(true);
     setError(null);
     try {
-      const updated = await api<Work>(`${base}/works/${work.slug}`, {
-        method: "PATCH",
-        body: JSON.stringify({ publishManuscript: !work.publishManuscript }),
-      });
+      const updated = await live.save(
+        { publishManuscript: !work.publishManuscript },
+        (sent) =>
+          api<Work>(`${base}/works/${work.slug}`, {
+            method: "PATCH",
+            body: JSON.stringify(sent),
+          }),
+      );
       setWork(updated);
     } catch (err) {
       setError(
@@ -649,18 +731,17 @@ export default function WorkDetailPage() {
     if (!editingChapter) return;
     setError(null);
     try {
-      const updated = await api<Chapter>(
-        `${base}/chapters/${editingChapter.id}`,
-        {
+      await chapterEdit.save(async ({ values, checked }) => {
+        const { id, title, notes } = values!;
+        const updated = await api<Chapter>(`${base}/chapters/${id}`, {
           method: "PATCH",
-          body: JSON.stringify({
-            title: editingChapter.title.trim(),
-            notes: editingChapter.notes.trim() || null,
-          }),
-        },
-      );
-      setChapters((prev) => ({ ...prev, [updated.id]: updated }));
-      setEditingChapter(null);
+          body: JSON.stringify(
+            checked({ title: title.trim(), notes: notes.trim() || null }),
+          ),
+        });
+        setChapters((prev) => ({ ...prev, [updated.id]: updated }));
+        setEditingChapter(null);
+      });
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : `Couldn't save ${nouns.one}`,
@@ -676,14 +757,19 @@ export default function WorkDetailPage() {
     setError(null);
     try {
       if (sceneDraft.target.kind === "edit") {
-        const updated = await api<OutlineScene>(
-          `${base}/scenes/${sceneDraft.target.sceneId}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify(sceneUpdateBody(sceneDraft.values)),
+        const saved = await sceneEdit.save(
+          async ({ values, record, checked }) => {
+            const updated = await api<OutlineScene>(
+              `${base}/scenes/${record.id}`,
+              {
+                method: "PATCH",
+                body: JSON.stringify(checked(sceneUpdateBody(values))),
+              },
+            );
+            setScenes((prev) => ({ ...prev, [updated.id]: updated }));
           },
         );
-        setScenes((prev) => ({ ...prev, [updated.id]: updated }));
+        if (!saved) return;
       } else {
         const { chapterId } = sceneDraft.target;
         const count =
@@ -765,7 +851,7 @@ export default function WorkDetailPage() {
       </div>
     );
   }
-  if (notFound) {
+  if (notFound || live.hidden) {
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Work not found</p>
@@ -817,515 +903,595 @@ export default function WorkDetailPage() {
 
   const chapterIds = shown.map((c) => chapterKey(c.chapterId));
 
-  return (
-    <EntityRecord
-      header={header}
-      rail={
-        <WorkDetailsPanel
-          work={work}
-          facts={[
-            [parts, outline.order.length],
-            ["Scenes", totals.scenes],
-            ["Final scenes", `${totals.final} of ${totals.scenes}`],
-            ["Words", totals.words.toLocaleString("en-US")],
-            ["Release order", work.releaseOrder],
-            ["Chronological order", work.chronologicalOrder],
-          ]}
-          draftKey={sectionKey("details")}
-          onSave={patch}
-          publishing={publishing}
-          onTogglePublish={togglePublish}
-        />
-      }
-    >
-      <RecordTextSection
-        projectSlug={params.slug}
-        title="Synopsis"
-        icon={FileText}
-        value={work.synopsis}
-        text={{
-          model: "Work",
-          id: work.id,
-          field: "synopsis",
-          recordName: work.title,
-          reload: async () => {
-            // Only the text: the outline may be moving meanwhile.
-            const { synopsis } = await api<Work>(
-              `${base}/works/${params.workSlug}`,
-            );
-            setWork((prev) => prev && { ...prev, synopsis });
-          },
-        }}
-        draftKey={sectionKey("synopsis")}
-        onSave={(synopsis) => patch({ synopsis })}
-        rows={5}
-        placeholder="A summary of the work"
-      />
+  // An open form is part of a row, which goes when someone else deletes it.
+  const sceneTarget = sceneDraft?.target;
+  const sceneRowGone =
+    sceneTarget !== undefined &&
+    !shown.some((c) =>
+      sceneTarget.kind === "edit"
+        ? c.sceneIds.includes(sceneTarget.sceneId)
+        : c.chapterId === sceneTarget.chapterId,
+    );
+  const chapterRowGone =
+    editingChapter !== null &&
+    !shown.some((c) => c.chapterId === editingChapter.id);
 
-      <WorkspaceSection
-        title={parts}
-        icon={BookOpen}
-        count={outline.order.length}
-        action={
-          <div className="flex items-center gap-2">
-            {outline.saving && (
-              <span className="eyebrow text-muted-foreground">
-                Saving order
-              </span>
-            )}
-            {!addingChapter && !readOnly && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setAddingChapter(true)}
-              >
-                <Plus />
-                Add {nouns.one}
-              </Button>
-            )}
-          </div>
+  return (
+    <LiveRecordPage live={live} model="Work" id={work.id}>
+      <EntityRecord
+        header={header}
+        rail={
+          <WorkDetailsPanel
+            work={work}
+            facts={[
+              [parts, outline.order.length],
+              ["Scenes", totals.scenes],
+              ["Final scenes", `${totals.final} of ${totals.scenes}`],
+              ["Words", totals.words.toLocaleString("en-US")],
+              ["Release order", work.releaseOrder],
+              ["Chronological order", work.chronologicalOrder],
+            ]}
+            draftKey={sectionKey("details")}
+            onSave={patch}
+            publishing={publishing}
+            onTogglePublish={togglePublish}
+          />
         }
       >
-        {addingChapter && (
-          <form
-            className="mb-4 flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleAddChapter();
-            }}
-          >
-            <Input
-              aria-label={`New ${nouns.one} title`}
-              value={newChapterTitle}
-              onChange={(e) => setNewChapterTitle(e.target.value)}
-              placeholder={`${part} title`}
-              autoFocus
-            />
-            <Button type="submit" disabled={!newChapterTitle.trim()}>
-              Add
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setAddingChapter(false);
-                setNewChapterTitle("");
+        <RecordTextSection
+          projectSlug={params.slug}
+          title="Synopsis"
+          icon={FileText}
+          value={work.synopsis}
+          text={{
+            model: "Work",
+            id: work.id,
+            field: "synopsis",
+            recordName: work.title,
+            reload: async () => {
+              // Only the text: the outline may be moving meanwhile.
+              const { synopsis } = await loadWork();
+              setWork((prev) => prev && { ...prev, synopsis });
+            },
+          }}
+          draftKey={sectionKey("synopsis")}
+          onSave={(synopsis) => patch({ synopsis })}
+          rows={5}
+          placeholder="A summary of the work"
+        />
+
+        <WorkspaceSection
+          title={parts}
+          icon={BookOpen}
+          count={outline.order.length}
+          action={
+            <div className="flex items-center gap-2">
+              {outline.saving && (
+                <span className="eyebrow text-muted-foreground">
+                  Saving order
+                </span>
+              )}
+              {!addingChapter && !readOnly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAddingChapter(true)}
+                >
+                  <Plus />
+                  Add {nouns.one}
+                </Button>
+              )}
+            </div>
+          }
+        >
+          {addingChapter && (
+            <form
+              className="mb-4 flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddChapter();
               }}
             >
-              Cancel
-            </Button>
-          </form>
-        )}
-        {addingChapter && newChapterRestored && (
-          <RestoredDraftNote className="-mt-2 mb-4" />
-        )}
-
-        {shown.length === 0 && !addingChapter ? (
-          <div className="rounded-xl border border-dashed py-12 text-center">
-            <p className="mb-1 font-medium">No {nouns.many} yet</p>
-            <WhenWritable>
-              <p className="mb-5 text-sm text-muted-foreground">
-                Add the first {nouns.one}, then add scenes to it and write them
-                here.
-              </p>
-              <Button onClick={() => setAddingChapter(true)}>
-                <Plus />
-                Add {nouns.one}
+              <Input
+                aria-label={`New ${nouns.one} title`}
+                value={newChapterTitle}
+                onChange={(e) => setNewChapterTitle(e.target.value)}
+                placeholder={`${part} title`}
+                autoFocus
+              />
+              <Button type="submit" disabled={!newChapterTitle.trim()}>
+                Add
               </Button>
-            </WhenWritable>
-          </div>
-        ) : (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={collisions}
-            onDragStart={handleDragStart}
-            onDragOver={handleDragOver}
-            onDragEnd={handleDragEnd}
-            onDragCancel={endDrag}
-            accessibility={{
-              announcements: reorderAnnouncements(nameOf),
-              screenReaderInstructions: reorderInstructions,
-            }}
-          >
-            <SortableContext
-              items={chapterIds}
-              strategy={verticalListSortingStrategy}
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setAddingChapter(false);
+                  setNewChapterTitle("");
+                }}
+              >
+                Cancel
+              </Button>
+            </form>
+          )}
+          {addingChapter && newChapterRestored && (
+            <RestoredDraftNote className="-mt-2 mb-4" />
+          )}
+
+          {chapterRowGone && chapterDirty && (
+            <DeletedFormWords
+              note={`Someone deleted the ${nouns.one} you were editing. Copy the words you need.`}
+              words={[editingChapter.title, editingChapter.notes]}
+              onClose={() => {
+                discardForm("chapter-form");
+                setEditingChapter(null);
+              }}
+            />
+          )}
+          {sceneRowGone && sceneDirty && (
+            <DeletedFormWords
+              note={
+                sceneTarget.kind === "edit"
+                  ? "Someone deleted the scene you were editing. Copy the words you need."
+                  : `Someone deleted the ${nouns.one} you were adding a scene to. Copy the words you need.`
+              }
+              words={[
+                sceneDraft.values.title,
+                sceneDraft.values.description,
+                sceneDraft.values.styleNotes,
+              ]}
+              onClose={() => {
+                discardForm("scene-form");
+                setSceneDraft(null);
+              }}
+            />
+          )}
+
+          {shown.length === 0 && !addingChapter ? (
+            <div className="rounded-xl border border-dashed py-12 text-center">
+              <p className="mb-1 font-medium">No {nouns.many} yet</p>
+              <WhenWritable>
+                <p className="mb-5 text-sm text-muted-foreground">
+                  Add the first {nouns.one}, then add scenes to it and write
+                  them here.
+                </p>
+                <Button onClick={() => setAddingChapter(true)}>
+                  <Plus />
+                  Add {nouns.one}
+                </Button>
+              </WhenWritable>
+            </div>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={collisions}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragEnd={handleDragEnd}
+              onDragCancel={endDrag}
+              accessibility={{
+                announcements: reorderAnnouncements(nameOf),
+                screenReaderInstructions: reorderInstructions,
+              }}
             >
-              <ol className="divide-y rounded-xl border" aria-label={parts}>
-                {shown.map((entry, chapterIndex) => {
-                  const chapter = chapters[entry.chapterId];
-                  if (!chapter) return null;
-                  const open = !collapsed.has(chapter.id);
-                  const title = `${part} ${chapterIndex + 1}: ${chapter.title}`;
-                  return (
-                    <SortableRow
-                      key={chapter.id}
-                      id={chapterKey(chapter.id)}
-                      className="first:rounded-t-xl last:rounded-b-xl"
-                    >
-                      {(handle) => (
-                        <div>
-                          {editingChapter?.id === chapter.id ? (
-                            <form
-                              className="space-y-3 p-4"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void handleSaveChapter();
-                              }}
-                            >
-                              <div className="space-y-1.5">
-                                <Label htmlFor="chapter-title">Title</Label>
-                                <Input
-                                  id="chapter-title"
-                                  value={editingChapter.title}
-                                  onChange={(e) =>
-                                    setEditingChapter({
-                                      ...editingChapter,
-                                      title: e.target.value,
-                                    })
-                                  }
-                                  autoFocus
-                                />
-                              </div>
-                              <div className="space-y-1.5">
-                                <Label htmlFor="chapter-notes">Notes</Label>
-                                <ReferenceTextarea
-                                  id="chapter-notes"
-                                  projectSlug={params.slug}
-                                  value={editingChapter.notes}
-                                  onValueChange={(notes) =>
-                                    setEditingChapter({
-                                      ...editingChapter,
-                                      notes,
-                                    })
-                                  }
-                                  rows={2}
-                                  placeholder={`Private notes for this ${nouns.one}`}
-                                />
-                              </div>
-                              {chapterRestored && <RestoredDraftNote />}
-                              <div className="flex gap-2">
-                                <Button
-                                  type="submit"
-                                  disabled={!editingChapter.title.trim()}
-                                >
-                                  Save
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  onClick={() => setEditingChapter(null)}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                            </form>
-                          ) : (
-                            <div className="flex items-center gap-2 px-2 py-2.5 sm:px-3">
-                              <DragHandle
-                                label={`Reorder ${title}`}
-                                handle={handle}
-                              />
-                              <button
-                                type="button"
-                                aria-expanded={open}
-                                aria-controls={`chapter-${chapter.id}-scenes`}
-                                onClick={() =>
-                                  setCollapsed((prev) => {
-                                    const next = new Set(prev);
-                                    if (next.has(chapter.id)) {
-                                      next.delete(chapter.id);
-                                    } else {
-                                      next.add(chapter.id);
-                                    }
-                                    return next;
-                                  })
-                                }
-                                className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-left"
-                              >
-                                <ChevronRight
-                                  aria-hidden
-                                  className={cn(
-                                    "size-4 shrink-0 text-muted-foreground transition-transform",
-                                    open && "rotate-90",
-                                  )}
-                                />
-                                <span className="shrink-0 text-muted-foreground">
-                                  {part} {chapterIndex + 1}
-                                </span>
-                                <span className="truncate font-medium">
-                                  {chapter.title}
-                                </span>
-                              </button>
-                              <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
-                                {entry.sceneIds.length}{" "}
-                                {entry.sceneIds.length === 1
-                                  ? "scene"
-                                  : "scenes"}{" "}
-                                · {formatWords(wordsIn(entry.sceneIds))}
-                              </span>
-                              <RowMenu
-                                label={`Actions for ${title}`}
-                                onMoveUp={
-                                  chapterIndex > 0
-                                    ? () => moveChapterBy(chapter.id, -1)
-                                    : undefined
-                                }
-                                onMoveDown={
-                                  chapterIndex < shown.length - 1
-                                    ? () => moveChapterBy(chapter.id, 1)
-                                    : undefined
-                                }
-                              >
-                                <DropdownMenuItem
-                                  render={
-                                    <Link
-                                      href={`${manuscriptHref}?chapter=${chapter.id}`}
+              <SortableContext
+                items={chapterIds}
+                strategy={verticalListSortingStrategy}
+              >
+                <ol className="divide-y rounded-xl border" aria-label={parts}>
+                  {shown.map((entry, chapterIndex) => {
+                    const chapter = chapters[entry.chapterId];
+                    if (!chapter) return null;
+                    const open = !collapsed.has(chapter.id);
+                    const title = `${part} ${chapterIndex + 1}: ${chapter.title}`;
+                    return (
+                      <SortableRow
+                        key={chapter.id}
+                        id={chapterKey(chapter.id)}
+                        className="first:rounded-t-xl last:rounded-b-xl"
+                      >
+                        {(handle) => (
+                          <div>
+                            {editingChapter?.id === chapter.id ? (
+                              <LiveRecordForm model="Chapter" id={chapter.id}>
+                                {() => (
+                                  <form
+                                    className="space-y-3 p-4"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      void handleSaveChapter();
+                                    }}
+                                  >
+                                    <div className="space-y-1.5">
+                                      <Label htmlFor="chapter-title">
+                                        Title
+                                      </Label>
+                                      <Input
+                                        id="chapter-title"
+                                        value={editingChapter.title}
+                                        onChange={(e) =>
+                                          setEditingChapter({
+                                            ...editingChapter,
+                                            title: e.target.value,
+                                          })
+                                        }
+                                        autoFocus
+                                      />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      <Label htmlFor="chapter-notes">
+                                        Notes
+                                      </Label>
+                                      <ReferenceTextarea
+                                        id="chapter-notes"
+                                        projectSlug={params.slug}
+                                        value={editingChapter.notes}
+                                        onValueChange={(notes) =>
+                                          setEditingChapter({
+                                            ...editingChapter,
+                                            notes,
+                                          })
+                                        }
+                                        rows={2}
+                                        placeholder={`Private notes for this ${nouns.one}`}
+                                      />
+                                    </div>
+                                    {chapterRestored && <RestoredDraftNote />}
+                                    <EditConflicts
+                                      conflicts={chapterEdit.conflicts}
                                     />
+                                    <div className="flex gap-2">
+                                      <Button
+                                        type="submit"
+                                        disabled={
+                                          !editingChapter.title.trim() ||
+                                          chapterEdit.conflicts.length > 0
+                                        }
+                                      >
+                                        Save
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={() => setEditingChapter(null)}
+                                      >
+                                        Cancel
+                                      </Button>
+                                    </div>
+                                  </form>
+                                )}
+                              </LiveRecordForm>
+                            ) : (
+                              <div className="flex items-center gap-2 px-2 py-2.5 sm:px-3">
+                                <DragHandle
+                                  label={`Reorder ${title}`}
+                                  handle={handle}
+                                />
+                                <button
+                                  type="button"
+                                  aria-expanded={open}
+                                  aria-controls={`chapter-${chapter.id}-scenes`}
+                                  onClick={() =>
+                                    setCollapsed((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(chapter.id)) {
+                                        next.delete(chapter.id);
+                                      } else {
+                                        next.add(chapter.id);
+                                      }
+                                      return next;
+                                    })
+                                  }
+                                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-left"
+                                >
+                                  <ChevronRight
+                                    aria-hidden
+                                    className={cn(
+                                      "size-4 shrink-0 text-muted-foreground transition-transform",
+                                      open && "rotate-90",
+                                    )}
+                                  />
+                                  <span className="shrink-0 text-muted-foreground">
+                                    {part} {chapterIndex + 1}
+                                  </span>
+                                  <span className="truncate font-medium">
+                                    {chapter.title}
+                                  </span>
+                                </button>
+                                <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
+                                  {entry.sceneIds.length}{" "}
+                                  {entry.sceneIds.length === 1
+                                    ? "scene"
+                                    : "scenes"}{" "}
+                                  · {formatWords(wordsIn(entry.sceneIds))}
+                                </span>
+                                <RowMenu
+                                  label={`Actions for ${title}`}
+                                  onMoveUp={
+                                    chapterIndex > 0
+                                      ? () => moveChapterBy(chapter.id, -1)
+                                      : undefined
+                                  }
+                                  onMoveDown={
+                                    chapterIndex < shown.length - 1
+                                      ? () => moveChapterBy(chapter.id, 1)
+                                      : undefined
                                   }
                                 >
-                                  <BookOpen />
-                                  Read {nouns.one}
-                                </DropdownMenuItem>
-                                <WhenWritable>
                                   <DropdownMenuItem
-                                    onClick={() =>
-                                      leaveChapter(() =>
-                                        setEditingChapter({
+                                    render={
+                                      <Link
+                                        href={`${manuscriptHref}?chapter=${chapter.id}`}
+                                      />
+                                    }
+                                  >
+                                    <BookOpen />
+                                    Read {nouns.one}
+                                  </DropdownMenuItem>
+                                  <WhenWritable>
+                                    <DropdownMenuItem
+                                      onClick={() =>
+                                        leaveChapter(() => {
+                                          chapterEdit.begin(chapter);
+                                          setEditingChapter(
+                                            chapterFormValues(chapter),
+                                          );
+                                        })
+                                      }
+                                    >
+                                      <Pencil />
+                                      Edit {nouns.one}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      variant="destructive"
+                                      onClick={() =>
+                                        setPendingDelete({
+                                          kind: "chapter",
                                           id: chapter.id,
-                                          title: chapter.title,
-                                          notes: chapter.notes ?? "",
+                                          name: chapter.title,
+                                          scenes: entry.sceneIds.length,
+                                        })
+                                      }
+                                    >
+                                      <Trash2 />
+                                      Delete {nouns.one}
+                                    </DropdownMenuItem>
+                                  </WhenWritable>
+                                </RowMenu>
+                              </div>
+                            )}
+
+                            {open && (
+                              <div
+                                id={`chapter-${chapter.id}-scenes`}
+                                className="pb-3 pl-4 pr-2 sm:pl-12 sm:pr-3"
+                              >
+                                {chapter.notes &&
+                                  editingChapter?.id !== chapter.id && (
+                                    <p className="mb-2 text-sm text-muted-foreground">
+                                      <InlineReferences
+                                        projectSlug={params.slug}
+                                        text={chapter.notes}
+                                      />
+                                    </p>
+                                  )}
+                                <SortableContext
+                                  items={entry.sceneIds.map(sceneKey)}
+                                  strategy={verticalListSortingStrategy}
+                                >
+                                  <ol
+                                    className={cn(
+                                      "divide-y rounded-lg border",
+                                      entry.sceneIds.length === 0 && "hidden",
+                                    )}
+                                    aria-label={`Scenes in ${title}`}
+                                  >
+                                    {entry.sceneIds.map(
+                                      (sceneId, sceneIndex) => {
+                                        const scene = scenes[sceneId];
+                                        if (!scene) return null;
+                                        const name =
+                                          scene.title ?? "Untitled scene";
+                                        if (
+                                          sceneDraft?.target.kind === "edit" &&
+                                          sceneDraft.target.sceneId === scene.id
+                                        ) {
+                                          return (
+                                            <li key={scene.id} className="p-4">
+                                              {sceneRestored && (
+                                                <RestoredDraftNote className="mb-3" />
+                                              )}
+                                              <LiveRecordForm
+                                                model="Scene"
+                                                id={scene.id}
+                                              >
+                                                {(others) => (
+                                                  <>
+                                                    {others}
+                                                    <SceneForm
+                                                      projectSlug={params.slug}
+                                                      idPrefix={`scene-${scene.id}`}
+                                                      values={sceneDraft.values}
+                                                      onChange={(values) =>
+                                                        setSceneDraft({
+                                                          ...sceneDraft,
+                                                          values,
+                                                        })
+                                                      }
+                                                      pickers={pickers}
+                                                      onSubmit={
+                                                        handleSubmitScene
+                                                      }
+                                                      onCancel={() =>
+                                                        setSceneDraft(null)
+                                                      }
+                                                      submitLabel="Save scene"
+                                                      submitting={
+                                                        submittingScene
+                                                      }
+                                                      conflicts={
+                                                        sceneEdit.conflicts
+                                                      }
+                                                    />
+                                                  </>
+                                                )}
+                                              </LiveRecordForm>
+                                            </li>
+                                          );
+                                        }
+                                        return (
+                                          <SceneRow
+                                            key={scene.id}
+                                            scene={scene}
+                                            name={name}
+                                            position={sceneIndex + 1}
+                                            projectSlug={params.slug}
+                                            href={sceneHref(scene.id)}
+                                            onMoveUp={
+                                              sceneIndex > 0
+                                                ? () =>
+                                                    moveSceneBy(scene.id, -1)
+                                                : undefined
+                                            }
+                                            onMoveDown={
+                                              sceneIndex <
+                                              entry.sceneIds.length - 1
+                                                ? () => moveSceneBy(scene.id, 1)
+                                                : undefined
+                                            }
+                                            otherChapters={shown
+                                              .map((c, i) => ({
+                                                id: c.chapterId,
+                                                label: `${part} ${i + 1}: ${chapters[c.chapterId]?.title ?? ""}`,
+                                              }))
+                                              .filter(
+                                                (c) => c.id !== entry.chapterId,
+                                              )}
+                                            onMoveTo={(target) =>
+                                              moveSceneTo(scene.id, target)
+                                            }
+                                            onEdit={() =>
+                                              leaveScene(() => {
+                                                sceneEdit.begin(scene);
+                                                setSceneDraft({
+                                                  target: {
+                                                    kind: "edit",
+                                                    sceneId: scene.id,
+                                                  },
+                                                  values:
+                                                    sceneFormValues(scene),
+                                                });
+                                              })
+                                            }
+                                            onDelete={() =>
+                                              setPendingDelete({
+                                                kind: "scene",
+                                                id: scene.id,
+                                                name,
+                                              })
+                                            }
+                                          />
+                                        );
+                                      },
+                                    )}
+                                  </ol>
+                                </SortableContext>
+
+                                {sceneDraft?.target.kind === "add" &&
+                                sceneDraft.target.chapterId === chapter.id ? (
+                                  <div className="mt-3 rounded-lg border border-dashed p-4">
+                                    {sceneRestored && (
+                                      <RestoredDraftNote className="mb-3" />
+                                    )}
+                                    <SceneForm
+                                      projectSlug={params.slug}
+                                      idPrefix={`new-scene-${chapter.id}`}
+                                      values={sceneDraft.values}
+                                      onChange={(values) =>
+                                        setSceneDraft({ ...sceneDraft, values })
+                                      }
+                                      pickers={pickers}
+                                      onSubmit={handleSubmitScene}
+                                      onCancel={() => setSceneDraft(null)}
+                                      submitLabel="Add scene"
+                                      submitting={submittingScene}
+                                    />
+                                  </div>
+                                ) : readOnly ? null : (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="mt-2 text-muted-foreground"
+                                    onClick={() =>
+                                      leaveScene(() =>
+                                        setSceneDraft({
+                                          target: {
+                                            kind: "add",
+                                            chapterId: chapter.id,
+                                          },
+                                          values: sceneFormValues(),
                                         }),
                                       )
                                     }
                                   >
-                                    <Pencil />
-                                    Edit {nouns.one}
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    variant="destructive"
-                                    onClick={() =>
-                                      setPendingDelete({
-                                        kind: "chapter",
-                                        id: chapter.id,
-                                        name: chapter.title,
-                                        scenes: entry.sceneIds.length,
-                                      })
-                                    }
-                                  >
-                                    <Trash2 />
-                                    Delete {nouns.one}
-                                  </DropdownMenuItem>
-                                </WhenWritable>
-                              </RowMenu>
-                            </div>
-                          )}
-
-                          {open && (
-                            <div
-                              id={`chapter-${chapter.id}-scenes`}
-                              className="pb-3 pl-4 pr-2 sm:pl-12 sm:pr-3"
-                            >
-                              {chapter.notes &&
-                                editingChapter?.id !== chapter.id && (
-                                  <p className="mb-2 text-sm text-muted-foreground">
-                                    <InlineReferences
-                                      projectSlug={params.slug}
-                                      text={chapter.notes}
-                                    />
-                                  </p>
+                                    <Plus />
+                                    Add scene
+                                  </Button>
                                 )}
-                              <SortableContext
-                                items={entry.sceneIds.map(sceneKey)}
-                                strategy={verticalListSortingStrategy}
-                              >
-                                <ol
-                                  className={cn(
-                                    "divide-y rounded-lg border",
-                                    entry.sceneIds.length === 0 && "hidden",
-                                  )}
-                                  aria-label={`Scenes in ${title}`}
-                                >
-                                  {entry.sceneIds.map((sceneId, sceneIndex) => {
-                                    const scene = scenes[sceneId];
-                                    if (!scene) return null;
-                                    const name =
-                                      scene.title ?? "Untitled scene";
-                                    if (
-                                      sceneDraft?.target.kind === "edit" &&
-                                      sceneDraft.target.sceneId === scene.id
-                                    ) {
-                                      return (
-                                        <li key={scene.id} className="p-4">
-                                          {sceneRestored && (
-                                            <RestoredDraftNote className="mb-3" />
-                                          )}
-                                          <SceneForm
-                                            projectSlug={params.slug}
-                                            idPrefix={`scene-${scene.id}`}
-                                            values={sceneDraft.values}
-                                            onChange={(values) =>
-                                              setSceneDraft({
-                                                ...sceneDraft,
-                                                values,
-                                              })
-                                            }
-                                            pickers={pickers}
-                                            onSubmit={handleSubmitScene}
-                                            onCancel={() => setSceneDraft(null)}
-                                            submitLabel="Save scene"
-                                            submitting={submittingScene}
-                                          />
-                                        </li>
-                                      );
-                                    }
-                                    return (
-                                      <SceneRow
-                                        key={scene.id}
-                                        scene={scene}
-                                        name={name}
-                                        position={sceneIndex + 1}
-                                        projectSlug={params.slug}
-                                        href={sceneHref(scene.id)}
-                                        onMoveUp={
-                                          sceneIndex > 0
-                                            ? () => moveSceneBy(scene.id, -1)
-                                            : undefined
-                                        }
-                                        onMoveDown={
-                                          sceneIndex < entry.sceneIds.length - 1
-                                            ? () => moveSceneBy(scene.id, 1)
-                                            : undefined
-                                        }
-                                        otherChapters={shown
-                                          .map((c, i) => ({
-                                            id: c.chapterId,
-                                            label: `${part} ${i + 1}: ${chapters[c.chapterId]?.title ?? ""}`,
-                                          }))
-                                          .filter(
-                                            (c) => c.id !== entry.chapterId,
-                                          )}
-                                        onMoveTo={(target) =>
-                                          moveSceneTo(scene.id, target)
-                                        }
-                                        onEdit={() =>
-                                          leaveScene(() =>
-                                            setSceneDraft({
-                                              target: {
-                                                kind: "edit",
-                                                sceneId: scene.id,
-                                              },
-                                              values: sceneFormValues(scene),
-                                            }),
-                                          )
-                                        }
-                                        onDelete={() =>
-                                          setPendingDelete({
-                                            kind: "scene",
-                                            id: scene.id,
-                                            name,
-                                          })
-                                        }
-                                      />
-                                    );
-                                  })}
-                                </ol>
-                              </SortableContext>
+                                <PartQuests
+                                  projectSlug={params.slug}
+                                  partTitle={title}
+                                  quests={questsByPart.get(chapter.id)}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </SortableRow>
+                    );
+                  })}
+                </ol>
+              </SortableContext>
+            </DndContext>
+          )}
+        </WorkspaceSection>
 
-                              {sceneDraft?.target.kind === "add" &&
-                              sceneDraft.target.chapterId === chapter.id ? (
-                                <div className="mt-3 rounded-lg border border-dashed p-4">
-                                  {sceneRestored && (
-                                    <RestoredDraftNote className="mb-3" />
-                                  )}
-                                  <SceneForm
-                                    projectSlug={params.slug}
-                                    idPrefix={`new-scene-${chapter.id}`}
-                                    values={sceneDraft.values}
-                                    onChange={(values) =>
-                                      setSceneDraft({ ...sceneDraft, values })
-                                    }
-                                    pickers={pickers}
-                                    onSubmit={handleSubmitScene}
-                                    onCancel={() => setSceneDraft(null)}
-                                    submitLabel="Add scene"
-                                    submitting={submittingScene}
-                                  />
-                                </div>
-                              ) : readOnly ? null : (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="mt-2 text-muted-foreground"
-                                  onClick={() =>
-                                    leaveScene(() =>
-                                      setSceneDraft({
-                                        target: {
-                                          kind: "add",
-                                          chapterId: chapter.id,
-                                        },
-                                        values: sceneFormValues(),
-                                      }),
-                                    )
-                                  }
-                                >
-                                  <Plus />
-                                  Add scene
-                                </Button>
-                              )}
-                              <PartQuests
-                                projectSlug={params.slug}
-                                partTitle={title}
-                                quests={questsByPart.get(chapter.id)}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </SortableRow>
-                  );
-                })}
-              </ol>
-            </SortableContext>
-          </DndContext>
-        )}
-      </WorkspaceSection>
+        <HistorySection
+          projectSlug={params.slug}
+          targetModel="WorkOutline"
+          targetId={work.id}
+          title="Order history"
+          reloadKey={historyKey}
+          onUndone={() =>
+            void fetchWork()
+              .then(applyWork)
+              .catch(() =>
+                setError("Undone. Reload the page to see the restored order."),
+              )
+          }
+        />
 
-      <HistorySection
-        projectSlug={params.slug}
-        targetModel="WorkOutline"
-        targetId={work.id}
-        title="Order history"
-        reloadKey={historyKey}
-        onUndone={() =>
-          void fetchWork()
-            .then(applyWork)
-            .catch(() =>
-              setError("Undone. Reload the page to see the restored order."),
-            )
-        }
-      />
-
-      <ConfirmDeleteDialog
-        open={pendingDelete !== null}
-        onOpenChange={(open) => !open && setPendingDelete(null)}
-        title={`Delete ${pendingDelete?.name ?? ""}?`}
-        description={
-          pendingDelete?.kind === "chapter"
-            ? pendingDelete.scenes === 0
-              ? `This removes the empty ${nouns.one}. You can restore it from the project history.`
-              : `This removes the ${nouns.one} and its ${pendingDelete.scenes === 1 ? "scene" : `${pendingDelete.scenes} scenes`}, including their manuscript text. You can restore it from the project history.`
-            : "This removes the scene and its manuscript text. You can restore it from the project history."
-        }
-        confirmLabel={
-          pendingDelete?.kind === "chapter"
-            ? `Delete ${nouns.one}`
-            : "Delete scene"
-        }
-        onConfirm={confirmDelete}
-      />
-      {pickerDialog}
-    </EntityRecord>
+        <ConfirmDeleteDialog
+          open={pendingDelete !== null}
+          onOpenChange={(open) => !open && setPendingDelete(null)}
+          title={`Delete ${pendingDelete?.name ?? ""}?`}
+          description={
+            pendingDelete?.kind === "chapter"
+              ? pendingDelete.scenes === 0
+                ? `This removes the empty ${nouns.one}. You can restore it from the project history.`
+                : `This removes the ${nouns.one} and its ${pendingDelete.scenes === 1 ? "scene" : `${pendingDelete.scenes} scenes`}, including their manuscript text. You can restore it from the project history.`
+              : "This removes the scene and its manuscript text. You can restore it from the project history."
+          }
+          confirmLabel={
+            pendingDelete?.kind === "chapter"
+              ? `Delete ${nouns.one}`
+              : "Delete scene"
+          }
+          onConfirm={confirmDelete}
+        />
+        {pickerDialog}
+      </EntityRecord>
+    </LiveRecordPage>
   );
 }
 
@@ -1355,6 +1521,13 @@ function WorkDetailsPanel({
   const section = useSectionEdit<WorkDetails>({
     draftKey,
     initial: { status: work.status, format: work.format },
+    meanwhile: wordsOf(
+      { status: "Status", format: "Format" },
+      {
+        status: (value) => statusLabel(value as WorkStatus),
+        format: (value) => WORK_FORMAT_RULES[value as WorkFormat].label,
+      },
+    ),
     onSave: ({ status, format }) =>
       onSave({
         ...(status !== work.status && { status }),

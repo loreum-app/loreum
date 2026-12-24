@@ -32,6 +32,10 @@ import {
   type SectionEdit,
 } from "@/components/workspace/section-edit";
 import { sameValues } from "@/lib/drafts";
+import { LiveRecordForm } from "@/components/live/live-record";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import { useIsLive } from "@/lib/live/live-page";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 import { confirmDiscard } from "@/lib/unsaved-changes";
 import { DEFAULT_ERA_COLOR, SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import {
@@ -128,16 +132,21 @@ export function EventCard({
       className="absolute inset-x-4 bottom-3 z-20 flex h-[62%] flex-col overflow-hidden rounded-xl border bg-card shadow-xl sm:inset-x-auto sm:inset-y-3 sm:right-4 sm:h-auto sm:w-[360px]"
     >
       {editing ? (
-        <EditableEvent
-          event={event}
-          placement={placement}
-          calendar={calendar}
-          eras={eras}
-          projectSlug={projectSlug}
-          onClose={onClose}
-          editing={editing}
-          details={details}
-        />
+        <LiveRecordForm model="TimelineEvent" id={event.id} opensToRead>
+          {(others) => (
+            <EditableEvent
+              event={event}
+              placement={placement}
+              calendar={calendar}
+              eras={eras}
+              projectSlug={projectSlug}
+              onClose={onClose}
+              editing={editing}
+              others={others}
+              details={details}
+            />
+          )}
+        </LiveRecordForm>
       ) : (
         details()
       )}
@@ -462,6 +471,7 @@ function EditableEvent({
   projectSlug,
   onClose,
   editing,
+  others,
   details,
 }: {
   event: TimelineEvent;
@@ -471,6 +481,8 @@ function EditableEvent({
   projectSlug: string;
   onClose: () => void;
   editing: NonNullable<EventCardProps["editing"]>;
+  /** Who else has the event open. */
+  others: React.ReactNode;
   details: (actions: React.ReactNode) => React.ReactNode;
 }) {
   const { draftKey, save, remove, startInEditMode, onEditStateChange } =
@@ -480,12 +492,38 @@ function EditableEvent({
     [event, placement, calendar, eras],
   );
   // The values the form opened with. Save sends only what differs from them,
-  // so a change made elsewhere meanwhile (an undo) is not written back.
+  // so a change made elsewhere meanwhile (an undo) is not written back. On a
+  // live page the form has merged with what is stored, so it sends what
+  // differs from that.
   const [baseline, setBaseline] = useState(initial);
+  const live = useIsLive();
   const section = useSectionEdit<EventFormValues>({
     draftKey,
     initial,
-    onSave: (values) => save(changedFields(baseline, values, calendar)),
+    onSave: (values) =>
+      save(changedFields(live ? initial : baseline, values, calendar)),
+    meanwhile: wordsOf(
+      {
+        name: "Name",
+        description: "Description",
+        eraSlug: "Era",
+        significance: "Significance",
+        entitySlugs: "Taking part",
+        dates: "Date",
+      },
+      {
+        eraSlug: (slug) =>
+          eras.find((era) => era.slug === slug)?.name ?? "No era",
+        significance: (value) => SIGNIFICANCE_LABELS[value as Significance],
+        dates: (value) => {
+          const shown = formPlacement(
+            value as EventFormValues["dates"],
+            calendar,
+          );
+          return shown ? formatPlacement(shown, calendar) : undefined;
+        },
+      },
+    ),
     validate: (values) => formProblem(values, calendar),
     upgradeDraft: upgradeEventDraft,
   });
@@ -574,10 +612,13 @@ function EditableEvent({
     return (
       <>
         {details(
-          <SectionEditButton
-            section={{ ...section, open: openEditor }}
-            label="event"
-          />,
+          <>
+            {others}
+            <SectionEditButton
+              section={{ ...section, open: openEditor }}
+              label="event"
+            />
+          </>,
         )}
         <div className="px-4 pb-4">{deleteButton}</div>
       </>
@@ -592,6 +633,7 @@ function EditableEvent({
       eras={eras}
       projectSlug={projectSlug}
       nameRef={nameRef}
+      others={others}
       onClose={onClose}
       deleteButton={deleteButton}
     />
@@ -605,6 +647,7 @@ function EventForm({
   eras,
   projectSlug,
   nameRef,
+  others,
   onClose,
   deleteButton,
 }: {
@@ -614,6 +657,7 @@ function EventForm({
   eras: Era[];
   projectSlug: string;
   nameRef: React.RefObject<HTMLInputElement | null>;
+  others: React.ReactNode;
   onClose: () => void;
   deleteButton: React.ReactNode;
 }) {
@@ -622,7 +666,11 @@ function EventForm({
     setValues((current) => ({ ...current, ...patch }));
   const problem = formProblem(values, calendar);
   const message = section.error ?? problem;
-  const canSave = section.dirty && problem === null && !section.saving;
+  const canSave =
+    section.dirty &&
+    problem === null &&
+    !section.saving &&
+    section.conflicts.length === 0;
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     formProps.onKeyDown(event);
@@ -661,6 +709,7 @@ function EventForm({
           aria-invalid={values.name.trim() === ""}
           className="h-9 flex-1 font-display text-base"
         />
+        {others}
         <CloseButton onClose={onClose} />
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 pb-4">
@@ -760,6 +809,10 @@ function EventForm({
         {deleteButton}
       </div>
       <div className="border-t px-4 pb-3">
+        <EditConflicts
+          conflicts={section.conflicts}
+          className="mt-3 max-h-60 overflow-y-auto"
+        />
         {section.restoredDraft && (
           <p className="mt-3 text-xs text-muted-foreground">
             Restored unsaved changes from your last visit.

@@ -13,6 +13,7 @@ import {
   useSectionEdit,
 } from "@/components/workspace/section-edit";
 import { cn } from "@/lib/utils";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 
 /**
  * One text field of a storyboard record (a synopsis, a description) as its
@@ -90,6 +91,7 @@ function RecordTextForm({
   const section = useSectionEdit({
     draftKey,
     initial: value ?? "",
+    meanwhile: wordsOf({ "": title }),
     startsOpen,
     onSave: (edited) => onSave(edited.trim() || null),
   });

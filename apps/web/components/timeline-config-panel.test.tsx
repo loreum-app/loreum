@@ -54,6 +54,30 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
+describe("settings that someone else saves while the form is open", () => {
+  const panel = (config: TimelineConfig) => (
+    <TimelineConfigPanel
+      projectId="project-1"
+      projectSlug="reach"
+      config={config}
+      onSaved={() => {}}
+    />
+  );
+
+  it("show in the fields the person left alone, and the typed ones stay", () => {
+    const { rerender } = render(panel(STANDARD));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(earliestYear(), { target: { value: "1990" } });
+
+    rerender(panel({ ...STANDARD, timelineStart: 2000, timelineEnd: 2200 }));
+
+    expect(earliestYear()).toHaveValue(1990);
+    expect(screen.getByRole("spinbutton", { name: "Latest year" })).toHaveValue(
+      2200,
+    );
+  });
+});
+
 describe("TimelineConfigPanel", () => {
   it("lets the page unload while the open settings are unchanged", () => {
     renderPanel();

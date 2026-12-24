@@ -26,6 +26,7 @@ import { LoadFailure } from "@/components/load-failure";
 import { RelationshipList } from "@/components/relationships/relationship-list";
 import { api, ApiError } from "@/lib/api";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
+import { useLivePage } from "@/lib/live/live-page";
 import { entityPath } from "@/lib/references";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useWorldReadOnly } from "@/lib/project-context";
@@ -88,19 +89,19 @@ export default function RelationshipsPage() {
   // confirmation) doesn't finish while a newer load is still in flight.
   const latestRequest = useRef(0);
   const latestReload = useRef<Promise<void>>(Promise.resolve());
-  const reload = useCallback((): Promise<void> => {
-    const request = ++latestRequest.current;
-    const settled = Promise.all([
+  const readWorld = useCallback(async (): Promise<World> => {
+    const [payload, relationships] = await Promise.all([
       api<GalaxyPayload>(`/projects/${slug}/galaxy`),
       api<Relationship[]>(`/projects/${slug}/relationships`),
-    ]).then(
-      ([payload, relationships]) => {
+    ]);
+    return { payload, relationships };
+  }, [slug]);
+  const reload = useCallback((): Promise<void> => {
+    const request = ++latestRequest.current;
+    const settled = readWorld().then(
+      (world) => {
         if (request !== latestRequest.current) return;
-        setLoad({
-          status: "ready",
-          world: { payload, relationships },
-          alert: null,
-        });
+        setLoad({ status: "ready", world, alert: null });
       },
       (error: unknown) => {
         if (request !== latestRequest.current) return;
@@ -120,7 +121,16 @@ export default function RelationshipsPage() {
     );
     latestReload.current = untilNewest;
     return untilNewest;
-  }, [slug]);
+  }, [readWorld]);
+  useLivePage({
+    page: { kind: "Relationships" },
+    shown: load.status === "ready" ? load.world : null,
+    load: readWorld,
+    show: (world) =>
+      setLoad((current) =>
+        current.status === "ready" ? { ...current, world } : current,
+      ),
+  });
 
   useEffect(() => {
     void reload();

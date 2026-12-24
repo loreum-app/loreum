@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useProject } from "@/lib/project-context";
 import { api, ApiError } from "@/lib/api";
+import { useLiveEntity } from "@/lib/live/use-live-entity";
+import { LiveRecordPage } from "@/components/live/live-record";
 import { clearRecordDrafts } from "@/lib/drafts";
 import {
   RelationshipsSection,
@@ -156,15 +158,22 @@ export default function ItemDetailPage() {
       .finally(() => setLoading(false));
   }, [params.slug, params.entitySlug, router, reloadKey]);
 
+  const live = useLiveEntity(params.slug, entity, (updated) => {
+    setEntity(updated);
+    setHistoryKey((k) => k + 1);
+  });
+
   /**
    * Saves one section's fields. Rejects on failure so the section shows the
    * error and keeps its form open.
    */
   const patch = async (body: Record<string, unknown>) => {
     if (!entity) return;
-    const updated = await api<EntityHub>(
-      `/projects/${params.slug}/entities/${entity.slug}`,
-      { method: "PATCH", body: JSON.stringify(body) },
+    const updated = await live.save(body, (sent) =>
+      api<EntityHub>(`/projects/${params.slug}/entities/${entity.slug}`, {
+        method: "PATCH",
+        body: JSON.stringify(sent),
+      }),
     );
     setEntity(updated);
     setHistoryKey((k) => k + 1);
@@ -220,7 +229,7 @@ export default function ItemDetailPage() {
         }}
       />
     );
-  if (notFound || !entity)
+  if (notFound || !entity || live.hidden)
     return (
       <div className="flex items-center justify-center py-24">
         <p className="text-muted-foreground">Item not found</p>
@@ -241,160 +250,164 @@ export default function ItemDetailPage() {
     sectionDraftKey(project.id, entity.id, section);
 
   return (
-    <ItemDetailsPanel
-      projectSlug={params.slug}
-      itemTypes={itemTypes}
-      itemType={itemType}
-      storedFields={storedFields}
-      calculated={entity.calculated}
-      draftKey={draftKey("details")}
-      onSave={(item) => patch({ item })}
-    >
-      {(itemDetails) => (
-        <EntityRecord
-          gallery={
-            <GallerySection
-              projectSlug={params.slug}
-              entitySlug={entity.slug}
-              entityName={entity.name}
-              icon={itemType ? entityTypeIcon(itemType.icon) : PackageOpen}
-              iconColor={itemType?.color}
-              gallery={entity.gallery}
-              onChange={(gallery) => {
-                setEntity((current) => current && { ...current, gallery });
-                setHistoryKey((k) => k + 1);
-              }}
-            />
-          }
-          header={
-            <EntityHeader
-              projectSlug={params.slug}
-              recordId={entity.id}
-              kind={typeName}
-              name={entity.name}
-              summary={entity.summary}
-              secret={entity.secret}
-              draftKey={draftKey("header")}
-              onSave={patch}
-              onDelete={handleDelete}
-              names={
-                <NamesSection
-                  projectSlug={params.slug}
-                  names={entity.names}
-                  formerSlugs={entity.formerSlugs}
-                  draftKey={draftKey("names")}
-                  onSave={(names) => patch({ names })}
-                />
-              }
-              tags={
-                <TagsSection
-                  projectSlug={params.slug}
-                  tags={entity.entityTags.map((t) => t.tag)}
-                  draftKey={draftKey("tags")}
-                  onSave={(tags) => patch({ tags })}
-                  className="mt-3"
-                />
-              }
-            />
-          }
-          rail={
-            <>
-              <StatusSection
+    <LiveRecordPage live={live} model="Entity" id={entity.id}>
+      <ItemDetailsPanel
+        projectSlug={params.slug}
+        itemTypes={itemTypes}
+        itemType={itemType}
+        storedFields={storedFields}
+        calculated={entity.calculated}
+        draftKey={draftKey("details")}
+        onSave={(item) => patch({ item })}
+      >
+        {(itemDetails) => (
+          <EntityRecord
+            gallery={
+              <GallerySection
                 projectSlug={params.slug}
-                statuses={entity.statuses}
-                draftKey={draftKey("statuses")}
-                onSave={(statuses) => patch({ statuses })}
+                entitySlug={entity.slug}
+                entityName={entity.name}
+                icon={itemType ? entityTypeIcon(itemType.icon) : PackageOpen}
+                iconColor={itemType?.color}
+                gallery={entity.gallery}
+                onChange={(gallery) => {
+                  setEntity((current) => current && { ...current, gallery });
+                  setHistoryKey((k) => k + 1);
+                }}
               />
-              {itemDetails.panel}
-            </>
-          }
-        >
-          <RichTextSection
-            title="Description"
-            value={entity.description}
-            text={recordText("description")}
-            draftKey={draftKey("description")}
-            secretSections={{
-              field: "description",
-              sections: entity.sections,
-            }}
-            onSave={(description, sections) =>
-              patch({ description, ...sections })
             }
-            placeholder="Detailed description..."
-          />
-          {itemDetails.sheet}
-          <RichTextSection
-            title="Backstory"
-            value={entity.backstory}
-            text={recordText("backstory")}
-            draftKey={draftKey("backstory")}
-            secretSections={{
-              field: "backstory",
-              sections: entity.sections,
-            }}
-            onSave={(backstory, sections) => patch({ backstory, ...sections })}
-            placeholder="Item history..."
-          />
-          <RelationshipsSection
-            entityName={entity.name}
-            sourceRelationships={entity.sourceRelationships}
-            targetRelationships={entity.targetRelationships}
-            projectSlug={params.slug}
-            onChanged={() => setReloadKey((k) => k + 1)}
-          />
-          <TimelineSection
-            events={entity.timelineEventEntities}
-            projectSlug={params.slug}
-          />
-          <LoreSection
-            articles={entity.loreArticleEntities}
-            projectSlug={params.slug}
-          />
-          <RichTextSection
-            title="Secrets"
-            value={entity.secrets}
-            draftKey={draftKey("secrets")}
-            onSave={(secrets) => patch({ secrets })}
-            rows={4}
-            placeholder="Hidden information..."
-            privateNote="Private. Never shown on the public wiki."
-          />
-          <RichTextSection
-            title="Notes"
-            value={entity.notes}
-            text={recordText("notes")}
-            draftKey={draftKey("notes")}
-            secretSections={{
-              field: "notes",
-              sections: entity.sections,
-            }}
-            onSave={(notes, sections) => patch({ notes, ...sections })}
-            rows={4}
-            placeholder="Personal notes..."
-          />
+            header={
+              <EntityHeader
+                projectSlug={params.slug}
+                recordId={entity.id}
+                kind={typeName}
+                name={entity.name}
+                summary={entity.summary}
+                secret={entity.secret}
+                draftKey={draftKey("header")}
+                onSave={patch}
+                onDelete={handleDelete}
+                names={
+                  <NamesSection
+                    projectSlug={params.slug}
+                    names={entity.names}
+                    formerSlugs={entity.formerSlugs}
+                    draftKey={draftKey("names")}
+                    onSave={(names) => patch({ names })}
+                  />
+                }
+                tags={
+                  <TagsSection
+                    projectSlug={params.slug}
+                    tags={entity.entityTags.map((t) => t.tag)}
+                    draftKey={draftKey("tags")}
+                    onSave={(tags) => patch({ tags })}
+                    className="mt-3"
+                  />
+                }
+              />
+            }
+            rail={
+              <>
+                <StatusSection
+                  projectSlug={params.slug}
+                  statuses={entity.statuses}
+                  draftKey={draftKey("statuses")}
+                  onSave={(statuses) => patch({ statuses })}
+                />
+                {itemDetails.panel}
+              </>
+            }
+          >
+            <RichTextSection
+              title="Description"
+              value={entity.description}
+              text={recordText("description")}
+              draftKey={draftKey("description")}
+              secretSections={{
+                field: "description",
+                sections: entity.sections,
+              }}
+              onSave={(description, sections) =>
+                patch({ description, ...sections })
+              }
+              placeholder="Detailed description..."
+            />
+            {itemDetails.sheet}
+            <RichTextSection
+              title="Backstory"
+              value={entity.backstory}
+              text={recordText("backstory")}
+              draftKey={draftKey("backstory")}
+              secretSections={{
+                field: "backstory",
+                sections: entity.sections,
+              }}
+              onSave={(backstory, sections) =>
+                patch({ backstory, ...sections })
+              }
+              placeholder="Item history..."
+            />
+            <RelationshipsSection
+              entityName={entity.name}
+              sourceRelationships={entity.sourceRelationships}
+              targetRelationships={entity.targetRelationships}
+              projectSlug={params.slug}
+              onChanged={() => setReloadKey((k) => k + 1)}
+            />
+            <TimelineSection
+              events={entity.timelineEventEntities}
+              projectSlug={params.slug}
+            />
+            <LoreSection
+              articles={entity.loreArticleEntities}
+              projectSlug={params.slug}
+            />
+            <RichTextSection
+              title="Secrets"
+              value={entity.secrets}
+              draftKey={draftKey("secrets")}
+              onSave={(secrets) => patch({ secrets })}
+              rows={4}
+              placeholder="Hidden information..."
+              privateNote="Private. Never shown on the public wiki."
+            />
+            <RichTextSection
+              title="Notes"
+              value={entity.notes}
+              text={recordText("notes")}
+              draftKey={draftKey("notes")}
+              secretSections={{
+                field: "notes",
+                sections: entity.sections,
+              }}
+              onSave={(notes, sections) => patch({ notes, ...sections })}
+              rows={4}
+              placeholder="Personal notes..."
+            />
 
-          <LinkedFromSection
-            projectSlug={params.slug}
-            targetModel="Entity"
-            targetId={entity.id}
-            reloadKey={historyKey}
-          />
-          <WorkspaceComments
-            projectSlug={params.slug}
-            targetModel="Entity"
-            targetId={entity.id}
-          />
+            <LinkedFromSection
+              projectSlug={params.slug}
+              targetModel="Entity"
+              targetId={entity.id}
+              reloadKey={historyKey}
+            />
+            <WorkspaceComments
+              projectSlug={params.slug}
+              targetModel="Entity"
+              targetId={entity.id}
+            />
 
-          <HistorySection
-            projectSlug={params.slug}
-            targetModel="Entity"
-            targetId={entity.id}
-            reloadKey={historyKey}
-            onUndone={() => setReloadKey((k) => k + 1)}
-          />
-        </EntityRecord>
-      )}
-    </ItemDetailsPanel>
+            <HistorySection
+              projectSlug={params.slug}
+              targetModel="Entity"
+              targetId={entity.id}
+              reloadKey={historyKey}
+              onUndone={() => setReloadKey((k) => k + 1)}
+            />
+          </EntityRecord>
+        )}
+      </ItemDetailsPanel>
+    </LiveRecordPage>
   );
 }

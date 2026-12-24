@@ -177,10 +177,10 @@ describe("writing a scene together", () => {
     const server = new CoEditingServer(SAVED_TEXT);
     PageSocket.server = server;
     vi.stubGlobal("WebSocket", PageSocket);
-    vi.mocked(api).mockImplementation(((url: string) => {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
       if (url === "/projects/reach/storyboard/scenes/scene-1")
         return Promise.resolve(scene);
-      if (url.endsWith("/collab/tickets")) return server.api(url);
+      if (url.endsWith("/collab/tickets")) return server.api(url, init);
       return Promise.resolve(
         url.includes("/history") ? { entries: [], total: 0 } : {},
       );
@@ -229,9 +229,9 @@ describe("moving to the next scene", () => {
     const server = new CoEditingServer(SAVED_TEXT);
     PageSocket.server = server;
     vi.stubGlobal("WebSocket", PageSocket);
-    vi.mocked(api).mockImplementation(((url: string) =>
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
       url.endsWith("/collab/tickets")
-        ? server.api(url)
+        ? server.api(url, init)
         : Promise.resolve(withNext)) as typeof api);
     render(
       <ProjectProvider

@@ -18,6 +18,12 @@ import { DRAFT_STATUSES } from "@/lib/storyboard";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { ChipPicker } from "@/components/chip-picker";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import {
+  wordsOf,
+  type ConflictWords,
+  type OpenConflict,
+} from "@/lib/live/use-meanwhile";
 
 /** A scene as the outline shows it: everything but the prose. */
 export interface OutlineScene {
@@ -87,6 +93,46 @@ export function sceneUpdateBody(values: SceneFormValues) {
     styleNotes: values.styleNotes.trim() || null,
     characterSlugs: values.characterSlugs,
   };
+}
+
+/** What the fields of a scene's update are called in the scene. */
+export const SCENE_NAMES = {
+  plotlineSlugs: "plotlines",
+  povCharacterSlugs: "characters",
+  characterSlugs: "characters",
+  locationSlugs: "locations",
+  timelineEventId: "timelineEvent",
+};
+
+export function sceneConflictWords(pickers: ScenePickers): ConflictWords {
+  const namesFrom =
+    (options: { name: string; slug: string }[]) => (slugs: unknown) =>
+      (slugs as string[])
+        .map((slug) => options.find((o) => o.slug === slug)?.name ?? slug)
+        .join(", ") || undefined;
+  return wordsOf(
+    {
+      title: "Title",
+      description: "Description",
+      draftStatus: "Draft status",
+      plotlineSlugs: "Plotlines",
+      povSlugs: "POV characters",
+      locationSlugs: "Locations",
+      timelineEventId: "Timeline event",
+      characterSlugs: "Characters",
+      styleNotes: "Style notes",
+    },
+    {
+      draftStatus: (value) =>
+        DRAFT_STATUSES.find((s) => s.value === value)?.label,
+      plotlineSlugs: namesFrom(pickers.plotlines),
+      povSlugs: namesFrom(pickers.characters),
+      locationSlugs: namesFrom(pickers.locations),
+      timelineEventId: (id) =>
+        pickers.timelineEvents.find((event) => event.id === id)?.name,
+      characterSlugs: namesFrom(pickers.castMembers),
+    },
+  );
 }
 
 /** The POST body for a new scene; empty fields are left out. */
@@ -212,6 +258,7 @@ export function SceneForm({
   onCancel,
   submitLabel,
   submitting,
+  conflicts = [],
 }: {
   projectSlug: string;
   /** Keeps label ids unique when several forms are open. */
@@ -223,6 +270,8 @@ export function SceneForm({
   onCancel: () => void;
   submitLabel: string;
   submitting: boolean;
+  /** What someone else changed too since the form opened. */
+  conflicts?: OpenConflict[];
 }) {
   const set = <K extends keyof SceneFormValues>(
     key: K,
@@ -357,8 +406,9 @@ export function SceneForm({
           placeholder="Scene-specific style guidance"
         />
       </div>
+      <EditConflicts conflicts={conflicts} />
       <div className="flex gap-2">
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={submitting || conflicts.length > 0}>
           {submitting ? "Saving..." : submitLabel}
         </Button>
         <Button type="button" variant="ghost" onClick={onCancel}>
