@@ -10,6 +10,7 @@ import { History } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
 
 const PAGE_SIZE = 10;
 
@@ -19,7 +20,10 @@ interface HistorySectionProps {
   targetId: string;
   /** Bump after the page saves the record, so the new entry shows up. */
   reloadKey?: number;
-  /** Called after an undo succeeds, so the page can refetch the record. */
+  /**
+   * Called after an undo or a restore of a text succeeds, so the page can
+   * refetch the record.
+   */
   onUndone?: () => void;
   /** Section title; defaults to "Change history". */
   title?: string;
@@ -39,6 +43,7 @@ export function HistorySection({
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
+  const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -147,6 +152,7 @@ export function HistorySection({
               entry={entry}
               showRecord={false}
               onUndo={() => openPreview(entry)}
+              onRestore={() => setRestoreEntry(entry)}
             />
           </div>
         ))}
@@ -190,6 +196,15 @@ export function HistorySection({
         onConfirm={handleConfirmUndo}
         confirming={undoing}
         error={undoError}
+      />
+      <RestoreTextDialog
+        projectSlug={projectSlug}
+        entry={restoreEntry}
+        onClose={() => setRestoreEntry(null)}
+        onRestored={() => {
+          setRefreshKey((k) => k + 1);
+          onUndone?.();
+        }}
       />
     </WorkspaceSection>
   );

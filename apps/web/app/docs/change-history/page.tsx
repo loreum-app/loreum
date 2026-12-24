@@ -24,8 +24,9 @@ export default function ChangeHistoryDocsPage() {
       <P>
         Creating, updating, and deleting entities, relationships, lore, timeline
         events, eras, storyboard items, custom types, the style guide, and world
-        settings each add an entry. The log is append-only: entries are never
-        edited.
+        settings each add an entry. Automatic saves of the same text are grouped
+        into one entry, until you pause for 30 minutes or have been writing for
+        4 hours.
       </P>
       <DefinitionTable
         mono
@@ -50,7 +51,8 @@ export default function ChangeHistoryDocsPage() {
       </P>
       <P>
         Each entry names its author: <Ui>You</Ui>, an API key, or the connected
-        MCP client.
+        MCP client. When several people write in the same text together, the
+        entry names all of them.
       </P>
 
       <H2 id="where">Where to find it</H2>
@@ -72,7 +74,22 @@ export default function ChangeHistoryDocsPage() {
         Choose <Ui>Undo</Ui> on an entry to see the changes it will reverse,
         then confirm. Undoing adds a new entry, such as &ldquo;Undid a change to
         character Brother Ostin&rdquo;, rather than erasing the original, so the
-        record of what happened stays complete.
+        record of what happened stays complete. Undoing an entry that several
+        people wrote reverses what all of them wrote in it.
+      </P>
+
+      <H2 id="restore">Restore an older version of a text</H2>
+      <P>
+        Choose <Ui>Restore</Ui> on an entry that changed a description, article,
+        manuscript, or other long text to read the version it left, then
+        confirm. Loreum saves the older version as a new change, so the text it
+        replaces stays in the history. Only Authors/GMs can restore a text.
+      </P>
+      <P>
+        Secret sections come back with the words they had in that version.
+        People you shared a section with after that version lose access if its
+        words change, and a section deleted since then comes back shared with
+        nobody.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

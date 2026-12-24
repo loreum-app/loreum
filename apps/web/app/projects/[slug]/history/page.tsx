@@ -15,6 +15,7 @@ import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
 
 const PAGE_SIZE = 50;
 
@@ -55,6 +56,7 @@ export default function HistoryPage() {
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
+  const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -126,7 +128,7 @@ export default function HistoryPage() {
         <div>
           <h1>Change History</h1>
           <p className="text-sm text-muted-foreground">
-            Append-only ledger of all changes to this world
+            Every change to this world
           </p>
         </div>
       </div>
@@ -189,6 +191,7 @@ export default function HistoryPage() {
                   entry={entry}
                   showRecord
                   onUndo={() => openPreview(entry)}
+                  onRestore={() => setRestoreEntry(entry)}
                   undoing={undoing === entry.id}
                 />
               </div>
@@ -236,6 +239,12 @@ export default function HistoryPage() {
         }}
         confirming={!!undoing}
         error={undoError}
+      />
+      <RestoreTextDialog
+        projectSlug={params.slug}
+        entry={restoreEntry}
+        onClose={() => setRestoreEntry(null)}
+        onRestored={() => setRefreshKey((k) => k + 1)}
       />
     </div>
   );
