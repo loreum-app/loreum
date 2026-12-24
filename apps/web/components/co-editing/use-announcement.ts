@@ -24,6 +24,11 @@ export function useAnnouncement(text: SharedText): string {
     const settle = () => {
       timer = null;
       const state = text.getState();
+      if (state.ending) {
+        // The notice about the ending is read out by itself.
+        setAnnouncement("");
+        return;
+      }
       if (!state.open) return;
       const news: string[] = [];
       const status = statusOf(state);

@@ -1,11 +1,25 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import "fake-indexeddb/auto";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import type { Project } from "@loreum/types";
 import { api } from "@/lib/api";
 import { readDraft } from "@/lib/manuscript-draft";
 import { ProjectProvider } from "@/lib/project-context";
+import { CoEditingServer, PageSocket } from "@/lib/testing/co-editing-server";
+// Loaded before the first test, whose time the download would count against.
+import "@/components/co-editing/text-together";
 import WriteScenePage from "./page";
+
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "dana" } }),
+}));
 
 const params = {
   slug: "reach",
@@ -148,6 +162,52 @@ describe("writing a scene", () => {
 
     expect(readDraft("scene-1")).toBeNull();
     expect(window.localStorage.length).toBe(0);
+  });
+});
+
+describe("writing a scene together", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("saves the text without a Save button, and opens the scene's history", async () => {
+    const server = new CoEditingServer(SAVED_TEXT);
+    PageSocket.server = server;
+    vi.stubGlobal("WebSocket", PageSocket);
+    vi.mocked(api).mockImplementation(((url: string) => {
+      if (url === "/projects/reach/storyboard/scenes/scene-1")
+        return Promise.resolve(scene);
+      if (url.endsWith("/collab/tickets")) return server.api(url);
+      return Promise.resolve(
+        url.includes("/history") ? { entries: [], total: 0 } : {},
+      );
+    }) as typeof api);
+    render(
+      <ProjectProvider
+        value={{
+          project: { ...project, coEditingEnabled: true },
+          setProject: () => {},
+        }}
+      >
+        <WriteScenePage />
+      </ProjectProvider>,
+    );
+    await screen.findByText("Saved");
+    const box = screen.getByRole("textbox", { name: "Manuscript of The Bell" });
+
+    act(() => {
+      (box as HTMLElement & { editor: Editor }).editor.commands.insertContentAt(
+        1,
+        "Then ",
+      );
+    });
+
+    await waitFor(() => expect(server.text).toBe(`Then ${SAVED_TEXT}`));
+    act(() => server.save());
+    await screen.findByText("Saved");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });
 

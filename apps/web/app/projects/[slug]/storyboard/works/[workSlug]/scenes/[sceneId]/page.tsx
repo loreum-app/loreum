@@ -423,7 +423,8 @@ export default function WriteScenePage() {
           <div className="flex flex-wrap items-center gap-2">
             <span
               className="font-mono text-xs text-muted-foreground"
-              aria-live="polite"
+              // Others' typing changes it too when the text is shared.
+              aria-live={together ? undefined : "polite"}
             >
               {formatWords(liveWords)}
             </span>
