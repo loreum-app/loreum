@@ -380,6 +380,55 @@ describe("MCP quest tools (integration)", () => {
     ]);
   });
 
+  it("writes conditions and outcomes by the ids of their facts", async () => {
+    await writeQuest();
+    const { results } = await call<{
+      results: { create_story_fact: StoryFact[] };
+    }>("story_facts", { create: [{ name: "Approval", type: "NUMBER" }] });
+    const factId = results.create_story_fact[0]!.id;
+    const { lines } = await call<Conversation>("get_conversation", {
+      conversationSlug: "meeting",
+    });
+
+    await call("conversations", {
+      edit_lines: [
+        {
+          conversationSlug: "meeting",
+          lines: [
+            {
+              id: lines[0]!.id,
+              conditions: [{ factId, operator: "AT_LEAST", value: 5 }],
+              outcomes: [{ factId, operator: "ADD", value: 1 }],
+            },
+          ],
+        },
+      ],
+    });
+
+    const after = await call<Conversation>("get_conversation", {
+      conversationSlug: "meeting",
+    });
+    expect(after.lines[0]).toMatchObject({
+      conditions: [{ fact: { id: factId }, operator: "AT_LEAST", value: 5 }],
+      onlyIf: ["Approval is at least 5"],
+      makesTrue: ["Approval goes up by 1"],
+    });
+  });
+
+  it("limits how often a connection may check the story, as the route does", async () => {
+    const setting = process.env.THROTTLE_DISABLED;
+    process.env.THROTTLE_DISABLED = "false";
+    try {
+      const first = await ai.call("check_story", {});
+      const second = await ai.call("check_story", {});
+      expect(first.ok, first.text).toBe(true);
+      expect(second.ok).toBe(false);
+      expect(second.text).toContain("Too many calls. Try again in 1 second.");
+    } finally {
+      process.env.THROTTLE_DISABLED = setting;
+    }
+  });
+
   it("offers a player's connection the shown quests and no other quest tool", async () => {
     await writeQuest();
     await call("quests", {

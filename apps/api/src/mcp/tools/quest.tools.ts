@@ -31,6 +31,7 @@ import {
 import { QuestsService } from "../../quests/quests.service";
 import { STORY_FACT_DESCRIPTION_MAX } from "../../story-facts/dto/story-fact.dto";
 import { StoryCheckService } from "../../story-facts/story-check.service";
+import type { CallLimits } from "../../throttle/call-limits";
 import { StoryFactsService } from "../../story-facts/story-facts.service";
 import {
   ToolRegistrar,
@@ -41,6 +42,37 @@ import {
 } from "../tool-utils";
 
 const FACTS_NOTE = `at most ${QUEST_LIMITS.phrases}. Use the names list_story_facts gives; words that name no fact make a new yes/no fact.`;
+
+const factValue = z.union([z.boolean(), z.number(), z.string()]);
+
+const usesById = <const Operators extends [string, ...string[]]>(
+  operators: Operators,
+) =>
+  z
+    .array(
+      z.object({
+        factId: idArg("story fact"),
+        operator: z.enum(operators),
+        value: factValue,
+      }),
+    )
+    .max(100)
+    .optional();
+
+const conditionsById = usesById([
+  "EQUALS",
+  "NOT_EQUALS",
+  "AT_LEAST",
+  "AT_MOST",
+  "MORE_THAN",
+  "LESS_THAN",
+]).describe(
+  "The same as onlyIf with facts by id, which still name them after a rename. Send one of the two. EQUALS takes true, false, a number, or a text; the others are for numbers, and NOT_EQUALS also for texts.",
+);
+
+const outcomesById = usesById(["SET", "ADD", "SUBTRACT"]).describe(
+  "The same as makesTrue with facts by id, which still name them after a rename. Send one of the two. ADD and SUBTRACT are for numbers.",
+);
 
 const conditions = (what: string) =>
   z
@@ -60,7 +92,6 @@ const outcomes = (what: string) =>
       `${what}, as a list that replaces the current one and applies in order. Write each about a story fact: its name alone to make a yes/no fact true ("Has the lamp"), or the name with ": no" to make it false; "Approval goes up by 5", "Approval goes down by 5", or "Approval becomes 0" for a number; and 'Faction becomes "Guild"' for a text. ${FACTS_NOTE}`,
     );
 
-const factValue = z.union([z.boolean(), z.number(), z.string()]);
 const factDescription = z
   .string()
   .max(STORY_FACT_DESCRIPTION_MAX)
@@ -173,10 +204,12 @@ export function registerQuestTools(
     conversations: ConversationsService;
     storyFacts: StoryFactsService;
     storyCheck: StoryCheckService;
+    callLimits: CallLimits;
     prisma: PrismaService;
   },
 ) {
-  const { quests, conversations, storyFacts, storyCheck, prisma } = deps;
+  const { quests, conversations, storyFacts, storyCheck, callLimits, prisma } =
+    deps;
 
   const entityId = (
     slug: string | null | undefined,
@@ -287,7 +320,10 @@ export function registerQuestTools(
       roles: "authors",
       input: z.object({}),
     },
-    async () => storyCheck.check(ctx.projectId),
+    async () => {
+      await callLimits.count("storyCheck", ctx.credentialId);
+      return storyCheck.check(ctx.projectId);
+    },
   );
 
   reg.operation(
@@ -453,6 +489,7 @@ export function registerQuestTools(
                 .optional()
                 .describe("Characters in it; replaces the whole list"),
               makesTrue: outcomes("What changes once the party gets here"),
+              outcomes: outcomesById,
             }),
           )
           .max(QUEST_LIMITS.nodes)
@@ -482,7 +519,9 @@ export function registerQuestTools(
                 .optional()
                 .describe("An option's text; only for paths from a CHOICE"),
               onlyIf: conditions("What an option needs"),
+              conditions: conditionsById,
               makesTrue: outcomes("What choosing the option changes"),
+              outcomes: outcomesById,
               sortOrder: sortOrder.describe(
                 "Its place among the card's options; last when left out",
               ),
@@ -646,7 +685,9 @@ export function registerQuestTools(
                 .optional()
                 .describe("How it's said, such as: lowering their voice"),
               onlyIf: conditions("What the line needs"),
+              conditions: conditionsById,
               makesTrue: outcomes("What the line changes"),
+              outcomes: outcomesById,
               goesToId: z
                 .string()
                 .min(1)

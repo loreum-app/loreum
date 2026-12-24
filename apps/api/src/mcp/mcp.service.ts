@@ -66,6 +66,7 @@ import { MapLayersService } from "../maps/map-layers.service";
 import { ConversationsService } from "../quests/conversations.service";
 import { QuestsService } from "../quests/quests.service";
 import { StoryCheckService } from "../story-facts/story-check.service";
+import { CallLimits } from "../throttle/call-limits";
 import { StoryFactsService } from "../story-facts/story-facts.service";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { WorldAccessService } from "../world-access/world-access.service";
@@ -116,6 +117,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
     private conversationsService: ConversationsService,
     private storyFactsService: StoryFactsService,
     private storyCheckService: StoryCheckService,
+    private callLimits: CallLimits,
     private remoteImageFetcher: RemoteImageFetcher,
     private auditLedger: AuditLedgerService,
     private config: AppConfig,
@@ -312,6 +314,7 @@ export class McpService implements OnModuleInit, OnModuleDestroy {
         conversations: this.conversationsService,
         storyFacts: this.storyFactsService,
         storyCheck: this.storyCheckService,
+        callLimits: this.callLimits,
         prisma: this.prisma,
       });
     }

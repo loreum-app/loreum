@@ -1,5 +1,6 @@
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
+import { STORY_CHECK_LIMITS } from "@loreum/references";
 import type { StoryCheckResult } from "@loreum/types";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaService } from "../prisma/prisma.service";
@@ -148,6 +149,74 @@ describe("Checking a world's story (integration)", () => {
     await check();
 
     expect(await state()).toEqual(before);
+  });
+
+  it("checks all of a world with tens of thousands of lines", async () => {
+    await writeStory(5);
+    const { projectId } = world;
+    await prisma.$executeRaw`
+      INSERT INTO "conversations" ("id", "projectId", "name", "slug", "updatedAt")
+      SELECT 'long' || c, ${projectId}, 'Long ' || c, 'long-' || c, now()
+      FROM generate_series(1, 40) c`;
+    await prisma.$executeRaw`
+      INSERT INTO "conversation_lines"
+        ("id", "projectId", "conversationId", "parentId", "kind", "text", "sortOrder")
+      SELECT 'long' || c || 'line' || l, ${projectId}, 'long' || c,
+        CASE WHEN l > 1 THEN 'long' || c || 'line' || l - 1 END, 'LINE', 'And so on.', 0
+      FROM generate_series(1, 40) c, generate_series(1, 1000) l`;
+
+    const { cutShort, conversationCount, problems } = await check();
+
+    expect({ cutShort, conversationCount }).toEqual({
+      cutShort: null,
+      conversationCount: 41,
+    });
+    // Each of them stops at its last line.
+    const stops = problems.flatMap(({ place }) =>
+      place?.kind === "conversation" && place.slug.startsWith("long-")
+        ? [place.lineId]
+        : [],
+    );
+    expect(stops.sort()).toEqual(
+      Array.from({ length: 40 }, (_, n) => `long${n + 1}line1000`).sort(),
+    );
+  }, 60_000);
+
+  it("leaves out what has more conditions than one check reads", async () => {
+    await writeStory(5);
+    const tooMany = STORY_CHECK_LIMITS.uses + 1;
+    await prisma.$executeRaw`
+      INSERT INTO "story_fact_uses" ("id", "projectId", "factId", "operator", "value", "sortOrder", "lineId")
+      SELECT 'many' || n, f."projectId", f."id", 'AT_LEAST', n::text, n, ${HELLO}
+      FROM "story_facts" f, generate_series(1, ${tooMany}::int) n
+      WHERE f."name" = 'Approval'
+    `;
+
+    const { cutShort, conversationCount, questCount } = await check();
+
+    expect({ cutShort, conversationCount, questCount }).toEqual({
+      cutShort: "story",
+      conversationCount: 0,
+      questCount: 0,
+    });
+  }, 60_000);
+
+  it("checks a world once at a time", async () => {
+    await writeStory(5);
+
+    // Whichever check comes first waits for the table until the other answered.
+    const answers = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`LOCK TABLE "conversation_lines"`;
+      const checks = [1, 2].map(() =>
+        world.call("get", "/story-check").then((res) => res),
+      );
+      await Promise.race(checks);
+      return checks;
+    });
+    const statuses = (await Promise.all(answers)).map(({ status }) => status);
+
+    expect(statuses.sort()).toEqual([200, 409]);
+    await check();
   });
 
   it("has nothing to say about a world without quests", async () => {
