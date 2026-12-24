@@ -189,7 +189,7 @@ describe("Concurrent writes and renames (integration)", () => {
     return { holding, go, done, rolledBack: () => rolledBack };
   }
 
-  it("gives an undo two minutes, in which a rename is told to try again and other edits are saved", async () => {
+  it("gives an undo two minutes, in which undoing the same change again is told to try again and other edits are saved", async () => {
     const type = await rw.run<{ slug: string }>("create_entity_type", {
       name: "Creatures",
     });
@@ -231,11 +231,13 @@ describe("Concurrent writes and renames (integration)", () => {
     const rename = await rest("patch", "/entities/ilsa").send({
       name: "Ilse",
     });
+    const again = await rest("post", `/history/${deleted.id}/undo`);
     release();
 
     expect(limits).toContain(120_000);
     expect(edit.status).toBe(200);
-    expect({ status: rename.status, message: rename.body.message }).toEqual({
+    expect(rename.status).toBe(200);
+    expect({ status: again.status, message: again.body.message }).toEqual({
       status: 409,
       message: BUSY,
     });
