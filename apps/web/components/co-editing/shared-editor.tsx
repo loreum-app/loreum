@@ -38,6 +38,12 @@ export interface SharedEditorProps {
 const MARKDOWN_PAUSE_MS = 800;
 const WORD_COUNT_MS = 500;
 
+/**
+ * How far the caret stays from the edges while typing, in pixels. The row
+ * with the status, and a phone's navigation, cover the lines below that.
+ */
+const CARET_MARGIN = { top: 5, right: 5, bottom: 120, left: 5 };
+
 /** The Markdown view as it is open. */
 interface MarkdownView {
   draft: MarkdownDraft;
@@ -92,7 +98,11 @@ export function SharedEditor({
     autofocus: autoFocus ? "end" : false,
     editable: !readOnly,
     extensions,
-    editorProps: { attributes: editableAttributes(label) },
+    editorProps: {
+      attributes: editableAttributes(label),
+      scrollThreshold: CARET_MARGIN,
+      scrollMargin: CARET_MARGIN,
+    },
   });
 
   const canType = useEditorState({

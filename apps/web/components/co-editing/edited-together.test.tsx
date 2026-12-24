@@ -325,6 +325,7 @@ describe("when a save doesn't get through", () => {
     act(() => server.closeAll(4403));
 
     expect((await wordsToCopy()).value).toBe("The tide turns.\n\nGulls cry.");
+    expect(document.activeElement).toBe(await wordsToCopy());
     expect(screen.getByText(/Your access to this world changed/)).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Article text" })).toBeNull();
     press("Copy");
