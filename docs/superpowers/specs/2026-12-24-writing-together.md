@@ -40,7 +40,7 @@ Rejected: every rich-text field. An autosaving text inside a form that has a Sav
 New table `text_documents`:
 
 - `projectId` (cascade), `model`, `targetId`, `field` (unique together)
-- `state` bytea, `syncedText`, `syncedSections` (JSON)
+- `state` bytea, `syncedText`, `syncedSections` (JSON), `tables` boolean
 - `epoch`, `schemaVersion`, `version`, timestamps
 
 It is created on first join, under the record's lock, so two servers can't seed it twice.
@@ -49,7 +49,8 @@ It is created on first join, under the record's lock, so two servers can't seed 
 
 1. loads the stored state;
 2. applies the difference as block-level edits;
-3. merges the result into the live document.
+3. stores the result together with the new synced text;
+4. merges it into the live document after the commit.
 
 This runs on load, before every save, and when a committed ledger transaction touches the record. It covers MCP, undo (which bypasses `ledger.record`, `:1071`), rename rewrites, REST, and a rolled-back 0.16. Rejected: hooking each writer, which misses undo and 0.16.
 
@@ -80,21 +81,32 @@ After commit it publishes the new version on Redis, and any other process with t
 - Load Yjs and `@loreum/rich-text` with static imports in the API, so there is one copy of Yjs.
 - Two authors typing at once in a text of one block both keep their words.
 
-**What the server must do with a shared document (WP4), all from `@loreum/rich-text/shared`:**
+**What the server must do with a shared document (WP4), with `parseMarkdown` and `serializeSections` from `@loreum/rich-text` and the rest from `@loreum/rich-text/shared`:**
 
-1. **Repair, then read.** Before each read, call `repairSharedDocument(fragment, schema, origin)` on the live document and send the update to everyone. Merged edits can leave a list, quote, table or section empty, or two sections with one id, and `readSharedDocument` refuses such a document. A repair keeps all text, changes nothing in a valid document, and makes the same update in every process that repairs the same state. An item that both authors emptied stays as an empty item.
-2. **Give a separated section its own row.** The repair returns `separated: { id, copyOf }[]`. The first section keeps the id and its grants. For each entry, create a section row with the new `id` and the body from `serializeSections`, in the same transaction, with **no grants**. Never copy the grants of `copyOf`. Tell the authors that the second copy is shown to nobody until they grant it.
-3. **Write outside changes into a copy.** Load the stored state, which must hold `syncedText`, into a new `Y.Doc`. Call `writeSharedDocument(fragment, parseMarkdown(schema, text, sections).doc)` on it, and merge the update into the live document. Calling it on the live document would delete whatever authors typed since the last save.
-4. **Handle `RichTextError`** by its `reason`:
-   - `too-complex`: the text is nested more than 200 levels deep, or the document has more than 50,000 elements and texts or 2,000,000 characters. Edit such a text in today's form. If an open document grows past the limit, keep its state, don't save, and tell the authors.
-   - `damaged` after a repair: only a client that writes invalid content can cause this. Close the room, keep the state for recovery, and start a new `epoch` from the saved text.
+1. **Repair, then read.** Before each read, call `repairSharedDocument(fragment, schema, origin)` on the live document and send the update to everyone. Merged edits can leave a list, quote, table or section empty, two sections with one id, or a section without a valid id, and `readSharedDocument` refuses such a document. A repair keeps all text, changes nothing in a valid document, and makes the same update in every process that repairs the same state. An item that both authors emptied stays as an empty item. When a table cell ends up with two paragraphs, the repair joins them into one.
+2. **Give a separated section its own row.** The repair returns `separated: { id, copyOf }[]`. `copyOf` is the id that another section keeps, with its grants, or null when the section's own id was lost. For each entry, create a section row with the new `id` and the body from `serializeSections`, in the same transaction, with **no grants**. Never copy the grants of `copyOf`. Another process, or an earlier repair that an author undid, may already have created the row: insert it only if it is missing, never change the grants it has, and treat an id that belongs to another record as an error. Tell the authors that nobody was given access to the section yet.
+3. **Store an outside change before sending it.** Under the record's lock:
+   1. read the stored `state`, `syncedText` and `syncedSections` again, and stop if the column and section bodies match them;
+   2. parse the changed text with `parseMarkdown(schema, text, sections, { tables })`;
+   3. call `outsideWriteUpdate(state, field, doc)` and merge its result into the stored state;
+   4. write the merged `state`, `syncedText` and `syncedSections` in one transaction, together;
+   5. after the commit, merge the update into the live document and send it.
+
+   In the save transaction, make steps 1 to 3 first, then merge the live state into that copy and serialize the copy. A crash before the commit leaves nothing to undo, and after it the update is part of the stored state. A second process waits for the lock and then finds nothing to do. `outsideWriteUpdate` gives the same update for the same state and text, but two different texts written from one state would both be added, so the update alone is not enough. Never write an outside change into the live document directly, because that deletes what authors typed since the last save.
+
+4. **Keep grant counts out.** Pass `grantCount: null` for every section given to `parseMarkdown`. A count in the shared document would be out of date, and each change to it would be merged as an edit. Ignore the `grantCount` that `serializeSections` returns.
+5. **Keep reading tables the same way.** `parseMarkdown` decides from the size of the text and its sections whether tables are shown as tables, and returns the decision as `tables` in the snapshot. Store it when the document is created, and pass it to every later `parseMarkdown` for that document. Otherwise a text that grows past the limit would turn its tables into lines while authors type in them.
+6. **Handle `RichTextError`** by its `reason`:
+   - `too-complex`: the text is nested more than 200 levels deep, the document has more than 50,000 elements and texts or 2,000,000 characters, or a document with `tables` has more than 15,000 `|` characters. Edit such a text in today's form, which shows it as Markdown when it can't show it with formatting. If an open document grows past the limit, keep its state, don't save, and tell the authors.
+   - `damaged` after a repair: the document has content in a place where no author's editor can put it. The merges covered by the tests never lead to this, but a client that writes invalid content does. Close the room, keep the state for recovery, and start a new `epoch` from the saved text.
+   - `damaged` while saving: a section has no valid id, or two have the same. Repair the document and save again.
    - `unknown-content`: a later release wrote it. Refuse to open the document, and never repair it.
 
 Replacing very many blocks in one write is slow inside Yjs, on the server and in each browser: about 1 s for 8,000 short paragraphs and 10 s for 33,000. Prose of 85,000 characters with a rename on every line takes 0.2 s.
 
-**What an outside write keeps.** Blocks are matched by content, and sections only by id, so words typed at the same moment stay in the block and section where they were typed. A block that the outside write removes takes the words typed in it at that moment with it. A block that is moved, or turned into another kind of block, counts as removed and added. Empty paragraphs are left alone, because Markdown can't hold them.
+**What an outside write keeps.** Blocks are matched by content, and sections only by id, so words typed at the same moment stay in the block and section where they were typed. A block that the outside write removes takes the words typed in it at that moment with it. A block that is moved, or turned into another kind of block, counts as removed and added. Empty paragraphs are left alone, because Markdown can't hold them. When a write shortens a run of equal blocks, such as empty rows or list items, the last ones are removed, because authors fill them from the top. A block without words is reused for new content in its place, so that words typed in it stay in the text. In the browser, the editor knows which of the equal blocks was deleted.
 
-**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. A table beyond that is kept as written, in one block. In a text with more than 10,000 `|` characters, tables are shown as plain lines. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
+**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. A table beyond that is kept as written, in one block. In a text that has more than 10,000 `|` characters together with its sections, tables are shown as plain lines, and an edit leaves the other lines as they were. A document that was opened with tables keeps them up to 15,000. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
 
 **Editor changes:**
 
@@ -102,7 +114,8 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 - `secret-sections.ts:784` must let sync transactions through. Its `appendTransaction` must act on local edits only, or every client would re-id a copied section.
 - Use `sharedDocumentExtensions`. It replaces how TipTap's Collaboration extension writes local edits, because the original can reuse one section's element for another section.
 - Configure Collaboration with `ySyncOptions: { onInvalidContent }`; the editor refuses to start without it. Otherwise the browser deletes damaged elements, with their text, before the server's repair arrives. With it, editing pauses until the repair arrives and then continues by itself. Use the callback to show that the text is being repaired, and `editor.isEditable` to see when it can be edited. Don't set `enableContentCheck`, which stops all further updates after one damaged state. Browsers never run the repair.
-- Markdown source mode edits a fork and merges it, instead of replacing the document.
+- Markdown source mode edits a fork: keep the document's state and `tables` from when the author switches to Markdown, and on leaving pass that state and the parsed text to `outsideWriteUpdate`, and merge the result. If parsing throws `too-complex`, stay in Markdown and say so.
+- Closing and opening an editor on a document that stays loaded is safe. `SharedEditing` must be created together with the Collaboration extension, not registered later.
 
 ## 4. History
 
