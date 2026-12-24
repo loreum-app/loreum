@@ -138,7 +138,7 @@ sequenceDiagram
 
 ### 3b. Writing Together
 
-The owner and Authors/GMs of a world edit a text together over one WebSocket (`apps/api/src/collab`). Each text is a room with its own Yjs document, which merges concurrent typing, and each record has a room without a text that shows who has it open. The editor in the web app is not built yet.
+The owner and Authors/GMs of a world edit a text together over one WebSocket (`apps/api/src/collab`). Each text is a room with its own Yjs document, which merges concurrent typing, and each record has a room without a text that shows who has it open. In the web app, `lib/co-editing` holds the connection and the unsaved changes, and `components/co-editing` the editor.
 
 ```mermaid
 sequenceDiagram
@@ -185,6 +185,9 @@ sequenceDiagram
 - A secret section that authors remove keeps its row, and who may read it, until the room closes, so that undoing the removal brings both back. No reader sees it meanwhile. A copied or pasted section gets a new id that nobody has access to.
 - `MarkdownThread` parses, repairs and writes texts over 4,000 characters in a worker thread, because a long text would hold up every request for up to several seconds.
 - A document never keeps changes that build on ones it doesn't have, because Yjs would go through them again for every later change. The server drops them during a client's first sync, which repeats them, and closes the socket for a new sync after it.
+- The browser says "Saved" only after the server's notice, and only while it has no change that the server hasn't confirmed. Until then it keeps a copy in IndexedDB, stored with the account and the document's epoch. Signing out, and losing access, delete it.
+- Every way in which a text can stop being editable leaves its author's unsaved words on the page to be copied, or in the browser's copy until the text can be opened again.
+- While `CO_EDITING_ENABLED` is off, for players, and for a text too complex to share, the record's own form with Save is used.
 - `CollabLimits` holds the limits on messages, sockets, rooms, and document size.
 - When its blue/green slot stops being live, a process stores its texts and closes its sockets (see "Co-editing sockets" in DEPLOYMENT.md).
 - Record rooms will also carry notices of changes made elsewhere, in place of a separate event stream.

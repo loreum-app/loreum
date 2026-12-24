@@ -155,7 +155,9 @@ Replacing very many blocks in one write is slow inside Yjs, on the server and in
 
 ## 7. Offline and stale clients
 
-- `y-indexeddb` keeps the document per user, record and field. Reconnecting merges it.
+- `lib/co-editing/kept-copies.ts` keeps a copy of the document in IndexedDB while it has changes that the server hasn't saved, and deletes the copy once they are saved. Each open editor has its own copy, stored with its account, record, field and `epoch`. Opening the text merges the copies that closed editors left. Rejected: `y-indexeddb`, which keeps every text that was ever opened, secret sections included, and stores neither the account nor the `epoch`.
+- Signing out asks first when there are unsaved changes, then deletes the account's copies in every tab. An account never sees another account's copies: the ticket says whose it is (`userId`), and the editor stops when that isn't the account it opened for.
+- Done sends `save-now`, so an author who closes a text doesn't wait for the pause that starts a save.
 - **Different `epoch`:** merging would duplicate the text. Show the kept copy as a recovered draft instead.
 - **Different `schemaVersion`:** refuse and ask for a reload, because an old client can delete content its schema doesn't know.
 - Access lost while offline: say so and offer to copy the unsent text before clearing it.
@@ -196,7 +198,6 @@ A daily maintenance job deletes documents whose record is gone. After a rollback
 | `yjs`, `y-protocols`                                                          | Merging and presence                                                                               |
 | `@tiptap/extension-collaboration`, `-collaboration-caret`, `@tiptap/y-tiptap` | Editor binding; the extensions must match TipTap 3.34.0, while `y-tiptap` has its own version line |
 | `@hocuspocus/server`, `/provider`, `ws`                                       | Transport                                                                                          |
-| `y-indexeddb`                                                                 | Offline copy                                                                                       |
 
 ## 11. Tests
 

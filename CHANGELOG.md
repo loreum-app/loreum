@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Writing together
+
+- Authors of a world can write in the same text at the same time, and see each other's names and cursors.
+- Texts save by themselves while you write, and say when they are saved.
+- You can go on writing when the connection drops. Your changes are saved when you reconnect.
+- A scene's page has its history, where you can restore an earlier version.
+
 ### Fixes
 
 - A text that is too complex to show with formatting opens as Markdown.
