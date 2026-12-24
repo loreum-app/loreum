@@ -117,11 +117,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
-      if (userId) await forgetCopies(userId);
-      clearAllDrafts();
-      forgetProjectThemes();
-      forgetGalaxyLayouts();
-      setUser(null);
+      try {
+        if (userId) await forgetCopies(userId);
+      } finally {
+        clearAllDrafts();
+        forgetProjectThemes();
+        forgetGalaxyLayouts();
+        setUser(null);
+      }
     }
   }, [userId]);
 

@@ -22,7 +22,7 @@ export interface Seat {
   readonly session: CollabSession;
   readonly room: Room;
   readonly name: string;
-  /** The document that the ticket was made for; null in a record's room. */
+  /** The document that the ticket was made for; null in the other rooms. */
   readonly epoch: string | null;
   /**
    * checking: access is being looked up; joining: it was granted and the
@@ -33,6 +33,8 @@ export interface Seat {
   announced: AccessAnnouncement[];
   /** The person as others in the room see them; null until access is granted. */
   person: CollabPerson | null;
+  /** Whether they were a player when access was last confirmed. */
+  isPlayer: boolean;
   /** The world's owner, for changes to all of an owner's worlds. */
   ownerId: string | null;
   /** When access was last confirmed, in milliseconds since the epoch. */

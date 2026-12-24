@@ -10,7 +10,13 @@ import {
   leftCopies,
   onCopiesChange,
   type KeptCopy,
+  type TextPlace,
 } from "@/lib/co-editing/kept-copies";
+import {
+  useCanAuthor,
+  useProject,
+  useWritesTogether,
+} from "@/lib/project-context";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { WordsPanel } from "./words-panel";
 
@@ -20,19 +26,25 @@ async function wordsOfCopy({ state, place }: KeptCopy): Promise<string> {
   return wordsInState(state, place.model);
 }
 
+/** The page of a kept text, under the world's address as it is now. */
+function hrefIn(slug: string, { projectSlug, href }: TextPlace): string {
+  const then = `/projects/${projectSlug}`;
+  return href.startsWith(`${then}/`)
+    ? `/projects/${slug}${href.slice(then.length)}`
+    : href;
+}
+
 /**
  * The open world's texts with changes that this browser kept and no editor is
- * saving. Opening such a text saves them.
+ * saving. Opening such a text saves them, where texts are written together.
+ * Anywhere else, their words are offered to be copied.
  */
-export function KeptTextsNotice({
-  userId,
-  projectId,
-}: {
-  userId: string;
-  projectId: string;
-}) {
+export function KeptTextsNotice({ userId }: { userId: string }) {
   const [copies, setCopies] = useState<KeptCopy[]>([]);
   const pathname = usePathname();
+  const { project } = useProject();
+  const canAuthor = useCanAuthor();
+  const canSave = useWritesTogether();
 
   useEffect(() => {
     let stale = false;
@@ -49,32 +61,49 @@ export function KeptTextsNotice({
     };
   }, [userId]);
 
-  // The page of a text opens it by itself.
-  const shown = copies.filter(
-    ({ place }) => place.projectId === projectId && place.href !== pathname,
-  );
+  const shown = copies
+    .filter(({ place }) => place.projectId === project.id)
+    .map((copy) => ({ copy, href: hrefIn(project.slug, copy.place) }))
+    // The page of a text that can be saved opens it by itself.
+    .filter(({ href }) => !canSave || href !== pathname);
   if (shown.length === 0) return null;
   return (
     <section
       aria-label="Unsaved texts"
       className="max-h-[40svh] shrink-0 space-y-3 overflow-y-auto border-b px-4 py-2 text-sm"
     >
-      {shown.map((copy) => (
-        <KeptText key={copy.editor} copy={copy} />
+      {shown.map(({ copy, href }) => (
+        <KeptText
+          key={copy.editor}
+          copy={copy}
+          href={canAuthor && href !== pathname ? href : null}
+          canSave={canSave}
+        />
       ))}
     </section>
   );
 }
 
-function KeptText({ copy }: { copy: KeptCopy }) {
+function KeptText({
+  copy,
+  href,
+  canSave,
+}: {
+  copy: KeptCopy;
+  /** Left out for a page that is open, or that a player doesn't have. */
+  href: string | null;
+  /** Whether opening the text saves the changes. */
+  canSave: boolean;
+}) {
   const [words, setWords] = useState<string | null>(null);
-  const { label, href } = copy.place;
+  const { label } = copy.place;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p>
-          Your last changes to {label} are not saved yet. Open the text to save
-          them.
+          {canSave
+            ? `Your last changes to ${label} are not saved yet. Open the text to save them.`
+            : `Your last changes to ${label} were not saved, and this page can't save them. Copy the words you need.`}
         </p>
         <span className="flex gap-2">
           {words === null && (
@@ -86,17 +115,23 @@ function KeptText({ copy }: { copy: KeptCopy }) {
               Show the words
             </Button>
           )}
-          <Link
-            href={href}
-            className={buttonVariants({ size: "sm", variant: "outline" })}
-          >
-            Open
-          </Link>
+          {href !== null && (
+            <Link
+              href={href}
+              className={buttonVariants({ size: "sm", variant: "outline" })}
+            >
+              Open
+            </Link>
+          )}
         </span>
       </div>
       {words !== null && (
         <WordsPanel
-          message="This is the text as you had it. This browser keeps it until it is saved, you dismiss it, or you sign out."
+          message={
+            canSave
+              ? "This is the text as you had it. This browser keeps it until it is saved, you dismiss it, or you sign out."
+              : "This is the text as you had it. This browser keeps it until you dismiss it or sign out."
+          }
           words={words}
           onDismiss={() => void dropCopy(copy.editor)}
         />
@@ -105,7 +140,7 @@ function KeptText({ copy }: { copy: KeptCopy }) {
   );
 }
 
-/** Whether the API says that this account can't open the world. */
+/** Whether the API says that this account can't open the world's address. */
 async function isRefused(projectSlug: string): Promise<boolean> {
   try {
     await api(`/projects/${encodeURIComponent(projectSlug)}`);
@@ -129,13 +164,23 @@ interface LostText {
  * open any more, to be copied. They are deleted from the browser as soon as
  * they are shown, since the person may no longer read that world.
  */
-export function LostTexts({ userId }: { userId: string }) {
+export function LostTexts({
+  userId,
+  openWorldIds,
+}: {
+  userId: string;
+  /** The worlds this account can open; one of them may have a new address. */
+  openWorldIds: readonly string[];
+}) {
   const [texts, setTexts] = useState<LostText[]>([]);
+  // One string, so that an equal list doesn't look again.
+  const openWorlds = openWorldIds.join(" ");
 
   useEffect(() => {
     let stale = false;
     const load = async () => {
       for (const copy of await leftCopies(userId)) {
+        if (openWorlds.split(" ").includes(copy.place.projectId)) continue;
         if (!(await isRefused(copy.place.projectSlug))) continue;
         const words = await wordsOfCopy(copy);
         if (stale) return;
@@ -150,7 +195,7 @@ export function LostTexts({ userId }: { userId: string }) {
     return () => {
       stale = true;
     };
-  }, [userId]);
+  }, [userId, openWorlds]);
 
   useUnsavedChangesGuard(texts.length > 0);
 

@@ -110,6 +110,42 @@ export const sectionsArg = (fields: string) =>
       `Secret sections: parts of the text that only authors see, and the players they are granted to. The text (${fields}) holds a marker where each belongs, a line of its own: <!-- loreum:section ID -->. To add one, put its marker in the text and list it here. To change one, list it with its new body. To delete one, send the text without its marker and still list it here. A section you leave out is kept with its body, and its marker is put back when the text lacks it. A marker copied from another field or record is removed.`,
     );
 
+const SHOWN_TEXTS_RULE =
+  "If one changed since you read it, nothing is saved; read the record again and redo your change in the new text.";
+
+/**
+ * The texts an update of a whole text began from. Authors write these texts
+ * together, so another version may be stored by the time the update arrives.
+ */
+export const shownTextsArg = <F extends string>(
+  readTool: string,
+  fields: readonly [F, ...F[]],
+) =>
+  z
+    .object(
+      Object.fromEntries(
+        fields.map((field) => [field, z.string().optional()]),
+      ) as Record<F, z.ZodOptional<z.ZodString>>,
+    )
+    .optional()
+    .describe(
+      `Send this whenever you change ${fields.join(" or ")}: the whole text exactly as you last read it with ${readTool}, or "" when it had none. ${SHOWN_TEXTS_RULE}`,
+    );
+
+/** What shownTextsArg says, as the services check it. */
+export function expectedTexts(shownTexts: Record<string, unknown> | undefined) {
+  return shownTexts ? { expected: shownTexts } : {};
+}
+
+/** The same for a scene's prose, which is too long to send twice. */
+export const baseContentHashArg = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .optional()
+  .describe(
+    `Send this whenever you replace a scene's prose: the contentHash that get_scene_manuscript returned with it. ${SHOWN_TEXTS_RULE}`,
+  );
+
 /**
  * Recursively drop internal/noisy fields so tool output is compact and
  * high-signal. Ids are kept because several write tools take them as input.

@@ -17,6 +17,7 @@ import { MAX_ENTITY_NAMES } from "../entity-names";
 import { EntityStatusDto, EntityStatusesPatchDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   SecretSectionDto,
@@ -102,6 +103,9 @@ class RelabelDto implements RelabelInput {
 }
 
 export class UpdateEntityDto implements UpdateEntityRequest {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional({ example: "Gandalf the White" })
   @IsOptional()
   @IsString()

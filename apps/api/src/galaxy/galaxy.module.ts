@@ -9,5 +9,6 @@ import { PublicGalaxyController } from "./public-galaxy.controller";
   imports: [ProjectsModule, ImageStorageModule],
   controllers: [GalaxyController, PublicGalaxyController],
   providers: [GalaxyService],
+  exports: [GalaxyService],
 })
 export class GalaxyModule {}

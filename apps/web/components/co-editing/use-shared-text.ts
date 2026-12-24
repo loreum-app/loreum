@@ -33,6 +33,9 @@ export function useSharedText(
     text.getState,
   );
 
+  // Whoever reads the page after another account signed in must not see them.
+  if (state.ending === "other-account" && carried.length > 0) setCarried([]);
+
   useEffect(() => text.view(), [text]);
 
   useEffect(() => {

@@ -23,7 +23,11 @@ import {
   DialogTitle,
 } from "@loreum/ui/dialog";
 import { ArrowLeftRight, ArrowRight, TriangleAlert } from "lucide-react";
+import { LiveRecordForm } from "@/components/live/live-record";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
+import { useRecordForm } from "@/lib/live/use-record-form";
 import {
   labelsComplete,
   RelationshipFields,
@@ -34,6 +38,7 @@ import {
 import {
   boundDraft,
   boundsProblem,
+  boundDraftText,
   usePeriodTimeline,
 } from "@/components/workspace/period-bound-field";
 
@@ -63,6 +68,14 @@ function savedDraft(relationship: Relationship): RelationshipDraft {
   };
 }
 
+/** The fields that differ, without who knows it, which is saved by itself. */
+function changedFields(from: RelationshipDraft, to: RelationshipDraft) {
+  const { grants: _, ...fields } = to;
+  return (Object.keys(fields) as (keyof typeof fields)[]).filter(
+    (field) => !sameValues(from[field], to[field]),
+  );
+}
+
 export function EditRelationshipDialog({
   open,
   onOpenChange,
@@ -78,15 +91,23 @@ export function EditRelationshipDialog({
     <Dialog open={open} onOpenChange={guarded.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         {open && relationship && (
-          <RelationshipForm
+          <LiveRecordForm
             key={relationship.id}
-            onDirtyChange={guarded.onDirtyChange}
-            projectSlug={projectSlug}
-            relationship={relationship}
-            onUpdated={onUpdated}
-            onDeleted={onDeleted}
-            close={() => onOpenChange(false)}
-          />
+            model="Relationship"
+            id={relationship.id}
+          >
+            {(others) => (
+              <RelationshipForm
+                onDirtyChange={guarded.onDirtyChange}
+                projectSlug={projectSlug}
+                relationship={relationship}
+                onUpdated={onUpdated}
+                onDeleted={onDeleted}
+                close={() => onOpenChange(false)}
+                others={others}
+              />
+            )}
+          </LiveRecordForm>
         )}
       </DialogContent>
     </Dialog>
@@ -129,7 +150,19 @@ interface FormProps {
   onDeleted: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   close: () => void;
+  /** Who else has the relationship open. */
+  others: React.ReactNode;
 }
+
+const CONFLICT_LABELS = {
+  label: "Label",
+  targetLabel: "Label on the other side",
+  kind: "Kind",
+  description: "Description",
+  start: "Start",
+  end: "End",
+  secret: "Who knows this?",
+};
 
 // Mounted fresh on each open, so initial state comes straight from props.
 function RelationshipForm({
@@ -139,13 +172,15 @@ function RelationshipForm({
   onDeleted,
   onDirtyChange,
   close,
+  others,
 }: FormProps) {
   const key = relationshipDraftKey(relationship);
-  const saved = savedDraft(relationship);
   const [restored] = useState(() =>
     restoreDraftOf<RelationshipDraft>(key, () => savedDraft(relationship)),
   );
-  const [draft, setDraft] = useState<RelationshipDraft>(restored ?? saved);
+  const [draft, setDraft] = useState<RelationshipDraft>(
+    restored ?? savedDraft(relationship),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,8 +188,29 @@ function RelationshipForm({
   const source = useParty(projectSlug, relationship.sourceEntity);
   const target = useParty(projectSlug, relationship.targetEntity);
 
-  const dirty = !sameValues(draft, saved);
-  useStoredDraft(key, draft, dirty);
+  const eventName = (id: string) =>
+    events.find((event) => event.id === id)?.name;
+  const boundText = (value: unknown) =>
+    boundDraftText(value as RelationshipDraft["start"], eventName);
+  const form = useRecordForm<RelationshipDraft, Relationship>({
+    record: relationship,
+    read: ({ id }) =>
+      api<Relationship>(`/projects/${projectSlug}/relationships/${id}`),
+    valuesOf: savedDraft,
+    values: draft,
+    setValues: setDraft,
+    words: wordsOf(CONFLICT_LABELS, {
+      start: boundText,
+      end: boundText,
+      secret: secretText,
+    }),
+    names: { knowledge: null },
+    draftKey: key,
+  });
+  const opened = form.opened ?? savedDraft(relationship);
+
+  const dirty = !sameValues(draft, opened);
+  useStoredDraft(key, draft, dirty, form.live ? opened : undefined);
   const [showRestored] = useRestoredDraft(dirty, restored !== undefined);
   useEffect(() => {
     onDirtyChange(dirty);
@@ -164,11 +220,7 @@ function RelationshipForm({
   // Save sends only the fields that differ from the saved relationship, so
   // an end whose event was deleted keeps its marker unless the author
   // changes it. A changed date needs the calendar mode to be sent.
-  const { grants, ...fields } = draft;
-  const changedFields = (Object.keys(fields) as (keyof typeof fields)[]).filter(
-    (field) => !sameValues(draft[field], saved[field]),
-  );
-  const needsMode = changedFields.some(
+  const needsMode = changedFields(opened, draft).some(
     (field) =>
       (field === "start" || field === "end") && draft[field].kind === "date",
   );
@@ -178,6 +230,7 @@ function RelationshipForm({
   const canSave =
     labelsComplete(draft) &&
     !submitting &&
+    form.conflicts.length === 0 &&
     (mode !== null || !needsMode) &&
     boundsProblem([draft.start, draft.end]) === null;
 
@@ -189,21 +242,28 @@ function RelationshipForm({
       return;
     }
 
-    const body = relationshipBody(draft, mode ?? "standard");
-    const changes: UpdateRelationshipRequest = {
-      ...Object.fromEntries(changedFields.map((field) => [field, body[field]])),
-      ...knowledgeToSave(grants),
-    };
     setSubmitting(true);
     setError(null);
     try {
-      const updated = await api<Relationship>(
-        `/projects/${projectSlug}/relationships/${relationship.id}`,
-        { method: "PATCH", body: JSON.stringify(changes) },
-      );
-      clearDraft(key);
-      onUpdated(updated);
-      close();
+      const saved = await form.save(async ({ values, record, checked }) => {
+        const body = relationshipBody(values, mode ?? "standard");
+        const changes: UpdateRelationshipRequest = {
+          ...Object.fromEntries(
+            changedFields(savedDraft(record), values).map((field) => [
+              field,
+              body[field],
+            ]),
+          ),
+          ...knowledgeToSave(values.grants),
+        };
+        const updated = await api<Relationship>(
+          `/projects/${projectSlug}/relationships/${relationship.id}`,
+          { method: "PATCH", body: JSON.stringify(checked(changes)) },
+        );
+        clearDraft(key);
+        onUpdated(updated);
+      });
+      if (saved) close();
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -301,7 +361,10 @@ function RelationshipForm({
     <form onSubmit={handleSave}>
       <DialogHeader>
         <DialogTitle>Edit relationship</DialogTitle>
-        <DialogDescription>{pair}</DialogDescription>
+        <div className="flex min-h-6 items-center justify-between gap-3">
+          <DialogDescription>{pair}</DialogDescription>
+          {others}
+        </div>
       </DialogHeader>
 
       <div className="mt-4 space-y-4">
@@ -318,6 +381,7 @@ function RelationshipForm({
           membershipUnavailable={membershipUnavailable}
         />
         {showRestored && <RestoredDraftNote />}
+        <EditConflicts conflicts={form.conflicts} />
         {loadError && (
           <p role="alert" className="text-sm text-destructive">
             {loadError}

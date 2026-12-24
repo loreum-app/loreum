@@ -37,6 +37,11 @@ import {
 import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
+import { LiveRecordForm } from "@/components/live/live-record";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import { EVENT_NAMES } from "@/lib/live/event-names";
+import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
+import { useRecordForm } from "@/lib/live/use-record-form";
 import { DeleteEventDialog } from "@/components/delete-event-dialog";
 import {
   checkEventDeletion,
@@ -84,6 +89,21 @@ function storedFields(event: TimelineEvent): EventSheetFields {
   };
 }
 
+const CONFLICT_LABELS = {
+  name: "Name",
+  date: "Date",
+  endDate: "End date",
+  dateValue: "Start value",
+  endDateValue: "End value",
+  description: "Description",
+  significance: "Significance",
+  eraSlug: "Era",
+  locationSlug: "Location",
+  travelledFromSlug: "Travelled from",
+  entitySlugs: "Taking part",
+  secret: "Who knows this?",
+};
+
 interface EditTimelineEventSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -128,8 +148,7 @@ export function EditTimelineEventSheet({
   const [eras, setEras] = useState<Era[]>([]);
   const [config, setConfig] = useState<TimelineConfig | null>(null);
 
-  const stored = event && storedFields(event);
-  const fields = {
+  const fields: EventSheetFields = {
     name,
     date,
     endDate,
@@ -144,13 +163,7 @@ export function EditTimelineEventSheet({
     secret,
   };
   const standard = config?.timelineMode === "standard";
-  const dirty =
-    stored !== null &&
-    (JSON.stringify(fields) !== JSON.stringify(stored) ||
-      grants !== null ||
-      (standard && (unreadable.start || unreadable.end)));
-
-  const resetFields = (from: EventSheetFields) => {
+  const setFields = (from: EventSheetFields) => {
     setName(from.name);
     setDate(from.date);
     setEndDate(from.endDate);
@@ -163,15 +176,45 @@ export function EditTimelineEventSheet({
     setTravelledFromSlug(from.travelledFromSlug);
     setEntitySlugs(from.entitySlugs);
     setSecret(from.secret);
+  };
+  const form = useRecordForm<EventSheetFields, TimelineEvent>({
+    record: event,
+    read: ({ id }) =>
+      api<TimelineEvent>(`/projects/${projectSlug}/timeline/${id}`),
+    valuesOf: storedFields,
+    values: fields,
+    setValues: setFields,
+    words: wordsOf(CONFLICT_LABELS, {
+      significance: (value) =>
+        SIGNIFICANCE_LABELS[value as TimelineEvent["significance"]],
+      eraSlug: (value) =>
+        eras.find((era) => era.slug === value)?.name ?? undefined,
+      secret: secretText,
+    }),
+    names: EVENT_NAMES,
+  });
+  const stored = form.opened;
+  const dirty =
+    stored !== null &&
+    (JSON.stringify(fields) !== JSON.stringify(stored) ||
+      grants !== null ||
+      (standard && (unreadable.start || unreadable.end)));
+
+  const resetFields = (from: EventSheetFields) => {
+    setFields(from);
     setGrants(null);
   };
 
+  const openOn = useRef((opened: TimelineEvent) => {
+    resetFields(storedFields(opened));
+    form.begin(opened);
+  });
   useEffect(() => {
-    if (event) resetFields(storedFields(event));
+    if (event) openOn.current(event);
   }, [event]);
 
   const leave = useUnsavedChangesGuard(open && dirty, () => {
-    if (stored) resetFields(stored);
+    if (event) openOn.current(event);
   });
 
   /** Closes the sheet, asking first when the form has unsaved changes. */
@@ -207,39 +250,40 @@ export function EditTimelineEventSheet({
     setSaving(true);
     setError(null);
     try {
-      const numericDate = dateValue ? parseFloat(dateValue) : undefined;
-      const numericEndDate = endDateValue
-        ? parseFloat(endDateValue)
-        : undefined;
-      const updated = await api<TimelineEvent>(
-        `/projects/${projectSlug}/timeline/${event.id}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            name: name.trim(),
-            date: date.trim(),
-            dateValue: numericDate,
-            endDate: endDate.trim() || null,
-            endDateValue: numericEndDate,
-            description: description.text.trim() || null,
-            ...sectionsToSave("description", description),
-            significance,
-            // An empty slug clears the era.
-            eraSlug,
-            locationSlug: locationSlug || null,
-            travelledFromSlug: travelledFromSlug || null,
-            // Sent only when changed: the list replaces the event's links.
-            ...(entitySlugs.join() !== stored?.entitySlugs.join() && {
-              entitySlugs,
-            }),
-            secret,
-            ...knowledgeToSave(grants),
+      const saved = await form.save(async ({ values, record, checked }) => {
+        const update = {
+          name: values.name.trim(),
+          date: values.date.trim(),
+          dateValue: values.dateValue
+            ? parseFloat(values.dateValue)
+            : undefined,
+          endDate: values.endDate.trim() || null,
+          endDateValue: values.endDateValue
+            ? parseFloat(values.endDateValue)
+            : undefined,
+          description: values.description.text.trim() || null,
+          ...sectionsToSave("description", values.description),
+          significance: values.significance,
+          // An empty slug clears the era.
+          eraSlug: values.eraSlug,
+          locationSlug: values.locationSlug || null,
+          travelledFromSlug: values.travelledFromSlug || null,
+          // Sent only when changed: the list replaces the event's links.
+          ...(values.entitySlugs.join() !==
+            storedFields(record).entitySlugs.join() && {
+            entitySlugs: values.entitySlugs,
           }),
-        },
-      );
-      setGrants(null);
-      onUpdated(updated);
-      onOpenChange(false);
+          secret: values.secret,
+          ...knowledgeToSave(grants),
+        };
+        const updated = await api<TimelineEvent>(
+          `/projects/${projectSlug}/timeline/${event.id}`,
+          { method: "PATCH", body: JSON.stringify(checked(update)) },
+        );
+        setGrants(null);
+        onUpdated(updated);
+      });
+      if (saved) onOpenChange(false);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -272,242 +316,261 @@ export function EditTimelineEventSheet({
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent>
-        <SheetHeader>
-          <SheetTitle>Edit timeline event</SheetTitle>
-        </SheetHeader>
-
-        <div className="mt-6 space-y-4 px-4">
-          <div className="space-y-2">
-            <Label htmlFor="edit-te-name">Name</Label>
-            <Input
-              id="edit-te-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-          {standard ? (
+        <LiveRecordForm model="TimelineEvent" id={event.id}>
+          {(others) => (
             <>
-              <div className="space-y-2">
-                <Label htmlFor="edit-te-date">Start date</Label>
-                <DatePicker
-                  id="edit-te-date"
-                  value={isoDateToPickerValue(date)}
-                  onChange={(d) => setDate(d ? formatIsoDate(d.getTime()) : "")}
-                  onUnreadableChange={(start) =>
-                    setUnreadable((current) => ({ ...current, start }))
-                  }
-                  className="w-full"
-                  minYear={
-                    config?.timelineStart != null
-                      ? config.timelineStart
-                      : undefined
-                  }
-                  maxYear={
-                    config?.timelineEnd != null ? config.timelineEnd : undefined
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-te-end-date">
-                  End date{" "}
-                  <span className="text-muted-foreground font-normal">
-                    (optional)
-                  </span>
-                </Label>
-                <DatePicker
-                  id="edit-te-end-date"
-                  value={isoDateToPickerValue(endDate)}
-                  onChange={(d) =>
-                    setEndDate(d ? formatIsoDate(d.getTime()) : "")
-                  }
-                  onUnreadableChange={(end) =>
-                    setUnreadable((current) => ({ ...current, end }))
-                  }
-                  className="w-full"
-                  placeholder="Single point"
-                  minYear={
-                    config?.timelineStart != null
-                      ? config.timelineStart
-                      : undefined
-                  }
-                  maxYear={
-                    config?.timelineEnd != null ? config.timelineEnd : undefined
-                  }
-                />
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="edit-te-datevalue">Start value</Label>
-                <Input
-                  id="edit-te-datevalue"
-                  type="number"
-                  value={dateValue}
-                  onChange={(e) => setDateValue(e.target.value)}
-                  placeholder="35421"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-te-enddatevalue">End value</Label>
-                <Input
-                  id="edit-te-enddatevalue"
-                  type="number"
-                  value={endDateValue}
-                  onChange={(e) => setEndDateValue(e.target.value)}
-                  placeholder="Optional"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-te-date">Date label</Label>
-                <Input
-                  id="edit-te-date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </div>
-            </>
-          )}
-          <div className="space-y-2">
-            <Label>Significance</Label>
-            <Select
-              items={SIGNIFICANCE_LABELS}
-              value={significance}
-              onValueChange={(v) => v && setSignificance(v)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="minor">Minor</SelectItem>
-                <SelectItem value="moderate">Moderate</SelectItem>
-                <SelectItem value="major">Major</SelectItem>
-                <SelectItem value="critical">Critical</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+              <SheetHeader>
+                <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3 pr-8">
+                  <SheetTitle>Edit timeline event</SheetTitle>
+                  {others}
+                </div>
+              </SheetHeader>
 
-          {eras.length > 0 && (
-            <div className="space-y-2">
-              <Label>Era</Label>
-              <Select
-                items={Object.fromEntries(
-                  eras.map((era) => [era.slug, era.name]),
+              <div className="mt-6 space-y-4 px-4">
+                <div className="space-y-2">
+                  <Label htmlFor="edit-te-name">Name</Label>
+                  <Input
+                    id="edit-te-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </div>
+                {standard ? (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="edit-te-date">Start date</Label>
+                      <DatePicker
+                        id="edit-te-date"
+                        value={isoDateToPickerValue(date)}
+                        onChange={(d) =>
+                          setDate(d ? formatIsoDate(d.getTime()) : "")
+                        }
+                        onUnreadableChange={(start) =>
+                          setUnreadable((current) => ({ ...current, start }))
+                        }
+                        className="w-full"
+                        minYear={
+                          config?.timelineStart != null
+                            ? config.timelineStart
+                            : undefined
+                        }
+                        maxYear={
+                          config?.timelineEnd != null
+                            ? config.timelineEnd
+                            : undefined
+                        }
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="edit-te-end-date">
+                        End date{" "}
+                        <span className="text-muted-foreground font-normal">
+                          (optional)
+                        </span>
+                      </Label>
+                      <DatePicker
+                        id="edit-te-end-date"
+                        value={isoDateToPickerValue(endDate)}
+                        onChange={(d) =>
+                          setEndDate(d ? formatIsoDate(d.getTime()) : "")
+                        }
+                        onUnreadableChange={(end) =>
+                          setUnreadable((current) => ({ ...current, end }))
+                        }
+                        className="w-full"
+                        placeholder="Single point"
+                        minYear={
+                          config?.timelineStart != null
+                            ? config.timelineStart
+                            : undefined
+                        }
+                        maxYear={
+                          config?.timelineEnd != null
+                            ? config.timelineEnd
+                            : undefined
+                        }
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="edit-te-datevalue">Start value</Label>
+                      <Input
+                        id="edit-te-datevalue"
+                        type="number"
+                        value={dateValue}
+                        onChange={(e) => setDateValue(e.target.value)}
+                        placeholder="35421"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="edit-te-enddatevalue">End value</Label>
+                      <Input
+                        id="edit-te-enddatevalue"
+                        type="number"
+                        value={endDateValue}
+                        onChange={(e) => setEndDateValue(e.target.value)}
+                        placeholder="Optional"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="edit-te-date">Date label</Label>
+                      <Input
+                        id="edit-te-date"
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                      />
+                    </div>
+                  </>
                 )}
-                value={eraSlug}
-                onValueChange={(v) => setEraSlug(v ?? "")}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select era (optional)" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={null}>None</SelectItem>
-                  {eras.map((era) => (
-                    <SelectItem key={era.slug} value={era.slug}>
-                      <div className="flex items-center gap-2">
-                        {era.color && (
-                          <div
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: era.color }}
-                          />
-                        )}
-                        {era.name}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+                <div className="space-y-2">
+                  <Label>Significance</Label>
+                  <Select
+                    items={SIGNIFICANCE_LABELS}
+                    value={significance}
+                    onValueChange={(v) => v && setSignificance(v)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="minor">Minor</SelectItem>
+                      <SelectItem value="moderate">Moderate</SelectItem>
+                      <SelectItem value="major">Major</SelectItem>
+                      <SelectItem value="critical">Critical</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-          {/* Only a journey, recorded on a map, has a travelled-from place;
+                {eras.length > 0 && (
+                  <div className="space-y-2">
+                    <Label>Era</Label>
+                    <Select
+                      items={Object.fromEntries(
+                        eras.map((era) => [era.slug, era.name]),
+                      )}
+                      value={eraSlug}
+                      onValueChange={(v) => setEraSlug(v ?? "")}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select era (optional)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={null}>None</SelectItem>
+                        {eras.map((era) => (
+                          <SelectItem key={era.slug} value={era.slug}>
+                            <div className="flex items-center gap-2">
+                              {era.color && (
+                                <div
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: era.color }}
+                                />
+                              )}
+                              {era.name}
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {/* Only a journey, recorded on a map, has a travelled-from place;
               clearing it makes the event an ordinary one. */}
-          {stored?.travelledFromSlug && (
-            <EventLocationField
-              id="edit-te-travelled-from"
-              projectSlug={projectSlug}
-              label="Travelled from"
-              placeholder="Where the journey leaves from..."
-              value={travelledFromSlug}
-              onChange={setTravelledFromSlug}
-            />
+                {stored?.travelledFromSlug && (
+                  <EventLocationField
+                    id="edit-te-travelled-from"
+                    projectSlug={projectSlug}
+                    label="Travelled from"
+                    placeholder="Where the journey leaves from..."
+                    value={travelledFromSlug}
+                    onChange={setTravelledFromSlug}
+                  />
+                )}
+
+                <EventLocationField
+                  id="edit-te-location"
+                  projectSlug={projectSlug}
+                  label={stored?.travelledFromSlug ? "Arrives at" : "Location"}
+                  value={locationSlug}
+                  onChange={setLocationSlug}
+                />
+
+                <EventParticipantsField
+                  id="edit-te-entities"
+                  projectSlug={projectSlug}
+                  value={entitySlugs}
+                  onChange={setEntitySlugs}
+                  linked={event.entities.map((link) => link.entity)}
+                  journey={Boolean(stored?.travelledFromSlug)}
+                />
+
+                <div className="space-y-2">
+                  <Label htmlFor="edit-te-desc">Description</Label>
+                  <ReferenceTextarea
+                    projectSlug={projectSlug}
+                    id="edit-te-desc"
+                    value={description.text}
+                    sections={description.sections}
+                    onValueChange={(text, sections) =>
+                      setDescription((current) => ({
+                        ...current,
+                        text,
+                        sections: current.sections && sections,
+                      }))
+                    }
+                    rows={6}
+                  />
+                </div>
+                <WhoKnows
+                  id="edit-te-secret"
+                  projectSlug={projectSlug}
+                  kind="event"
+                  recordId={event.id}
+                  value={{ secret, grants }}
+                  onChange={(next) => {
+                    setSecret(next.secret);
+                    setGrants(next.grants);
+                  }}
+                />
+                <EditConflicts conflicts={form.conflicts} />
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
+                <LinkedFromSection
+                  projectSlug={projectSlug}
+                  targetModel="TimelineEvent"
+                  targetId={event.id}
+                />
+                <WorkspaceComments
+                  projectSlug={projectSlug}
+                  targetModel="TimelineEvent"
+                  targetId={event.id}
+                />
+              </div>
+
+              <SheetFooter className="mt-6 flex justify-between px-4">
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => void askToDelete()}
+                >
+                  <Trash2 />
+                  Delete
+                </Button>
+                <Button
+                  onClick={handleSave}
+                  disabled={saving || form.conflicts.length > 0}
+                >
+                  {saving ? "Saving..." : "Save"}
+                </Button>
+              </SheetFooter>
+            </>
           )}
-
-          <EventLocationField
-            id="edit-te-location"
-            projectSlug={projectSlug}
-            label={stored?.travelledFromSlug ? "Arrives at" : "Location"}
-            value={locationSlug}
-            onChange={setLocationSlug}
-          />
-
-          <EventParticipantsField
-            id="edit-te-entities"
-            projectSlug={projectSlug}
-            value={entitySlugs}
-            onChange={setEntitySlugs}
-            linked={event.entities.map((link) => link.entity)}
-            journey={Boolean(stored?.travelledFromSlug)}
-          />
-
-          <div className="space-y-2">
-            <Label htmlFor="edit-te-desc">Description</Label>
-            <ReferenceTextarea
-              projectSlug={projectSlug}
-              id="edit-te-desc"
-              value={description.text}
-              sections={description.sections}
-              onValueChange={(text, sections) =>
-                setDescription((current) => ({
-                  ...current,
-                  text,
-                  sections: current.sections && sections,
-                }))
-              }
-              rows={6}
-            />
-          </div>
-          <WhoKnows
-            id="edit-te-secret"
-            projectSlug={projectSlug}
-            kind="event"
-            recordId={event.id}
-            value={{ secret, grants }}
-            onChange={(next) => {
-              setSecret(next.secret);
-              setGrants(next.grants);
-            }}
-          />
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <LinkedFromSection
-            projectSlug={projectSlug}
-            targetModel="TimelineEvent"
-            targetId={event.id}
-          />
-          <WorkspaceComments
-            projectSlug={projectSlug}
-            targetModel="TimelineEvent"
-            targetId={event.id}
-          />
-        </div>
-
-        <SheetFooter className="mt-6 flex justify-between px-4">
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => void askToDelete()}
-          >
-            <Trash2 />
-            Delete
-          </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
-        </SheetFooter>
+        </LiveRecordForm>
       </SheetContent>
       <DeleteEventDialog
         open={confirmingDelete}

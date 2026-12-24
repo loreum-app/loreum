@@ -5,10 +5,23 @@ import { Pencil } from "lucide-react";
 import { Button } from "@loreum/ui/button";
 import { ApiError } from "@/lib/api";
 import {
+  isChangedMeanwhile,
+  useIsLive,
+  useTellEditing,
+} from "@/lib/live/live-page";
+import { SAVE_RETRIES } from "@/lib/live/use-record-form";
+import {
+  labelled,
+  useMeanwhile,
+  type ConflictWords,
+  type OpenConflict,
+} from "@/lib/live/use-meanwhile";
+import {
   adoptDraft,
   clearDraft,
   draftKey,
   readDraft,
+  readDraftOpened,
   matchesShape,
   sameValues,
   writeDraft,
@@ -18,6 +31,7 @@ import { useMembership } from "@/lib/membership-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { cn } from "@/lib/utils";
 import { RestoredDraftNote } from "@/components/restored-draft-note";
+import { EditConflicts } from "./edit-conflicts";
 import { WorkspaceSection } from "./section";
 
 /*
@@ -30,7 +44,12 @@ import { WorkspaceSection } from "./section";
  *   under its draft key (see lib/drafts), and leaving the page asks first
  *   (see useUnsavedChangesGuard). A stored draft reopens its section with
  *   the draft's values the next time the section mounts.
+ * - On a page that stays up to date (see lib/live), Save merges the form with
+ *   what someone else saved while it was open, and first asks about values
+ *   that both changed.
  */
+
+const NO_WORDS = labelled({ "": "This text" });
 
 /**
  * The storage key of one section of one record. It uses ids, which a rename
@@ -74,6 +93,8 @@ export interface SectionEdit<T> {
   dirty: boolean;
   saving: boolean;
   error: string | null;
+  /** What someone else changed too, to be decided before the form can save. */
+  conflicts: OpenConflict[];
   /** True when the form opened with a draft kept from an earlier visit. */
   restoredDraft: boolean;
   /**
@@ -112,6 +133,7 @@ export function useSectionEdit<T>({
   validate,
   upgradeDraft,
   startsOpen = false,
+  meanwhile = NO_WORDS,
 }: {
   /** From sectionDraftKey: unique per project, record, and section. */
   draftKey: string;
@@ -129,6 +151,11 @@ export function useSectionEdit<T>({
   upgradeDraft?: (draft: unknown, initial: T) => unknown;
   /** Opens the form with the stored values when the section first shows. */
   startsOpen?: boolean;
+  /**
+   * How the form names its values when someone else changed one too, or null
+   * for a form that never merges.
+   */
+  meanwhile?: ConflictWords | null;
 }): SectionEdit<T> {
   // A draft kept from an earlier visit reopens the form with its values. Read
   // once, on the first render: record pages render their sections only after
@@ -136,7 +163,8 @@ export function useSectionEdit<T>({
   // While an author views the world as a player nothing can be saved, so the
   // form keeps no draft, and leaves the author's own draft alone.
   const keepsDrafts = useMembership()?.viewingAs == null;
-  const [restorable] = useState<{ draft: T } | null>(() => {
+  const live = useIsLive() && meanwhile !== null;
+  const [restorable] = useState<{ draft: T; opened: T } | null>(() => {
     if (!keepsDrafts) return null;
     adoptSlugKeyedDraft(draftKey);
     const stored = readDraft(draftKey);
@@ -144,11 +172,17 @@ export function useSectionEdit<T>({
       stored !== undefined && upgradeDraft
         ? upgradeDraft(stored, initial)
         : stored;
-    return draft !== undefined &&
-      matchesShape(initial, draft) &&
-      !sameValues(draft, initial)
-      ? { draft }
-      : null;
+    if (
+      draft === undefined ||
+      !matchesShape(initial, draft) ||
+      sameValues(draft, initial)
+    )
+      return null;
+    const opened = live ? readDraftOpened(draftKey) : undefined;
+    return {
+      draft,
+      opened: matchesShape(initial, opened) ? opened : initial,
+    };
   });
   // A read-only world keeps any draft but never opens the form, since the
   // API would refuse the save.
@@ -158,7 +192,7 @@ export function useSectionEdit<T>({
   );
   const [values, setValues] = useState<T>(restorable?.draft ?? initial);
   // The values the form opened with, for the dirty check.
-  const [baseline, setBaseline] = useState<T>(initial);
+  const [baseline, setBaseline] = useState<T>(restorable?.opened ?? initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(restorable !== null);
@@ -177,6 +211,22 @@ export function useSectionEdit<T>({
   );
 
   const dirty = editing && !sameValues(values, baseline);
+  useTellEditing(editing);
+  const {
+    conflicts,
+    settle,
+    reset: resetConflicts,
+  } = useMeanwhile({
+    live: live && editing,
+    opened: baseline,
+    values,
+    stored: initial,
+    words: meanwhile ?? NO_WORDS,
+    change: (next, opened) => {
+      setValues(next);
+      setBaseline(opened);
+    },
+  });
 
   // Drops a draft that no longer fits the form or matches what is stored.
   useEffect(() => {
@@ -185,9 +235,9 @@ export function useSectionEdit<T>({
 
   useEffect(() => {
     if (!editing || !keepsDrafts) return;
-    if (dirty) writeDraft(draftKey, values);
+    if (dirty) writeDraft(draftKey, values, live ? baseline : undefined);
     else clearDraft(draftKey);
-  }, [editing, keepsDrafts, dirty, draftKey, values]);
+  }, [editing, keepsDrafts, dirty, draftKey, values, live, baseline]);
 
   useEffect(() => {
     const target = focusOnRender.current;
@@ -221,20 +271,30 @@ export function useSectionEdit<T>({
     if (keepsDrafts) clearDraft(draftKey);
     setRestoredDraft(false);
     setError(null);
+    resetConflicts();
     focusOnRender.current = "button";
     setEditing(false);
-  }, [keepsDrafts, draftKey]);
+  }, [keepsDrafts, draftKey, resetConflicts]);
 
   // Leaving the page asks first; Discard closes the form and drops its draft.
   useUnsavedChangesGuard(dirty, close);
 
-  const save = useCallback(async () => {
+  // Counts the refusals of one save because the record changed under it.
+  const refusals = useRef(0);
+  const [attempt, setAttempt] = useState(0);
+
+  const trySave = useCallback(async () => {
     if (saving || !editing) return;
     if (sameValues(values, baseline)) {
       close();
       return;
     }
-    const invalid = validate?.(values) ?? null;
+    const settled = settle();
+    if (settled === null) {
+      setError(null);
+      return;
+    }
+    const invalid = validate?.(settled.values) ?? null;
     if (invalid) {
       setError(invalid);
       return;
@@ -242,16 +302,36 @@ export function useSectionEdit<T>({
     setSaving(true);
     setError(null);
     try {
-      const outcome = await onSave(values);
+      const outcome = await onSave(settled.values);
       if (outcome !== false) close();
     } catch (err) {
+      if (isChangedMeanwhile(err) && refusals.current < SAVE_RETRIES) {
+        // The page shows the newer values by now, so the form merges again.
+        refusals.current += 1;
+        setAttempt((count) => count + 1);
+        return;
+      }
       setError(
         err instanceof ApiError ? err.message : "Couldn't save. Try again.",
       );
     } finally {
       setSaving(false);
     }
-  }, [saving, editing, values, baseline, validate, onSave, close]);
+  }, [saving, editing, values, baseline, settle, validate, onSave, close]);
+
+  // The next try waits for the render that brings the newer values.
+  const latestTry = useRef(trySave);
+  useEffect(() => {
+    latestTry.current = trySave;
+  });
+  useEffect(() => {
+    if (attempt > 0) void latestTry.current();
+  }, [attempt]);
+
+  const save = useCallback(() => {
+    refusals.current = 0;
+    return trySave();
+  }, [trySave]);
 
   const onKeyDownCapture = (event: React.KeyboardEvent) => {
     const mod = event.ctrlKey || event.metaKey;
@@ -295,6 +375,7 @@ export function useSectionEdit<T>({
     dirty,
     saving,
     error,
+    conflicts,
     restoredDraft,
     open,
     cancel: close,
@@ -378,6 +459,7 @@ export function SectionFormFooter<T>({
   return (
     <div className={className}>
       {section.restoredDraft && <RestoredDraftNote className="mt-3" />}
+      <EditConflicts conflicts={section.conflicts} className="mt-3" />
       {section.error && (
         <p role="alert" className="mt-3 text-sm text-destructive">
           {section.error}
@@ -391,7 +473,10 @@ export function SectionFormFooter<T>({
         >
           Cancel
         </Button>
-        <Button onClick={() => void section.save()} disabled={section.saving}>
+        <Button
+          onClick={() => void section.save()}
+          disabled={section.saving || section.conflicts.length > 0}
+        >
           {section.saving ? "Saving..." : "Save"}
         </Button>
       </div>

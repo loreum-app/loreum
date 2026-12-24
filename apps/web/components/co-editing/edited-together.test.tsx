@@ -17,7 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { forgetCopies, keepCopy } from "@/lib/co-editing/kept-copies";
-import { TIMES } from "@/lib/co-editing/shared-text";
+import { SOCKET_TIMES } from "@/lib/co-editing/socket";
 import { writeDraft } from "@/lib/drafts";
 import { MembershipProvider } from "@/lib/membership-context";
 import { ProjectProvider } from "@/lib/project-context";
@@ -30,6 +30,7 @@ import {
   TIDES,
   typeParagraph,
 } from "@/lib/testing/co-editing-server";
+import { UnsavedChangesDialog } from "../unsaved-changes-dialog";
 import { EditedTogether } from "./edited-together";
 // Loaded before the first test, whose time the download would count against.
 import "./text-together";
@@ -46,7 +47,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const DRAFT_KEY = "project-1/article-1/content";
-const usualTimes = { ...TIMES };
+const usualTimes = { ...SOCKET_TIMES };
 let server: CoEditingServer;
 
 beforeEach(() => {
@@ -55,14 +56,18 @@ beforeEach(() => {
   PageSocket.server = server;
   vi.stubGlobal("WebSocket", PageSocket);
   vi.mocked(api).mockImplementation(server.api as never);
-  Object.assign(TIMES, { firstRetryMs: 5, longestRetryMs: 20, limitedMs: 20 });
+  Object.assign(SOCKET_TIMES, {
+    firstRetryMs: 5,
+    longestRetryMs: 20,
+    limitedMs: 20,
+  });
 });
 
 afterEach(async () => {
   cleanup();
   await forgetCopies("dana");
   await new Promise((resolve) => setTimeout(resolve));
-  Object.assign(TIMES, usualTimes);
+  Object.assign(SOCKET_TIMES, usualTimes);
   vi.unstubAllGlobals();
 });
 
@@ -110,6 +115,7 @@ function show({
             </section>
           )}
         </EditedTogether>
+        <UnsavedChangesDialog />
       </ProjectProvider>
     </MembershipProvider>,
   );
@@ -340,6 +346,34 @@ describe("when a save doesn't get through", () => {
       "Readers don't see your last changes yet. You can close the text and go on later.",
     );
     press("Close anyway");
+
+    await screen.findByText("Read view");
+  });
+
+  it("asks before closing the text while only the page has some of the words", async () => {
+    show();
+    const editor = await openEditor();
+    type(editor, "Gulls cry.");
+    await waitFor(() => expect(server.text).toContain("Gulls cry."));
+    act(() =>
+      server.typeElsewhere((document) => {
+        const fragment = document.getXmlFragment(COLLAB_FRAGMENT);
+        fragment.delete(fragment.length - 1, 1);
+      }),
+    );
+    await wordsToCopy();
+    server.unsaved = { reason: "too_long", message: "This text is too long." };
+    type(editor, "Too much.");
+    await waitFor(() => expect(server.text).toContain("Too much."));
+    press("Done");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Close anyway" }),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    expect((await wordsToCopy()).value).toBe("Gulls cry.");
+    press("Close anyway");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
 
     await screen.findByText("Read view");
   });

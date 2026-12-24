@@ -23,6 +23,8 @@ import { Textarea } from "@loreum/ui/textarea";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { api } from "@/lib/api";
 import { INVALID_POSITION, positionFrom } from "@/lib/plotlines/places";
+import { EditConflicts } from "@/components/workspace/edit-conflicts";
+import type { OpenConflict } from "@/lib/live/use-meanwhile";
 
 export interface EntityOption {
   id: string;
@@ -136,6 +138,7 @@ export function PlotPointForm({
   onCancel,
   submitLabel,
   submitting,
+  conflicts,
 }: {
   idPrefix: string;
   projectSlug: string;
@@ -155,6 +158,8 @@ export function PlotPointForm({
   onCancel: () => void;
   submitLabel: string;
   submitting: boolean;
+  /** What someone else changed too since the form opened. */
+  conflicts: OpenConflict[];
 }) {
   const titleInput = useRef<HTMLInputElement>(null);
   // A plot point from a structure starts with the beat's name as its title,
@@ -372,10 +377,16 @@ export function PlotPointForm({
           </div>
         </CollapsibleContent>
       </Collapsible>
+      <EditConflicts conflicts={conflicts} />
       <div className="flex gap-2">
         <Button
           type="submit"
-          disabled={submitting || invalidPosition || !values.title.trim()}
+          disabled={
+            submitting ||
+            invalidPosition ||
+            !values.title.trim() ||
+            conflicts.length > 0
+          }
         >
           {submitting ? "Saving..." : submitLabel}
         </Button>

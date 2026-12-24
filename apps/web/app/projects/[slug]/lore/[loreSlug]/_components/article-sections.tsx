@@ -23,6 +23,7 @@ import {
   sectionsToSave,
   upgradeTextDraft,
 } from "@/lib/text-sections";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 import {
   EditedTogether,
   type RecordText,
@@ -119,8 +120,47 @@ export function InfoboxPanel({
   draftKey: string;
   onSave: (change: InfoboxChange) => Promise<void>;
 }) {
+  // The form's choices load while it is open, and name what it chose.
+  const [editing, setEditing] = useState(false);
+  const articles = useOptions<LoreArticleSummary>(
+    `/projects/${projectSlug}/lore`,
+    editing,
+    "articles",
+  );
+
+  const events = useOptions<TimelineEvent>(
+    `/projects/${projectSlug}/timeline`,
+    editing,
+    "timeline events",
+  );
+  const eras = useOptions<Era>(
+    `/projects/${projectSlug}/timeline/eras`,
+    editing,
+    "eras",
+  );
+
   const section = useSectionEdit<InfoboxValues>({
     draftKey,
+    meanwhile: wordsOf(
+      {
+        category: "Category",
+        parentSlug: "Sub-article of",
+        timelineEventId: "Timeline event",
+        eraSlug: "Era",
+        infobox: "Facts",
+      },
+      {
+        parentSlug: (slug) =>
+          articles.options.find((one) => one.slug === slug)?.title,
+        timelineEventId: (id) =>
+          events.options.find((one) => one.id === id)?.name,
+        eraSlug: (slug) => eras.options.find((one) => one.slug === slug)?.name,
+        infobox: (facts) =>
+          (facts as LoreInfoboxField[])
+            .map(({ label, value }) => `${label}: ${value}`)
+            .join("\n") || undefined,
+      },
+    ),
     initial: {
       category: article.category ?? "",
       parentSlug: article.parentArticle?.slug ?? "",
@@ -139,22 +179,7 @@ export function InfoboxPanel({
           .filter((f) => f.label && f.value),
       }),
   });
-  const articles = useOptions<LoreArticleSummary>(
-    `/projects/${projectSlug}/lore`,
-    section.editing,
-    "articles",
-  );
-
-  const events = useOptions<TimelineEvent>(
-    `/projects/${projectSlug}/timeline`,
-    section.editing,
-    "timeline events",
-  );
-  const eras = useOptions<Era>(
-    `/projects/${projectSlug}/timeline/eras`,
-    section.editing,
-    "eras",
-  );
+  if (section.editing !== editing) setEditing(section.editing);
 
   const blockedParents = selfAndDescendants(article.id, articles.options);
   const parentOptions = articles.options
@@ -412,6 +437,7 @@ function ArticleTextForm({
     initial: sectionedText(content, secretSections),
     upgradeDraft: upgradeTextDraft,
     startsOpen,
+    meanwhile: wordsOf({ "": ARTICLE_TEXT }),
     onSave: (edited) =>
       onSave(edited.text.trim(), sectionsToSave("content", edited)),
   });
@@ -464,16 +490,30 @@ export function RelatedEntitiesSection({
   /** Receives the slugs of every related entity. */
   onSave: (entitySlugs: string[]) => Promise<void>;
 }) {
+  const [editing, setEditing] = useState(false);
+  const all = useOptions<EntityOption>(
+    `/projects/${projectSlug}/entities`,
+    editing,
+    "entities",
+  );
+  const namesOf = (slugs: string[]) =>
+    slugs
+      .map(
+        (slug) =>
+          [...entities, ...all.options].find((one) => one.slug === slug)
+            ?.name ?? slug,
+      )
+      .join(", ") || undefined;
   const section = useSectionEdit<string[]>({
     draftKey,
     initial: entities.map((e) => e.slug),
     onSave,
+    meanwhile: wordsOf(
+      { "": "Related entities" },
+      { "": (slugs) => namesOf(slugs as string[]) },
+    ),
   });
-  const all = useOptions<EntityOption>(
-    `/projects/${projectSlug}/entities`,
-    section.editing,
-    "entities",
-  );
+  if (section.editing !== editing) setEditing(section.editing);
   const { openCreate, dialog } = usePickerCreate(projectSlug);
 
   return (

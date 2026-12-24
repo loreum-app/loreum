@@ -373,6 +373,119 @@ describe("MCP write, delete, and history tools (integration)", () => {
       ]);
     });
 
+    describe("an update of a text that someone else changed meanwhile", () => {
+      const CHANGED = /changed (this )?since you opened it/;
+
+      it("saves nothing when the update says which text it began from", async () => {
+        const { results } = await write<Change<{ create: { slug: string }[] }>>(
+          "entities",
+          { create: [{ type: "CHARACTER", name: "Ilse", backstory: "Hers." }] },
+        );
+        const entitySlug = results.create[0]!.slug;
+        await write("lore", {
+          create_articles: [{ title: "Tides", content: "Hers." }],
+        });
+        await write("story", {
+          create_plotlines: [{ name: "The Bell", description: "Hers." }],
+          create_works: [{ title: "Low Water", synopsis: "Hers." }],
+        });
+        const update = (shown: string, text: string) => [
+          [
+            "entities",
+            {
+              update: [
+                {
+                  entitySlug,
+                  backstory: text,
+                  shownTexts: { backstory: shown },
+                },
+              ],
+            },
+          ] as const,
+          [
+            "lore",
+            {
+              update_articles: [
+                {
+                  articleSlug: "tides",
+                  content: text,
+                  shownTexts: { content: shown },
+                },
+              ],
+            },
+          ] as const,
+          [
+            "story",
+            {
+              update_plotlines: [
+                {
+                  plotlineSlug: "the-bell",
+                  description: text,
+                  shownTexts: { description: shown },
+                },
+              ],
+            },
+          ] as const,
+          [
+            "story",
+            {
+              update_works: [
+                {
+                  workSlug: "low-water",
+                  synopsis: text,
+                  shownTexts: { synopsis: shown },
+                },
+              ],
+            },
+          ] as const,
+        ];
+
+        for (const [tool, args] of update("An older text.", "Mine.")) {
+          expect((await refused(tool, args)).error).toMatch(CHANGED);
+        }
+        for (const [tool, args] of update("Hers.", "Mine.")) {
+          await write(tool, args);
+        }
+
+        expect(
+          await prisma.loreArticle.findFirst({ select: { content: true } }),
+        ).toEqual({ content: "Mine." });
+      });
+
+      it("saves nothing when the prose has another contentHash than the one it was read with", async () => {
+        await write("story", { create_works: [{ title: "Low Water" }] });
+        const chapter = await write<
+          Change<{ create_chapters: { id: string }[] }>
+        >("story", {
+          create_chapters: [{ workSlug: "low-water", title: "Ebb" }],
+        });
+        const scene = await write<Change<{ create_scenes: { id: string }[] }>>(
+          "story",
+          {
+            create_scenes: [
+              { chapterId: chapter.results.create_chapters[0]!.id },
+            ],
+          },
+        );
+        const sceneId = scene.results.create_scenes[0]!.id;
+        const read = () =>
+          write<{ contentHash: string; text: string }>("get_scene_manuscript", {
+            sceneId,
+          });
+        const { contentHash: baseContentHash } = await read();
+        const mine = {
+          write_manuscripts: [{ sceneId, content: "Mine.", baseContentHash }],
+        };
+        await write("story", {
+          write_manuscripts: [{ sceneId, content: "Hers." }],
+        });
+
+        expect((await refused("story", mine)).error).toMatch(CHANGED);
+
+        expect((await read()).text).toBe("Hers.");
+      });
+    });
+
     it("undoes a mixed create and update call in one step", async () => {
       await rw.run("create_entity", { type: "CHARACTER", name: "Tavi" });
       const out = await write<Change>("entities", {

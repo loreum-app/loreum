@@ -15,6 +15,7 @@ import { ProjectProvider } from "@/lib/project-context";
 import { CoEditingServer, PageSocket } from "@/lib/testing/co-editing-server";
 // Loaded before the first test, whose time the download would count against.
 import "@/components/co-editing/text-together";
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import WriteScenePage from "./page";
 
 vi.mock("@/lib/auth-context", () => ({
@@ -27,9 +28,10 @@ const params = {
   sceneId: "scene-1",
 };
 
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useParams: () => params,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => router,
   usePathname: () =>
     "/projects/reach/storyboard/works/the-drowned-bell/scenes/scene-1",
 }));
@@ -91,6 +93,7 @@ const project: Project = {
 
 beforeEach(() => {
   window.localStorage.clear();
+  router.push.mockClear();
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(((url: string) =>
     Promise.resolve(
@@ -174,10 +177,10 @@ describe("writing a scene together", () => {
     const server = new CoEditingServer(SAVED_TEXT);
     PageSocket.server = server;
     vi.stubGlobal("WebSocket", PageSocket);
-    vi.mocked(api).mockImplementation(((url: string) => {
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
       if (url === "/projects/reach/storyboard/scenes/scene-1")
         return Promise.resolve(scene);
-      if (url.endsWith("/collab/tickets")) return server.api(url);
+      if (url.endsWith("/collab/tickets")) return server.api(url, init);
       return Promise.resolve(
         url.includes("/history") ? { entries: [], total: 0 } : {},
       );
@@ -208,6 +211,78 @@ describe("writing a scene together", () => {
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("moving to the next scene", () => {
+  const NEXT =
+    "/projects/reach/storyboard/works/the-drowned-bell/scenes/scene-2";
+  const withNext = { ...scene, nextScene: { id: "scene-2", title: "Ebb" } };
+  const next = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Ebb" }));
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks first when the Markdown can't be saved, and goes on after Discard", async () => {
+    const server = new CoEditingServer(SAVED_TEXT);
+    PageSocket.server = server;
+    vi.stubGlobal("WebSocket", PageSocket);
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) =>
+      url.endsWith("/collab/tickets")
+        ? server.api(url, init)
+        : Promise.resolve(withNext)) as typeof api);
+    render(
+      <ProjectProvider
+        value={{
+          project: { ...project, coEditingEnabled: true },
+          setProject: () => {},
+        }}
+      >
+        <WriteScenePage />
+        <UnsavedChangesDialog />
+      </ProjectProvider>,
+    );
+    await screen.findByText("Saved");
+    fireEvent.click(screen.getByRole("button", { name: "Markdown" }));
+    fireEvent.change(document.querySelector("textarea.font-mono")!, {
+      target: { value: `${"> ".repeat(400)}deep` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Markdown" }));
+    await screen.findByText(/because the text is too complex/);
+
+    next();
+
+    const discard = await screen.findByRole("button", { name: "Discard" });
+    expect(router.push).not.toHaveBeenCalled();
+    fireEvent.click(discard);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(NEXT));
+  });
+
+  it("saves the text of the form, and asks nothing", async () => {
+    vi.mocked(api).mockImplementation((() =>
+      Promise.resolve(withNext)) as typeof api);
+    render(<UnsavedChangesDialog />);
+    const editor = await renderManuscript();
+    act(() => {
+      editor.commands.setContent("The bell rang at high water.");
+    });
+
+    next();
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(NEXT));
+    expect(api).toHaveBeenCalledWith(
+      "/projects/reach/storyboard/scenes/scene-1",
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          content: "The bell rang at high water.",
+          baseContentHash: "hash-1",
+        }),
+      },
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

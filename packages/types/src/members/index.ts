@@ -241,6 +241,8 @@ export interface MyWorldMembership {
 
 /** GET /memberships: worlds the user belongs to without owning them. */
 export interface SharedWorld {
+  /** Stays the same when the world is renamed, unlike its slug. */
+  id: string;
   slug: string;
   name: string;
   description: string | null;

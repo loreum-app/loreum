@@ -16,6 +16,7 @@ import {
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
@@ -205,6 +206,9 @@ export class RelationshipsService {
       // Read again under the record's lock, so the fields the request leaves
       // out, and the overlap check, start from the latest committed row.
       const relationship = await this.findRowById(projectId, id, tx);
+      await assertAsExpected(dto.expected, () =>
+        this.workspaceView(tx, projectId, relationship),
+      );
 
       const labels = prepareLabels(dto, relationship);
       const bounds = await prepareBounds(

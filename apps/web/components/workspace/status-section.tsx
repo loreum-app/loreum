@@ -105,6 +105,21 @@ export function sameEventNeighbor(
   return null;
 }
 
+/** A status change as it reads in a choice between two versions of it. */
+function statusText(
+  { status, eventId, keptDate, secret }: StatusDraft,
+  statuses: readonly EntityStatusChange[],
+): string {
+  const event = statuses.find((change) => change.eventId === eventId);
+  return [
+    status,
+    eventId ? `At: ${event?.eventName ?? "Another event"}` : keptDate,
+    secret && "Secret",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 let nextRowId = 0;
 function newDraft(status = ""): StatusDraft {
   nextRowId += 1;
@@ -142,6 +157,11 @@ export function StatusSection({
   const section = useSectionEdit<StatusDraft[]>({
     draftKey,
     initial: statusDrafts(statuses),
+    meanwhile: {
+      label: (_path, row) => (row as StatusDraft).status || "Status",
+      show: (_path, row) =>
+        row ? statusText(row as StatusDraft, statuses) : undefined,
+    },
     validate: validateDrafts,
     onSave: (drafts) => onSave(statusInputs(drafts)),
   });

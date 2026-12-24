@@ -21,6 +21,7 @@ import {
   resolveEntitySlugs,
 } from "../common/utils/resolve-slugs";
 import { AuditContext } from "../audit/audit.types";
+import { assertAsExpected } from "../audit/expected-values";
 import { CreateTimelineEventDto } from "./dto/create-timeline-event.dto";
 import { UpdateTimelineEventDto } from "./dto/update-timeline-event.dto";
 import {
@@ -404,6 +405,15 @@ export class TimelineService {
         event.id,
         "update",
         { newName: dto.name },
+      );
+      await assertAsExpected(dto.expected, async () =>
+        this.withDisplayName(
+          tx,
+          projectId,
+          await this.findRow(projectId, id, tx),
+          // Only authors write events.
+          Visibility.all(),
+        ),
       );
 
       const data: Record<string, unknown> = {};

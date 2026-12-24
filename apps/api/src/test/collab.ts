@@ -9,6 +9,7 @@ import {
   COLLAB_SCHEMA_VERSION,
   type CollabAwarenessState,
   type CollabNotice,
+  type CollabPageTicketRequest,
   type CollabPerson,
   type CollabTicket,
   type CollabTicketRequest,
@@ -251,6 +252,16 @@ export class CollabRoomTab {
     this.provider.sendStateless(JSON.stringify({ type: "save-now" }));
   }
 
+  /** Says whether this page has one of the record's forms open. */
+  setEditing(editing: boolean): void {
+    this.provider.sendStateless(JSON.stringify({ type: "editing", editing }));
+  }
+
+  /** How often the page was told to load again, once on joining. */
+  get changes(): number {
+    return this.notices.filter((notice) => notice.type === "changed").length;
+  }
+
   type(text: string): void {
     this.shared.insert(this.shared.length, text);
   }
@@ -333,11 +344,31 @@ export function collabTabs(
     return Object.assign(room, { tab });
   }
 
+  /** Opens a page of `session` that is told when to load again. */
+  async function openPage(
+    session: Session,
+    slug: string,
+    request: CollabPageTicketRequest = {},
+  ): Promise<CollabRoomTab & { tab: CollabTab }> {
+    const res = await as(
+      session,
+      "post",
+      `/v1/projects/${slug}/collab/page-tickets`,
+    )
+      .send(request)
+      .expect(201);
+    const tab = open();
+    const room = await tab.join(res.body as CollabTicket);
+    expect(room.refusal).toBeNull();
+    await eventually(() => expect(room.changes).toBe(1));
+    return Object.assign(room, { tab });
+  }
+
   function closeAll(): void {
     tabs.splice(0).forEach((tab) => tab.leave());
   }
 
-  return { open, ticket, join, closeAll };
+  return { open, ticket, join, openPage, closeAll };
 }
 
 /** The parts of a document, sent or stored, that wait for a missing one. */

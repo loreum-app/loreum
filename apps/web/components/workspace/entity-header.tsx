@@ -13,6 +13,7 @@ import { useCanAuthor } from "@/lib/project-context";
 import { WhoKnows } from "@/components/knowledge/who-knows";
 import { SecretBadge } from "@/components/secret-controls";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
+import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
 import { YourCharacterBadge } from "./entity-list";
 import { RichTextField } from "./rich-text-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
@@ -77,6 +78,10 @@ export function EntityHeader({
   const section = useSectionEdit<HeaderValues>({
     draftKey,
     initial: { name, summary: summary ?? "", secret, grants: null },
+    meanwhile: wordsOf(
+      { name: "Name", summary: "Summary", secret: "Who knows this?" },
+      { secret: secretText },
+    ),
     validate: (values) => (values.name.trim() ? null : "Enter a name."),
     onSave: (values) =>
       onSave({

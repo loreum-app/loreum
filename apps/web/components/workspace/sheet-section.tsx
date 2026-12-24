@@ -12,6 +12,7 @@ import {
   isEmptyFieldValue,
   type FieldValues,
 } from "@/lib/field-values";
+import { useFieldWords } from "@/lib/live/field-words";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { WorkspaceSection } from "./section";
 import {
@@ -133,14 +134,17 @@ function SheetSectionPart({
   const initial: FieldValues = Object.fromEntries(
     keys.map((key) => [key, stored[key] ?? null]),
   );
+  const fieldWords = useFieldWords(projectSlug, fields);
   const section = useSectionEdit<FieldValues>({
     draftKey,
     initial,
+    meanwhile: fieldWords.words,
     onSave: async (edited) => {
       const changes = changedFieldValues(keys, stored, edited);
       if (Object.keys(changes).length > 0) await onSave(changes);
     },
   });
+  fieldWords.showing(section.conflicts);
 
   const opened = useRef(false);
   const { open } = section;

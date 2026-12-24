@@ -13,6 +13,7 @@ import { WhoKnows } from "@/components/knowledge/who-knows";
 import { SecretBadge } from "@/components/secret-controls";
 import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import { WhenWritable } from "@/lib/project-context";
+import { secretText, wordsOf } from "@/lib/live/use-meanwhile";
 import {
   SectionEditButton,
   SectionForm,
@@ -61,6 +62,10 @@ export function ArticleHeader({
   const section = useSectionEdit<{ title: string } & KnowledgeDraft>({
     draftKey,
     initial: { title, secret, grants: null },
+    meanwhile: wordsOf(
+      { title: "Title", secret: "Who knows this?" },
+      { secret: secretText },
+    ),
     validate: (edited) => (edited.title.trim() ? null : "Enter a title."),
     onSave: ({ title, secret, grants }) =>
       onSave({ title: title.trim(), secret, ...knowledgeToSave(grants) }),

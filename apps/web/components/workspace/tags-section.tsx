@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { Combobox } from "@loreum/ui/combobox";
 import { api, ApiError } from "@/lib/api";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
 interface Tag {
@@ -48,6 +49,7 @@ export function TagsSection({
   const section = useSectionEdit({
     draftKey,
     initial: tags.map((t) => t.name),
+    meanwhile: wordsOf({ "": "Tags" }),
     onSave,
   });
 

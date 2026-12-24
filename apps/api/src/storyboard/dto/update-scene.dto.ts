@@ -10,6 +10,7 @@ import {
   Min,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import {
   SCENE_DRAFT_STATUSES,
   type SceneDraftStatus,
@@ -17,6 +18,9 @@ import {
 import { PROSE_MAX } from "../../common/prose-limits";
 
 export class UpdateSceneDto {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsInt()

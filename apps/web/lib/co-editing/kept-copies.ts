@@ -49,11 +49,34 @@ const DATABASE = "loreum-co-editing";
 const COPIES = "copies";
 const BY_USER = "userId";
 
+export const COPY_TIMES = {
+  /**
+   * How long to wait for the browser's database, which can stay silent. Then
+   * it counts as missing: signing out and opening a text wait for it.
+   */
+  answerMs: 3000,
+};
+
+/** Rejects when `work` doesn't settle in time. The work itself goes on. */
+function answered<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const silence = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("The browser's database doesn't answer")),
+      COPY_TIMES.answerMs,
+    );
+  });
+  return Promise.race([work, silence]).finally(() => clearTimeout(timer));
+}
+
 let database: Promise<IDBDatabase> | null = null;
 
 function openDatabase(): Promise<IDBDatabase> {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 1);
+    // Another tab holds an earlier version open.
+    request.onblocked = () =>
+      reject(new Error("The browser's database is in use"));
     request.onupgradeneeded = () => {
       const store = request.result.createObjectStore(COPIES, {
         keyPath: "editor",
@@ -82,8 +105,18 @@ function openDatabase(): Promise<IDBDatabase> {
   return database;
 }
 
-/** Runs `work` in one transaction, and resolves once it is committed. */
-async function inStore<T>(
+/**
+ * Runs `work` in one transaction, and resolves once it is committed. Rejects
+ * when the database can't be used or doesn't answer.
+ */
+function inStore<T>(
+  mode: IDBTransactionMode,
+  work: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return answered(runInStore(mode, work));
+}
+
+async function runInStore<T>(
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {

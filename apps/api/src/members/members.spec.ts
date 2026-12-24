@@ -1747,6 +1747,7 @@ describe("World members", () => {
 
       expect(res.body).toEqual([
         {
+          id: projectId,
           slug,
           name: "Saltmere",
           description: null,

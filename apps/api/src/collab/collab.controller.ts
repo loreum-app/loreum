@@ -23,11 +23,17 @@ import {
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
+  ValidateNested,
 } from "class-validator";
+import { Type } from "class-transformer";
 import {
   COLLAB_MODELS,
+  COLLAB_PAGES,
   COLLAB_SCHEMA_VERSION,
   type CollabModel,
+  type CollabPageKind,
+  type CollabPageTicketRequest,
   type CollabTextRefusal,
   type CollabTicket,
   type CollabTicketRequest,
@@ -42,9 +48,12 @@ import { CoEditingEnabledGuard } from "./co-editing.guard";
 import { CollabAccess } from "./collab-access";
 import { CollabGateway } from "./collab-gateway";
 import { CollabTickets } from "./collab-tickets.service";
+import { PageViews } from "./page-views";
 import {
+  type AuthorsRoom,
   isTextRoom,
-  type Room,
+  type Page,
+  type PageRoom,
   roomName,
   textFieldsOf,
   type TextRoom,
@@ -80,10 +89,36 @@ export class CollabTicketDto implements CollabTicketRequest {
   schemaVersion?: number;
 }
 
+/** The pages that show the whole world's records of a kind, and need no id. */
+const WORLD_PAGES: readonly CollabPageKind[] = ["Timeline", "Relationships"];
+
+class CollabPageDto {
+  @ApiProperty({ enum: COLLAB_PAGES })
+  @IsIn(COLLAB_PAGES)
+  kind!: CollabPageKind;
+
+  @ApiPropertyOptional({
+    description: "The record's id, for a page of one record.",
+  })
+  @ValidateIf(({ kind }: CollabPageDto) => !WORLD_PAGES.includes(kind))
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  id?: string;
+}
+
+export class CollabPageTicketDto implements CollabPageTicketRequest {
+  @ApiPropertyOptional({
+    description: "The page that is open. Required for a player.",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CollabPageDto)
+  page?: CollabPageDto;
+}
+
 /**
- * Tickets for joining rooms. Signed-in sessions only. Players are refused by
- * their role before the record is looked at, so the answer says nothing about
- * it or its secret sections.
+ * Tickets for joining rooms. Signed-in sessions only. Players are refused the
+ * rooms of texts and records by their role before the record is looked at, so
+ * the answer says nothing about it or its secret sections.
  */
 @ApiTags("Co-editing")
 @Controller("projects/:projectSlug/collab")
@@ -95,6 +130,7 @@ export class CollabController {
     private readonly tickets: CollabTickets,
     private readonly gateway: CollabGateway,
     private readonly documents: RoomDocuments,
+    private readonly views: PageViews,
   ) {}
 
   @WorldAccess("read-all")
@@ -113,10 +149,13 @@ export class CollabController {
       throw new BadRequestException(`${model} has no shared text "${field}"`);
     }
     if (field !== null) assertSameSchema(dto.schemaVersion);
-    if (!(await this.gateway.accepts())) {
-      throw new ServiceUnavailableException("Try again in a moment.");
-    }
-    const room: Room = { projectId: viewer.project.id, model, id, field };
+    await this.assertAccepting();
+    const room: AuthorsRoom = {
+      projectId: viewer.project.id,
+      model,
+      id,
+      field,
+    };
     if (!(await this.access.recordExists(room))) {
       throw new NotFoundException("Record not found");
     }
@@ -135,6 +174,57 @@ export class CollabController {
       mode: this.access.modeOf(viewer),
       epoch,
     };
+  }
+
+  @WorldAccess("read")
+  @Post("page-tickets")
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "Get a ticket for being told when an open page should load again",
+  })
+  async issueForPage(
+    @Viewer() viewer: WorldViewer,
+    @User() user: AuthUser,
+    @Body() dto: CollabPageTicketDto,
+  ): Promise<CollabTicket> {
+    const page: Page | null = dto.page
+      ? {
+          kind: dto.page.kind,
+          id: WORLD_PAGES.includes(dto.page.kind) ? null : dto.page.id!,
+        }
+      : null;
+    if (viewer.role === "PLAYER") {
+      if (!page) throw new BadRequestException("Send the page that is open.");
+      // The same answer for a hidden record and one that doesn't exist.
+      if ((await this.views.digestFor(viewer, page)) === null) {
+        throw new NotFoundException("Not found");
+      }
+    }
+    await this.assertAccepting();
+    const room: PageRoom = {
+      projectId: viewer.project.id,
+      readerId: user.id,
+      page,
+    };
+    const ticket = this.tickets.issue({
+      userId: user.id,
+      sessionId: user.sessionId,
+      projectId: room.projectId,
+      room,
+      epoch: null,
+    });
+    return {
+      room: roomName(room),
+      ticket,
+      userId: user.id,
+      mode: this.access.modeOf(viewer),
+      epoch: null,
+    };
+  }
+
+  private async assertAccepting(): Promise<void> {
+    if (await this.gateway.accepts()) return;
+    throw new ServiceUnavailableException("Try again in a moment.");
   }
 
   private async openText(room: TextRoom, userId: string): Promise<string> {

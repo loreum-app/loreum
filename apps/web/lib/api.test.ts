@@ -148,6 +148,14 @@ describe("api while viewing a world as a player", () => {
     expect(sent.has("Loreum-View-As")).toBe(false);
   });
 
+  it("asks for the author's own connection as the author", async () => {
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+
+    const sent = await headersSentFor("/projects/saltmere/collab/page-tickets");
+
+    expect(sent.has("Loreum-View-As")).toBe(false);
+  });
+
   it("leaves requests outside any world as the author", async () => {
     sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
 

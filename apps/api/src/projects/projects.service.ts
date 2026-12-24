@@ -292,15 +292,20 @@ export class ProjectsService {
   }
 
   /**
-   * The project as this viewer reads it: authors also see whether they can
+   * The project as this viewer reads it. Everyone sees whether open pages are
+   * told of changes; authors also see whether they can
    * create secret sections and secret map layers, so the editors offer them
    * only then.
    */
   view(viewer: WorldViewer, project: WorldViewer["project"]) {
+    const forEveryone = {
+      ...project,
+      ...(this.config.coEditing.enabled && { liveUpdates: true as const }),
+    };
     return viewer.role === "PLAYER"
-      ? project
+      ? forEveryone
       : {
-          ...project,
+          ...forEveryone,
           secretSectionsEnabled: this.config.secretSections.enabled,
           coEditingEnabled: this.config.coEditing.enabled,
           secretMapLayersEnabled: this.config.mapLayers.enabled,

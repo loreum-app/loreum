@@ -10,6 +10,7 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   SecretSectionDto,
@@ -25,6 +26,9 @@ import {
 } from "../../knowledge/dto/knowledge.dto";
 
 export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

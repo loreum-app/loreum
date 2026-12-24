@@ -10,6 +10,7 @@ import {
 import { encodeStateAsUpdate, type Doc, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
+  COLLAB_CONTENT_REMOVED,
   type CollabNotice,
   type CollabPerson,
   type CollabRefusal,
@@ -20,7 +21,14 @@ import { reportServerError } from "../common/filters/error-reporting.filter";
 import { enforceIdentity } from "./awareness-identity";
 import { CollabLimits } from "./collab-limits";
 import type { ClientConnection, CollabSocket, Seat } from "./collab-socket";
-import { isTextRoom, JoinRefused, roomOf, type TextRoom } from "./room";
+import {
+  isPageRoom,
+  isTextRoom,
+  JoinRefused,
+  type PageRoom,
+  roomOf,
+  type TextRoom,
+} from "./room";
 import {
   type LoadedText,
   RoomDocuments,
@@ -70,7 +78,7 @@ interface OpenText {
   ended: "gone" | "restarted" | null;
 }
 
-/** Decides who joins, and is told when a room could not be opened. */
+/** Decides who joins, and is told how the join went. */
 export interface RoomKeeper {
   /**
    * The seat that a ticket gives its holder in the room `name`. Throws
@@ -79,6 +87,8 @@ export interface RoomKeeper {
   admit(socket: CollabSocket, ticket: string, name: string): Promise<Seat>;
   /** The document didn't load, so nobody waiting for it gets in. */
   loadFailed(name: string): void;
+  /** Someone is in the room of their page. */
+  pageJoined(room: PageRoom, seat: Seat): void;
 }
 
 /**
@@ -110,6 +120,16 @@ export class CollabRooms {
   /** Rooms with a document in memory, including those without people. */
   get size(): number {
     return this.server.documents.size;
+  }
+
+  isOpen(name: string): boolean {
+    return this.server.documents.has(name);
+  }
+
+  /** Tells everyone in the room `name`, if anyone is in it. */
+  tell(name: string, notice: CollabNotice): void {
+    const document = this.server.documents.get(name);
+    if (document) broadcast(document, notice);
   }
 
   connect(socket: CollabSocket, ws: WebSocketLike): ClientConnection {
@@ -285,6 +305,10 @@ export class CollabRooms {
           return;
         }
         seat.state = "joined";
+        if (isPageRoom(seat.room)) {
+          this.keeper?.pageJoined(seat.room, seat);
+          return;
+        }
         this.announceRoster(document);
         if (!text) return;
         if (text.unsaved) {
@@ -299,9 +323,15 @@ export class CollabRooms {
       },
 
       onStateless: async ({ connection, document, payload }) => {
-        const text = this.texts.get(document);
         const request = requestIn(payload);
-        if (!text || !request || connection.readOnly) return;
+        const { seat } = connection.context as Context;
+        if (!request || seat.person?.mode !== "edit") return;
+        if (request.type === "editing") {
+          this.setEditing(document, seat, request.editing);
+          return;
+        }
+        const text = this.texts.get(document);
+        if (!text) return;
         if (request.type === "save-now") {
           await this.saveFor(connection, document, text);
           return;
@@ -315,7 +345,7 @@ export class CollabRooms {
 
       onDisconnect: async ({ document, context }) => {
         context.socket.seats.delete(context.seat);
-        this.announceRoster(document);
+        if (!isPageRoom(context.seat.room)) this.announceRoster(document);
       },
 
       beforeHandleMessage: async ({ documentName, document, context }) => {
@@ -440,7 +470,9 @@ export class CollabRooms {
       return;
     }
     const { socket } = origin.connection.context as Context;
-    socket.close(COLLAB_CLOSE.restart, "unknown content", { discard: true });
+    socket.close(COLLAB_CLOSE.restart, COLLAB_CONTENT_REMOVED, {
+      discard: true,
+    });
   }
 
   private async save(document: Document): Promise<void> {
@@ -602,6 +634,14 @@ export class CollabRooms {
     return true;
   }
 
+  /** Only a record's room says who is editing: in a text, everyone may be. */
+  private setEditing(document: Document, seat: Seat, editing: boolean): void {
+    if (isPageRoom(seat.room) || isTextRoom(seat.room)) return;
+    if (!seat.person || !!seat.person.editing === editing) return;
+    seat.person = { ...seat.person, editing };
+    this.announceRoster(document);
+  }
+
   private announceRoster(document: Document): void {
     const people = seatsIn(document)
       .map((seat) => seat.person)
@@ -694,8 +734,11 @@ function requestIn(payload: string): CollabRequest | null {
   } catch {
     return null;
   }
-  const { type, ids } = (request ?? {}) as { type?: unknown; ids?: unknown };
+  const { type, ids, editing } = (request ?? {}) as Record<string, unknown>;
   if (type === "save-now") return { type };
+  if (type === "editing") {
+    return typeof editing === "boolean" ? { type, editing } : null;
+  }
   return type === "sections-seen" &&
     Array.isArray(ids) &&
     ids.every((id) => typeof id === "string")

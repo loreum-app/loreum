@@ -1,10 +1,19 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { fetchHistory } from "@/lib/history";
+import { LiveParts } from "@/lib/live/live-page";
+import { labelled } from "@/lib/live/use-meanwhile";
+import { ProjectProvider } from "@/lib/project-context";
 import type { MyWorldMembership } from "@loreum/types";
 import { MembershipProvider } from "@/lib/membership-context";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { EditableSection, useSectionEdit } from "./section-edit";
+
+vi.mock("@/lib/history", () => ({ fetchHistory: vi.fn() }));
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "dana" } }),
+}));
 
 // Section drafts are keyed by the project's id, the record's id, and the section.
 const DRAFT_KEY = "project-1/entity-1/region";
@@ -426,5 +435,185 @@ describe("drafts", () => {
     });
 
     expect(onSave.mock.calls).toEqual([["Saltmere Coast"]]);
+  });
+});
+
+describe("a section whose record someone else changed meanwhile", () => {
+  interface Facts {
+    region: string;
+    climate: string;
+  }
+  type Save = (facts: Facts) => Promise<void>;
+
+  /** A page that shows `stored`, which the test changes as others save. */
+  function FactsPage({ stored, onSave }: { stored: Facts; onSave: Save }) {
+    return (
+      <LiveParts
+        live
+        model="Entity"
+        id="entity-1"
+        beginEditing={() => () => {}}
+      >
+        <FactsSection stored={stored} onSave={onSave} />
+      </LiveParts>
+    );
+  }
+
+  function FactsSection({ stored, onSave }: { stored: Facts; onSave: Save }) {
+    const section = useSectionEdit({
+      draftKey: DRAFT_KEY,
+      initial: stored,
+      onSave,
+      meanwhile: labelled({ region: "Region", climate: "Climate" }),
+    });
+    const input = (key: keyof Facts) => (
+      <input
+        aria-label={key}
+        value={section.values[key]}
+        onChange={(e) =>
+          section.setValues((current) => ({
+            ...current,
+            [key]: e.target.value,
+          }))
+        }
+      />
+    );
+    return (
+      <EditableSection
+        section={section}
+        title="Facts"
+        form={
+          <>
+            {input("region")}
+            {input("climate")}
+          </>
+        }
+      >
+        <p>{`${stored.region}, ${stored.climate}`}</p>
+      </EditableSection>
+    );
+  }
+
+  const page = (stored: Facts, onSave: Save) => (
+    <ProjectProvider
+      value={{
+        project: { slug: "reach", readOnlySince: null } as never,
+        setProject: () => {},
+      }}
+    >
+      <FactsPage stored={stored} onSave={onSave} />
+    </ProjectProvider>
+  );
+  const type = (field: keyof Facts, text: string) =>
+    fireEvent.change(screen.getByRole("textbox", { name: field }), {
+      target: { value: text },
+    });
+  const pressSave = () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+  const opened = { region: "North", climate: "Cold" };
+
+  beforeEach(() => {
+    vi.mocked(fetchHistory).mockResolvedValue({
+      entries: [{ contributors: [{ id: "ravi", name: "Ravi" }] }] as never,
+      total: 1,
+    });
+  });
+
+  it("keeps their change of a field that was left alone", async () => {
+    const onSave = vi.fn<Save>(async () => {});
+    const { rerender } = render(page(opened, onSave));
+    fireEvent.click(screen.getByRole("button", { name: "Edit facts" }));
+    type("region", "East");
+
+    rerender(page({ region: "North", climate: "Wet" }, onSave));
+    expect(screen.getByRole("textbox", { name: "region" })).toHaveValue("East");
+    await pressSave();
+
+    expect(onSave.mock.calls).toEqual([[{ region: "East", climate: "Wet" }]]);
+  });
+
+  it("shows both values of a field both changed, and saves the chosen one", async () => {
+    const onSave = vi.fn<Save>(async () => {});
+    const { rerender } = render(page(opened, onSave));
+    fireEvent.click(screen.getByRole("button", { name: "Edit facts" }));
+    type("region", "East");
+    type("climate", "Dry");
+    rerender(page({ region: "South", climate: "Wet" }, onSave));
+
+    await pressSave();
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Ravi changed this too since you opened it. Choose what to keep, then save.",
+    );
+    const region = screen.getByRole("group", { name: "Region" });
+    expect(region).toHaveTextContent("YoursEastKeep yoursFrom RaviSouth");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep yours: Region" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Use theirs: Climate" }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    await pressSave();
+
+    expect(onSave.mock.calls).toEqual([[{ region: "East", climate: "Wet" }]]);
+  });
+
+  it("merges again when the record changed just before the save arrived", async () => {
+    let show: (stored: Facts) => void = () => {};
+    const onSave = vi
+      .fn<Save>(async () => {})
+      .mockImplementationOnce(async () => {
+        // The page loads the record again before it passes the refusal on.
+        show({ region: "North", climate: "Wet" });
+        throw new ApiError(409, { error: "changed_meanwhile" }, "Changed");
+      });
+    const { rerender } = render(page(opened, onSave));
+    show = (stored) => rerender(page(stored, onSave));
+    fireEvent.click(screen.getByRole("button", { name: "Edit facts" }));
+    type("region", "East");
+
+    await pressSave();
+
+    expect(onSave.mock.calls).toEqual([
+      [{ region: "East", climate: "Cold" }],
+      [{ region: "East", climate: "Wet" }],
+    ]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("gives up with the reason when the record keeps changing", async () => {
+    const onSave = vi.fn<Save>(async () => {
+      throw new ApiError(409, { error: "changed_meanwhile" }, "Changed again.");
+    });
+    render(page(opened, onSave));
+    fireEvent.click(screen.getByRole("button", { name: "Edit facts" }));
+    type("region", "East");
+
+    await pressSave();
+
+    expect(onSave).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole("alert")).toHaveTextContent("Changed again.");
+    expect(screen.getByRole("textbox", { name: "region" })).toHaveValue("East");
+  });
+
+  it("compares a kept draft with the values it was typed over", async () => {
+    const onSave = vi.fn<Save>(async () => {});
+    const first = render(page(opened, onSave));
+    fireEvent.click(screen.getByRole("button", { name: "Edit facts" }));
+    type("region", "East");
+    first.unmount();
+
+    render(page({ region: "South", climate: "Wet" }, onSave));
+    await pressSave();
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByRole("group").map((group) => group.ariaLabel),
+    ).toEqual(["Region"]);
   });
 });

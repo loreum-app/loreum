@@ -15,7 +15,7 @@ const AUDIENCE = "collab";
  */
 export interface TicketClaims extends CollabSession {
   room: Room;
-  /** The epoch that the text's document had; null for a record's room. */
+  /** The epoch that the text's document had; null for every other room. */
   epoch: string | null;
 }
 

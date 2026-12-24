@@ -4,9 +4,11 @@ import type {
   Era,
   EventDeletionImpact,
   KnowledgeGrant,
+  Project,
   TimelineEvent,
 } from "@loreum/types";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { ProjectProvider } from "@/lib/project-context";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { EditEraSheet } from "./edit-era-sheet";
@@ -15,6 +17,10 @@ import { EditTimelineEventSheet } from "./edit-timeline-event-sheet";
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
+}));
+
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "dana" } }),
 }));
 
 const CONFIG: TimelineConfig = {
@@ -185,6 +191,99 @@ describe("EditEraSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await answer("Discard");
     expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+});
+
+describe("EditEraSheet of an era that a co-author changes meanwhile", () => {
+  /** The era as the server has it. */
+  let stored: Era;
+
+  function openLiveSheet() {
+    const onUpdated = vi.fn<(era: Era) => void>();
+    render(
+      <ProjectProvider
+        value={{
+          project: {
+            id: "project-1",
+            slug: "saltmere",
+            readOnlySince: null,
+            liveUpdates: true,
+          } as Project,
+          setProject: () => {},
+        }}
+      >
+        <EditEraSheet
+          era={AGE_OF_SALT}
+          open
+          onOpenChange={() => {}}
+          projectSlug="saltmere"
+          config={CONFIG}
+          onUpdated={onUpdated}
+          onDeleted={() => {}}
+        />
+      </ProjectProvider>,
+    );
+    return { onUpdated };
+  }
+
+  const save = () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    const usual = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation((async (
+      path: string,
+      init?: RequestInit,
+    ) => {
+      if (init?.method === "PATCH") {
+        const { expected, ...change } = JSON.parse(String(init.body)) as {
+          expected: Partial<Era>;
+        };
+        const changed = (Object.keys(expected) as (keyof Era)[]).some(
+          (key) => (expected[key] || null) !== (stored[key] || null),
+        );
+        if (changed)
+          throw new ApiError(409, { error: "changed_meanwhile" }, "Changed");
+        stored = { ...stored, ...change };
+        return stored;
+      }
+      if (path.endsWith("/timeline/eras")) return [stored];
+      if (path.includes("/history?")) return { entries: [], total: 0 };
+      return usual(path);
+    }) as typeof api);
+  });
+
+  it("saves the new name and keeps the color that the co-author chose", async () => {
+    const { onUpdated } = openLiveSheet();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Age of Brine" },
+    });
+    stored = { ...AGE_OF_SALT, color: "#334455" };
+
+    await save();
+
+    expect(stored.name).toBe("Age of Brine");
+    expect(stored.color).toBe("#334455");
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows both names when both changed it, and saves neither over the other", async () => {
+    const { onUpdated } = openLiveSheet();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Age of Brine" },
+    });
+    stored = { ...AGE_OF_SALT, name: "Age of Pans" };
+
+    await save();
+
+    const conflict = screen.getByRole("group", { name: "Name" });
+    expect(conflict).toHaveTextContent("Age of Brine");
+    expect(conflict).toHaveTextContent("Age of Pans");
+    expect(stored.name).toBe("Age of Pans");
+    expect(onUpdated).not.toHaveBeenCalled();
   });
 });
 

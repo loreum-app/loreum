@@ -9,10 +9,14 @@ import {
   Min,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ExpectedValues } from "../../audit/expected-values";
 import { PLOT_STRUCTURE_LIMITS } from "@loreum/types";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 
 export class UpdatePlotPointDto {
+  @ExpectedValues()
+  expected?: Record<string, unknown>;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

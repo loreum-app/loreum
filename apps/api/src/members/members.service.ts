@@ -290,6 +290,7 @@ export class MembersService {
         statusReason: true,
         project: {
           select: {
+            id: true,
             slug: true,
             name: true,
             description: true,
@@ -313,6 +314,7 @@ export class MembersService {
                 this.config.billing.enabled,
               );
         return {
+          id: project.id,
           slug: project.slug,
           name: project.name,
           description: project.description,

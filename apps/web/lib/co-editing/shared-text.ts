@@ -1,11 +1,8 @@
-import {
-  HocuspocusProvider,
-  HocuspocusProviderWebsocket,
-} from "@hocuspocus/provider";
+import { HocuspocusProvider } from "@hocuspocus/provider";
 import { applyUpdate, Doc, getState, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
-  COLLAB_PATH,
+  COLLAB_CONTENT_REMOVED,
   COLLAB_SCHEMA_VERSION,
   type CollabMode,
   type CollabNotice,
@@ -17,7 +14,7 @@ import {
   type CollabTicketRequest,
   type Project,
 } from "@loreum/types";
-import { api, ApiError, API_ORIGIN } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { CopyKeeper } from "./copy-keeper";
 import {
   removedWords,
@@ -32,6 +29,7 @@ import {
   type OpenEditor,
   type TextPlace,
 } from "./kept-copies";
+import { Socket, SOCKET_TIMES, waitBeforeRetry } from "./socket";
 
 /*
  * One text that is written together, as this tab has it open: its document,
@@ -152,51 +150,20 @@ export interface SharedTextState {
 }
 
 export const TIMES = {
-  /** A connection that hasn't synced by then is given up. */
-  joinMs: 20_000,
-  firstRetryMs: 500,
-  longestRetryMs: 30_000,
-  /** After "full" or a limit, which passes only with time. */
-  limitedMs: 30_000,
-  /** A connection that lasted this long starts the waits from the beginning. */
-  steadyMs: 10_000,
   /**
-   * After this many restarts in a row while the server lacks changes, the
-   * changes themselves must be what it doesn't take.
+   * After the server removed something from this many syncs in a row, it won't
+   * take the document as it is here.
    */
-  restarts: 4,
+  removals: 4,
   /** The server saves at least every 10 s. */
   lateMs: 30_000,
 };
-
-const SOCKET_URL = `${API_ORIGIN.replace(/^http/, "ws")}${COLLAB_PATH}`;
 
 const NOBODY: CollabPerson[] = [];
 const NO_SECTIONS: string[] = [];
 
 /** The origin of changes that come from a copy. */
 const KEPT_COPY = "kept copy";
-
-/**
- * A socket that opens only when asked to, and drops what it can't send: the
- * next sync carries it, while a queue would go out as a burst.
- */
-class Socket extends HocuspocusProviderWebsocket {
-  override send(message: Uint8Array): void {
-    if (this.webSocket?.readyState === WebSocket.OPEN) super.send(message);
-  }
-
-  /**
-   * Closes the socket and tells the provider at once. The browser reports a
-   * socket closed only after minutes when there is no network, and the
-   * provider can't sync again before it hears of it.
-   */
-  drop(): void {
-    this.shouldConnect = false;
-    if (this.webSocket)
-      this.emit("close", { event: { code: 1000, reason: "" } });
-  }
-}
 
 /** The document that is joined, with what belongs to it alone. */
 interface Joined extends OpenDocument {
@@ -245,8 +212,8 @@ export class SharedText {
   /** Changes with every connection, so that a late answer is ignored. */
   private attempt = 0;
   private failures = 0;
-  /** Restarts in a row that found changes the server lacks. */
-  private restarts = 0;
+  /** Times in a row that the server removed something this tab sent. */
+  private removals = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private joinTimer: ReturnType<typeof setTimeout> | null = null;
   private steadyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -420,7 +387,7 @@ export class SharedText {
     this.joinTimer = setTimeout(() => {
       this.dropConnection();
       this.retry("unreachable");
-    }, TIMES.joinMs);
+    }, SOCKET_TIMES.joinMs);
     void socket.connect();
   };
 
@@ -437,7 +404,7 @@ export class SharedText {
       {
         method: "POST",
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(TIMES.joinMs),
+        signal: AbortSignal.timeout(SOCKET_TIMES.joinMs),
       },
     );
   }
@@ -480,7 +447,7 @@ export class SharedText {
     try {
       const project = await api<Project>(
         `/projects/${encodeURIComponent(this.place.projectSlug)}`,
-        { signal: AbortSignal.timeout(TIMES.joinMs) },
+        { signal: AbortSignal.timeout(SOCKET_TIMES.joinMs) },
       );
       if (project.coEditingEnabled === false) return { ending: "turned-off" };
       // It is left out for players.
@@ -498,15 +465,7 @@ export class SharedText {
 
   private createDocument({ room, epoch }: CollabTicket): Joined {
     const document = new Doc();
-    const socket = new Socket({
-      url: SOCKET_URL,
-      autoConnect: false,
-      // Each try needs a ticket of its own, so connect() makes them.
-      maxAttempts: 1,
-      onClose: () => {
-        socket.shouldConnect = false;
-      },
-    });
+    const socket = new Socket();
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
       name: room,
@@ -522,7 +481,7 @@ export class SharedText {
       // Also when the server closes the room and leaves the socket open.
       onClose: ({ event }) => {
         if (this.joined === joined && !this.dropping)
-          this.disconnected(joined, event.code);
+          this.disconnected(joined, event);
       },
       onSynced: () => {
         if (this.joined === joined) void this.synced(joined);
@@ -592,34 +551,38 @@ export class SharedText {
     this.joinTimer = null;
     this.steadyTimer = setTimeout(() => {
       this.failures = 0;
-      this.restarts = 0;
-    }, TIMES.steadyMs);
+      this.removals = 0;
+    }, SOCKET_TIMES.steadyMs);
     if (!joined.loaded) {
       const copies = await this.copiesOfThisText();
       // Without the connection, the next one starts here again.
       if (this.joined !== joined || !joined.provider.synced) return;
-      this.takeOver(joined, copies);
+      // That one can also have finished before this one.
+      if (!joined.loaded) this.takeOver(joined, copies);
       joined.loaded = true;
     }
     this.update({ connection: "open" });
   }
 
   /** The server or the network closed the connection. */
-  private disconnected(joined: Joined, code: number): void {
-    const { unsavedEdits } = this;
+  private disconnected(
+    joined: Joined,
+    { code, reason }: { code: number; reason: string },
+  ): void {
     this.lostConnection(joined);
-    if (code === COLLAB_CLOSE.accessChanged) void this.connect();
-    else if (code === COLLAB_CLOSE.tooLarge || code === MESSAGE_TOO_BIG) {
+    if (code === COLLAB_CLOSE.accessChanged && this.failures === 0) {
+      // The answer to the ticket request usually says what changed.
+      this.failures = 1;
+      void this.connect();
+    } else if (code === COLLAB_CLOSE.tooLarge || code === MESSAGE_TOO_BIG) {
       this.startAgain("too-large");
       this.retry("connecting");
     } else if (code === COLLAB_CLOSE.limit) this.retry("limited");
     else if (code === COLLAB_CLOSE.restart) {
-      // The server also closes with this code when it removed something from
-      // the last change. If every sync sends that again, connecting doesn't
-      // help.
-      this.restarts = unsavedEdits ? this.restarts + 1 : 0;
-      if (this.restarts >= TIMES.restarts) {
-        this.restarts = 0;
+      // Every sync sends removed content again, so connecting doesn't help.
+      if (reason === COLLAB_CONTENT_REMOVED) this.removals += 1;
+      if (this.removals >= TIMES.removals) {
+        this.removals = 0;
         this.startAgain("not-accepted");
       }
       this.retry("restarting");
@@ -652,12 +615,8 @@ export class SharedText {
     this.stopTimers();
     this.update({ connection });
     const waits = connection === "limited" || connection === "full";
-    const longest = waits
-      ? TIMES.limitedMs
-      : Math.min(TIMES.longestRetryMs, TIMES.firstRetryMs * 2 ** this.failures);
+    const wait = waitBeforeRetry(this.failures, waits);
     this.failures += 1;
-    // Random, so that everyone doesn't come back at the same moment.
-    const wait = longest * (0.5 + Math.random() / 2);
     this.retryTimer = setTimeout(() => void this.connect(), wait);
   }
 

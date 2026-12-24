@@ -556,7 +556,7 @@ const phases: RoadmapPhase[] = [
       {
         title: "Real-time co-editing",
         description:
-          "Co-authors write in one text at the same time and see each other's cursors. Texts save by themselves, also after the connection was lost.",
+          "Co-authors write in one text at the same time and see each other's cursors. Texts save by themselves, also after the connection was lost. Pages show what others save without a reload.",
         status: "done",
       },
     ],

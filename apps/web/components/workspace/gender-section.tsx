@@ -24,6 +24,8 @@ import { Label } from "@loreum/ui/label";
 import { SignalPanel } from "@/components/signal-panel";
 import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import { ApiError } from "@/lib/api";
+import { isChangedMeanwhile } from "@/lib/live/live-page";
+import { wordsOf } from "@/lib/live/use-meanwhile";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
 /** The API's limit for gender and pronouns. */
@@ -164,6 +166,8 @@ interface Confirmation {
   submitting: boolean;
   /** Settles the form's save: true once saved, false when the author goes back. */
   settle: (saved: boolean) => void;
+  /** Gives a refusal to the form, which merges what changed and asks again. */
+  refuse: (error: ApiError) => void;
 }
 
 /**
@@ -210,6 +214,7 @@ export function GenderSection({
       gender: entity.character?.gender ?? "",
       pronouns: entity.character?.pronouns ?? "",
     },
+    meanwhile: wordsOf({ gender: "Gender", pronouns: "Pronouns" }),
     onSave: async (draft) => {
       const newGender = draft.gender.trim() || null;
       const rows =
@@ -220,7 +225,7 @@ export function GenderSection({
         await onSave(bodyFor(draft, [], null));
         return;
       }
-      return new Promise<false | void>((resolve) => {
+      return new Promise<false | void>((resolve, reject) => {
         setConfirmation({
           draft,
           fromGender: entity.character?.gender ?? null,
@@ -229,6 +234,7 @@ export function GenderSection({
           error: null,
           submitting: false,
           settle: (saved) => resolve(saved ? undefined : false),
+          refuse: reject,
         });
       });
     },
@@ -251,7 +257,7 @@ export function GenderSection({
 
   const confirm = async () => {
     if (!confirmation || confirmation.submitting) return;
-    const { draft, fromGender, rows, checked, settle } = confirmation;
+    const { draft, fromGender, rows, checked, settle, refuse } = confirmation;
     setConfirmation({ ...confirmation, submitting: true, error: null });
     const relabels = rows
       .filter((row) => checked.has(row.key))
@@ -266,6 +272,11 @@ export function GenderSection({
       settle(true);
       setConfirmation(null);
     } catch (err) {
+      if (isChangedMeanwhile(err)) {
+        refuse(err);
+        setConfirmation(null);
+        return;
+      }
       const message =
         err instanceof ApiError ? err.message : "Couldn't save. Try again.";
       if (!(err instanceof ApiError && err.status === 409)) {

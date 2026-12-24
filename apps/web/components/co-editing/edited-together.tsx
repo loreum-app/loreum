@@ -6,6 +6,7 @@ import type { CollabModel, SecretSection } from "@loreum/types";
 import { useAuth } from "@/lib/auth-context";
 import { leftCopies, type TextPlace } from "@/lib/co-editing/kept-copies";
 import { clearDraft, readDraft } from "@/lib/drafts";
+import { useTellEditing } from "@/lib/live/live-page";
 import { useProject, useWritesTogether } from "@/lib/project-context";
 import { readableText, type SectionedText } from "@/lib/text-sections";
 import { SectionGrantsContext } from "../rich-text/secret-section";
@@ -157,6 +158,7 @@ function Together({
   );
 
   const isOpen = editing !== null && userId !== undefined;
+  useTellEditing(isOpen);
   return children(
     <SectionEditButton
       section={{

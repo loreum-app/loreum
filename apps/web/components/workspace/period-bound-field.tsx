@@ -92,6 +92,21 @@ export function boundInput(
   }
 }
 
+/** A bound in words; `eventName` gives an event's name while it is known. */
+export function boundDraftText(
+  bound: BoundDraft,
+  eventName: (eventId: string) => string | undefined,
+): string {
+  switch (bound.kind) {
+    case "open":
+      return BOUND_KINDS.open;
+    case "event":
+      return eventName(bound.eventId) ?? "An event";
+    case "date":
+      return bound.date || bound.dateValue || "No date";
+  }
+}
+
 /** The first problem among the bounds, such as a date that isn't one; null when none. */
 export function boundsProblem(bounds: readonly BoundDraft[]): string | null {
   for (const bound of bounds) {

@@ -16,7 +16,9 @@ import {
   textResult,
   referenceSafeName,
   secretArg,
+  expectedTexts,
   sectionsArg,
+  shownTextsArg,
 } from "../tool-utils";
 
 function shapeArticle<
@@ -277,6 +279,7 @@ export function registerLoreTools(
         articleSlug: slugArg("lore article"),
         title: z.string().min(1).max(200).optional(),
         content: z.string().min(1).max(PROSE_MAX).optional(),
+        shownTexts: shownTextsArg("get_lore_article", ["content"]),
         sections: sectionsArg("content"),
         category: z
           .string()
@@ -309,12 +312,15 @@ export function registerLoreTools(
         secret: secretArg,
       }),
     },
-    async ({ articleSlug, ...updates }) =>
+    async ({ articleSlug, shownTexts, ...updates }) =>
       shapeArticle(
         await lore.update(
           ctx.projectId,
           articleSlug,
-          updates as UpdateLoreArticleDto,
+          {
+            ...updates,
+            ...expectedTexts(shownTexts),
+          } as UpdateLoreArticleDto,
           auditContextFromMcp(ctx),
         ),
       ),

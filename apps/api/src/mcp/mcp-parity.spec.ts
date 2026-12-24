@@ -200,6 +200,10 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "POST oauth/consent": "The OAuth protocol itself, not a world write.",
   "POST projects/:projectSlug/notes/:noteId/add-to-world":
     "An author's choice in the web app; over MCP the AI writes the event or article with the timeline and lore tools.",
+  "POST projects/:projectSlug/collab/tickets":
+    "Session-only: a browser's connection to the co-editing socket, not a world write.",
+  "POST projects/:projectSlug/collab/page-tickets":
+    "Session-only: a browser's connection to the co-editing socket, not a world write.",
   "POST projects/:projectSlug/members/invites":
     "Membership, session-only: a connection must not invite people.",
   "DELETE projects/:projectSlug/members/invites/:inviteId":

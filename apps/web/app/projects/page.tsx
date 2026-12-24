@@ -111,7 +111,12 @@ export default function ProjectsPage() {
         </Link>
       </div>
 
-      {user && <LostTexts userId={user.id} />}
+      {user && (
+        <LostTexts
+          userId={user.id}
+          openWorldIds={[...projects, ...shared].map(({ id }) => id)}
+        />
+      )}
 
       {pendingFreeLimit !== null && (
         <div
