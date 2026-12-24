@@ -1,0 +1,198 @@
+# Writing together: co-editing design for 0.17.0
+
+`api/` = `apps/api/src/`, `web/` = `apps/web/`.
+
+## Findings that shape the design
+
+- **Markdown conversion is our own and web-only.** `web/components/rich-text/markdown.ts:36-46` keeps every untouched block byte for byte by comparing against a snapshot of the source. `serializeMarkdown` needs that snapshot, so the server needs this code too.
+- **Members who join while billing is off are never counted.** `api/members/members.service.ts:636` marks them grandfathered, and `entitlements.service.ts:332-341` skips them. A complimentary 3-seat plan would therefore admit unlimited authors. `plan-limits.service.ts:149-154` grandfathers everyone again when billing starts.
+- **The old slot keeps running after a switch** (DEPLOYMENT.md, "Blue/green deploys", step 6). Open sockets would stay on it indefinitely.
+- **`server.close` runs first at shutdown** (`api/shutdown.ts:27`). Open sockets should hold it until PM2's 60 s kill.
+- **Automatic saves would flood history.** Each write stores before/after snapshots (`api/audit/audit-ledger.service.ts:617-634`), and Free keeps 2,000 entries (`entitlements.service.ts:75`).
+- **Search indexing is a stub.** Its processor only has TODOs, and nothing emits `entity.updated`.
+
+## 1. Which texts
+
+| Text                                                                     | Saves today                                                               | 0.17                           |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------ |
+| Lore article                                                             | Edit/Save, `article-sections.tsx:342`                                     | Co-edit                        |
+| Entity description, backstory, notes                                     | Edit/Save, `entity-sections.tsx:360`                                      | Co-edit                        |
+| Scene prose                                                              | Save with `baseContentHash`; 409 if changed, `storyboard.service.ts:1479` | Co-edit                        |
+| Plotline texts, work synopsis                                            | Edit/Save, `record-text-section.tsx:42`                                   | Co-edit                        |
+| Event description, scene and chapter summaries, plot points, style guide | Inside a form with other fields                                           | Keep Save, with conflict check |
+| Notes, comments, quests, create dialogs                                  | Own flows                                                                 | Unchanged                      |
+
+Rejected: every rich-text field. An autosaving text inside a form that has a Save button is confusing.
+
+## 2. Transport
+
+**Decision: Hocuspocus over `ws`, inside the API process, at `/v1/collab`.** It supplies sync, awareness, reconnect and debouncing. Rejected: hand-written `y-protocols` code, which duplicates a mature library.
+
+- **Joining.** `POST /projects/:slug/collab/tickets` runs the existing guards, CSRF check, throttler and view-as refusal. It returns a signed 60-second ticket naming user, session, record, field and mode. Rejected: reading the cookie at upgrade, because session validation rotates tokens (`auth.service.ts:337-346`) and a socket can't reliably store the new one.
+- **Origin.** The upgrade must match `config.api.corsOrigin` exactly. CORS and Nest guards don't cover upgrades.
+- **Access.** `author` level edits. A read-only author joins read-only.
+- **Revocation.** Member removal, role change, plan read-only, logout and world deletion publish `access-changed` on Redis, which closes the sockets. Each connection is also rechecked every 30 s through `WorldAccessService.resolveById` and the session row. `assertProjectWritable` still runs in every save.
+- **Limits.** 1 MB per message, a per-connection message budget, and caps on sockets per user and people per room. Refusals feed `AbuseMonitor`. The 100,000-character limit (`common/prose-limits.ts:10`) applies at save.
+- **Names.** The server sends a roster keyed by connection. Clients never trust a name sent by another client.
+
+## 3. Stored state and consistency
+
+New table `text_documents`:
+
+- `projectId` (cascade), `model`, `targetId`, `field` (unique together)
+- `state` bytea, `syncedText`, `syncedSections` (JSON)
+- `epoch`, `schemaVersion`, `version`, timestamps
+
+It is created on first join, under the record's lock, so two servers can't seed it twice.
+
+**One rule covers every other writer.** `syncedText` is the Markdown the stored state matches. If the column (or a section body) differs, something else wrote it. The server then:
+
+1. loads the stored state;
+2. applies the difference as block-level edits;
+3. merges the result into the live document.
+
+This runs on load, before every save, and when a committed ledger transaction touches the record. It covers MCP, undo (which bypasses `ledger.record`, `:1071`), rename rewrites, REST, and a rolled-back 0.16. Rejected: hooking each writer, which misses undo and 0.16.
+
+**Save transaction** (2 s after typing stops, at most every 10 s, and on room close), inside `AuditLedgerService.transact`:
+
+1. capture and lock the record;
+2. reconcile;
+3. merge the live state;
+4. serialize against `syncedText`;
+5. write the column through a new `writeText` on the lore, entity and storyboard services, which keeps word counts and section handling;
+6. record history and update `text_documents`.
+
+After commit it publishes the new version on Redis, and any other process with the text open merges from Postgres. "Saved" appears only after this commit, not on the socket's acknowledgement. Rejected: saving Yjs state sooner than Markdown, because "Saved" would then not mean readers can see it.
+
+**Shared package.** Move `schema.ts`, `markdown.ts`, the section nodes and marker helpers into `packages/rich-text`, without React.
+
+**Spike before anything else (WP0):**
+
+- every fixture in `markdown.test.ts` and `secret-sections.test.ts` survives Markdown → Yjs → Markdown unchanged;
+- **bold or linked `[[references]]`** keep their marks. Yjs bindings have historically dropped marks on non-text nodes, so this is the likeliest failure. If it fails, store the marks as node attributes;
+- code inside bold, which relies on `Code.extend({ excludes: "" })`;
+- the API can load the ESM-only `unified` packages;
+- conversion time for 100,000 characters, since it blocks the API's event loop.
+
+**Editor changes:**
+
+- Turn off StarterKit's undo and use Yjs undo, which reverts only your own edits.
+- `secret-sections.ts:784` must let sync transactions through. Its `appendTransaction` must act on local edits only, or every client would re-id a copied section.
+- Markdown source mode edits a fork and merges it, instead of replacing the document.
+
+## 4. History
+
+**Decision: update one entry per sitting in place.** Rejected: many entries grouped for display, which stores full snapshots every few seconds.
+
+- `ledger.record` gains a `sitting` option. It extends the record's newest entry when that entry is an open sitting, isn't undone, changed within 30 minutes, and began within 4 hours. Any other change to the record starts a new entry.
+- Extending refreshes `afterData`, `restoreData`, contributors, `lastChangedAt`, and **`xactId`**. Incremental exports select by `xactId` (`project-export.service.ts:976`), and post-commit work finds entries by it (`audit-ledger.service.ts:296`).
+- New columns: `sittingOpenedAt`, `lastChangedAt`, `contributorUserIds text[] default '{}'`.
+- Digests (`world-digests.ts:520`) must count `lastChangedAt` and contributors, or they miss late co-authors.
+- **Restore** writes the version as a new change, so the replaced text stays in history. Section bodies are only digests in the display data (`record-snapshot.ts:1885`), so Restore reads them from the next later entry's restore data, or from the current record.
+- **Side effect:** undoing a rename is refused once a linked text changes (`:1886`). Autosave makes that more common.
+
+**Other effects.** References reindex on each save. Wiki refresh currently waits 500 ms (`wiki-revalidation.service.ts:23`); use 30 s for automatic saves and flush when the room closes. Each save also drops the world's visibility cache, so load-test this. Search needs no work now.
+
+## 5. Secret sections
+
+- **Only the owner and Authors/GMs join rooms.** Players never do, even for a text without sections, because a refusal would reveal that one exists. Players keep today's form and Save on their own characters; their saves reach the room through reconciliation.
+- **Autosave must not delete a section at once.** Deleting its row deletes who it was granted to (`section-writes.ts:47-49`), so Ctrl+Z two seconds later would lose the grants. Keep the row without its marker until the room closes, then delete it. `saveSections` needs an option for this, because it currently puts such markers back.
+- Grant counts stay out of the shared document.
+- Browser copies hold secret text. Delete them on sign-out and when access is refused.
+
+## 6. Blue/green
+
+- Correctness never depends on one process: saves merge under the record lock.
+- `live-slot` changes before `traffic-slot`, by up to 30 s. An old slot that stops being live waits 45 s, saves its rooms, closes sockets with "service restart", and refuses joins. Clients reconnect with random delay. A reverted switch cancels the timer.
+- During the overlap, text syncs between slots at each save; cursors don't.
+- `shutDown` gains a first step: save rooms, close sockets, then `server.close`.
+- `/v1/health` reports open rooms. No Caddy change is expected.
+
+## 7. Offline and stale clients
+
+- `y-indexeddb` keeps the document per user, record and field. Reconnecting merges it.
+- **Different `epoch`:** merging would duplicate the text. Show the kept copy as a recovered draft instead.
+- **Different `schemaVersion`:** refuse and ask for a reload, because an old client can delete content its schema doesn't know.
+- Access lost while offline: say so and offer to copy the unsent text before clearing it.
+- 0.16 drafts in local storage are offered once through `RestoredDraftNote`.
+- A 0.16 tab left open can still overwrite a whole lore or entity text. History keeps the replaced text.
+
+## 8. Records
+
+- **Presence and refresh** use the same socket, with an authors-only room per record. The docs planned SSE for updates (`docs/API_REFERENCE.md:1836`); I reject it because these pages already need a socket for presence. Update the docs.
+- `afterCommit` publishes the changed records on Redis. Pages refetch, but an open form keeps its values.
+- **Same-value conflict.** Forms send `expected`: the opening value of each changed field. The server compares under the lock. If the stored value matches neither the opening nor the new value, it returns 409 with field, their value, who and when, and saves nothing. Choosing "Save my 16" resends with the new expected value.
+- Custom fields already merge by key (`entities.service.ts:665-706`), so forms must send only the keys they changed. MCP omits `expected` and behaves as today.
+- Apply it in `useSectionEdit`, the event sheet, relationships and the style guide.
+
+## 9. Seats
+
+- Replace `TEAM_PLAN_AVAILABLE`. `includesAuthors` comes from the account's **actual** plan (`accountPlan`), never the "everyone is Team" fallback. Seat total is always `seats - 1`. With billing off, only complimentary Team accounts qualify.
+- Authors who join are never grandfathered, and `recordBillingStart` skips authors. Existing grandfathered authors stay uncounted.
+- **Billing on:** add monthly and yearly Team seat prices as an optional pair, so the current all-or-nothing Stripe settings still start. Extend `stripe-subscription.ts:71` (always Pro today), Team checkout and Pro→Team. Add `setSeats`, modeled on `setStorageAddon`: more seats apply once paid; fewer are refused below seats in use.
+- **Billing off:** show "2 of 3 seats used, complimentary" with no price or seat buttons.
+- Members page: extend `members-panel.tsx`. Invite and remove already exist.
+
+## 10. Migrations, flag, dependencies
+
+**Migrations (expand only):**
+
+1. `text_documents`.
+2. Ledger columns, nullable or with a default, with the usual 5-second lock timeout.
+
+A daily maintenance job deletes documents whose record is gone. After a rollback, 0.16 ignores the table and reconciliation catches up later.
+
+**Flag: `CO_EDITING_ENABLED`, off by default.** Turn it on after 0.16 drains; it is also the off switch. While off, texts use today's form. Seats don't depend on it.
+
+**Dependencies (pin exactly):**
+
+| Package                                                                       | Reason                                                  |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `yjs`, `y-protocols`                                                          | Merging and presence                                    |
+| `@tiptap/extension-collaboration`, `-collaboration-caret`, `@tiptap/y-tiptap` | Editor binding; the extensions must match TipTap 3.34.0 |
+| `@hocuspocus/server`, `/provider`, `ws`                                       | Transport                                               |
+| `y-indexeddb`                                                                 | Offline copy                                            |
+
+## 11. Tests
+
+- **Round trip:** all fixtures, plus random concurrent edits.
+- **Integration, two API instances on one database:** simultaneous edits; an MCP edit, undo and rename during typing; a crash before saving; a switch and a revert.
+- **Access:** wrong origin, expired or reused ticket, player refused, removal mid-session closes the socket, no section text in any player response (extend `canary-leak.spec.ts`).
+- **History:** one entry for two people; a new entry after an outside change; export after an extended sitting; Restore with sections; grants survive delete then undo.
+- **Conflicts:** same field, different fields, same new value.
+- **Seats:** billing off with no plan, Pro, and complimentary Team; two people accepting the last seat; billing start.
+- **Browser:** two sessions, going offline, keyboard and screen-reader status.
+
+## 12. Work packages
+
+| WP  | Work                                      | Owns                                                                                                  | After                |
+| --- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------- |
+| 0   | Round-trip spike, then shared package     | `packages/rich-text`, `web/components/rich-text/{schema,markdown,secret-sections}.ts`                 | none                 |
+| 1   | Seats and Team billing                    | `api/billing`, `api/members`, `web/components/members`, `web/components/billing`                      | none                 |
+| 2   | Sittings, Restore, digests, change events | `api/audit`, `api/notifications`, history UI, ledger migration                                        | none                 |
+| 3   | Socket, tickets, revocation, draining     | new `api/collab`, `shutdown.ts`, `main.ts`, `queue-worker-gate.ts`                                    | none                 |
+| 4   | Document storage, reconcile, `writeText`  | `api/collab/documents`, `api/sections`, `writeText` in the three services, `text_documents` migration | 0, 2, 3              |
+| 5   | Co-editor, offline, status, "Here now"    | `rich-text-editor.tsx`, new `web/components/co-editing`, text pages                                   | 0, 3; finish after 4 |
+| 6   | Record presence, refresh, conflicts       | `section-edit.tsx`, update DTOs and field checks                                                      | 2, 3, 4              |
+| 7   | Load test, docs, release                  | docs, changelog, roadmap, What's New                                                                  | all                  |
+
+WP0–3 can run in parallel. WP4 and WP6 both edit the entity service, so run them in order. WP1 adds one call to WP3's `access-changed` publisher; agree on its signature first. Only one package at a time should edit `schema.prisma`.
+
+## Scope decisions
+
+- Players keep the form with a Save button for their own characters.
+- When a complimentary Team plan ends while billing is off, authors who already joined keep editing, and the owner can't invite more.
+- Short texts inside a form with other fields, such as an event's description, keep the form's Save button.
+- Readers see each saved version of a co-edited text at once.
+
+## Verified and assumed
+
+**Verified by reading:** everything cited to a file, plus: no Yjs or Hocuspocus in the lockfile, and one API process per slot.
+
+**Assumed, to check:**
+
+- Hocuspocus's hooks fit this design and it works with this Node and Nest version.
+- TipTap collaboration packages exist at 3.34.0.
+- Cloudflare WebSockets are on for the zone, and the tunnel and Caddy pass upgrades and keep them open across a file switch.
+- Production cookies and origins match the documented setup.
+- The 2 s, 10 s, 30 min, 4 h and 45 s values are starting points to tune.
