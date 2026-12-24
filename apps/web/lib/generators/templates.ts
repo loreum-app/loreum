@@ -20,7 +20,7 @@ export function linePart(
       const list = typeof lines === "function" ? lines(context) : lines;
       const line = random.pick(list);
       const words = { ...wordsFor(settingOf(options), random), ...own };
-      return { text: sentence(fill(line, words, random)) };
+      return { text: sentence(fill(line, words, random)), line };
     },
   };
 }

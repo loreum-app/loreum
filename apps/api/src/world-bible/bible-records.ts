@@ -35,7 +35,7 @@ import type {
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { galleryInclude } from "../images/gallery-view";
 import { infoboxOf } from "../lore/infobox";
-import { contentsOf, contentsShownTo } from "../maps/map-contents";
+import { pinsShownTo } from "../maps/map-contents";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   openEraEnd,
@@ -258,8 +258,16 @@ export class BibleRecords {
         ...(without.has("notes")
           ? []
           : [{ field: "notes", label: "Notes", text: row.notes }]),
-        // Redacted for everyone but authors and a character's own player.
-        { field: "secrets", label: "Secrets", text: row.secrets, secret: true },
+        // Redacted for everyone but authors and a character's own player. The
+        // id says whose secrets they are, so that redact lets that player's
+        // copy keep them when it reads the finished chapter.
+        {
+          id: row.id,
+          field: "secrets",
+          label: "Secrets",
+          text: row.secrets,
+          secret: true,
+        },
         {
           field: "voiceNotes",
           label: "Voice notes",
@@ -523,38 +531,52 @@ export class BibleRecords {
         },
       }),
     );
-    const records: WorldBibleRecord[] = [];
-    for (const row of rows) {
-      const { pins } = contentsShownTo(
-        reader,
-        await contentsOf(this.prisma, { projectId: project.id, id: row.id }),
-      );
-      records.push({
-        id: row.id,
-        name: row.name,
-        line: null,
-        facts: factsOf([["Map of", linkTo(row.location)]]),
-        texts: [],
-        pictures:
-          pictures === "none" || !row.imageId
-            ? []
-            : [
-                {
-                  url: this.imageUrls.urlFor(row.imageId),
-                  caption: null,
-                  width: row.width,
-                  height: row.height,
-                },
-              ],
-        pins: pins.map(({ entityId, name, x, y }) => ({
-          id: entityId,
-          name,
-          x,
-          y,
-        })),
-      });
+    const pins = await this.pinsOf(
+      rows.map((row) => row.id),
+      reader,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      line: null,
+      facts: factsOf([["Map of", linkTo(row.location)]]),
+      texts: [],
+      pictures:
+        pictures === "none" || !row.imageId
+          ? []
+          : [
+              {
+                url: this.imageUrls.urlFor(row.imageId),
+                caption: null,
+                width: row.width,
+                height: row.height,
+              },
+            ],
+      pins: pins.get(row.id) ?? [],
+    }));
+  }
+
+  /** The places a reader sees on each of these maps, by the names shown. */
+  private async pinsOf(
+    mapIds: string[],
+    reader: Visibility,
+  ): Promise<Map<string, NonNullable<WorldBibleRecord["pins"]>>> {
+    const placements = await reader.redact(
+      await this.prisma.mapPlacement.findMany({
+        where: { mapId: { in: mapIds }, ...pinsShownTo(reader) },
+        select: { mapId: true, x: true, y: true, entity: linkSelect },
+      }),
+    );
+    const byMap = new Map<string, NonNullable<WorldBibleRecord["pins"]>>();
+    for (const { mapId, x, y, entity } of placements) {
+      byMap.set(mapId, [...(byMap.get(mapId) ?? []), { ...entity, x, y }]);
     }
-    return records;
+    for (const pins of byMap.values()) {
+      pins.sort(
+        (a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1),
+      );
+    }
+    return byMap;
   }
 
   private async plotlineRecords(

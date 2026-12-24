@@ -1,3 +1,4 @@
+import { drawName } from "./names";
 import { SETTING_OPTION, settingOf, wordsFor } from "./settings";
 import { linePart } from "./templates";
 import { fill, sentence, titleCase } from "./text";
@@ -13,6 +14,13 @@ const GOALS: Record<Kind, readonly string[]> = {
     "reach {site} and bring back {thing} before {authority} does",
     "steal {thing} back from {authority}",
     "find both halves of {thing}, one of them at {site}",
+    "find {thing} before {crew} works out what it is",
+    "buy {thing} from {name}, who does not want to sell",
+    "search {site} for any trace of {thing}",
+    "win {thing} from {crew} at their own game",
+    "learn which of three copies is {thing}",
+    "bring {thing} up from beneath {site}",
+    "follow {name} to wherever {thing} is hidden",
   ],
   rescue: [
     "bring {person} home from {site}",
@@ -20,6 +28,13 @@ const GOALS: Record<Kind, readonly string[]> = {
     "get {person} out of {site} before {authority} gives up looking",
     "find the travelers who vanished near {site}",
     "trade {thing} to {crew} for the life of {name}",
+    "reach {name}, who is trapped at {site}",
+    "smuggle {person} away from {authority}",
+    "persuade {name} to leave {crew}",
+    "find {person} last seen on the way to {site}",
+    "get everyone out of {site} before {danger} reaches it",
+    "bring back {name}, who does not remember leaving",
+    "exchange places with {person} held at {site}",
   ],
   solve: [
     "find out who took {thing} from {site}",
@@ -27,6 +42,13 @@ const GOALS: Record<Kind, readonly string[]> = {
     "discover who is helping {crew}",
     "find out what really happened to {name} at {site}",
     "prove that {authority} knew about {thing}",
+    "find out who is writing letters in the name of {name}",
+    "learn what {crew} buried at {site}",
+    "find out where the {goods} from {site} went",
+    "work out which story about {event} is true",
+    "find out why {name} confessed",
+    "discover what {authority} keeps at {site}",
+    "follow the one person who saw {thing} last",
   ],
   protect: [
     "hold {site} until help arrives",
@@ -34,6 +56,13 @@ const GOALS: Record<Kind, readonly string[]> = {
     "keep {thing} out of the hands of {crew}",
     "defend {site} from {danger}",
     "protect {person} who saw too much at {site}",
+    "keep {name} alive until the hearing",
+    "hide {thing} from {authority}",
+    "stand guard over {site} for one night",
+    "keep the peace between {crew} and {authority}",
+    "watch over a shipment of {goods} bound for {site}",
+    "make {site} safe before people return to it",
+    "stop anyone from learning where {name} is",
   ],
   deliver: [
     "carry {thing} to {site} without opening it",
@@ -41,6 +70,13 @@ const GOALS: Record<Kind, readonly string[]> = {
     "deliver a message from {name} to {authority}",
     "escort {person} to {site} and back",
     "return {thing} to {site}, where it belongs",
+    "bring a warning to {name} before {crew} arrives",
+    "carry {goods} through {site} without being searched",
+    "take {name} to {site} and ask no questions",
+    "deliver {thing} to {person} and wait for an answer",
+    "bring an apology from {authority} to {name}",
+    "move {thing} out of {site} in a single night",
+    "lead a group of strangers past {danger}",
   ],
   stop: [
     "stop {crew} from reaching {site}",
@@ -48,6 +84,13 @@ const GOALS: Record<Kind, readonly string[]> = {
     "break the deal between {crew} and {authority}",
     "destroy {thing} before anyone can use it",
     "bring {name} to justice for {event}",
+    "talk {name} out of going to {site}",
+    "close {site} for good",
+    "prevent {event} from happening a second time",
+    "turn {crew} against the person who pays them",
+    "spoil a sale of {goods} without being noticed",
+    "keep {authority} from tearing down {site}",
+    "undo what {name} did with {thing}",
   ],
 };
 const KINDS = Object.keys(GOALS) as Kind[];
@@ -66,6 +109,16 @@ const TITLES = {
     "A home for {it}",
     "The last owner of {it}",
     "Nobody wants {it}",
+    "{it} must not break",
+    "Two claims on {it}",
+    "One look at {it}",
+    "What {it} costs",
+    "Borrowing {it}",
+    "The keeper of {it}",
+    "Too late for {it}",
+    "A copy of {it}",
+    "Finders of {it}",
+    "The truth about {it}",
   ],
   site: [
     "The road to {it}",
@@ -79,6 +132,16 @@ const TITLES = {
     "The long way to {it}",
     "A light at {it}",
     "First through {it}",
+    "Nobody sleeps at {it}",
+    "The other side of {it}",
+    "Lost near {it}",
+    "A key to {it}",
+    "Rain over {it}",
+    "Three days from {it}",
+    "The keeper of the road to {it}",
+    "Good company at {it}",
+    "Before anyone reaches {it}",
+    "What is left of {it}",
   ],
   name: [
     "Looking for {it}",
@@ -92,6 +155,16 @@ const TITLES = {
     "{it} was here",
     "The case against {it}",
     "Good news for {it}",
+    "{it} owes a favor",
+    "The return of {it}",
+    "Waiting on {it}",
+    "A letter for {it}",
+    "Not without {it}",
+    "The trouble {it} left",
+    "{it} says no",
+    "Everyone knows {it}",
+    "A chair beside {it}",
+    "The last word from {it}",
   ],
   none: [
     "Old promises",
@@ -106,6 +179,16 @@ const TITLES = {
     "The honest thing to do",
     "Bad weather, good company",
     "What the river brought",
+    "The long way home",
+    "An honest mistake",
+    "Someone else's trouble",
+    "Two sides of a door",
+    "The first to leave",
+    "A favor returned",
+    "Under a borrowed name",
+    "Late for supper",
+    "A small matter",
+    "The other half of the story",
   ],
 };
 type Subject = keyof typeof TITLES;
@@ -144,10 +227,13 @@ export const questGenerator: Generator = {
       write: ({ random, followed }) => {
         const subjects = TITLE_SUBJECTS.filter((key) => followed[key]);
         const subject = subjects.length > 0 ? random.pick(subjects) : "none";
-        const title = random.pick(TITLES[subject]);
-        return {
-          text: titleCase(title.replace("{it}", followed[subject] ?? "")),
-        };
+        const draw = () =>
+          titleCase(
+            random
+              .pick(TITLES[subject])
+              .replace("{it}", followed[subject] ?? ""),
+          );
+        return { text: drawName(draw) };
       },
     },
     {
@@ -162,7 +248,7 @@ export const questGenerator: Generator = {
           facts[key] = fill(blank, words, random);
           return facts[key];
         });
-        return { text: sentence(text), facts };
+        return { text: sentence(text), line: goal, facts };
       },
     },
     linePart({ key: "giver", label: "Who asks" }, [
@@ -172,7 +258,7 @@ export const questGenerator: Generator = {
       "a letter signed by {name}, who died last year",
       "{person} who offers far too much money",
       "{name}, who would go alone if nobody helped",
-      "a child with a handful of {goods}",
+      "a stranger with a handful of {goods}",
       "{authority}, in public, so that it is hard to refuse",
       "{person} who failed at the same task once",
       "{name}, who won't look anyone in the eye",
@@ -180,6 +266,16 @@ export const questGenerator: Generator = {
       "{crew}, who can't be seen doing it themselves",
       "an old friend who has never asked for anything",
       "{person} who has mistaken the heroes for someone else",
+      "{name}, who has already paid and will not take it back",
+      "a message in a bottle, two years old",
+      "{person} who swears it will only take an hour",
+      "{name}, on behalf of a friend who may not exist",
+      "the last member of {crew}",
+      "{authority}, very quietly, through {person}",
+      "{name}, who saved one of the heroes once",
+      "{person} with a map and no explanation",
+      "a voice on the other side of a locked door",
+      "{name}, who will ask {crew} next",
     ]),
     linePart({ key: "obstacle", label: "In the way" }, [
       "{danger}",
@@ -196,6 +292,16 @@ export const questGenerator: Generator = {
       "getting in takes {goods}, and there is none left",
       "{danger}, but only for those who come armed",
       "the place is full of people who need help first",
+      "{crew} controls the way out, though not the way in",
+      "the weather, which closes the route by evening",
+      "an honest guard who can't be bribed",
+      "{person} who is trying to help and making it worse",
+      "a promise that one of the heroes made to {name}",
+      "{authority} wants every step written down",
+      "a locked door, and a key that {name} threw away",
+      "two sides that both think the heroes work for the other",
+      "it has to be done without {name} finding out",
+      "nobody will say aloud what everyone is afraid of",
     ]),
     linePart({ key: "twist", label: "Twist", secret: true }, [
       "the person who asked is behind it",
@@ -212,6 +318,16 @@ export const questGenerator: Generator = {
       "the payment was stolen from the people being helped",
       "the villain asks for help, and means it",
       "the quest was a test set by {authority}",
+      "{name} is related to one of the heroes",
+      "{crew} was hired to make the heroes look good",
+      "it is already too late, and everyone involved knew",
+      "the thing everyone wants is worthless, and {person} can prove it",
+      "the one who asked has been replaced by somebody else",
+      "{authority} and {crew} are led by the same person",
+      "the danger is real, but the date is wrong",
+      "{name} did it to protect {person}",
+      "the way home closes behind them",
+      "someone on the heroes' side made it possible",
     ]),
     linePart({ key: "choice", label: "Choice" }, [
       "tell the truth and ruin {person}, or keep quiet and let {authority} win",
@@ -226,6 +342,16 @@ export const questGenerator: Generator = {
       "forgive {name} or let the crowd decide",
       "share what they learned about {event}, or bury it again",
       "stay to rebuild {site}, or follow the trail while it is fresh",
+      "trust {name} a second time, or go on without a guide",
+      "keep {thing} safe or use it once",
+      "believe {person} or believe the evidence",
+      "return a stolen load of {goods}, or hand it out to people who need it",
+      "let {crew} go home, or make an example of them",
+      "take the blame, or let {name} take it",
+      "warn {site} and lose the surprise, or strike first and say sorry later",
+      "accept help from {authority} and the price that comes with it",
+      "finish the job, or ask what it is really for",
+      "let {person} choose, knowing what the choice will be",
     ]),
     linePart({ key: "reward", label: "Reward" }, [
       "a fair amount of {goods}, counted twice",
@@ -240,6 +366,16 @@ export const questGenerator: Generator = {
       "a debt forgiven that the heroes did not know they had",
       "a name, and where to find its owner",
       "the respect of {crew}, which may be a problem",
+      "a share in {site}, small but legal",
+      "a letter that opens one door held by {authority}",
+      "enough {goods} for a long journey",
+      "a story worth free drinks for a year",
+      "one honest answer from {name}",
+      "the use of a boat, no questions asked",
+      "a map with one place marked on it",
+      "a warning about {crew}, which turns out to be worth more than money",
+      "a tool made for the job, and theirs to keep",
+      "their names carved somewhere at {site}",
     ]),
     linePart({ key: "stakes", label: "If nobody does it" }, [
       "{authority} blames {person}, and the punishment is quick",
@@ -254,6 +390,16 @@ export const questGenerator: Generator = {
       "{authority} and {crew} settle it with violence",
       "everyone agrees to forget it, except {person}",
       "the lie about {event} becomes the official history",
+      "{name} has to pay, and can't",
+      "the way to {site} closes for a generation",
+      "{crew} takes the credit for what goes right",
+      "another town learns the hard way about {danger}",
+      "{person} tries alone, and very nearly manages it",
+      "the price of {goods} doubles, and then doubles again",
+      "{authority} sends someone less patient",
+      "the last person who knows how to stop it leaves",
+      "an old quarrel becomes a feud",
+      "{thing} ends up with whoever wants it most",
     ]),
   ],
   targets: ["QUEST", "LORE"],

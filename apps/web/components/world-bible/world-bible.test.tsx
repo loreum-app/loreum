@@ -9,11 +9,17 @@ import type {
 import { api } from "@/lib/api";
 import { MembershipProvider } from "@/lib/membership-context";
 import { ProjectProvider } from "@/lib/project-context";
+import { loadPictures } from "@/lib/world-bible";
 import { WorldBible } from "./world-bible";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: vi.fn(),
+}));
+
+vi.mock("@/lib/world-bible", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/world-bible")>()),
+  loadPictures: vi.fn().mockResolvedValue(0),
 }));
 
 const PROJECT = {
@@ -47,6 +53,7 @@ function bible(records: WorldBibleRecord[], rest: Partial<Bible> = {}): Bible {
     total: records.length,
     part: 1,
     parts: 1,
+    contents: "first",
     outline: [
       { title: "Characters", count: records.length, firstPart: 1, lastPart: 1 },
     ],
@@ -181,5 +188,69 @@ describe("World bible", () => {
 
     await vi.waitFor(() => expect(requests()).toHaveLength(2));
     expect(requests()[1]).toMatchObject({ part: "2" });
+  });
+
+  it("starts the parts again when the world changed between two of them", async () => {
+    const part = (rest: Partial<Bible>) =>
+      bible([record("orla", "Orla Venn")], { total: 251, parts: 2, ...rest });
+    vi.mocked(api).mockResolvedValue(part({}));
+    show();
+    await page();
+    vi.mocked(api).mockResolvedValue(part({ part: 2, contents: "second" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next part" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The world changed after you opened the first part",
+    );
+    const print = screen.getByRole("button", { name: "Print or save as PDF" });
+    expect(print).toBeDisabled();
+
+    vi.mocked(api).mockResolvedValue(part({ contents: "second" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+
+    await vi.waitFor(() => expect(print).toBeEnabled());
+    expect(requests().at(-1)).toMatchObject({ part: "1" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("asks before it prints pages with a picture missing", async () => {
+    vi.mocked(loadPictures).mockResolvedValueOnce(1);
+    vi.mocked(api).mockResolvedValue(bible([record("orla", "Orla Venn")]));
+    show();
+    await page();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Print or save as PDF" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "1 picture couldn't be loaded, so nothing was printed.",
+    );
+    expect(window.print).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Print without it" }));
+    expect(window.print).toHaveBeenCalledOnce();
+  });
+
+  it("shows two chapters that have the same title", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const chapter = (id: string, name: string) => ({
+      title: "Ships",
+      records: [record(id, name)],
+    });
+    const outline = { title: "Ships", count: 1, firstPart: 1, lastPart: 1 };
+    vi.mocked(api).mockResolvedValue(
+      bible([], {
+        total: 2,
+        parts: 2,
+        outline: [outline, outline],
+        chapters: [chapter("gull", "The Gull"), chapter("tern", "The Tern")],
+      }),
+    );
+    show();
+    const shown = await page();
+
+    expect(within(shown).getAllByRole("heading", { level: 2 })).toHaveLength(4);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });

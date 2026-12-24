@@ -14,7 +14,7 @@ import {
 } from "@loreum/ui/select";
 import { SignalPanel } from "@/components/signal-panel";
 import { useAuth } from "@/lib/auth-context";
-import { generatorAt } from "@/lib/generators";
+import { CURRENT_VERSION, generatorAt } from "@/lib/generators";
 import {
   ADD_PARAM,
   generate,
@@ -27,6 +27,9 @@ import {
 } from "@/lib/generators/result";
 import type { Generator } from "@/lib/generators/types";
 import { AddToWorldDialog } from "./add-to-world-dialog";
+
+/** How many earlier results a new line is kept different from. */
+const REMEMBERED = 20;
 
 interface GeneratorToolProps {
   slug: string;
@@ -41,11 +44,15 @@ export function GeneratorTool({
   initial,
   initialAdd,
 }: GeneratorToolProps) {
-  const generator = generatorAt(slug)!;
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const [choices, setChoices] = useState(initial);
   const [earlier, setEarlier] = useState<Choices[]>([]);
+  // Unlike `earlier`, this keeps what was shown before going back.
+  const [recent, setRecent] = useState<Choices[]>([]);
+  const [announcement, setAnnouncement] = useState("");
+  // A shared result keeps the word lists it was made from.
+  const generator = generatorAt(slug, choices.version)!;
   const parts = generate(generator, choices);
   const path = resultPath(generator, choices);
 
@@ -59,15 +66,37 @@ export function GeneratorTool({
     window.history.replaceState(null, "", path);
   }, [path]);
 
-  const show = (next: Choices) => {
+  const show = (next: Choices, changed?: string) => {
     setEarlier((list) => [...list, choices]);
+    setRecent((list) => [...list, choices].slice(-REMEMBERED));
     setChoices(next);
+    announce(next, changed);
   };
+  /** Reads out the line that changed, or the name of a new result. */
+  const announce = (next: Choices, changed?: string) => {
+    const lines = generate(generatorAt(slug, next.version)!, next);
+    const line = lines.find(({ part }) => part.key === changed);
+    if (line) setAnnouncement(`${line.part.label}: ${line.text}`);
+    else if (generator.nameList)
+      setAnnouncement(`New names: ${lines[0]!.text} and others`);
+    else setAnnouncement(`New ${generator.noun}: ${lines[0]!.text}`);
+  };
+  const showNew = (options: Choices["options"]) =>
+    show(
+      newResult(generatorAt(slug)!, { version: CURRENT_VERSION, options }, [
+        ...recent,
+        choices,
+      ]),
+    );
   const goBack = () => {
     const last = earlier.at(-1);
     if (!last) return;
     setEarlier(earlier.slice(0, -1));
+    setRecent((list) => [...list, choices].slice(-REMEMBERED));
     setChoices(last);
+    setAnnouncement(
+      `Back to ${generate(generatorAt(slug, last.version)!, last)[0]!.text}`,
+    );
   };
 
   const add = (key: string) => {
@@ -90,13 +119,7 @@ export function GeneratorTool({
               items={option.choices}
               value={choices.options[option.key]}
               onValueChange={(value) =>
-                value &&
-                show(
-                  newResult(generator, {
-                    ...choices.options,
-                    [option.key]: value,
-                  }),
-                )
+                value && showNew({ ...choices.options, [option.key]: value })
               }
             >
               <SelectTrigger id={`option-${option.key}`} className="w-full">
@@ -113,10 +136,7 @@ export function GeneratorTool({
           </div>
         ))}
         <div className="flex gap-2">
-          <Button
-            className="flex-1"
-            onClick={() => show(newResult(generator, choices.options))}
-          >
+          <Button className="flex-1" onClick={() => showNew(choices.options)}>
             <RefreshCw aria-hidden />
             New {generator.noun}
           </Button>
@@ -138,7 +158,9 @@ export function GeneratorTool({
           <Result
             generator={generator}
             parts={parts}
-            onReroll={(key) => show(rerollPart(generator, choices, key))}
+            onReroll={(key) =>
+              show(rerollPart(generator, choices, key, recent), key)
+            }
             onAdd={authLoading ? null : add}
           />
         </SignalPanel>
@@ -149,13 +171,20 @@ export function GeneratorTool({
               Add to a world
             </Button>
           )}
-          <CopyButton label="Copy text" icon={Copy}>
+          <CopyButton label="Copy text" icon={Copy} onOutcome={setAnnouncement}>
             {() => toText(generator, parts)}
           </CopyButton>
-          <CopyButton label="Copy link" icon={Link2}>
+          <CopyButton
+            label="Copy link"
+            icon={Link2}
+            onOutcome={setAnnouncement}
+          >
             {() => window.location.origin + path}
           </CopyButton>
         </div>
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
         {!user && !authLoading && (
           <p className="mt-3 text-sm text-muted-foreground">
             You need an account to add{" "}
@@ -196,7 +225,7 @@ function Result({
 }) {
   if (generator.nameList) {
     return (
-      <ul aria-live="polite" className="divide-y">
+      <ul className="divide-y">
         {parts.map(({ part, text }) => (
           <li
             key={part.key}
@@ -221,7 +250,7 @@ function Result({
   }
   const [name, ...rest] = parts;
   return (
-    <div aria-live="polite">
+    <div>
       <div className="flex items-start gap-2 border-b py-4 pl-4 pr-2 sm:pl-6">
         <h2 className="flex-1 text-2xl tracking-[-0.03em] text-balance sm:text-3xl">
           {name!.text}
@@ -240,14 +269,16 @@ function Result({
             <dt className="text-sm text-muted-foreground sm:pt-1.5">
               {part.label}
             </dt>
-            <dd className="col-start-1 leading-relaxed sm:col-start-2 sm:pt-1">
-              {text}
-            </dd>
-            <dd className="col-start-2 row-span-2 row-start-1 sm:col-start-3 sm:row-span-1">
-              <RerollButton
-                label={part.label}
-                onClick={() => onReroll(part.key)}
-              />
+            <dd className="contents">
+              <span className="col-start-1 leading-relaxed sm:col-start-2 sm:pt-1">
+                {text}
+              </span>
+              <span className="col-start-2 row-span-2 row-start-1 sm:col-start-3 sm:row-span-1">
+                <RerollButton
+                  label={part.label}
+                  onClick={() => onReroll(part.key)}
+                />
+              </span>
             </dd>
           </div>
         ))}
@@ -279,10 +310,13 @@ function RerollButton({
 function CopyButton({
   label,
   icon: Icon,
+  onOutcome,
   children: text,
 }: {
   label: string;
   icon: typeof Copy;
+  /** Told whether it was copied, to read it out. */
+  onOutcome: (outcome: string) => void;
   /** Read when the button is pressed. */
   children: () => string;
 }) {
@@ -291,10 +325,16 @@ function CopyButton({
     try {
       await navigator.clipboard.writeText(text());
       setState("copied");
+      onOutcome("Copied");
     } catch {
       setState("failed");
+      onOutcome("Couldn't copy");
     }
-    setTimeout(() => setState("ready"), 1600);
+    // Emptied so that copying again is read out again.
+    setTimeout(() => {
+      setState("ready");
+      onOutcome("");
+    }, 1600);
   };
   return (
     <Button variant="outline" onClick={copy}>

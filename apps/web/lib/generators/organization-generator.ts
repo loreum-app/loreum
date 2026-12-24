@@ -1,21 +1,25 @@
+import { drawName } from "./names";
 import { SETTING_OPTION, inventedName, settingOf } from "./settings";
 import { linePart, linesOf } from "./templates";
 import { titleCase } from "./text";
 import type { Generator } from "./types";
 
+/**
+ * Kinds of group, without words that armies, parties, and extremist groups
+ * are named with, such as legion, guard, front, and league.
+ */
 const NOUNS: Record<string, readonly string[]> = {
   trade: [
     "company",
-    "guild",
     "exchange",
     "cooperative",
     "partnership",
     "traders",
     "brokers",
     "carriers",
+    "trading house",
   ],
   order: [
-    "order",
     "fellowship",
     "vigil",
     "chapter",
@@ -23,26 +27,27 @@ const NOUNS: Record<string, readonly string[]> = {
     "keepers",
     "choir",
     "covenant",
+    "sanctuary",
   ],
   crime: [
     "ring",
     "crew",
-    "hand",
     "collectors",
     "night market",
     "cousins",
     "syndicate",
-    "knives",
+    "borrowers",
+    "back room",
   ],
   power: [
     "council",
-    "guard",
     "assembly",
-    "legion",
     "wardens",
     "office",
-    "league",
     "tribunal",
+    "garrison",
+    "ministry",
+    "stewards",
   ],
   learning: [
     "society",
@@ -64,6 +69,14 @@ const PURPOSES: Record<string, readonly string[]> = {
     "to move {goods} faster than {authority} can tax it",
     "to break {authority}'s hold on {goods}",
     "to find new markets beyond {site}",
+    "to be the only honest scale between here and {site}",
+    "to buy {goods} from people nobody else will deal with",
+    "to keep {crew} out of the trade in {goods}",
+    "to rebuild the roads that {event} destroyed",
+    "to sell {authority} everything, on credit",
+    "to make sure no buyer ever meets a seller",
+    "to bring {thing} to auction one day",
+    "to pay fair wages and still outlast its rivals",
   ],
   order: [
     "to guard {thing} until it is needed",
@@ -72,6 +85,14 @@ const PURPOSES: Record<string, readonly string[]> = {
     "to keep a watch at {site}",
     "to carry out the last wish of {name}",
     "to forgive debts that nobody else will",
+    "to remember everyone lost in {event} by name",
+    "to keep one lamp lit for travelers to {site}",
+    "to live by a promise made to {name}",
+    "to keep {thing} from ever being used again",
+    "to stand between {crew} and anyone they threaten",
+    "to find the words that {name} never wrote down",
+    "to walk to {site} once in every lifetime",
+    "to wait, patiently, for something they won't describe",
   ],
   crime: [
     "to steal from {authority} and get invited back",
@@ -80,6 +101,14 @@ const PURPOSES: Record<string, readonly string[]> = {
     "to own every debt in the city",
     "to recover {thing}, which they consider theirs",
     "to run the trade in {goods} that {authority} pretends not to see",
+    "to make {event} profitable",
+    "to rob only people who have robbed others",
+    "to put one of their own inside {authority}",
+    "to forge papers good enough for {authority}",
+    "to win back {site}, where they started",
+    "to take a small cut of everything and a large cut of {goods}",
+    "to make {name} pay for an old insult",
+    "to retire rich, all of them, on the same day",
   ],
   power: [
     "to keep order after {event}",
@@ -88,6 +117,14 @@ const PURPOSES: Record<string, readonly string[]> = {
     "to collect what is owed to {authority}",
     "to unite people who agree only about {event}",
     "to decide who may enter {site}",
+    "to keep {crew} from the gates",
+    "to share out {goods} fairly, or at least loudly",
+    "to finish what {authority} was too careful to start",
+    "to make sure nobody speaks of {event}",
+    "to hold the peace that {name} signed",
+    "to count everyone and everything, twice",
+    "to settle disputes before anyone reaches for a weapon",
+    "to look after {site} until its owners return",
   ],
   learning: [
     "to learn what really happened during {event}",
@@ -96,15 +133,23 @@ const PURPOSES: Record<string, readonly string[]> = {
     "to teach what {authority} has banned",
     "to predict the next disaster like {event}",
     "to collect every story about {name}",
+    "to find {site} on a map older than {event}",
+    "to prove that {thing} is not what people think",
+    "to copy every book before it is lost",
+    "to cure whatever came after {event}",
+    "to teach anyone who can carry {goods} up the stairs",
+    "to settle whether {name} ever existed",
+    "to measure everything, and argue about the results",
+    "to open {thing} without breaking it",
   ],
 };
 
 const ADJECTIVES =
-  "amber ashen brass broken burning copper crooked crimson distant drowned eleventh empty even first folded gilded gray hidden honest iron last long narrow ninth open pale patient quiet scarlet second silent silver sleepless tidal twofold unbroken unseen upright veiled white wandering".split(
+  "borrowed careful crooked distant drowsy eleventh fallow folded honest humble leaning mended modest narrow ninth outer patient quiet reluctant rented salted seventh slanted sleepless spare steady stubborn tidal tilted twofold uncounted unhurried unpaid unsigned upright wandering watchful weathered winding".split(
     " ",
   );
 const EMBLEMS =
-  "anchor arrow bell bridge candle compass crown door feather flame gate hammer harvest heron key ladder lantern ledger lens mask mirror moth needle oar river road scale seal shore spiral star thread threshold tide torch tower wheel".split(
+  "anchor anvil awning basket bell bridge candle canal compass door feather ferry gate harbor harvest hearth heron kettle key ladder lantern ledger lens loom mirror needle oar orchard parcel quill ropewalk seal shore spiral spoon thimble thread threshold umbrella weathervane".split(
     " ",
   );
 
@@ -137,19 +182,23 @@ export const organizationGenerator: Generator = {
       label: "Name",
       follows: "purpose",
       write: ({ random, options, followed }) => {
-        const noun = random.pick(linesOf(NOUNS, followed.kind));
-        const adjective = random.pick(ADJECTIVES);
-        const emblem = random.pick(EMBLEMS);
-        const plural = noun.endsWith("s");
-        const form = random.pick([
-          `the ${adjective} ${noun}`,
-          `the ${emblem} ${noun}`,
-          `the ${noun} of the ${adjective} ${emblem}`,
-          plural
-            ? `the ${adjective} ${emblem} ${noun}`
-            : `the ${inventedName(settingOf(options), random)} ${noun}`,
-        ]);
-        return { text: titleCase(form) };
+        const draw = () => {
+          const noun = random.pick(linesOf(NOUNS, followed.kind));
+          const adjective = random.pick(ADJECTIVES);
+          const emblem = random.pick(EMBLEMS);
+          const plural = noun.endsWith("s");
+          return titleCase(
+            random.pick([
+              `the ${adjective} ${noun}`,
+              `the ${emblem} ${noun}`,
+              `the ${noun} of the ${adjective} ${emblem}`,
+              plural
+                ? `the ${adjective} ${emblem} ${noun}`
+                : `the ${inventedName(settingOf(options), random)} ${noun}`,
+            ]),
+          );
+        };
+        return { text: drawName(draw) };
       },
     },
     {
@@ -160,11 +209,11 @@ export const organizationGenerator: Generator = {
         const kind = PURPOSES[options.kind!]
           ? options.kind!
           : random.pick(Object.keys(PURPOSES));
-        const { text } = linePart(
+        const { text, line } = linePart(
           { key: "purpose", label: "Purpose" },
           PURPOSES[kind]!,
         ).write(context);
-        return { text, facts: { kind } };
+        return { text, line, facts: { kind } };
       },
     },
     linePart({ key: "leader", label: "Leader" }, [
@@ -180,6 +229,16 @@ export const organizationGenerator: Generator = {
       "{name}, elected every year without an opponent",
       "{person}, and nobody outside is told",
       "{name}, who took over by paying everyone's debts",
+      "{name}, who has resigned twice and been refused",
+      "{person}, appointed by mistake and very good at it",
+      "{name} and {name}, who take turns and disagree in letters",
+      "{name}, the only founder still speaking to the others",
+      "someone who signs as {name}, though the handwriting changes",
+      "{name}, who came from {authority} and was never quite forgiven",
+      "{name}, whose first order was to close {site}",
+      "the oldest member present, which is usually {name}",
+      "{name}, who knows every member's birthday and every member's secret",
+      "{person}, standing in for {name} for the sixth year",
     ]),
     linePart(
       { key: "symbol", label: "Symbol" },
@@ -243,18 +302,38 @@ export const organizationGenerator: Generator = {
       "they place friends inside {authority} and wait",
       "a free meal for anyone who will listen",
       "they never break a contract, so read it twice",
+      "one person in every town, who owes them a favor",
+      "they pay in {goods}, always early",
+      "open doors, long tables, and careful listening",
+      "they ask three questions and act on the silence",
+      "nothing happens without a vote, and votes take weeks",
+      "they send the newest member first, to see what happens",
+      "rumors, started early and denied late",
+      "they work only at night and only near {site}",
+      "everything is done twice, by people who don't know about each other",
+      "they fix what {authority} ignores and send a bill",
     ]),
     linePart({ key: "rival", label: "Rival" }, [
       "{authority}, who created them and regrets it",
       "{crew}, over control of {site}",
       "a splinter group that left after {event}",
       "{authority}, though the leaders dine together",
-      "{crew}, who use the same symbol",
+      "{crew}, over a symbol they both use",
       "{name}, a former member with a long memory",
       "{authority}, over who owns {thing}",
       "their own younger members, who want to move faster",
-      "{crew}, who offer better pay",
+      "{crew}, over who pays better",
       "{person} who keeps winning in court",
+      "{name}, who was promised the leader's seat",
+      "{crew}, since a wedding that went badly",
+      "{authority}, over which of them copied the other",
+      "a newer group with the same purpose and better manners",
+      "{name}, who left with the only good map of {site}",
+      "{crew}, in public, though they trade {goods} in private",
+      "{authority}, over a form that nobody will sign",
+      "everyone who lost money after {event}",
+      "{person}, who is writing a book about them",
+      "nobody, now, and it is making them careless",
     ]),
     linePart({ key: "trouble", label: "Trouble inside" }, [
       "the money for {goods} is gone, and three people had the key",
@@ -267,6 +346,16 @@ export const organizationGenerator: Generator = {
       "their safest meeting place is now {site}, which is not safe",
       "nobody can find the founding agreement",
       "they have grown too large to stay secret",
+      "{name} has not come back from {site}, and two people know why",
+      "the newest members were all sent by {crew}",
+      "the leader has begun giving the same order twice",
+      "they are quietly running out of {goods}",
+      "someone voted against everything last month, and it was not a mistake",
+      "{name} wants to apologize for {event}, and the rest do not",
+      "the youngest members have never heard the true story",
+      "a friend of {authority} now keeps their records",
+      "the best of them are leaving, one at a time",
+      "they won, and nobody planned for that",
     ]),
     linePart({ key: "secret", label: "Secret", secret: true }, [
       "they caused {event}",
@@ -280,7 +369,15 @@ export const organizationGenerator: Generator = {
       "they have already made a deal with {crew}",
       "they plan to disband once {thing} is found",
       "the first members were all prisoners",
-      "they know when the next {goods} shortage will come, because they plan it",
+      "they know when {goods} will next run short, because they plan it",
+      "the founder's story was borrowed from {crew}",
+      "{name} was never a member, and they need it kept quiet",
+      "they have a second set of rules that only five people have read",
+      "{authority} asked them to fail, and they agreed",
+      "their symbol is a map to {site}",
+      "they saved everyone during {event} and are ashamed of how",
+      "half of the members are one large family",
+      "they have been waiting for someone to ask about {thing}",
     ]),
   ],
   targets: ["ORGANIZATION"],

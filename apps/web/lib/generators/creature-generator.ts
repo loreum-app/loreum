@@ -1,4 +1,4 @@
-import { isSafeName } from "./names";
+import { drawName } from "./names";
 import { SETTING_OPTION } from "./settings";
 import { linePart, linesOf } from "./templates";
 import { capitalize, sentence } from "./text";
@@ -6,40 +6,54 @@ import type { Generator } from "./types";
 
 /** Words for a creature's name that fit where it is found. */
 const HABITAT_WORDS: Record<string, readonly string[]> = {
-  forest: "bark bramble briar fern leaf moss root thorn timber willow".split(
+  forest: "alder bark bramble briar fern leaf moss root thicket willow".split(
     " ",
   ),
-  water: "brine current drift eddy foam kelp mire reed silt tide".split(" "),
-  heights: "cliff cloud crag frost gale peak scree sleet summit wind".split(
+  water: "brine current eddy ford kelp marsh mire reed silt tide".split(" "),
+  heights: "cairn cliff gale glacier ledge peak ridge scree sleet summit".split(
     " ",
   ),
-  dry: "ash bone cinder dune dust ember glass heat salt sand".split(" "),
-  under: "blind cave chasm crystal deep gloom hollow lode stone vault".split(
+  dry: "ash cinder dune dust ember flint gravel heat mesa salt".split(" "),
+  under: "cavern chasm clay echo gloom hollow lode pebble shaft tunnel".split(
     " ",
   ),
-  town: "alley attic chimney drain gutter lamp market rafter soot wall".split(
+  town: "alley attic cellar chimney drain gutter lamp market rafter soot".split(
     " ",
   ),
 };
 
-/** A body, and the word its name is built on. */
+/** What sets one creature apart from its relatives. */
+const QUALITIES =
+  "banded bearded crested crowned drowsy fringed greater hooked humming lesser mottled patient ringed silent solitary speckled spotted striped tufted wandering whistling".split(
+    " ",
+  );
+
+/** A body, and the words its name can be built on. */
 const BODIES: readonly [string, readonly string[]][] = [
-  ["a long, low hunter on six legs", ["runner", "stalker", "crawler"]],
-  ["a heavy grazing beast", ["back", "horn", "ox"]],
-  ["a pale, winged thing the size of a cat", ["wing", "moth", "flit"]],
-  ["a snake as thick as a tree trunk", ["coil", "serpent", "eel"]],
-  ["a tall wading bird", ["strider", "heron", "bill"]],
-  ["an armored crab as big as a cart", ["shell", "claw", "crab"]],
-  ["a pack animal with a fox's face", ["hound", "fox", "prowler"]],
-  ["a slow giant that looks like a hill", ["giant", "mound", "sleeper"]],
-  ["a spider with a mask like markings", ["weaver", "spinner", "spider"]],
-  ["a thin, upright shape with too many joints", ["walker", "reacher", "man"]],
-  ["a swarm that moves as one body", ["swarm", "cloud", "chorus"]],
+  ["a long, low hunter on six legs", ["loper", "skulker", "sixfoot"]],
+  ["a heavy grazing beast", ["ox", "grazer", "bison"]],
+  ["a pale, winged thing the size of a cat", ["flit", "moth", "flutterer"]],
+  ["a snake as thick as a tree trunk", ["coil", "adder", "eel"]],
+  ["a tall wading bird", ["stilt", "heron", "crane"]],
+  ["an armored crab as big as a cart", ["crab", "scuttler", "pincer"]],
+  ["a pack animal with a fox's face", ["fox", "yapper", "jackal"]],
+  ["a slow giant that looks like a hill", ["mound", "slumberer", "hummock"]],
+  ["a spider with a mask like markings", ["spinner", "spider", "lurker"]],
+  ["a thin, upright shape with too many joints", ["reacher", "stilter"]],
+  ["a swarm that moves as one body", ["swarm", "murmur", "chorus"]],
   ["a deer with a second set of eyes", ["stag", "hart", "watcher"]],
   ["a huge cat with no tail", ["cat", "pouncer", "lynx"]],
-  ["a floating bell of clear skin", ["lantern", "bell", "drifter"]],
+  ["a floating bell of clear skin", ["lantern", "bell", "floater"]],
   ["a toad the size of a horse", ["toad", "croaker", "gulper"]],
-  ["a burrowing worm with a ring of teeth", ["worm", "borer", "maw"]],
+  ["a burrowing worm with a ring of teeth", ["borer", "burrower", "grub"]],
+  ["a tortoise with a garden on its back", ["tortoise", "plodder"]],
+  ["an owl that walks more than it flies", ["owl", "hooter", "strutter"]],
+  ["a lizard that carries its own fire", ["lizard", "newt", "basker"]],
+  ["a badger as large as a wagon", ["badger", "digger", "snuffler"]],
+  ["a bat with wings like wet leather", ["bat", "squeaker", "dangler"]],
+  ["a snail with a shell of black iron", ["snail", "creeper", "slider"]],
+  ["a goat that climbs on the undersides of things", ["goat", "climber"]],
+  ["a beetle with a voice", ["beetle", "chirper", "clicker"]],
 ];
 
 const THREATS: Record<string, readonly string[]> = {
@@ -52,6 +66,22 @@ const THREATS: Record<string, readonly string[]> = {
     "makes a cry that brings worse things",
     "gives a rash that lasts a week",
     "gets into walls and is impossible to get out",
+    "borrows small tools and returns them broken",
+    "sits on warm things and will not be moved",
+    "is only a danger to anyone carrying cheese",
+    "makes people sneeze for an hour",
+    "barks at doors that nobody is behind",
+    "knocks over whatever took longest to stack",
+    "sings before dawn, badly and at length",
+    "bites, but not hard and not twice",
+    "hides one shoe of every pair it finds",
+    "sheds fur that never quite washes out",
+    "falls asleep in doorways",
+    "answers to any name and comes to none",
+    "digs up gardens in neat rows",
+    "drinks from every cup left standing",
+    "frightens horses, and is frightened by them",
+    "unties knots for no clear reason",
   ],
   dangerous: [
     "drags its prey away to eat alone",
@@ -64,6 +94,20 @@ const THREATS: Record<string, readonly string[]> = {
     "drops from the ceiling onto the last person in line",
     "surrounds a camp and waits for sleep",
     "fights hardest when its nest is near",
+    "digs pits and waits beside them",
+    "throws stones, with good aim",
+    "knocks out lights before it moves in",
+    "drives herds toward anyone in its way",
+    "can hold its breath longer than anyone it catches",
+    "blocks the way out before it attacks",
+    "follows a wounded animal for days",
+    "leaves threads across the path at knee height",
+    "goes for the hands first",
+    "waits under bridges and ledges for a dropped torch",
+    "climbs faster than most people run",
+    "bites through rope, and knows why ropes matter",
+    "plays dead better than anything alive",
+    "circles for an hour before it comes closer",
   ],
   deadly: [
     "can empty a village in a night",
@@ -76,6 +120,20 @@ const THREATS: Record<string, readonly string[]> = {
     "has already beaten everyone {authority} sent",
     "grows stronger with every kill",
     "makes those who look at it forget to run",
+    "tears the roof off rather than use the door",
+    "turns the ground soft under its prey",
+    "has never been outrun",
+    "shrugs off anything smaller than a siege engine",
+    "brings the cold with it, and then the dark",
+    "calls others when it is losing",
+    "strikes once, and has not needed to strike twice",
+    "has outlived every hunter who ever named it",
+    "swallows light, sound, and then everything else",
+    "crosses a mile of open ground before a bell stops ringing",
+    "makes the ground shake a full minute before it is seen",
+    "heals while it fights",
+    "poisons the water it drinks from",
+    "has never once been hurt by a blade",
   ],
 };
 
@@ -120,26 +178,18 @@ export const creatureGenerator: Generator = {
       follows: "body",
       write: ({ random, options, followed }) => {
         const nouns = followed.nouns!.split(" ");
-        for (;;) {
+        const draw = () => {
           const place = random.pick(linesOf(HABITAT_WORDS, options.habitat));
           const noun = random.pick(nouns);
-          const quality = random.pick(
-            "black crowned glass gray hollow laughing lesser pale red silent spotted weeping white".split(
-              " ",
-            ),
-          );
-          const name = capitalize(
+          return capitalize(
             random.pick([
-              `${place}${noun}`,
               `${place} ${noun}`,
-              `${quality} ${place}${noun}`,
+              `${random.pick(QUALITIES)} ${place} ${noun}`,
+              `${random.pick(QUALITIES)} ${noun}`,
             ]),
           );
-          const repeats = place === noun || place === quality;
-          // "ssh" and the like, where the two words run together badly.
-          const tripled = /(.)\1\1/.test(name);
-          if (!repeats && !tripled && isSafeName(name)) return { text: name };
-        }
+        };
+        return { text: drawName(draw) };
       },
     },
     {
@@ -186,6 +236,16 @@ export const creatureGenerator: Generator = {
       "waits beside roads as though expecting someone",
       "imitates whatever it ate last",
       "travels toward {site} every year, and nobody knows why",
+      "builds shelters and then leaves them for others",
+      "washes everything before eating it",
+      "sorts stones by color",
+      "stands watch while others of its kind sleep",
+      "steals from traps and leaves the trap set",
+      "answers bells",
+      "buries what it can't finish and forgets where",
+      "walks in the tracks of larger animals",
+      "shares food with creatures it could easily eat",
+      "sheds its skin beside {site} each spring",
     ]),
     linePart({ key: "threat", label: "Threat" }, ({ options }) =>
       linesOf(THREATS, options.danger),
@@ -205,6 +265,16 @@ export const creatureGenerator: Generator = {
       "a trail of shed skin leading to {site}",
       "footprints that stop beside the bed",
       "a low note that people feel in their teeth",
+      "fences bent outward",
+      "milk that sours by noon",
+      "a circle of flattened grass",
+      "candles that lean the same way",
+      "fresh soil pushed up between the paving stones",
+      "cats sitting in a row, all facing {site}",
+      "claw marks inside a locked room",
+      "fish swimming away from their usual water",
+      "an echo that comes back too soon",
+      "feathers where no bird has been",
     ]),
     linePart({ key: "weakness", label: "Weakness" }, [
       "can't bear to be near {goods}",
@@ -221,6 +291,16 @@ export const creatureGenerator: Generator = {
       "will always protect its young first",
       "is confused by drums",
       "can be tamed, with great patience",
+      "won't step over a line of salt",
+      "follows its nose and can be led anywhere by it",
+      "tires quickly and hides it well",
+      "hates the sound of metal on metal",
+      "sinks in deep water",
+      "can only see what moves",
+      "sleeps so deeply at noon that it can be walked past",
+      "never looks up",
+      "has one old wound that has not closed",
+      "returns to the same place to drink",
     ]),
     linePart({ key: "origin", label: "What people say about it" }, [
       "it was made by {authority} and got away",
@@ -234,9 +314,19 @@ export const creatureGenerator: Generator = {
       "its bones cure fever, which is not true",
       "{crew} feeds it",
       "it only takes people who broke a promise",
-      "children who are not afraid of it come back safe",
+      "anyone who greets it politely comes back safe",
       "it came looking for something that was stolen",
       "there is only one, and it is very old",
+      "it follows liars home",
+      "it was here before {site}",
+      "it can be hired, if anyone knew the price",
+      "{person} raised one from an egg",
+      "it is lucky to see one, as long as it doesn't see back",
+      "the first one crawled out of {site}",
+      "it remembers {event} and holds a grudge",
+      "{authority} denies that it exists",
+      "it guides lost travelers, though not always home",
+      "it was much smaller last year",
     ]),
     linePart({ key: "secret", label: "Secret", secret: true }, [
       "it is a frightened young one, and the parent is close",
@@ -249,6 +339,18 @@ export const creatureGenerator: Generator = {
       "{crew} faked the last three attacks",
       "it understands every word",
       "it is dying, and so is everything that depends on it",
+      "{person} feeds it and tells nobody",
+      "it is carrying {thing}, tangled in its hide",
+      "there are far more of them than anyone thinks",
+      "it is afraid of what lives in {site}",
+      "it only began to attack after {event}",
+      "{authority} pays {crew} to keep it nearby",
+      "it is looking for a way back to {site}",
+      "what people fear is only its shadow, and the creature is tiny",
+      "it can be spoken to in the old language",
+      "it is old enough to have seen where {thing} was hidden",
+      "its blood would cure what {name} is hiding",
+      "it is the reason {crew} stays away",
     ]),
   ],
   targets: ["ITEM", "CHARACTER", "LORE"],

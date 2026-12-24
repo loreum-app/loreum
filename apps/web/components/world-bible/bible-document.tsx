@@ -45,6 +45,7 @@ interface Page {
 /** A chapter with more records than this starts on a new page. */
 const SHORT_CHAPTER = 3;
 
+/** Two chapters can share a title, as custom types can. */
 const chapterAnchor = (index: number) => `bible-chapter-${index + 1}`;
 
 export function BibleDocument({
@@ -107,7 +108,7 @@ export function BibleDocument({
 
       {bible.chapters.map((chapter, index) => (
         <section
-          key={chapter.title}
+          key={chapterAnchor(index)}
           className={cn(
             "mt-12",
             (index === 0 || chapter.records.length > SHORT_CHAPTER) &&
@@ -140,8 +141,8 @@ function Contents({ bible }: { bible: WorldBible }) {
         <div className="bible-keep mt-4">
           <h3 className="text-base">All parts</h3>
           <ul className="mt-1">
-            {bible.outline.map(({ title, firstPart, lastPart }) => (
-              <li key={title}>
+            {bible.outline.map(({ title, firstPart, lastPart }, index) => (
+              <li key={index}>
                 {title}:{" "}
                 {firstPart === lastPart
                   ? `part ${firstPart}`
@@ -153,7 +154,7 @@ function Contents({ bible }: { bible: WorldBible }) {
       )}
       {bible.chapters.map((chapter, index) => (
         <ChapterContents
-          key={chapter.title}
+          key={chapterAnchor(index)}
           chapter={chapter}
           anchor={chapterAnchor(index)}
         />
@@ -242,6 +243,7 @@ function Text({
       resolutions={page.references}
       hrefFor={hrefFor}
       resolveImageSrc={page.showsPictures ? printedImage : NO_PICTURE}
+      lazyImages
       inline={inline}
       sections={
         sections && {
@@ -319,8 +321,8 @@ function Record({ record, page }: { record: WorldBibleRecord; page: Page }) {
           </div>
         );
       })}
-      {record.tables?.map((table) => (
-        <Table key={table.label} table={table} page={page} />
+      {record.tables?.map((table, index) => (
+        <Table key={index} table={table} page={page} />
       ))}
       {record.relationships && record.relationships.length > 0 && (
         <Relationships
@@ -393,6 +395,7 @@ function MainPicture({
     <figure className="bible-main-picture bible-keep my-3 sm:float-right sm:my-1 sm:ml-6 sm:w-48 print:float-right print:my-1 print:ml-[8mm] print:w-[52mm]">
       {/* eslint-disable-next-line @next/next/no-img-element -- sized by the API, and printed */}
       <img
+        loading="lazy"
         src={sizedImageUrl(picture.url, 640)}
         alt={picture.caption ?? name}
         width={picture.width ?? undefined}
@@ -419,6 +422,7 @@ function Gallery({ pictures }: { pictures: WorldBiblePicture[] }) {
         <figure key={`${picture.url}-${index}`} className="bible-keep">
           {/* eslint-disable-next-line @next/next/no-img-element -- sized by the API, and printed */}
           <img
+            loading="lazy"
             src={sizedImageUrl(picture.url, 640)}
             alt={picture.caption ?? ""}
             width={picture.width ?? undefined}
@@ -451,6 +455,7 @@ function MapPicture({
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- sized by the API, and printed */}
       <img
+        loading="lazy"
         src={sizedImageUrl(picture.url, 1600)}
         alt=""
         width={picture.width ?? undefined}

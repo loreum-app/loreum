@@ -109,6 +109,7 @@ describe("World bible (integration)", () => {
     ]);
     const [orla, tam] = records(authors);
     expect(orla!.texts).toContainEqual({
+      id: orla!.id,
       field: "secrets",
       label: "Secrets",
       text: "Orla sank the ferry.",
@@ -138,6 +139,95 @@ describe("World bible (integration)", () => {
     for (const audience of ["authors", "players", "public"]) {
       await get(`?audience=${audience}`, player).expect(403);
     }
+  });
+
+  it("gives a player their own character's secrets and nobody else's", async () => {
+    await addPeople();
+    const own = await add("/entities", {
+      type: "CHARACTER",
+      name: "Bree Holt",
+      secrets: "Bree forged the ledger.",
+      character: { voiceNotes: "Lies when tired." },
+    });
+    const player: Member = await people.join(owner, slug, "PLAYER", "Tobin");
+    await prisma.characterAssignment.create({
+      data: { projectId, entityId: own.id, memberId: player.memberId },
+    });
+
+    const copy = await bible("", player);
+
+    const [bree, orla] = records(copy);
+    expect(bree).toMatchObject({
+      name: "Bree Holt",
+      texts: [
+        {
+          field: "secrets",
+          label: "Secrets",
+          text: "Bree forged the ledger.",
+        },
+      ],
+    });
+    expect([orla!.name, orla!.texts.map(({ field }) => field)]).toEqual([
+      "Orla Venn",
+      ["description"],
+    ]);
+    // Author-only text, even on the player's own character.
+    expect(JSON.stringify(copy)).not.toContain("Lies when tired");
+    const everyone = await bible("?audience=players");
+    expect(JSON.stringify(everyone)).not.toContain("forged the ledger");
+  });
+
+  it("lists each map's own places, without the ones a reader doesn't get", async () => {
+    const place = (name: string, secret = false) =>
+      add("/entities", { type: "LOCATION", name, secret });
+    const [gull, ferry, cave] = [
+      await place("Gull Rock"),
+      await place("Ferry Stairs"),
+      await place("Smugglers' Cave", true),
+    ];
+    const map = (name: string, pins: { id: string }[]) =>
+      prisma.map.create({
+        data: {
+          projectId,
+          name,
+          slug: name.toLowerCase(),
+          width: 800,
+          height: 600,
+          placements: {
+            create: pins.map(({ id }) => ({
+              entityId: id,
+              x: 0.25,
+              y: 0.5,
+            })),
+          },
+        },
+      });
+    await map("Coast", [gull, ferry, cave]);
+    await map("Harbor", [ferry]);
+    await map("Moor", []);
+
+    const pinsIn = (from: WorldBible) =>
+      from.chapters
+        .find(({ title }) => title === "Maps")!
+        .records.map(({ name, pins }) => [name, pins!.map((pin) => pin.name)]);
+
+    expect(pinsIn(await bible("?audience=players"))).toEqual([
+      ["Coast", ["Ferry Stairs", "Gull Rock"]],
+      ["Harbor", ["Ferry Stairs"]],
+      ["Moor", []],
+    ]);
+    const authors = await bible("?audience=authors");
+    expect(pinsIn(authors)[0]).toEqual([
+      "Coast",
+      ["Ferry Stairs", "Gull Rock", "Smugglers' Cave"],
+    ]);
+    const coast = records(authors).find(({ name }) => name === "Coast");
+    expect(coast!.pins![1]).toEqual({
+      id: gull.id,
+      name: "Gull Rock",
+      x: 0.25,
+      y: 0.5,
+    });
   });
 
   it("treats an author who views the world as a player as that player", async () => {
@@ -254,6 +344,7 @@ describe("World bible (integration)", () => {
 
     expect([first.total, first.part, first.parts]).toEqual([count + 1, 1, 2]);
     expect(last.part).toBe(2);
+    expect(last.contents).toBe(first.contents);
     expect(first.outline).toEqual([
       { title: "Characters", count, firstPart: 1, lastPart: 2 },
       { title: "Lore", count: 1, firstPart: 2, lastPart: 2 },
@@ -261,5 +352,9 @@ describe("World bible (integration)", () => {
     expect(
       [...records(first), ...records(last)].map((record) => record.name),
     ).toEqual([...Array.from({ length: count }, (_, i) => name(i)), "Tides"]);
+
+    // A record before the cut moves every later one along by one place.
+    await add("/entities", { type: "CHARACTER", name: "Abbot Ferris" });
+    expect((await bible("?part=2")).contents).not.toBe(first.contents);
   });
 });

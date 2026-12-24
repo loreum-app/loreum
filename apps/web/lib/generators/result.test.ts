@@ -8,20 +8,25 @@ import {
   rerollPart,
   resultPath,
   toText,
+  type Choices,
 } from "./result";
 
 const numbers = (seed: string) => seededRandom(seed).next;
 const paramsOf = (path: string) =>
   Object.fromEntries(new URL(path, "https://example.test").searchParams);
 
+const repeatsIn = (lines: string[]) =>
+  lines.filter((line, index) => lines.indexOf(line) !== index);
+
 describe.each(GENERATORS.map((generator) => [generator.slug, generator]))(
   "the %s generator",
   (_, generator) => {
-    const start = choicesFrom(generator, {}, numbers("start"));
+    const start = choicesFrom(generator, "1", {}, numbers("start"));
 
     it("gives the same result again from its address", () => {
       const reopened = choicesFrom(
         generator,
+        "1",
         paramsOf(resultPath(generator, start)),
         numbers("another visit"),
       );
@@ -33,7 +38,7 @@ describe.each(GENERATORS.map((generator) => [generator.slug, generator]))(
       for (const { part, text } of before) {
         const after = generate(
           generator,
-          rerollPart(generator, start, part.key, numbers(part.key)),
+          rerollPart(generator, start, part.key, [], numbers(part.key)),
         );
         const changed = after
           .filter((line, index) => line.text !== before[index]!.text)
@@ -55,7 +60,11 @@ describe.each(GENERATORS.map((generator) => [generator.slug, generator]))(
           for (let draw = 0; draw < 60; draw += 1) {
             const choices = newResult(
               generator,
-              { ...start.options, [option.key]: value },
+              {
+                version: "1",
+                options: { ...start.options, [option.key]: value },
+              },
+              [],
               next,
             );
             for (const { text } of generate(generator, choices)) {
@@ -67,14 +76,44 @@ describe.each(GENERATORS.map((generator) => [generator.slug, generator]))(
       }
     });
 
-    it("gives at least 85 different names in a hundred results", () => {
-      const next = numbers("a hundred");
-      const names = Array.from(
-        { length: 100 },
-        () => generate(generator, newResult(generator, start.options, next))[0],
-      ).map((line) => line!.text);
-      expect(new Set(names).size).toBeGreaterThanOrEqual(85);
-    });
+    it("repeats no line in 20 presses, for any choice of options", () => {
+      const next = numbers("twenty presses");
+      for (const option of generator.options) {
+        for (const { value } of option.choices) {
+          const chosen = {
+            version: "1",
+            options: { ...start.options, [option.key]: value },
+          };
+          const results: Choices[] = [];
+          while (results.length < 20) {
+            results.push(newResult(generator, chosen, results, next));
+          }
+          const shown = results.map((choices) => generate(generator, choices));
+          for (const [index, part] of generator.parts.entries()) {
+            const lines = shown.map((result) => result[index]!.text);
+            expect(repeatsIn(lines), `${value}: ${part.label}`).toEqual([]);
+          }
+        }
+      }
+    }, 60_000);
+
+    it("shows no line again in 20 presses of Replace", () => {
+      const next = numbers("twenty replacements");
+      for (const { key } of generator.parts) {
+        const results = [start];
+        while (results.length < 20) {
+          results.push(
+            rerollPart(generator, results.at(-1)!, key, results, next),
+          );
+        }
+        const lines = results.map(
+          (choices) =>
+            generate(generator, choices).find(({ part }) => part.key === key)!
+              .text,
+        );
+        expect(repeatsIn(lines), key).toEqual([]);
+      }
+    }, 60_000);
   },
 );
 
@@ -85,6 +124,7 @@ it("shows ten different names in a list", () => {
       generator,
       choicesFrom(
         generator,
+        "1",
         { sound: "homely", form: "first" },
         numbers(`list ${list}`),
       ),
@@ -97,6 +137,7 @@ it("uses defaults and new seeds for an address with unknown values", () => {
   const generator = generatorAt("characters")!;
   const choices = choicesFrom(
     generator,
+    "1",
     { setting: "atlantis", part: ["ally", "rival"], "s-name": "<script>" },
     numbers("bad address"),
   );
@@ -108,7 +149,7 @@ it("copies a result as its name and labelled lines", () => {
   const generator = generatorAt("quests")!;
   const parts = generate(
     generator,
-    choicesFrom(generator, {}, numbers("copy")),
+    choicesFrom(generator, "1", {}, numbers("copy")),
   );
   const [title, blank, goal] = toText(generator, parts).split("\n");
   expect([title, blank, goal]).toEqual([

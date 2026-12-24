@@ -1,3 +1,4 @@
+import { drawName } from "./names";
 import {
   inventedName,
   SETTING_OPTION,
@@ -88,11 +89,11 @@ const QUALITIES =
     " ",
   );
 const OWNERS =
-  "archivist baker beggar captain cartographer collector diver exile ferryman gardener general heretic hermit hunter judge keeper mechanic messenger miner orphan pilgrim pilot queen sailor scholar smuggler stranger surgeon thief traitor traveler wanderer warden widow".split(
+  "archivist baker beggar captain cartographer collector diver exile ferryman gambler gardener geologist hermit hunter judge keeper mechanic messenger miner painter pilgrim pilot queen sailor scholar smuggler stranger surgeon thief traitor traveler wanderer warden widow".split(
     " ",
   );
 const SUBJECTS = words(
-  "ash, echoes, embers, endings, frost, glass, hunger, iron, long roads, low tide, mercy, morning, old debts, open doors, quiet hours, rain, salt, second chances, silence, small mercies, smoke, storms, thorns, tides, winter",
+  "borrowed time, drifting snow, echoes, endings, far shores, good company, busy hands, late arrivals, long roads, low tide, old debts, open doors, plain speaking, quiet hours, rain, salt, second chances, small mercies, warm water, the last ferry, the long way home, four rivers, warm stones, winter evenings",
 );
 
 /** What an item does, with lists of their own for kinds the rest wouldn't suit. */
@@ -120,6 +121,13 @@ const EFFECTS: Record<
       "never leaves a footprint behind",
       "keeps one person safe from fire",
       "can be thrown across a river and still land gently",
+      "finds the shortest way out of any building",
+      "makes a poor meal taste like a good one",
+      "turns aside the first blow of any fight",
+      "lets its owner hear a conversation three rooms away",
+      "knots and unknots any rope on command",
+      "keeps time perfectly, even when nobody else can",
+      "grows lighter as the road grows longer",
     ],
   },
   space: {
@@ -142,6 +150,13 @@ const EFFECTS: Record<
       "shows where people stood an hour ago",
       "takes the shape of the last tool it touched",
       "keeps working in hard vacuum",
+      "dims every light in a room when squeezed",
+      "remembers the owner's hand and refuses any other",
+      "turns waste heat into half a day of power",
+      "measures the age of anything it is held against",
+      "goes silent when someone is listening in",
+      "sends one short message that can't be traced",
+      "draws a line of light toward the nearest exit",
     ],
     record: [
       "names somebody at {authority} who took a bribe",
@@ -176,6 +191,11 @@ const EFFECTS: Record<
       "gets its owner through any gate held by {authority}",
       "can be mended with wire and patience",
       "has a hidden compartment",
+      "makes strangers a little more polite",
+      "has saved three lives, by its owner's count",
+      "floats, which has mattered twice",
+      "is ordinary enough that no guard looks at it",
+      "can be traded back to {crew} for a favor",
     ],
     weapon: [
       "can be reloaded with almost anything",
@@ -271,15 +291,21 @@ export const itemGenerator: Generator = {
       follows: "looks",
       write: ({ random, options, followed }) => {
         const base = followed.base!;
-        const maker = inventedName(settingOf(options), random);
-        return {
-          text: random.pick([
+        const draw = () => {
+          const maker = inventedName(settingOf(options), random);
+          return random.pick([
             titleCase(`the ${random.pick(QUALITIES)} ${base}`),
             titleCase(`the ${random.pick(OWNERS)}'s ${base}`),
-            titleCase(`${base} of ${random.pick(SUBJECTS)}`),
+            // "Loaf of Bread of Old Debts" would be one "of" too many.
+            titleCase(
+              base.includes(" of ")
+                ? `the ${random.pick(QUALITIES)} ${base}`
+                : `${base} of ${random.pick(SUBJECTS)}`,
+            ),
             `${maker}'s ${titleCase(base)}`,
-          ]),
+          ]);
         };
+        return { text: drawName(draw) };
       },
     },
     {
@@ -315,7 +341,7 @@ export const itemGenerator: Generator = {
           "that is lighter than it looks",
           "with a crack mended in gold",
           "decorated with a pattern of leaves",
-          "that seems to have been made for a child",
+          "that seems to have been made for a giant",
           "with a warning written in small letters",
         ]);
         return {
@@ -350,6 +376,16 @@ export const itemGenerator: Generator = {
       "works better the more its owner has to lose",
       "needs a full day of rest between uses",
       "is only half of a pair",
+      "draws questions at every gate",
+      "needs both hands, whatever the size",
+      "can't be hidden, because it hums",
+      "makes its owner tell the truth for an hour",
+      "loses its strength during bad weather",
+      "has to be asked politely, and out loud",
+      "only works when somebody else is watching",
+      "smells faintly of smoke for a week after",
+      "points out its owner's mistakes, in a way",
+      "is worth more to {crew} than its owner is",
     ]),
     linePart({ key: "history", label: "History" }, [
       "made by {name}, who never made another",
@@ -365,7 +401,17 @@ export const itemGenerator: Generator = {
       "used once, during {event}, and then hidden",
       "buried with {name} and somehow back again",
       "copied from {thing}, badly at first",
-      "left behind by {crew} in a hurry",
+      "left behind in a hurry by {crew}",
+      "mended so often that little of the first one is left",
+      "lost at {site} and found by {person}",
+      "given to {name} as an apology that was not accepted",
+      "sold three times in one night after {event}",
+      "made as a joke, and then it worked",
+      "kept in a drawer by {name} for forty years",
+      "smuggled out of {site} inside a sack of {goods}",
+      "the prize in a contest that {authority} cancelled",
+      "described in a letter by {name}, with one detail wrong",
+      "part of a set that {event} scattered",
     ]),
     linePart({ key: "where", label: "Where it is now" }, [
       "in the hands of {person} who thinks it is worthless",
@@ -380,6 +426,18 @@ export const itemGenerator: Generator = {
       "hidden behind a loose brick at {site}",
       "in a parcel addressed to {name}",
       "for sale, if the buyer can name its last owner",
+      "in the pocket of a coat left at {site}",
+      "on a high shelf, behind the {goods}",
+      "pawned by {name}, who has lost the ticket",
+      "in the possession of {crew}, who use it every day",
+      "sealed in a box marked as {goods}",
+      "at {site}, exactly where it was dropped",
+      "on loan from {name}, who wants it back",
+      "in the evidence room of {authority}",
+      "half buried on the road to {site}",
+      "with {person}, who will not sell but might gamble",
+      "hanging above a bar as decoration",
+      "somewhere on the way to {authority}, a week overdue",
     ]),
     linePart({ key: "secret", label: "Secret", secret: true }, [
       "it is part of {thing}",
@@ -394,6 +452,16 @@ export const itemGenerator: Generator = {
       "it opens something at {site}",
       "its first owner is still inside it, in a way",
       "whoever carries it will be blamed for {event}",
+      "{name} made a second one, and it is better",
+      "it was stolen from {crew}, and they have kept count of the days",
+      "it only seems to work, and belief does the rest",
+      "the maker's mark is a map to {site}",
+      "{authority} wants it found by the wrong person",
+      "it stops working on the day {name} dies",
+      "it was never lost, only lent",
+      "it is worth nothing without {thing}",
+      "{person} has been following it for years",
+      "the history is true, except for who won",
     ]),
   ],
   targets: ["ITEM"],

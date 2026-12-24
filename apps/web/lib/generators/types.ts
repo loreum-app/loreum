@@ -19,6 +19,8 @@ export interface PartContext {
 /** What a part says, and what a part that follows it needs to know. */
 export interface PartText {
   text: string;
+  /** The pattern the text was made from, when it was one of a list. */
+  line?: string;
   facts?: Readonly<Record<string, string>>;
 }
 

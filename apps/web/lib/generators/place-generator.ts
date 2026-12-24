@@ -1,4 +1,4 @@
-import { compound, isSafeName } from "./names";
+import { compound, drawName } from "./names";
 import type { Random } from "./random";
 import {
   inventedName,
@@ -174,11 +174,11 @@ const BASES: Record<Kind, Record<Setting, readonly [string, string][]>> = {
 const KINDS = Object.keys(BASES) as Kind[];
 
 const FIRST_WORDS =
-  "amber ash black bright broken cinder clear cold copper crow deep dry dusk ember fallow far frost gray green hollow iron last lone long low moss north old pale quiet red salt silver slow stone thorn white wind winter".split(
+  "alder amber ash barley bramble bright cinder clear cold crow deep dry dusk ember fallow far fern frost gorse heron hollow lantern linden lone low mill moss nettle north otter quiet reed salt sedge slate slow stone thorn tide wind winter".split(
     " ",
   );
 const SECOND_WORDS =
-  "bank barrow bell bend break brook cross fall fen field ford gate haven hold hollow light march mere moor point reach rest ridge run shade spring stead tide vale wake watch water".split(
+  "bank barrow bend brook cross fen field ford gate hollow landing light mere moor mouth point reach rest ridge shade shelf side spring stead vale wade walk water well".split(
     " ",
   );
 const SIGN_THINGS =
@@ -186,7 +186,7 @@ const SIGN_THINGS =
     " ",
   );
 const SIGN_QUALITIES =
-  "blind blue borrowed brass cheerful crooked drowsy gilded honest hungry last late laughing leaning lucky merry patient quiet restless rusty second sleeping spare spotted thirsty tipsy unlikely wandering".split(
+  "blue borrowed brass cheerful crooked drowsy gilded honest hungry last late laughing leaning lucky merry patient quiet restless rusty second sleeping spare spotted thirsty tipsy unlikely wandering".split(
     " ",
   );
 
@@ -197,23 +197,24 @@ function placeName(
   random: Random,
 ): string {
   if (kind === "inn") {
-    const sign = titleCase(
-      `the ${random.pick(SIGN_QUALITIES)} ${random.pick(SIGN_THINGS)}`,
-    );
-    return random.next() < 0.6 ? sign : `${sign} ${noun}`;
+    return drawName(() => {
+      const sign = titleCase(
+        `the ${random.pick(SIGN_QUALITIES)} ${random.pick(SIGN_THINGS)}`,
+      );
+      return random.next() < 0.6 ? sign : `${sign} ${noun}`;
+    });
   }
-  for (;;) {
+  return drawName(() => {
     const invented = inventedName(setting, random);
     const plain = compound(FIRST_WORDS, SECOND_WORDS, random);
-    const name = random.pick([
+    return random.pick([
       plain,
       `${plain} ${noun}`,
       `${invented} ${noun}`,
       `${capitalize(random.pick(FIRST_WORDS))} ${noun}`,
       `${noun} of ${invented}`,
     ]);
-    if (isSafeName(name)) return name;
-  }
+  });
 }
 
 export const placeGenerator: Generator = {
@@ -269,6 +270,19 @@ export const placeGenerator: Generator = {
           ", known for its {goods}",
           ", left off most maps",
           ", quieter than it was before {event}",
+          ", where {goods} costs twice what it should",
+          ", built with its back to {site}",
+          ", watched from a distance by {authority}",
+          ", smaller than visitors expect",
+          ", and proud of never having closed",
+          ", half of it newer than {event}",
+          ", with one road in and no road out",
+          ", named after somebody nobody remembers",
+          ", still waiting for {authority} to send help",
+          ", once the pride of {authority}",
+          ", on the way to {site} and nowhere else",
+          ", where strangers are fed first and questioned after",
+          ", held together by habit and good carpentry",
         ]);
         return {
           text: sentence(
@@ -282,7 +296,7 @@ export const placeGenerator: Generator = {
       { key: "senses", label: "First impression" },
       [
         "{smell}, and {sound}",
-        "{sound} long before anything comes into view",
+        "{sound}, long before anything comes into view",
         "{light}, and {smell}",
         "{light}, and {sound}",
       ],
@@ -340,6 +354,16 @@ export const placeGenerator: Generator = {
       "a tower that leans toward {site}",
       "a monument to {thing}",
       "a door from {site}, brought here piece by piece",
+      "a row of empty chairs facing {site}",
+      "a tree with a coin pressed into it for every birth",
+      "a sign that has been corrected by three different hands",
+      "a fountain that runs only on the anniversary of {event}",
+      "a long wall painted with the wrong map",
+      "a lamp that {name} has kept lit since {event}",
+      "a boat, a long way from any water",
+      "a scale used to settle arguments about {goods}",
+      "a bridge that was finished from one side only",
+      "a chimney that smokes though nobody lives below it",
     ]),
     linePart({ key: "people", label: "Who is here" }, [
       "{person} who runs everything without holding any office",
@@ -354,6 +378,18 @@ export const placeGenerator: Generator = {
       "travelers stuck here since {event}",
       "{crew}, who keep the peace better than {authority} did",
       "{name}, who claims to own the place and has papers for it",
+      "two families who share one kitchen and no opinions",
+      "{person}, on the way to somewhere better for ten years now",
+      "old friends of {name}, who all tell the story differently",
+      "a night crew that the day crew has never met",
+      "{name}, hiding from {crew} under a borrowed name",
+      "people who sell {goods} and people who miss it",
+      "{person} and a very large dog",
+      "an inspector from {authority} who has started to like it here",
+      "the last three people who remember {event}",
+      "{name}, who fixes what breaks and breaks what bores them",
+      "guests who arrived for one night and stayed",
+      "{crew}, on their best behavior",
     ]),
     linePart({ key: "trouble", label: "Trouble" }, [
       "{danger}, and nobody agrees whose job that is",
@@ -368,6 +404,18 @@ export const placeGenerator: Generator = {
       "{person} confessed to a crime that has not happened yet",
       "{authority} and {crew} have both asked for the same favor",
       "the road to {site} is closed, and the food came that way",
+      "{name} left without a word, and so did the keys",
+      "a letter from {authority} arrived, and nobody will read it aloud",
+      "{crew} pays better than honest work, and people have noticed",
+      "the well tastes different since {event}",
+      "{person} has started a rumor that turns out to be true",
+      "the lamps go out at the same minute every night",
+      "everyone has been paid in {goods} that nobody wants",
+      "{name} has come back, and only some people are pleased",
+      "half the people here want to leave, and the other half need them",
+      "something under the floor has started knocking",
+      "{thing} is for sale, and it isn't the seller's to sell",
+      "an old agreement with {crew} ends this week",
     ]),
     linePart({ key: "secret", label: "Secret", secret: true }, [
       "{thing} is hidden here, in plain sight",
@@ -382,6 +430,18 @@ export const placeGenerator: Generator = {
       "{person} was left here to watch for a signal",
       "the {goods} sold here come from {site}",
       "there was a second place just like it, until {event}",
+      "{name} never left, and lives behind a false wall",
+      "the landmark was put up to hide a grave",
+      "the person in charge takes orders from {crew}",
+      "{authority} plans to let it fail",
+      "nobody who lives here is using their own name",
+      "{thing} was made here, and so was a second one",
+      "the books have been false since {event}",
+      "one of the regulars reports to {authority}",
+      "there is enough {goods} under the floor to buy the whole road",
+      "the way to {site} was closed from this side",
+      "it is the only place {crew} is afraid of",
+      "what happened during {event} was planned at a table here",
     ]),
   ],
   targets: ["LOCATION"],

@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, ChevronRight, Printer } from "lucide-react";
 import type { WorldBible as WorldBiblePart, WorldKind } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -10,7 +16,7 @@ import { audienceLabel, useMembership } from "@/lib/members";
 import { useProject } from "@/lib/project-context";
 import {
   biblePath,
-  picturesReady,
+  loadPictures,
   sameChoices,
   type BibleChoices,
 } from "@/lib/world-bible";
@@ -36,6 +42,8 @@ interface Shown {
   bible: WorldBiblePart;
   /** What it was made with, which the form may have moved on from. */
   choices: BibleChoices;
+  /** WorldBible.contents of the first part opened, which the others must match. */
+  contents: string;
 }
 
 /** Chooses what a world bible holds, shows it, and prints it. */
@@ -49,15 +57,27 @@ export function WorldBible() {
   });
   const [shown, setShown] = useState<Shown | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [preparing, setPreparing] = useState(false);
+  const [error, setError] = useState<{
+    message: string;
+    /** What was asked for. */
+    wanted: BibleChoices;
+    part: number;
+    contents?: string;
+  } | null>(null);
+  /** How many pictures have loaded while a print is prepared. */
+  const [preparing, setPreparing] = useState<{
+    loaded: number;
+    total: number;
+  } | null>(null);
   const [missing, setMissing] = useState(0);
   const pageRef = useRef<HTMLDivElement>(null);
   // Only the last request's answer is shown.
   const request = useRef(0);
+  const printing = useRef<AbortController | null>(null);
+  useEffect(() => () => printing.current?.abort(), []);
 
   const load = useCallback(
-    async (wanted: BibleChoices, part: number) => {
+    async (wanted: BibleChoices, part: number, contents?: string) => {
       const id = ++request.current;
       setLoading(true);
       setError(null);
@@ -66,14 +86,24 @@ export function WorldBible() {
         const bible = await api<WorldBiblePart>(
           biblePath(project.slug, wanted, part),
         );
-        if (id === request.current) setShown({ bible, choices: wanted });
+        if (id === request.current) {
+          setShown({
+            bible,
+            choices: wanted,
+            contents: contents ?? bible.contents,
+          });
+        }
       } catch (caught) {
         if (id !== request.current) return;
-        setError(
-          caught instanceof ApiError && caught.status === 429
-            ? "Too many previews in a short time. Try again in a minute."
-            : "Couldn't make the world bible.",
-        );
+        setError({
+          message:
+            caught instanceof ApiError && caught.status === 429
+              ? "Too many previews in a short time. Try again in a minute."
+              : "Couldn't make the world bible.",
+          wanted,
+          part,
+          contents,
+        });
       } finally {
         if (id === request.current) setLoading(false);
       }
@@ -88,16 +118,26 @@ export function WorldBible() {
 
   const print = async () => {
     if (!pageRef.current) return;
-    setPreparing(true);
-    const failed = await picturesReady(pageRef.current);
-    setPreparing(false);
+    const attempt = new AbortController();
+    printing.current = attempt;
+    setMissing(0);
+    setPreparing({ loaded: 0, total: 0 });
+    const failed = await loadPictures(pageRef.current, {
+      onProgress: (loaded, total) => setPreparing({ loaded, total }),
+      signal: attempt.signal,
+    });
+    if (attempt.signal.aborted) return;
+    setPreparing(null);
     setMissing(failed);
-    window.print();
+    if (failed === 0) window.print();
   };
 
   // A preview of other choices must not be printed as if it were of these.
   const outdated = shown !== null && !sameChoices(shown.choices, choices);
   const bible = shown?.bible;
+  // Parts are cut by position, so one made after a change doesn't fit the rest.
+  const changed = shown !== null && shown.bible.contents !== shown.contents;
+  const busy = loading || preparing !== null;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
@@ -116,40 +156,66 @@ export function WorldBible() {
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <Button
           variant={outdated ? "default" : "outline"}
-          disabled={loading || !outdated}
+          disabled={busy || !outdated}
           onClick={() => void load(choices, 1)}
         >
           Update preview
         </Button>
         <Button
           variant={outdated ? "outline" : "default"}
-          disabled={
-            loading || outdated || preparing || !bible || bible.total === 0
-          }
+          disabled={busy || outdated || changed || !bible || bible.total === 0}
           onClick={() => void print()}
         >
           <Printer aria-hidden />
-          {preparing ? "Loading pictures..." : "Print or save as PDF"}
+          Print or save as PDF
         </Button>
         <p role="status" className="text-sm text-muted-foreground">
           {loading
             ? "Making the preview..."
             : outdated
               ? "Update the preview to print these choices."
-              : ""}
+              : preparing
+                ? preparing.total > 0
+                  ? `Loading pictures, ${preparing.loaded} of ${preparing.total}...`
+                  : "Loading pictures..."
+                : ""}
         </p>
       </div>
       {missing > 0 && (
-        <p role="alert" className="mt-3 text-sm text-destructive">
-          {missing === 1
-            ? "1 picture couldn't be loaded and is missing from the pages."
-            : `${missing} pictures couldn't be loaded and are missing from the pages.`}
-        </p>
+        <Question
+          text={
+            missing === 1
+              ? "1 picture couldn't be loaded, so nothing was printed."
+              : `${missing} pictures couldn't be loaded, so nothing was printed.`
+          }
+        >
+          <Button disabled={busy} onClick={() => void print()}>
+            Try again
+          </Button>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => window.print()}
+          >
+            Print without {missing === 1 ? "it" : "them"}
+          </Button>
+        </Question>
+      )}
+      {changed && !outdated && !error && (
+        <Question text="The world changed after you opened the first part, so a record could be missing or be in two parts. Start again, and print every part anew.">
+          <Button disabled={busy} onClick={() => void load(shown.choices, 1)}>
+            Start again
+          </Button>
+        </Question>
       )}
       {error && (
         <LoadFailure
-          message={error}
-          onRetry={() => void load(choices, bible?.part ?? 1)}
+          message={error.message}
+          onRetry={() =>
+            void (sameChoices(error.wanted, choices)
+              ? load(choices, error.part, error.contents)
+              : load(choices, 1))
+          }
         />
       )}
       {bible && shown && !error && (
@@ -157,8 +223,8 @@ export function WorldBible() {
           {bible.parts > 1 && (
             <Parts
               bible={bible}
-              disabled={loading || outdated}
-              onOpen={(part) => void load(shown.choices, part)}
+              disabled={busy || outdated || changed}
+              onOpen={(part) => void load(shown.choices, part, shown.contents)}
             />
           )}
           {bible.total === 0 ? (
@@ -179,6 +245,18 @@ export function WorldBible() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Something to decide before a print can go on. */
+function Question({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <div className="mt-4 rounded-lg border border-destructive/50 px-4 py-3">
+      <p role="alert" className="text-sm">
+        {text}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">{children}</div>
     </div>
   );
 }

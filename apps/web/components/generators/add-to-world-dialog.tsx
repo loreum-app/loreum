@@ -32,11 +32,13 @@ import { api, ApiError } from "@/lib/api";
 import {
   createRequest,
   draftFrom,
+  type CreateRequest,
   type RecordDraft,
 } from "@/lib/generators/record";
+import { findSaved } from "@/lib/generators/saved-record";
 import type { ResultPart } from "@/lib/generators/result";
 import type { RecordTarget } from "@/lib/generators/types";
-import { useQuestsAvailable } from "@/lib/quests/use-quests-available";
+import { useQuestsAnswer } from "@/lib/quests/use-quests-available";
 import { entityPath } from "@/lib/references";
 import { newWorldPath } from "@/lib/return-to";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
@@ -167,9 +169,13 @@ function ReviewDialog({
   world: WritableWorld;
   onWorldChange: (world: WritableWorld) => void;
 }) {
-  const hasQuests = useQuestsAvailable(world.slug, world.kind);
+  const hasQuests = useQuestsAnswer(world.slug, world.kind);
   const itemTypes = useItemTypes(world.slug, targets.includes("ITEM"));
-  const available = targets.filter((target) => target !== "QUEST" || hasQuests);
+  // Until the world has answered, a quest isn't offered as something else.
+  const asking = hasQuests === null && targets.includes("QUEST");
+  const available = targets.filter(
+    (target) => target !== "QUEST" || hasQuests !== false,
+  );
   const [chosen, setChosen] = useState<Choice | null>(null);
   const options: { value: Choice; label: string }[] = available.flatMap(
     (target) => [
@@ -205,6 +211,9 @@ function ReviewDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedHref, setSavedHref] = useState<string | null>(null);
+  // A request whose answer never came: it may have been carried out. The
+  // form keeps what was sent until that is known.
+  const [unanswered, setUnanswered] = useState<CreateRequest | null>(null);
 
   const guardedOpenChange = useDialogCloseGuard(
     open,
@@ -217,17 +226,18 @@ function ReviewDialog({
     setSaving(true);
     setError(null);
     const itemType = itemTypes.find(({ id }) => choice === `type:${id}`);
-    const { path, body } = createRequest(
-      world.slug,
-      target,
-      draft,
-      itemType?.id,
-    );
+    const request =
+      unanswered ?? createRequest(world.slug, target, draft, itemType?.id);
+    let sending = false;
     try {
-      const { slug } = await api<{ slug: string }>(path, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const found = unanswered && (await findSaved(unanswered));
+      sending = true;
+      const { slug } =
+        found ??
+        (await api<{ slug: string }>(request.path, {
+          method: "POST",
+          body: JSON.stringify(request.body),
+        }));
       setSavedHref(
         target === "QUEST"
           ? `/projects/${world.slug}/quests/${slug}`
@@ -236,9 +246,15 @@ function ReviewDialog({
             : entityPath(world.slug, target, itemType?.slug ?? null, slug),
       );
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Couldn't add it. Try again.",
-      );
+      if (sending && err instanceof ApiError && err.status < 500) {
+        setUnanswered(null);
+        setError(err.message);
+      } else {
+        setUnanswered(request);
+        setError(
+          "Loreum didn't answer, so it may have been added already. Press Add to check. It won't be added twice.",
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -276,11 +292,15 @@ function ReviewDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="mt-4 space-y-4">
+          <fieldset
+            disabled={unanswered !== null}
+            className="mt-4 min-w-0 space-y-4"
+          >
             <div className="grid gap-4 sm:grid-cols-2">
               <Choices
                 id="add-world"
                 label="World"
+                disabled={saving || unanswered !== null}
                 value={world.slug}
                 options={worlds.map(({ slug, name }) => ({
                   value: slug,
@@ -293,6 +313,7 @@ function ReviewDialog({
               <Choices
                 id="add-target"
                 label="Save as"
+                disabled={asking || saving || unanswered !== null}
                 value={choice}
                 options={options}
                 onChange={(value) => setChosen(value as Choice)}
@@ -360,7 +381,7 @@ function ReviewDialog({
                 {error}
               </p>
             )}
-          </div>
+          </fieldset>
 
           <DialogFooter className="mt-6">
             <Button
@@ -370,7 +391,10 @@ function ReviewDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={saving || !draft.name.trim()}>
+            <Button
+              type="submit"
+              disabled={asking || saving || !draft.name.trim()}
+            >
               {saving ? "Adding..." : "Add"}
             </Button>
           </DialogFooter>
@@ -412,11 +436,13 @@ function Choices({
   label,
   value,
   options,
+  disabled,
   onChange,
 }: {
   id: string;
   label: string;
   value: string;
+  disabled: boolean;
   options: readonly { value: string; label: string }[];
   onChange: (value: string) => void;
 }) {
@@ -426,6 +452,7 @@ function Choices({
       <Select
         items={options}
         value={value}
+        disabled={disabled}
         onValueChange={(next) => next && onChange(next)}
       >
         <SelectTrigger id={id} className="w-full">

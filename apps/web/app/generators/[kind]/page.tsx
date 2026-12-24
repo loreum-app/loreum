@@ -4,8 +4,13 @@ import { notFound } from "next/navigation";
 import { GeneratorCards } from "@/components/generators/generator-cards";
 import { GeneratorTool } from "@/components/generators/generator-tool";
 import { PageHeader } from "@/components/page-header";
-import { generatorAt } from "@/lib/generators";
-import { ADD_PARAM, choicesFrom, toQuery } from "@/lib/generators/result";
+import { generatorAt, versionFrom } from "@/lib/generators";
+import {
+  ADD_PARAM,
+  choicesFrom,
+  toQuery,
+  VERSION_PARAM,
+} from "@/lib/generators/result";
 
 interface GeneratorPageProps {
   params: Promise<{ kind: string }>;
@@ -35,10 +40,11 @@ export default async function GeneratorPage({
   params,
   searchParams,
 }: GeneratorPageProps) {
-  const generator = generatorAt((await params).kind);
-  if (!generator) notFound();
   const address = await searchParams;
-  const choices = choicesFrom(generator, address);
+  const version = versionFrom(address[VERSION_PARAM]);
+  const generator = generatorAt((await params).kind, version);
+  if (!generator) notFound();
+  const choices = choicesFrom(generator, version, address);
   const add = address[ADD_PARAM];
 
   return (

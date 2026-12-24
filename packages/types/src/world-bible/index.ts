@@ -44,6 +44,12 @@ export interface WorldBible {
   /** Counted from 1. */
   part: number;
   parts: number;
+  /**
+   * The same in every part of one bible. A part with another value was made
+   * after the world changed, so a record can be missing between the two or in
+   * both.
+   */
+  contents: string;
   /** Every chapter of the whole bible, with the parts it is in. */
   outline: {
     title: string;
@@ -79,12 +85,14 @@ export interface WorldBibleFact {
 }
 
 export interface WorldBibleText {
+  /** The record a secret text belongs to. */
+  id?: string;
   /** The record's field, which its secret sections name. */
   field: string;
   /** Null for a record's main text, which needs no heading. */
   label: string | null;
   text: string;
-  /** Only authors read this text. */
+  /** Only authors read this text. Not sent in a character's own player's copy. */
   secret?: boolean;
 }
 

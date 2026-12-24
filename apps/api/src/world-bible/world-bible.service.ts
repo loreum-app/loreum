@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { parseReferences } from "@loreum/references";
 import {
@@ -118,6 +119,7 @@ export class WorldBibleService {
       total,
       part,
       parts,
+      contents: contentsHash(outline, size),
       outline: outline.map(({ title, ids }) => {
         const firstPart = Math.floor(before / size) + 1;
         before += ids.length;
@@ -171,6 +173,23 @@ export class WorldBibleService {
     }
     return reader.redact(found);
   }
+}
+
+/**
+ * Stands for which records the parts hold and in what order. Parts are cut by
+ * position, so two parts fit together only when they were cut from the same
+ * list; otherwise a record could be in both or in neither.
+ */
+function contentsHash(
+  outline: readonly OutlineChapter[],
+  size: number,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([size, outline.map(({ title, ids }) => [title, ids])]),
+    )
+    .digest("base64url")
+    .slice(0, 22);
 }
 
 /** The records from `from` to `to`, counted through all chapters. */

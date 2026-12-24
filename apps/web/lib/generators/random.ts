@@ -6,7 +6,7 @@ export interface Random {
 }
 
 /** A 32-bit hash of a text (FNV-1a), so similar seeds start far apart. */
-function hash(text: string): number {
+export function hashOf(text: string): number {
   let value = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     value = Math.imul(value ^ text.charCodeAt(i), 0x01000193);
@@ -16,7 +16,7 @@ function hash(text: string): number {
 
 /** Choices from the mulberry32 generator, started from a text seed. */
 export function seededRandom(seed: string): Random {
-  let state = hash(seed);
+  let state = hashOf(seed);
   const next = () => {
     state = (state + 0x6d2b79f5) >>> 0;
     let mixed = Math.imul(state ^ (state >>> 15), state | 1);
