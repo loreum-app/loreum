@@ -5,6 +5,17 @@ import { PrismaService } from "../prisma/prisma.service";
 /** How long the API waits for the web app before giving up on a request. */
 const REQUEST_TIMEOUT_MS = 5000;
 
+/** A request that is waiting for more writes to join it. */
+interface ScheduledRequest {
+  timer: NodeJS.Timeout;
+  /** In milliseconds since the epoch. */
+  dueAt: number;
+  send: () => void;
+  /** Resolves once the request finished or was canceled. */
+  done: Promise<void>;
+  cancel: () => void;
+}
+
 /**
  * Asks the web app to drop a world's cached public wiki pages after the world
  * changes, so readers see an edit on their next visit instead of after the
@@ -20,11 +31,13 @@ export class WikiRevalidationService implements OnModuleDestroy {
   private readonly logger = new Logger(WikiRevalidationService.name);
   /** How long to gather a burst of writes into one request; tests change it. */
   coalesceMs = 500;
+  /**
+   * The same for automatic saves, which come every few seconds while people
+   * write together, and each refresh rebuilds the world's pages.
+   */
+  autosavedMs = 30_000;
   /** Projects with a request scheduled, so a burst of writes sends one. */
-  private readonly scheduled = new Map<
-    string,
-    { timer: NodeJS.Timeout; cancel: () => void }
-  >();
+  private readonly scheduled = new Map<string, ScheduledRequest>();
   /** Requests scheduled or under way, which idle waits for. */
   private readonly pending = new Set<Promise<void>>();
 
@@ -39,16 +52,49 @@ export class WikiRevalidationService implements OnModuleDestroy {
    * the next moment join it.
    */
   projectChanged(projectId: string): void {
-    if (!this.config.wikiRevalidation || this.scheduled.has(projectId)) return;
-    const sent = new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
+    this.schedule(projectId, this.coalesceMs);
+  }
+
+  /**
+   * Called after an automatic save commits. Like projectChanged, with a wait
+   * of autosavedMs; an ordinary write meanwhile sends the request sooner.
+   */
+  projectAutosaved(projectId: string): void {
+    this.schedule(projectId, this.autosavedMs);
+  }
+
+  /** Sends the project's scheduled request now; resolves once it is done. */
+  async flush(projectId: string): Promise<void> {
+    const scheduled = this.scheduled.get(projectId);
+    scheduled?.send();
+    await scheduled?.done;
+  }
+
+  private schedule(projectId: string, waitMs: number): void {
+    if (!this.config.wikiRevalidation) return;
+    const dueAt = Date.now() + waitMs;
+    const known = this.scheduled.get(projectId);
+    if (known) {
+      if (known.dueAt <= dueAt) return;
+      clearTimeout(known.timer);
+      known.timer = setTimeout(known.send, waitMs).unref();
+      known.dueAt = dueAt;
+      return;
+    }
+    let finish!: () => void;
+    const done = this.track(new Promise<void>((resolve) => (finish = resolve)));
+    const request: ScheduledRequest = {
+      dueAt,
+      done,
+      cancel: finish,
+      send: () => {
+        clearTimeout(request.timer);
         this.scheduled.delete(projectId);
-        void this.sendForProject(projectId).finally(resolve);
-      }, this.coalesceMs);
-      timer.unref();
-      this.scheduled.set(projectId, { timer, cancel: resolve });
-    });
-    this.track(sent);
+        void this.sendForProject(projectId).finally(finish);
+      },
+      timer: setTimeout(() => request.send(), waitMs).unref(),
+    };
+    this.scheduled.set(projectId, request);
   }
 
   /**

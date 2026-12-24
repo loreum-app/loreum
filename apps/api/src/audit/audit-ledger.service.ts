@@ -311,6 +311,7 @@ export class AuditLedgerService {
     return this.retryConflicts(async () => {
       const touchedProjects = new Set<string>();
       const changedProjects = new Set<string>();
+      const autosavedProjects = new Set<string>();
       let madePrivate: string[] = [];
       let written: WrittenEntry[] = [];
       let hiding: HidingFound = { pictures: [], changed: new Set() };
@@ -318,7 +319,14 @@ export class AuditLedgerService {
       const result = await this.prisma.$transaction(async (tx) => {
         const done = await work(
           tx,
-          this.writer(tx, audit, touchedProjects, changedProjects, null),
+          this.writer(
+            tx,
+            audit,
+            touchedProjects,
+            changedProjects,
+            null,
+            autosavedProjects,
+          ),
         );
         madePrivate = await projectsMadePrivate(tx, changedProjects);
         written = await entriesWrittenIn(tx, await currentTransactionId(tx));
@@ -332,6 +340,7 @@ export class AuditLedgerService {
         written,
         hiding,
         reveals,
+        autosavedProjects,
       );
       return result;
     });
@@ -499,7 +508,8 @@ export class AuditLedgerService {
   /**
    * A ledger writer bound to one transaction. With `batch`, every entry joins
    * the batch's operation, the first one opening it, and the transaction
-   * already holds the rename lock.
+   * already holds the rename lock. Worlds in which it records an automatic
+   * save are added to `autosavedProjects`.
    */
   private writer(
     tx: Tx,
@@ -507,6 +517,7 @@ export class AuditLedgerService {
     touchedProjects: Set<string>,
     changedProjects: Set<string>,
     batch: BatchOperation | null,
+    autosavedProjects?: Set<string>,
   ): LedgerWriter {
     // Names of records locked for update, so a write that renames one can
     // rewrite the references that used the old name.
@@ -581,6 +592,7 @@ export class AuditLedgerService {
         let operationId = batch ? batch.id : input.operationId;
         if (input.sitting) {
           assertCanBeSitting(input, batch !== null || rename !== null);
+          autosavedProjects?.add(input.projectId);
         }
         if (audit) {
           const id = await this.appendEntry(
@@ -1451,6 +1463,7 @@ export class AuditLedgerService {
     written: readonly WrittenEntry[],
     hiding: HidingFound,
     reveals: readonly WorldRecordRevealed[],
+    autosavedProjects: ReadonlySet<string> = new Set(),
   ) {
     this.announcePrivate(madePrivate);
     // What readers may see can change with any write, an undo included.
@@ -1489,7 +1502,11 @@ export class AuditLedgerService {
     }
     for (const projectId of changed) {
       this.schedulePrune(projectId);
-      this.wikiRevalidation.projectChanged(projectId);
+      if (autosavedProjects.has(projectId)) {
+        this.wikiRevalidation.projectAutosaved(projectId);
+      } else {
+        this.wikiRevalidation.projectChanged(projectId);
+      }
       this.events.emit(WORLD_ACTIVITY_EVENT, {
         projectId,
       } satisfies WorldActivity);

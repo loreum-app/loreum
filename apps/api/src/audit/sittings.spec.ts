@@ -472,10 +472,10 @@ describe("Sittings (integration)", () => {
     const refreshed = vi.spyOn(
       (
         ledger as unknown as {
-          wikiRevalidation: { projectChanged(id: string): void };
+          wikiRevalidation: { projectAutosaved(id: string): void };
         }
       ).wikiRevalidation,
-      "projectChanged",
+      "projectAutosaved",
     );
     await autosave(dana, "Two.");
 
