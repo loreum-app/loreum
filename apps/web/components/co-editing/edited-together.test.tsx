@@ -17,7 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { forgetCopies, keepCopy } from "@/lib/co-editing/kept-copies";
-import { TIMES } from "@/lib/co-editing/shared-text";
+import { SOCKET_TIMES } from "@/lib/co-editing/socket";
 import { writeDraft } from "@/lib/drafts";
 import { MembershipProvider } from "@/lib/membership-context";
 import { ProjectProvider } from "@/lib/project-context";
@@ -46,7 +46,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 
 const DRAFT_KEY = "project-1/article-1/content";
-const usualTimes = { ...TIMES };
+const usualTimes = { ...SOCKET_TIMES };
 let server: CoEditingServer;
 
 beforeEach(() => {
@@ -55,14 +55,18 @@ beforeEach(() => {
   PageSocket.server = server;
   vi.stubGlobal("WebSocket", PageSocket);
   vi.mocked(api).mockImplementation(server.api as never);
-  Object.assign(TIMES, { firstRetryMs: 5, longestRetryMs: 20, limitedMs: 20 });
+  Object.assign(SOCKET_TIMES, {
+    firstRetryMs: 5,
+    longestRetryMs: 20,
+    limitedMs: 20,
+  });
 });
 
 afterEach(async () => {
   cleanup();
   await forgetCopies("dana");
   await new Promise((resolve) => setTimeout(resolve));
-  Object.assign(TIMES, usualTimes);
+  Object.assign(SOCKET_TIMES, usualTimes);
   vi.unstubAllGlobals();
 });
 

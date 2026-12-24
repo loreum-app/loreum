@@ -1,11 +1,7 @@
-import {
-  HocuspocusProvider,
-  HocuspocusProviderWebsocket,
-} from "@hocuspocus/provider";
+import { HocuspocusProvider } from "@hocuspocus/provider";
 import { applyUpdate, Doc, getState, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
-  COLLAB_PATH,
   COLLAB_SCHEMA_VERSION,
   type CollabMode,
   type CollabNotice,
@@ -17,7 +13,7 @@ import {
   type CollabTicketRequest,
   type Project,
 } from "@loreum/types";
-import { api, ApiError, API_ORIGIN } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { CopyKeeper } from "./copy-keeper";
 import {
   removedWords,
@@ -32,6 +28,7 @@ import {
   type OpenEditor,
   type TextPlace,
 } from "./kept-copies";
+import { Socket, SOCKET_TIMES, waitBeforeRetry } from "./socket";
 
 /*
  * One text that is written together, as this tab has it open: its document,
@@ -152,14 +149,6 @@ export interface SharedTextState {
 }
 
 export const TIMES = {
-  /** A connection that hasn't synced by then is given up. */
-  joinMs: 20_000,
-  firstRetryMs: 500,
-  longestRetryMs: 30_000,
-  /** After "full" or a limit, which passes only with time. */
-  limitedMs: 30_000,
-  /** A connection that lasted this long starts the waits from the beginning. */
-  steadyMs: 10_000,
   /**
    * After this many restarts in a row while the server lacks changes, the
    * changes themselves must be what it doesn't take.
@@ -169,34 +158,11 @@ export const TIMES = {
   lateMs: 30_000,
 };
 
-const SOCKET_URL = `${API_ORIGIN.replace(/^http/, "ws")}${COLLAB_PATH}`;
-
 const NOBODY: CollabPerson[] = [];
 const NO_SECTIONS: string[] = [];
 
 /** The origin of changes that come from a copy. */
 const KEPT_COPY = "kept copy";
-
-/**
- * A socket that opens only when asked to, and drops what it can't send: the
- * next sync carries it, while a queue would go out as a burst.
- */
-class Socket extends HocuspocusProviderWebsocket {
-  override send(message: Uint8Array): void {
-    if (this.webSocket?.readyState === WebSocket.OPEN) super.send(message);
-  }
-
-  /**
-   * Closes the socket and tells the provider at once. The browser reports a
-   * socket closed only after minutes when there is no network, and the
-   * provider can't sync again before it hears of it.
-   */
-  drop(): void {
-    this.shouldConnect = false;
-    if (this.webSocket)
-      this.emit("close", { event: { code: 1000, reason: "" } });
-  }
-}
 
 /** The document that is joined, with what belongs to it alone. */
 interface Joined extends OpenDocument {
@@ -420,7 +386,7 @@ export class SharedText {
     this.joinTimer = setTimeout(() => {
       this.dropConnection();
       this.retry("unreachable");
-    }, TIMES.joinMs);
+    }, SOCKET_TIMES.joinMs);
     void socket.connect();
   };
 
@@ -437,7 +403,7 @@ export class SharedText {
       {
         method: "POST",
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(TIMES.joinMs),
+        signal: AbortSignal.timeout(SOCKET_TIMES.joinMs),
       },
     );
   }
@@ -480,7 +446,7 @@ export class SharedText {
     try {
       const project = await api<Project>(
         `/projects/${encodeURIComponent(this.place.projectSlug)}`,
-        { signal: AbortSignal.timeout(TIMES.joinMs) },
+        { signal: AbortSignal.timeout(SOCKET_TIMES.joinMs) },
       );
       if (project.coEditingEnabled === false) return { ending: "turned-off" };
       // It is left out for players.
@@ -498,15 +464,7 @@ export class SharedText {
 
   private createDocument({ room, epoch }: CollabTicket): Joined {
     const document = new Doc();
-    const socket = new Socket({
-      url: SOCKET_URL,
-      autoConnect: false,
-      // Each try needs a ticket of its own, so connect() makes them.
-      maxAttempts: 1,
-      onClose: () => {
-        socket.shouldConnect = false;
-      },
-    });
+    const socket = new Socket();
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
       name: room,
@@ -593,7 +551,7 @@ export class SharedText {
     this.steadyTimer = setTimeout(() => {
       this.failures = 0;
       this.restarts = 0;
-    }, TIMES.steadyMs);
+    }, SOCKET_TIMES.steadyMs);
     if (!joined.loaded) {
       const copies = await this.copiesOfThisText();
       // Without the connection, the next one starts here again.
@@ -652,12 +610,8 @@ export class SharedText {
     this.stopTimers();
     this.update({ connection });
     const waits = connection === "limited" || connection === "full";
-    const longest = waits
-      ? TIMES.limitedMs
-      : Math.min(TIMES.longestRetryMs, TIMES.firstRetryMs * 2 ** this.failures);
+    const wait = waitBeforeRetry(this.failures, waits);
     this.failures += 1;
-    // Random, so that everyone doesn't come back at the same moment.
-    const wait = longest * (0.5 + Math.random() / 2);
     this.retryTimer = setTimeout(() => void this.connect(), wait);
   }
 

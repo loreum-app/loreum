@@ -25,6 +25,7 @@ import {
   leftCopies,
 } from "./kept-copies";
 import { openSharedText, TIMES, type SharedText } from "./shared-text";
+import { SOCKET_TIMES } from "./socket";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -34,13 +35,18 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 let server: CoEditingServer;
 const views: (() => void)[] = [];
 const usualTimes = { ...TIMES };
+const usualSocketTimes = { ...SOCKET_TIMES };
 
 beforeEach(() => {
   server = new CoEditingServer("The tide turns.");
   PageSocket.server = server;
   vi.stubGlobal("WebSocket", PageSocket);
   vi.mocked(api).mockImplementation(server.api as never);
-  Object.assign(TIMES, { firstRetryMs: 5, longestRetryMs: 20, limitedMs: 20 });
+  Object.assign(SOCKET_TIMES, {
+    firstRetryMs: 5,
+    longestRetryMs: 20,
+    limitedMs: 20,
+  });
 });
 
 afterEach(async () => {
@@ -49,6 +55,7 @@ afterEach(async () => {
   views.splice(0).forEach((leave) => leave());
   await new Promise((resolve) => setTimeout(resolve));
   Object.assign(TIMES, usualTimes);
+  Object.assign(SOCKET_TIMES, usualSocketTimes);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -677,7 +684,7 @@ it("sets changes aside that the server refuses with every new connection", async
 });
 
 it("keeps the words and waits longer each time while the server is busy", async () => {
-  Object.assign(TIMES, { firstRetryMs: 40, longestRetryMs: 5_000 });
+  Object.assign(SOCKET_TIMES, { firstRetryMs: 40, longestRetryMs: 5_000 });
   vi.spyOn(Math, "random").mockReturnValue(1);
   const text = await open();
   await isSaved(text);
