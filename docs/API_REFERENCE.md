@@ -325,6 +325,17 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`, whether the server creates [secret sections](#secret-sections), and `secretMapLayersEnabled`, whether it lets a [map layer](#map-layers-and-regions) be made secret.
 
+#### `GET /projects/:projectSlug/world-bible` - Built
+
+One part of the world as a document to print. Anyone with a role in the world can read it. Query:
+
+- `audience`, for authors only: `players` (the default), what someone who has just joined can read; `public`, what the public wiki shows; or `authors`, everything with every secret. The API applies the audience's own rules. A player, or an author viewing the world as one, gets what that player can read, and `403` when they send `audience`.
+- `without`: what to leave out, separated by commas. It takes the keys in `available`, and `facts`, `backstory`, `notes`, and `relationships`.
+- `pictures`: `none`, `main` (the default, one for each record), or `all`.
+- `part`: from 1. A part holds 250 records, or 60 with `pictures=all`. A number past the last gives the last.
+
+The answer has `available` (what the audience's bible could hold, with counts), `total`, `part`, `parts`, `outline` (every chapter and the parts it is in), `chapters` with this part's records, and `references`, which resolves the `[[...]]` references in the texts to records in the same part. The storyboard is left out for players and quests for the public. Scene prose, quest flowcharts, and conversations are not included. Limited to 30 requests a minute per client.
+
 #### `GET /projects/:slug/export` - Built
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.

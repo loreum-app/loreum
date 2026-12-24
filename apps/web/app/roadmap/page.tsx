@@ -597,8 +597,8 @@ const phases: RoadmapPhase[] = [
       {
         title: "PDF world bible",
         description:
-          "A campaign sourcebook with entity cards, chapters, and lore, ready to print",
-        status: "planned",
+          "Records, lore, timeline, maps, story, and quests in chapters to print or save as a PDF, with or without secrets",
+        status: "done",
       },
       {
         title: "PDF and image import",

@@ -175,6 +175,10 @@ WIKI_REVALIDATE_SECRET=
 # Optional. The API's address on this machine, used by server-side
 # rendering; NEXT_PUBLIC_API_URL when unset. Production: the API's port.
 API_INTERNAL_URL=http://127.0.0.1:3021/v1
+# Optional. The site's public address, used in the sitemap and in links to
+# pages for search engines; https://loreum.app when unset. Built into the
+# bundle.
+NEXT_PUBLIC_SITE_URL=
 # Optional. GlitchTip DSN for error reports from the browser and the server.
 # Built into the bundle, so set it before `next build`. Off when unset.
 NEXT_PUBLIC_SENTRY_DSN=

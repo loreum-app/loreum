@@ -1,0 +1,141 @@
+/*
+ * The world bible on paper. It is drawn with the light Loreum theme on the
+ * screen too, so the preview shows the colors that will be printed.
+ */
+
+.world-bible h2,
+.world-bible h3,
+.world-bible h4,
+.world-bible h5,
+.world-bible .bible-lead {
+  break-after: avoid;
+}
+
+.world-bible p,
+.world-bible li {
+  orphans: 3;
+  widows: 3;
+}
+
+/* An author's headings stay below the name of the record they are in. */
+.world-bible .markdown-content :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1rem 0 0.375rem;
+  font-size: 1rem;
+}
+
+/* A block that is moved to the next page whole. */
+.world-bible .bible-keep,
+.world-bible .markdown-figure,
+.world-bible tr {
+  break-inside: avoid;
+}
+
+.world-bible .markdown-content pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Pictures inside texts, when the bible is made without any. */
+.world-bible[data-no-pictures] :is(.markdown-figure, .markdown-image-missing) {
+  display: none;
+}
+
+.world-bible .bible-record {
+  scroll-margin-top: 1rem;
+}
+
+/* Contains the floated picture of a short record. */
+.world-bible .bible-record::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+@media print {
+  /*
+   * Only the bible is printed. The workspace around it is a scrolling pane
+   * as tall as the screen, so every element that holds the bible gives up
+   * its height, its scrolling, and its spacing.
+   */
+  body:has(.world-bible)
+    :not(:has(.world-bible), .world-bible, .world-bible *) {
+    display: none !important;
+  }
+
+  html:has(.world-bible),
+  body:has(.world-bible),
+  body:has(.world-bible) :has(.world-bible) {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    background: white !important;
+    box-shadow: none !important;
+  }
+
+  .world-bible {
+    max-width: none !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+    font-size: 10.5pt;
+    print-color-adjust: exact;
+  }
+
+  .world-bible .bible-chapter-page {
+    margin-top: 0;
+    break-before: page;
+  }
+
+  /*
+   * A picture that doesn't fit on the page moves to the next one and takes
+   * the text after it along. The name reserves room for the tallest picture,
+   * so the whole record starts on the next page.
+   */
+  .world-bible .bible-record:has(> .bible-main-picture) > h3 {
+    padding-bottom: 95mm;
+    margin-bottom: -95mm;
+    break-inside: avoid;
+  }
+
+  .world-bible thead {
+    display: table-header-group;
+  }
+
+  .world-bible .bible-table {
+    overflow: visible;
+  }
+
+  .world-bible .markdown-figure img {
+    max-height: 16cm;
+  }
+
+  @page {
+    margin: 18mm 16mm 20mm;
+
+    @bottom-right {
+      content: counter(page);
+      font: 9pt sans-serif;
+      color: #666;
+    }
+  }
+
+  @page secrets {
+    @bottom-left {
+      content: "Contains secrets. For the authors only.";
+      font: 9pt sans-serif;
+      color: #666;
+    }
+  }
+
+  .world-bible[data-secrets] {
+    page: secrets;
+  }
+}
