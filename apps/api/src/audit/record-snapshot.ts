@@ -2657,10 +2657,123 @@ interface RestoredEntry {
   createdAt: Date;
 }
 
+/** A DELETE entry, with its place in the history. */
+interface DeleteEntry extends RestoredEntry {
+  sequence: bigint;
+}
+
+/** The kinds of record a grant's column names. */
+const GRANT_RECORDS = {
+  entityId: "Entity",
+  loreArticleId: "LoreArticle",
+  timelineEventId: "TimelineEvent",
+  eraId: "Era",
+  relationshipId: "Relationship",
+  questId: "Quest",
+} as const satisfies Record<string, LedgerModel>;
+
+/**
+ * The record a grant is about, as `model:id`: the one in whose history it is
+ * (see grantsAbout). Undefined when it isn't stored.
+ */
+async function grantRecordKey(tx: Tx, grant: Row): Promise<string | undefined> {
+  const keyOf = (row: object | null) => {
+    for (const [column, model] of Object.entries(GRANT_RECORDS)) {
+      const id = (row as Row | null)?.[column];
+      if (typeof id === "string") return `${model}:${id}`;
+    }
+    return undefined;
+  };
+  const byId = (id: unknown) => ({ where: { id: String(id) } });
+  if (grant.sectionId) {
+    return keyOf(await tx.textSection.findUnique(byId(grant.sectionId)));
+  }
+  if (grant.entityNameId) {
+    return keyOf(await tx.entityName.findUnique(byId(grant.entityNameId)));
+  }
+  if (grant.entityStatusId) {
+    return keyOf(await tx.entityStatus.findUnique(byId(grant.entityStatusId)));
+  }
+  return keyOf(grant);
+}
+
+/**
+ * The grants that no undo has taken away since the delete that removed them.
+ * Deleting a character removes what it knows about other records. Undoing an
+ * older change that let the character know one of them then finds no grant to
+ * remove, so putting the grant back with the character would give back what
+ * that undo took away. When the undone change is no longer in the history,
+ * the grant stays gone, because nothing tells whether it was taken away.
+ */
+async function grantsNotTakenAway(
+  tx: Tx,
+  deletion: DeleteEntry,
+  grants: Row[],
+): Promise<Row[]> {
+  const undos = await tx.ledgerEntry.findMany({
+    where: {
+      projectId: deletion.projectId,
+      operation: "UNDO",
+      targetModel: { in: Object.values(GRANT_RECORDS) },
+      OR: [
+        { createdAt: { gt: deletion.createdAt } },
+        {
+          createdAt: deletion.createdAt,
+          sequence: { gt: deletion.sequence },
+        },
+      ],
+    },
+    select: { targetModel: true, targetId: true, undoOfEntryId: true },
+  });
+  if (!undos.length) return grants;
+  const undone = new Map(
+    (
+      await tx.ledgerEntry.findMany({
+        where: {
+          id: { in: undos.flatMap((undo) => undo.undoOfEntryId ?? []) },
+        },
+        select: {
+          id: true,
+          createdAt: true,
+          sequence: true,
+          restoreData: true,
+        },
+      })
+    ).map((entry) => [entry.id, entry]),
+  );
+  const isTakenAway = (grant: Row, undoOfEntryId: string | null) => {
+    const entry = undoOfEntryId === null ? null : undone.get(undoOfEntryId);
+    if (!entry) return true;
+    // A change made after the delete never had the grant.
+    const older =
+      entry.createdAt < deletion.createdAt ||
+      (entry.createdAt.getTime() === deletion.createdAt.getTime() &&
+        entry.sequence < deletion.sequence);
+    const stored = entry.restoreData as unknown as StoredRestore | null;
+    const earlier = stored?.knowledge?.rows.knowledgeGrant;
+    return (
+      older &&
+      earlier !== undefined &&
+      !earlier.some((row) => row.id === grant.id)
+    );
+  };
+  const kept: Row[] = [];
+  for (const grant of grants) {
+    const record = await grantRecordKey(tx, grant);
+    const takenAway = undos.some(
+      (undo) =>
+        `${undo.targetModel}:${undo.targetId}` === record &&
+        isTakenAway(grant, undo.undoOfEntryId),
+    );
+    if (!takenAway) kept.push(grant);
+  }
+  return kept;
+}
+
 /** Reverses a DELETE: re-inserts the record and everything the delete removed. */
 export async function restoreDeleted(
   tx: Tx,
-  entry: RestoredEntry,
+  entry: DeleteEntry,
   snapshot: RecordSnapshot,
 ): Promise<void> {
   const { projectId } = entry;
@@ -2688,10 +2801,10 @@ export async function restoreDeleted(
     );
   }
   if (toWrite.knowledgeGrant) {
-    toWrite.knowledgeGrant = await restorableGrants(
+    toWrite.knowledgeGrant = await grantsNotTakenAway(
       tx,
-      toWrite,
-      entry.createdAt,
+      entry,
+      await restorableGrants(tx, toWrite, entry.createdAt),
     );
   }
   await assertDependencies(tx, toWrite, snapshot.labels);
