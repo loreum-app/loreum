@@ -137,7 +137,7 @@ const otherNav = [
     label: "Quests",
     href: "quests",
     quests: true,
-    otherPages: ["story-facts", "story-checker"],
+    otherPages: ["story-facts", "story-checker", "script-sheets"],
   },
 ];
 
