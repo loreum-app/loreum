@@ -510,7 +510,7 @@ function MarkDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent showCloseButton={false} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{label}</DialogTitle>
           <DialogDescription>
@@ -552,12 +552,8 @@ function MarkDialog({
           <Button variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          {download === "older" && (
-            <Button variant="outline" onClick={onDownload} disabled={saving}>
-              Download again
-            </Button>
-          )}
           <Button
+            variant={download === "older" ? "outline" : "default"}
             onClick={() => void mark()}
             disabled={saving || countsPhrase(counts) === ""}
           >
@@ -567,6 +563,11 @@ function MarkDialog({
                 ? "Mark as they are now"
                 : label}
           </Button>
+          {download === "older" && (
+            <Button onClick={onDownload} disabled={saving}>
+              Download again
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
