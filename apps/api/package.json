@@ -57,6 +57,7 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "helmet": "^8.3.0",
+    "htmlparser2": "10.1.0",
     "image-size": "^2.2.0",
     "ioredis": "^6.0.0",
     "nodemailer": "^10.6.7",
@@ -71,6 +72,8 @@
     "saxes": "6.0.0",
     "sharp": "0.35.6",
     "stripe": "23.3.0",
+    "yaml": "2.9.0",
+    "yauzl": "3.4.0",
     "zod": "^4.5.4"
   },
   "devDependencies": {
@@ -86,8 +89,10 @@
     "@types/passport-oauth2": "^1.8.0",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "@types/yauzl": "3.4.0",
     "@vitest/coverage-v8": "^5.0.0",
     "eslint": "^10.10.0",
+    "fflate": "0.8.3",
     "nock": "^15.0.7",
     "prisma": "^7.10.0",
     "supertest": "^7.2.2",

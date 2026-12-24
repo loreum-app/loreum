@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { strToU8 } from "fflate";
+import { readSpreadsheets } from "./spreadsheet";
+import type { ImportTableChoice } from "@loreum/types";
+
+const read = (
+  files: Record<string, string>,
+  choices: Record<string, ImportTableChoice> = {},
+  maxRecords = 100,
+) =>
+  readSpreadsheets(
+    Object.entries(files).map(([name, text]) => ({
+      name,
+      bytes: strToU8(text),
+    })),
+    choices,
+    maxRecords,
+  );
+
+describe("readSpreadsheets", () => {
+  it("matches columns by their headings, and keeps the others as fields", async () => {
+    const { records, tables, warnings } = await read({
+      "weapons.csv": [
+        "Damage,Name,Tags,Also known as,Description,GM notes,Secret",
+        '12,Gullwing,"blade, rare","The Beak; Old Tom",A curved blade.,Cursed.,no',
+        "7,Oar,,,,,yes",
+      ].join("\n"),
+    });
+    expect(tables).toEqual([
+      expect.objectContaining({
+        id: "t1",
+        file: "weapons.csv",
+        sheet: null,
+        kind: "TYPE:Weapon",
+        rowCount: 2,
+      }),
+    ]);
+    expect(
+      tables[0]!.columns.map((c) => [c.heading, c.use, c.samples]),
+    ).toEqual([
+      ["Damage", "field", ["12", "7"]],
+      ["Name", "name", ["Gullwing", "Oar"]],
+      ["Tags", "tags", ["blade, rare"]],
+      ["Also known as", "otherNames", ["The Beak; Old Tom"]],
+      ["Description", "description", ["A curved blade."]],
+      ["GM notes", "secrets", ["Cursed."]],
+      ["Secret", "secret", ["no", "yes"]],
+    ]);
+    expect(records).toEqual([
+      expect.objectContaining({
+        key: "t1r2",
+        kind: "TYPE:Weapon",
+        name: "Gullwing",
+        place: { file: "weapons.csv", row: 2 },
+        secret: false,
+        text: "A curved blade.",
+        secrets: "Cursed.",
+        otherNames: ["The Beak", "Old Tom"],
+        tags: ["blade", "rare"],
+        fields: [{ label: "Damage", value: "12" }],
+      }),
+      expect.objectContaining({ name: "Oar", secret: true }),
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("uses the author's kind and columns", async () => {
+    const { records } = await read(
+      { "data.csv": "Who,What\nMara,Pilot" },
+      { t1: { kind: "LOCATION", columns: { 0: "summary", 1: "name" } } },
+    );
+    expect(records).toEqual([
+      expect.objectContaining({
+        kind: "LOCATION",
+        name: "Pilot",
+        summary: "Mara",
+      }),
+    ]);
+  });
+
+  it.each([
+    ["Player Characters.csv", "CHARACTER"],
+    ["my_places.csv", "LOCATION"],
+    ["Potions.csv", "TYPE:Potion"],
+    ["Sheet1.csv", "CHARACTER"],
+  ])("reads %s as %s", async (file, kind) => {
+    const { tables } = await read({ [file]: "Name\nOne" });
+    expect(tables[0]!.kind).toBe(kind);
+  });
+
+  it.each([
+    ["Secret", "ask me", true],
+    ["Secret", "", false],
+    ["Published", "no", true],
+    ["Published", "yes", false],
+  ])("with %s set to %j, is secret: %s", async (heading, value, secret) => {
+    const { records } = await read({
+      "a.csv": `Name,${heading}\nOne,${value}\nTwo,x`,
+    });
+    expect(records[0]!.secret).toBe(secret);
+  });
+
+  it("leaves out rows without a name, and names the row", async () => {
+    const { records, warnings } = await read({
+      "people.csv": "Name,Age\nMara,34\n,20",
+    });
+    expect(records).toHaveLength(1);
+    expect(warnings).toEqual([
+      {
+        place: { file: "people.csv", row: 3 },
+        message: "This row has no name, so it was left out.",
+      },
+    ]);
+  });
+
+  it("removes HTML from texts, and hides what a comment holds", async () => {
+    const { records } = await read({
+      "people.csv":
+        'Name,Description,Notes\nMara,"<b>Bold</b><script>x</script>","Late <!-- a spy -->"',
+    });
+    const { text, notes, sections } = records[0]!;
+    expect(notes).toBe("Late");
+    expect(sections.map((s) => s.body)).toEqual(["a spy"]);
+    expect(text).toBe(`**Bold**\n\n<!-- loreum:section ${sections[0]!.id} -->`);
+  });
+
+  it("says so when there is nothing under the headings", async () => {
+    await expect(read({ "a.csv": "Name,Age" })).rejects.toThrow("no rows");
+  });
+});

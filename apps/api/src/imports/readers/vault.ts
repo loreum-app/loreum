@@ -1,0 +1,407 @@
+import { parse as parseYaml } from "yaml";
+import type { ImportKind } from "@loreum/types";
+import { decodeText } from "../files/csv";
+import {
+  linkTo,
+  pictureMark,
+  proposedRecord,
+  withoutMarks,
+  type ProposedRecord,
+} from "../proposal";
+import { hidesByName, hidesByProperty } from "../text/hiding-words";
+import type { FileTree, TreeFile } from "./file-tree";
+import {
+  extensionOf,
+  TEXT_MAX,
+  tooManyRecords,
+  Warnings,
+  type FileProposal,
+  type ReadOptions,
+} from "./input";
+import { kindNamed, knownKind } from "./kinds";
+import { nameKey, otherNamesOf, safeName } from "./names";
+import { noteText, type NoteLinks } from "./note-text";
+import { PictureShelf } from "./picture-shelf";
+
+/** The most that one note's file may hold. */
+const NOTE_MAX_BYTES = 2 * 1024 * 1024;
+
+const NAME = /^(?:name|title)$/;
+const OTHER_NAMES =
+  /^(?:alias(?:es)?|other names?|aka|also known as|nicknames?)$/;
+const TAGS = /^tags?$/;
+const KIND = /^(?:type|kind|category|note type|template)$/;
+const SUMMARY = /^(?:summary|description|excerpt|tagline|short description)$/;
+const PICTURE =
+  /^(?:image|picture|portrait|cover|banner|art|photo|thumbnail)s?$/;
+/** Settings of the program that made the note, which say nothing about the world. */
+const SETTINGS =
+  /^(?:css ?class(?:es)?|permalink|position|created|updated|modified|date (?:created|modified|updated)|banner [xy]|obsidianuimode|kanban plugin|excalidraw.*)$/;
+
+const BACKSTORY = /^(?:backstory|background|history|biography)$/i;
+const NOTES = /^notes$/i;
+
+interface Note {
+  file: TreeFile;
+  /** The file's name without its extension: what links in the vault use. */
+  title: string;
+  folder: string;
+  key: string;
+  front: [string, unknown][];
+  /** The front matter, when it can't be read. */
+  unread: string | null;
+  body: string;
+}
+
+/** Reads Markdown notes: single files, or the folders of an Obsidian vault. */
+export async function readVault(
+  tree: FileTree,
+  options: ReadOptions,
+): Promise<FileProposal> {
+  const warnings = new Warnings();
+  const notes = await readNotes(tree, options, warnings);
+  const shelf = new PictureShelf(tree, warnings);
+  const finder = new NoteFinder(notes);
+  const records = notes.flatMap(
+    (note) => recordOf(note, finder, shelf, warnings) ?? [],
+  );
+  await shelf.fill(options.keepPicture);
+  return { records, warnings: warnings.list, pictures: shelf.pictures };
+}
+
+async function readNotes(
+  tree: FileTree,
+  options: ReadOptions,
+  warnings: Warnings,
+): Promise<Note[]> {
+  const notes: Note[] = [];
+  const others = new Map<string, number>();
+  let templates = 0;
+  for (const file of tree.files) {
+    const extension = extensionOf(file.path);
+    if (extension !== "md" && extension !== "markdown") {
+      if (!PictureShelf.holds(file.path)) {
+        others.set(extension, (others.get(extension) ?? 0) + 1);
+      }
+      continue;
+    }
+    const folders = file.path.split("/").slice(0, -1);
+    if (folders.some((folder) => /^[_ ]*templates?$/i.test(folder))) {
+      templates += 1;
+      continue;
+    }
+    const bytes = await file.read(NOTE_MAX_BYTES);
+    if (!bytes) {
+      warnings.add(
+        file.path,
+        "This note is too long to import. Split it into smaller notes.",
+      );
+      continue;
+    }
+    const text = withoutMarks(decodeText(bytes)).replace(/\r\n?/g, "\n");
+    notes.push({
+      file,
+      title: file.path
+        .split("/")
+        .at(-1)!
+        .replace(/\.[^.]+$/, ""),
+      folder: folders.join("/"),
+      key: `n${notes.length + 1}`,
+      ...splitFrontMatter(text),
+    });
+    if (notes.length > options.maxRecords) {
+      throw tooManyRecords(options.maxRecords);
+    }
+  }
+  if (templates) {
+    warnings.add(
+      "Templates",
+      `${templates} ${templates === 1 ? "note" : "notes"} in a folder of note templates ${templates === 1 ? "was" : "were"} left out.`,
+    );
+  }
+  for (const [extension, count] of others) {
+    warnings.add(
+      extension ? `.${extension}` : "Other files",
+      `${count} ${count === 1 ? "file" : "files"} of this kind ${count === 1 ? "was" : "were"} left out.`,
+    );
+  }
+  return notes;
+}
+
+function splitFrontMatter(
+  text: string,
+): Pick<Note, "front" | "unread" | "body"> {
+  const block =
+    /^---[ \t]*\n([\s\S]*?)(?:^|\n)(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
+  if (!block) return { front: [], unread: null, body: text };
+  const body = text.slice(block[0].length);
+  try {
+    const front: unknown = parseYaml(block[1]!, {
+      maxAliasCount: 20,
+      uniqueKeys: false,
+      logLevel: "error",
+    });
+    if (front === null || front === undefined) {
+      return { front: [], unread: null, body };
+    }
+    if (typeof front === "object" && !Array.isArray(front)) {
+      return { front: Object.entries(front), unread: null, body };
+    }
+  } catch {
+    // Kept as text below.
+  }
+  return { front: [], unread: block[1]!.trim(), body };
+}
+
+/** A property's values as text, however it nests them. */
+function valuesOf(value: unknown): string[] {
+  if (value === null || value === undefined) return [];
+  if (Array.isArray(value)) return value.flatMap(valuesOf);
+  if (typeof value === "object") {
+    return Object.entries(value).map(
+      ([name, inner]) => `${name}: ${valuesOf(inner).join(", ")}`,
+    );
+  }
+  if (typeof value === "boolean") return [value ? "yes" : "no"];
+  const text = String(value as string | number).trim();
+  return text ? [text] : [];
+}
+
+/** "[[Note|label]]" as the words a reader sees. */
+const withoutLinks = (value: string) =>
+  value.replace(
+    /\[\[(?:[^[\]|]*\|)?([^[\]|]*)\]\]/g,
+    (_link, words: string) => words,
+  );
+
+function recordOf(
+  note: Note,
+  finder: NoteFinder,
+  shelf: PictureShelf,
+  warnings: Warnings,
+): ProposedRecord | null {
+  const { file, title, folder, key } = note;
+  let name = title;
+  let summary = "";
+  let kind: ImportKind | null = null;
+  const names: string[] = [];
+  const tags: string[] = [];
+  const pictures: number[] = [];
+  const fields: ProposedRecord["fields"] = [];
+  let hidden: boolean | null = null;
+
+  const links = linksOf(note, finder, shelf, warnings);
+  for (const [property, value] of note.front) {
+    const word = property
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, " ");
+    const values = valuesOf(value);
+    const hides = hidesByProperty(word, values.join(" "));
+    if (hides !== null) {
+      hidden = hidden || hides;
+      continue;
+    }
+    if (!values.length || SETTINGS.test(word)) continue;
+    if (NAME.test(word)) name = withoutLinks(values.join(" "));
+    else if (OTHER_NAMES.test(word)) {
+      names.push(...values.map(withoutLinks));
+    } else if (TAGS.test(word)) {
+      tags.push(...values.flatMap((tag) => tag.split(/[,\s]+/)));
+    } else if (kind === null && KIND.test(word)) {
+      kind = kindNamed(withoutLinks(values[0]!));
+    } else if (!summary && SUMMARY.test(word)) {
+      summary = withoutLinks(values.join(" "));
+    } else {
+      const picture = PICTURE.test(word)
+        ? shelf.find(pictureIn(values[0]!), folder)
+        : null;
+      if (picture !== null) pictures.push(picture);
+      else {
+        fields.push({
+          label: property.trim(),
+          value: values
+            .join(", ")
+            .replace(
+              /\[\[([^[\]\n|]+)(?:\|([^[\]\n]*))?\]\]/g,
+              (_link, target: string, label: string | undefined) =>
+                links.wiki(target.trim(), label?.trim() || null, false),
+            ),
+        });
+      }
+    }
+  }
+  if (note.unread !== null) {
+    warnings.add(
+      file.path,
+      "The properties at the top of this note can't be read. They were kept in its text, and the record is secret until you open it.",
+    );
+    hidden = true;
+  }
+
+  const safe = safeName(name) || safeName(title) || "Untitled";
+  if (safe !== name.trim()) {
+    warnings.add(
+      file.path,
+      `Its name was changed to "${safe}", because names can't be that long or hold those characters.`,
+    );
+  }
+  // Links in the vault use the file's name, so it stays findable.
+  if (nameKey(title) !== nameKey(safe)) names.push(title);
+
+  kind ??= kindOfFolder(folder);
+  const entity = kind !== "ARTICLE";
+  const read = noteText(
+    note.body,
+    title,
+    links,
+    entity ? [BACKSTORY, NOTES] : [],
+  );
+  if (read.leftOut.length) {
+    warnings.add(
+      file.path,
+      `Its ${read.leftOut.join(", ")} parts were left out, because Loreum doesn't keep scripts or embedded pages.`,
+    );
+  }
+  tags.push(...read.tags);
+  const cleanTags = [
+    ...new Map(
+      tags
+        .map((tag) => tag.replace(/^#/, "").trim())
+        .filter(Boolean)
+        .map((tag) => [tag.toLowerCase(), tag] as const),
+    ).values(),
+  ];
+  const text = note.unread
+    ? `\`\`\`\n${note.unread.replaceAll("```", "'''")}\n\`\`\`\n\n${read.text}`.trim()
+    : read.text;
+  const [backstory = "", notes = ""] = read.parts;
+  if (Math.max(text.length, backstory.length, notes.length) > TEXT_MAX) {
+    warnings.add(
+      file.path,
+      "This note is too long to import. Split it into smaller notes.",
+    );
+    return null;
+  }
+  return proposedRecord({
+    key,
+    kind,
+    name: safe,
+    group: folder,
+    place: { file: file.path },
+    secret:
+      (hidden ?? false) ||
+      cleanTags.some(hidesByName) ||
+      folder.split("/").some(hidesByName),
+    summary,
+    text,
+    sections: read.sections,
+    backstory,
+    notes,
+    otherNames: otherNamesOf(safe, names),
+    tags: cleanTags.filter((tag) => !hidesByName(tag)),
+    fields,
+    category: folder.split("/").at(-1) || null,
+    pictures,
+  });
+}
+
+function pictureIn(value: string): string {
+  const link = /\[\[([^[\]|]+)/.exec(value) ?? /\]\(<?([^)>]+)/.exec(value);
+  return (link?.[1] ?? value).trim();
+}
+
+/** The kind that the nearest folder with a known name means. */
+function kindOfFolder(folder: string): ImportKind {
+  for (const name of folder.split("/").reverse()) {
+    const kind = knownKind(name.replace(/^[\d._\s-]+/, ""));
+    if (kind) return kind;
+  }
+  return "ARTICLE";
+}
+
+function linksOf(
+  note: Note,
+  finder: NoteFinder,
+  shelf: PictureShelf,
+  warnings: Warnings,
+): NoteLinks {
+  const showPicture = (source: string, caption: string): string => {
+    const words = /^\d*(?:x\d+)?$/.test(caption) ? "" : caption;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(source)) {
+      if (!/^https?:/i.test(source)) return words;
+      warnings.add(
+        note.file.path,
+        "A picture on another website became a link. Loreum doesn't fetch pictures from addresses in a file.",
+      );
+      return `[${words || "Picture"}](${source})`;
+    }
+    const picture = shelf.find(source, note.folder);
+    if (picture !== null) return pictureMark(picture, words);
+    warnings.add(note.file.path, `The picture ${source} isn't in the files.`);
+    return words;
+  };
+  return {
+    picture: showPicture,
+    wiki: (target, label, embedded) => {
+      if (embedded && PictureShelf.holds(target)) {
+        return showPicture(target, label ?? "");
+      }
+      const [path, heading] = target.split("#") as [string, string?];
+      if (!path) return label ?? heading ?? "";
+      const found = finder.find(path, note.folder);
+      if (found) return linkTo(found.key, label);
+      const name = safeName(path.split("/").at(-1)!.replace(/\.md$/i, ""));
+      if (!name) return label ?? "";
+      return label ? `[[${name}|${label}]]` : `[[${name}]]`;
+    },
+    link: (address, label) => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(address)) {
+        return /^(?:https?|mailto):/i.test(address) ? null : label;
+      }
+      const path = decoded(address.split("#")[0]!);
+      if (!path) return label;
+      const found = finder.find(path, note.folder);
+      return found ? linkTo(found.key, label || null) : label;
+    },
+  };
+}
+
+function decoded(address: string): string {
+  try {
+    return decodeURIComponent(address);
+  } catch {
+    return address;
+  }
+}
+
+/** Finds the note a link means, as Obsidian does. */
+class NoteFinder {
+  private readonly byTitle = new Map<string, Note[]>();
+
+  constructor(notes: readonly Note[]) {
+    for (const note of notes) {
+      const key = nameKey(note.title);
+      this.byTitle.set(key, [...(this.byTitle.get(key) ?? []), note]);
+    }
+  }
+
+  /** The note at `path`, which can leave out folders at its start. */
+  find(path: string, fromFolder: string): Note | null {
+    const parts = path
+      .replace(/\.(?:md|markdown)$/i, "")
+      .split("/")
+      .filter((part) => part && part !== "." && part !== "..");
+    const title = parts.pop();
+    if (!title) return null;
+    const folder = nameKey(parts.join("/"));
+    const named = (this.byTitle.get(nameKey(title)) ?? []).filter(
+      (note) => !folder || `/${nameKey(note.folder)}`.endsWith(`/${folder}`),
+    );
+    return (
+      named.find((note) => note.folder === fromFolder) ??
+      named.sort((a, b) => a.file.path.length - b.file.path.length)[0] ??
+      null
+    );
+  }
+}
