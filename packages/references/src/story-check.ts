@@ -531,6 +531,8 @@ interface ConversationWalk {
   /** Lines, or null for the start, after which every way on could be shut. */
   shut: Map<string | null, "lines" | "replies">;
   offersReplies: boolean;
+  /** What could follow each line play comes to, by outcomeIn. */
+  waysAfter: Map<string, WaysOn>;
   /**
    * The states of play and where each leads, for finding loops. `stops` says
    * whether play could stop or leave the conversation there.
@@ -611,6 +613,7 @@ function* walkConversation(
     runsOut: new Map(),
     shut: new Map(),
     offersReplies: false,
+    waysAfter: new Map(),
     moves: new Map(),
     states: 0,
   };
@@ -640,14 +643,13 @@ function* walkConversation(
     if (oneHolds === false) walk.shut.set(lineId, kind);
     return oneHolds !== true;
   };
-  const worked = new Map<string, WaysOn>();
   /** What follows, worked out once however play comes there. */
   const waysAfter = (
     lineId: string | null,
     outcome: "PASS" | "FAIL" | null,
   ): WaysOn => {
     const key = outcomeIn({ lineId, outcome });
-    const before = worked.get(key);
+    const before = walk.waysAfter.get(key);
     if (before) return before;
     const following = whatFollows(conversation, lineId, outcome);
     let ways: WaysOn = { kind: "nothing", open: [], couldBeShut: false };
@@ -667,7 +669,7 @@ function* walkConversation(
         couldBeShut: couldBeShut(lineId, kind, lines),
       };
     }
-    worked.set(key, ways);
+    walk.waysAfter.set(key, ways);
     return ways;
   };
 
@@ -928,6 +930,7 @@ const EMPTY_CONVERSATION: ConversationWalk = {
   runsOut: new Map([["", { lineId: null, outcome: null }]]),
   shut: new Map(),
   offersReplies: false,
+  waysAfter: new Map(),
   moves: new Map(),
   states: 0,
 };
@@ -1515,6 +1518,10 @@ function* conversationFindings(
       { ...move, stops: move.stops || (!canStop && move.offersReplies) },
     ]),
   );
+  // Its cards are held up, or only those that don't lead on otherwise.
+  const holdsUp = canStop
+    ? (stopsIn?.certain ?? false)
+    : (cards ?? []).some((card) => card.certain);
   const loopLines = new Set(
     (yield* loops(moves, budget)).map((key) => moves.get(key)!.lineId),
   );
@@ -1524,8 +1531,7 @@ function* conversationFindings(
     findings.push({
       kind: "loop",
       certain:
-        cards !== null &&
-        (lineId === null || (surely?.reached.has(lineId) ?? false)),
+        holdsUp && (lineId === null || (surely?.reached.has(lineId) ?? false)),
       message: canStop
         ? `From ${from}, the conversation goes round for ever and never reaches an ending.`
         : `From ${from}, the conversation goes round for ever without a reply to choose.`,
@@ -1569,6 +1575,41 @@ function emptyFinding(
 }
 
 /**
+ * The lines after `parentId` that play comes to only when none that could be
+ * said before them is, each with the one that always is; null when that isn't
+ * one line alone.
+ */
+function linesBefore(
+  index: IndexedConversation,
+  walk: ConversationWalk,
+  facts: Facts,
+  parentId: string | null,
+): Map<string, PlayLine | null> {
+  const before = new Map<string, PlayLine | null>();
+  for (const outcome of [null, "PASS", "FAIL"] as const) {
+    const ways = walk.waysAfter.get(outcomeIn({ lineId: parentId, outcome }));
+    const following = whatFollows(index, parentId, outcome);
+    if (!ways || following.kind !== "lines") continue;
+    const open = new Set(ways.open);
+    let someBefore = false;
+    let alwaysFirst: PlayLine | null = null;
+    for (const line of following.lines) {
+      if (someBefore) {
+        const known = before.get(line.id);
+        before.set(
+          line.id,
+          known === undefined || known === alwaysFirst ? alwaysFirst : null,
+        );
+      }
+      if (!open.has(line)) continue;
+      someBefore = true;
+      if (facts.always(line.conditions)) alwaysFirst ??= line;
+    }
+  }
+  return before;
+}
+
+/**
  * Conditions that can never hold, and lines nobody reaches for another
  * reason. What follows an unreached line isn't reported again.
  */
@@ -1581,9 +1622,7 @@ function* unreachedLines(
   const findings: StoryFinding[] = [];
   for (const [parentId, children] of index.children) {
     if (parentId !== null && !walk.reached.has(parentId)) continue;
-    /** A line that is always said before the ones after it, once met. */
-    let alwaysFirst: PlayLine | null = null;
-    let linesBefore = 0;
+    const before = linesBefore(index, walk, facts, parentId);
     for (const line of children) {
       budget.spend();
       if (budget.turnIsOver()) yield;
@@ -1598,22 +1637,17 @@ function* unreachedLines(
           ),
         );
       } else if (!walk.reached.has(line.id)) {
-        const comesBefore = alwaysFirst
-          ? lineName(alwaysFirst)
-          : "a line before it";
+        const first = before.get(line.id);
         findings.push({
           kind: "unreachable",
           certain: true,
           message:
-            line.kind === "SECTION" || linesBefore === 0
+            first === undefined
               ? `Nothing leads to ${lineName(line)}, so the player never gets there.`
-              : `Nobody ever reaches ${lineName(line)}, because ${comesBefore} always comes first.`,
+              : `Nobody ever reaches ${lineName(line)}, because ${first ? lineName(first) : "a line before it"} always comes first.`,
           place: at(line.id),
         });
       }
-      if (line.kind === "SECTION") continue;
-      linesBefore++;
-      if (!alwaysFirst && facts.always(line.conditions)) alwaysFirst = line;
     }
   }
   return findings;

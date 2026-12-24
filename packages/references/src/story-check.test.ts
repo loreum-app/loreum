@@ -249,6 +249,53 @@ describe("places nobody can reach", () => {
       ],
     );
   });
+
+  it("blames no other line for lines that only follow a check, under one that isn't a check", () => {
+    const findings = found({
+      conversations: [
+        talk(
+          "c",
+          line("hello", null),
+          line("won", "hello", { outcome: "PASS" }),
+          line("lost", "hello", { sortOrder: 1, outcome: "FAIL" }),
+          line("so", "hello", { sortOrder: 2 }),
+          ending("bye", "so"),
+          line("lost again", "hello", { sortOrder: 3, outcome: "FAIL" }),
+        ),
+      ],
+    });
+    assert.deepEqual(
+      findings.map((f) => f.message),
+      ["won", "lost", "lost again"].map(
+        (name) =>
+          `Nothing leads to the line "${name}", so the player never gets there.`,
+      ),
+    );
+  });
+
+  it("blames only a line that follows the same outcome of a check", () => {
+    const findings = found({
+      conversations: [
+        talk(
+          "c",
+          line("roll", null, { kind: "CHECK" }),
+          line("won", "roll", { outcome: "PASS" }),
+          ending("bye", "won"),
+          line("lost", "roll", { sortOrder: 1, outcome: "FAIL" }),
+          ending("bye then", "lost"),
+          line("lost too", "roll", { sortOrder: 2, outcome: "FAIL" }),
+          line("either", "roll", { sortOrder: 3 }),
+        ),
+      ],
+    });
+    assert.deepEqual(
+      findings.map((f) => f.message),
+      [
+        'Nobody ever reaches the line "lost too", because the line "lost" always comes first.',
+        'Nobody ever reaches the line "either", because a line before it always comes first.',
+      ],
+    );
+  });
 });
 
 describe("lines that others always come before", () => {
@@ -907,6 +954,68 @@ describe("conditions the game decides", () => {
         conversations: [wayOut, wayIn],
       }),
       [["loop", false, atLine("d", "in")]],
+    );
+  });
+
+  it("calls a loop certain only when a card it holds up is", () => {
+    const round = talk(
+      "c",
+      line("hello", null),
+      jump("again", "hello", "hello"),
+    );
+    const asked = (...gate: FactCondition[]) =>
+      problems({
+        quests: [
+          quest(
+            "q",
+            [
+              card("gate", "CHOICE"),
+              card("ask", "CONVERSATION", { conversation: { id: "c" } }),
+              card("done", "ENDING"),
+            ],
+            [
+              path("gate", "ask", { label: "Persuade", conditions: gate }),
+              path("gate", "done", { label: "Leave", sortOrder: 1 }),
+            ],
+          ),
+        ],
+        conversations: [round],
+      });
+    assert.deepEqual(asked(persuades()), [
+      ["loop", false, atLine("c", "hello")],
+    ]);
+    assert.deepEqual(asked(), [["loop", true, atLine("c", "hello")]]);
+  });
+
+  it("calls a loop of replies certain only for a card that can't lead on otherwise", () => {
+    const round = talk(
+      "c",
+      line("hello", null),
+      reply("why", "hello"),
+      jump("again", "why", "hello"),
+    );
+    const cards = [
+      card("gate", "CHOICE"),
+      card("free", "CONVERSATION", { conversation: { id: "c" } }),
+      card("stuck", "CONVERSATION", { conversation: { id: "c" } }),
+      card("done", "ENDING"),
+    ];
+    assert.deepEqual(
+      problems({
+        quests: [
+          quest("q", cards, [
+            path("gate", "free", { label: "Ask" }),
+            path("free", "done"),
+            path("gate", "stuck", {
+              label: "Persuade",
+              conditions: [persuades()],
+              sortOrder: 1,
+            }),
+          ]),
+        ],
+        conversations: [round],
+      }),
+      [["loop", false, atLine("c", "hello")]],
     );
   });
 });
