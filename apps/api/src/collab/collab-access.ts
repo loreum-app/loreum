@@ -9,7 +9,7 @@ import { displayName } from "../members/member-abilities";
 import { PrismaService } from "../prisma/prisma.service";
 import { WorldAccessService } from "../world-access/world-access.service";
 import { grantAllows, type WorldViewer } from "../world-access/world-viewer";
-import type { Room } from "./room";
+import type { AuthorsRoom } from "./room";
 
 /** The signed-in session a socket acts for, in one world. */
 export interface CollabSession {
@@ -21,6 +21,8 @@ export interface CollabSession {
 /** What a session may do in a world, and how others there see the person. */
 export interface CollabGrant {
   mode: CollabMode;
+  /** A player joins only the rooms of their own pages. */
+  isPlayer: boolean;
   ownerId: string;
   name: string;
   avatarUrl: string | null;
@@ -37,7 +39,7 @@ export class CollabAccess {
 
   /**
    * What the session may do in the world now, or null when it ended or the
-   * person is not the owner or an Author/GM.
+   * person has no role there.
    */
   async check(who: CollabSession): Promise<CollabGrant | null> {
     const session = await this.prisma.session.findUnique({
@@ -60,10 +62,11 @@ export class CollabAccess {
       const viewer = await this.worldAccess.resolveById(
         who.projectId,
         { userId: who.userId },
-        "read-all",
+        "read",
       );
       return {
         mode: this.modeOf(viewer),
+        isPlayer: viewer.role === "PLAYER",
         ownerId: viewer.project.ownerId,
         name: displayName(session.user),
         avatarUrl: session.user.avatarUrl,
@@ -90,7 +93,7 @@ export class CollabAccess {
     projectId,
     model,
     id,
-  }: Omit<Room, "field">): Promise<boolean> {
+  }: Omit<AuthorsRoom, "field">): Promise<boolean> {
     // A style guide's row is made by its first save.
     if (model === "StyleGuide") return id === projectId;
     const where = { id, projectId };

@@ -1,5 +1,6 @@
 import type { CollabAwarenessState } from "@loreum/types";
 import type { Seat } from "./collab-socket";
+import { isTextRoom } from "./room";
 
 /**
  * Rewrites an awareness update so that a client speaks only for itself. Each
@@ -22,7 +23,7 @@ export function enforceIdentity(
       continue;
     }
     const own: CollabAwarenessState = { user: seat.person! };
-    if (seat.room.field !== null) own.cursor = cursorOf(state.cursor);
+    if (isTextRoom(seat.room)) own.cursor = cursorOf(state.cursor);
     states.set(clientId, { ...own });
   }
 }

@@ -266,6 +266,16 @@ export class LoreService {
     };
   }
 
+  /** The same article, by its id. */
+  async findById(projectId: string, id: string) {
+    const row = await this.prisma.loreArticle.findFirst({
+      where: { id, projectId },
+      select: { slug: true },
+    });
+    if (!row) throw new NotFoundException("Lore article not found");
+    return this.findBySlug(projectId, row.slug);
+  }
+
   private async findRow(projectId: string, slug: string, db: Tx = this.prisma) {
     const article = await db.loreArticle.findUnique({
       where: { projectId_slug: { projectId, slug } },

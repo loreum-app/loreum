@@ -26,7 +26,8 @@ import { CollabLimits } from "./collab-limits";
 import { CollabRooms, type RoomKeeper } from "./collab-rooms";
 import { CollabSocket, type Seat } from "./collab-socket";
 import { CollabTickets } from "./collab-tickets.service";
-import { JoinRefused, type Room } from "./room";
+import { PageUpdates } from "./page-updates";
+import { isPageRoom, JoinRefused, type PageRoom, type Room } from "./room";
 
 /**
  * - open: accepts sockets.
@@ -74,6 +75,7 @@ export class CollabGateway
     private readonly throttle: RedisThrottlerStorage,
     private readonly abuse: AbuseMonitor,
     private readonly limits: CollabLimits,
+    private readonly pages: PageUpdates,
   ) {
     this.wss = new WebSocketServer({
       noServer: true,
@@ -90,13 +92,19 @@ export class CollabGateway
     this.rooms.keepWith(this);
     this.bus.subscribe("access-changed", (change) => {
       void this.accessChanged(change);
+      // What a player may read can change with the members of a world. A
+      // change of one person's sessions changes nothing for the others.
+      if ("projectId" in change) this.pages.worldChanged(change.projectId);
+      else if ("ownerId" in change) this.pages.worldChanged(null);
     });
     this.bus.subscribeRecords((change) => {
       void this.rooms.refreshRecords(change);
+      this.pages.worldChanged(change.projectId);
     });
     this.bus.onReconnect(() => {
       void this.accessChanged("missed");
       void this.rooms.refreshAll();
+      this.pages.worldChanged(null);
     });
     await this.followSlot();
     this.every(limits.heartbeatMs, () => {
@@ -249,6 +257,10 @@ export class CollabGateway
     }
   }
 
+  pageJoined(room: PageRoom, seat: Seat): void {
+    this.pages.joined(seat.name, room, seat.isPlayer);
+  }
+
   loadFailed(name: string): void {
     for (const seat of this.seats()) {
       if (seat.name === name && seat.state === "joining") {
@@ -331,10 +343,11 @@ export class CollabGateway
       seat.announced = [];
       seat.confirmedAt = Date.now();
       const grant = await this.access.check(seat.session);
-      if (!grant) throw new JoinRefused("access");
+      if (!grant || !mayBeIn(seat.room, grant)) throw new JoinRefused("access");
       // The check tells whose world it is, so only now is it known whether a
       // change to an owner's worlds concerns the seat.
       seat.ownerId = grant.ownerId;
+      seat.isPlayer = grant.isPlayer;
       if (seat.announced.some((change) => concerns(change, seat))) continue;
       // No await between the line above and this one: from here on, a change
       // checks the seat like those of everyone in a room.
@@ -399,7 +412,12 @@ export class CollabGateway
       return;
     }
     for (const seat of seats) {
-      if (grant && grant.mode === seat.person?.mode) {
+      if (
+        grant &&
+        mayBeIn(seat.room, grant) &&
+        grant.mode === seat.person?.mode &&
+        grant.isPlayer === seat.isPlayer
+      ) {
         seat.confirmedAt = Math.max(seat.confirmedAt, startedAt);
       } else {
         seat.socket.close(COLLAB_CLOSE.accessChanged, "access changed", {
@@ -535,11 +553,18 @@ function newSeat(
     state: "checking",
     announced: [],
     person: null,
+    isPlayer: false,
     ownerId: null,
     confirmedAt: 0,
     sync: "awaited",
     awarenessClient: null,
   };
+}
+
+/** Players are only in the rooms of their own pages. */
+function mayBeIn(room: Room, { isPlayer }: CollabGrant): boolean {
+  if (!isPlayer) return true;
+  return isPageRoom(room) && room.page !== null;
 }
 
 /** Whether a change may have altered what the seat's session may do. */

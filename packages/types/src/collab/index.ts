@@ -1,8 +1,9 @@
 /*
  * Live co-editing: the socket at COLLAB_PATH, its rooms, and what the server
  * tells the people in them. A room is a text that several authors edit at
- * once, or a record they look at together. Only the owner and Authors/GMs
- * join rooms.
+ * once, or a record they look at together; only the owner and Authors/GMs
+ * join those. A page of any member also has a room of its own, which tells it
+ * when to load again.
  */
 
 /** Path of the socket on the API's origin. */
@@ -44,6 +45,29 @@ export const COLLAB_MODELS = [
 ] as const;
 
 export type CollabModel = (typeof COLLAB_MODELS)[number];
+
+/**
+ * The pages a player can be told to load again: an entity's and a lore
+ * article's by the record's id, and the timeline and the relationships of the
+ * world, which have none.
+ */
+export const COLLAB_PAGES = [
+  "Entity",
+  "LoreArticle",
+  "Timeline",
+  "Relationships",
+] as const;
+
+export type CollabPageKind = (typeof COLLAB_PAGES)[number];
+
+/**
+ * Body of `POST /projects/:slug/collab/page-tickets`. An author's page may be
+ * any page, and leaves out `page`. A player's page names one that they can
+ * open.
+ */
+export interface CollabPageTicketRequest {
+  page?: { kind: CollabPageKind; id?: string };
+}
 
 /** "read" when the Author/GM or the world is read-only. */
 export type CollabMode = "edit" | "read";
@@ -98,6 +122,8 @@ export interface CollabPerson {
   name: string;
   avatarUrl: string | null;
   mode: CollabMode;
+  /** In a record's room: whether they have one of its forms or texts open. */
+  editing?: boolean;
 }
 
 /**
@@ -124,6 +150,12 @@ export interface CollabPerson {
  *   and to each on joining, until someone answers with "sections-seen" or
  *   shares the section. Always holds the whole list. A section can be missing
  *   from the text for now.
+ * - changed: the page should load what it shows again. Sent to a page's own
+ *   room on joining, because a change can have been missed before, and
+ *   afterwards when something changed. An author's page hears of every change
+ *   in the world. A player's page hears of a change only when what the player
+ *   may read of that page is different, so silence and the notice say nothing
+ *   about hidden records.
  */
 export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
@@ -135,11 +167,12 @@ export type CollabNotice =
       reason: CollabUnsavedReason;
       message: string;
     }
-  | { type: "sections-separated"; ids: string[] };
+  | { type: "sections-separated"; ids: string[] }
+  | { type: "changed" };
 
 /**
- * What a client sends to a text's room, as JSON in a Hocuspocus stateless
- * message.
+ * What a client sends to a room, as JSON in a Hocuspocus stateless message.
+ * To a text's room:
  * - sections-seen: an author has seen the "sections-separated" notice about
  *   these sections, so that it isn't sent again.
  * - save-now: the server saves what isn't stored yet, without waiting for
@@ -149,10 +182,15 @@ export type CollabNotice =
  *   page asks when its author is done, and after each sync, because a save
  *   that ended while it was away was not announced to it.
  *
- * Both are ignored from someone who may not edit.
+ * To a record's room:
+ * - editing: whether this page has one of the record's forms or texts open.
+ *
+ * All are ignored from someone who may not edit.
  */
 export type CollabRequest =
-  { type: "sections-seen"; ids: string[] } | { type: "save-now" };
+  | { type: "sections-seen"; ids: string[] }
+  | { type: "save-now" }
+  | { type: "editing"; editing: boolean };
 
 export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";
 

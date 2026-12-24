@@ -32,8 +32,10 @@ export class CollabLimits {
   roomBytes = 3 * MB;
   connectionsPerRoom = 50;
   roomsPerSocket = 10;
-  roomsPerUser = 30;
-  socketsPerUser = 20;
+  /** A tab uses up to two for its page, and one for each text in it. */
+  roomsPerUser = 60;
+  /** A tab uses one for its page, and one for each text in it. */
+  socketsPerUser = 40;
   /** People at one address share it, so it allows a group with many tabs. */
   socketsPerAddress = 100;
   connectsPerAddressPerMinute = 120;
@@ -60,6 +62,9 @@ export class CollabLimits {
    * announced reaches the text at once.
    */
   refreshMs = 30_000;
+
+  /** An open page is told of changes, or read for a player, this often. */
+  pageUpdateMs = 2_000;
 
   slotPollMs = 2_000;
   /**
