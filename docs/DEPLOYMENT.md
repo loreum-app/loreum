@@ -59,7 +59,8 @@ CSRF_SECRET=
 PUBLIC_API_URL=https://api.loreum.app
 WEB_URL=https://loreum.app
 # Plans and Stripe; see "Billing with Stripe" below. The six STRIPE_*
-# settings are all or nothing, and BILLING_ENABLED=true needs them.
+# settings are all or nothing, and BILLING_ENABLED=true needs them. The two
+# STRIPE_PRICE_TEAM_* prices are optional, and put Team on sale.
 BILLING_ENABLED=false
 # World members, invite links, secrets, comments, and notes. Turn on only
 # after the previous deploy color is drained; see the 0.13.0 upgrade note.
@@ -76,6 +77,8 @@ STRIPE_PRICE_PRO_MONTHLY=
 STRIPE_PRICE_PRO_YEARLY=
 STRIPE_PRICE_STORAGE_ADDON=
 STRIPE_PRICE_STORAGE_ADDON_YEARLY=
+STRIPE_PRICE_TEAM_MONTHLY=
+STRIPE_PRICE_TEAM_YEARLY=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_CALLBACK_URL=https://api.loreum.app/v1/auth/google/callback
@@ -623,12 +626,14 @@ note and needs a maintenance window.
   the queue at once, since their text holds the link or code; a job that
   fails every try stays in the failed set for 30 days.
 
-  Members are grandfathered the way worlds are. Everyone who is a member
-  when the API first starts with `BILLING_ENABLED=true`, and everyone who
-  joins while it is off, never counts toward a plan's Author/GM seats or
-  players and never becomes read-only. A grandfathered member whose role
-  the owner changes counts from then on, and members who join after
-  billing has started count.
+  Players are grandfathered the way worlds are. Everyone who is a player
+  when the API first starts with `BILLING_ENABLED=true`, and every player
+  who joins while it is off, never counts toward a plan's players and never
+  becomes read-only. From 0.17.0, a new Author/GM always takes a seat, and
+  the first start with billing on doesn't change that; one already marked
+  as grandfathered by an earlier release stays so and takes none. A
+  grandfathered member whose role the owner changes counts from then on,
+  and members who join after billing has started count.
 
   After a rollback to 0.12.1, types saved with the new field types (dice,
   pool, table, calculated) are readable, but 0.12.1 refuses to save their
@@ -1730,7 +1735,8 @@ which is why it takes only a signed backup named on purpose.
 ## Billing with Stripe
 
 Billing is off until `BILLING_ENABLED=true`. Before that, every account has
-every feature and Free's image storage (or its complimentary plan's), and
+every feature but seats for other Authors/GMs, which only a complimentary
+Team plan has, and Free's image storage (or its complimentary plan's), and
 no billing endpoint works. Set up Stripe in test mode first, then repeat in
 live mode with live keys.
 
@@ -1742,7 +1748,16 @@ live mode with live keys.
    price's tax behavior to **exclusive**. Put the price ids in
    `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`,
    `STRIPE_PRICE_STORAGE_ADDON` (monthly; the name predates the yearly
-   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`. Team is not sold yet.
+   price), and `STRIPE_PRICE_STORAGE_ADDON_YEARLY`.
+
+   To sell Team as well, create a product "Loreum Team" with two recurring
+   prices billed per unit (one unit is one seat), $12 a month and $120 a
+   year, also tax exclusive, and put their ids in
+   `STRIPE_PRICE_TEAM_MONTHLY` and `STRIPE_PRICE_TEAM_YEARLY`. Set both or
+   neither: without them the app starts, sells Pro only, and shows Team as
+   not on sale. Don't remove them while anyone pays for Team, because the
+   API recognizes a Team subscription by its price.
+
 2. **Stripe Tax.** Turn on Stripe Tax, set the origin address and the
    products' tax code (software as a service), and add a registration for
    each place Loreum must collect tax. Checkout collects a billing address
@@ -1751,14 +1766,16 @@ live mode with live keys.
    updating payment methods and viewing invoices. Allow cancelling
    subscriptions **at the end of the billing period**. Leave **switching
    plans off**, and set the default return URL to
-   `https://loreum.app/account`. Owners switch between monthly and yearly
-   and change storage blocks on the account page: Loreum moves the add-on
+   `https://loreum.app/account`. Leave **changing quantities off** too.
+   Owners switch between monthly and yearly, change storage blocks and Team
+   seats, and move from Pro to Team on the account page: Loreum refuses to
+   remove a seat someone is using, and moves the add-on
    to the new interval's price in the same update, which the portal can't
    do, and the portal can't add an item to a subscription.
 4. **Failed payments** (Settings > Billing > Subscriptions and emails). Turn
    on Stripe's emails for failed payments, set the retry schedule, and
    choose to cancel the subscription when retries run out. A past-due
-   account keeps Pro during the retries.
+   account keeps its plan during the retries.
 5. **Webhook.** Add an endpoint at `https://api.loreum.app/v1/billing/webhook`
    on API version `2026-11-18.endive` (the version the API's SDK uses; see
    `STRIPE_API_VERSION`), listening for `checkout.session.completed`,
@@ -1773,8 +1790,10 @@ live mode with live keys.
 7. Set `BILLING_ENABLED=true` and restart the live slot's API
    (`pm2 restart loreum-api-<slot> --update-env`). On its first start with
    billing on, the API records the moment in `billing_start` and marks
-   every world that exists then as grandfathered, so those worlds stay
-   editable on every plan. Later starts leave worlds as they are.
+   every world and player that exists then as grandfathered, so those worlds
+   stay editable on every plan and those players never count toward a limit.
+   Authors/GMs who joined on a complimentary Team plan keep counting toward
+   its seats. Later starts leave worlds and members as they are.
 
 To test locally, install the Stripe CLI and forward events to the API; the
 command prints the `whsec_` secret to use as `STRIPE_WEBHOOK_SECRET`:
@@ -1811,8 +1830,10 @@ payment, from the **Accounts** section of `/admin`:
 
 A complimentary plan counts as the account's plan everywhere a paid one
 does: the world limit, history retention, and image storage (per seat on
-Team). With billing off, every account already has every feature, so the
-plan raises the account's image storage to the plan's allowance. A storage
+Team). With billing off, the plan raises the account's image storage to the
+plan's allowance, and a Team plan lets the owner invite Authors/GMs up to its
+seats, the owner's own being the first. When it ends while billing is off,
+those who joined keep editing and the owner can't invite more. A storage
 override set with `pnpm --filter api admin:storage` still replaces the
 allowance, since it is set for one account on purpose.
 

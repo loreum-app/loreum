@@ -4,30 +4,18 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
-import { ProCheckoutButtons } from "@/components/billing/pro-checkout-buttons";
-import { CreateWorldLink } from "@/components/landing/create-world-link";
 import {
-  PLANS,
-  PRICES_TAX_NOTE,
-  type PlanFacts,
-  type PlanKey,
-} from "@/lib/plans";
+  CheckoutAvailability,
+  UntilTeamIsSold,
+} from "@/components/billing/checkout-availability";
+import {
+  ProCheckoutButtons,
+  TeamCheckoutButtons,
+} from "@/components/billing/plan-checkout-buttons";
+import { CreateWorldLink } from "@/components/landing/create-world-link";
+import { PLANS, PRICES_TAX_NOTE, type PlanFacts } from "@/lib/plans";
 
 export const metadata: Metadata = { title: "Pricing · Loreum" };
-
-/**
- * How a plan's card is bought: "checkout" for the plan sold through Stripe,
- * the new-world link for Free, and a disabled label for a plan that is not
- * sold yet.
- */
-type TierAction = "checkout" | "create-world" | { soon: string };
-
-const TIER_ACTIONS: Record<PlanKey, TierAction> = {
-  FREE: "create-world",
-  PRO: "checkout",
-  // Team has no Stripe price yet.
-  TEAM: { soon: "Not on sale yet" },
-};
 
 interface ComparisonRow {
   feature: string;
@@ -131,16 +119,17 @@ function CellValue({ value }: { value: string | boolean }) {
 }
 
 function TierCard({ tier }: { tier: PlanFacts }) {
-  const action = TIER_ACTIONS[tier.key];
   const highlighted = tier.key === "PRO";
   const body = (
     <div className="flex h-full flex-col p-6 sm:p-7">
       <div className="flex items-center justify-between">
         <h2 className="text-xl tracking-[-0.02em]">{tier.name}</h2>
-        {typeof action === "object" && (
-          <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
-            Coming soon
-          </span>
+        {tier.key === "TEAM" && (
+          <UntilTeamIsSold>
+            <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
+              Coming soon
+            </span>
+          </UntilTeamIsSold>
         )}
       </div>
       <div className="mt-4 flex items-baseline gap-1">
@@ -156,19 +145,14 @@ function TierCard({ tier }: { tier: PlanFacts }) {
         {tier.description}
       </p>
       <div className="mt-6">
-        {action === "checkout" ? (
+        {tier.key === "PRO" ? (
           <ProCheckoutButtons />
-        ) : action === "create-world" ? (
+        ) : tier.key === "TEAM" ? (
+          <TeamCheckoutButtons />
+        ) : (
           <CreateWorldLink className={cn(secondaryCta, "w-full")}>
             Get started free
           </CreateWorldLink>
-        ) : (
-          <span
-            aria-disabled
-            className={cn(secondaryCta, "w-full cursor-not-allowed opacity-60")}
-          >
-            {action.soon}
-          </span>
         )}
       </div>
       <ul className="mt-7 space-y-2.5 border-t pt-6">
@@ -198,11 +182,13 @@ export default function PricingPage() {
         lede="Every worldbuilding feature is free for one world. Pro adds unlimited worlds and more storage, and players can join your worlds on every plan."
       />
 
-      <div className="mt-14 grid gap-6 lg:grid-cols-3">
-        {PLANS.map((tier) => (
-          <TierCard key={tier.key} tier={tier} />
-        ))}
-      </div>
+      <CheckoutAvailability>
+        <div className="mt-14 grid gap-6 lg:grid-cols-3">
+          {PLANS.map((tier) => (
+            <TierCard key={tier.key} tier={tier} />
+          ))}
+        </div>
+      </CheckoutAvailability>
       <p className="mt-6 text-center text-sm text-muted-foreground">
         {PRICES_TAX_NOTE}
       </p>

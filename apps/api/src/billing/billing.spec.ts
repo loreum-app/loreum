@@ -71,7 +71,8 @@ describe("Billing (integration)", () => {
           maxImageStorageBytes: 25 * GB,
           addonBlockBytes: 10 * GB,
           playersPerWorldPerSeat: 10,
-          includesAuthors: true,
+          // Seats need a Team plan even while billing is off.
+          includesAuthors: false,
         },
         planLimits: {
           maxProjects: 1,
@@ -86,6 +87,8 @@ describe("Billing (integration)", () => {
         // Storage is enforced with billing off: the Free allowance applies.
         imageStorage: { usedBytes: 0, limitBytes: 250 * MB, source: "plan" },
         subscription: null,
+        teamSeats: null,
+        teamAvailable: false,
         canManageBilling: false,
         overLimit: null,
         membersOverLimit: null,
@@ -116,6 +119,8 @@ describe("Billing (integration)", () => {
           imageStorage: { usedBytes: 0, limitBytes: 10 * GB, source: "plan" },
           // Given by an admin, not bought through Stripe.
           subscription: null,
+          teamSeats: null,
+          teamAvailable: false,
           canManageBilling: false,
           overLimit: null,
           membersOverLimit: null,

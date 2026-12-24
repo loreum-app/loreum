@@ -5,12 +5,13 @@ import type { BillingSummary } from "@loreum/types";
 import { cn } from "@/lib/utils";
 import { planName } from "@/lib/billing";
 import {
+  joiningNote,
   planFacts,
-  PLANS_NOT_READY_NOTE,
   PRICES_TAX_NOTE,
   type PlanFacts,
 } from "@/lib/plans";
-import { ProCheckoutButtons } from "@/components/billing/pro-checkout-buttons";
+import { CheckoutAvailability } from "@/components/billing/checkout-availability";
+import { ProCheckoutButtons } from "@/components/billing/plan-checkout-buttons";
 
 /** Whether the account's plan allows no more new worlds. */
 export function atWorldLimit(billing: BillingSummary | null): boolean {
@@ -49,11 +50,13 @@ export function PlanStep({
       <div className="grid gap-4 md:grid-cols-2">
         <PlanCard plan={planFacts("FREE")} current={billing.plan === "FREE"} />
         <PlanCard plan={planFacts("PRO")} current={billing.plan === "PRO"}>
-          <ProCheckoutButtons returnTo={returnTo} />
+          <CheckoutAvailability>
+            <ProCheckoutButtons returnTo={returnTo} />
+          </CheckoutAvailability>
         </PlanCard>
       </div>
       <div className="space-y-1 text-xs text-muted-foreground">
-        <p>{PLANS_NOT_READY_NOTE}</p>
+        <p>{joiningNote(billing.teamAvailable)}</p>
         <p>{PRICES_TAX_NOTE}</p>
       </div>
     </div>

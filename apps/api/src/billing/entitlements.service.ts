@@ -3,13 +3,20 @@ import {
   Injectable,
   PayloadTooLargeException,
 } from "@nestjs/common";
-import { Plan } from "../../generated/prisma/client";
+import { Plan, type Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { Clock } from "../common/clock";
 import { PrismaService } from "../prisma/prisma.service";
 import { AppConfig } from "../config/app.config";
-import { AccountPlan, grantedPlan, readAccountPlan } from "./account-plan";
-import { TEAM_PLAN_AVAILABLE } from "./team-plan";
+import { PLAN_LIMIT_REASON } from "../world-access/world-viewer";
+import {
+  AccountPlan,
+  grantedPlan,
+  paysForPlan,
+  PlanSource,
+  readAccountPlan,
+} from "./account-plan";
+import type { BillingInterval } from "./stripe-subscription";
 
 export type Feature = "mcp" | "api_keys" | "public_wiki";
 
@@ -17,12 +24,15 @@ export type Feature = "mcp" | "api_keys" | "public_wiki";
 export interface MemberAllowance {
   billingEnabled: boolean;
   plan: Plan;
-  /** See TEAM_PLAN_AVAILABLE. */
+  planSource: PlanSource;
+  /** How often a plan bought through Stripe is billed; null for any other. */
+  billingInterval: BillingInterval | null;
+  /** Whether the owner has the Team plan or could buy it here. */
   teamPlanAvailable: boolean;
-  /** Whether the owner can add Authors/GMs besides themselves now. */
+  /** Whether the owner's plan has seats for Authors/GMs besides themselves. */
   includesAuthors: boolean;
-  /** Distinct active Authors/GMs across the owner's worlds; null total: no limit. */
-  authorSeats: { used: number; total: number | null };
+  /** Seats besides the owner's own; see EntitlementsService.authorsInSeats. */
+  authorSeats: { used: number; total: number };
   /** Active players in the world, and places held by live invites; null limit: no limit. */
   players: { used: number; held: number; limit: number | null };
 }
@@ -130,7 +140,8 @@ const UNGATED_PLAN: Plan = "TEAM";
 /**
  * Plan gating. Dormant unless BILLING_ENABLED=true: with billing off every
  * user is treated as being on the top plan so no feature or limit applies,
- * except image storage, which is always enforced (see imageStorageLimit).
+ * except image storage and Author/GM seats, which always follow the plan the
+ * account holds (see imageStorageLimit and includesAuthors).
  * A user's plan is an active complimentary plan or the Subscription row,
  * which the Stripe webhook writes (see readAccountPlan and BillingService).
  */
@@ -144,6 +155,73 @@ export class EntitlementsService {
 
   get enabled(): boolean {
     return this.config.billing.enabled;
+  }
+
+  /** Whether accounts can buy the Team plan on this server. */
+  get teamOnSale(): boolean {
+    return this.enabled && this.config.teamPrices !== null;
+  }
+
+  /**
+   * Whether the plan has seats for Authors/GMs. While billing is off nobody
+   * pays for seats, so only a complimentary Team plan has them.
+   */
+  private includesAuthors(account: AccountPlan): boolean {
+    return (
+      PLAN_LIMITS[account.plan].includesAuthors &&
+      (this.enabled || account.source === "complimentary")
+    );
+  }
+
+  /**
+   * Members who take one of the owner's seats. Grandfathered Authors/GMs
+   * don't. One the plan made read-only takes none while billing is on, but
+   * can edit again, and takes one, while billing is off.
+   */
+  private seatedAuthorsWhere(ownerId: string): Prisma.WorldMemberWhereInput {
+    return {
+      role: "AUTHOR",
+      grandfathered: false,
+      project: { ownerId },
+      ...(this.enabled
+        ? { status: "ACTIVE" }
+        : {
+            OR: [
+              { status: "ACTIVE" },
+              { status: "READ_ONLY", statusReason: PLAN_LIMIT_REASON },
+            ],
+          }),
+    };
+  }
+
+  /**
+   * How many people besides the owner take a seat. A person takes one,
+   * however many of the owner's worlds they help with.
+   */
+  async authorsInSeats(db: Tx, ownerId: string): Promise<number> {
+    const people = await db.worldMember.findMany({
+      where: this.seatedAuthorsWhere(ownerId),
+      select: { userId: true },
+      distinct: ["userId"],
+    });
+    return people.length;
+  }
+
+  /** Whether the person already takes one of the owner's seats. */
+  async holdsSeat(
+    db: Tx,
+    ownerId: string,
+    person: { userId: string } | { email: string },
+  ): Promise<boolean> {
+    const count = await db.worldMember.count({
+      where: {
+        ...this.seatedAuthorsWhere(ownerId),
+        ...("userId" in person
+          ? { userId: person.userId }
+          : { user: { email: { equals: person.email, mode: "insensitive" } } }),
+      },
+    });
+    return count > 0;
   }
 
   /** The plan the account holds, paid or complimentary, and where it comes from. */
@@ -314,9 +392,10 @@ export class EntitlementsService {
    * The Authors/GMs and players the owner's plan allows, and how many there
    * are. A seat is a person: the owner takes the first, and each Author/GM
    * across all of the owner's worlds, counted once however many worlds they
-   * help with, takes one more. Players count per world. Members who joined
+   * help with, takes one more. Players count per world, and those who joined
    * while billing was off are grandfathered and don't count. While billing
-   * is off no limit applies, like every limit but image storage.
+   * is off players have no limit, and only a complimentary Team plan has
+   * seats.
    *
    * To check a change against it, call inside the change's transaction after
    * lockAccount(tx, ownerId), so two invites can't both take the last place.
@@ -329,16 +408,7 @@ export class EntitlementsService {
     const now = this.clock.now();
     const [account, authors, players, invites] = await Promise.all([
       this.accountPlan(ownerId, db),
-      db.worldMember.findMany({
-        where: {
-          role: "AUTHOR",
-          status: "ACTIVE",
-          grandfathered: false,
-          project: { ownerId },
-        },
-        select: { userId: true },
-        distinct: ["userId"],
-      }),
+      this.authorsInSeats(db, ownerId),
       db.worldMember.count({
         where: {
           projectId,
@@ -363,16 +433,20 @@ export class EntitlementsService {
     );
     const plan = account.plan;
     const limits = PLAN_LIMITS[plan];
-    const includesAuthors =
-      TEAM_PLAN_AVAILABLE && (!this.enabled || limits.includesAuthors);
+    const includesAuthors = this.includesAuthors(account);
     return {
       billingEnabled: this.enabled,
       plan,
-      teamPlanAvailable: TEAM_PLAN_AVAILABLE,
+      planSource: account.source,
+      billingInterval:
+        account.source === "paid" && paysForPlan(account.subscription)
+          ? (account.subscription!.billingInterval as BillingInterval | null)
+          : null,
+      teamPlanAvailable: includesAuthors || this.teamOnSale,
       includesAuthors,
       authorSeats: {
-        used: authors.length,
-        total: !includesAuthors ? 0 : !this.enabled ? null : account.seats - 1,
+        used: authors,
+        total: includesAuthors ? account.seats - 1 : 0,
       },
       players: {
         used: players,
@@ -390,6 +464,13 @@ export class EntitlementsService {
       this.accountPlan(userId),
       this.imageStorage(userId),
     ]);
+    const includesAuthors = this.includesAuthors(account);
+    const teamSeats = includesAuthors
+      ? {
+          used: 1 + (await this.authorsInSeats(this.prisma, userId)),
+          total: account.seats,
+        }
+      : null;
     const plan = account.plan;
     const effective = this.enabled ? plan : UNGATED_PLAN;
     const complimentary =
@@ -407,12 +488,14 @@ export class EntitlementsService {
       complimentary,
       effectivePlan: effective,
       features: PLAN_FEATURES[effective],
-      limits: PLAN_LIMITS[effective],
+      limits: { ...PLAN_LIMITS[effective], includesAuthors },
       // What the subscribed plan will allow once billing is switched on, so
       // the UI can warn users while they are still ungated.
       planLimits: PLAN_LIMITS[plan],
       // Enforced whether or not billing is on; see imageStorageLimit().
       imageStorage,
+      teamSeats,
+      teamAvailable: this.teamOnSale,
     };
   }
 }

@@ -20,6 +20,7 @@ import { Clock } from "../common/clock";
 import {
   BillingInterval,
   checkoutUserIdOf,
+  type PlanItem,
   pricesFor,
   STRIPE_CLIENT,
   subscriptionIdOf,
@@ -29,15 +30,36 @@ import {
 
 /** The most storage add-on blocks one account can buy (1 TB). */
 export const MAX_STORAGE_ADDON_BLOCKS = 100;
+/** The most Team seats one account can buy without contacting Loreum. */
+export const MAX_TEAM_SEATS = 100;
 
+/** The plan a checkout buys. Only Team has a number of seats to choose. */
+export type CheckoutPlan = { plan: "PRO" } | { plan: "TEAM"; seats: number };
+
+/**
+ * The plan and billing period the owner was looking at when they chose a
+ * change. They decide its price, so once the subscription has others the
+ * change is refused (see planChanged).
+ */
+export type ShownPlan = Pick<PlanItem, "plan" | "interval">;
+
+const TEAM_NOT_SOLD = "The Team plan isn't on sale here.";
+/**
+ * For a change that costs more: it is invoiced at once, waits for the
+ * payment, and is dropped if that fails, so nothing unpaid is granted.
+ */
+const ONCE_PAID = {
+  proration_behavior: "always_invoice",
+  payment_behavior: "pending_if_incomplete",
+} as const;
 const ADDON_BLOCK_BYTES = PLAN_LIMITS.PRO.addonBlockBytes!;
 // Each webhook transaction reads the subscription from Stripe while it holds
 // the subscription's lock; the SDK's own timeout and retries fit inside.
 const STRIPE_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
 
 /**
- * Stripe billing: Checkout for Pro, the customer portal, storage add-ons,
- * and the webhook that keeps each account's Subscription row in step with
+ * Stripe billing: Checkout for Pro and Team, Team seats, the customer portal,
+ * storage add-ons, and the webhook that keeps each account's Subscription row in step with
  * Stripe. Every endpoint is refused while billing is off.
  *
  * The webhook never trusts an event's copy of a subscription or the order
@@ -60,9 +82,15 @@ export class BillingService {
     @Inject(STRIPE_CLIENT) private stripe: Stripe | null,
   ) {}
 
-  /** Whether accounts can buy a plan here; the pricing page asks. */
-  get checkoutAvailable(): boolean {
+  /** Whether accounts can buy a plan here. */
+  private get checkoutAvailable(): boolean {
     return this.config.billing.enabled && this.stripe !== null;
+  }
+
+  /** What accounts can buy here; the pricing page asks. */
+  availability(): { checkout: boolean; team: boolean } {
+    const checkout = this.checkoutAvailable;
+    return { checkout, team: checkout && this.entitlements.teamOnSale };
   }
 
   /** The account page's billing section. */
@@ -85,6 +113,7 @@ export class BillingService {
       ...entitlements,
       subscription: paid
         ? {
+            plan: subscription.plan,
             status: subscription.status,
             billingInterval: subscription.billingInterval,
             currentPeriodEnd: subscription.currentPeriodEnd,
@@ -105,20 +134,24 @@ export class BillingService {
   }
 
   /**
-   * Starts a hosted Checkout for Pro; resolves to the URL to send the user
+   * Starts a hosted Checkout for Pro or Team; resolves to the URL to send the user
    * to. The account's other open checkouts are expired first, under the
    * account's lock, so the account has one open checkout at a time and
-   * cannot pay for Pro twice from two tabs. A checkout completed in the
+   * cannot pay for a plan twice from two tabs. A checkout completed in the
    * moment before it could be expired still makes a second subscription,
    * which the webhook cancels and refunds (see applySubscription).
    */
   async startCheckout(
     userId: string,
     interval: BillingInterval,
+    chosen: CheckoutPlan,
     /** A path on the web app to come back to, from normalizeReturnTo. */
     returnTo?: string,
   ): Promise<{ url: string }> {
     const { stripe, settings } = this.client();
+    const price = pricesFor(interval, settings)[chosen.plan];
+    if (price === null) throw new ConflictException(TEAM_NOT_SOLD);
+    const quantity = chosen.plan === "TEAM" ? chosen.seats : 1;
     const returnUrls = checkoutReturnUrls(this.config.webUrl, returnTo);
     const session = await this.prisma.$transaction(async (tx) => {
       await lockAccount(tx, userId);
@@ -129,15 +162,7 @@ export class BillingService {
           mode: "subscription",
           customer,
           client_reference_id: userId,
-          line_items: [
-            {
-              price:
-                interval === "year"
-                  ? settings.proYearlyPrice
-                  : settings.proMonthlyPrice,
-              quantity: 1,
-            },
-          ],
+          line_items: [{ price, quantity }],
           // Prices are tax exclusive; Stripe Tax adds tax for the address
           // the customer gives, which Checkout saves to the customer.
           automatic_tax: { enabled: true },
@@ -183,13 +208,17 @@ export class BillingService {
   }
 
   /**
-   * Sets how many storage add-on blocks a Pro subscription has, at the
-   * add-on price of the plan's interval. The number is absolute, so sending
-   * it twice changes nothing the second time. More blocks are invoiced at
-   * once, prorated, and take effect only once paid; fewer are credited
-   * against the next invoice.
+   * Sets how many storage add-on blocks a paid subscription has, at the
+   * add-on price of the plan's interval. An outdated `shown` is refused
+   * and a repeated request changes nothing, as in setSeats. More blocks are
+   * invoiced at once, prorated, and take effect only once paid; fewer are
+   * credited against the next invoice.
    */
-  async setStorageAddon(userId: string, blocks: number) {
+  async setStorageAddon(
+    userId: string,
+    blocks: number,
+    shown: ShownPlan & { blocks: number },
+  ) {
     if (
       !Number.isInteger(blocks) ||
       blocks < 0 ||
@@ -202,10 +231,12 @@ export class BillingService {
     return this.changeSubscription(
       userId,
       "change your storage",
-      ({ proItem, addonItem }, settings) => {
+      ({ planItem, addonItem }, settings) => {
         const have = addonItem?.quantity ?? 0;
+        if (!isShown(planItem, shown)) return planChanged(planItem, have);
         if (blocks === have) return null;
-        const price = pricesFor(intervalOf(proItem, settings), settings).addon;
+        if (shown.blocks !== have) return planChanged(planItem, have);
+        const price = pricesFor(planItem.interval, settings).addon;
         const items: Stripe.SubscriptionUpdateParams.Item[] =
           blocks === 0
             ? [{ id: addonItem!.id, deleted: true }]
@@ -215,10 +246,7 @@ export class BillingService {
         return blocks > have
           ? {
               items,
-              proration_behavior: "always_invoice",
-              // The change waits for the payment and is dropped if it
-              // fails, so unpaid storage is never granted.
-              payment_behavior: "pending_if_incomplete",
+              ...ONCE_PAID,
             }
           : { items, proration_behavior: "create_prorations" };
       },
@@ -226,8 +254,88 @@ export class BillingService {
   }
 
   /**
-   * Switches Pro between monthly and yearly billing. The storage add-on
-   * moves to the new interval's price in the same update, keeping its
+   * Sets how many seats a Team subscription has, the owner's included.
+   * `shown` is what the owner was looking at when they chose: once the
+   * subscription differs, the change is refused, since adding to an old
+   * number could remove seats, removing from it could buy them, and another
+   * billing period has another price. A subscription that already has
+   * `seats` on the plan and period shown is left as it is, so a repeated
+   * request succeeds without a second charge. More seats are invoiced at
+   * once, prorated, and can be used once paid; fewer are credited against
+   * the next invoice, and can't go below the seats people are using.
+   */
+  async setSeats(
+    userId: string,
+    seats: number,
+    shown: ShownPlan & { seats: number },
+  ) {
+    return this.changeSubscription(
+      userId,
+      "change your seats",
+      async ({ planItem, addonItem }, _settings, tx) => {
+        const blocks = addonItem?.quantity ?? 0;
+        if (!isShown(planItem, shown)) return planChanged(planItem, blocks);
+        if (planItem.plan !== "TEAM") {
+          throw new ConflictException("Seats need the Team plan.");
+        }
+        if (seats === planItem.quantity) return null;
+        if (shown.seats !== planItem.quantity) {
+          return planChanged(planItem, blocks);
+        }
+        const items = [{ id: planItem.id, quantity: seats }];
+        if (seats > planItem.quantity) return { items, ...ONCE_PAID };
+        // Held until the new number is saved, so nobody joins in a seat
+        // that is being removed.
+        await lockAccount(tx, userId);
+        const used = 1 + (await this.entitlements.authorsInSeats(tx, userId));
+        if (seats < used) {
+          throw new ConflictException(
+            `${used} seats are in use, counting yours. Remove someone from your worlds before you remove a seat.`,
+          );
+        }
+        return { items, proration_behavior: "create_prorations" };
+      },
+    );
+  }
+
+  /**
+   * Moves a Pro subscription to Team with `seats` seats, at Team's price for
+   * the interval it is billed at. The difference is invoiced at once, and
+   * the account is on Team once it is paid. An outdated `shown` is refused,
+   * unless the subscription is what the request asked for already: then it
+   * is a repeat, and succeeds without a second charge.
+   */
+  async upgradeToTeam(userId: string, seats: number, shown: ShownPlan) {
+    return this.changeSubscription(
+      userId,
+      "move you to Team",
+      ({ planItem, addonItem }, settings) => {
+        const moved =
+          planItem.plan === "TEAM" &&
+          planItem.quantity === seats &&
+          planItem.interval === shown.interval;
+        if (moved) return null;
+        if (!isShown(planItem, shown)) {
+          return planChanged(planItem, addonItem?.quantity ?? 0);
+        }
+        if (planItem.plan === "TEAM") {
+          throw new ConflictException(
+            "You're already on the Team plan. Change its number of seats instead.",
+          );
+        }
+        const price = pricesFor(planItem.interval, settings).TEAM;
+        if (price === null) throw new ConflictException(TEAM_NOT_SOLD);
+        return {
+          items: [{ id: planItem.id, price, quantity: seats }],
+          ...ONCE_PAID,
+        };
+      },
+    );
+  }
+
+  /**
+   * Switches a paid plan between monthly and yearly billing. Team keeps its
+   * seats. The storage add-on moves to the new interval's price in the same update, keeping its
    * blocks: a subscription's items must share one interval, so Stripe
    * would refuse the plan's price changing alone. For that reason the
    * customer portal does not offer the switch (see docs/DEPLOYMENT.md).
@@ -238,12 +346,17 @@ export class BillingService {
     return this.changeSubscription(
       userId,
       "change your billing period",
-      ({ proItem, addonItem }, settings) => {
-        if (intervalOf(proItem, settings) === interval) return null;
+      ({ planItem, addonItem }, settings) => {
+        if (planItem.interval === interval) return null;
         const prices = pricesFor(interval, settings);
         return {
           items: [
-            { id: proItem.id, price: prices.pro },
+            {
+              id: planItem.id,
+              // A subscription on Team was read by its price, so it is set.
+              price: prices[planItem.plan]!,
+              quantity: planItem.quantity,
+            },
             ...(addonItem
               ? [
                   {
@@ -254,50 +367,63 @@ export class BillingService {
                 ]
               : []),
           ],
-          proration_behavior: "always_invoice",
-          payment_behavior: "pending_if_incomplete",
+          ...ONCE_PAID,
         };
       },
     );
   }
 
   /**
-   * Changes the account's Pro subscription in Stripe and applies the
+   * Changes the account's paid subscription in Stripe and applies the
    * result. `plan` reads the subscription as Stripe has it now, under the
-   * subscription's lock, and returns the update, or null when there is
-   * nothing to change. Resolves to the account's billing summary.
+   * subscription's lock, and returns the update, null when there is nothing
+   * to change, or the refusal of a request made from outdated numbers. In
+   * the last two cases Stripe is left alone and the account's row still
+   * takes Stripe's state, so the next summary shows the numbers the request
+   * was compared with. Members and worlds the plan limits then follow the
+   * plan at once, without waiting for Stripe's event. Resolves to the
+   * account's billing summary.
    */
   private async changeSubscription(
     userId: string,
     action: string,
     plan: (
       items: {
-        proItem: Stripe.SubscriptionItem;
+        planItem: PlanItem;
         addonItem: Stripe.SubscriptionItem | undefined;
       },
       settings: StripeSettings,
-    ) => Stripe.SubscriptionUpdateParams | null,
+      tx: Tx,
+    ) =>
+      | Stripe.SubscriptionUpdateParams
+      | ConflictException
+      | null
+      | Promise<Stripe.SubscriptionUpdateParams | ConflictException | null>,
   ) {
     const { stripe, settings } = this.client();
     const row = await this.prisma.subscription.findUnique({
       where: { userId },
     });
-    if (!row?.externalSubscriptionId || grantedPlan(row) !== "PRO") {
-      throw new ConflictException("This needs a Pro plan.");
+    if (!row?.externalSubscriptionId || grantedPlan(row) === "FREE") {
+      throw new ConflictException("This needs a paid plan.");
     }
     const subscriptionId = row.externalSubscriptionId;
 
-    await this.prisma.$transaction(async (tx) => {
+    const refusal = await this.prisma.$transaction(async (tx) => {
       await lockSubscription(tx, subscriptionId);
       const current = await this.call("read your subscription", () =>
         stripe.subscriptions.retrieve(subscriptionId),
       );
-      const { proItem, addonItem } = subscriptionItems(current, settings);
-      if (!proItem) {
-        throw new ConflictException("This needs a Pro plan.");
+      const { planItem, addonItem } = subscriptionItems(current, settings);
+      if (!planItem) {
+        throw new ConflictException("This needs a paid plan.");
       }
-      const params = plan({ proItem, addonItem }, settings);
-      if (params === null) return;
+      const params = await plan({ planItem, addonItem }, settings, tx);
+      if (params === null || params instanceof ConflictException) {
+        await this.applySubscription(tx, stripe, current, settings, userId);
+        // Thrown after the transaction, which would otherwise be undone.
+        return params;
+      }
       const updated = await this.call(action, () =>
         stripe.subscriptions.update(subscriptionId, params),
       );
@@ -308,7 +434,10 @@ export class BillingService {
         );
       }
       await this.applySubscription(tx, stripe, updated, settings, userId);
+      return null;
     }, STRIPE_TRANSACTION_OPTIONS);
+    await this.planLimits.reconcile(userId);
+    if (refusal) throw refusal;
     return this.summary(userId);
   }
 
@@ -438,6 +567,7 @@ export class BillingService {
 
     const data = {
       plan: state.plan,
+      seats: state.seats,
       status: state.status,
       externalProvider: "stripe",
       externalCustomerId: customerId,
@@ -542,7 +672,7 @@ export class BillingService {
    * The account's Stripe customer, created on its first checkout and kept
    * on its Subscription row. Refuses an account on a complimentary plan,
    * which has nothing to pay for, and one that already pays, which changes
-   * its plan in the portal instead. Call holding the account's lock.
+   * its plan on the account page instead. Call holding the account's lock.
    */
   private async customerFor(
     tx: Tx,
@@ -559,7 +689,7 @@ export class BillingService {
     }
     if (row && row.externalSubscriptionId && grantedPlan(row) !== "FREE") {
       throw new ConflictException(
-        "You already have a paid plan. Change it with Manage billing on your account page.",
+        "You already have a paid plan. Change it on your account page.",
       );
     }
     if (row?.externalCustomerId) return row.externalCustomerId;
@@ -685,15 +815,32 @@ function complimentaryCheckoutMessage(complimentary: {
   return `You're on a complimentary ${plan} plan${until}, so there's nothing to pay for. You can subscribe once it ends.`;
 }
 
-function idOf(value: string | { id: string }): string {
-  return typeof value === "string" ? value : value.id;
+function isShown(planItem: PlanItem, shown: ShownPlan): boolean {
+  return planItem.plan === shown.plan && planItem.interval === shown.interval;
 }
 
-function intervalOf(
-  proItem: Stripe.SubscriptionItem,
-  settings: StripeSettings,
-): BillingInterval {
-  return proItem.price.id === settings.proYearlyPrice ? "year" : "month";
+/**
+ * Refuses a change chosen from an outdated page. The web app knows it by its
+ * `error` code, and loads the plan again before it shows the message.
+ */
+function planChanged(planItem: PlanItem, blocks: number): ConflictException {
+  const seats =
+    planItem.plan === "TEAM"
+      ? `${planItem.quantity} ${planItem.quantity === 1 ? "seat" : "seats"} and `
+      : "";
+  const storage =
+    blocks === 0
+      ? "no extra storage"
+      : `${blocks} ${blocks === 1 ? "block" : "blocks"} of extra storage`;
+  return new ConflictException({
+    statusCode: HttpStatus.CONFLICT,
+    error: "plan_changed",
+    message: `Your plan changed since this page loaded, so nothing was changed now. It's ${planItem.plan === "TEAM" ? "Team" : "Pro"}, billed ${planItem.interval === "year" ? "yearly" : "monthly"}, with ${seats}${storage}. Check the price, then try again.`,
+  });
+}
+
+function idOf(value: string | { id: string }): string {
+  return typeof value === "string" ? value : value.id;
 }
 
 /**

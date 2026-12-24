@@ -34,6 +34,12 @@ import {
 import { cn } from "@/lib/utils";
 import { LoadFailure } from "@/components/load-failure";
 import { SignalPanel } from "@/components/signal-panel";
+import type { ShowBilling } from "@/lib/billing";
+import {
+  AddSeatButton,
+  SeatControls,
+} from "@/components/billing/seat-controls";
+import { teamPrice } from "@/lib/plans";
 import {
   AssignCharactersDialog,
   ConfirmMemberDialog,
@@ -43,6 +49,7 @@ import {
   InviteDialog,
   InviteLinkDialog,
   listNames,
+  planSeats,
 } from "./member-dialogs";
 
 type Pending =
@@ -69,6 +76,7 @@ export function MembersPanel() {
   const [resent, setResent] = useState<CreatedInvite | null>(null);
   const [upgradeAdmin, setUpgradeAdmin] = useState(true);
   const [keepError, setKeepError] = useState<string | null>(null);
+  const [seatRefusal, setSeatRefusal] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -118,6 +126,7 @@ export function MembersPanel() {
   }
 
   const { world, viewer, members, invites, allowance, limitNotice } = data;
+  const hasSeats = allowance?.includesAuthors === true;
   const author = roleLabel(world.kind, "AUTHOR");
   const player = roleLabel(world.kind, "PLAYER");
   const isOwner = viewer.role === "OWNER";
@@ -352,8 +361,25 @@ export function MembersPanel() {
     await load();
   };
 
+  const showSeats: ShowBilling = async (billing, refusal) => {
+    await load();
+    // Without Team the page has no seat controls left to say it.
+    const onTeam = billing.subscription?.plan === "TEAM";
+    setSeatRefusal(refusal !== undefined && !onTeam ? refusal : null);
+  };
+
+  // Only the owner of a plan bought through Stripe changes its seats.
+  const paidSeats =
+    allowance && hasSeats && isOwner && allowance.billingInterval
+      ? {
+          ...planSeats(allowance),
+          interval: allowance.billingInterval,
+          onChange: showSeats,
+        }
+      : null;
+
   return (
-    <div className="max-w-5xl space-y-5">
+    <div className={cn("max-w-5xl space-y-5", hasSeats && "2xl:max-w-7xl")}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="eyebrow text-muted-foreground">
@@ -388,6 +414,11 @@ export function MembersPanel() {
           chooser={isOwner ? null : firstName(owner.name)}
         />
       )}
+      {seatRefusal && (
+        <p role="alert" className="text-sm text-destructive">
+          {seatRefusal}
+        </p>
+      )}
       {keepError && (
         <p role="alert" className="text-sm text-destructive">
           {keepError}
@@ -401,115 +432,136 @@ export function MembersPanel() {
         </div>
       )}
 
-      <SignalPanel
-        label="People in this world"
-        meta={rows === 1 ? "1 member" : `${rows} members`}
+      <div
+        className={cn(
+          "space-y-5",
+          hasSeats &&
+            "2xl:grid 2xl:grid-cols-[minmax(0,1fr)_19rem] 2xl:items-start 2xl:gap-5 2xl:space-y-0",
+        )}
       >
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b text-xs text-muted-foreground">
-                <th className="px-4 py-2.5 font-normal">Member</th>
-                <th className="px-4 py-2.5 font-normal">Role</th>
-                <th className="px-4 py-2.5 font-normal">Characters</th>
-                <th className="px-4 py-2.5 font-normal">Rights</th>
-                <th className="px-4 py-2.5 font-normal">Status</th>
-                <th className="w-12 px-2 py-2.5">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((m) => (
-                <tr key={m.userId} className="border-b last:border-b-0">
-                  <td className="px-4 py-3">
-                    <Person
-                      name={m.name}
-                      detail={m.email ?? `@${m.username}`}
-                      you={m.userId === viewer.userId}
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <RoleBadge kind={world.kind} member={m} />
-                  </td>
-                  <td className="px-4 py-3">{charactersCell(m)}</td>
-                  <td className="px-4 py-3">{adminCell(m)}</td>
-                  <td className="px-4 py-3">
-                    <Status readOnly={m.status === "READ_ONLY"} />
-                    {limitNotice && m.overLimit && (
-                      <LimitFate
-                        member={m}
-                        notice={limitNotice}
-                        kept={m.overLimit.kept}
-                        staysActive={m.overLimit.staysActive}
-                        chooser={isOwner ? null : firstName(owner.name)}
-                      />
-                    )}
-                  </td>
-                  <td className="px-2 py-3">{menuFor(m)}</td>
+        <SignalPanel
+          label="People in this world"
+          meta={rows === 1 ? "1 member" : `${rows} members`}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b text-xs text-muted-foreground">
+                  <th className="px-4 py-2.5 font-normal">Member</th>
+                  <th className="px-4 py-2.5 font-normal">Role</th>
+                  <th className="px-4 py-2.5 font-normal">Characters</th>
+                  <th className="px-4 py-2.5 font-normal">Rights</th>
+                  <th className="px-4 py-2.5 font-normal">Status</th>
+                  <th className="w-12 px-2 py-2.5">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ))}
-              {invites.map((invite) => (
-                <tr key={invite.id} className="border-b last:border-b-0">
-                  <td className="px-4 py-3">
-                    <Person
-                      name={inviteName(invite)}
-                      detail={`Invited by ${invite.createdBy}`}
-                      pending
-                    />
-                    {invite.sendFailed && (
-                      <div className="mt-1 text-xs text-destructive">
-                        The email couldn&apos;t be sent yet. You can copy the
-                        link from the actions menu.
+              </thead>
+              <tbody>
+                {members.map((m) => (
+                  <tr key={m.userId} className="border-b last:border-b-0">
+                    <td className="px-4 py-3">
+                      <Person
+                        name={m.name}
+                        detail={m.email ?? `@${m.username}`}
+                        you={m.userId === viewer.userId}
+                      />
+                    </td>
+                    <td className="px-4 py-3">
+                      <RoleBadge kind={world.kind} member={m} />
+                    </td>
+                    <td className="px-4 py-3">{charactersCell(m)}</td>
+                    <td className="px-4 py-3">{adminCell(m)}</td>
+                    <td className="px-4 py-3">
+                      <Status readOnly={m.status === "READ_ONLY"} />
+                      {limitNotice && m.overLimit && (
+                        <LimitFate
+                          member={m}
+                          notice={limitNotice}
+                          kept={m.overLimit.kept}
+                          staysActive={m.overLimit.staysActive}
+                          chooser={isOwner ? null : firstName(owner.name)}
+                        />
+                      )}
+                    </td>
+                    <td className="px-2 py-3">{menuFor(m)}</td>
+                  </tr>
+                ))}
+                {invites.map((invite) => (
+                  <tr key={invite.id} className="border-b last:border-b-0">
+                    <td className="px-4 py-3">
+                      <Person
+                        name={inviteName(invite)}
+                        detail={`Invited by ${invite.createdBy}`}
+                        pending
+                      />
+                      {invite.sendFailed && (
+                        <div className="mt-1 text-xs text-destructive">
+                          The email couldn&apos;t be sent yet. You can copy the
+                          link from the actions menu.
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="inline-flex rounded-full border px-2.5 py-0.5 text-xs">
+                        {roleLabel(world.kind, invite.role)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {invite.character ? (
+                        <span className="rounded-md bg-muted px-2 py-0.5 text-xs">
+                          {invite.character.name}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          {invite.role === "PLAYER"
+                            ? "Assigned after joining"
+                            : "Edits the whole world"}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="text-xs">
+                        {invite.role === "AUTHOR"
+                          ? invite.isAdmin
+                            ? "On"
+                            : "Off"
+                          : "—"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="inline-flex items-center gap-1.5 text-warning">
+                        <i
+                          aria-hidden
+                          className="size-[7px] rounded-full border border-warning"
+                        />
+                        Invited
+                      </span>
+                      <div className="text-xs text-muted-foreground">
+                        Link expires {formatDate(invite.expiresAt)}
                       </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="inline-flex rounded-full border px-2.5 py-0.5 text-xs">
-                      {roleLabel(world.kind, invite.role)}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    {invite.character ? (
-                      <span className="rounded-md bg-muted px-2 py-0.5 text-xs">
-                        {invite.character.name}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        {invite.role === "PLAYER"
-                          ? "Assigned after joining"
-                          : "Edits the whole world"}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="text-xs">
-                      {invite.role === "AUTHOR"
-                        ? invite.isAdmin
-                          ? "On"
-                          : "Off"
-                        : "—"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="inline-flex items-center gap-1.5 text-warning">
-                      <i
-                        aria-hidden
-                        className="size-[7px] rounded-full border border-warning"
-                      />
-                      Invited
-                    </span>
-                    <div className="text-xs text-muted-foreground">
-                      Link expires {formatDate(invite.expiresAt)}
-                    </div>
-                  </td>
-                  <td className="px-2 py-3">{inviteMenu(invite)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </SignalPanel>
+                    </td>
+                    <td className="px-2 py-3">{inviteMenu(invite)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SignalPanel>
+        {allowance && hasSeats && (
+          <TeamPlanPanel
+            allowance={allowance}
+            kind={world.kind}
+            ownerName={isOwner ? null : firstName(owner.name)}
+            uncounted={
+              members.filter((m) => m.role === "AUTHOR" && m.usesSeat === false)
+                .length
+            }
+          >
+            {paidSeats && <SeatControls {...paidSeats} />}
+          </TeamPlanPanel>
+        )}
+      </div>
 
       <p className="text-xs text-muted-foreground">
         {author}s can edit everything in the world.{" "}
@@ -528,6 +580,7 @@ export function MembersPanel() {
           data={data}
           allowance={allowance}
           characters={characters}
+          addSeat={paidSeats && <AddSeatButton {...paidSeats} />}
           onCreated={() => void load()}
         />
       )}
@@ -660,6 +713,8 @@ function PendingChange({
 
   const m = pending.member;
   const n = firstName(m.name);
+  const freesSeat =
+    m.role === "AUTHOR" && m.usesSeat === true && allowance.includesAuthors;
   const noAuthorAgain = `${n} can't be made ${withArticle(author)} again until the Team plan arrives.`;
   if (pending.kind === "remove") {
     const chars = m.characters.map((c) => c.name);
@@ -675,8 +730,8 @@ function PendingChange({
           {n} loses access to {world.name}.
           {chars.length > 0 &&
             ` ${listNames(chars)} ${chars.length === 1 ? "stays" : "stay"} in the world with no ${player.toLowerCase()}.`}
-          {m.role === "AUTHOR" &&
-            " Their seat becomes free. It stays on your bill until you remove it from your account page."}{" "}
+          {freesSeat &&
+            ` Their seat becomes free, unless they use it in another of your worlds.${allowance.planSource === "paid" ? " It stays on your bill until you remove the seat." : ""}`}{" "}
           Their past changes stay in the world&apos;s history.
           {m.role === "AUTHOR" && !allowance.teamPlanAvailable && (
             <> {noAuthorAgain}</>
@@ -717,7 +772,7 @@ function PendingChange({
         >
           <p className="rounded-lg border border-warning/40 bg-warning/5 p-3">
             {allowance.teamPlanAvailable
-              ? `${author}s need the Team plan, where each ${author} uses one paid seat. You can change your plan from your account page.`
+              ? `${author}s need the Team plan, where each ${author} uses one seat. You can change your plan from your account page.`
               : `Other ${author}s arrive with the Team plan.`}
           </p>
         </ConfirmMemberDialog>
@@ -745,17 +800,17 @@ function PendingChange({
               assigned to {n}.
             </li>
           )}
-          {seats !== null && seats > 0 && (
+          {seats > 0 ? (
             <li>
-              This uses 1 of your {allowance.authorSeats.total} seats, unless{" "}
-              {n} is already {withArticle(author)} in another of your worlds.
+              This uses 1 of your {planSeats(allowance).total} seats, unless {n}{" "}
+              already uses one in another of your worlds.
             </li>
-          )}
-          {seats === 0 && (
+          ) : (
             <li>
-              All {allowance.authorSeats.total} seats are in use, so this works
-              only if {n} is already {withArticle(author)} in another of your
-              worlds. You can add a seat from your account page.
+              Every seat is taken, so this works only if {n} already uses one in
+              another of your worlds.
+              {allowance.billingInterval &&
+                " You can add a seat under Team plan on this page."}
             </li>
           )}
         </ul>
@@ -793,8 +848,10 @@ function PendingChange({
             {n} no longer sees what is hidden from {player.toLowerCase()}s.
           </li>
           <li>
-            Their {author} seat becomes free, and they use one{" "}
-            {player.toLowerCase()} place.
+            {freesSeat
+              ? "Their seat becomes free, unless they use it in another of your worlds, and they"
+              : "They"}{" "}
+            use one {player.toLowerCase()} place.
           </li>
           {!allowance.teamPlanAvailable && <li>{noAuthorAgain}</li>}
         </ul>
@@ -920,6 +977,62 @@ function formatLongDate(iso: string): string {
   });
 }
 
+/** The seats of the owner's Team plan, and what fills them. */
+function TeamPlanPanel({
+  allowance,
+  kind,
+  ownerName,
+  uncounted,
+  children,
+}: {
+  allowance: MemberAllowance;
+  kind: WorldKind;
+  /** The owner's name when someone else is looking. */
+  ownerName: string | null;
+  /** Authors/GMs here who joined before Authors/GMs needed a seat. */
+  uncounted: number;
+  /** The buttons that change the seats, for an owner who pays for them. */
+  children: React.ReactNode;
+}) {
+  const author = roleLabel(kind, "AUTHOR");
+  const player = roleLabel(kind, "PLAYER");
+  const { used, total } = planSeats(allowance);
+  return (
+    <SignalPanel label="Team plan">
+      <div className="space-y-3 p-5 text-sm">
+        <div>
+          <p>
+            <b className="font-semibold tabular-nums">
+              {used} of {total}
+            </b>{" "}
+            seats used
+          </p>
+          <Meter used={used} total={total} />
+        </div>
+        {allowance.planSource === "complimentary" && (
+          <p>This plan is complimentary.</p>
+        )}
+        <p className="text-muted-foreground">
+          {ownerName
+            ? `${ownerName} is one seat, and so is each ${author} in any of ${ownerName}'s worlds.`
+            : `You are one seat, and so is each ${author} in any of your worlds.`}{" "}
+          {allowance.billingInterval &&
+            `A seat is ${teamPrice(1, allowance.billingInterval)}, plus tax. `}
+          {player}s are free.
+        </p>
+        {uncounted > 0 && (
+          <p className="text-muted-foreground">
+            {uncounted === 1
+              ? `1 ${author} here joined before seats were counted and doesn't use one.`
+              : `${uncounted} ${author}s here joined before seats were counted and don't use one.`}
+          </p>
+        )}
+        {children}
+      </div>
+    </SignalPanel>
+  );
+}
+
 function UsageLine({
   allowance,
   kind,
@@ -929,29 +1042,14 @@ function UsageLine({
 }) {
   const author = roleLabel(kind, "AUTHOR");
   const player = roleLabel(kind, "PLAYER").toLowerCase();
-  const { authorSeats, players } = allowance;
+  const { players } = allowance;
   return (
     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-      {!allowance.includesAuthors ? (
+      {!allowance.includesAuthors && (
         <span className="text-muted-foreground">
           {allowance.teamPlanAvailable
             ? `${author}s need the Team plan`
             : `Other ${author}s arrive with the Team plan`}
-        </span>
-      ) : authorSeats.total === null ? (
-        <span>
-          <b className="font-semibold tabular-nums">{authorSeats.used}</b>{" "}
-          {author} {authorSeats.used === 1 ? "seat" : "seats"} in use
-        </span>
-      ) : (
-        <span className="inline-flex flex-col">
-          <span>
-            <b className="font-semibold tabular-nums">
-              {authorSeats.used} of {authorSeats.total}
-            </b>{" "}
-            {author} seats
-          </span>
-          <Meter used={authorSeats.used} total={authorSeats.total} />
         </span>
       )}
       {players.limit === null ? (
@@ -973,7 +1071,9 @@ function UsageLine({
       <span className="text-muted-foreground">
         {allowance.billingEnabled
           ? `${planName(allowance.plan)} plan`
-          : "No member limits during early access"}
+          : allowance.includesAuthors
+            ? `No ${player} limit during early access`
+            : "No member limits during early access"}
       </span>
     </div>
   );

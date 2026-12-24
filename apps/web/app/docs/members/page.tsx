@@ -515,7 +515,7 @@ export default function MembersDocsPage() {
         <DocLink href="/pricing">pricing page</DocLink> has the prices.
       </P>
       <P>
-        Everyone who joins a world before plans go on sale is grandfathered:
+        Every player who joins a world before plans go on sale is grandfathered:
         they never count toward a plan&apos;s limits and never become read-only.
         A grandfathered member whose role the owner changes counts from then on.
       </P>

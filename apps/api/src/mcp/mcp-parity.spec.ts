@@ -182,6 +182,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
   "POST billing/checkout": "Account-level: buying a plan.",
   "POST billing/portal": "Account-level: managing billing in Stripe.",
   "PUT billing/storage-addon": "Account-level: the plan's storage add-ons.",
+  "PUT billing/seats": "Account-level: the Team plan's seats.",
+  "PUT billing/team": "Account-level: moving from Pro to Team.",
   "PUT billing/interval": "Account-level: the plan's billing interval.",
   "PUT billing/kept-world":
     "Account-level: which world stays editable after a plan ends; the owner chooses in the web app.",

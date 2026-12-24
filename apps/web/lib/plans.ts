@@ -76,6 +76,16 @@ export const PLANS: PlanFacts[] = [
   },
 ];
 
+/** The price of one Team seat in dollars, before tax, as Stripe charges it. */
+const TEAM_SEAT_DOLLARS = { month: 12, year: 120 } as const;
+/** The most seats the API sells one account (MAX_TEAM_SEATS). */
+export const MAX_TEAM_SEATS = 100;
+
+/** What Team costs for a number of seats: "$36 a month". */
+export function teamPrice(seats: number, interval: "month" | "year"): string {
+  return `$${seats * TEAM_SEAT_DOLLARS[interval]} a ${interval}`;
+}
+
 /** The facts of one plan. */
 export function planFacts(key: PlanKey): PlanFacts {
   const plan = PLANS.find((p) => p.key === key);
@@ -84,11 +94,14 @@ export function planFacts(key: PlanKey): PlanFacts {
 }
 
 /**
- * Says which parts of the plans are not available yet, wherever plans are
- * offered for sale. Team has no Stripe price yet.
+ * Who can join a world on each plan, shown where only Free and Pro are
+ * offered, and whether Team can be bought.
  */
-export const PLANS_NOT_READY_NOTE =
-  "Players can join worlds on every plan. Team, which gives co-authors and co-GMs a seat each, isn't on sale yet.";
+export function joiningNote(teamAvailable: boolean): string {
+  return teamAvailable
+    ? "Players can join worlds on every plan. Team, on the pricing page, gives co-authors and co-GMs a seat each."
+    : "Players can join worlds on every plan. Team, which gives co-authors and co-GMs a seat each, isn't on sale yet.";
+}
 
 /** Sales tax note shown with prices. */
 export const PRICES_TAX_NOTE =
