@@ -8,7 +8,11 @@ import {
   withoutMarks,
   type ProposedRecord,
 } from "../proposal";
-import { hidesByName, hidesByProperty } from "../text/hiding-words";
+import {
+  hidesByHeading,
+  hidesByName,
+  hidesByProperty,
+} from "../text/hiding-words";
 import type { FileTree, TreeFile } from "./file-tree";
 import {
   extensionOf,
@@ -187,6 +191,7 @@ function recordOf(
   const names: string[] = [];
   const tags: string[] = [];
   const pictures: number[] = [];
+  const secrets: string[] = [];
   const fields: ProposedRecord["fields"] = [];
   let hidden: boolean | null = null;
 
@@ -203,7 +208,9 @@ function recordOf(
       continue;
     }
     if (!values.length || SETTINGS.test(word)) continue;
-    if (NAME.test(word)) name = withoutLinks(values.join(" "));
+    if (hidesByHeading(property)) {
+      secrets.push(`**${property.trim()}**\n\n${values.join(", ")}`);
+    } else if (NAME.test(word)) name = withoutLinks(values.join(" "));
     else if (OTHER_NAMES.test(word)) {
       names.push(...values.map(withoutLinks));
     } else if (TAGS.test(word)) {
@@ -276,7 +283,9 @@ function recordOf(
     ? `\`\`\`\n${note.unread.replaceAll("```", "'''")}\n\`\`\`\n\n${read.text}`.trim()
     : read.text;
   const [backstory = "", notes = ""] = read.parts;
-  if (Math.max(text.length, backstory.length, notes.length) > TEXT_MAX) {
+  if (
+    [text, backstory, notes, ...secrets].some(({ length }) => length > TEXT_MAX)
+  ) {
     warnings.add(
       file.path,
       "This note is too long to import. Split it into smaller notes.",
@@ -298,6 +307,7 @@ function recordOf(
     sections: read.sections,
     backstory,
     notes,
+    secrets: secrets.join("\n\n"),
     otherNames: otherNamesOf(safe, names),
     tags: cleanTags.filter((tag) => !hidesByName(tag)),
     fields,

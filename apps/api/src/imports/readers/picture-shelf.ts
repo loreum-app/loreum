@@ -91,7 +91,7 @@ export class PictureShelf {
         break;
       }
       this.pictures[number]!.byteSize = bytes.byteLength;
-      keep(number, bytes);
+      await keep(number, bytes);
     }
   }
 }

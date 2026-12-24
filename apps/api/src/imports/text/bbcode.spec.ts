@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { bbcodeToMarkdown } from "./bbcode";
+
+const read = (source: string) =>
+  bbcodeToMarkdown(source, {
+    mention: (id, title) => `{${id}|${title}}`,
+    picture: (id) => `{picture ${id}}`,
+    secret: (id) => `{secret ${id}}`,
+    hide: (words) => `{hidden: ${words}}`,
+  });
+
+describe("bbcodeToMarkdown", () => {
+  it.each([
+    [
+      "marks",
+      "[b]Bold[/b], [i]slanted[/i], [u]lined[/u]",
+      "**Bold**, *slanted*, lined",
+    ],
+    [
+      "headings and paragraphs",
+      "[h2]The Dock[/h2]\n[p]One[/p][p]Two[/p]",
+      "## The Dock\n\nOne\n\nTwo",
+    ],
+    ["a heading with an anchor", "[h1|dock]The Dock[/h1]", "# The Dock"],
+    ["line breaks", "One\nTwo\n\nThree", "One\\\nTwo\n\nThree"],
+    [
+      "lists",
+      "[list]\n[*]One\n[*]Two\n[/list]\n[ol][li]First[/li][li]Second[/li][/ol]",
+      "- One\n- Two\n\n1. First\n2. Second",
+    ],
+    [
+      "tables",
+      "[table][tr][th]Name[/th][th]Role[/th][/tr][tr][td]Mara[/td][td]Pilot[/td][/tr][/table]",
+      "| Name | Role |\n| --- | --- |\n| Mara | Pilot |",
+    ],
+    [
+      "links",
+      "[url:https://example.com/a]here[/url] [url=javascript:alert(1)]there[/url]",
+      "[here](https://example.com/a) there",
+    ],
+    [
+      "mentions",
+      "Ask @[Mara Quill](person:12-ab) first",
+      "Ask {12-ab|Mara Quill} first",
+    ],
+    [
+      "pictures and secrets",
+      "[img:7|left|300] [secret:9-f]",
+      "{picture 7} {secret 9-f}",
+    ],
+    [
+      "layout",
+      "[row][col][center]Left[/center][/col][col][size:20]Right[/size][/col][/row]",
+      "Left\n\nRight",
+    ],
+    ["code", "[code][b]*x*[/b][/code]", "```\n[b]*x*[/b]\n```"],
+    ["quotations", "[quote]Never sail alone.[/quote]", "> Never sail alone."],
+    ["unknown tags", "[mood] is [sad]", "\\[mood\\] is \\[sad\\]"],
+    [
+      "signs that Markdown would read",
+      "2 * 3\n# one\n- a_b _c_ <b>",
+      "2 \\* 3\\\n\\# one\\\n\\- a_b \\_c\\_ &lt;b&gt;",
+    ],
+  ])("converts %s", (_what, source, expected) => {
+    expect(read(source).text).toBe(expected);
+  });
+
+  it("hides spoilers and what only subscribers see, also inside each other", () => {
+    expect(
+      read(
+        "Open. [spoiler]She is @[Tam](person:1).|Who is she?[/spoiler] [subcontainer:4]For [spoiler]us[/spoiler][/subcontainer]",
+      ).text,
+    ).toBe(
+      "Open. {hidden: **Who is she?**\n\nShe is {1|Tam}.} {hidden: For {hidden: us}}",
+    );
+  });
+
+  it("hides all that follows a spoiler without an end", () => {
+    expect(read("Open. [spoiler]She is Tam.\n\nShe lies.").text).toBe(
+      "Open. {hidden: She is Tam.\n\nShe lies.}",
+    );
+  });
+
+  it("names the embedded things that it leaves out", () => {
+    expect(read("Before [youtube:abc] after [map:3]")).toEqual({
+      text: "Before  after",
+      leftOut: ["youtube", "map"],
+    });
+  });
+
+  it("reads a long run of unfinished tags in little time", () => {
+    const started = performance.now();
+    read("[spoiler][b][quote]".repeat(20_000));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});

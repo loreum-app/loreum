@@ -9,8 +9,8 @@ export interface InputFile {
 
 export interface ReadOptions {
   maxRecords: number;
-  /** Takes the contents of the proposal's picture with this number. */
-  keepPicture: (picture: number, contents: Uint8Array) => void;
+  /** Keeps the contents of the proposal's picture with this number. */
+  keepPicture: (picture: number, contents: Uint8Array) => Promise<void>;
 }
 
 /** The most text that one record of a file may hold, in characters. */

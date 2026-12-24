@@ -21,7 +21,13 @@ async function read(
   const kept: number[] = [];
   const proposal = await readVault(
     await openTree([{ name: "vault.zip", bytes: zip }]),
-    { maxRecords, keepPicture: (number) => kept.push(number) },
+    {
+      maxRecords,
+      keepPicture: (number) => {
+        kept.push(number);
+        return Promise.resolve();
+      },
+    },
   );
   const record = (name: string): ProposedRecord => {
     const found = proposal.records.find((r) => r.name === name);
@@ -200,6 +206,14 @@ describe("readVault", () => {
   ])("reads %j in %s as secret: %s", async (text, folder, secret) => {
     const { records } = await read({ [`${folder}/One.md`]: text, "Z.md": "" });
     expect(records[0]!.secret).toBe(secret);
+  });
+
+  it("keeps a property for the GM out of the fields", async () => {
+    const { record } = await read({
+      "Mara.md": "---\nGM notes: Has the key.\nage: 34\n---\nA pilot.",
+    });
+    expect(record("Mara").secrets).toBe("**GM notes**\n\nHas the key.");
+    expect(record("Mara").fields).toEqual([{ label: "age", value: "34" }]);
   });
 
   it("keeps properties that can't be read in the text, and says so", async () => {
