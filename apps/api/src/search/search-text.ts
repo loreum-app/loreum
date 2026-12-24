@@ -29,7 +29,7 @@ const UNSPACED =
   "\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\u{20000}-\\u{3ffff}";
 const UNSPACED_RUN = new RegExp(`([${UNSPACED}]+)`, "gu");
 const UNSPACED_WORD = new RegExp(`^[${UNSPACED}]`, "u");
-const ASCII = /^[\x00-\x7f]*$/;
+const ASCII = /^\p{ASCII}*$/u;
 
 /** The longest word the index keeps; see search_words. */
 const MAX_WORD = 60;
