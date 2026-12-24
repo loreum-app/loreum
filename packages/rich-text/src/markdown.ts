@@ -853,6 +853,40 @@ function withoutEmptyParagraphs(parent: PMNode, blocks: PMNode[]): PMNode[] {
   return needsParagraph ? [empty, ...kept] : kept;
 }
 
+/** Whether the next line can be read as more of the last paragraph in `block`. */
+const endsInOpenLine = ({ type: { name } }: PMNode) =>
+  name === "paragraph" || LIST_TYPES.has(name) || name === "blockquote";
+
+/** Whether `block` is read as rows of a table above it without a blank line. */
+const continuesTable = (block: PMNode) =>
+  ["paragraph", "table", "markdownBlock", SECTION, MISSING_SECTION].includes(
+    block.type.name,
+  ) ||
+  // It is written as lines of words above a line of "=" or "-".
+  (block.type.name === "heading" && block.children.some(isBreak));
+
+/**
+ * Whether `block` is read as part of a paragraph above it unless a blank line
+ * comes first. An empty first item even makes that paragraph a heading: "-".
+ */
+function continuesOpenLine(block: PMNode): boolean {
+  if (!LIST_TYPES.has(block.type.name)) return continuesTable(block);
+  const first = block.firstChild;
+  return (
+    !first ||
+    first.children.every(isEmptyParagraph) ||
+    (block.type.name === "orderedList" && (block.attrs.start ?? 1) !== 1)
+  );
+}
+
+/** Whether two blocks of a list item are read as one without a blank line. */
+const needBlankLine = (above: PMNode, below: PMNode) =>
+  above.type.name === "table"
+    ? continuesTable(below)
+    : endsInOpenLine(above) &&
+      (continuesOpenLine(below) ||
+        (above.type.name === "blockquote" && below.type === above.type));
+
 const writableBlocks = new WeakMap<PMNode, PMNode>();
 
 function writableWithin(block: PMNode, parent: PMNode | null): PMNode {
@@ -877,6 +911,18 @@ function withWritableChildren(block: PMNode): PMNode {
   block.forEach((child) => children.push(writableWithin(child, block)));
   if (block.type.name === "listItem" || block.type.name === "blockquote")
     children = withoutEmptyParagraphs(block, children);
+  const written = children.filter((child) => !isEmptyParagraph(child));
+  // One blank line between an item's blocks makes the whole item spread.
+  if (
+    block.type.name === "listItem" &&
+    !block.attrs.spread &&
+    written.some((child, i) => i > 0 && needBlankLine(written[i - 1]!, child))
+  )
+    return block.type.create(
+      { ...block.attrs, spread: true },
+      children,
+      block.marks,
+    );
   const same =
     children.length === block.childCount &&
     children.every((child, i) => child === block.child(i));
@@ -1311,35 +1357,6 @@ function wideTable(
     .join("\n");
 }
 
-const isTable = ({ type }: Mdast.Nodes) =>
-  type === "table" || type === "loreumWideTable";
-
-/** Whether the next line can be read as more of the last paragraph in `node`. */
-const endsInOpenLine = ({ type }: Mdast.Nodes) =>
-  type === "paragraph" || type === "list" || type === "blockquote";
-
-/**
- * Whether `node` is read as part of a paragraph above it unless a blank line
- * comes first. An empty first item even makes that paragraph a heading: "-".
- */
-function continuesOpenLine(node: Mdast.Nodes): boolean {
-  if (node.type === "list")
-    return (
-      node.children[0]?.children.length === 0 ||
-      (Boolean(node.ordered) && node.start !== 1)
-    );
-  return node.type === "table" || continuesTable(node);
-}
-
-/** Whether `node` is read as a row of a table above it without a blank line. */
-const continuesTable = (node: Mdast.Nodes) =>
-  node.type === "paragraph" ||
-  node.type === "loreumRaw" ||
-  node.type === "loreumWideTable" ||
-  node.type === "table" ||
-  (node.type === "heading" &&
-    node.children.some(({ type }) => type === "break"));
-
 function stringifyOptions(
   style: MarkdownStyle,
   minimalEscaping: boolean,
@@ -1356,13 +1373,6 @@ function stringifyOptions(
     listItemIndent: "one",
     fences: true,
     setext: false,
-    join: [
-      (left, right) =>
-        (endsInOpenLine(left) && continuesOpenLine(right)) ||
-        (isTable(left) && continuesTable(right))
-          ? 1
-          : undefined,
-    ],
     handlers: {
       loreumReference: (node: LoreumReferenceNode) =>
         formatReference(node.target, node.label),
