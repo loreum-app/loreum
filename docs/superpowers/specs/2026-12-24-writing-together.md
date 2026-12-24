@@ -76,16 +76,32 @@ After commit it publishes the new version on Redis, and any other process with t
 
 **Rules from the round-trip work:**
 
-- Parsing dominates the cost: about 0.2 s for 100,000 characters of prose and 2.6 s for dense formatting. Keep the parsed snapshot in memory for each open text, and parse large texts in a worker thread.
-- Read a shared document with `readSharedDocument`, which refuses content that doesn't fit the schema. The binding's own reader deletes it.
+- Parsing dominates the cost: about 0.3 s for 85,000 characters of prose, and 2 to 7 s for 100,000 characters of dense formatting. Keep the parsed snapshot in memory for each open text, and parse large texts in a worker thread.
 - Load Yjs and `@loreum/rich-text` with static imports in the API, so there is one copy of Yjs.
-- Two authors who move one secret section at the same moment can leave two sections with one id. A save must repair this and keep both bodies.
-- Two authors typing at once in a text of one block must both keep their words.
+- Two authors typing at once in a text of one block both keep their words.
+
+**What the server must do with a shared document (WP4), all from `@loreum/rich-text/shared`:**
+
+1. **Repair, then read.** Before each read, call `repairSharedDocument(fragment, schema, origin)` on the live document and send the update to everyone. Merged edits can leave a list, quote, table or section empty, or two sections with one id, and `readSharedDocument` refuses such a document. A repair keeps all text, changes nothing in a valid document, and makes the same update in every process that repairs the same state. An item that both authors emptied stays as an empty item.
+2. **Give a separated section its own row.** The repair returns `separated: { id, copyOf }[]`. The first section keeps the id and its grants. For each entry, create a section row with the new `id` and the body from `serializeSections`, in the same transaction, with **no grants**. Never copy the grants of `copyOf`. Tell the authors that the second copy is shown to nobody until they grant it.
+3. **Write outside changes into a copy.** Load the stored state, which must hold `syncedText`, into a new `Y.Doc`. Call `writeSharedDocument(fragment, parseMarkdown(schema, text, sections).doc)` on it, and merge the update into the live document. Calling it on the live document would delete whatever authors typed since the last save.
+4. **Handle `RichTextError`** by its `reason`:
+   - `too-complex`: the text is nested more than 200 levels deep, or the document has more than 50,000 elements and texts or 2,000,000 characters. Edit such a text in today's form. If an open document grows past the limit, keep its state, don't save, and tell the authors.
+   - `damaged` after a repair: only a client that writes invalid content can cause this. Close the room, keep the state for recovery, and start a new `epoch` from the saved text.
+   - `unknown-content`: a later release wrote it. Refuse to open the document, and never repair it.
+
+Replacing very many blocks in one write is slow inside Yjs, on the server and in each browser: about 1 s for 8,000 short paragraphs and 10 s for 33,000. Prose of 85,000 characters with a rename on every line takes 0.2 s.
+
+**What an outside write keeps.** Blocks are matched by content, and sections only by id, so words typed at the same moment stay in the block and section where they were typed. A block that the outside write removes takes the words typed in it at that moment with it. A block that is moved, or turned into another kind of block, counts as removed and added. Empty paragraphs are left alone, because Markdown can't hold them.
+
+**Large tables.** The tables of one text can have 20,000 cells, counting those added to short rows. A table beyond that is kept as written, in one block. In a text with more than 10,000 `|` characters, tables are shown as plain lines. A table that would exceed 100,000 characters with its columns lined up is written without lining them up.
 
 **Editor changes:**
 
 - Turn off StarterKit's undo and use Yjs undo, which reverts only your own edits.
 - `secret-sections.ts:784` must let sync transactions through. Its `appendTransaction` must act on local edits only, or every client would re-id a copied section.
+- Use `sharedDocumentExtensions`. It replaces how TipTap's Collaboration extension writes local edits, because the original can reuse one section's element for another section.
+- Configure Collaboration with `ySyncOptions: { onInvalidContent }`; the editor refuses to start without it. Otherwise the browser deletes damaged elements, with their text, before the server's repair arrives. With it, editing pauses until the repair arrives and then continues by itself. Use the callback to show that the text is being repaired, and `editor.isEditable` to see when it can be edited. Don't set `enableContentCheck`, which stops all further updates after one damaged state. Browsers never run the repair.
 - Markdown source mode edits a fork and merges it, instead of replacing the document.
 
 ## 4. History
