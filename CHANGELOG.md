@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-24
+
+Fixes for what players and readers can see after an undo and past a story cutoff.
+
 ### Fixes
 
 - When an undo brings back something secret or its older words, only you and your co-authors can read it until you share it again.
