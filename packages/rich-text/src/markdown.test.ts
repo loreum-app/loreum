@@ -236,6 +236,125 @@ describe("formatting that Markdown can't hold", () => {
   });
 });
 
+describe("blocks right below each other in a list item", () => {
+  const list = (type: string, start: number, ...content: JSONContent[]) => ({
+    type,
+    ...(type === "orderedList" ? { attrs: { start } } : {}),
+    content: [{ type: "listItem", content }],
+  });
+  const nested = list("bulletList", 1, paragraph(text("inner")));
+  const table: JSONContent = {
+    type: "table",
+    content: [
+      {
+        type: "tableRow",
+        content: [{ type: "tableHeader", content: [paragraph(text("cell"))] }],
+      },
+    ],
+  };
+  const quote = { type: "blockquote", content: [paragraph(text("quoted"))] };
+  const later = list("orderedList", 98, paragraph(text("later")));
+
+  const item = (...blocks: JSONContent[]) =>
+    list("bulletList", 1, paragraph(text("outer")), ...blocks);
+
+  it.each<[string, JSONContent[], string]>([
+    [
+      "a table below a list",
+      [nested, table],
+      "- outer\n\n  - inner\n\n  | cell |\n  | ---- |",
+    ],
+    [
+      "a table below a quote",
+      [quote, table],
+      "- outer\n\n  > quoted\n\n  | cell |\n  | ---- |",
+    ],
+    [
+      "a quote below a quote",
+      [quote, quote],
+      "- outer\n\n  > quoted\n\n  > quoted",
+    ],
+    [
+      "a paragraph below a list",
+      [nested, paragraph(text("after"))],
+      "- outer\n\n  - inner\n\n  after",
+    ],
+    [
+      "a paragraph below a table",
+      [table, paragraph(text("after"))],
+      "- outer\n\n  | cell |\n  | ---- |\n\n  after",
+    ],
+    [
+      "a list below two paragraphs",
+      [paragraph(text("second")), nested],
+      "- outer\n\n  second\n\n  - inner",
+    ],
+    [
+      "a numbered list that starts at 98 below words",
+      [later],
+      "- outer\n\n  98. later",
+    ],
+    [
+      "a numbered list that starts at 98 below a list",
+      [nested, later],
+      "- outer\n\n  - inner\n\n  98. later",
+    ],
+  ])("are read back as they were: %s", (_, blocks, markdown) => {
+    const doc = richTextSchema.nodeFromJSON({
+      type: "doc",
+      content: [item(...blocks)],
+    });
+    const written = serializeMarkdown(doc);
+    const read = parseMarkdown(richTextSchema, written).doc;
+    const shape = (node: PMNode): unknown =>
+      node.isTextblock
+        ? [node.type.name, node.textContent]
+        : [node.type.name, node.attrs.start, node.children.map(shape)];
+
+    expect(written).toBe(markdown);
+    expect(shape(read)).toEqual(shape(doc));
+    expect(serializeMarkdown(read)).toBe(written);
+  });
+
+  it("spreads only the item that needs it, and leaves the words around it unescaped", () => {
+    const words = "snake_case and 2 * 3";
+    const inner = list("bulletList", 1, paragraph(text(words)), nested, table);
+    const outer = list("bulletList", 1, paragraph(text(words)), inner);
+    outer.content!.push({
+      type: "listItem",
+      content: [paragraph(text(words))],
+    });
+    const written = write([outer]);
+
+    expect(written).toBe(
+      `- ${words}\n  - ${words}\n\n    - inner\n\n    | cell |\n    | ---- |\n- ${words}`,
+    );
+    expect(serializeMarkdown(parseMarkdown(richTextSchema, written).doc)).toBe(
+      written,
+    );
+  });
+
+  it("keep an item that starts with a table as it is", () => {
+    const markdown = "- a\n- | cell |\n  | ---- |\n  > quoted";
+    const { doc } = parseMarkdown(richTextSchema, markdown);
+
+    expect(serializeMarkdown(doc)).toBe(markdown);
+  });
+
+  it("stay without a blank line where none is needed", () => {
+    const code = { type: "codeBlock", content: [text("x")] };
+    const heading = {
+      type: "heading",
+      attrs: { level: 3 },
+      content: [text("Title")],
+    };
+
+    expect(write([item(nested, code, heading, quote)])).toBe(
+      "- outer\n  - inner\n  ```\n  x\n  ```\n  ### Title\n  > quoted",
+    );
+  });
+});
+
 describe("typing in a long text", () => {
   const many = (count: number, line: (i: number) => string, between = "\n") =>
     Array.from({ length: count }, (_, i) => line(i)).join(between);
