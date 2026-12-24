@@ -1196,7 +1196,7 @@ export class AuditLedgerService {
    * reference rewrites); every part is checked before anything changes.
    *
    * Pass `player` when a player undoes: only a change assertPlayerMayUndo
-   * accepts is undone. Any later refusal can name a record changed since that
+   * accepts is undone. Any other refusal can name a record changed since that
    * they can't see, so it becomes PLAYER_UNDO_REFUSED.
    */
   async undo(
@@ -1217,6 +1217,7 @@ export class AuditLedgerService {
     });
     const result = await this.undoEntry(viewer, entryId, actor, player).catch(
       (error: unknown) => {
+        if (error instanceof PlayerMayNotUndo) throw error.refusal;
         if (player && error instanceof HttpException) {
           throw new ConflictException(PLAYER_UNDO_REFUSED);
         }
@@ -1293,7 +1294,13 @@ export class AuditLedgerService {
       // Again under the lock: someone else's automatic save may have joined
       // the entry since the first check.
       if (player) {
-        await this.assertPlayerMayUndo(tx, projectId, entryId, player);
+        await this.assertPlayerMayUndo(tx, projectId, entryId, player).catch(
+          (error: unknown) => {
+            throw error instanceof HttpException
+              ? new PlayerMayNotUndo(error)
+              : error;
+          },
+        );
       }
       const entry = await tx.ledgerEntry.findFirstOrThrow({
         where: { id: entryId, projectId },
@@ -2245,6 +2252,13 @@ function nameIn(data: unknown): string | null {
   const view = data as Record<string, unknown> | null;
   const name = view?.name ?? view?.title;
   return typeof name === "string" ? referenceKey(name) : null;
+}
+
+/** A player's undo that assertPlayerMayUndo refused once it had the lock. */
+class PlayerMayNotUndo extends Error {
+  constructor(readonly refusal: HttpException) {
+    super(refusal.message);
+  }
 }
 
 /** Reverses one entry: appends its UNDO entry, claims it, and restores. */

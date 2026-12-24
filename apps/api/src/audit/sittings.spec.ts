@@ -16,7 +16,6 @@ import { ProjectsService } from "../projects/projects.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { type Session, worldMembersFixture } from "../test/world-members";
-import { PLAYER_UNDO_REFUSED } from "../world-access/player-edits";
 import { AuditLedgerService } from "./audit-ledger.service";
 import { lockRecord } from "./record-snapshot";
 
@@ -509,7 +508,7 @@ describe("Sittings (integration)", () => {
       await api(ravi, "post", `/history/${entryId}/undo`).expect(404);
     });
 
-    it("refuses their undo when someone else joins the sitting while it waits", async () => {
+    it("answers their undo as if the sitting weren't there when someone else joins it meanwhile", async () => {
       const entryId = await sharedSitting([ravi, ravi]);
       const { targetId } = await prisma.ledgerEntry.findUniqueOrThrow({
         where: { id: entryId },
@@ -530,10 +529,9 @@ describe("Sittings (integration)", () => {
       await saving.commit();
 
       const res = await undoing;
-      expect([res.status, res.body.message]).toEqual([
-        409,
-        PLAYER_UNDO_REFUSED,
-      ]);
+      const later = await api(ravi, "post", `/history/${entryId}/undo`);
+      expect([res.status, res.body.message]).toEqual([404, "Not found"]);
+      expect([later.status, later.body.message]).toEqual([404, "Not found"]);
       const kael = await prisma.entity.findUniqueOrThrow({
         where: { id: targetId },
       });
