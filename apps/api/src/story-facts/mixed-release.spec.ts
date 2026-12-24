@@ -139,6 +139,52 @@ describe("Story facts beside the previous release (integration)", () => {
     expect(uses[0]!.factId).toBe(res.body.id);
   });
 
+  it("keeps the conditions it knows when the previous release adds another", async () => {
+    const key = await world
+      .call("post", "/story-facts", { name: "Has the key" })
+      .expect(201);
+    await changeLines([{ id: HELLO, onlyIf: ["Has the key: no"] }]);
+
+    await previousSaves(["Has the key: no", "Met the smith"]);
+
+    const { conditions } = await firstLine();
+    expect(conditions.map(({ fact, value }) => [fact.name, value])).toEqual([
+      ["Has the key", false],
+      ["Met the smith", true],
+    ]);
+    expect(conditions[0]!.fact.id).toBe(key.body.id);
+  });
+
+  it("reads the words a fact had before it was renamed, which an open page still sends", async () => {
+    const key = await world
+      .call("post", "/story-facts", { name: "Has the key" })
+      .expect(201);
+    await changeLines([{ id: HELLO, onlyIf: ["Has the key"] }]);
+    await world
+      .call("patch", `/story-facts/${key.body.id}`, { name: "Owns the key" })
+      .expect(200);
+
+    await previousSaves(["Has the key", "Met the smith"]);
+
+    expect((await firstLine()).conditions).toEqual([
+      holds("Owns the key"),
+      holds("Met the smith"),
+    ]);
+  });
+
+  it("makes a yes/no fact of its own when it uses the words of an outcome as a condition", async () => {
+    await world
+      .call("post", "/story-facts", { name: "Approval", type: "NUMBER" })
+      .expect(201);
+
+    await previousSaves(["Approval becomes 5"], ["Approval becomes 5"]);
+
+    expect(await firstLine()).toMatchObject({
+      onlyIf: ["Approval becomes 5 (yes or no)"],
+      makesTrue: ["Approval becomes 5"],
+    });
+  });
+
   describe("the backfill", () => {
     /** As the previous release left rows before the triggers existed. */
     async function wordsWithoutFacts(onlyIf: string[]) {
@@ -196,6 +242,47 @@ describe("Story facts beside the previous release (integration)", () => {
       ]);
     });
 
+    it.each([
+      ["first", ["Met: no", "Met"]],
+      ["last", ["Met", "Met: no"]],
+    ])(
+      'gives a phrase that ends in ": no" its own fact and id when it comes %s',
+      async (_order, phrases) => {
+        await wordsWithoutFacts(phrases);
+
+        await backfill();
+
+        const { conditions } = await firstLine();
+        expect(conditions).toEqual(phrases.map(holds));
+        const keys = await prisma.storyFact.findMany({
+          orderBy: { nameKey: "asc" },
+          select: { exportKey: true },
+        });
+        expect(keys).toEqual([{ exportKey: "met" }, { exportKey: "met: no" }]);
+        // "Met" can't be no while another fact has those words.
+        const res = await world
+          .call("patch", "/conversations/talk/lines", {
+            lines: [
+              {
+                id: HELLO,
+                conditions: [
+                  {
+                    factId: conditions.find(({ fact }) => fact.name === "Met")!
+                      .fact.id,
+                    operator: "EQUALS",
+                    value: false,
+                  },
+                ],
+              },
+            ],
+          })
+          .expect(409);
+        expect(res.body.message).toBe(
+          '"Met: no" is the name of another fact, so a condition or outcome can\'t say it about "Met". Rename the fact "Met: no" first.',
+        );
+      },
+    );
+
     it("finishes when someone is writing a line meanwhile", async () => {
       await wordsWithoutFacts(["Has the key"]);
       const writer = new pg.Client({
@@ -219,25 +306,141 @@ describe("Story facts beside the previous release (integration)", () => {
     });
   });
 
-  it("restores a change the previous release recorded, by reading its words", async () => {
-    const changed = await changeLines([{ id: HELLO, onlyIf: ["Has the key"] }]);
-    const emptied = await changeLines([{ id: HELLO, onlyIf: [] }]);
-    const id = emptied.headers["loreum-history-entry"] as string;
-    const entry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { id } });
-    const { storyFacts, ...restoreData } = entry.restoreData as Record<
-      string,
-      object
-    >;
-    expect(storyFacts).toBeDefined();
-    await prisma.ledgerEntry.update({
-      where: { id },
-      data: { restoreData },
+  describe("undoing a change the previous release recorded", () => {
+    /**
+     * Makes a line's conditions `onlyIf`, removes them, and leaves the entry of
+     * the removal as the previous release writes one: with words, and recorded
+     * before the facts were made from them.
+     */
+    async function removedBefore(
+      onlyIf: string[],
+      { upgraded = false }: { upgraded?: boolean } = {},
+    ) {
+      await changeLines([{ id: HELLO, onlyIf: [] }]);
+      await previousSaves(onlyIf);
+      const emptied = await changeLines([{ id: HELLO, onlyIf: [] }]);
+      const id = emptied.headers["loreum-history-entry"] as string;
+      const entry = await prisma.ledgerEntry.findUniqueOrThrow({
+        where: { id },
+      });
+      const { storyFacts, ...restoreData } = entry.restoreData as Record<
+        string,
+        object
+      >;
+      expect(storyFacts).toBeDefined();
+      await prisma.ledgerEntry.update({
+        where: { id },
+        data: { restoreData },
+      });
+      if (!upgraded) {
+        await prisma.ledgerEntry.updateMany({
+          where: { targetModel: "Conversation" },
+          data: { createdAt: new Date("2026-01-01") },
+        });
+      }
+      return emptied;
+    }
+    const factId = async (name: string) =>
+      (await facts()).find((fact) => fact.name === name)!.id;
+    const rename = async (from: string, name: string) =>
+      world
+        .call("patch", `/story-facts/${await factId(from)}`, { name })
+        .expect(200);
+    const undone = async (
+      change: Awaited<ReturnType<typeof removedBefore>>,
+    ) => {
+      const res = await world.undo(change);
+      expect(res.status, res.text).toBe(200);
+      return (await firstLine()).conditions;
+    };
+
+    it("puts its conditions back from their words", async () => {
+      const change = await removedBefore(["Has the key"]);
+
+      expect(await undone(change)).toEqual([holds("Has the key")]);
     });
 
-    await world.undo(emptied).expect(200);
+    it("finds a fact that was renamed since, also when a new one has its old name", async () => {
+      const change = await removedBefore(["Has the key"]);
+      await rename("Has the key", "Owns the key");
+      await rename("Owns the key", "Holds the key");
+      await world.call("post", "/story-facts", { name: "Has the key" });
 
-    expect((await firstLine()).conditions).toEqual([holds("Has the key")]);
-    expect(changed.body.lines[0].conditions).toEqual([holds("Has the key")]);
+      expect(await undone(change)).toEqual([holds("Holds the key")]);
+      expect(await facts()).toHaveLength(2);
+    });
+
+    it("finds the fact that a merge kept", async () => {
+      const change = await removedBefore(["Has the key"]);
+      await world.call("post", "/story-facts", { name: "Owns the key" });
+      await world
+        .call("post", `/story-facts/${await factId("Has the key")}/merge`, {
+          intoFactId: await factId("Owns the key"),
+        })
+        .expect(200);
+
+      expect(await undone(change)).toEqual([holds("Owns the key")]);
+    });
+
+    it("finds a number that was renamed since", async () => {
+      await world
+        .call("post", "/story-facts", { name: "Approval", type: "NUMBER" })
+        .expect(201);
+      const change = await removedBefore(["Approval is at least 5"], {
+        upgraded: true,
+      });
+      await rename("Approval", "Trust");
+
+      await undone(change);
+
+      expect((await firstLine()).onlyIf).toEqual(["Trust is at least 5"]);
+    });
+
+    it("refuses when two facts had the name since then", async () => {
+      await previousSaves(["Has the key"]);
+      await rename("Has the key", "Owns the key");
+      await world.call("post", "/story-facts", { name: "Lost the key" });
+      await rename("Lost the key", "Has the key");
+      const change = await removedBefore(["Has the key"], { upgraded: true });
+      await rename("Has the key", "Found the key");
+
+      const res = await world.undo(change).expect(409);
+
+      expect(res.body.message).toBe(
+        'This change can\'t be undone: "Has the key" could mean the fact "Found the key" or the fact "Owns the key", because both had that name.',
+      );
+      expect((await firstLine()).conditions).toEqual([]);
+    });
+
+    it("refuses when the fact was deleted since, until it is back", async () => {
+      const change = await removedBefore(["Has the key"]);
+      const id = await factId("Has the key");
+      await rename("Has the key", "Owns the key");
+      const deleted = await world
+        .call("delete", `/story-facts/${id}`)
+        .expect(204);
+
+      const res = await world.undo(change).expect(409);
+
+      expect(res.body.message).toBe(
+        'This change can\'t be undone: it depends on the story fact "Owns the key", which no longer exists. Restore it first.',
+      );
+      await world.undo(deleted).expect(200);
+      expect(await undone(change)).toEqual([holds("Owns the key")]);
+    });
+
+    it("makes and records a fact for words that were gone before the upgrade", async () => {
+      const change = await removedBefore(["Has the key: no"]);
+      // As if the upgrade had never seen these words.
+      await prisma.storyFact.deleteMany();
+
+      expect(await undone(change)).toEqual([holds("Has the key: no")]);
+      expect(
+        await prisma.ledgerEntry.count({
+          where: { targetModel: "StoryFact", operation: "CREATE" },
+        }),
+      ).toBe(1);
+    });
   });
 
   it("reads words in the database as the editors do", async () => {
@@ -247,11 +450,12 @@ describe("Story facts beside the previous release (integration)", () => {
       ["Faction", "TEXT"],
       ["Has the key", "BOOLEAN"],
       ["Gold is 5", "BOOLEAN"],
-      ["Gold", "NUMBER"],
       ["Élan", "NUMBER"],
     ]) {
       await world.call("post", "/story-facts", { name, type }).expect(201);
     }
+    // The database reads ": no" once something uses the fact that way.
+    await changeLines([{ id: HELLO, onlyIf: ["Has the key: no"] }]);
     const known = await prisma.storyFact.findMany();
     const byKey = new Map(
       known.map((fact): [string, FactRef] => [

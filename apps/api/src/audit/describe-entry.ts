@@ -529,6 +529,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     description: long("Description"),
     mergedExportKeys: other("Merged facts", "Merged another fact into it"),
     nameKey: hidden,
+    formerNameKeys: hidden,
     exportKey: hidden,
   },
   StyleGuide: {

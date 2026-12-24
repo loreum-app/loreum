@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import {
   CONDITION_OPERATORS,
+  applyOutcome,
   factNameKey,
   factPhrase,
   factValueProblem,
@@ -24,7 +25,7 @@ import {
 import { Prisma } from "../../generated/prisma/client";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import type { Tx } from "../audit/record-snapshot";
-import { makeYesNoFacts } from "./fact-writes";
+import { lockFactNames, makeYesNoFacts } from "./fact-writes";
 
 /**
  * The conditions and outcomes of a quest's cards and paths and of a
@@ -196,7 +197,7 @@ export async function refreshWords(
     });
     await updateWords(
       tx,
-      Prisma.sql`"quest_nodes"`,
+      "quest_nodes",
       Prisma.sql`"makesTrue" = said."makesTrue"`,
       nodes,
     );
@@ -204,14 +205,14 @@ export async function refreshWords(
   const both = Prisma.sql`"onlyIf" = said."onlyIf", "makesTrue" = said."makesTrue"`;
   if (where.pathId) {
     const paths = await tx.questPath.findMany({ where: where.pathId, select });
-    await updateWords(tx, Prisma.sql`"quest_paths"`, both, paths);
+    await updateWords(tx, "quest_paths", both, paths);
   }
   if (where.lineId) {
     const lines = await tx.conversationLine.findMany({
       where: where.lineId,
       select,
     });
-    await updateWords(tx, Prisma.sql`"conversation_lines"`, both, lines);
+    await updateWords(tx, "conversation_lines", both, lines);
   }
 }
 
@@ -223,7 +224,7 @@ export async function refreshWordsOf(tx: Tx, factId: string): Promise<void> {
 
 async function updateWords(
   tx: Tx,
-  table: Prisma.Sql,
+  table: "quest_nodes" | "quest_paths" | "conversation_lines",
   assignment: Prisma.Sql,
   rows: readonly {
     id: string;
@@ -239,13 +240,78 @@ async function updateWords(
       JSON.stringify([stored.onlyIf ?? [], stored.makesTrue]);
     return same ? [] : [{ id, onlyIf, makesTrue }];
   });
+  await assertWordsSayIt(tx, rows);
   if (!changed.length) return;
+  const name = Prisma.raw(`"${table}"`);
   await tx.$executeRaw`
-    UPDATE ${table} SET ${assignment}
+    UPDATE ${name} SET ${assignment}
     FROM jsonb_to_recordset(${JSON.stringify(changed)}::jsonb)
       AS said ("id" TEXT, "onlyIf" TEXT[], "makesTrue" TEXT[])
-    WHERE ${table}."id" = said."id"`;
+    WHERE ${name}."id" = said."id"`;
 }
+
+/**
+ * Refuses conditions and outcomes that their words can't say to the previous
+ * release, or to a client that sends the words back: a phrase that is too
+ * long, two that are equal ignoring case (it keeps one of them), and "Met: no"
+ * while another fact has that name.
+ */
+async function assertWordsSayIt(
+  tx: Tx,
+  rows: readonly { factUses: FactUseRow[] }[],
+): Promise<void> {
+  const denied = new Map<string, FactUseRow["fact"]>();
+  for (const { factUses } of rows) {
+    const { onlyIf, makesTrue } = usesView(factUses);
+    for (const phrases of [onlyIf, makesTrue]) {
+      const seen = new Map<string, string>();
+      for (const phrase of phrases) {
+        if (phrase.length > QUEST_LIMITS.phraseLength) {
+          throw new BadRequestException(
+            `"${phrase.slice(0, 60)}…" is too long. A condition or outcome can have at most ${QUEST_LIMITS.phraseLength} characters with its fact's name and value.`,
+          );
+        }
+        const key = factNameKey(phrase);
+        const same = seen.get(key);
+        if (same !== undefined) {
+          throw new BadRequestException(
+            `"${same}" and "${phrase}" differ only in capital letters. Keep one of them.`,
+          );
+        }
+        seen.set(key, phrase);
+      }
+    }
+    for (const { fact, value } of factUses) {
+      if (fact.type === "BOOLEAN" && value === "false") {
+        denied.set(factNameKey(denialOf(fact.name)), fact);
+      }
+    }
+  }
+  const [first] = denied.values();
+  if (!first) return;
+  const { projectId } = await tx.storyFact.findUniqueOrThrow({
+    where: { id: first.id },
+    select: { projectId: true },
+  });
+  await lockFactNames(tx, projectId);
+  const other = await tx.storyFact.findFirst({
+    where: { projectId, nameKey: { in: [...denied.keys()] } },
+    select: { name: true, nameKey: true },
+  });
+  if (other) {
+    throw new ConflictException(
+      `"${other.name}" is the name of another fact, so a condition or outcome can't say it about "${denied.get(other.nameKey)!.name}". Rename the fact "${other.name}" first.`,
+    );
+  }
+}
+
+/** What a condition says when a yes/no fact must be no. */
+const denialOf = (name: string) =>
+  factPhrase({
+    fact: { id: "", name, type: "BOOLEAN", startValue: false },
+    operator: "EQUALS",
+    value: false,
+  });
 
 // ── Requests ──────────────────────────────────────────────────────────────
 
@@ -299,12 +365,12 @@ export async function resolveUses(
     return {
       ...rest,
       ...(wantedConditions && {
-        conditions: withoutRepeats(
+        conditions: tidied(
           wantedConditions.map((use) => stored(use, facts, "condition")),
         ),
       }),
       ...(wantedOutcomes && {
-        outcomes: withoutRepeats(
+        outcomes: tidied(
           wantedOutcomes.map((use) => stored(use, facts, "outcome")),
         ),
       }),
@@ -320,16 +386,13 @@ function assertOneForm(row: UsesInput): void {
     throw new BadRequestException("Send either outcomes or makesTrue.");
   }
   for (const phrase of [...(row.onlyIf ?? []), ...(row.makesTrue ?? [])]) {
-    if (phrase.trim().length > MOST_WORDS) {
+    if (phrase.trim().length > QUEST_LIMITS.phraseLength) {
       throw new BadRequestException(
-        `A condition is at most ${QUEST_LIMITS.phraseLength} characters.`,
+        `A condition or outcome can have at most ${QUEST_LIMITS.phraseLength} characters with its fact's name and value.`,
       );
     }
   }
 }
-
-/** A name and a text of the longest length, with the words between them. */
-const MOST_WORDS = 2 * QUEST_LIMITS.phraseLength + 20;
 
 type NamedUse = {
   factId: string;
@@ -376,11 +439,6 @@ async function wordsReader(
       if (sameName) {
         throw new BadRequestException(
           `"${sameName.name}" is ${TYPE_NOUN[sameName.type]}, so a condition or outcome also needs a value, such as "${factPhrase(exampleUse(sameName, part))}".`,
-        );
-      }
-      if (phrase.length > QUEST_LIMITS.phraseLength) {
-        throw new BadRequestException(
-          `A condition is at most ${QUEST_LIMITS.phraseLength} characters.`,
         );
       }
       if (!unknown.has(key)) unknown.set(key, name);
@@ -465,19 +523,45 @@ function stored(
 }
 
 /**
- * The list without conditions it already has, and without setting a fact to
- * the value it was just set to. Adding the same amount twice stays.
+ * A list without conditions it already has, and with at most one new value and
+ * one addition or subtraction for each fact: a new value replaces what came
+ * before it, and additions are put together. The previous release drops a
+ * phrase that a list repeats.
  */
-function withoutRepeats(uses: readonly StoredUse[]): StoredUse[] {
-  const same = (a: StoredUse, b: StoredUse | undefined) =>
-    a.factId === b?.factId && a.operator === b.operator && a.value === b.value;
+export function tidied(uses: readonly StoredUse[]): StoredUse[] {
   const kept: StoredUse[] = [];
   for (const use of uses) {
-    const repeats = isConditionOperator(use.operator)
-      ? kept.some((other) => same(use, other))
-      : use.operator === "SET" &&
-        same(use, kept.filter((other) => other.factId === use.factId).at(-1));
-    if (!repeats) kept.push(use);
+    const onFact = kept.filter((other) => other.factId === use.factId);
+    if (isConditionOperator(use.operator)) {
+      const repeats = onFact.some(
+        ({ operator, value }) =>
+          operator === use.operator && value === use.value,
+      );
+      if (!repeats) kept.push(use);
+      continue;
+    }
+    if (use.operator === "SET") {
+      for (const before of onFact) kept.splice(kept.indexOf(before), 1);
+      kept.push(use);
+      continue;
+    }
+    const before = onFact.find(({ operator }) => operator !== "SET");
+    const total = applyOutcome(before ? signed(before) : 0, {
+      operator: "ADD",
+      value: signed(use),
+    }) as number;
+    const sum: StoredUse = {
+      factId: use.factId,
+      operator: total < 0 ? "SUBTRACT" : "ADD",
+      value: factValueText(Math.abs(total)),
+    };
+    if (factValueProblem("NUMBER", total)) {
+      throw new BadRequestException(
+        "The additions to a number in one list come to more than it can hold.",
+      );
+    }
+    if (!before) kept.push(sum);
+    else kept.splice(kept.indexOf(before), 1, ...(total === 0 ? [] : [sum]));
   }
   if (kept.length > QUEST_LIMITS.phrases) {
     throw new BadRequestException(
@@ -486,3 +570,7 @@ function withoutRepeats(uses: readonly StoredUse[]): StoredUse[] {
   }
   return kept;
 }
+
+/** What an addition or subtraction adds. */
+const signed = ({ operator, value }: StoredUse) =>
+  operator === "SUBTRACT" ? -Number(value) : Number(value);

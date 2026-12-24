@@ -44,10 +44,14 @@ import {
   factRef,
   factRefSelect,
   readUse,
-  refreshWords,
   refreshWordsOf,
+  storedUses,
+  storedUsesSelect,
+  tidied,
+  writeUses,
+  type UseOwner,
 } from "./fact-uses";
-import { makeFact } from "./fact-writes";
+import { assertReadsApart, formerNames, makeFact } from "./fact-writes";
 
 /** The quest or conversation that holds a use. */
 type Holder = { targetModel: "Quest" | "Conversation"; targetId: string };
@@ -202,10 +206,15 @@ export class StoryFactsService {
       if (changesRow(current, wanted)) {
         const { name = current.name } = wanted;
         await assertNameFree(tx, projectId, { id: factId, name, type });
+        await assertReadsApart(tx, projectId, { id: factId, name, type });
         try {
           await tx.storyFact.update({
             where: { id: factId },
-            data: { ...wanted, nameKey: factNameKey(name) },
+            data: {
+              ...wanted,
+              nameKey: factNameKey(name),
+              formerNameKeys: formerNames(current, factNameKey(name)),
+            },
           });
         } catch (error) {
           if (isTaken(error)) throw nameTaken(name);
@@ -328,6 +337,13 @@ export class StoryFactsService {
             from.exportKey,
             ...from.mergedExportKeys,
           ],
+          formerNameKeys: [
+            ...new Set([
+              ...into.formerNameKeys,
+              from.nameKey,
+              ...from.formerNameKeys,
+            ]),
+          ].filter((key) => key !== into.nameKey),
         },
       });
       const operationId = await ledger.record({
@@ -339,7 +355,7 @@ export class StoryFactsService {
         opensOperation: true,
       });
 
-      await moveUses(tx, factId, intoFactId);
+      await moveUses(tx, projectId, factId, intoFactId);
       for (const { targetModel, targetId } of now) {
         const touched = {
           where: { id: targetId },
@@ -506,62 +522,41 @@ async function holdersOf(tx: Tx, factId: string): Promise<Holder[]> {
 }
 
 /**
- * Moves a fact's uses to another fact. A condition that its card, path, or
- * line already has on the other fact goes, and so does setting the fact to
- * the value it was set to just before.
+ * Moves a fact's uses to another fact of the same type. The lists that had
+ * both may then repeat something, so each is tidied like a saved one.
  */
 async function moveUses(
   tx: Tx,
+  projectId: string,
   factId: string,
   intoFactId: string,
 ): Promise<void> {
-  const uses = { factUses: { some: { factId } } };
-  const either = await tx.storyFactUse.findMany({
-    where: {
-      factId: { in: [factId, intoFactId] },
-      OR: [{ node: uses }, { path: uses }, { line: uses }],
-    },
-    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-  });
-  const repeated: string[] = [];
-  const conditions = new Set<string>();
-  const lastOutcome = new Map<string, string>();
-  for (const { id, operator, value, nodeId, pathId, lineId } of either) {
-    const owner = String(nodeId ?? pathId ?? lineId);
-    const says = JSON.stringify([owner, operator, value]);
-    if (isConditionOperator(operator)) {
-      if (conditions.has(says)) repeated.push(id);
-      conditions.add(says);
-    } else {
-      if (operator === "SET" && lastOutcome.get(owner) === says) {
-        repeated.push(id);
-      }
-      lastOutcome.set(owner, says);
-    }
-  }
-  const owned = await ownersOf(tx, factId);
-  await tx.storyFactUse.deleteMany({ where: { id: { in: repeated } } });
-  await tx.storyFactUse.updateMany({
-    where: { factId },
-    data: { factId: intoFactId },
-  });
-  await refreshWords(tx, owned);
-}
-
-/** The cards, paths, and lines that use a fact now, by id. */
-async function ownersOf(tx: Tx, factId: string) {
-  const uses = await tx.storyFactUse.findMany({
-    where: { factId },
-    select: { nodeId: true, pathId: true, lineId: true },
-  });
-  const ids = (column: "nodeId" | "pathId" | "lineId") => ({
-    id: { in: uses.flatMap((use) => use[column] ?? []) },
-  });
-  return {
-    nodeId: ids("nodeId"),
-    pathId: ids("pathId"),
-    lineId: ids("lineId"),
+  const owned = { factUses: { some: { factId } } };
+  const select = { id: true, factUses: storedUsesSelect };
+  const rows = {
+    nodeId: await tx.questNode.findMany({ where: owned, select }),
+    pathId: await tx.questPath.findMany({ where: owned, select }),
+    lineId: await tx.conversationLine.findMany({ where: owned, select }),
   };
+  for (const [owner, holders] of Object.entries(rows)) {
+    await writeUses(
+      tx,
+      projectId,
+      owner as UseOwner,
+      holders.map(({ id, factUses }) => {
+        const { conditions, outcomes } = storedUses(
+          factUses.map((use) =>
+            use.factId === factId ? { ...use, factId: intoFactId } : use,
+          ),
+        );
+        return {
+          id,
+          conditions: tidied(conditions),
+          outcomes: tidied(outcomes),
+        };
+      }),
+    );
+  }
 }
 
 function startValueText(

@@ -29,6 +29,7 @@ CREATE TABLE "story_facts" (
     "startValue" TEXT NOT NULL DEFAULT 'false',
     "exportKey" TEXT NOT NULL,
     "mergedExportKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "formerNameKeys" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -106,6 +107,12 @@ $$;
 
 -- readPhrase in packages/references/src/story-facts.ts: the fact that a phrase
 -- names, with the operator and the value. No row when it names none.
+--
+-- It differs from readPhrase in two ways, for the previous release's sake. To
+-- that release "Met: no" is a phrase of its own, so it says that "Met" is no
+-- only where a condition or outcome already says so. And a name that a fact
+-- had before is read when no fact has it now, because an open page or an undo
+-- there can still send it.
 CREATE FUNCTION story_facts_read_phrase(
   project TEXT, phrase TEXT, is_condition BOOLEAN
 ) RETURNS TABLE ("factId" TEXT, "operator" "StoryFactOperator", "value" TEXT)
@@ -126,7 +133,12 @@ BEGIN
       SELECT f."id", yes_no, 'false'
       FROM "story_facts" f
       WHERE f."projectId" = project AND f."type" = 'BOOLEAN'
-        AND f."nameKey" = story_facts_name_key(left(said, -4));
+        AND f."nameKey" = story_facts_name_key(left(said, -4))
+        AND EXISTS (
+          SELECT 1 FROM "story_fact_uses" u
+          WHERE u."projectId" = project AND u."factId" = f."id"
+            AND u."value" = 'false'
+        );
     IF FOUND THEN RETURN; END IF;
   END IF;
 
@@ -146,16 +158,27 @@ BEGIN
       ) w ("operator", "between", "forCondition")
       WHERE w."forCondition" = is_condition
     ),
-    named AS (
-      SELECT f."id", f."type", f."name", w."operator",
-        substr(said, length(f."name") + length(w."between") + 1) AS shown
-      FROM "story_facts" f, words w
+    names AS (
+      SELECT f."id", f."type", k."key", k."former",
+        count(*) OVER (PARTITION BY k."former", k."key") AS "holders"
+      FROM "story_facts" f
+      CROSS JOIN LATERAL (
+        SELECT f."nameKey", FALSE
+        UNION ALL
+        SELECT unnest(f."formerNameKeys"), TRUE
+      ) k ("key", "former")
       WHERE f."projectId" = project AND f."type" <> 'BOOLEAN'
-        AND substr(said, length(f."name") + 1, length(w."between")) = w."between"
-        AND story_facts_name_key(left(said, length(f."name"))) = f."nameKey"
+    ),
+    named AS (
+      SELECT n."id", n."type", n."key", n."former", w."operator",
+        substr(said, length(n."key") + length(w."between") + 1) AS shown
+      FROM names n, words w
+      WHERE n."holders" = 1
+        AND substr(said, length(n."key") + 1, length(w."between")) = w."between"
+        AND story_facts_name_key(left(said, length(n."key"))) = n."key"
     ),
     valued AS (
-      SELECT n."id", n."name", n."operator",
+      SELECT n."id", n."key", n."former", n."operator",
         CASE
           WHEN n."type" = 'TEXT' THEN
             CASE WHEN n.shown ~ '^".*"$' AND length(n.shown) >= 2
@@ -170,8 +193,16 @@ BEGIN
     SELECT v."id", v."operator", v."value"
     FROM valued v
     WHERE v."value" IS NOT NULL
-    ORDER BY length(v."name") DESC
+    ORDER BY v."former", length(v."key") DESC
     LIMIT 1;
+  IF FOUND THEN RETURN; END IF;
+
+  RETURN QUERY
+    SELECT min(f."id"), yes_no, 'true'
+    FROM "story_facts" f
+    WHERE f."projectId" = project AND f."type" = 'BOOLEAN'
+      AND story_facts_name_key(said) = ANY (f."formerNameKeys")
+    HAVING count(*) = 1;
 END
 $$;
 
@@ -185,7 +216,23 @@ DECLARE
   export_key TEXT;
   found_id TEXT;
   found_type "StoryFactType";
+  -- Every time in this schema is in UTC, whatever the session's time zone.
+  made_at TIMESTAMP(3) := clock_timestamp() AT TIME ZONE 'UTC';
 BEGIN
+  -- The words of a condition or outcome on a number or a text, used as the
+  -- other of the two. No fact may have them as its name.
+  IF EXISTS (
+    SELECT 1
+    FROM (
+      SELECT * FROM story_facts_read_phrase(project, name_key, TRUE)
+      UNION ALL
+      SELECT * FROM story_facts_read_phrase(project, name_key, FALSE)
+    ) r
+    JOIN "story_facts" f ON f."id" = r."factId" AND f."type" <> 'BOOLEAN'
+  ) THEN
+    RETURN story_facts_yes_no(project, left(fact_name, 187) || ' (yes or no)');
+  END IF;
+
   FOR attempt IN 1..5 LOOP
     SELECT f."id", f."type" INTO found_id, found_type
     FROM "story_facts" f
@@ -193,7 +240,7 @@ BEGIN
     IF FOUND THEN
       IF found_type = 'BOOLEAN' THEN RETURN found_id; END IF;
       -- The words name a number or text fact without saying a value.
-      RETURN story_facts_yes_no(project, fact_name || ' (yes or no)');
+      RETURN story_facts_yes_no(project, left(fact_name, 187) || ' (yes or no)');
     END IF;
 
     new_id := 'sf' || replace(gen_random_uuid()::TEXT, '-', '');
@@ -206,8 +253,9 @@ BEGIN
     ) THEN
       export_key := name_key || ' ' || right(new_id, 8);
     END IF;
-    INSERT INTO "story_facts" ("id", "projectId", "name", "nameKey", "exportKey")
-    VALUES (new_id, project, fact_name, name_key, export_key)
+    INSERT INTO "story_facts"
+      ("id", "projectId", "name", "nameKey", "exportKey", "createdAt", "updatedAt")
+    VALUES (new_id, project, fact_name, name_key, export_key, made_at, made_at)
     ON CONFLICT DO NOTHING;
     IF FOUND THEN RETURN new_id; END IF;
   END LOOP;
@@ -216,20 +264,52 @@ END
 $$;
 
 -- Writes the uses of a card, path, or line again from its words. "owner" is
--- the column of story_fact_uses that names it.
+-- the column of story_fact_uses that names it. A phrase that was among its
+-- words before keeps the meaning it had there; those words are in the order of
+-- its uses.
 CREATE FUNCTION story_facts_sync(
-  project TEXT, owner TEXT, owner_id TEXT, only_if TEXT[], makes_true TEXT[]
+  project TEXT, owner TEXT, owner_id TEXT, only_if TEXT[], makes_true TEXT[],
+  old_only_if TEXT[], old_makes_true TEXT[]
 ) RETURNS VOID
 LANGUAGE plpgsql AS $$
 DECLARE
   said RECORD;
   reading RECORD;
+  known JSONB;
+  known_use JSONB;
 BEGIN
-  EXECUTE format('DELETE FROM "story_fact_uses" WHERE %I = $1', owner)
-    USING owner_id;
   -- One writer without this release's API at a time makes a world's facts, so
   -- two never wait for each other's.
   PERFORM pg_advisory_xact_lock(hashtextextended('story_facts:' || project, 0));
+  EXECUTE format($query$
+    WITH uses AS (
+      SELECT u."factId", u."operator", u."value",
+        u."operator" NOT IN ('SET', 'ADD', 'SUBTRACT') AS is_condition,
+        row_number() OVER (
+          PARTITION BY u."operator" NOT IN ('SET', 'ADD', 'SUBTRACT')
+          ORDER BY u."sortOrder", u."id"
+        ) AS nth
+      FROM "story_fact_uses" u WHERE u.%I = $1
+    ),
+    words AS (
+      SELECT w.is_condition, story_facts_name_key(w.phrase) AS "key",
+        row_number() OVER (PARTITION BY w.is_condition ORDER BY w.nth) AS nth
+      FROM (
+        SELECT TRUE, p.phrase, p.nth FROM unnest($2) WITH ORDINALITY p (phrase, nth)
+        UNION ALL
+        SELECT FALSE, p.phrase, p.nth FROM unnest($3) WITH ORDINALITY p (phrase, nth)
+      ) w (is_condition, phrase, nth)
+      WHERE story_facts_name_key(w.phrase) <> ''
+    )
+    SELECT jsonb_object_agg(
+      w.is_condition || ' ' || w."key",
+      jsonb_build_array(u."factId", u."operator", u."value")
+    )
+    FROM words w JOIN uses u USING (is_condition, nth)
+    WHERE (SELECT count(*) FROM words) = (SELECT count(*) FROM uses)
+  $query$, owner) INTO known USING owner_id, old_only_if, old_makes_true;
+  EXECUTE format('DELETE FROM "story_fact_uses" WHERE %I = $1', owner)
+    USING owner_id;
   FOR said IN
     SELECT p.phrase, p.nth, TRUE AS is_condition
     FROM unnest(only_if) WITH ORDINALITY p (phrase, nth)
@@ -239,8 +319,16 @@ BEGIN
     ORDER BY 3 DESC, 2
   LOOP
     CONTINUE WHEN btrim(said.phrase, E' \t\n\r') = '';
-    SELECT * INTO reading
-    FROM story_facts_read_phrase(project, said.phrase, said.is_condition);
+    known_use := known -> (said.is_condition || ' ' || story_facts_name_key(said.phrase));
+    IF known_use IS NOT NULL THEN
+      SELECT known_use ->> 0 AS "factId",
+        (known_use ->> 1)::"StoryFactOperator" AS "operator",
+        known_use ->> 2 AS "value"
+      INTO reading;
+    ELSE
+      SELECT * INTO reading
+      FROM story_facts_read_phrase(project, said.phrase, said.is_condition);
+    END IF;
     IF NOT FOUND THEN
       SELECT story_facts_yes_no(project, said.phrase) AS "factId",
         (CASE WHEN said.is_condition THEN 'EQUALS' ELSE 'SET' END)::"StoryFactOperator" AS "operator",
@@ -268,12 +356,17 @@ CREATE FUNCTION story_facts_on_write() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'quest_nodes' THEN
-    PERFORM story_facts_sync(NEW."projectId", 'nodeId', NEW."id", '{}', NEW."makesTrue");
+    PERFORM story_facts_sync(
+      NEW."projectId", 'nodeId', NEW."id", '{}', NEW."makesTrue",
+      '{}', CASE WHEN TG_OP = 'UPDATE' THEN OLD."makesTrue" ELSE '{}' END
+    );
   ELSE
     PERFORM story_facts_sync(
       NEW."projectId",
       CASE TG_TABLE_NAME WHEN 'quest_paths' THEN 'pathId' ELSE 'lineId' END,
-      NEW."id", NEW."onlyIf", NEW."makesTrue"
+      NEW."id", NEW."onlyIf", NEW."makesTrue",
+      CASE WHEN TG_OP = 'UPDATE' THEN OLD."onlyIf" ELSE '{}' END,
+      CASE WHEN TG_OP = 'UPDATE' THEN OLD."makesTrue" ELSE '{}' END
     );
   END IF;
   RETURN NULL;
@@ -380,7 +473,7 @@ BEGIN
         ) INTO only_if, makes_true USING batch."id";
       END IF;
       CONTINUE WHEN makes_true IS NULL;
-      PERFORM story_facts_sync(project, batch."owner", batch."id", only_if, makes_true);
+      PERFORM story_facts_sync(project, batch."owner", batch."id", only_if, makes_true, '{}', '{}');
       read_any := TRUE;
     END LOOP;
     COMMIT;

@@ -106,7 +106,7 @@ import {
   updateViews,
   viewOf,
 } from "./record-snapshot";
-import { refreshWordsOf } from "../story-facts/fact-uses";
+import { finishRestoredFact } from "../story-facts/fact-history";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -1086,12 +1086,56 @@ export class AuditLedgerService {
     return result;
   }
 
+  /**
+   * The entry to undo for this one. A merge of story facts is undone as a
+   * whole: with only the merged fact back, its id in the game data export would
+   * belong to two facts. Refuses a part of a merge that is itself part of a
+   * larger change, whose other parts the person may want to keep.
+   */
+  private async entryToUndo(
+    projectId: string,
+    entryId: string,
+  ): Promise<string> {
+    const entry = await this.prisma.ledgerEntry.findFirst({
+      where: { id: entryId, projectId, operationId: { not: null } },
+    });
+    if (!entry || entry.operationId === entryId) return entryId;
+    const opener = await this.prisma.ledgerEntry.findFirst({
+      where: { id: entry.operationId!, projectId },
+      select: { id: true, targetModel: true, batch: true },
+    });
+    if (opener?.targetModel === "StoryFact" && !opener.batch) return opener.id;
+    if (entry.targetModel !== "StoryFact") return entryId;
+    const mergedInto = (data: unknown) =>
+      JSON.stringify(
+        (data as Record<string, unknown> | null)?.mergedExportKeys ?? [],
+      );
+    const fact = restoreOf(entry)?.rows.storyFact?.[0];
+    const isMerge =
+      entry.operation === "UPDATE"
+        ? mergedInto(entry.beforeData) !== mergedInto(entry.afterData)
+        : entry.operation === "DELETE" &&
+          (await this.prisma.storyFact.count({
+            where: {
+              projectId,
+              mergedExportKeys: { has: String(fact?.exportKey) },
+            },
+          })) > 0;
+    if (isMerge) {
+      throw new ConflictException(
+        "This is part of merging two story facts. Undo the whole change it was made in.",
+      );
+    }
+    return entryId;
+  }
+
   private async undoEntry(
     viewer: WorldViewer,
-    entryId: string,
+    requestedId: string,
     actor: AuditContext,
   ) {
     const projectId = viewer.project.id;
+    const entryId = await this.entryToUndo(projectId, requestedId);
     const retained = await this.retainedFilter(projectId);
     return this.transact(actor, async (tx, ledger) => {
       // An undo writes its entries directly, not through the ledger writer.
@@ -1180,8 +1224,10 @@ export class AuditLedgerService {
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
       }
-      for (const member of group) await reverseEntry(tx, member, actor);
-      return reverseEntry(tx, entry, actor);
+      for (const member of group) {
+        await reverseEntry(tx, ledger, member, actor);
+      }
+      return reverseEntry(tx, ledger, entry, actor);
     });
   }
 
@@ -1991,6 +2037,7 @@ function nameIn(data: unknown): string | null {
 /** Reverses one entry: appends its UNDO entry, claims it, and restores. */
 async function reverseEntry(
   tx: Tx,
+  ledger: LedgerWriter,
   entry: EntryRow & { sequence: bigint },
   actor: AuditContext,
 ) {
@@ -2036,16 +2083,22 @@ async function reverseEntry(
         if (isLegacyMembershipEdit(entry, restore)) {
           await assertLegacyMembershipsUnchanged(tx, entry, restore!);
         }
-        await restoreUpdated(tx, entry, restore!);
+        await restoreUpdated(tx, ledger, entry, restore!);
         await recordUndoneRename(tx, entry, current);
-        if (entry.targetModel === "StoryFact") {
-          await refreshWordsOf(tx, entry.targetId);
-        }
       }
       break;
     case "DELETE":
-      await restoreDeleted(tx, entry, restore!);
+      await restoreDeleted(tx, ledger, entry, restore!);
       break;
+  }
+  if (entry.targetModel === "StoryFact" && entry.operation !== "CREATE") {
+    const left = current?.rows.storyFact?.[0];
+    await finishRestoredFact(
+      tx,
+      entry.projectId,
+      entry.targetId,
+      left ? (left as { nameKey: string; formerNameKeys: string[] }) : null,
+    );
   }
   await assertRestoredMembershipsDontOverlap(
     tx,

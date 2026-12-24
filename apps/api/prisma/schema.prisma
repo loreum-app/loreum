@@ -1927,6 +1927,9 @@ model StoryFact {
   exportKey        String
   /// The export keys of facts merged into this one.
   mergedExportKeys String[]      @default([])
+  /// The other name keys this fact and those merged into it have had, for
+  /// reading the words of history entries and of the previous release.
+  formerNameKeys   String[]      @default([])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt

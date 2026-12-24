@@ -4,7 +4,9 @@ import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
-import { refreshWords } from "../story-facts/fact-uses";
+import { usesFromEarlierWords } from "../story-facts/fact-history";
+import { refreshWords, writeUses } from "../story-facts/fact-uses";
+import type { LedgerWriter } from "./audit-ledger.service";
 import { digestOf, excerptOf, textDigest } from "./view-text";
 
 /**
@@ -2735,6 +2737,7 @@ interface RestoredEntry {
 /** Reverses a DELETE: re-inserts the record and everything the delete removed. */
 export async function restoreDeleted(
   tx: Tx,
+  ledger: LedgerWriter,
   entry: RestoredEntry,
   snapshot: RecordSnapshot,
 ): Promise<void> {
@@ -2793,47 +2796,43 @@ export async function restoreDeleted(
   if (snapshot.model === "TimelineEvent") {
     await relinkDetached(tx, projectId, snapshot.targetId);
   }
-  await matchUsesAndWords(tx, projectId, snapshot);
+  await matchUsesAndWords(tx, ledger, entry, snapshot);
 }
 
 /**
  * Makes the conditions and outcomes of the cards, paths, and lines an undo
  * put back agree with their words (StoryFactUse in schema.prisma). The uses
- * are what counts, except for an entry that has only words, which are read
- * the way the database reads the previous release's writes.
+ * are what counts, except for an entry that has only words.
  */
 async function matchUsesAndWords(
   tx: Tx,
-  projectId: string,
+  ledger: LedgerWriter,
+  { projectId, createdAt }: RestoredEntry,
   { model, rows, usesInWords }: RecordSnapshot,
 ): Promise<void> {
   if (model !== "Quest" && model !== "Conversation") return;
-  const idsOf = (...tables: Table[]) => [
-    ...new Set(
-      tables.flatMap((table) =>
-        (rows[table] ?? []).map((row) => String(row.id)),
-      ),
-    ),
-  ];
   if (usesInWords) {
-    const nodeIds = idsOf("questNode");
-    await tx.$queryRaw`
-      SELECT 1 FROM (
-        SELECT story_facts_sync(${projectId}, 'nodeId', "id", '{}', "makesTrue")
-        FROM "quest_nodes" WHERE "id" = ANY (${nodeIds})
-      ) read`;
-    await tx.$queryRaw`
-      SELECT 1 FROM (
-        SELECT story_facts_sync(${projectId}, 'pathId', "id", "onlyIf", "makesTrue")
-        FROM "quest_paths" WHERE "id" = ANY (${idsOf("questPath")})
-      ) read`;
-    await tx.$queryRaw`
-      SELECT 1 FROM (
-        SELECT story_facts_sync(${projectId}, 'lineId', "id", "onlyIf", "makesTrue")
-        FROM "conversation_lines" WHERE "id" = ANY (${idsOf("conversationLine")})
-      ) read`;
+    for (const [table, owner] of [
+      ["questNode", "nodeId"],
+      ["questPath", "pathId"],
+      ["conversationLine", "lineId"],
+    ] as const) {
+      const words = (rows[table] ?? []).map((row) => ({
+        id: String(row.id),
+        onlyIf: (row.onlyIf as string[] | undefined) ?? [],
+        makesTrue: (row.makesTrue as string[] | undefined) ?? [],
+      }));
+      await writeUses(
+        tx,
+        projectId,
+        owner,
+        await usesFromEarlierWords(tx, ledger, projectId, createdAt, words),
+      );
+    }
     return;
   }
+  const idsOf = (table: Table) =>
+    (rows[table] ?? []).map((row) => String(row.id));
   // A use can be put back on a card, path, or line that itself didn't change.
   const owners = (column: string) =>
     (rows.storyFactUse ?? []).flatMap((use) =>
@@ -2932,6 +2931,7 @@ const RESTORED_IN_PLACE = new Set<Table>([
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
   tx: Tx,
+  ledger: LedgerWriter,
   entry: RestoredEntry,
   snapshot: RecordSnapshot,
 ): Promise<void> {
@@ -3022,7 +3022,7 @@ export async function restoreUpdated(
   await insertRows(tx, projectId, {
     knowledgeGrant: await stillAbout(tx, keptGrants),
   });
-  await matchUsesAndWords(tx, projectId, snapshot);
+  await matchUsesAndWords(tx, ledger, entry, snapshot);
 }
 
 /**

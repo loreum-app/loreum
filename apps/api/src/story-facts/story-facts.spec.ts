@@ -239,7 +239,7 @@ describe("Story facts (integration)", () => {
       ]);
     });
 
-    it("drops a repeated condition but keeps adding the same amount twice", async () => {
+    it("drops a repeated condition and adds up repeated additions", async () => {
       const approval = await create("Approval", { type: "NUMBER" });
       const more = { factId: approval.id, operator: "ADD", value: 1 };
       const enough = { factId: approval.id, operator: "AT_LEAST", value: 1 };
@@ -250,10 +250,7 @@ describe("Story facts (integration)", () => {
 
       const [line] = (await talk()).lines;
       expect(line!.onlyIf).toEqual(["Approval is at least 1"]);
-      expect(line!.makesTrue).toEqual([
-        "Approval goes up by 1",
-        "Approval goes up by 1",
-      ]);
+      expect(line!.makesTrue).toEqual(["Approval goes up by 2"]);
     });
 
     it.each<[string, (ids: Record<string, string>) => object, string]>([
@@ -315,7 +312,7 @@ describe("Story facts (integration)", () => {
       [
         "words of 201 characters that name no fact",
         () => ({ onlyIf: ["a".repeat(201)] }),
-        "A condition is at most 200 characters.",
+        "A condition or outcome can have at most 200 characters with its fact's name and value.",
       ],
     ])("refuses %s and saves nothing", async (_what, uses, message) => {
       const ids = {
@@ -369,6 +366,167 @@ describe("Story facts (integration)", () => {
       await world.call("delete", `/story-facts/${foreign.id}`).expect(404);
 
       expect(res.text).not.toContain("Secret plan");
+    });
+  });
+
+  describe("whose words another fact could be read from", () => {
+    it.each<[string, object[], object, string]>([
+      [
+        "a yes/no fact named like a condition on a number",
+        [{ name: "Approval", type: "NUMBER" }],
+        { name: "Approval is at least 5" },
+        '"Approval is at least 5" reads the same as a condition or outcome on the number "Approval". Choose another name.',
+      ],
+      [
+        "a yes/no fact named like an outcome of a text, whatever its case",
+        [{ name: "Faction", type: "TEXT" }],
+        { name: 'faction becomes "guild"' },
+        '"faction becomes "guild"" reads the same as a condition or outcome on the text "Faction". Choose another name.',
+      ],
+      [
+        "a number whose conditions a yes/no fact is named like",
+        [{ name: "Approval is at least 5" }],
+        { name: "Approval", type: "NUMBER" },
+        'The yes/no fact "Approval is at least 5" reads the same as a condition or outcome on a number called "Approval". Rename that fact first.',
+      ],
+      [
+        "a text whose conditions another text's can read like",
+        [{ name: "Faction", type: "TEXT" }],
+        { name: 'Faction is "x', type: "TEXT" },
+        'Conditions on "Faction is "x" would read the same as conditions on the text "Faction". Choose another name.',
+      ],
+    ])("is refused: %s", async (_case, existing, wanted, message) => {
+      for (const { name, ...rest } of existing as { name: string }[]) {
+        await create(name, rest);
+      }
+      const other = await create("Something else", {
+        type: (wanted as { type?: string }).type,
+      });
+
+      const made = await world.call("post", "/story-facts", wanted);
+      const renamed = await world.call("patch", `/story-facts/${other.id}`, {
+        name: (wanted as { name: string }).name,
+      });
+
+      expect([made.status, made.body.message]).toEqual([409, message]);
+      expect([renamed.status, renamed.body.message]).toEqual([409, message]);
+    });
+
+    it("isn't made from words either", async () => {
+      await create("Approval", { type: "NUMBER" });
+
+      const res = await changeLines([
+        { id: HELLO, onlyIf: ["Approval becomes 5"] },
+      ]).expect(409);
+
+      expect(res.body.message).toContain("Approval becomes 5");
+      expect(await facts()).toHaveLength(1);
+    });
+
+    it("keeps a number condition through an unchanged list", async () => {
+      const approval = await create("Approval", { type: "NUMBER" });
+      const uses = [{ factId: approval.id, operator: "AT_LEAST", value: 5 }];
+      await changeLines([{ id: HELLO, conditions: uses }]).expect(200);
+      const { onlyIf, conditions } = (await talk()).lines[0]!;
+
+      await changeLines([{ id: HELLO, onlyIf }]).expect(200);
+
+      expect((await talk()).lines[0]!.conditions).toEqual(conditions);
+    });
+
+    it("can't come back by undoing its rename or its delete", async () => {
+      const renamed = await create("Approval is 5");
+      const rename = await world
+        .call("patch", `/story-facts/${renamed.id}`, { name: "Approves" })
+        .expect(200);
+      const deleted = await create("Approval is 6");
+      const remove = await world
+        .call("delete", `/story-facts/${deleted.id}`)
+        .expect(204);
+      await create("Approval", { type: "NUMBER" });
+
+      for (const change of [rename, remove]) {
+        const res = await world.undo(change).expect(409);
+        expect(res.body.message).toContain('the number "Approval"');
+      }
+      expect((await facts()).map((fact) => fact.name)).toEqual([
+        "Approval",
+        "Approves",
+      ]);
+    });
+  });
+
+  describe("words the previous release can save", () => {
+    it("puts additions to a fact together, and drops what a new value replaces", async () => {
+      const approval = await create("Approval", { type: "NUMBER" });
+      const gold = await create("Gold", { type: "NUMBER" });
+      const change = (factId: string, operator: string, value: number) => ({
+        factId,
+        operator,
+        value,
+      });
+
+      await changeLines([
+        {
+          id: HELLO,
+          outcomes: [
+            change(gold.id, "ADD", 5),
+            change(gold.id, "SET", 1),
+            change(approval.id, "ADD", 2),
+            change(gold.id, "SUBTRACT", 3),
+            change(approval.id, "SUBTRACT", 1),
+            change(approval.id, "ADD", 2),
+          ],
+        },
+      ]).expect(200);
+
+      expect((await talk()).lines[0]!.makesTrue).toEqual([
+        "Gold becomes 1",
+        "Approval goes up by 3",
+        "Gold goes down by 3",
+      ]);
+    });
+
+    it("refuses a name and value of more than 200 characters together, also by a rename", async () => {
+      const faction = await create("Faction", { type: "TEXT" });
+      const condition = (value: string) => ({
+        id: HELLO,
+        conditions: [{ factId: faction.id, operator: "EQUALS", value }],
+      });
+
+      const long = await changeLines([condition("x".repeat(190))]).expect(400);
+      await changeLines([condition("x".repeat(180))]).expect(200);
+      const rename = await world
+        .call("patch", `/story-facts/${faction.id}`, {
+          name: "The faction they joined",
+        })
+        .expect(400);
+
+      for (const res of [long, rename]) {
+        expect(res.body.message).toMatch(
+          /at most 200 characters with its fact's name and value/,
+        );
+      }
+      expect((await facts())[0]!.name).toBe("Faction");
+    });
+
+    it("refuses two conditions that differ only in capital letters", async () => {
+      const faction = await create("Faction", { type: "TEXT" });
+
+      const res = await changeLines([
+        {
+          id: HELLO,
+          conditions: ["Guild", "guild"].map((value) => ({
+            factId: faction.id,
+            operator: "NOT_EQUALS",
+            value,
+          })),
+        },
+      ]).expect(400);
+
+      expect(res.body.message).toBe(
+        '"Faction is not "Guild"" and "Faction is not "guild"" differ only in capital letters. Keep one of them.',
+      );
     });
   });
 
@@ -564,6 +722,33 @@ describe("Story facts (integration)", () => {
       await world.undo(merged).expect(200);
 
       expect(await read()).toEqual(before);
+    });
+
+    it("undoes the whole merge from any of its entries", async () => {
+      const { kept, other, merge } = await twoKeys();
+      const before = await option(TRADE);
+      await merge().expect(200);
+      for (const [operation, targetModel] of [
+        ["DELETE", "StoryFact"],
+        ["UPDATE", "Quest"],
+      ] as const) {
+        const entry = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { operation, targetModel, operationId: { not: null } },
+          orderBy: { sequence: "desc" },
+        });
+
+        await world.call("post", `/history/${entry.id}/undo`).expect(200);
+
+        expect((await facts()).map((fact) => fact.id).sort()).toEqual(
+          [kept.id, other.id].sort(),
+        );
+        expect(await option(TRADE)).toEqual(before);
+        const { mergedExportKeys } = await prisma.storyFact.findUniqueOrThrow({
+          where: { id: kept.id },
+        });
+        expect(mergedExportKeys).toEqual([]);
+        await merge().expect(200);
+      }
     });
 
     it("refuses facts of different types", async () => {
