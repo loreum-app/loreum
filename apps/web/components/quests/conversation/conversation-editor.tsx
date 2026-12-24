@@ -26,7 +26,8 @@ import type {
   Conversation,
   Quest,
   QuestEntityRef,
-  QuestPhrase,
+  StoryFact,
+  StoryFactRef,
 } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import {
@@ -48,7 +49,12 @@ import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { clearRecordDrafts, draftKey } from "@/lib/drafts";
 import { playedAtTable } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
-import { findAgain, listConversations } from "@/lib/quests/api";
+import {
+  createStoryFact,
+  findAgain,
+  listConversations,
+  partToOpen,
+} from "@/lib/quests/api";
 import type { QueueNotice } from "@/lib/quests/change-queue";
 import {
   conversationHref,
@@ -67,10 +73,7 @@ import {
   createConversationEditor,
   type ConversationEditor as ConversationEditorState,
 } from "@/lib/quests/conversations-editor";
-import {
-  currentPhrases,
-  endingDestinations,
-} from "@/lib/quests/conversations-links";
+import { endingDestinations } from "@/lib/quests/conversations-links";
 import {
   ancestorsOf,
   addLineChange,
@@ -90,6 +93,7 @@ import {
   stepLineChange,
   type Deletion,
 } from "@/lib/quests/conversations-tree";
+import { conversationUser, withCurrentUses } from "@/lib/quests/story-facts";
 import { NO_DRAFT, openUnsavedDraft } from "@/lib/quests/unsaved-draft";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
@@ -139,7 +143,11 @@ function openSession(
   projectSlug: string,
   conversation: Conversation,
   readOnly: boolean,
-): { editor: ConversationEditorState; people: Map<string, QuestEntityRef> } {
+): {
+  editor: ConversationEditorState;
+  people: Map<string, QuestEntityRef>;
+  factsById: Map<string, StoryFactRef>;
+} {
   const draft = readOnly
     ? NO_DRAFT
     : openUnsavedDraft<ConversationChange>(
@@ -147,9 +155,13 @@ function openSession(
         isLineChange,
       );
   const people = new Map<string, QuestEntityRef>();
+  const factsById = new Map<string, StoryFactRef>();
   const editor = createConversationEditor({
     conversation,
-    speakerOf: (id) => people.get(id) ?? null,
+    lookups: {
+      speakerOf: (id) => people.get(id) ?? null,
+      factOf: (id) => factsById.get(id) ?? null,
+    },
     draft: draft.found,
     storage: {
       save: (slug, change) => saveConversation(projectSlug, slug, change),
@@ -164,7 +176,7 @@ function openSession(
       clearDraft: () => clearRecordDrafts([conversation.id]),
     },
   });
-  return { editor, people };
+  return { editor, people, factsById };
 }
 
 export interface ConversationEditorProps {
@@ -173,7 +185,7 @@ export interface ConversationEditorProps {
   conversation: Conversation;
   /** The quests that use it, with their flowcharts. */
   quests: readonly Quest[];
-  phrases: readonly QuestPhrase[];
+  facts: readonly StoryFact[];
   characters: readonly SpeakingCharacter[];
   createCharacter: (
     name: string,
@@ -193,7 +205,7 @@ export function ConversationEditor({
   projectSlug,
   conversation: loaded,
   quests,
-  phrases: loadedPhrases,
+  facts: loadedFacts,
   characters,
   createCharacter,
   followAddress,
@@ -201,7 +213,7 @@ export function ConversationEditor({
 }: ConversationEditorProps) {
   const { project } = useProject();
   const readOnly = useWorldReadOnly();
-  const [{ editor, people }] = useState(() =>
+  const [{ editor, people, factsById }] = useState(() =>
     openSession(project.id, projectSlug, loaded, readOnly),
   );
   const snapshot = useSyncExternalStore(
@@ -214,7 +226,11 @@ export function ConversationEditor({
   const [selection, setSelection] = useState<{
     id: string | null;
     focusRequest: number;
-  }>({ id: null, focusRequest: 0 });
+  }>(() => {
+    // A link from another page can name the line to open.
+    const id = partToOpen();
+    return { id, focusRequest: id === null ? 0 : 1 };
+  });
   const [panelOpen, setPanelOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -223,6 +239,7 @@ export function ConversationEditor({
   const [deleting, setDeleting] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"details" | "delete" | null>(null);
   const [trying, setTrying] = useState(false);
+  const [newFacts, setNewFacts] = useState<readonly StoryFact[]>([]);
   const [view, setView] = useState<ConversationView>("outline");
   // Null until the author zooms; the flowchart fits itself to the page.
   const [zoom, setZoom] = useState<number | null>(null);
@@ -232,6 +249,9 @@ export function ConversationEditor({
   useEffect(() => {
     for (const character of characters) people.set(character.id, character);
   }, [characters, people]);
+  useEffect(() => {
+    for (const fact of loadedFacts) factsById.set(fact.id, fact);
+  }, [loadedFacts, factsById]);
 
   // Leaving the page saves what is still being typed.
   useEffect(() => () => editor.leave(), [editor]);
@@ -418,9 +438,13 @@ export function ConversationEditor({
     () => ({ ...snapshot.conversation, lines: [...lines] }),
     [snapshot.conversation, lines],
   );
-  const phrases = useMemo(
-    () => currentPhrases(loadedPhrases, conversation),
-    [loadedPhrases, conversation],
+  const facts = useMemo(
+    () =>
+      withCurrentUses(
+        [...loadedFacts, ...newFacts],
+        conversationUser(conversation),
+      ),
+    [loadedFacts, newFacts, conversation],
   );
 
   const context: ConversationContextValue = {
@@ -429,7 +453,13 @@ export function ConversationEditor({
     snapshot,
     readOnly,
     quests,
-    phrases,
+    facts,
+    createFact: async (request) => {
+      const fact = await createStoryFact(projectSlug, request);
+      factsById.set(fact.id, fact);
+      setNewFacts((current) => [...current, fact]);
+      return fact;
+    },
     characters,
     createCharacter: (name, onCreated) =>
       createCharacter(name, (character) => {
@@ -589,7 +619,7 @@ export function ConversationEditor({
       <TryConversation
         projectSlug={projectSlug}
         conversation={conversation}
-        phrases={phrases}
+        facts={facts}
         open={trying}
         onOpenChange={setTrying}
       />

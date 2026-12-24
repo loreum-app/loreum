@@ -10,7 +10,7 @@ import type { Quest } from "@loreum/types";
 import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
 import { WorldProvider } from "@/components/quests/test-world";
 import { applyChange } from "@/lib/quests/changes";
-import { quietRelay } from "@/lib/quests/test-fixtures";
+import { listedFact, quietRelay, yesNo } from "@/lib/quests/test-fixtures";
 import { QuestEditor } from "./quest-editor";
 
 const push = vi.hoisted(() => vi.fn());
@@ -29,6 +29,7 @@ const nothing = {
   entities: new Map(),
   events: new Map(),
   conversations: new Map(),
+  factOf: () => null,
   parts: new Map(),
 };
 
@@ -57,21 +58,22 @@ beforeEach(() => {
     if (path.includes("/knowledge/")) {
       return { secret: true, grants: [] } as never;
     }
-    if (path.endsWith("/phrases")) {
+    if (path.endsWith("/story-facts")) {
       return [
-        {
-          text: "The party has Sable’s cipher",
-          neededBy: [],
-          madeTrueBy: [
+        listedFact(yesNo("The party has Sable’s cipher"), {
+          changedBy: [
             {
               kind: "conversation",
               id: "talk-fenn",
               name: "Fenn asks for help",
               slug: "fenn-asks-for-help",
               part: { id: "line-takes", text: "Takes the job" },
+              operator: "SET",
+              value: true,
             },
           ],
-        },
+        }),
+        listedFact(yesNo("Persuasion 14 or higher")),
       ] as never;
     }
     return [] as never;
@@ -98,7 +100,7 @@ async function renderEditor({ readOnly = false } = {}) {
     </WorldProvider>,
   );
   await waitFor(() =>
-    expect(api).toHaveBeenCalledWith(expect.stringContaining("/phrases")),
+    expect(api).toHaveBeenCalledWith(expect.stringContaining("/story-facts")),
   );
 }
 
@@ -245,23 +247,25 @@ describe("a quest on a phone", () => {
 
     const place = await screen.findByText(/Becomes true in/);
     expect(
-      within(place).getByRole("link", { name: "Fenn asks for help" }),
+      within(place).getByRole("link", { name: "Takes the job" }),
     ).toHaveAttribute(
       "href",
-      "/projects/reach/quests/conversations/fenn-asks-for-help",
+      "/projects/reach/quests/conversations/fenn-asks-for-help?part=line-takes",
     );
   });
 
-  it("doesn't call a condition a note while the world's phrases can't load", async () => {
+  it("doesn't say that nothing changes a fact while the world's facts can't load", async () => {
     vi.mocked(api).mockImplementation(async (path) => {
-      if (path.endsWith("/phrases")) throw new ApiError(500, null, "");
+      if (path.endsWith("/story-facts")) throw new ApiError(500, null, "");
       return (path.endsWith("/storyboard") ? { works: [] } : []) as never;
     });
     await renderEditor();
     fireEvent.click(button(/^Asks for double pay/));
 
     await screen.findByText(/Couldn't load everything to link/);
-    expect(screen.queryByText(/Nothing makes this true/)).toBeNull();
+    expect(
+      screen.queryByText(/No quest or conversation changes this/),
+    ).toBeNull();
   });
 
   it("opens the path that leads nowhere yet, and connects it to a card", async () => {

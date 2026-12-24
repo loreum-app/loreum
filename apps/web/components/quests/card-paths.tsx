@@ -15,8 +15,8 @@ import type {
 import { Button } from "@loreum/ui/button";
 import { DropdownMenuItem } from "@loreum/ui/dropdown-menu";
 import { DraftInput } from "@/components/quests/draft-fields";
-import { LeadsTo, OptionPhrases } from "@/components/quests/path-fields";
-import type { PhraseContext } from "@/components/quests/phrase-field";
+import { LeadsTo, OptionFacts } from "@/components/quests/path-fields";
+import type { FactsContext } from "@/components/quests/fact-uses-field";
 import {
   DragHandle,
   reorderAnnouncements,
@@ -51,7 +51,7 @@ export interface CardPathsProps {
   onConnect: (row: PathRow, toNodeId: string | null) => void;
   onAddCard: (kind: QuestNodeKind, from: PathRow) => void;
   readOnly: boolean;
-  phrases: PhraseContext;
+  facts: FactsContext;
 }
 
 /** What leaves the selected card: a choice's options, or a conversation's endings. */
@@ -135,7 +135,7 @@ function Options({
   onConnect,
   onAddCard,
   readOnly,
-  phrases,
+  facts,
 }: CardPathsProps & { rows: PathRow[] }) {
   const sensors = useReorderSensors();
   const move = (movedId: string, targetId: string | undefined) => {
@@ -246,7 +246,7 @@ function Options({
                               }
                             />
                           )}
-                          <OptionPhrases
+                          <OptionFacts
                             row={row}
                             onChange={(change) =>
                               onChange({
@@ -254,7 +254,7 @@ function Options({
                               })
                             }
                             readOnly={readOnly}
-                            context={phrases}
+                            context={facts}
                           />
                           <LeadsTo
                             quest={quest}
@@ -292,7 +292,7 @@ function Endings({
   onConnect,
   onAddCard,
   readOnly,
-  phrases,
+  facts,
 }: CardPathsProps & { rows: PathRow[] }) {
   return (
     <section aria-label="Ways it can end" className="space-y-2.5">
@@ -315,11 +315,11 @@ function Endings({
               />
               {open && (
                 <div className="space-y-2.5 pb-3">
-                  <OptionPhrases
+                  <OptionFacts
                     row={row}
                     onChange={() => undefined}
                     readOnly
-                    context={phrases}
+                    context={facts}
                   />
                   <LeadsTo
                     quest={quest}

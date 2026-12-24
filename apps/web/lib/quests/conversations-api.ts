@@ -1,4 +1,4 @@
-import type { Conversation, Quest, QuestPhrase } from "@loreum/types";
+import type { Conversation, Quest } from "@loreum/types";
 import { api, apiWithHistoryEntry } from "@/lib/api";
 import type { ConversationChange } from "./conversations-changes";
 
@@ -24,10 +24,6 @@ export function fetchConversation(
 
 export function fetchQuest(projectSlug: string, slug: string): Promise<Quest> {
   return api(`${world(projectSlug)}/quests/${encodeURIComponent(slug)}`);
-}
-
-export function fetchPhrases(projectSlug: string): Promise<QuestPhrase[]> {
-  return api(`${world(projectSlug)}/quests/phrases`);
 }
 
 /** Refused, with the quests' names, while a quest uses the conversation. */

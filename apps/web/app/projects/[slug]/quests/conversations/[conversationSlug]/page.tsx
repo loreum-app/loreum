@@ -2,19 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import type { Conversation, Entity, Quest, QuestPhrase } from "@loreum/types";
+import type { Conversation, Entity, Quest, StoryFact } from "@loreum/types";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { LoadFailure } from "@/components/load-failure";
 import { ConversationEditor } from "@/components/quests/conversation/conversation-editor";
 import type { SpeakingCharacter } from "@/components/quests/conversation/editor-context";
 import { api, ApiError } from "@/lib/api";
-import { useMembership } from "@/lib/members";
-import {
-  fetchConversation,
-  fetchPhrases,
-  fetchQuest,
-} from "@/lib/quests/conversations-api";
+import { fetchConversation, fetchQuest } from "@/lib/quests/conversations-api";
+import { listStoryFacts } from "@/lib/quests/api";
 import { charactersFirst, isCharacter } from "@/lib/quests/people";
+import { useReadsStories } from "@/lib/quests/use-reads-stories";
 import { useRecordAddress } from "@/lib/use-record-address";
 import { useRouteParams } from "@/lib/use-route-params";
 
@@ -44,7 +41,7 @@ type Load =
       status: "ready";
       conversation: Conversation;
       quests: Quest[];
-      phrases: QuestPhrase[];
+      facts: StoryFact[];
     };
 
 async function loadConversation(
@@ -54,9 +51,9 @@ async function loadConversation(
   load: Load & { status: "ready" };
   characters: SpeakingCharacter[];
 }> {
-  const [conversation, phrases, entities] = await Promise.all([
+  const [conversation, facts, entities] = await Promise.all([
     fetchConversation(projectSlug, conversationSlug),
-    fetchPhrases(projectSlug),
+    listStoryFacts(projectSlug),
     api<CharacterEntity[]>(
       `/projects/${encodeURIComponent(projectSlug)}/entities`,
     ),
@@ -72,7 +69,7 @@ async function loadConversation(
   );
   const quests = found.filter((quest) => quest !== null);
   return {
-    load: { status: "ready", conversation, quests, phrases },
+    load: { status: "ready", conversation, quests, facts },
     characters: charactersFirst(entities.filter(isCharacter)).map(toCharacter),
   };
 }
@@ -81,12 +78,7 @@ async function loadConversation(
 export default function ConversationPage() {
   const { slug } = useRouteParams<{ slug: string }>();
   const { slug: conversationSlug, visit, follow } = useRecordAddress();
-  const membership = useMembership();
-  // Players and readers never see a conversation, nor does an author who
-  // views the world as one. A read-only author can look at it.
-  const mayRead =
-    membership === null ||
-    (membership.role !== "PLAYER" && membership.viewingAs === null);
+  const mayRead = useReadsStories();
   const router = useRouter();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [characters, setCharacters] = useState<SpeakingCharacter[]>([]);
@@ -168,7 +160,7 @@ export default function ConversationPage() {
     );
   }
 
-  const { conversation, quests, phrases } = load;
+  const { conversation, quests, facts } = load;
   return (
     <>
       <ConversationEditor
@@ -176,7 +168,7 @@ export default function ConversationPage() {
         projectSlug={slug}
         conversation={conversation}
         quests={quests}
-        phrases={phrases}
+        facts={facts}
         characters={characters}
         createCharacter={createCharacter}
         followAddress={follow}

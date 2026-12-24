@@ -7,7 +7,10 @@ import type {
   QuestNodeKind,
   QuestPath,
   QuestPathInput,
+  StoryCondition,
+  StoryOutcome,
 } from "@loreum/types";
+import { factUses, type FactLookup } from "./story-facts";
 
 /*
  * A quest's flowchart: what each card shows, the changes an author can make,
@@ -51,8 +54,8 @@ export interface PathRow extends PathKey {
   endingLineId: string | null;
   /** Empty for a step, and for a conversation with no endings. */
   label: string;
-  onlyIf: string[];
-  makesTrue: string[];
+  conditions: StoryCondition[];
+  outcomes: StoryOutcome[];
   toNodeId: string | null;
 }
 
@@ -61,6 +64,7 @@ export interface FlowLookups {
   entities: ReadonlyMap<string, QuestEntityRef>;
   events: ReadonlyMap<string, { id: string; name: string }>;
   conversations: ReadonlyMap<string, NonNullable<QuestNode["conversation"]>>;
+  factOf: FactLookup;
 }
 
 const ID_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -94,8 +98,8 @@ function rowFrom(nodeId: string, key: string, path: QuestPath): PathRow {
     pathId: path.id,
     endingLineId: path.endingLineId,
     label: path.label,
-    onlyIf: path.onlyIf,
-    makesTrue: path.makesTrue,
+    conditions: path.conditions,
+    outcomes: path.outcomes,
     toNodeId: path.toNodeId,
   };
 }
@@ -106,8 +110,8 @@ const unsavedNext = (nodeId: string): PathRow => ({
   pathId: null,
   endingLineId: null,
   label: "",
-  onlyIf: [],
-  makesTrue: [],
+  conditions: [],
+  outcomes: [],
   toNodeId: null,
 });
 
@@ -332,7 +336,7 @@ export function cardHeight(quest: Quest, node: QuestNode): number {
     node.kind === "CHOICE" || node.kind === "CONVERSATION"
       ? pathRows(quest, node.id).reduce(
           (height, row, _index, all) =>
-            onlyPath(all) ? 0 : height + (row.onlyIf.length > 0 ? 54 : 37),
+            onlyPath(all) ? 0 : height + (row.conditions.length > 0 ? 54 : 37),
           0,
         )
       : 0;
@@ -411,7 +415,7 @@ function applyNode(
     characters: [],
     timelineEvent: null,
     conversation: null,
-    makesTrue: [],
+    outcomes: [],
   };
   const conversation = linked(input.conversationId, base.conversation, (id) =>
     lookups.conversations.get(id),
@@ -436,13 +440,16 @@ function applyNode(
       lookups.events.get(id),
     ),
     conversation,
-    makesTrue: input.makesTrue ?? base.makesTrue,
+    outcomes: input.outcomes
+      ? factUses(input.outcomes, lookups.factOf)
+      : base.outcomes,
   };
 }
 
 function applyPath(
   current: QuestPath | undefined,
   input: QuestPathInput,
+  { factOf }: FlowLookups,
 ): QuestPath | null {
   const fromNodeId = current?.fromNodeId ?? input.fromNodeId;
   if (!fromNodeId) return null;
@@ -454,8 +461,12 @@ function applyPath(
         ? (current?.toNodeId ?? null)
         : input.toNodeId,
     label: input.label ?? current?.label ?? "",
-    onlyIf: input.onlyIf ?? current?.onlyIf ?? [],
-    makesTrue: input.makesTrue ?? current?.makesTrue ?? [],
+    conditions: input.conditions
+      ? factUses(input.conditions, factOf)
+      : (current?.conditions ?? []),
+    outcomes: input.outcomes
+      ? factUses(input.outcomes, factOf)
+      : (current?.outcomes ?? []),
     sortOrder: input.sortOrder ?? current?.sortOrder ?? 0,
     endingLineId: current?.endingLineId ?? input.endingLineId ?? null,
   };
@@ -488,7 +499,7 @@ export function applyFlowChange(
           path.fromNodeId === input.fromNodeId &&
           path.endingLineId === (input.endingLineId ?? null)),
     );
-    paths = put(paths, at, applyPath(paths[at], input));
+    paths = put(paths, at, applyPath(paths[at], input, lookups));
   }
   const goneNodes = new Set(change.deleteNodeIds);
   const gonePaths = new Set(change.deletePathIds);

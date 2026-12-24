@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MessageSquare, Plus } from "lucide-react";
 import type {
@@ -16,21 +15,19 @@ import { ImportQuests } from "@/components/quests/import-quests";
 import { NewConversationDialog } from "@/components/quests/new-conversation-dialog";
 import { NewQuestDialog } from "@/components/quests/new-quest-dialog";
 import { ConversationRows, QuestGroups } from "@/components/quests/quest-rows";
+import { QuestsTabs } from "@/components/quests/quests-tabs";
 import { EmptyList } from "@/components/storyboard/rows";
 import { ListHeader } from "@/components/workspace/entity-list";
 import { audienceLabel, playedAtTable, useMembership } from "@/lib/members";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import {
   conversationHref,
-  conversationsHref,
   failureMessage,
   isMissing,
   listConversations,
   listQuests,
   questHref,
-  questsHref,
 } from "@/lib/quests/api";
-import { cn } from "@/lib/utils";
 
 type Tab = "quests" | "conversations";
 
@@ -41,39 +38,9 @@ type Load =
   | { status: "quests"; quests: (QuestSummary | PlayerQuest)[] }
   | { status: "conversations"; conversations: ConversationSummary[] };
 
-function Tabs({ projectSlug, tab }: { projectSlug: string; tab: Tab }) {
-  const tabs = [
-    { id: "quests", label: "Quests", href: questsHref(projectSlug) },
-    {
-      id: "conversations",
-      label: "Conversations",
-      href: conversationsHref(projectSlug),
-    },
-  ];
-  return (
-    <nav aria-label="Quests section" className="mt-6 flex gap-6 border-b">
-      {tabs.map(({ id, label, href }) => (
-        <Link
-          key={id}
-          href={href}
-          aria-current={id === tab ? "page" : undefined}
-          className={cn(
-            "-mb-px flex h-10 items-center border-b-2 px-0.5 text-sm font-medium transition-colors",
-            id === tab
-              ? "border-primary text-foreground"
-              : "border-transparent text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {label}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
 /**
  * The Quests section's two lists, each at its own address. Players and
- * readers get the quests shown to them and no Conversations tab.
+ * readers get the quests shown to them and no tabs.
  */
 export function QuestsSection({ tab }: { tab: Tab }) {
   const router = useRouter();
@@ -163,7 +130,7 @@ export function QuestsSection({ tab }: { tab: Tab }) {
         count={count}
         actions={readOnly || count === 0 ? undefined : create}
       />
-      {!playerView && <Tabs projectSlug={projectSlug} tab={tab} />}
+      {!playerView && <QuestsTabs projectSlug={projectSlug} tab={tab} />}
       <div className="mt-7 space-y-7">
         {load.status === "quests" && (
           <ImportQuests

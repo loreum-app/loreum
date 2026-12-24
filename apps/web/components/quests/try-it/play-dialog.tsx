@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   choosePlayOption,
+  factPhrase,
   goBack,
   playOptions,
   startPlay,
@@ -31,7 +32,7 @@ import { ProjectReferenceMarkdown } from "@/components/references/project-refere
 import { LoadFailure } from "@/components/load-failure";
 import { referenceWords } from "@/lib/article-outline";
 import { cn } from "@/lib/utils";
-import { PhraseChip } from "../phrase-chip";
+import { FactChip } from "../fact-chip";
 import { PersonAvatar } from "../person-avatar";
 
 /** What the options that have no text of their own say. */
@@ -354,7 +355,7 @@ function Entry({
             {entry.notes.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {entry.notes.map((note) => (
-                  <PhraseChip key={note} kind="needed" text={note} />
+                  <FactChip key={note} kind="condition" text={note} />
                 ))}
               </div>
             )}
@@ -382,9 +383,9 @@ function Entry({
     }
     case "fact":
       return (
-        <PhraseChip
-          kind="made-true"
-          text={entry.text}
+        <FactChip
+          kind="outcome"
+          text={factPhrase({ ...entry, operator: "SET" })}
           className="self-center"
         />
       );

@@ -1,4 +1,4 @@
-import { phraseKey } from "@loreum/references";
+import { factNameKey } from "@loreum/references";
 
 /*
  * What a change to a quest or a conversation does to its rows (cards, paths,
@@ -73,19 +73,25 @@ function withoutFields(
 
 /**
  * A value as the API stores it: text trimmed, with empty text as none, and a
- * list of ids or phrases without empty or repeated ones. The order of a list
- * means nothing.
+ * list of ids or phrases without empty or repeated ones, whose order means
+ * nothing. Outcomes are applied in order, so a list of those keeps it.
  */
 function asStored(value: unknown): unknown {
   if (typeof value === "string") return value.trim() || null;
   if (!Array.isArray(value)) return value ?? null;
+  if (value.some(isObject)) {
+    return value.map((item) => Object.entries(item).sort(byField));
+  }
   const byKey = new Map<string, string>();
   for (const text of value as string[]) {
-    const key = phraseKey(text);
+    const key = factNameKey(text);
     if (key && !byKey.has(key)) byKey.set(key, text.trim());
   }
   return [...byKey.values()].sort();
 }
+
+const byField = ([a]: [string, unknown], [b]: [string, unknown]) =>
+  a < b ? -1 : a > b ? 1 : 0;
 
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(asStored(a)) === JSON.stringify(asStored(b));

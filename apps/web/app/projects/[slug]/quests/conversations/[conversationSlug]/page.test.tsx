@@ -11,7 +11,7 @@ import type {
   ConversationLineChange,
   MyWorldMembership,
   Project,
-  QuestPhrase,
+  StoryFact,
   UpdateConversationRequest,
 } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
@@ -25,6 +25,7 @@ import {
   lineFixture,
   questFixture,
 } from "@/lib/quests/conversations-test-fixtures";
+import { APPROVAL, listedFact, yesNo } from "@/lib/quests/test-fixtures";
 import ConversationPage from "./page";
 
 const push = vi.fn();
@@ -67,20 +68,25 @@ const project = (readOnlySince: string | null): Project => ({
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-const PHRASES: QuestPhrase[] = [
-  {
-    text: "The party has Sable’s cipher",
-    madeTrueBy: [],
-    neededBy: [
+const PERSUASION = yesNo("Persuasion 14 or higher");
+const OWES = yesNo("Fenn owes double pay");
+const FACTS: StoryFact[] = [
+  listedFact(yesNo("The party has Sable’s cipher"), {
+    checkedBy: [
       {
         kind: "quest",
         id: "quest-1",
         name: "The Quiet Relay",
         slug: "the-quiet-relay",
         part: { id: "p-signal", text: "Answer the signal" },
+        operator: "EQUALS",
+        value: true,
       },
     ],
-  },
+  }),
+  listedFact(PERSUASION),
+  listedFact(OWES),
+  listedFact(APPROVAL),
 ];
 
 const CONVERSATION_PATH = "/projects/reach/conversations/fenn-asks-for-help";
@@ -88,16 +94,18 @@ const DROIDS = { id: "type-1", name: "Droids", slug: "droids" };
 const DROID = { ...FENN, id: "k7", name: "K-7", slug: "k-7" };
 let saved: Conversation;
 let sent: ConversationLineChange[];
+let facts: StoryFact[];
 
 function serve(conversation: Conversation) {
   saved = conversation;
   sent = [];
+  facts = [...FACTS];
   vi.mocked(api).mockImplementation(async (path: string, init) => {
     if (init?.method === "DELETE") {
       throw new ApiError(409, null, "The Quiet Relay uses this conversation.");
     }
     if (path === CONVERSATION_PATH) return saved;
-    if (path === "/projects/reach/quests/phrases") return PHRASES;
+    if (path === "/projects/reach/story-facts") return facts;
     if (path === "/projects/reach/quests/the-quiet-relay") {
       return questFixture();
     }
@@ -136,9 +144,10 @@ function serve(conversation: Conversation) {
     }
     saved = {
       ...saved,
-      lines: applyLineChange(saved.lines, change, (id) =>
-        id === SABLE.id ? SABLE : FENN,
-      ),
+      lines: applyLineChange(saved.lines, change, {
+        speakerOf: (id) => (id === SABLE.id ? SABLE : FENN),
+        factOf: (id) => facts.find((fact) => fact.id === id) ?? null,
+      }),
     };
     return { data: saved, historyEntryId: `entry-${sent.length}` };
   });
@@ -591,12 +600,15 @@ describe("the side panel", () => {
   const panel = () =>
     screen.getByRole("complementary", { name: "Selected line" });
 
-  it("shows where a phrase is needed and how the speaker talks", async () => {
+  it("shows where a fact is checked and how the speaker talks", async () => {
     await openReady();
     fireEvent.focus(field(/^Line by Odo Fenn: Sable Orr/));
     expect(
       within(panel()).getByRole("link", { name: "Answer the signal" }),
-    ).toHaveAttribute("href", "/projects/reach/quests/the-quiet-relay");
+    ).toHaveAttribute(
+      "href",
+      "/projects/reach/quests/the-quiet-relay?part=p-signal",
+    );
     expect(within(panel()).getByText("Answers with a price.")).toBeVisible();
     expect(
       within(panel()).getByRole("link", { name: "Open Odo Fenn" }),
@@ -637,8 +649,106 @@ describe("the side panel", () => {
       }),
     );
     await waitFor(() =>
-      expect(sent).toEqual([{ lines: [{ id: "double", onlyIf: [] }] }]),
+      expect(sent).toEqual([{ lines: [{ id: "double", conditions: [] }] }]),
     );
+  });
+});
+
+describe("a line's story facts", () => {
+  const panel = () =>
+    within(screen.getByRole("complementary", { name: "Selected line" }));
+  const search = async (picker: string, words: string) => {
+    fireEvent.click(panel().getByLabelText(picker));
+    const field = await screen.findByLabelText("Search or type a fact...");
+    fireEvent.change(field, { target: { value: words } });
+    return field;
+  };
+
+  it("sets a number once the author has given it", async () => {
+    await openReady();
+    fireEvent.focus(field(/^Reply: We’ll go/));
+    await search("Only if", "Appr");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Approval\s*Number/ }),
+    );
+    const value = await panel().findByRole("textbox", {
+      name: 'Value of "Approval"',
+    });
+    expect(sent).toEqual([]);
+    fireEvent.change(value, { target: { value: "lots" } });
+    fireEvent.keyDown(value, { key: "Enter" });
+    expect(panel().getByRole("alert")).toHaveTextContent(
+      "This must be a number.",
+    );
+    expect(sent).toEqual([]);
+    fireEvent.change(value, { target: { value: "5" } });
+    fireEvent.keyDown(value, { key: "Enter" });
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          lines: [
+            {
+              id: "go",
+              conditions: [
+                { factId: "approval", operator: "AT_LEAST", value: 5 },
+              ],
+            },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it("reads typed words about a fact the world has", async () => {
+    await openReady();
+    fireEvent.focus(field(/^Reply: We’ll go/));
+    const words = await search("Changes", "Approval goes up by 2");
+    fireEvent.keyDown(words, { key: "Enter" });
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          lines: [
+            {
+              id: "go",
+              outcomes: [{ factId: "approval", operator: "ADD", value: 2 }],
+            },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it("creates a fact the world doesn't have without leaving the line", async () => {
+    await openReady();
+    const answer = vi.mocked(api).getMockImplementation()!;
+    const created: unknown[] = [];
+    vi.mocked(api).mockImplementation(async (path: string, init) => {
+      if (path !== "/projects/reach/story-facts" || init?.method !== "POST") {
+        return answer(path, init);
+      }
+      created.push(JSON.parse(String(init.body)));
+      const fact = listedFact({ ...yesNo("Met the ferryman"), id: "ferryman" });
+      facts.push(fact);
+      return fact;
+    });
+    fireEvent.focus(field(/^Reply: We’ll go/));
+    const words = await search("Changes", "Met the ferryman");
+    fireEvent.keyDown(words, { key: "Enter" });
+    fireEvent.click(await panel().findByRole("button", { name: "Add fact" }));
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          lines: [
+            {
+              id: "go",
+              outcomes: [{ factId: "ferryman", operator: "SET", value: true }],
+            },
+          ],
+        },
+      ]),
+    );
+    expect(created).toEqual([{ name: "Met the ferryman", type: "BOOLEAN" }]);
+    expect(panel().getByText("Met the ferryman")).toBeVisible();
   });
 });
 

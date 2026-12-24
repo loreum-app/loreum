@@ -123,7 +123,8 @@ const builtInTypes: {
 
 /**
  * `authorsOnly`: the API refuses the section to players. `quests`: only some
- * worlds have the section (see useQuestsAvailable).
+ * worlds have the section (see useQuestsAvailable). `otherPages`: pages of the
+ * section that aren't under its address, where a quest's slug could be theirs.
  */
 const otherNav = [
   { icon: Network, label: "Relationships", href: "relationships" },
@@ -131,7 +132,13 @@ const otherNav = [
   { icon: MapPinned, label: "Maps", href: "maps" },
   { icon: ScrollText, label: "Lore", href: "lore" },
   { icon: Map, label: "Storyboard", href: "storyboard", authorsOnly: true },
-  { icon: QuestIcon, label: "Quests", href: "quests", quests: true },
+  {
+    icon: QuestIcon,
+    label: "Quests",
+    href: "quests",
+    quests: true,
+    otherPages: ["story-facts", "story-checker"],
+  },
 ];
 
 export function ProjectSidebar({
@@ -445,8 +452,8 @@ export function ProjectSidebar({
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
                       isActive={
-                        pathname === fullPath ||
-                        pathname.startsWith(`${fullPath}/`)
+                        isActive(item.href) ||
+                        (item.otherPages?.some(isActive) ?? false)
                       }
                       render={<Link href={fullPath} onClick={handleNavClick} />}
                     >

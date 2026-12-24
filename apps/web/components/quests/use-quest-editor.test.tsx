@@ -17,6 +17,7 @@ const lookups: QuestLookups = {
   entities: new Map(),
   events: new Map(),
   conversations: new Map(),
+  factOf: () => null,
   parts: new Map(),
 };
 

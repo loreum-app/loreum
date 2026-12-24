@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Quest, QuestPhrase } from "@loreum/types";
+import type { Quest, StoryFact } from "@loreum/types";
 import { api } from "@/lib/api";
 import {
   conversationFixture,
   lineFixture,
   questFixture,
 } from "@/lib/quests/conversations-test-fixtures";
+import { listedFact, yesNo } from "@/lib/quests/test-fixtures";
 import { TryConversation } from "./try-conversation";
 import { TryQuest } from "./try-quest";
 
@@ -21,7 +22,7 @@ beforeEach(() => {
     if (path === "/projects/reach/conversations/fenn-asks-for-help") {
       return conversationFixture();
     }
-    if (path === "/projects/reach/quests/phrases") return [];
+    if (path === "/projects/reach/story-facts") return [];
     return {};
   });
 });
@@ -32,13 +33,13 @@ const choose = (name: string | RegExp) =>
 const transcript = () =>
   [...log().children].map((entry) => entry.textContent).filter(Boolean);
 
-function tryConversation(phrases: QuestPhrase[] = []) {
+function tryConversation(facts: StoryFact[] = []) {
   const onOpenChange = vi.fn();
   render(
     <TryConversation
       projectSlug="reach"
       conversation={conversationFixture()}
-      phrases={phrases}
+      facts={facts}
       open
       onOpenChange={onOpenChange}
     />,
@@ -64,21 +65,21 @@ describe("trying a conversation", () => {
     expect(log()).toHaveTextContent("The conversation ends here.");
   });
 
-  it("closes a reply whose condition something else makes true, and says what is missing", () => {
+  it("closes a reply whose fact something else changes, and says what is missing", () => {
     tryConversation([
-      {
-        text: "persuasion 14 or higher",
-        madeTrueBy: [
+      listedFact(yesNo("Persuasion 14 or higher"), {
+        changedBy: [
           {
             kind: "quest",
             id: "other",
             name: "Other",
             slug: "other",
             part: { id: "x", text: "" },
+            operator: "SET",
+            value: true,
           },
         ],
-        neededBy: [],
-      },
+      }),
     ]);
     const closed = screen.getByRole("button", { name: /^Double the pay/ });
     expect(closed).toHaveAttribute("aria-disabled", "true");
@@ -123,7 +124,7 @@ describe("trying a conversation", () => {
             }),
           ],
         })}
-        phrases={[]}
+        facts={[]}
         open
         onOpenChange={() => {}}
       />,

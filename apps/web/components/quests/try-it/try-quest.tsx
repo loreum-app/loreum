@@ -2,17 +2,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { playScript } from "@loreum/references";
-import type { Conversation, Quest, QuestPhrase } from "@loreum/types";
-import {
-  fetchConversation,
-  fetchPhrases,
-} from "@/lib/quests/conversations-api";
-import { madeTrueElsewhere } from "@/lib/quests/conversations-links";
+import type { Conversation, Quest, StoryFact } from "@loreum/types";
+import { listStoryFacts } from "@/lib/quests/api";
+import { fetchConversation } from "@/lib/quests/conversations-api";
+import { changedElsewhere } from "@/lib/quests/story-facts";
 import { PlayDialog, type PlayLoad } from "./play-dialog";
 
 interface Loaded {
   conversations: Conversation[];
-  phrases: QuestPhrase[];
+  facts: StoryFact[];
 }
 
 /**
@@ -47,10 +45,10 @@ export function TryQuest({
           .filter(Boolean)
           .map((slug) => fetchConversation(projectSlug, slug)),
       ),
-      fetchPhrases(projectSlug),
+      listStoryFacts(projectSlug),
     ])
-      .then(([conversations, phrases]) => {
-        if (!stale) setLoaded({ conversations, phrases });
+      .then(([conversations, facts]) => {
+        if (!stale) setLoaded({ conversations, facts });
       })
       .catch(() => {
         if (!stale) setLoaded("failed");
@@ -66,14 +64,14 @@ export function TryQuest({
     if (loaded === "failed") {
       return { status: "failed", retry: () => setAttempt((n) => n + 1) };
     }
-    const { conversations, phrases } = loaded;
+    const { conversations, facts } = loaded;
     return {
       status: "ready",
       material: {
         script: playScript({
           quest,
           conversations,
-          madeTrueElsewhere: madeTrueElsewhere(phrases, [
+          changedElsewhere: changedElsewhere(facts, [
             quest.id,
             ...conversations.map((conversation) => conversation.id),
           ]),

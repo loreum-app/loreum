@@ -14,7 +14,8 @@ import {
   rewriteInputs,
   type ChangeRows,
 } from "./change-rows";
-import { applyLineChange, type SpeakerLookup } from "./conversations-tree";
+import { applyLineChange, type LineLookups } from "./conversations-tree";
+import { factInputs } from "./story-facts";
 
 /** One edit to a conversation, saved with one request as one history entry. */
 export type ConversationChange =
@@ -24,12 +25,12 @@ export type ConversationChange =
 export function applyConversationChange(
   conversation: Conversation,
   change: ConversationChange,
-  speakerOf: SpeakerLookup,
+  lookups: LineLookups,
 ): Conversation {
   if ("details" in change) return { ...conversation, ...change.details };
   return {
     ...conversation,
-    lines: applyLineChange(conversation.lines, change, speakerOf),
+    lines: applyLineChange(conversation.lines, change, lookups),
   };
 }
 
@@ -53,7 +54,14 @@ export const CONVERSATION_ROWS: ChangeRows<Conversation, ConversationChange> = {
   savedRow: (conversation, id) => {
     if (id === DETAILS_ROW) return conversation;
     const line = conversation.lines.find((other) => other.id === id);
-    return line && { ...line, speakerId: line.speaker?.id };
+    return (
+      line && {
+        ...line,
+        speakerId: line.speaker?.id,
+        conditions: factInputs(line.conditions),
+        outcomes: factInputs(line.outcomes),
+      }
+    );
   },
   refersTo: (input) => {
     const { parentId, goesToId } = input as ConversationLineInput;

@@ -11,7 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { returnsToReplies } from "@loreum/references";
+import { factPhrase, returnsToReplies } from "@loreum/references";
 import type { CheckOutcome, ConversationLine } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
@@ -27,7 +27,7 @@ import {
   moveUnderChange,
   quoted,
 } from "@/lib/quests/conversations-tree";
-import { PhraseChip } from "../phrase-chip";
+import { FactChip } from "../fact-chip";
 import { PersonAvatar } from "../person-avatar";
 import { useConversation, useTypedText } from "./editor-context";
 import { EndingDestinations } from "./ending-destinations";
@@ -156,14 +156,14 @@ function LineText({
 }
 
 function Conditions({ line }: { line: ConversationLine }) {
-  return line.onlyIf.map((text) => (
-    <PhraseChip key={text} kind="needed" text={text} />
+  return line.conditions.map((condition, index) => (
+    <FactChip key={index} kind="condition" text={factPhrase(condition)} />
   ));
 }
 
 function Results({ line }: { line: ConversationLine }) {
-  return line.makesTrue.map((text) => (
-    <PhraseChip key={text} kind="made-true" text={text} />
+  return line.outcomes.map((outcome, index) => (
+    <FactChip key={index} kind="outcome" text={factPhrase(outcome)} />
   ));
 }
 
@@ -249,7 +249,7 @@ export function SpokenLine({ line }: { line: ConversationLine }) {
             chart ? "text-[15px] leading-[22px]" : "text-base leading-6",
           )}
         />
-        {(line.onlyIf.length > 0 || line.makesTrue.length > 0) && (
+        {(line.conditions.length > 0 || line.outcomes.length > 0) && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Conditions line={line} />
             <Results line={line} />
