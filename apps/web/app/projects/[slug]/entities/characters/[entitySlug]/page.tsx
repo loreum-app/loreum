@@ -26,6 +26,7 @@ import { HistorySection } from "@/components/history-section";
 import { LinkedFromSection } from "@/components/references/linked-from";
 import { useMembership } from "@/lib/membership-context";
 import { WorkspaceComments } from "@/components/comments/workspace-comments";
+import { CharacterKnows } from "@/components/knowledge/character-knows";
 import { EntityHeader } from "@/components/workspace/entity-header";
 import { EntityRecord } from "@/components/workspace/entity-record";
 import { GallerySection } from "@/components/workspace/gallery-section";
@@ -35,6 +36,7 @@ import { StatusSection } from "@/components/workspace/status-section";
 import { GenderSection } from "@/components/workspace/gender-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
 import type {
+  SecretSection,
   EntityName,
   EntityStatusChange,
   FormerSlug,
@@ -62,6 +64,8 @@ interface EntityHub {
   kind: string | null;
   description: string | null;
   backstory: string | null;
+  /** The secret sections of the texts; authors only. */
+  sections?: SecretSection[];
   secrets: string | null;
   /** Hidden from players and the public wiki. */
   secret: boolean;
@@ -274,6 +278,7 @@ export default function CharacterDetailPage() {
             header={
               <EntityHeader
                 projectSlug={params.slug}
+                recordId={entity.id}
                 kind="Character"
                 name={entity.name}
                 summary={entity.summary}
@@ -347,7 +352,13 @@ export default function CharacterDetailPage() {
               title="Description"
               value={entity.description}
               draftKey={draftKey("description")}
-              onSave={(description) => patch({ description })}
+              secretSections={{
+                field: "description",
+                sections: entity.sections,
+              }}
+              onSave={(description, sections) =>
+                patch({ description, ...sections })
+              }
               placeholder="Detailed description..."
             />
             {customFieldParts.sheet}
@@ -355,7 +366,13 @@ export default function CharacterDetailPage() {
               title="Backstory"
               value={entity.backstory}
               draftKey={draftKey("backstory")}
-              onSave={(backstory) => patch({ backstory })}
+              secretSections={{
+                field: "backstory",
+                sections: entity.sections,
+              }}
+              onSave={(backstory, sections) =>
+                patch({ backstory, ...sections })
+              }
               placeholder="Character backstory..."
             />
             {/* Voice notes are the authors' writing aid; the API leaves
@@ -407,11 +424,21 @@ export default function CharacterDetailPage() {
                 title="Notes"
                 value={entity.notes}
                 draftKey={draftKey("notes")}
-                onSave={(notes) => patch({ notes })}
+                secretSections={{
+                  field: "notes",
+                  sections: entity.sections,
+                }}
+                onSave={(notes, sections) => patch({ notes, ...sections })}
                 rows={4}
                 placeholder="Personal notes..."
               />,
             )}
+
+            <CharacterKnows
+              projectSlug={params.slug}
+              characterId={entity.id}
+              characterName={entity.name}
+            />
 
             <LinkedFromSection
               projectSlug={params.slug}

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { EntityName } from "@loreum/types";
-import { NamesSection } from "./names-section";
+import { nameDrafts, nameInputs, NamesSection } from "./names-section";
 
 const vader: EntityName = {
   id: "n1",
@@ -48,7 +48,9 @@ beforeEach(() => {
               timelineBeforeZeroSuffix: null,
               timelineZeroSide: "after",
             }
-          : [],
+          : url.includes("/knowledge/")
+            ? { secret: true, grants: [] }
+            : [],
       ),
     ),
   );
@@ -114,6 +116,48 @@ describe("NamesSection", () => {
         },
       ]),
     );
+  });
+
+  it("sends who knows a stored and a new name with each of them", () => {
+    const allPlayers = {
+      audience: "ALL_PLAYERS" as const,
+      character: null,
+      member: null,
+    };
+    const [stored] = nameDrafts([ani]);
+    const inputs = nameInputs(
+      [
+        { ...stored!, grants: { set: [], remove: [allPlayers] } },
+        {
+          ...stored!,
+          rowId: "new-1",
+          name: "Lord Vader",
+          grants: {
+            set: [{ ...allPlayers, from: null, note: null }],
+            remove: [],
+          },
+        },
+      ],
+      "standard",
+    );
+
+    const period = { secret: true, start: null, end: null };
+    expect(inputs).toEqual([
+      {
+        ...period,
+        id: "n2",
+        name: "Ani",
+        knowledge: { set: [], remove: [{ audience: "ALL_PLAYERS" }] },
+      },
+      {
+        ...period,
+        name: "Lord Vader",
+        knowledge: {
+          set: [{ audience: "ALL_PLAYERS", from: null, note: null }],
+          remove: [],
+        },
+      },
+    ]);
   });
 
   it("asks for text before saving an empty name", async () => {
@@ -192,10 +236,10 @@ describe("NamesSection", () => {
       ),
     ).toBeInTheDocument();
 
-    const [, killerSecret] = screen.getAllByRole("checkbox", {
-      name: "Secret",
-    });
-    fireEvent.click(killerSecret!);
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Who knows masked\s+killer\?/ }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Secret" }));
 
     expect(screen.queryByText(/still leads to this page/)).toBeNull();
   });
@@ -223,10 +267,10 @@ describe("NamesSection", () => {
     const rows = await screen.findAllByRole("listitem");
     expect(screen.queryByText(/still leads to this page/)).toBeNull();
 
-    const [, vaderSecret] = screen.getAllByRole("checkbox", {
-      name: "Secret",
-    });
-    fireEvent.click(vaderSecret!);
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Who knows Lord Vader\?/ }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Everyone" }));
 
     expect(rows.map((row) => row.querySelectorAll("p").length)).toEqual([1, 0]);
     expect(rows[0]!.querySelector("p")).toHaveTextContent(

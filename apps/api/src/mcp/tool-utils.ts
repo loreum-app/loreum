@@ -5,6 +5,7 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { SECTION_LIMITS } from "@loreum/types";
 import { McpAuthContext } from "../oauth/oauth.types";
 import type { WorldAccessService } from "../world-access/world-access.service";
 import { readerNotFound, Visibility } from "../world-access/visibility";
@@ -84,6 +85,30 @@ const NOISE_KEYS = new Set([
   "createdAt",
   "updatedAt",
 ]);
+
+/** The `sections` list of a record whose text can hold secret sections. */
+export const sectionsArg = (fields: string) =>
+  z
+    .array(
+      z.object({
+        id: z
+          .string()
+          .max(32)
+          .describe(
+            "The section's id. For a new section make one up: 20 to 32 lower-case letters and digits.",
+          ),
+        field: z.string().max(40).describe(`Where its marker is: ${fields}`),
+        body: z
+          .string()
+          .max(SECTION_LIMITS.bodyLength)
+          .describe("Its text (markdown allowed)"),
+      }),
+    )
+    .max(SECTION_LIMITS.listed)
+    .optional()
+    .describe(
+      `Secret sections: parts of the text that only authors see, and the players they are granted to. The text (${fields}) holds a marker where each belongs, a line of its own: <!-- loreum:section ID -->. To add one, put its marker in the text and list it here. To change one, list it with its new body. To delete one, send the text without its marker and still list it here. A section you leave out is kept with its body, and its marker is put back when the text lacks it. A marker copied from another field or record is removed.`,
+    );
 
 /**
  * Recursively drop internal/noisy fields so tool output is compact and
@@ -358,20 +383,25 @@ export class ToolRegistrar {
     if (!this.isPlayer) return data;
     const visibility = await this.visibility();
     if (!isToolResult(data)) return visibility.redact(data);
-    const content = data.content.map((part) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(part.text);
-      } catch {
-        return part;
-      }
-      return { ...part, text: JSON.stringify(visibility.redact(parsed)) };
-    });
+    const content = await Promise.all(
+      data.content.map(async (part) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(part.text);
+        } catch {
+          return part;
+        }
+        return {
+          ...part,
+          text: JSON.stringify(await visibility.redact(parsed)),
+        };
+      }),
+    );
     return brand({
       ...data,
       content,
       ...(data.structuredContent && {
-        structuredContent: visibility.redact(data.structuredContent),
+        structuredContent: await visibility.redact(data.structuredContent),
       }),
     });
   }

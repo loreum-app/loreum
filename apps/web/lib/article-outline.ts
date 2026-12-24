@@ -7,7 +7,9 @@ import {
   remarkReferences,
   REF_HREF,
   TOKEN,
+  remarkSections,
   tokenize,
+  tokenizeSections,
 } from "@/components/references/reference-tokens";
 
 /**
@@ -131,16 +133,19 @@ export function remarkArticleHeadings(options: ArticleHeadingOptions = {}) {
 
 /**
  * The outline of an article's Markdown, from the same parse and heading step
- * the renderer uses with `outline`.
+ * the renderer uses with `outline`. Pass the secret sections the renderer
+ * gets, so that both number repeated headings alike.
  */
 export function extractArticleOutline(
   markdown: string,
   options: ArticleHeadingOptions = {},
+  sections?: readonly { id: string; body: string }[],
 ): ArticleOutline {
-  const { text, raw } = tokenize(markdown);
+  const { text, raw, bodies } = tokenizeSections(markdown, sections);
   const processor = unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(remarkSections(sections ? bodies : null))
     .use(remarkReferences(raw))
     .use(remarkArticleHeadings(options));
   const parsed = processor.parse(text);

@@ -23,6 +23,7 @@ import {
   textResult,
   referenceSafeName,
   secretArg,
+  sectionsArg,
 } from "../tool-utils";
 import { WorldAccessService } from "../../world-access/world-access.service";
 
@@ -73,6 +74,7 @@ const eventFields = {
       "Orders events that start at the same place, and events without a date position; lower comes first. Events are otherwise listed by date.",
     ),
   significance: z.enum(SIGNIFICANCE).optional(),
+  sections: sectionsArg("description"),
   secret: secretArg,
   eraSlug: z
     .string()

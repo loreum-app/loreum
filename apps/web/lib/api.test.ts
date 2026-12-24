@@ -120,6 +120,26 @@ describe("api while viewing a world as a player", () => {
     expect(sent.get("Loreum-View-As")).toBe("member-mira");
   });
 
+  it("names the event the player is previewed at beside the player", async () => {
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+    sessionStorage.setItem("loreum:view-as-at:saltmere", "event-feast");
+
+    const sent = await headersSentFor("/projects/saltmere/entities");
+
+    expect(sent.get("Loreum-View-As")).toBe("member-mira");
+    expect(sent.get("x-loreum-view-as-at")).toBe("event-feast");
+  });
+
+  it("sends no event without a previewed player or for another world", async () => {
+    sessionStorage.setItem("loreum:view-as-at:saltmere", "event-feast");
+    const asAuthor = await headersSentFor("/projects/saltmere/entities");
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+    const elsewhere = await headersSentFor("/projects/ember-coast/entities");
+
+    expect(asAuthor.has("x-loreum-view-as-at")).toBe(false);
+    expect(elsewhere.has("x-loreum-view-as-at")).toBe(false);
+  });
+
   it("leaves requests about another world as the author", async () => {
     sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
 

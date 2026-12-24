@@ -397,6 +397,16 @@ export const RESOURCE_TOOLS: ResourceTool[] = [
     ],
   },
   {
+    name: "knowledge",
+    title: "Reveal and hide secrets",
+    description:
+      "Reveal something hidden from players to a character, one player, or all players, from an event of the story or from the start, or hide it from them again; and move the players' present, which says how far they are in the story. get_knowledge shows who knows something now, and get_character_knowledge what a character knows. Neither ever changes the public wiki.",
+    steps: [
+      { key: "change", operation: "change_knowledge" },
+      { key: "players_now", operation: "set_players_now", single: true },
+    ],
+  },
+  {
     name: "world",
     title: "Edit world settings",
     description:

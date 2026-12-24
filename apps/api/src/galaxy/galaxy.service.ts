@@ -12,17 +12,14 @@ import type { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { lifeOf } from "../entities/entity-life";
-import {
-  entityNamesInclude,
-  publicEntityNamesInclude,
-} from "../entities/entity-names";
+import { entityNamesInclude } from "../entities/entity-names";
 import {
   entityStatusesInclude,
   inTimelineOrder,
-  publicEntityStatusesInclude,
   statusCalendarOf,
   statusPosition,
 } from "../entities/entity-statuses";
+import { secretRowsWhere } from "../entities/shown-secrets";
 import { visiblePronouns } from "../entities/pronouns";
 import { storedMapRange } from "../projects/projects.service";
 import {
@@ -112,8 +109,6 @@ export class GalaxyService {
    * rules; the client places them without re-deriving any.
    */
   async build(project: Project, reader: Visibility): Promise<GalaxyPayload> {
-    // Players and the public read under the same rules (see visibility.ts).
-    const isPublic = reader.restricted;
     const calendar = statusCalendarOf(project);
     const projectId = project.id;
 
@@ -142,10 +137,14 @@ export class GalaxyService {
                 orderBy: { tag: { name: "asc" } },
                 select: { tag: { select: { name: true } } },
               },
-              names: isPublic ? publicEntityNamesInclude : entityNamesInclude,
-              statuses: isPublic
-                ? publicEntityStatusesInclude
-                : entityStatusesInclude,
+              names: {
+                ...entityNamesInclude,
+                where: secretRowsWhere(reader.shownSecrets),
+              },
+              statuses: {
+                ...entityStatusesInclude,
+                where: secretRowsWhere(reader.shownSecrets),
+              },
             },
           }),
           this.prisma.relationship.findMany({
@@ -174,7 +173,7 @@ export class GalaxyService {
                 select: { entityId: true },
               },
               statusChanges: {
-                ...(isPublic && { where: { secret: false } }),
+                where: secretRowsWhere(reader.shownSecrets),
                 orderBy: [
                   { entity: { name: "asc" } },
                   { position: "asc" },

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   ForbiddenException,
@@ -7,9 +8,10 @@ import {
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { Request } from "express";
-import { VIEW_AS_HEADER } from "@loreum/types";
+import { VIEW_AS_AT_HEADER, VIEW_AS_HEADER } from "@loreum/types";
 import type { AuthUser } from "../auth/types/jwt.types";
 import { WorldAccessService } from "./world-access.service";
+import { WorldVisits } from "./world-visits";
 import {
   RequestWithViewer,
   VIEWER_KEY,
@@ -32,6 +34,7 @@ export class WorldAccessGuard implements CanActivate {
   constructor(
     private reflector: Reflector,
     private worldAccess: WorldAccessService,
+    private visits: WorldVisits,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -57,18 +60,27 @@ export class WorldAccessGuard implements CanActivate {
 
     // An author previewing the world as a player; WorldAccessService checks
     // that they may, and refuses every write while it is set.
-    const viewAs = request.header(VIEW_AS_HEADER)?.trim() || undefined;
+    const memberId = request.header(VIEW_AS_HEADER)?.trim() || undefined;
+    const atEventId = request.header(VIEW_AS_AT_HEADER)?.trim() || undefined;
+    if (atEventId !== undefined && memberId === undefined) {
+      throw new BadRequestException(
+        `${VIEW_AS_AT_HEADER} needs ${VIEW_AS_HEADER} beside it: choose the player to view the world as.`,
+      );
+    }
+    const viewAs = memberId === undefined ? undefined : { memberId, atEventId };
     // A preview changes nothing, whatever the route's level: notes and
     // comments are "member" routes, so the rule is the request's method.
     if (viewAs !== undefined && !["GET", "HEAD"].includes(request.method)) {
       throw new ForbiddenException(VIEW_AS_WRITE_REFUSED);
     }
-    request[VIEWER_KEY] = await this.worldAccess.resolve(
+    const viewer = await this.worldAccess.resolve(
       slug,
       principalFromUser(user),
       access,
       viewAs,
     );
+    request[VIEWER_KEY] = viewer;
+    if (!user.apiKey) this.visits.note(user.id, viewer.project.id);
     return true;
   }
 }

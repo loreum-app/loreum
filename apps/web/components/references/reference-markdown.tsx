@@ -17,7 +17,13 @@ import type {
   ReferenceTarget,
 } from "@loreum/types";
 import { IMAGE_SOURCE_PREFIX, imageUrlFor } from "./image-source";
-import { REF_HREF, remarkReferences, tokenize } from "./reference-tokens";
+import {
+  REF_HREF,
+  SECTION_PROPERTY,
+  remarkReferences,
+  remarkSections,
+  tokenizeSections,
+} from "./reference-tokens";
 import {
   remarkArticleHeadings,
   type ArticleHeadingOptions,
@@ -83,6 +89,14 @@ export interface ReferenceMarkdownProps {
    * a span with inline formatting and references, no paragraphs or blocks.
    */
   inline?: boolean;
+  /**
+   * For an author, the secret sections the text has markers for, and how to
+   * show one around its rendered text. Without them markers show nothing.
+   */
+  sections?: {
+    list: readonly { id: string; body: string }[];
+    render: (id: string, content: React.ReactNode) => React.ReactNode;
+  };
   className?: string;
 }
 
@@ -102,9 +116,14 @@ export function ReferenceMarkdown({
   resolveImageSrc,
   outline,
   inline = false,
+  sections,
   className,
 }: ReferenceMarkdownProps) {
-  const { text, refs, raw } = tokenize(children);
+  const { text, refs, raw, bodies } = tokenizeSections(
+    children,
+    sections?.list,
+  );
+  const sectionStep = remarkSections(sections ? bodies : null);
 
   const components: Components = {
     img({ src, alt, title }) {
@@ -132,6 +151,14 @@ export function ReferenceMarkdown({
           )}
         </span>
       );
+    },
+    section({ node, children: content, ...attributes }) {
+      const id = node?.properties[SECTION_PROPERTY];
+      // Footnotes are a section too.
+      if (typeof id !== "string" || !sections) {
+        return <section {...attributes}>{content}</section>;
+      }
+      return <>{sections.render(id, content)}</>;
     },
     // Only real attributes reach the DOM; react-markdown also passes `node`.
     a({ href, title, children: content }) {
@@ -171,7 +198,7 @@ export function ReferenceMarkdown({
     return (
       <span className={className}>
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkReferences(raw)]}
+          remarkPlugins={[remarkGfm, sectionStep, remarkReferences(raw)]}
           components={{ ...components, p: ({ children: line }) => <>{line}</> }}
           allowedElements={INLINE_ELEMENTS}
           unwrapDisallowed
@@ -188,6 +215,7 @@ export function ReferenceMarkdown({
       <ReactMarkdown
         remarkPlugins={[
           remarkGfm,
+          sectionStep,
           remarkReferences(raw),
           ...(outline ? [remarkArticleHeadings(outline)] : []),
         ]}

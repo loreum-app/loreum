@@ -3,8 +3,8 @@
  * which lib/api.ts reads, so the two modules don't import each other.
  */
 
-import { VIEW_AS_HEADER } from "@loreum/types";
 import { api } from "@/lib/api";
+import { VIEW_AS_HEADER, VIEW_AS_AT_HEADER } from "@loreum/types";
 import { forgetViewAs, reloadWorld, rememberViewAs } from "@/lib/view-as";
 
 const membersPath = (projectSlug: string) =>
@@ -34,7 +34,7 @@ export async function startViewingAs(
 export async function stopViewingAs(projectSlug: string): Promise<void> {
   await api(`${membersPath(projectSlug)}/preview`, {
     method: "DELETE",
-    headers: { [VIEW_AS_HEADER]: "" },
+    headers: { [VIEW_AS_HEADER]: "", [VIEW_AS_AT_HEADER]: "" },
     signal: AbortSignal.timeout(5000),
   }).catch(() => undefined);
   forgetViewAs(projectSlug);

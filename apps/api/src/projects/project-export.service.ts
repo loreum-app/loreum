@@ -147,6 +147,7 @@ const SECTIONS: Section[] = [
           names: true,
           statuses: true,
           formerSlugs: true,
+          textSections: { orderBy: byId },
           gallery: AS_STORED,
           entityTags: AS_STORED,
         },
@@ -190,7 +191,7 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { entities: AS_STORED },
+        include: { entities: AS_STORED, textSections: { orderBy: byId } },
       }),
   },
   {
@@ -211,7 +212,11 @@ const SECTIONS: Section[] = [
         where: { projectId, ...where },
         orderBy: byId,
         take: ROW_BATCH,
-        include: { entities: AS_STORED, loreArticleTags: AS_STORED },
+        include: {
+          entities: AS_STORED,
+          loreArticleTags: AS_STORED,
+          textSections: { orderBy: byId },
+        },
       }),
   },
   {
@@ -335,6 +340,18 @@ const SECTIONS: Section[] = [
         take: ROW_BATCH,
       }),
   },
+  // Removing a player deletes their grants without a history entry, so every
+  // export sends these whole too.
+  {
+    key: "knowledgeGrants",
+    incremental: false,
+    read: (tx, projectId, where) =>
+      tx.knowledgeGrant.findMany({
+        where: { projectId, ...where },
+        orderBy: byId,
+        take: ROW_BATCH,
+      }),
+  },
   {
     key: "memberNotes",
     incremental: false,
@@ -382,7 +399,8 @@ const SECTION_OF: Record<LedgerModel, string | null> = {
  * Which export record holds a row of each snapshot table: the section, and
  * the row's column with that record's id. With `through`, the column names a
  * row of that table instead, which the same record holds. Tables mapped to
- * null are sent whole by every export.
+ * null are sent whole by every export, or, like a secret section, are only
+ * ever in a snapshot that also has the row of the record that holds them.
  */
 const ROW_HOLDER: Record<
   Table,
@@ -435,6 +453,8 @@ const ROW_HOLDER: Record<
   conversation: { section: "conversations", column: "id" },
   conversationLine: { section: "conversations", column: "conversationId" },
   image: null,
+  knowledgeGrant: null,
+  textSection: null,
 };
 
 // Tables whose single-column key is the holder's id, so a pointer's keys
@@ -450,8 +470,8 @@ type SnapshotRow = Record<string, unknown>;
 
 /**
  * The rows and cleared pointers in a stored snapshot (see RecordSnapshot):
- * its own rows and cascade, and its pointers, with those of quests and
- * conversations (see StoredRestore.questLinks). Anything unexpected is read as
+ * its own rows and cascade, and its pointers, with those of quests,
+ * conversations, and grants (see StoredRestore.questLinks and knowledge). Anything unexpected is read as
  * empty rather than trusted.
  */
 function snapshotRows(stored: unknown): {
@@ -462,11 +482,15 @@ function snapshotRows(stored: unknown): {
   const pointers: { table: Table; keys: string[] }[] = [];
   if (!stored || typeof stored !== "object") return { rows, pointers };
   const snapshot = stored as Partial<
-    Record<"rows" | "cascade" | "pointers" | "questLinks", unknown>
+    Record<
+      "rows" | "cascade" | "pointers" | "questLinks" | "knowledge",
+      unknown
+    >
   >;
   const questLinks = (snapshot.questLinks ?? {}) as Partial<
     Record<"cascade" | "pointers", unknown>
   >;
+  const knowledge = (snapshot.knowledge ?? {}) as { pointers?: unknown };
   for (const group of [snapshot.rows, snapshot.cascade, questLinks.cascade]) {
     if (!group || typeof group !== "object") continue;
     for (const [table, list] of Object.entries(group)) {
@@ -475,7 +499,11 @@ function snapshotRows(stored: unknown): {
       }
     }
   }
-  for (const list of [snapshot.pointers, questLinks.pointers]) {
+  for (const list of [
+    snapshot.pointers,
+    questLinks.pointers,
+    knowledge.pointers,
+  ]) {
     if (!Array.isArray(list)) continue;
     for (const pointer of list as Partial<PointerRestore>[]) {
       if (
@@ -1333,6 +1361,7 @@ export class ProjectExportService {
         _max: { updatedAt: true },
       }),
       relationships: await tx.relationship.count({ where: inProject }),
+      knowledgeGrants: await tx.knowledgeGrant.count({ where: inProject }),
       eras: await tx.era.aggregate({
         where: inProject,
         _count: true,

@@ -77,6 +77,10 @@
   @apply mx-1 inline-flex items-center rounded-md border border-dashed border-border px-2 py-0.5 text-xs text-muted-foreground;
 }
 
+.rich-text-content .secret-section[data-selected] {
+  @apply outline outline-2 outline-ring/60;
+}
+
 /* Tables */
 .rich-text-content table {
   @apply table-fixed;

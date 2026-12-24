@@ -3,12 +3,15 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Trash2 } from "lucide-react";
+import type { UpdateLoreArticleRequest } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { SignalDot } from "@/components/signal-panel";
-import { SecretBadge, SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { SecretBadge } from "@/components/secret-controls";
+import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import { WhenWritable } from "@/lib/project-context";
 import {
   SectionEditButton,
@@ -23,11 +26,13 @@ export interface Crumb {
 
 /**
  * Top of a lore article: the category and parent breadcrumb and the title,
- * which is its own section with an Edit button, together with the Secret
- * switch. It mirrors the entity header. Delete asks for confirmation first;
+ * which is its own section with an Edit button, together with who knows the
+ * article. It mirrors the entity header. Delete asks for confirmation first;
  * a read-only world hides it.
  */
 export function ArticleHeader({
+  projectSlug,
+  articleId,
   trail,
   title,
   secret,
@@ -36,25 +41,29 @@ export function ArticleHeader({
   onDelete,
   hasSubArticles,
 }: {
+  projectSlug: string;
+  articleId: string;
   trail: Crumb[];
   title: string;
   /** Hidden from players and the public wiki. */
   secret: boolean;
   /** From sectionDraftKey. */
   draftKey: string;
-  /** Receives the trimmed title and the secret flag. */
-  onSave: (values: { title: string; secret: boolean }) => Promise<void>;
+  /** Receives the trimmed title, the secret flag, and changed grants. */
+  onSave: (
+    values: Pick<UpdateLoreArticleRequest, "title" | "secret" | "knowledge">,
+  ) => Promise<void>;
   /** Runs after the user confirms; reject to show the error in the dialog. */
   onDelete: () => Promise<void>;
   hasSubArticles: boolean;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const section = useSectionEdit({
+  const section = useSectionEdit<{ title: string } & KnowledgeDraft>({
     draftKey,
-    initial: { title, secret },
+    initial: { title, secret, grants: null },
     validate: (edited) => (edited.title.trim() ? null : "Enter a title."),
-    onSave: (edited) =>
-      onSave({ title: edited.title.trim(), secret: edited.secret }),
+    onSave: ({ title, secret, grants }) =>
+      onSave({ title: title.trim(), secret, ...knowledgeToSave(grants) }),
   });
 
   return (
@@ -118,11 +127,14 @@ export function ArticleHeader({
                 className="h-12 font-display text-2xl font-semibold tracking-[-0.03em]"
               />
             </div>
-            <SecretSwitch
+            <WhoKnows
               id="article-secret"
-              checked={section.values.secret}
-              onCheckedChange={(checked) =>
-                section.setValues((v) => ({ ...v, secret: checked }))
+              projectSlug={projectSlug}
+              kind="lore"
+              recordId={articleId}
+              value={section.values}
+              onChange={({ secret, grants }) =>
+                section.setValues((v) => ({ ...v, secret, grants }))
               }
             />
           </div>

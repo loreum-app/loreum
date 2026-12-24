@@ -10,10 +10,11 @@ import type {
   TimelineEvent,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Checkbox } from "@loreum/ui/checkbox";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
+import { WhoKnows } from "@/components/knowledge/who-knows";
 import { namePeriod } from "@/lib/entity-names";
+import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
 import type { TimelineMode } from "@/lib/timeline-dates";
 import { cn } from "@/lib/utils";
@@ -28,14 +29,13 @@ import {
 } from "./period-bound-field";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
-export interface NameDraft {
+export interface NameDraft extends KnowledgeDraft {
   /**
    * Keys the row while it is edited: the stored name's id, sent so a renamed
    * name keeps its row, or `new-N` for a name added in this form.
    */
   rowId: string;
   name: string;
-  secret: boolean;
   start: BoundDraft;
   end: BoundDraft;
 }
@@ -47,6 +47,7 @@ export function nameDrafts(names: EntityName[]): NameDraft[] {
     rowId: n.id,
     name: n.name,
     secret: n.secret,
+    grants: null,
     start: boundDraft(n.start),
     end: boundDraft(n.end),
   }));
@@ -60,6 +61,7 @@ export function nameInputs(
     ...(!d.rowId.startsWith(NEW_ROW_PREFIX) && { id: d.rowId }),
     name: d.name.trim(),
     secret: d.secret,
+    ...knowledgeToSave(d.grants),
     start: boundInput(d.start, mode),
     end: boundInput(d.end, mode),
   }));
@@ -105,8 +107,9 @@ function newRowId(): string {
 
 /**
  * An entity's other names under its title, with their own Edit button.
- * Saving sends the whole list in order; secret names are marked here and
- * never shown on the public wiki.
+ * Saving sends the whole list in order, each name with its changed grants.
+ * Secret names are marked here and never shown on the
+ * public wiki.
  */
 export function NamesSection({
   projectSlug,
@@ -231,6 +234,7 @@ function NamesEditor({
         {drafts.map((draft, index) => (
           <NameRow
             key={draft.rowId}
+            projectSlug={projectSlug}
             draft={draft}
             index={index}
             count={drafts.length}
@@ -253,6 +257,7 @@ function NamesEditor({
               rowId: newRowId(),
               name: "",
               secret: false,
+              grants: null,
               start: OPEN,
               end: OPEN,
             },
@@ -272,6 +277,7 @@ function NamesEditor({
 }
 
 function NameRow({
+  projectSlug,
   draft,
   index,
   count,
@@ -282,6 +288,7 @@ function NameRow({
   onMove,
   onRemove,
 }: {
+  projectSlug: string;
   draft: NameDraft;
   index: number;
   count: number;
@@ -311,15 +318,16 @@ function NameRow({
             placeholder="Alias, title, or former name"
           />
         </div>
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <Checkbox
-            id={id("secret")}
-            checked={draft.secret}
-            onCheckedChange={(secret) => onChange({ secret })}
-          />
-          <Lock aria-hidden className="size-3.5 text-muted-foreground" />
-          Secret
-        </label>
+        <WhoKnows
+          id={id("secret")}
+          projectSlug={projectSlug}
+          kind="name"
+          recordId={draft.rowId.startsWith(NEW_ROW_PREFIX) ? null : draft.rowId}
+          about={draft.name.trim() || "this name"}
+          value={draft}
+          onChange={({ secret, grants }) => onChange({ secret, grants })}
+          className="max-w-full"
+        />
         <div className="flex h-9 items-center gap-0.5">
           <Button
             variant="ghost"

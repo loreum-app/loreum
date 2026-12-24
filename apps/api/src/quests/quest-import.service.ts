@@ -37,6 +37,7 @@ import {
 } from "../entity-field-schemas/field-schema";
 import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import { EntityTypesService } from "../entity-types/entity-types.service";
+import { withoutMarkers } from "../sections/section-text";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   interpret,
@@ -84,6 +85,7 @@ const recordSelect = {
   notes: true,
   imageUrl: true,
   item: { select: { fields: true } },
+  textSections: { select: { body: true }, orderBy: { createdAt: "asc" } },
   names: {
     select: { name: true, secret: true },
     orderBy: { position: "asc" },
@@ -382,8 +384,17 @@ async function planImport(
       rewriteText(parts.filter((part) => part?.trim()).join("\n\n"), targets);
     requests.set(record.id, {
       name: record.name,
-      summary: text([record.summary, record.description, record.backstory]),
-      notes: text([record.secrets, record.notes]),
+      summary: text([
+        record.summary,
+        withoutMarkers(record.description),
+        withoutMarkers(record.backstory),
+      ]),
+      // Players can read a quest's summary, so secret sections go here.
+      notes: text([
+        record.secrets,
+        withoutMarkers(record.notes),
+        ...record.textSections.map((section) => section.body),
+      ]),
       shownToPlayers: !record.secret,
       ...values.request,
     });

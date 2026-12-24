@@ -7,6 +7,9 @@ import { WORLD_KIND_RULES } from "@loreum/types";
 import type { Project, WorldMember } from "../../generated/prisma/client";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
+import { timelineMode } from "../timeline/era-calendar";
+import { boundEventSelect } from "../timeline/period-bounds";
+import { storyMoment, type StoryMoment } from "./world-knowledge";
 import { Visibility, type PlayerSheetSettings } from "./visibility";
 import {
   canConnectMcp,
@@ -14,6 +17,7 @@ import {
   VIEW_AS_LEVELS,
   VIEW_AS_WRITE_REFUSED,
   memberStatusInEffect,
+  type ViewAs,
   type WorldAccessGrant,
   type WorldAccessLevel,
   type WorldPrincipal,
@@ -71,10 +75,10 @@ export class WorldAccessService {
     slug: string,
     principal: WorldPrincipal,
     level: WorldAccessLevel,
-    viewAsMemberId?: string,
+    viewAs?: ViewAs,
   ): Promise<WorldViewer> {
     const project = await this.prisma.project.findUnique({ where: { slug } });
-    return this.viewerFor(project, principal, level, viewAsMemberId);
+    return this.viewerFor(project, principal, level, viewAs);
   }
 
   /** As resolve, for callers that hold the world's id, such as MCP tools. */
@@ -82,12 +86,12 @@ export class WorldAccessService {
     projectId: string,
     principal: WorldPrincipal,
     level: WorldAccessLevel,
-    viewAsMemberId?: string,
+    viewAs?: ViewAs,
   ): Promise<WorldViewer> {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
     });
-    return this.viewerFor(project, principal, level, viewAsMemberId);
+    return this.viewerFor(project, principal, level, viewAs);
   }
 
   /**
@@ -102,10 +106,14 @@ export class WorldAccessService {
     return rows.map((row) => row.entityId);
   }
 
-  /** What a grant lets its holder see in the world. */
+  /**
+   * What a grant lets its holder see in the world. `at` stands in for the
+   * players' present.
+   */
   async visibilityFor(
     projectId: string,
     grant: WorldAccessGrant,
+    at?: StoryMoment,
   ): Promise<Visibility> {
     if (grant.role !== "PLAYER") return Visibility.all();
     const [ownCharacterIds, playerSheets] = await Promise.all([
@@ -114,7 +122,9 @@ export class WorldAccessService {
     ]);
     return Visibility.load(this.prisma, projectId, {
       audience: "player",
+      memberId: grant.member?.id ?? null,
       ownCharacterIds,
+      at,
       playerSheets,
     });
   }
@@ -226,7 +236,7 @@ export class WorldAccessService {
     project: Project | null,
     principal: WorldPrincipal,
     level: WorldAccessLevel,
-    viewAsMemberId?: string,
+    viewAs?: ViewAs,
   ): Promise<WorldViewer> {
     const own = project && (await this.accessOf(project, principal.userId));
     if (!project || !own) {
@@ -239,10 +249,14 @@ export class WorldAccessService {
     }
     let grant = own;
     let viewingAs: WorldViewer["viewingAs"] = null;
-    if (viewAsMemberId !== undefined) {
-      const preview = await this.previewGrant(project, own, viewAsMemberId);
+    let at: StoryMoment | undefined;
+    if (viewAs !== undefined) {
+      const preview = await this.previewGrant(project, own, viewAs.memberId);
       grant = preview.grant;
-      viewingAs = { memberId: viewAsMemberId, userId: preview.userId };
+      viewingAs = { memberId: viewAs.memberId, userId: preview.userId };
+      if (viewAs.atEventId !== undefined) {
+        at = await this.momentOf(project, viewAs.atEventId);
+      }
       if (!VIEW_AS_LEVELS.has(level)) {
         throw new ForbiddenException(VIEW_AS_WRITE_REFUSED);
       }
@@ -258,8 +272,24 @@ export class WorldAccessService {
       ...viewerGrant,
       viewingAs,
       visibility: () =>
-        (visibility ??= this.visibilityFor(project.id, viewerGrant)),
+        (visibility ??= this.visibilityFor(project.id, viewerGrant, at)),
     } as WorldViewer;
+  }
+
+  /** An event of the world as the point in the story to preview it at. */
+  private async momentOf(
+    project: Project,
+    eventId: string,
+  ): Promise<StoryMoment> {
+    const event = await this.prisma.timelineEvent.findFirst({
+      where: { id: eventId, projectId: project.id },
+      select: boundEventSelect,
+    });
+    if (!event) throw new NotFoundException("Event not found in this world");
+    return storyMoment(
+      { set: true, event, date: null, dateValue: null },
+      timelineMode(project.timelineMode),
+    )!;
   }
 
   /**

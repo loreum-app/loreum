@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { Project } from "@loreum/types";
+import type { Project, WorldKind } from "@loreum/types";
 import {
   membershipCanAuthor,
   playerCharacterIds,
@@ -35,6 +35,11 @@ export function useProject(): ProjectContextValue {
   return ctx;
 }
 
+/** The open world's type, or null outside a world's workspace. */
+export function useWorldKind(): WorldKind | null {
+  return useContext(ProjectContext)?.project.kind ?? null;
+}
+
 /**
  * Whether the signed-in person may create and edit the open world's records:
  * the world accepts writes (the owner's plan covers it), and they are its
@@ -52,6 +57,17 @@ export function useCanAuthor(): boolean {
     return false;
   }
   return membership === null || membershipCanAuthor(membership);
+}
+
+/**
+ * Whether the text editor offers to make secret sections: the person is an
+ * author here, and the server has them turned on (SECRET_SECTIONS_ENABLED),
+ * which it says on the project.
+ */
+export function useOffersSecretSections(): boolean {
+  const ctx = useContext(ProjectContext);
+  const canAuthor = useCanAuthor();
+  return canAuthor && ctx?.project?.secretSectionsEnabled === true;
 }
 
 /**

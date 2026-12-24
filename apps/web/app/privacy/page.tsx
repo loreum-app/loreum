@@ -22,6 +22,10 @@ const sections = [
           timeline events, lore articles, and storyboard data. This is your
           world data and it belongs to you.
         </p>
+        <p className="mt-3">
+          We store when you last opened each world, so that Loreum doesn&apos;t
+          email you about something you have already had the chance to see.
+        </p>
       </>
     ),
   },
@@ -39,6 +43,11 @@ const sections = [
           If you enable a public wiki, the content you mark as public is
           accessible to anyone with the URL. The secrets field on entities is
           never included in public views.
+        </p>
+        <p className="mt-3">
+          We email you about worlds you own or belong to. You choose what you
+          are emailed about on your account page, and every such email has a
+          link that turns them off.
         </p>
       </>
     ),

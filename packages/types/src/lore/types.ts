@@ -30,6 +30,8 @@ export interface LoreArticle {
   title: string;
   slug: string;
   content: string;
+  /** The text's secret sections. Only authors get them. */
+  sections?: import("../sections").SecretSection[];
   /** Name of the category the article is filed in. */
   category: string | null;
   categoryId: string | null;

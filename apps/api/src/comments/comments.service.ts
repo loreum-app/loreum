@@ -13,6 +13,7 @@ import type {
   WorldPerson,
 } from "@loreum/types";
 import type { Comment, Prisma } from "../../generated/prisma/client";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Clock } from "../common/clock";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -23,6 +24,10 @@ import {
   isAuthorRole,
   type ViewerAbilities,
 } from "../members/member-abilities";
+import {
+  WORLD_ACTIVITY_EVENT,
+  type WorldActivity,
+} from "../notifications/world-activity";
 import { personOf, worldPeople } from "../members/world-people";
 import {
   readableRecords,
@@ -61,6 +66,7 @@ export class CommentsService {
     private prisma: PrismaService,
     private entitlements: EntitlementsService,
     private clock: Clock,
+    private events: EventEmitter2,
   ) {}
 
   /** The comments on one record, as threads, oldest first. */
@@ -75,7 +81,7 @@ export class CommentsService {
           projectId: viewer.project.id,
           targetModel: ref.model,
           targetId: ref.id,
-          ...audienceWhere(viewer),
+          ...commentsReadableBy(viewer),
         },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
@@ -119,7 +125,7 @@ export class CommentsService {
         where: {
           projectId: viewer.project.id,
           deletedAt: null,
-          ...audienceWhere(viewer),
+          ...commentsReadableBy(viewer),
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: RECENT_PAGE,
@@ -195,6 +201,9 @@ export class CommentsService {
         body: dto.body.trim(),
       },
     });
+    this.events.emit(WORLD_ACTIVITY_EVENT, {
+      projectId: viewer.project.id,
+    } satisfies WorldActivity);
     const people = await worldPeople(this.prisma, viewer.project, [
       row.authorUserId,
     ]);
@@ -312,7 +321,7 @@ export class CommentsService {
       where: {
         id: commentId,
         projectId: viewer.project.id,
-        ...audienceWhere(viewer),
+        ...commentsReadableBy(viewer),
       },
     });
     const ref = comment && targetRef(comment);
@@ -333,7 +342,9 @@ const COMMENT_NOT_FOUND = "Comment not found";
  * later made a player doesn't keep reading the GMs' answers to a question
  * they asked as a GM.
  */
-function audienceWhere(viewer: WorldViewer): Prisma.CommentWhereInput {
+export function commentsReadableBy(
+  viewer: WorldViewer,
+): Prisma.CommentWhereInput {
   if (isAuthorRole(viewer)) return {};
   // While an author views the world as a player, the player's own comments.
   const me = readerUserId(viewer);

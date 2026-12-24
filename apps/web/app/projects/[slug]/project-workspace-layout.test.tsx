@@ -104,6 +104,24 @@ describe("opening a world", () => {
     expect(await screen.findByText("The world's page")).toBeInTheDocument();
   });
 
+  it("goes back to the players' present when the API refuses the event it is viewed at", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    sessionStorage.setItem("loreum:view-as:ashen", "member-mira");
+    sessionStorage.setItem("loreum:view-as-at:ashen", "deleted-event");
+    answers.world = new ApiError(404, "", "Not found");
+    answers.membership = new ApiError(404, "", "Not found");
+    renderWorkspace();
+
+    await waitFor(() =>
+      expect(assign.mock.calls).toEqual([["/projects/ashen"]]),
+    );
+    expect(sessionStorage.getItem("loreum:view-as-at:ashen")).toBeNull();
+    expect(sessionStorage.getItem("loreum:view-as:ashen")).toBe("member-mira");
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
   it("does not open the world without knowing the reader's role in it", async () => {
     answers.membership = new ApiError(503, "", "Down");
     renderWorkspace();

@@ -1,10 +1,15 @@
 import type { LoreInfoboxField } from "./types";
+import type { RecordKnowledgeChange } from "../knowledge";
 
 export interface CreateLoreArticleRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
   title: string;
   content: string;
+  /** Secret sections of the text; see SecretSectionInput. */
+  sections?: import("../sections").SecretSectionInput[];
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
   /** Category name; an unknown name creates the category. */
   category?: string | null;
   tags?: string[];
@@ -22,6 +27,10 @@ export interface UpdateLoreArticleRequest {
   secret?: boolean;
   title?: string;
   content?: string;
+  /** Secret sections of the text; see SecretSectionInput. */
+  sections?: import("../sections").SecretSectionInput[];
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
   /** Category name; an unknown name creates the category, null uncategorises. */
   category?: string | null;
   tags?: string[];

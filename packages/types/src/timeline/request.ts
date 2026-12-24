@@ -1,10 +1,15 @@
 import { Significance } from "./types";
+import type { RecordKnowledgeChange } from "../knowledge";
 
 export interface CreateTimelineEventRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
   name: string;
   description?: string;
+  /** Secret sections of the text; see SecretSectionInput. */
+  sections?: import("../sections").SecretSectionInput[];
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
   date: string;
   /** Orders events that start at the same place, and undated events. Defaults to after every existing event. */
   sortOrder?: number;
@@ -27,6 +32,10 @@ export interface UpdateTimelineEventRequest {
   secret?: boolean;
   name?: string;
   description?: string;
+  /** Secret sections of the text; see SecretSectionInput. */
+  sections?: import("../sections").SecretSectionInput[];
+  /** Who knows it, saved with it; authors only. */
+  knowledge?: RecordKnowledgeChange;
   date?: string;
   sortOrder?: number;
   periodStart?: string;

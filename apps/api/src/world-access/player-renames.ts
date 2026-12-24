@@ -114,7 +114,7 @@ export class PlayerRenames {
       [
         shownName(visibility.hidden, character),
         ...character.names
-          .filter((n) => !n.secret && !visibility.hides(n.id))
+          .filter((n) => visibility.shows(n))
           .map((n) => n.name),
       ].map(referenceKey),
     );

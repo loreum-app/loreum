@@ -92,6 +92,7 @@ export type Table =
   | "loreArticle"
   | "loreArticleEntity"
   | "loreArticleTag"
+  | "textSection"
   | "plotline"
   | "work"
   | "chapter"
@@ -106,7 +107,8 @@ export type Table =
   | "quest"
   | "questNode"
   | "questNodeCharacter"
-  | "questPath";
+  | "questPath"
+  | "knowledgeGrant";
 
 export type TableRows = Partial<Record<Table, Row[]>>;
 
@@ -120,7 +122,7 @@ export interface PointerRestore {
   /** What the field holds right after the delete (null for ON DELETE SET NULL). */
   expect: string | null;
   /** Other fields a row must hold for the pointer to be put back. */
-  when?: Record<string, string>;
+  when?: Record<string, string | number | null>;
 }
 
 export interface RecordSnapshot {
@@ -180,6 +182,8 @@ const INSERT_ORDER: Table[] = [
   "loreArticle",
   "loreArticleEntity",
   "loreArticleTag",
+  // After every record whose text can hold a section.
+  "textSection",
   "plotline",
   "work",
   "chapter",
@@ -196,6 +200,8 @@ const INSERT_ORDER: Table[] = [
   "questNode",
   "questNodeCharacter",
   "questPath",
+  // After everything a grant can be about.
+  "knowledgeGrant",
 ];
 
 const TABLE_KEY: Record<Table, string[]> = {
@@ -227,6 +233,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   loreArticle: ["id"],
   loreArticleEntity: ["loreArticleId", "entityId"],
   loreArticleTag: ["loreArticleId", "tagId"],
+  textSection: ["id"],
   plotline: ["id"],
   work: ["id"],
   chapter: ["id"],
@@ -242,6 +249,7 @@ const TABLE_KEY: Record<Table, string[]> = {
   questNode: ["id"],
   questNodeCharacter: ["nodeId", "entityId"],
   questPath: ["id"],
+  knowledgeGrant: ["id"],
 };
 
 /** Tables whose rows hold a copy of their world's projectId. */
@@ -249,6 +257,7 @@ const WORLD_COPY_TABLES = new Set<Table>(WORLD_COPY_MODELS);
 
 /** [column, referenced table, referenced key column] for every foreign key. */
 const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
+  project: [["playersNowEventId", "timelineEvent", "id"]],
   character: [["entityId", "entity", "id"]],
   location: [
     ["entityId", "entity", "id"],
@@ -331,6 +340,11 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["loreArticleId", "loreArticle", "id"],
     ["tagId", "tag", "id"],
   ],
+  textSection: [
+    ["entityId", "entity", "id"],
+    ["loreArticleId", "loreArticle", "id"],
+    ["timelineEventId", "timelineEvent", "id"],
+  ],
   plotline: [["parentPlotlineId", "plotline", "id"]],
   plotPoint: [
     ["plotlineId", "plotline", "id"],
@@ -389,6 +403,20 @@ const FOREIGN_KEYS: Partial<Record<Table, [string, Table, string][]>> = {
     ["fromNodeId", "questNode", "id"],
     ["toNodeId", "questNode", "id"],
   ],
+  // Grants whose member or section is gone are left out of a restore first;
+  // see restorableGrants.
+  knowledgeGrant: [
+    ["entityId", "entity", "id"],
+    ["loreArticleId", "loreArticle", "id"],
+    ["timelineEventId", "timelineEvent", "id"],
+    ["eraId", "era", "id"],
+    ["relationshipId", "relationship", "id"],
+    ["entityNameId", "entityName", "id"],
+    ["entityStatusId", "entityStatus", "id"],
+    ["questId", "quest", "id"],
+    ["characterId", "entity", "id"],
+    ["fromEventId", "timelineEvent", "id"],
+  ],
 };
 
 // Nullable Json columns must be written as DbNull, not null.
@@ -426,6 +454,7 @@ const NOUN: Record<Table, [string, string]> = {
   loreArticle: ["lore article", "lore articles"],
   loreArticleEntity: ["lore article link", "lore article links"],
   loreArticleTag: ["lore tag link", "lore tag links"],
+  textSection: ["secret section", "secret sections"],
   plotline: ["plotline", "plotlines"],
   work: ["work", "works"],
   chapter: ["chapter", "chapters"],
@@ -441,6 +470,7 @@ const NOUN: Record<Table, [string, string]> = {
   questNode: ["quest card", "quest cards"],
   questNodeCharacter: ["quest card appearance", "quest card appearances"],
   questPath: ["quest path", "quest paths"],
+  knowledgeGrant: ["reveal", "reveals"],
 };
 
 const MAIN_TABLE: Record<LedgerModel, Table> = {
@@ -488,8 +518,63 @@ export function legacyMembershipSet(
   };
 }
 
-/** Join rows a record owns: an UPDATE reversal replaces the whole set. */
+/**
+ * The grants about a record: about the record itself, and about its other
+ * names, status changes, and secret sections. They belong to the record's
+ * history, so one undo chain covers what it says and who knows it.
+ */
+export function grantsAbout(
+  model: LedgerModel,
+  targetId: string,
+): Prisma.KnowledgeGrantWhereInput | null {
+  switch (model) {
+    case "Entity":
+      return {
+        OR: [
+          { entityId: targetId },
+          { entityName: { entityId: targetId } },
+          { entityStatus: { entityId: targetId } },
+          { section: { entityId: targetId } },
+        ],
+      };
+    case "LoreArticle":
+      return {
+        OR: [
+          { loreArticleId: targetId },
+          { section: { loreArticleId: targetId } },
+        ],
+      };
+    case "TimelineEvent":
+      return {
+        OR: [
+          { timelineEventId: targetId },
+          { section: { timelineEventId: targetId } },
+        ],
+      };
+    case "Era":
+      return { eraId: targetId };
+    case "Relationship":
+      return { relationshipId: targetId };
+    case "Quest":
+      return { questId: targetId };
+    default:
+      return null;
+  }
+}
+
+/** The rows a record owns: an UPDATE reversal replaces the whole set. */
 function ownedSets(
+  model: LedgerModel,
+  targetId: string,
+): Partial<Record<Table, Row>> {
+  const grants = grantsAbout(model, targetId);
+  return {
+    ...linkSets(model, targetId),
+    ...(grants && { knowledgeGrant: grants as Row }),
+  };
+}
+
+function linkSets(
   model: LedgerModel,
   targetId: string,
 ): Partial<Record<Table, Row>> {
@@ -500,6 +585,7 @@ function ownedSets(
         entityImage: { entityId: targetId },
         entityName: { entityId: targetId },
         entityStatus: { entityId: targetId },
+        textSection: { entityId: targetId },
         // History recorded before memberships were relationships stores an
         // organization's members as this set; see legacyMembershipSet.
         relationship: legacyMembershipSet(targetId),
@@ -508,9 +594,13 @@ function ownedSets(
       return {
         loreArticleEntity: { loreArticleId: targetId },
         loreArticleTag: { loreArticleId: targetId },
+        textSection: { loreArticleId: targetId },
       };
     case "TimelineEvent":
-      return { timelineEventEntity: { timelineEventId: targetId } };
+      return {
+        timelineEventEntity: { timelineEventId: targetId },
+        textSection: { timelineEventId: targetId },
+      };
     case "PlotPoint":
       return { plotPointEntity: { plotPointId: targetId } };
     case "Scene":
@@ -650,6 +740,33 @@ async function journeysArrivingAt(
   }));
 }
 
+/**
+ * The world's players' present, when it is the event about to be deleted.
+ * The delete copies the event's date in its place, so an undo links it to
+ * the event again only while that date is still what the world holds.
+ */
+async function playersNowAt(
+  tx: Tx,
+  projectId: string,
+  event: Row,
+): Promise<PointerRestore[]> {
+  const eventId = String(event.id);
+  const world = await tx.project.count({
+    where: { id: projectId, playersNowEventId: eventId },
+  });
+  if (!world) return [];
+  return [
+    {
+      table: "project",
+      keys: [projectId],
+      field: "playersNowEventId",
+      value: eventId,
+      expect: null,
+      when: copiedDates(event, PLAYERS_NOW_LINK) as PointerRestore["when"],
+    },
+  ];
+}
+
 // ── Capture, one function per model ───────────────────────────────────────
 
 type Captured = Omit<RecordSnapshot, "labels" | "model" | "targetId">;
@@ -662,8 +779,22 @@ const EXTENSION_TABLE: Record<string, Table> = {
   ITEM: "item",
 };
 
-/** The record's own rows: main row, 1:1 extension and the links it owns. */
+/** The record's own rows, and the grants about it. */
 async function captureOwnRows(
+  tx: Tx,
+  ref: RecordRef,
+): Promise<TableRows | null> {
+  const rows = await captureRecordRows(tx, ref);
+  const grants = rows && grantsAbout(ref.model, ref.targetId);
+  if (!grants) return rows;
+  return {
+    ...rows,
+    knowledgeGrant: await rowsWhere(tx, "knowledgeGrant", grants),
+  };
+}
+
+/** The main row, 1:1 extension and the links a record owns. */
+async function captureRecordRows(
   tx: Tx,
   ref: RecordRef,
 ): Promise<TableRows | null> {
@@ -688,6 +819,7 @@ async function captureOwnRows(
         entityImage: await rowsWhere(tx, "entityImage", { entityId: id }),
         entityName: await rowsWhere(tx, "entityName", { entityId: id }),
         entityStatus: await rowsWhere(tx, "entityStatus", { entityId: id }),
+        textSection: await rowsWhere(tx, "textSection", { entityId: id }),
       };
       const extension = EXTENSION_TABLE[String(entity.type)];
       if (extension) {
@@ -705,12 +837,16 @@ async function captureOwnRows(
         loreArticleTag: await rowsWhere(tx, "loreArticleTag", {
           loreArticleId: id,
         }),
+        textSection: await rowsWhere(tx, "textSection", { loreArticleId: id }),
       }));
     case "LoreCategory":
       return single("loreCategory", { id });
     case "TimelineEvent":
       return single("timelineEvent", { id }, async () => ({
         timelineEventEntity: await rowsWhere(tx, "timelineEventEntity", {
+          timelineEventId: id,
+        }),
+        textSection: await rowsWhere(tx, "textSection", {
           timelineEventId: id,
         }),
       }));
@@ -961,6 +1097,23 @@ async function captureDependents(
         questNodeCharacter: await rowsWhere(tx, "questNodeCharacter", {
           entityId: id,
         }),
+        // What the character knows, and who knows the relationships that go
+        // with the entity. Grants about the entity are its own rows; they are
+        // left out by id, because a NOT over nullable columns matches no row
+        // where one of them is null.
+        knowledgeGrant: await rowsWhere(tx, "knowledgeGrant", {
+          OR: [
+            { characterId: id },
+            {
+              relationship: {
+                OR: [{ sourceEntityId: id }, { targetEntityId: id }],
+              },
+            },
+          ],
+          id: {
+            notIn: (own.knowledgeGrant ?? []).map((row) => String(row.id)),
+          },
+        }),
       };
       return {
         cascade,
@@ -1006,6 +1159,8 @@ async function captureDependents(
           ...(await pointersTo(tx, "relationship", "startEventId", id)),
           ...(await pointersTo(tx, "relationship", "endEventId", id)),
           ...(await pointersTo(tx, "questNode", "timelineEventId", id)),
+          ...(await pointersTo(tx, "knowledgeGrant", "fromEventId", id)),
+          ...(await playersNowAt(tx, ref.projectId, own.timelineEvent![0]!)),
         ],
       };
     case "Era":
@@ -1153,6 +1308,8 @@ const NAME_SOURCE: Partial<Record<Table, [Table, string]>> = {
   conversation: ["conversation", "name"],
   quest: ["quest", "name"],
   questNode: ["questNode", "title"],
+  entityName: ["entityName", "name"],
+  entityStatus: ["entityStatus", "status"],
 };
 
 function eachTable(...groups: TableRows[]): Array<[Table, Row[]]> {
@@ -1192,6 +1349,21 @@ async function collectLabels(
     for (const row of found) {
       labels[String(row.id)] =
         (row[nameField] as string | null) ?? `Untitled ${NOUN[source][0]}`;
+    }
+  }
+  const memberIds = eachTable(captured.rows, captured.cascade).flatMap(
+    ([table, rows]) =>
+      table === "knowledgeGrant"
+        ? rows.flatMap((row) => (row.memberId ? [String(row.memberId)] : []))
+        : [],
+  );
+  if (memberIds.length) {
+    const members = await tx.worldMember.findMany({
+      where: { id: { in: memberIds } },
+      select: { id: true, user: { select: { name: true, username: true } } },
+    });
+    for (const { id, user } of members) {
+      labels[id] = user.name?.trim() || user.username;
     }
   }
   return labels;
@@ -1281,6 +1453,8 @@ function setView(
       return ["pins", pinEntryView(snapshot, row)];
     case "mapRoute":
       return ["routes", routeEntryView(snapshot, row)];
+    case "knowledgeGrant":
+      return ["knownBy", grantEntryView(snapshot, row)];
     case "sceneCharacter":
       return [
         "characters",
@@ -1387,6 +1561,36 @@ function periodPhrase(snapshot: RecordSnapshot, row: Row): string | null {
 }
 
 /**
+ * One grant for the history view, e.g. `to Kael from The Feast (overheard the
+ * duke)`, or `of the name Darth Vader to Kael` for a part of the record. The
+ * history says "Added reveal" before it.
+ */
+function grantEntryView(snapshot: RecordSnapshot, row: Row): string {
+  if (row.audience === undefined) return "";
+  const who =
+    row.audience === "ALL_PLAYERS"
+      ? "all players"
+      : labelOf(snapshot, row.characterId ?? row.memberId);
+  const what =
+    row.entityNameId != null
+      ? `of the name ${labelOf(snapshot, row.entityNameId)} `
+      : row.entityStatusId != null
+        ? `of the status ${labelOf(snapshot, row.entityStatusId)} `
+        : row.sectionId != null
+          ? "of a secret section "
+          : "";
+  const from =
+    row.fromEventId != null
+      ? labelOf(snapshot, row.fromEventId)
+      : (row.fromDate ??
+        row.fromDateValue ??
+        (row.fromSet ? "a deleted event" : null));
+  const since = from == null ? "" : ` from ${String(from)}`;
+  const note = row.note ? ` (${excerptOf(String(row.note))})` : "";
+  return `${what}to ${who}${since}${note}`;
+}
+
+/**
  * One status change for the history view, e.g. `Deceased at Battle of Endor
  * (secret)`. A change whose event was deleted shows the date it kept.
  */
@@ -1489,7 +1693,10 @@ export function viewOf(
         lists.set(entry[0], [...(lists.get(entry[0]) ?? []), entry[1]]);
       }
       const key = setView(snapshot, table, {})?.[0];
-      if (key && !lists.has(key)) lists.set(key, []);
+      // Most records have no grants, so none are left out of the view.
+      if (key && !lists.has(key) && table !== "knowledgeGrant") {
+        lists.set(key, []);
+      }
       continue;
     }
 
@@ -1517,6 +1724,9 @@ export function viewOf(
     );
   }
 
+  if (snapshot.rows.textSection?.length) {
+    Object.assign(view, sectionsView(snapshot.rows.textSection));
+  }
   if (snapshot.model === "Quest") {
     Object.assign(view, flowchartView(snapshot, parts));
   }
@@ -1538,6 +1748,21 @@ export function viewOf(
 
 function byRowId(a: Row, b: Row): number {
   return String(a.id).localeCompare(String(b.id));
+}
+
+/**
+ * The secret sections of a record's text for the history view, named by the
+ * start of their words, with digests that show a change past it. Ordered by
+ * id, so that an edit doesn't reorder them.
+ */
+function sectionsView(rows: Row[]): Row {
+  const sections = [...rows].sort(byRowId);
+  return {
+    sections: sections.map(
+      (row) => excerptOf(String(row.body)) || "(no text yet)",
+    ),
+    sectionTexts: sections.map((row) => textDigest(String(row.body))),
+  };
 }
 
 const NODE_KIND: Record<string, string> = {
@@ -1931,6 +2156,7 @@ const CLIENT_ID_TABLES = new Set<Table>([
   "conversationLine",
   "questNode",
   "questPath",
+  "textSection",
 ]);
 
 async function insertRows(
@@ -2019,6 +2245,52 @@ async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
 }
 
 /**
+ * The grants of a restore that can go back. A grant whose player has left
+ * since the change was recorded stays gone, even when they were invited
+ * again, and so does one about a section that no longer exists.
+ */
+async function restorableGrants(
+  tx: Tx,
+  toWrite: TableRows,
+  recordedAt: Date,
+): Promise<Row[]> {
+  const grants = toWrite.knowledgeGrant ?? [];
+  const idsOf = (column: string) => [
+    ...new Set(
+      grants.flatMap((row) => (row[column] ? [String(row[column])] : [])),
+    ),
+  ];
+  const memberIds = idsOf("memberId");
+  const members = memberIds.length
+    ? await tx.worldMember.findMany({
+        where: {
+          id: { in: memberIds },
+          status: { not: "REMOVED" },
+          OR: [{ rejoinedAt: null }, { rejoinedAt: { lte: recordedAt } }],
+        },
+        select: { id: true },
+      })
+    : [];
+  const sectionIds = idsOf("sectionId");
+  const sections = sectionIds.length
+    ? await tx.textSection.findMany({
+        where: { id: { in: sectionIds } },
+        select: { id: true },
+      })
+    : [];
+  const present = new Set(
+    [...members, ...sections, ...(toWrite.textSection ?? [])].map((row) =>
+      String(row.id),
+    ),
+  );
+  return grants.filter((row) =>
+    [row.memberId, row.sectionId].every(
+      (id) => id == null || present.has(String(id)),
+    ),
+  );
+}
+
+/**
  * A status change's, other name's, or relationship's link to a timeline
  * event.
  */
@@ -2026,13 +2298,35 @@ interface EventLink {
   field: string;
   date: string;
   dateValue: string;
-  /** The event the bound lost to a delete; see EntityStatus.detachedEventId. */
-  detached: string;
+  /**
+   * The event the bound lost to a delete; see EntityStatus.detachedEventId.
+   * Null where no column records it, and a pointer links the row again.
+   */
+  detached: string | null;
   /** The end of a period, which keeps an event's end date. */
   end: boolean;
 }
 
+/** The world's players' present; see Project.playersNowEventId. */
+const PLAYERS_NOW_LINK: EventLink = {
+  field: "playersNowEventId",
+  date: "playersNowDate",
+  dateValue: "playersNowValue",
+  detached: null,
+  end: false,
+};
+
 const EVENT_LINKS: Partial<Record<Table, EventLink[]>> = {
+  project: [PLAYERS_NOW_LINK],
+  knowledgeGrant: [
+    {
+      field: "fromEventId",
+      date: "fromDate",
+      dateValue: "fromDateValue",
+      detached: "fromDetachedEventId",
+      end: false,
+    },
+  ],
   entityStatus: [
     {
       field: "eventId",
@@ -2084,6 +2378,7 @@ const EVENT_LINK_SCOPE: Partial<Record<Table, (projectId: string) => Row>> = {
   entityStatus: (projectId) => ({ entity: { projectId } }),
   entityName: (projectId) => ({ entity: { projectId } }),
   relationship: (projectId) => ({ projectId }),
+  knowledgeGrant: (projectId) => ({ projectId }),
 };
 
 /** The date columns an event delete copies into a row linked by `link`. */
@@ -2124,7 +2419,8 @@ async function removedEvent(
 }
 
 /**
- * Status changes, other names, and relationships about to be restored,
+ * Status changes, other names, relationships, grants, and the players'
+ * present about to be restored,
  * linked to timeline events the way an event delete and its undo leave them,
  * so their events never block an undo:
  * - A row linked to an event that is gone keeps the event's date, taken from
@@ -2183,17 +2479,18 @@ async function reconcileEventLinks(
           if (await eventExists(eventId)) {
             // A marker left on a linked bound (by an older release) means
             // nothing; it is dropped.
-            row[link.detached] = null;
+            if (link.detached) row[link.detached] = null;
             continue;
           }
           const event = await removedEvent(tx, projectId, eventId);
           if (!event) continue;
           Object.assign(
             row,
-            { [link.field]: null, [link.detached]: eventId },
+            { [link.field]: null },
+            link.detached && { [link.detached]: eventId },
             copiedDates(event, link),
           );
-        } else {
+        } else if (link.detached) {
           const detached = row[link.detached];
           if (typeof detached === "string" && (await eventExists(detached))) {
             Object.assign(row, {
@@ -2209,12 +2506,19 @@ async function reconcileEventLinks(
   return out;
 }
 
+/** The history entry a snapshot is restored from. */
+interface RestoredEntry {
+  projectId: string;
+  createdAt: Date;
+}
+
 /** Reverses a DELETE: re-inserts the record and everything the delete removed. */
 export async function restoreDeleted(
   tx: Tx,
-  projectId: string,
+  entry: RestoredEntry,
   snapshot: RecordSnapshot,
 ): Promise<void> {
+  const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const mainRow = mainRowOf(snapshot);
   const existing = await db(tx, main).findMany({
@@ -2238,6 +2542,13 @@ export async function restoreDeleted(
       toWrite.entityFormerSlug,
     );
   }
+  if (toWrite.knowledgeGrant) {
+    toWrite.knowledgeGrant = await restorableGrants(
+      tx,
+      toWrite,
+      entry.createdAt,
+    );
+  }
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, snapshot.pointers);
   await assertNamesAvailable(tx, toWrite);
@@ -2245,10 +2556,10 @@ export async function restoreDeleted(
 
   // A pointer is put back only where the field still holds what the delete
   // left in it, so rows deleted since, or given another value by the author,
-  // stay as they are. Rows with event links (EVENT_LINKS) are relinked by
+  // stay as they are. Rows that record a detached event are relinked by
   // their detached-event marker below instead.
   for (const pointer of snapshot.pointers) {
-    if (EVENT_LINKS[pointer.table]) continue;
+    if (EVENT_LINK_SCOPE[pointer.table]) continue;
     const keyField = singleKey(pointer.table);
     await db(tx, pointer.table).updateMany({
       where: {
@@ -2265,8 +2576,8 @@ export async function restoreDeleted(
 }
 
 /**
- * Links every status change, other-name bound, and relationship bound of
- * the project that is still marked as detached from this event back to it,
+ * Links every status change, other-name bound, relationship bound, and grant
+ * of the project that is still marked as detached from this event back to it,
  * and clears the marker. This covers rows the event's delete detached and rows that were
  * restored detached later (an entity deleted before the event, then
  * restored), which the delete's pointers can't name. Rows the author moved
@@ -2278,9 +2589,12 @@ async function relinkDetached(
   eventId: string,
 ): Promise<void> {
   for (const [table, links] of Object.entries(EVENT_LINKS)) {
-    const scope = EVENT_LINK_SCOPE[table as Table];
-    if (!scope) throw new Error(`No project scope for ${table}'s event links`);
     for (const link of links ?? []) {
+      if (!link.detached) continue;
+      const scope = EVENT_LINK_SCOPE[table as Table];
+      if (!scope) {
+        throw new Error(`No project scope for ${table}'s event links`);
+      }
       await db(tx, table as Table).updateMany({
         where: {
           ...scope(projectId),
@@ -2300,23 +2614,35 @@ async function relinkDetached(
  * earlier state also has and writes them back in place, because deleting and
  * re-inserting them would delete their dependents too, such as the routes of
  * a map when only a pin was moved. A conversation's lines refer to each other
- * the same way.
+ * the same way, and who a secret section was granted to refers to it.
  */
 const RESTORED_IN_PLACE = new Set<Table>([
   "mapPlacement",
   "questNode",
   "conversationLine",
+  "textSection",
 ]);
 
 /** Reverses an UPDATE: writes the earlier rows back over the current ones. */
 export async function restoreUpdated(
   tx: Tx,
-  projectId: string,
+  entry: RestoredEntry,
   snapshot: RecordSnapshot,
 ): Promise<void> {
+  const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const toWrite = await reconcileEventLinks(tx, projectId, snapshot.rows);
+  const keptGrants = toWrite.knowledgeGrant
+    ? []
+    : await grantsToKeep(tx, snapshot, toWrite);
+  if (toWrite.knowledgeGrant) {
+    toWrite.knowledgeGrant = await restorableGrants(
+      tx,
+      toWrite,
+      entry.createdAt,
+    );
+  }
 
   await assertDependencies(tx, toWrite, snapshot.labels);
   await assertNoCycles(tx, toWrite, []);
@@ -2381,6 +2707,50 @@ export async function restoreUpdated(
       }
     }
   }
+  await insertRows(tx, projectId, {
+    knowledgeGrant: await stillAbout(tx, keptGrants),
+  });
+}
+
+/**
+ * The grants about an entity's other names and status changes, when an undo
+ * is about to write those rows again without changing who knows them:
+ * deleting a row to insert it again deletes its grants too.
+ */
+async function grantsToKeep(
+  tx: Tx,
+  snapshot: RecordSnapshot,
+  toWrite: TableRows,
+): Promise<Row[]> {
+  if (snapshot.model !== "Entity") return [];
+  const entityId = snapshot.targetId;
+  const rewritten = [
+    ...(toWrite.entityName ? [{ entityName: { entityId } }] : []),
+    ...(toWrite.entityStatus ? [{ entityStatus: { entityId } }] : []),
+  ];
+  return rewritten.length
+    ? rowsWhere(tx, "knowledgeGrant", { OR: rewritten })
+    : [];
+}
+
+/** The grants whose other name or status change exists. */
+async function stillAbout(tx: Tx, grants: Row[]): Promise<Row[]> {
+  if (!grants.length) return [];
+  const idsOf = (column: string) => ({
+    where: {
+      id: { in: grants.flatMap((r) => (r[column] ? [String(r[column])] : [])) },
+    },
+    select: { id: true },
+  });
+  const present = new Set(
+    [
+      ...(await tx.entityName.findMany(idsOf("entityNameId"))),
+      ...(await tx.entityStatus.findMany(idsOf("entityStatusId"))),
+    ].map((row) => row.id),
+  );
+  return grants.filter((row) =>
+    present.has(String(row.entityNameId ?? row.entityStatusId)),
+  );
 }
 
 /** What an update writes to put a row back: all but its key and timestamps. */
@@ -2518,6 +2888,10 @@ export async function deleteCreated(
     blockers.push(countPhrase(nouns, table, rows.length));
   }
   for (const pointer of current.pointers) {
+    if (pointer.field === PLAYERS_NOW_LINK.field) {
+      blockers.push("the players' present");
+      continue;
+    }
     blockers.push(
       `${countPhrase(nouns, pointer.table, pointer.keys.length)} that ${pointer.keys.length === 1 ? "refers" : "refer"} to it`,
     );
@@ -2549,6 +2923,60 @@ export interface StoredRestore extends RecordSnapshot {
    * rest, where one unknown table would fail its whole undo.
    */
   questLinks?: Pick<RecordSnapshot, "cascade" | "pointers">;
+  /**
+   * Grants, and links to the players' present, kept apart for the same
+   * reason: 0.14 has neither, and restores the rest without them.
+   */
+  knowledge?: Pick<RecordSnapshot, "rows" | "cascade" | "pointers">;
+}
+
+/** Moves what 0.14 can't read out of `rows`, `cascade`, and `pointers`. */
+function separateKnowledge(
+  snapshot: StoredRestore,
+  { isUpdate }: { isUpdate: boolean },
+): StoredRestore {
+  const { knowledgeGrant, ...rows } = snapshot.rows;
+  const { knowledgeGrant: others, ...cascade } = snapshot.cascade;
+  const isKnowledge = (pointer: PointerRestore) =>
+    pointer.table === "knowledgeGrant" ||
+    pointer.field === PLAYERS_NOW_LINK.field;
+  const pointers = snapshot.pointers.filter(isKnowledge);
+  // An update's empty list says that its undo removes the grants it added.
+  const own = isUpdate || knowledgeGrant?.length ? knowledgeGrant : undefined;
+  if (!own && !others?.length && !pointers.length) {
+    return { ...snapshot, rows, cascade };
+  }
+  return {
+    ...snapshot,
+    rows,
+    cascade,
+    pointers: snapshot.pointers.filter((pointer) => !isKnowledge(pointer)),
+    knowledge: {
+      rows: own ? { knowledgeGrant: own } : {},
+      cascade: others?.length ? { knowledgeGrant: others } : {},
+      pointers,
+    },
+  };
+}
+
+/**
+ * Leaves the players' present out of a world's earlier settings where the
+ * change didn't move it, because 0.14 can't write a row that names it.
+ */
+function withoutUnmovedPlayersNow(
+  snapshot: RecordSnapshot,
+  after: RecordSnapshot | null,
+): RecordSnapshot {
+  const world = snapshot.rows.project?.[0];
+  const now = after?.rows.project?.[0];
+  if (snapshot.model !== "Project" || !world || !now) return snapshot;
+  const { field, date, dateValue } = PLAYERS_NOW_LINK;
+  const columns = ["playersNowSet", field, date, dateValue];
+  if (columns.some((column) => world[column] !== now[column])) return snapshot;
+  const row = Object.fromEntries(
+    Object.entries(world).filter(([column]) => !columns.includes(column)),
+  );
+  return { ...snapshot, rows: { ...snapshot.rows, project: [row] } };
 }
 
 const QUEST_TABLES: ReadonlySet<Table> = new Set([
@@ -2656,7 +3084,12 @@ export function compactForStorage(
 ): StoredRestore {
   // Outline rows are lists of ids and positions; the view holds only names.
   if (!view || isOutlineModel(full.model)) return full;
-  const snapshot = separateQuestLinks(withoutUnneededFormat(full, after));
+  const snapshot = separateKnowledge(
+    separateQuestLinks(
+      withoutUnmovedPlayersNow(withoutUnneededFormat(full, after), after),
+    ),
+    { isUpdate: after !== null },
+  );
   const sets = ownedSets(snapshot.model, snapshot.targetId);
   const rows: TableRows = {};
   const fromView: Partial<Record<Table, string[]>> = {};
@@ -2686,8 +3119,8 @@ export function expandStored(
   stored: StoredRestore,
   view: Row | null,
 ): RecordSnapshot {
-  const { fromView = {}, questLinks, ...snapshot } = stored;
-  const rows: TableRows = { ...stored.rows };
+  const { fromView = {}, questLinks, knowledge, ...snapshot } = stored;
+  const rows: TableRows = { ...stored.rows, ...knowledge?.rows };
   for (const [name, fields] of Object.entries(fromView)) {
     const table = name as Table;
     const row = { ...rows[table]![0] };
@@ -2702,9 +3135,17 @@ export function expandStored(
   return {
     ...snapshot,
     rows,
-    ...(questLinks && {
-      cascade: { ...snapshot.cascade, ...questLinks.cascade },
-      pointers: [...snapshot.pointers, ...questLinks.pointers],
+    ...((questLinks || knowledge) && {
+      cascade: {
+        ...snapshot.cascade,
+        ...questLinks?.cascade,
+        ...knowledge?.cascade,
+      },
+      pointers: [
+        ...snapshot.pointers,
+        ...(questLinks?.pointers ?? []),
+        ...(knowledge?.pointers ?? []),
+      ],
     }),
   };
 }

@@ -1,4 +1,5 @@
 import type { Tx } from "../audit/record-snapshot";
+import { withoutMarkers } from "../sections/section-text";
 import type { Visibility } from "../world-access/visibility";
 
 /**
@@ -30,7 +31,8 @@ const ENTITY_TEXT = [
  * as a gallery picture or profile image of an entity, a map's picture, or
  * an inline picture (`image:<id>`) in text they may read. An image used
  * only by hidden records, or by nothing yet, stays with the authors, so a
- * secret record's pictures can't be opened by id.
+ * secret record's pictures can't be opened by id. A picture in a secret
+ * section counts for the readers who may see the section.
  *
  * A mention is the id anywhere in the text, whatever surrounds it. A
  * player's save is checked with the same substring rule
@@ -67,6 +69,7 @@ export async function visiblePictureIds(
     plots,
     points,
     quests,
+    sections,
   ] = await Promise.all([
     db.entityImage.findMany({
       where: { imageId: { in: ids }, entity: { projectId, ...entity } },
@@ -165,6 +168,7 @@ export async function visiblePictureIds(
           },
           select: { summary: true },
         }),
+    reader.sectionsNow(reader.granted, { mentioning: ids, db }),
   ]);
 
   const visible = new Set<string>([
@@ -184,9 +188,11 @@ export async function visiblePictureIds(
     ...plots.flatMap((row) => [row.description, row.thematicStatement]),
     ...points.map((row) => row.description),
     ...quests.map((row) => row.summary),
+    ...sections.map((section) => section.body),
   ];
-  for (const text of texts) {
-    if (!text) continue;
+  for (const stored of texts) {
+    if (!stored) continue;
+    const text = withoutMarkers(stored);
     for (const id of ids) if (text.includes(id)) visible.add(id);
   }
   return visible;

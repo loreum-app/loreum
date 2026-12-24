@@ -18,7 +18,15 @@ import { EntityStatusDto, EntityStatusesPatchDto } from "./entity-status.dto";
 import { MAX_ENTITY_STATUSES } from "../entity-statuses";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import {
+  SecretSectionDto,
+  SecretSections,
+} from "../../sections/dto/secret-section.dto";
 import type { RelabelInput, UpdateEntityRequest } from "@loreum/types";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 class CharacterFieldsDto {
   /** Deprecated: use the entity's `statuses`. Still accepted. */
@@ -125,6 +133,23 @@ export class UpdateEntityDto implements UpdateEntityRequest {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({
+    type: "object",
+    additionalProperties: { type: "string" },
+    description:
+      'Players only: the text the API returned for each of summary, description, backstory, and secrets that this request sends, with "" for an empty one. When the player would read another text now, nothing is saved and the response is 409.',
+    example: { description: "A sailor." },
+  })
+  @IsOptional()
+  @IsObject()
+  shownTexts?: Record<string, string>;
+
+  @SecretSections()
+  sections?: SecretSectionDto[];
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -25,3 +25,5 @@ export * from "./members";
 export * from "./comments";
 export * from "./notes";
 export * from "./quests";
+export * from "./knowledge";
+export * from "./sections";

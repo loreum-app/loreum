@@ -117,12 +117,15 @@ const SECRET_PATTERNS: [RegExp, string][] = [
 
 /**
  * Secrets carried in a path: the token of an invite link (/invite/<token> on
- * the site, /v1/invites/<token> on the API), and any Loreum credential, all
- * of which start with "lrm" and an underscore (see oauth/tokens.ts).
+ * the site, /v1/invites/<token> on the API) or of an email's unsubscribe
+ * link (/unsubscribe/<token> on both), and any Loreum credential, all of
+ * which start with "lrm" and an underscore (see oauth/tokens.ts). An
+ * unsubscribe token has parts joined by dots, with its signature last. A
+ * route's own placeholder, such as /invite/[token], is kept.
  */
 const PATH_SECRET_PATTERNS: [RegExp, string][] = [
-  [/(\/invites?\/)[^/?#\s"'<>]+/gi, "$1[redacted]"],
-  [/\blrm[a-z]?_[A-Za-z0-9_-]+/g, "[redacted]"],
+  [/(\/(?:invites?|unsubscribe)\/)(?!\[|%5B)[^/?#\s"'<>]+/gi, "$1[redacted]"],
+  [/lrm[a-z]?_[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g, "[redacted]"],
 ];
 
 /** A path or URL with the secrets it carries in its path replaced. */
@@ -131,6 +134,16 @@ export function redactPath(url: string): string {
     (result, [pattern, replacement]) => result.replace(pattern, replacement),
     url,
   );
+}
+
+/** A copy of plain data with redactPath applied to every string in it. */
+function redactPathsIn<T>(data: T): T {
+  if (typeof data === "string") return redactPath(data) as T;
+  if (Array.isArray(data)) return data.map(redactPathsIn) as T;
+  if (data === null || typeof data !== "object") return data;
+  return Object.fromEntries(
+    Object.entries(data).map(([name, value]) => [name, redactPathsIn(value)]),
+  ) as T;
 }
 
 /** An absolute URL, which may carry a secret in its path or query. */
@@ -248,7 +261,13 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
     if (exception.value) exception.value = redactSecrets(exception.value);
   }
   if (event.breadcrumbs) {
-    event.breadcrumbs = event.breadcrumbs.map(scrubBreadcrumb);
+    event.breadcrumbs = redactPathsIn(event.breadcrumbs.map(scrubBreadcrumb));
+  }
+  // The SDK puts the page's path in a context (nextjs.request_path) and, for
+  // an error without a script address, in a stack frame's file name.
+  for (const part of ["exception", "contexts", "tags", "extra"] as const) {
+    if (event[part])
+      Object.assign(event, { [part]: redactPathsIn(event[part]) });
   }
   return event;
 }

@@ -15,6 +15,13 @@ import {
   TableRow,
 } from "@tiptap/extension-table";
 import { formatReference, parseReferences } from "@loreum/references";
+import {
+  MISSING_SECTION,
+  MissingSection,
+  SECTION,
+  SecretSection,
+  SecretSectionEditing,
+} from "./secret-sections";
 
 /*
  * The document model of the rich text editor. Everything here has a Markdown
@@ -241,10 +248,26 @@ const MarkdownDetails = Extension.create({
 const MarkdownTableCell = TableCell.extend({ content: "paragraph" });
 const MarkdownTableHeader = TableHeader.extend({ content: "paragraph" });
 
-/** The extensions that define the document; the editor adds UI behaviour on top. */
-export function documentExtensions(): AnyExtension[] {
+// Sections stand only at the top level of a text, so nothing can nest them.
+const SectionedDocument = Node.create({
+  name: "doc",
+  topNode: true,
+  content: `(block | ${SECTION} | ${MISSING_SECTION})+`,
+});
+
+/**
+ * The extensions that define the document; the editor adds UI behaviour on
+ * top. `sections` is for a field that can hold secret sections.
+ */
+export function documentExtensions({
+  sections = false,
+}: { sections?: boolean } = {}): AnyExtension[] {
   return [
+    ...(sections
+      ? [SectionedDocument, SecretSection, MissingSection, SecretSectionEditing]
+      : []),
     StarterKit.configure({
+      ...(sections ? { document: false } : {}),
       // Markdown has no underline, and code may sit inside bold or a link.
       underline: false,
       code: false,

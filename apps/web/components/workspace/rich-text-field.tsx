@@ -1,5 +1,6 @@
 "use client";
 
+import type { DraftSection } from "@/lib/text-sections";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 
 /** The editor with the [[ link hint, for a section's form. */
@@ -9,6 +10,7 @@ export function RichTextField({
   label,
   value,
   onChange,
+  sections,
   rows,
   placeholder,
 }: {
@@ -17,7 +19,9 @@ export function RichTextField({
   id?: string;
   label: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, sections: DraftSection[]) => void;
+  /** For a field that can hold secret sections. */
+  sections?: readonly DraftSection[] | null;
   rows?: number;
   placeholder?: string;
 }) {
@@ -29,6 +33,7 @@ export function RichTextField({
         aria-label={id ? undefined : label}
         value={value}
         onValueChange={onChange}
+        sections={sections}
         rows={rows}
         placeholder={placeholder}
       />

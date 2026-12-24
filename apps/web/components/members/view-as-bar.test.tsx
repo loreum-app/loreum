@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -17,6 +17,18 @@ function UnsavedText() {
   useUnsavedChangesGuard(true);
   return null;
 }
+
+const FEAST = { id: "feast", name: "The Feast", date: "Year 12" };
+
+beforeEach(() => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path.endsWith("/timeline") ? [FEAST] : undefined,
+  );
+});
+
+/** The requests apart from the one for the events to choose from. */
+const otherCalls = () =>
+  vi.mocked(api).mock.calls.filter(([path]) => !path.endsWith("/timeline"));
 
 afterEach(() => {
   sessionStorage.clear();
@@ -78,13 +90,13 @@ describe("ViewAsBar", () => {
 
     await waitFor(() => expect(assign).toHaveBeenCalled());
     expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBeNull();
-    expect(vi.mocked(api).mock.calls).toEqual([
+    expect(otherCalls()).toEqual([
       [
         "/projects/saltmere/members/preview",
         {
           method: "DELETE",
           // Without the preview, or the API would refuse it.
-          headers: { [VIEW_AS_HEADER]: "" },
+          headers: { [VIEW_AS_HEADER]: "", "x-loreum-view-as-at": "" },
           signal: expect.any(AbortSignal),
         },
       ],
@@ -96,13 +108,13 @@ describe("ViewAsBar", () => {
     vi.stubGlobal("location", { ...window.location, assign });
     sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
     let answer = () => {};
+    render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
     vi.mocked(api).mockImplementationOnce(
       () =>
         new Promise<undefined>(
           (resolve) => (answer = () => resolve(undefined)),
         ),
     );
-    render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe(
@@ -134,8 +146,60 @@ describe("ViewAsBar", () => {
     expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe(
       "member-mira",
     );
-    expect(api).not.toHaveBeenCalled();
+    expect(otherCalls()).toEqual([]);
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  const point = (name: string | RegExp) =>
+    screen.findByRole("button", { name });
+
+  it("loads the world afresh at the chosen event", async () => {
+    vi.stubGlobal("location", { ...window.location, assign });
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+    render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
+
+    fireEvent.click(await point("View the world at"));
+    fireEvent.click(await point(/^The Feast/));
+
+    await waitFor(() =>
+      expect(assign.mock.calls).toEqual([["/projects/saltmere"]]),
+    );
+    expect(sessionStorage.getItem("loreum:view-as-at:saltmere")).toBe("feast");
+    // The author may choose an event the player can't see.
+    expect(vi.mocked(api).mock.calls[0]).toEqual([
+      "/projects/saltmere/timeline",
+      { headers: { [VIEW_AS_HEADER]: "", "x-loreum-view-as-at": "" } },
+    ]);
+  });
+
+  it("goes back to the players' present when the event is cleared", async () => {
+    vi.stubGlobal("location", { ...window.location, assign });
+    sessionStorage.setItem("loreum:view-as:saltmere", "member-mira");
+    sessionStorage.setItem("loreum:view-as-at:saltmere", "feast");
+    render(<ViewAsBar projectSlug="saltmere" membership={previewOf([KAEL])} />);
+
+    fireEvent.click(await point("View the world at"));
+    fireEvent.click(await point("The players' present"));
+
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(sessionStorage.getItem("loreum:view-as-at:saltmere")).toBeNull();
+    expect(sessionStorage.getItem("loreum:view-as:saltmere")).toBe(
+      "member-mira",
+    );
+  });
+
+  it("offers no point in the story outside a tabletop world", () => {
+    const preview = previewOf([]);
+    render(
+      <ViewAsBar
+        projectSlug="saltmere"
+        membership={{ ...preview, world: { ...preview.world, kind: "STORY" } }}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: /View the world at/ }),
+    ).toBeNull();
   });
 
   it("shows nothing for a member's own view of the world", () => {

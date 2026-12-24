@@ -2,6 +2,7 @@ import { formerNameIsSecret } from "@loreum/references";
 import type { FormerSlug } from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
+import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
 
 /*
  * Addresses that lead to an entity besides its current slug.
@@ -24,14 +25,15 @@ import { slugify } from "../common/utils/slug";
 
 /**
  * The id of the entity a slug leads to in a project, or null when it leads to
- * none. `includeSecretNames` is for the world's owner and their AI; the
- * public wiki passes false.
+ * none. `includeSecretNames` says which secret names count: all of them for
+ * the world's authors and their AI, none for the public wiki, and those
+ * revealed to them for a player.
  */
 export async function resolveEntitySlug(
   db: Tx,
   projectId: string,
   slug: string,
-  { includeSecretNames }: { includeSecretNames: boolean },
+  { includeSecretNames }: { includeSecretNames: SecretsShown },
 ): Promise<string | null> {
   const current = await db.entity.findUnique({
     where: { projectId_slug: { projectId, slug } },
@@ -39,6 +41,8 @@ export async function resolveEntitySlug(
   });
   if (current) return current.id;
 
+  const revealed =
+    typeof includeSecretNames === "boolean" ? [] : [...includeSecretNames];
   const former = await db.entityFormerSlug.findUnique({
     where: { projectId_slug: { projectId, slug } },
     select: {
@@ -46,12 +50,18 @@ export async function resolveEntitySlug(
       name: true,
       entity: {
         select: {
-          names: { where: { secret: true }, select: { name: true } },
+          names: {
+            where: { secret: true, id: { notIn: revealed } },
+            select: { name: true },
+          },
         },
       },
     },
   });
-  if (former && (includeSecretNames || !formerSlugIsSecret(slug, former))) {
+  if (
+    former &&
+    (includeSecretNames === true || !formerSlugIsSecret(slug, former))
+  ) {
     return former.entityId;
   }
 
@@ -59,7 +69,7 @@ export async function resolveEntitySlug(
     where: {
       slug,
       entity: { projectId },
-      ...(includeSecretNames ? {} : { secret: false }),
+      ...secretRowsWhere(includeSecretNames),
     },
     distinct: ["entityId"],
     take: 2,

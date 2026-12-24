@@ -130,6 +130,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
         "entity_types",
         "gallery",
         "maps",
+        "knowledge",
         "world",
         "delete",
       ]);

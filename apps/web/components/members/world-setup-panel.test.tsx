@@ -92,7 +92,14 @@ function serve(
       return { members: [MIRA], invites: [] };
     }
     if (path === "/projects/saltmere/timeline-config") {
-      return { publicUntilDate: null, publicUntilValue: null };
+      return {
+        timelineMode: "standard",
+        publicUntilDate: null,
+        publicUntilValue: null,
+      };
+    }
+    if (path === "/projects/saltmere/timeline") {
+      return [{ id: "feast", name: "The Feast", date: "0012-03-01" }];
     }
     throw new Error(`unexpected request ${path}`);
   });
@@ -316,6 +323,129 @@ describe("WorldSetupPanel", () => {
       { method: "PATCH", body: JSON.stringify({ connectAi: true }) },
     );
   });
+
+  /** Sets what kind of point the players have reached, such as "Event". */
+  async function chooseReached(kind: string) {
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "The players have reached kind" }),
+    );
+    const option = await screen.findByRole("option", { name: kind });
+    // The list takes a mouse click only when it began on the option.
+    fireEvent.pointerDown(option);
+    fireEvent.click(option);
+  }
+
+  it("saves the event the players have reached, and clears it again", async () => {
+    const sent: unknown[] = [];
+    serve({ "/projects/saltmere/players-now": (body) => void sent.push(body) });
+    render(<Setup world={{}} admin />);
+
+    await chooseReached("Event");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose an event" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^The Feast/ }));
+    await waitFor(() => expect(sent).toEqual([{ eventId: "feast" }]));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "The players have reached kind" }),
+      ).toBeEnabled(),
+    );
+    await chooseReached("Not set");
+    await waitFor(() =>
+      expect(sent).toEqual([{ eventId: "feast" }, { eventId: null }]),
+    );
+  });
+
+  it("saves a date the players have reached only with its button", async () => {
+    const sent: unknown[] = [];
+    serve({ "/projects/saltmere/players-now": (body) => void sent.push(body) });
+    render(<Setup world={{}} admin />);
+
+    await chooseReached("Date");
+    const date = await screen.findByRole("textbox", {
+      name: "The players have reached date",
+    });
+    await waitFor(() => expect(date).toBeEnabled());
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "The players have reached date" }),
+      { target: { value: "2026-03-01" } },
+    );
+    fireEvent.blur(
+      screen.getByRole("textbox", { name: "The players have reached date" }),
+    );
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Set date" }));
+
+    await waitFor(() => expect(sent).toEqual([{ date: "2026-03-01" }]));
+  });
+
+  it("keeps the chosen event when saving it fails", async () => {
+    serve({
+      "/projects/saltmere/players-now": () => {
+        throw new ApiError(500, null, "Try later");
+      },
+    });
+    render(<Setup world={{}} admin />);
+
+    await chooseReached("Event");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose an event" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^The Feast/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't save the players' present: Try later",
+    );
+    expect(
+      screen.getByRole("button", { name: "The Feast" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says when the event the players had reached was deleted, until it is cleared", async () => {
+    const sent: unknown[] = [];
+    serve({ "/projects/saltmere/players-now": (body) => void sent.push(body) });
+    render(
+      <Setup
+        world={{
+          playersNowSet: true,
+          playersNowEventId: null,
+          playersNowDate: null,
+          playersNowValue: null,
+        }}
+        admin
+      />,
+    );
+
+    expect(
+      await screen.findByText(/event the players had reached was deleted/),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Clear the players' present" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/event the players had reached was deleted/),
+      ).toBeNull(),
+    );
+    expect(sent).toEqual([{ eventId: null }]);
+  });
+
+  it.each(["STORY", "VIDEO_GAME"] as const)(
+    "has no players' present in a %s world",
+    async (kind) => {
+      serve();
+      render(<Setup world={{ kind }} admin />);
+      await switches();
+
+      expect(screen.queryByText("Players' present")).toBeNull();
+    },
+  );
 
   it("lets a GM without admin rights change only the wiki's sheets", async () => {
     serve();

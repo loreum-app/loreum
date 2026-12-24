@@ -85,6 +85,8 @@ export function CreateEraDialog({
           <div className="mt-4">
             <EraFormFields
               idPrefix="new-era"
+              projectSlug={projectSlug}
+              eraId={null}
               values={form.values}
               onChange={form.set}
               config={config}

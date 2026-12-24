@@ -8,6 +8,8 @@ import type {
   LoreArticleSummary,
   LoreInfoboxField,
   TimelineEvent,
+  SecretSection,
+  SecretSectionInput,
 } from "@loreum/types";
 import { Boxes, X } from "lucide-react";
 import { Button } from "@loreum/ui/button";
@@ -16,6 +18,11 @@ import { Label } from "@loreum/ui/label";
 import { api, ApiError } from "@/lib/api";
 import { appHrefForEntity } from "@/lib/references";
 import { selfAndDescendants } from "@/lib/lore-tree";
+import {
+  sectionedText,
+  sectionsToSave,
+  upgradeTextDraft,
+} from "@/lib/text-sections";
 import { CategoryPicker } from "@/components/lore/category-picker";
 import { usePickerCreate } from "@/components/dialogs/picker-create-dialog";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
@@ -313,23 +320,31 @@ function OptionalPicker({
 export function ArticleTextSection({
   projectSlug,
   content,
+  secretSections,
   draftKey,
   onSave,
   children,
 }: {
   projectSlug: string;
   content: string;
+  /** The article's secret sections as the API sent them. */
+  secretSections: readonly SecretSection[] | undefined;
   /** From sectionDraftKey. */
   draftKey: string;
-  /** Receives the trimmed text. */
-  onSave: (content: string) => Promise<void>;
+  /** Receives the trimmed text, and its sections to spread into the save. */
+  onSave: (
+    content: string,
+    sections: { sections?: SecretSectionInput[] },
+  ) => Promise<void>;
   /** The read view. */
   children: React.ReactNode;
 }) {
   const section = useSectionEdit({
     draftKey,
-    initial: content,
-    onSave: (edited) => onSave(edited.trim()),
+    initial: sectionedText(content, secretSections),
+    upgradeDraft: upgradeTextDraft,
+    onSave: (edited) =>
+      onSave(edited.text.trim(), sectionsToSave("content", edited)),
   });
 
   return (
@@ -350,8 +365,15 @@ export function ArticleTextSection({
             <ReferenceTextarea
               projectSlug={projectSlug}
               id="lore-content"
-              value={section.values}
-              onValueChange={section.setValues}
+              value={section.values.text}
+              sections={section.values.sections}
+              onValueChange={(text, sections) =>
+                section.setValues((current) => ({
+                  ...current,
+                  text,
+                  sections: current.sections && sections,
+                }))
+              }
               className="min-h-[480px]"
             />
           </div>

@@ -11,10 +11,18 @@ import {
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import {
+  SecretSectionDto,
+  SecretSections,
+} from "../../sections/dto/secret-section.dto";
 import { PROSE_MAX } from "../../common/prose-limits";
 import { CATEGORY_NAME_MAX } from "./lore-category.dto";
 import { INFOBOX_LIMITS, LoreInfoboxFieldDto } from "./lore-infobox-field.dto";
 import type { UpdateLoreArticleRequest } from "@loreum/types";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
   @ApiPropertyOptional()
@@ -29,6 +37,12 @@ export class UpdateLoreArticleDto implements UpdateLoreArticleRequest {
   @MinLength(1)
   @MaxLength(PROSE_MAX)
   content?: string;
+
+  @SecretSections()
+  sections?: SecretSectionDto[];
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 
   @ApiPropertyOptional({
     example: "Artifacts",

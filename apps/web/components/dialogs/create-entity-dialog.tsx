@@ -13,6 +13,7 @@ import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
 import { useCustomTypes } from "@/lib/custom-types-context";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
+import { EMPTY_SECTIONED_TEXT, sectionsToCreate } from "@/lib/text-sections";
 import {
   isEmptyFieldValue,
   missingRequiredFields,
@@ -20,7 +21,8 @@ import {
   type FieldValues,
 } from "@/lib/field-values";
 import { Button } from "@loreum/ui/button";
-import { SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { knowledgeToSave, KNOWN_TO_EVERYONE } from "@/lib/knowledge";
 import {
   Dialog,
   DialogContent,
@@ -90,10 +92,10 @@ export function CreateEntityDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(EMPTY_SECTIONED_TEXT);
   const [secrets, setSecrets] = useState("");
-  const [notes, setNotes] = useState("");
-  const [secret, setSecret] = useState(false);
+  const [notes, setNotes] = useState(EMPTY_SECTIONED_TEXT);
+  const [knowledge, setKnowledge] = useState(KNOWN_TO_EVERYONE);
 
   // Custom type fields, when creating an item of a type that has them;
   // required ones are asked for up front.
@@ -152,11 +154,11 @@ export function CreateEntityDialog({
     setLocCondition("");
     setOrgTerritory("");
     setOrgIdeology("");
-    setDescription("");
+    setDescription(EMPTY_SECTIONED_TEXT);
     setSecrets("");
-    setNotes("");
+    setNotes(EMPTY_SECTIONED_TEXT);
     setItemValues({});
-    setSecret(false);
+    setKnowledge(KNOWN_TO_EVERYONE);
     setShowMore(false);
     setError(null);
   };
@@ -164,12 +166,13 @@ export function CreateEntityDialog({
   const dirty =
     name !== (initialName ?? "") ||
     type !== (defaultType ?? "CHARACTER") ||
-    secret ||
+    knowledge.secret ||
+    knowledge.grants !== null ||
     [
       summary,
-      description,
+      description.text,
       secrets,
-      notes,
+      notes.text,
       charSpecies,
       charAge,
       charRole,
@@ -205,10 +208,12 @@ export function CreateEntityDialog({
       type,
       name: name.trim(),
       summary: summary.trim() || undefined,
-      description: description.trim() || undefined,
+      description: description.text.trim() || undefined,
       secrets: secrets.trim() || undefined,
-      notes: notes.trim() || undefined,
-      secret,
+      notes: notes.text.trim() || undefined,
+      ...sectionsToCreate({ description, notes }),
+      secret: knowledge.secret,
+      ...knowledgeToSave(knowledge.grants),
     };
 
     if (type === "CHARACTER") {
@@ -351,8 +356,15 @@ export function CreateEntityDialog({
                   <ReferenceTextarea
                     projectSlug={projectSlug}
                     id="ent-desc"
-                    value={description}
-                    onValueChange={(value) => setDescription(value)}
+                    value={description.text}
+                    sections={description.sections}
+                    onValueChange={(text, sections) =>
+                      setDescription((current) => ({
+                        ...current,
+                        text,
+                        sections,
+                      }))
+                    }
                     placeholder="Detailed description..."
                     rows={3}
                   />
@@ -373,8 +385,11 @@ export function CreateEntityDialog({
                   <ReferenceTextarea
                     projectSlug={projectSlug}
                     id="ent-notes"
-                    value={notes}
-                    onValueChange={(value) => setNotes(value)}
+                    value={notes.text}
+                    sections={notes.sections}
+                    onValueChange={(text, sections) =>
+                      setNotes((current) => ({ ...current, text, sections }))
+                    }
                     placeholder="Personal notes..."
                     rows={2}
                   />
@@ -469,10 +484,13 @@ export function CreateEntityDialog({
               </div>
             )}
 
-            <SecretSwitch
+            <WhoKnows
               id="entity-secret"
-              checked={secret}
-              onCheckedChange={setSecret}
+              projectSlug={projectSlug}
+              kind="entity"
+              recordId={null}
+              value={knowledge}
+              onChange={setKnowledge}
             />
 
             {error && <p className="text-sm text-destructive">{error}</p>}

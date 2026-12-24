@@ -20,17 +20,17 @@ import {
   boundInput,
   type BoundDraft,
 } from "@/components/workspace/period-bound-field";
-import { SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 
 /** A relationship's editable fields as the create and edit dialogs hold them. */
-export interface RelationshipDraft {
+export interface RelationshipDraft extends KnowledgeDraft {
   label: string;
   targetLabel: string;
   kind: RelationshipKind;
   description: string;
   start: BoundDraft;
   end: BoundDraft;
-  secret: boolean;
 }
 
 /** One end of the relationship, as the fields need it for suggestions. */
@@ -120,7 +120,14 @@ export function relationshipBody(
   mode: TimelineMode,
 ): Pick<
   CreateRelationshipRequest,
-  "label" | "targetLabel" | "kind" | "description" | "start" | "end" | "secret"
+  | "label"
+  | "targetLabel"
+  | "kind"
+  | "description"
+  | "start"
+  | "end"
+  | "secret"
+  | "knowledge"
 > {
   return {
     label: draft.label.trim(),
@@ -130,12 +137,13 @@ export function relationshipBody(
     start: boundInput(draft.start, mode),
     end: boundInput(draft.end, mode),
     secret: draft.secret,
+    ...knowledgeToSave(draft.grants),
   };
 }
 
 /**
  * The fields both relationship dialogs share: each side's label, the
- * membership switch, the period, the description, and the secret switch.
+ * membership switch, the period, the description, and who knows it.
  *
  * Each label is chosen in a combobox that suggests the pair table's words
  * and takes any typed text with its "Use" row. When the author commits a
@@ -151,6 +159,8 @@ export function relationshipBody(
  * check it when a pre-fill gives both sides the same word ("Married to").
  */
 export function RelationshipFields({
+  projectSlug,
+  relationshipId,
   draft,
   onChange,
   source,
@@ -160,6 +170,9 @@ export function RelationshipFields({
   calendar,
   membershipUnavailable,
 }: {
+  projectSlug: string;
+  /** Null for a new relationship. */
+  relationshipId: string | null;
   draft: RelationshipDraft;
   onChange: (patch: Partial<RelationshipDraft>) => void;
   source: RelationshipParty | null;
@@ -398,10 +411,13 @@ export function RelationshipFields({
           rows={3}
         />
       </div>
-      <SecretSwitch
+      <WhoKnows
         id={`${id}-secret`}
-        checked={draft.secret}
-        onCheckedChange={(secret) => onChange({ secret })}
+        projectSlug={projectSlug}
+        kind="relationship"
+        recordId={relationshipId}
+        value={draft}
+        onChange={({ secret, grants }) => onChange({ secret, grants })}
       />
     </div>
   );

@@ -7,6 +7,19 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.15.0",
+    date: "December 2026",
+    title: "Who knows what, secret sections, and email notifications",
+    highlights: [
+      "Say which characters know a secret and from which event, and their players see it from then on",
+      "Prepare reveals that start when your players reach an event",
+      "Mark part of a text as a secret section that only the people you choose can read",
+      "View your world as a player at any point in the story",
+      "See everything a character knows on their page",
+      "Get emails about comments, replies, shared records, and changes, and choose what each world sends you",
+    ],
+  },
+  {
     version: "0.14.0",
     date: "December 2026",
     title: "Quests, conversations, and works of every format",

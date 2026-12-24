@@ -13,6 +13,7 @@ import {
   periodOf,
   type EntityNameRow,
 } from "./entity-names";
+import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
 import type { Period } from "@loreum/references";
 import type { StoryCutoff } from "../projects/story-cutoff";
 
@@ -36,7 +37,7 @@ export interface MomentFacts {
 }
 
 export interface MomentOptions {
-  includeSecret: boolean;
+  includeSecret: SecretsShown;
   /** The public wiki's cutoff; names and statuses it hides don't count. */
   cutoff?: StoryCutoff | null;
 }
@@ -68,7 +69,7 @@ async function factsAt(
     db.entityName.findMany({
       where: {
         entityId: { in: entityIds },
-        ...(includeSecret ? {} : { secret: false }),
+        ...secretRowsWhere(includeSecret),
       },
       ...entityNamesInclude,
     }) as Promise<EntityNameRow[]>,

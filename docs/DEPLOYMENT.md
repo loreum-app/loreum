@@ -64,6 +64,9 @@ BILLING_ENABLED=false
 # World members, invite links, secrets, comments, and notes. Turn on only
 # after the previous deploy color is drained; see the 0.13.0 upgrade note.
 COLLABORATION_ENABLED=false
+# Creating secret sections in a text. Turn on only after the previous deploy
+# color is drained; see the 0.15.0 upgrade note.
+SECRET_SECTIONS_ENABLED=false
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_PRO_MONTHLY=
@@ -321,6 +324,82 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **0.15.0:** Expand-only migrations and no maintenance window.
+
+  The migrations, in order:
+
+  - `20270115000000_eras_world_key` and
+    `20270115000100_relationships_world_key` build unique indexes with
+    `CREATE INDEX CONCURRENTLY`. If one fails, drop the invalid index before
+    running the migrations again.
+  - `20270115000200_knowledge_and_sections` adds the `knowledge_grants` and
+    `text_sections` tables, and columns on `projects` and
+    `content_references` that are nullable or have a default.
+  - `20270115000300_projects_players_now_index` and
+    `20270115000400_content_references_section_index` build indexes with
+    `CREATE INDEX CONCURRENTLY`, with the same remedy.
+  - `20270115000500_knowledge_and_sections_keys` validates two foreign keys
+    and a check, without blocking reads or writes.
+  - `20270115001000_notification_settings` adds the `notification_settings`
+    and `world_visits` tables, which 0.14.0 ignores.
+  - `20270115002000_member_rejoined_at` adds a nullable column to
+    `world_members`.
+
+  The migrations that lock busy tables in a transaction
+  (`20270115000200`, `20270115001000`, and `20270115002000`) give up after
+  waiting 5 seconds for a lock, and then change nothing. If one fails with
+  "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <migration>`
+  and then the migrations again.
+
+  While 0.14.0 still serves requests, and after a rollback to it, players
+  see nothing that was revealed to them. Avoid deleting records and undoing
+  deletions there: 0.14.0 restores a deleted record without who knew it, and
+  deletes an event without keeping its date for the reveals that start at it
+  or for a players' present set to it. Nothing secret is shown by that in
+  0.15.0: a reveal whose event is gone stays hidden, and when the players'
+  present is gone, so does every reveal with a start. An author has to choose
+  the start or the players' present again, even when the deletion was undone
+  in 0.14.0.
+
+  - Emails about worlds start with the deploy wherever
+    `COLLABORATION_ENABLED` and `USER_EMAIL_ENABLED` are `true`. They need no
+    flag of their own: only the live slot's workers take jobs, and 0.14.0
+    refuses to send a queued one after a rollback, because it has no
+    recipient.
+  - Unsubscribe links are signed with `JWT_SECRET`. Changing it breaks the
+    links in emails already sent; people can still change the setting on
+    their account page.
+
+- **0.15.0, secret sections:** No maintenance window. Until
+  `SECRET_SECTIONS_ENABLED` is on, the API refuses to create a section.
+  Reading, editing, deleting, and undoing the ones that exist always work.
+
+  1. Leave `SECRET_SECTIONS_ENABLED` unset and deploy.
+  2. When the previous slot has drained, set `SECRET_SECTIONS_ENABLED=true`
+     in `/opt/loreum-shared/env/api.env` and restart the live slot's API
+     (`pm2 restart loreum-api-<slot> --update-env`), which drops requests for
+     up to a minute.
+
+  Before rolling back to 0.14.0, set `SECRET_SECTIONS_ENABLED=false` and
+  restart the 0.15.0 slot's API. Sections stay stored. While 0.14.0 is live:
+  - Nobody can read a section's words there. Pages show its marker line as
+    text, on the public wiki too, so readers can tell that a section exists.
+  - 0.14.0 leaves sections out of exports, search, and backlinks, and
+    doesn't change the links in them when a record is renamed.
+  - Don't undo a change made to a record with sections. 0.14.0 answers 500
+    for a deletion, with nothing changed. For an edit it restores the text
+    without restoring the section, so a marker may have no words.
+  - A player who saves a text there can remove a marker. The section itself
+    is kept, and 0.15.0 shows its marker to authors at the end of the text.
+  - The nightly image sweep doesn't look for pictures in sections. It keeps
+    a picture while the world's history still mentions it, and may delete a
+    picture that only an older section shows.
+
+  After deploying 0.15.0 again, run
+  `pnpm --filter api db:backfill-references`, because 0.14.0 removes a
+  section's links from the index when someone saves its record.
 
 - **0.14.0:** Expand-only migrations and no maintenance window.
 

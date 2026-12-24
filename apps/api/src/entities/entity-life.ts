@@ -12,6 +12,7 @@ import {
   type EntityStatusRow,
   type StatusCalendar,
 } from "./entity-statuses";
+import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
 
 /*
  * Where an entity's existence starts and ends, read from its status changes
@@ -75,8 +76,8 @@ export function lifeOf(
 
 /**
  * The lives of a world's entities by entity id, from all of the world's
- * entities or the ones listed. Secret status changes count only with
- * `includeSecret`, which the public wiki never sets. Pass the world's
+ * entities or the ones listed. Secret status changes count only as
+ * `includeSecret` says; the public wiki passes false. Pass the world's
  * `calendar` when the caller has already loaded it; otherwise it is read
  * here. Entities without status changes are left out of the map.
  */
@@ -85,7 +86,7 @@ export async function loadEntityLives(
   projectId: string,
   entityIds: readonly string[] | "all",
   options: {
-    includeSecret: boolean;
+    includeSecret: SecretsShown;
     calendar?: StatusCalendar;
     /** Status changes to leave out, by id (see story-cutoff.ts). */
     hiddenStatuses?: ReadonlySet<string>;
@@ -98,7 +99,7 @@ export async function loadEntityLives(
       where: {
         entity: { projectId },
         ...(entityIds !== "all" && { entityId: { in: [...entityIds] } }),
-        ...(!options.includeSecret && { secret: false }),
+        ...secretRowsWhere(options.includeSecret),
       },
       include: entityStatusesInclude.include,
     }),

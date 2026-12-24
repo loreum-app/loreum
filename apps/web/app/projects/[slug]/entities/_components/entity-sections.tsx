@@ -7,6 +7,8 @@ import type {
   EntityHub,
   EntityHubRelationship,
   Relationship,
+  SecretSection,
+  SecretSectionInput,
 } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
@@ -21,6 +23,14 @@ import {
 } from "@/components/relationships/relationship-text";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { cn } from "@/lib/utils";
+import {
+  sectionedText,
+  sectionsToSave,
+  shownTextToSave,
+  upgradeTextDraft,
+  type TextSectionField,
+} from "@/lib/text-sections";
+import { useMembership } from "@/lib/membership-context";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { useRouteParams } from "@/lib/use-route-params";
 import { RichTextField } from "@/components/workspace/rich-text-field";
@@ -310,6 +320,7 @@ export function RichTextSection({
   value,
   draftKey,
   onSave,
+  secretSections,
   rows = 6,
   placeholder,
   privateNote,
@@ -318,18 +329,53 @@ export function RichTextSection({
   value: string | null;
   /** From sectionDraftKey. */
   draftKey: string;
-  onSave: (value: string | null) => Promise<void>;
+  /**
+   * `sections` is spread into the save beside the text it belongs to; given
+   * with `secretSections`. For a player it holds the text they were shown.
+   */
+  onSave: (
+    value: string | null,
+    sections?: {
+      sections?: SecretSectionInput[];
+      shownTexts?: Record<string, string>;
+    },
+  ) => Promise<void>;
+  /**
+   * For a field that can hold secret sections: its name, and the record's
+   * sections as the API sent them.
+   */
+  secretSections?: {
+    field: TextSectionField;
+    sections: readonly SecretSection[] | undefined;
+  };
   rows?: number;
   placeholder?: string;
   /** Marks content the public wiki never shows. */
   privateNote?: string;
 }) {
   const { slug } = useRouteParams<{ slug: string }>();
+  const isPlayer = useMembership()?.role === "PLAYER";
   const section = useSectionEdit({
     draftKey,
-    initial: value ?? "",
-    onSave: (edited) => onSave(edited.trim() || null),
+    initial: sectionedText(value, secretSections?.sections),
+    upgradeDraft: upgradeTextDraft,
+    onSave: (edited) => {
+      const text = edited.text.trim() || null;
+      if (!secretSections) return onSave(text);
+      const { field } = secretSections;
+      return onSave(text, {
+        ...sectionsToSave(field, edited),
+        ...(isPlayer && shownTextToSave(field, edited)),
+      });
+    },
   });
+  // The server refuses such a save, and a reload restores the draft again.
+  const { opened } = section.values;
+  const changedSince =
+    isPlayer &&
+    secretSections !== undefined &&
+    opened.textKnown &&
+    opened.text !== (value ?? "");
 
   return (
     <EditableSection
@@ -337,18 +383,37 @@ export function RichTextSection({
       title={title}
       privateNote={privateNote}
       form={
-        <RichTextField
-          projectSlug={slug}
-          label={title}
-          value={section.values}
-          onChange={section.setValues}
-          rows={rows}
-          placeholder={placeholder}
-        />
+        <>
+          <RichTextField
+            projectSlug={slug}
+            label={title}
+            value={section.values.text}
+            sections={section.values.sections}
+            onChange={(text, sections) =>
+              section.setValues((current) => ({
+                ...current,
+                text,
+                sections: current.sections && sections,
+              }))
+            }
+            rows={rows}
+            placeholder={placeholder}
+          />
+          {changedSince && (
+            <p role="note" className="mt-3 text-sm">
+              This text changed after you began your draft. Copy your changes,
+              then choose Cancel to see the text as it is now.
+            </p>
+          )}
+        </>
       }
     >
       {value ? (
-        <ProjectReferenceMarkdown projectSlug={slug} className="max-w-[72ch]">
+        <ProjectReferenceMarkdown
+          projectSlug={slug}
+          sections={secretSections?.sections}
+          className="max-w-[72ch]"
+        >
           {value}
         </ProjectReferenceMarkdown>
       ) : (

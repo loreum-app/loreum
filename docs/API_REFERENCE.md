@@ -129,7 +129,7 @@ A role below the route's level gets 403. A caller with no role in the world gets
 
 #### What players see
 
-A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing.
+A player reads the world by the rules of the public wiki: records marked `secret`, secret other names and status changes, the `secrets` field, and what the [story cutoff](#story-cutoff) hides are left out, and so is every relationship with a hidden end. A player also sees the characters assigned to them, including their `secrets` field, even when a character is secret. The storyboard, the style guide, and conversations are the GM's preparation, so their routes answer 403 to players. A player gets a quest only once it is shown, and then only [its open part](#quests-and-conversations). A hidden record answers 404 with the same message as one that doesn't exist, and references to it resolve to nothing. [Who knows what](#who-knows-what) shows a player some of what is marked secret.
 
 A player changes only their assigned characters, and on them only `name`, `summary`, `description`, `backstory`, `secrets`, other names (`names` or `namesPatch`), custom field and sheet values (`character.customFields`), and the gallery. Any other field is refused with 403 naming it. A full `names` list from a player changes only the names they can see. Each player may test at most 30 new names an hour in a world, counting names refused because another record has them; past that, a rename is refused with the same message as a taken name.
 
@@ -137,9 +137,61 @@ A player changes only their assigned characters, and on them only `name`, `summa
 
 Entities, relationships, timeline events, eras, and lore articles take a `secret` boolean on create and update (REST and the MCP write tools), and their responses carry it. A secret record is left out for players and on the public wiki, together with the relationships of a secret entity and the other names, status changes, and relationships whose period starts or ends at a secret event. Any Author/GM can mark a record secret or reveal it. While `COLLABORATION_ENABLED` is off, `secret: true` is refused with 400 and `false` is accepted. Players' responses leave the `secret` flag out.
 
+#### Secret sections
+
+Part of a text can be a secret section, which only Authors/GMs read, and the players it is granted to. These fields can hold sections:
+
+| Record         | Fields                              |
+| -------------- | ----------------------------------- |
+| Entity         | `description`, `backstory`, `notes` |
+| Lore article   | `content`                           |
+| Timeline event | `description`                       |
+
+An Author/GM reads and writes the text with a marker where each section belongs, on a line of its own, and the words in the record's `sections`:
+
+```json
+{
+  "description": "A sailor.\n\n<!-- loreum:section k3v9x2m1q8w7e6r5t4y3 -->\n\nFears storms.",
+  "sections": [
+    {
+      "id": "k3v9x2m1q8w7e6r5t4y3",
+      "field": "description",
+      "body": "Kael is the lost heir."
+    }
+  ]
+}
+```
+
+- The client makes the `id` of a new section: 20 to 32 lowercase letters and digits. An id another section has is refused with 409.
+- Responses add `grantCount` to each section: how many grants show it to someone.
+- To delete a section, list it in `sections` and send the text of its field without its marker.
+- A section left out of `sections` is kept with its words and grants. When the text sent for its field lacks its marker, the API puts the marker back, because the client may not know about the section.
+- A section listed with its marker in another field moves there and keeps its grants.
+- A copied marker never moves or shares a section. When a text is saved with the marker of another record's section, of no section, or of a section that is still in another place of the record, the API removes that marker from the text. To move a section to another field, list it with its new `field`, or remove its marker from the old one.
+- A new section without a marker and a section that contains a marker are refused with 400. A record holds up to 100 sections of up to 100,000 characters each, and a request lists up to 200, the ones it deletes included. The API refuses a request body over 2 MB with 413.
+- The text and its sections are saved as one history entry, and undo restores both.
+- While `SECRET_SECTIONS_ENABLED` is off, creating a section is refused with 400.
+
+Everyone else gets plain Markdown without markers or a `sections` field. A section granted to a player is in its place in the text, unless the record is hidden from them. The public wiki never shows a section. A marker with no section, or with the section of another record, shows nothing.
+
+When a player saves a text of their character, the API keeps the sections they can't see in place. The API refuses with 403 a text from a player that contains `loreum:section`, and a change to a section that was granted to them. It stores a player's text with one blank line between paragraphs, and an empty text as `null`.
+
+A player's `PATCH` of their character can carry `shownTexts`: for each of `summary`, `description`, `backstory`, and `secrets` that it sends, the text the API returned when the form opened, with `""` for an empty one.
+
+```json
+{
+  "description": "A sailor.\n\nFears fire.",
+  "shownTexts": { "description": "A sailor.\n\nFears storms." }
+}
+```
+
+When the player would read another text now, whatever changed it, the API saves nothing and answers 409. Send it with every edit of these texts: without it, a player who saves a text they opened before a section was taken back from them writes the section's words into the open text. Another field in `shownTexts` is refused with 400. The API ignores `shownTexts` from an Author/GM.
+
 #### Viewing as a player
 
 The owner and Authors/GMs can see the world as one of its players by sending the `Loreum-View-As` header with the player's member id. Every read then answers as that player would get it, and every request other than `GET` and `HEAD` is refused with 403. The header must name a player of this world, or the request answers 404; a player who sends it gets 403. `GET /images/:imageId` reads the preview from a cookie set by [`PUT .../members/:memberId/preview`](#members-and-invites), since a browser sends no custom header with an image.
+
+The header `x-loreum-view-as-at` beside it takes the id of an event of this world, which stands in for [the players' present](#who-knows-what) for that request, so the author sees what the player will know then. Another world's event answers 404, and the header without `Loreum-View-As` answers 400.
 
 ### System
 
@@ -271,13 +323,13 @@ List all projects owned by the current user. Worlds the user belongs to without 
 
 #### `GET /projects/:slug` - Built
 
-Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History.
+Get a project by slug. Anyone with a role in the world can read it. The response includes `kind` and `theme`, one of `loreum` (the default), `flat`, `fantasy`, or `console`, which sets the look of the workspace and the public wiki. Changing it is saved without a history entry, so it can't be undone from History. For an Author/GM, this response and that of `PATCH` include `secretSectionsEnabled`: whether the server creates [secret sections](#secret-sections).
 
 #### `GET /projects/:slug/export` - Built
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
@@ -405,6 +457,8 @@ Create an entity.
 | `item`         | object   | no       | `{ itemTypeId?, fields? }`; `itemTypeId` takes the custom type's slug or id and is stored as its id                                   |
 | `kind`         | string   | no       | One of the type's kinds (characters, locations, organizations); see [Kinds](#kinds)                                                   |
 | `secret`       | boolean  | no       | Hides the whole entity from players and the public wiki; see [Secret records](#secret-records)                                        |
+| `sections`     | object[] | no       | See [Secret sections](#secret-sections)                                                                                               |
+| `knowledge`    | object   | no       | See [Who knows what](#who-knows-what)                                                                                                 |
 
 **Response:** 201, entity object.
 
@@ -434,7 +488,7 @@ Get entity with all connected data: relationships, timeline events, lore article
 
 #### `PATCH /projects/:projectSlug/entities/:slug` - Built
 
-Update an entity. Same body shape as create, all fields optional. A player may update only their assigned characters, and only the fields listed in [What players see](#what-players-see). `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them. `namesPatch` and `statusesPatch` change single entries instead: each takes `{ add?, update?, remove? }`, where `add` holds new entries, `update` holds entries with the `id` of an existing one and only the fields to change (`start` or `end` set to `null` opens that end of a name's period), and `remove` holds ids. Entries not mentioned stay as they are, with their stored period or event kept without re-checking, and new ones go after them; a name must still differ from every other name on the list. A field sent as `null` in `update` is rejected, except a name's `start` and `end`. A patch id the entity doesn't have, an id on an added entry, and sending a patch together with its full list are rejected with 400.
+Update an entity. Same body shape as create, all fields optional. A player may update only their assigned characters, and only the fields listed in [What players see](#what-players-see), and can send [`shownTexts`](#secret-sections) with them. `names` and `statuses` each replace their whole list; `[]` removes every entry, and leaving the field out keeps them. `namesPatch` and `statusesPatch` change single entries instead: each takes `{ add?, update?, remove? }`, where `add` holds new entries, `update` holds entries with the `id` of an existing one and only the fields to change (`start` or `end` set to `null` opens that end of a name's period), and `remove` holds ids. Entries not mentioned stay as they are, with their stored period or event kept without re-checking, and new ones go after them; a name must still differ from every other name on the list. A field sent as `null` in `update` is rejected, except a name's `start` and `end`. A patch id the entity doesn't have, an id on an added entry, and sending a patch together with its full list are rejected with 400.
 
 #### Relabels with a gender change
 
@@ -809,6 +863,7 @@ Create a relationship between two entities.
 | `end`              | object or null | no       | Same as `start`                                                                        |
 | `bidirectional`    | boolean        | no       | Deprecated; see below                                                                  |
 | `secret`           | boolean        | no       | See [Secret records](#secret-records)                                                  |
+| `knowledge`        | object         | no       | See [Who knows what](#who-knows-what)                                                  |
 
 **Response:** 201, the relationship.
 
@@ -908,6 +963,8 @@ Create a timeline event.
 | `locationSlug`      | string   | no       | The location entity where the event is set               |
 | `travelledFromSlug` | string   | no       | Makes the event a journey that leaves from this location |
 | `secret`            | boolean  | no       | See [Secret records](#secret-records)                    |
+| `sections`          | object[] | no       | See [Secret sections](#secret-sections)                  |
+| `knowledge`         | object   | no       | See [Who knows what](#who-knows-what)                    |
 
 #### `GET /projects/:projectSlug/timeline` - Built
 
@@ -1023,6 +1080,59 @@ A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it h
 
 ---
 
+### Who knows what
+
+A grant shows something marked secret to a character (and so to the players who have that character), to one player, or to all players. It can be about an entity, a lore article, a timeline event, an era, a relationship, another name, a status change, a quest, or a secret section. A grant changes only what players see and never the public wiki, the [story cutoff](#story-cutoff), or the `secrets` field. A relationship stays hidden while either of its ends is hidden from the reader. What a secret event hides with it is shown once the event is granted, unless it is marked secret itself. Making a record public keeps its grants for when it is secret again.
+
+A grant can hold from an event or a date. The world's players' present says how far the players are; a grant from a later moment is not active yet. Without a players' present every grant is active. When the calendar can't compare the two, the grant is not active.
+
+#### `GET /projects/:projectSlug/knowledge/:kind/:id` - Built
+
+`read-all`. `kind` is `entity`, `lore`, `event`, `era`, `relationship`, `name`, `status`, `quest`, or `section`, and `id` is the record's id. **Response:** 200, `{ secret, grants }`; for a quest, `secret` means it is not shown to players.
+
+```json
+{
+  "secret": true,
+  "grants": [
+    {
+      "id": "cmb1",
+      "audience": "CHARACTER",
+      "character": { "id": "cma1", "name": "Kael", "slug": "kael" },
+      "member": null,
+      "from": { "eventId": "cmc1", "label": "Siege", "date": "1200-01-01" },
+      "active": true,
+      "note": "Overheard the duke."
+    }
+  ]
+}
+```
+
+`audience` is `CHARACTER`, `MEMBER`, or `ALL_PLAYERS`. `from` is null for something known from the start. Its `date` is ISO in a standard calendar and the position as text in a custom one, and its `eventId` is null for a date that a deleted event left behind. When 0.14 deleted the event, no date is left: `from` is `{ "eventId": null, "label": "a deleted event", "date": null }`, and the grant is never active until an author chooses another start.
+
+#### `PATCH /projects/:projectSlug/knowledge/:kind/:id` - Built
+
+`author`. Changes only what it is sent, as one entry in the history of the record (for a name, a status change, or a section, of the record it belongs to). All fields are optional:
+
+| Field    | Type     | Notes                                                                                                   |
+| -------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `secret` | boolean  | For a quest, the opposite of shown to players                                                           |
+| `set`    | object[] | Grants in the shape above. Each adds its recipient or replaces the grant they have                      |
+| `remove` | object[] | Recipients who no longer know it, each with `audience` and the `character` or `member` it names by `id` |
+
+In a grant, only the ids of the character, member, and event count, and leaving out `from` or `note` stores none. A `from` without an event or a date is accepted only for a grant whose event is lost, and keeps it so. A save that changes nothing records nothing. A new or changed `note` can have up to 500 characters. A recipient in `remove` without a grant is ignored. Refused with 400: a recipient listed twice, a recipient or event of another world in `set`, a date the calendar can't read, and `secret: false` for a section. **Response:** 200, as `GET`, with the `Loreum-History-Entry` header.
+
+#### The `knowledge` field - Built
+
+Entities, lore articles, timeline events, eras, and relationships take `{ set?, remove? }` in `knowledge` on create and update, and so do the entries of an entity's `names`, `namesPatch`, `statuses`, and `statusesPatch`. It is saved together with the record, in the same history entry, so nobody can read new text through a grant that the same save removes. When a grant is refused, nothing of the save is stored. A player who sends it gets 403.
+
+#### `GET /projects/:projectSlug/knowledge/characters/:id` - Built
+
+`read-all`. What was revealed to a character, in story order: from the start first, then by moment, and last what the calendar can't place. Grants to a player or to all players are not listed. **Response:** 200, an array of `{ kind, id, label, record, from, active, note }`. `record` names the page that shows it, and is null for an era or a relationship.
+
+#### `PATCH /projects/:projectSlug/players-now` - Built
+
+`author`. Moves the players' present with `{ "eventId": "..." }` or `{ "date": "1200-01-01" }`, and clears it with `{ "eventId": null }`. When its event is deleted, the event's date takes its place. **Response:** 200, `{ playersNowSet, playersNowEventId, playersNowDate, playersNowValue }`. `GET /projects/:slug` returns the same four fields to authors only. `playersNowSet` true with the other three null means that 0.14 deleted the event: no grant with a start is active until an author sets or clears the players' present.
+
 ### Eras
 
 **Prefix:** `/projects/:projectSlug/timeline/eras`
@@ -1038,6 +1148,7 @@ A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it h
 | `endDate`     | number  | yes      | Numeric boundary                         |
 | `sortOrder`   | number  | no       |                                          |
 | `secret`      | boolean | no       | See [Secret records](#secret-records)    |
+| `knowledge`   | object  | no       | See [Who knows what](#who-knows-what)    |
 
 #### `GET /projects/:projectSlug/timeline/eras` - Built
 
@@ -1080,6 +1191,8 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 | `timelineEventId` | string   | no       | The event the article is about                                                                                    |
 | `eraSlug`         | string   | no       | The era the article is about                                                                                      |
 | `secret`          | boolean  | no       | See [Secret records](#secret-records)                                                                             |
+| `sections`        | object[] | no       | See [Secret sections](#secret-sections)                                                                           |
+| `knowledge`       | object   | no       | See [Who knows what](#who-knows-what)                                                                             |
 
 An article about an event or era is listed with it: timeline events and eras (workspace and public wiki) carry `loreArticles` as `{ id, title, slug }`, and the article carries `timelineEvent` (`{ id, name, date }`) and `era` (`{ id, name, slug }`). An event or era from another world is refused with 400. Deleting the event or era clears the anchor, and undoing the delete restores it.
 
@@ -1384,11 +1497,11 @@ Admin rights. `{ comment?, partyNotes? }` turns a player's commenting, and their
 
 #### `DELETE /projects/:projectSlug/members/:memberId` - Built
 
-Admin rights; only the owner removes an Author/GM. The member's characters stay in the world with no player, and their history entries keep their name. An invite can bring them back. **Response:** 204.
+Admin rights; only the owner removes an Author/GM. The member's characters stay in the world with no player, their history entries keep their name, and what was [revealed to them](#who-knows-what) rather than to a character is deleted for good. An invite can bring them back. **Response:** 204.
 
 #### `PUT /projects/:projectSlug/members/:memberId/preview` and `DELETE /projects/:projectSlug/members/preview` - Built
 
-`PUT` (the owner and Authors/GMs) sets a cookie that makes `GET /images/:imageId` answer as the player `memberId` would, while the workspace [views the world as that player](#viewing-as-a-player); it answers 404 for anyone but a player of this world. `DELETE` clears the cookie. **Response:** 204.
+`PUT` (the owner and Authors/GMs) sets a cookie that makes `GET /images/:imageId` answer as the player `memberId` would, while the workspace [views the world as that player](#viewing-as-a-player); it answers 404 for anyone but a player of this world. `?at=<eventId>` previews at that event, as `x-loreum-view-as-at` does. `DELETE` clears the cookie. **Response:** 204.
 
 #### Plan limits for members
 
@@ -1447,6 +1560,24 @@ Authors/GMs only. `{ to: "event" }` appends a session note, under its title as a
 #### `GET /projects/:projectSlug/notes/export` - Built
 
 The caller's own notes as a JSON download (`format: "loreum-notes"`, `version: 1`).
+
+### Email notifications
+
+What the API emails people about in their worlds: at most one email per person and world in an hour, about what happened since they last opened the world. It holds the world's name, counts, and links. The settings routes answer 404 while `COLLABORATION_ENABLED` is off, and no such email is sent unless `USER_EMAIL_ENABLED` is on too.
+
+#### `GET /notification-settings` - Built
+
+Signed-in session. `{ emailsAvailable, worlds: [{ projectId, slug, name, level }] }`, for every world the caller owns or belongs to. `level` is `ALL`, `REPLIES` (replies in comment threads they wrote in, and records shared with them), or `NONE`. Until the caller chooses, it is `ALL` for an owner or Author/GM and `REPLIES` for a player or reader. `emailsAvailable` is false on a server without `USER_EMAIL_ENABLED`.
+
+#### `PUT /notification-settings/:projectId` - Built
+
+Signed-in session. `{ level }` sets the caller's own level for one world and returns its entry. 404 for a world the caller isn't in.
+
+#### `GET /unsubscribe/:token`, `GET /unsubscribe/:token/details`, `POST /unsubscribe/:token` - Built
+
+No authentication; the signed token in an email's link names the person and the world. `POST` sets that person's level for that world to `NONE`, whatever its body, and is also the target of the email's `List-Unsubscribe` header (RFC 8058 one-click). The `GET` routes change nothing: the first redirects to the web app's unsubscribe page, and `details` returns `{ worldName, off }`, as `POST` does. `worldName` is null once the person has left the world. 404 for a token this server didn't sign, which includes every earlier link after `JWT_SECRET` changes.
+
+---
 
 ### Public Wiki
 
@@ -1664,7 +1795,7 @@ Write (`READ_WRITE` only). There is one write tool per kind of record, plus `del
 | `world`         | `project`, `style_guide`, `timeline_config`, `credit` (one object each)                                                                                                                                                                                                      |
 | `delete`        | `items`: 1 to 100 `{ kind, slug?, id?, name?, characterSlug?, locationSlug?, entities?, moveTo? }`                                                                                                                                                                           |
 
-Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
+Inputs mirror the REST DTOs (entities and lore articles accept `tags`, which are created on demand; entity `create` and `update` accept `names` with the [other names](#other-names) rules and `statuses` with the [status changes](#status-changes) rules, and `update` replaces each list unless it sends `namesPatch` or `statusesPatch` to add, change, or remove single entries; the `status` field of `character` and `organization` is deprecated; scenes accept `content` prose). A character's `gender` and `pronouns` follow the REST rules, including the "Use pronouns" setting, which `world`'s `project` object sets as `usePronouns`. MCP doesn't relabel: when an entity `update` moves a character's gender to another group, its result adds `relabelSuggestions`, the labels on the character's side that could change, which the client applies with `relationships` `update` after asking the author. `relationships` `create` and `update` take `label`, `targetLabel`, `kind`, `start`, and `end` with the [relationship rules](#relationship-rules), and the deprecated `bidirectional`. `entities` `add_members` takes `organizationSlug`, `characterSlug`, `role` (up to 100 characters), `start`, and `end`, and returns the membership relationship. Entities, relationships, timeline events, eras, and lore articles take `secret` on `create` and `update` (see [Secret records](#secret-records)). Entities, timeline events, and lore articles take `sections` in the REST shape (see [Secret sections](#secret-sections)). Custom field values follow the [field value rules](#post-projectsprojectslugentity-types---built), including row changes (`{ add, update, remove }`) that change single table rows without sending the whole table; `get_entity` lists row ids. `entity_types` `create`, `update`, and `set_built_in_fields` take the [sheet field types](#post-projectsprojectslugentity-types---built) and `showSheetOnWiki`, and `set_built_in_fields` may leave out `fieldSchema` to change only `kinds` or the switch. `world`'s `project` object takes `kind`, and it and `credit` need admin rights. Every operation calls the same service as its REST route, so it is recorded in history and can be undone. `mcp-parity.spec.ts` maps every REST write route to a tool, a list of a write tool, or a kind of `delete`, or to the reason it has none: creating or deleting a world, credentials, membership, account settings, and the OAuth protocol.
 
 `delete` takes items of these kinds: `entity`, `entity_type`, `era`, `lore_article`, `plotline`, and `work` by `slug`; `relationship`, `timeline_event`, `plot_point`, `chapter`, and `scene` by `id`; `tag` and `lore_category` by `name`; `gallery_image` by the entity's `slug` and the image's `id`; `quest` and `conversation` by `slug`, while `QUESTS_ENABLED` is on; `map` by `slug`, `map_pin` by the map's `slug` and `locationSlug`, and `map_route` by the map's `slug` and the route's `id`; and `org_member` by the organization's `slug` and `characterSlug`, which deletes the character's membership relationship and is refused, listing the relationship ids, when the pair has more than one. `entity_type` items also take `entities` (`move` or `delete`) and `moveTo`, as `DELETE .../entity-types/:slug` does. An item with a field its kind doesn't use is refused. Removing an organization member is a `delete` kind because it discards the membership, so every removal goes through the one destructive tool. A call covers one kind of record (or, for `delete`, any kinds), so a change that spans tools, such as new entities and the events that link them, takes one call per tool, each undone on its own; values from one call's results go into the next call.
 
@@ -1698,6 +1829,16 @@ Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules 
 | `quests`             | Lists `create`, `update`, `edit_flow`  | Each quest without its flowchart                                 |
 
 The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under.
+
+Who knows what, by the rules in [Who knows what](#who-knows-what). Not offered to players:
+
+| Tool                      | Input                                | Returns                                                                                |
+| ------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
+| `get_knowledge`           | `kind`, `target` (slug or id)        | As `GET .../knowledge/:kind/:id`, with the world's `players` and their characters      |
+| `get_character_knowledge` | `characterSlug`                      | As `GET .../knowledge/characters/:id`                                                  |
+| `knowledge`               | `change`, `players_now` (one object) | For each `change`, who knows it now; for `players_now`, the players' present as stored |
+
+A `change` item names one record and lists `reveal` and `hide`; recipients it doesn't name stay as they are, and a `reveal` for someone who knows it already changes only the fields it sends. The other write tools don't take `knowledge`: to change a text that someone must no longer read, `hide` the record from them first.
 
 Comments and notes, registered while `COLLABORATION_ENABLED` is on. They act as the credential's user, by the rules in [Comments and notes](#comments-and-notes), outside the world's history:
 
@@ -1792,6 +1933,7 @@ A project with thousands of entities and images fits these limits: the data is o
 | `BILLING_ENABLED`                                                       | `false`                  | Enforce plan features/limits. Off = every account has everything                                                                                                            |
 | `COLLABORATION_ENABLED`                                                 | `false`                  | World members, invite links, comments, notes, and secret records. Off, those routes answer 404 and the owner is a world's only role. See DEPLOYMENT.md before turning it on |
 | `QUESTS_ENABLED`                                                        | `false`                  | Quests and conversations. Off, their routes answer 404 and their MCP tools aren't registered. See DEPLOYMENT.md before turning it on                                        |
+| `SECRET_SECTIONS_ENABLED`                                               | `false`                  | Creating [secret sections](#secret-sections). Off, only creating is refused; turn it on once the previous deploy color has drained.                                         |
 | `R2_KEY_PREFIX`                                                         | (empty)                  | Folder for new image objects, e.g. `dev/` to keep development uploads apart                                                                                                 |
 | `DATABASE_POOL_SIZE`                                                    | `10`                     | Postgres connections per API process; all processes together must fit `max_connections`                                                                                     |
 | `DATABASE_LOCK_TIMEOUT_MS`                                              | `10000`                  | How long a request waits for a lock held by other work before it gets a retryable 409                                                                                       |

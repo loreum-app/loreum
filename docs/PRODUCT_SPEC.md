@@ -383,7 +383,7 @@ Analyzes the project for contradictions: "Obi-Wan is marked as being on Tatooine
 | In-app notifications                              | Schema exists | Free |
 | Collaboration triggers (edits, comments, invites) | Planned       | Pro  |
 | Notification preferences per type                 | Planned       | Free |
-| Email notifications                               | Planned       | Pro  |
+| Email notifications                               | Built         | Free |
 
 Triggers: entity created/edited/deleted by a collaborator, comment added, project invitation, mention in a comment.
 

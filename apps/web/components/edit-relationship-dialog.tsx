@@ -10,6 +10,7 @@ import {
   useRestoredDraft,
   useStoredDraft,
 } from "@/lib/drafts";
+import { knowledgeToSave } from "@/lib/knowledge";
 import { useDialogUnsavedChanges } from "@/lib/unsaved-changes";
 import type { Relationship, UpdateRelationshipRequest } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
@@ -58,6 +59,7 @@ function savedDraft(relationship: Relationship): RelationshipDraft {
     start: boundDraft(relationship.start),
     end: boundDraft(relationship.end),
     secret: relationship.secret,
+    grants: null,
   };
 }
 
@@ -162,9 +164,10 @@ function RelationshipForm({
   // Save sends only the fields that differ from the saved relationship, so
   // an end whose event was deleted keeps its marker unless the author
   // changes it. A changed date needs the calendar mode to be sent.
-  const changedFields = (
-    Object.keys(draft) as (keyof RelationshipDraft)[]
-  ).filter((field) => !sameValues(draft[field], saved[field]));
+  const { grants, ...fields } = draft;
+  const changedFields = (Object.keys(fields) as (keyof typeof fields)[]).filter(
+    (field) => !sameValues(draft[field], saved[field]),
+  );
   const needsMode = changedFields.some(
     (field) =>
       (field === "start" || field === "end") && draft[field].kind === "date",
@@ -187,9 +190,10 @@ function RelationshipForm({
     }
 
     const body = relationshipBody(draft, mode ?? "standard");
-    const changes: UpdateRelationshipRequest = Object.fromEntries(
-      changedFields.map((field) => [field, body[field]]),
-    );
+    const changes: UpdateRelationshipRequest = {
+      ...Object.fromEntries(changedFields.map((field) => [field, body[field]])),
+      ...knowledgeToSave(grants),
+    };
     setSubmitting(true);
     setError(null);
     try {
@@ -302,6 +306,8 @@ function RelationshipForm({
 
       <div className="mt-4 space-y-4">
         <RelationshipFields
+          projectSlug={projectSlug}
+          relationshipId={relationship.id}
           draft={draft}
           onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
           source={source}

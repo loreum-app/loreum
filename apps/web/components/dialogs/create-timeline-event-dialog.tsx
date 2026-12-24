@@ -5,8 +5,10 @@ import { EventLocationField } from "@/components/maps/event-location-field";
 import { EventParticipantsField } from "@/components/event-participants-field";
 import { api } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
+import { EMPTY_SECTIONED_TEXT, sectionsToCreate } from "@/lib/text-sections";
 import { Button } from "@loreum/ui/button";
-import { SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { knowledgeToSave, KNOWN_TO_EVERYONE } from "@/lib/knowledge";
 import {
   Dialog,
   DialogContent,
@@ -59,12 +61,12 @@ export function CreateTimelineEventDialog({
   const [endDate, setEndDate] = useState("");
   const [dateValue, setDateValue] = useState("");
   const [endDateValue, setEndDateValue] = useState("");
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(EMPTY_SECTIONED_TEXT);
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
   const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
-  const [secret, setSecret] = useState(false);
+  const [knowledge, setKnowledge] = useState(KNOWN_TO_EVERYONE);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Which date pickers hold text that is not a date. Only the pickers set
@@ -94,12 +96,12 @@ export function CreateTimelineEventDialog({
     setEndDate("");
     setDateValue("");
     setEndDateValue("");
-    setDescription("");
+    setDescription(EMPTY_SECTIONED_TEXT);
     setSignificance("moderate");
     setEraSlug("");
     setLocationSlug("");
     setEntitySlugs([]);
-    setSecret(false);
+    setKnowledge(KNOWN_TO_EVERYONE);
     setError(null);
   };
   const dirty =
@@ -110,12 +112,13 @@ export function CreateTimelineEventDialog({
     endDateValue !== "" ||
     unreadable.start ||
     unreadable.end ||
-    description !== "" ||
+    description.text !== "" ||
     significance !== "moderate" ||
     eraSlug !== "" ||
     locationSlug !== "" ||
     entitySlugs.length > 0 ||
-    secret;
+    knowledge.secret ||
+    knowledge.grants !== null;
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -181,12 +184,14 @@ export function CreateTimelineEventDialog({
             dateValue: numericDate,
             endDate: endDate.trim() || undefined,
             endDateValue: numericEndDate,
-            description: description.trim() || undefined,
+            description: description.text.trim() || undefined,
+            ...sectionsToCreate({ description }),
             significance,
             eraSlug: eraSlug || undefined,
             locationSlug: locationSlug || undefined,
             entitySlugs: entitySlugs.length > 0 ? entitySlugs : undefined,
-            secret,
+            secret: knowledge.secret,
+            ...knowledgeToSave(knowledge.grants),
           }),
         },
       );
@@ -406,16 +411,22 @@ export function CreateTimelineEventDialog({
               <ReferenceTextarea
                 projectSlug={projectSlug}
                 id="te-desc"
-                value={description}
-                onValueChange={(value) => setDescription(value)}
+                value={description.text}
+                sections={description.sections}
+                onValueChange={(text, sections) =>
+                  setDescription((current) => ({ ...current, text, sections }))
+                }
                 placeholder="What happened..."
                 rows={3}
               />
             </div>
-            <SecretSwitch
+            <WhoKnows
               id="te-secret"
-              checked={secret}
-              onCheckedChange={setSecret}
+              projectSlug={projectSlug}
+              kind="event"
+              recordId={null}
+              value={knowledge}
+              onChange={setKnowledge}
             />
             {error && (
               <p role="alert" className="text-sm text-destructive">

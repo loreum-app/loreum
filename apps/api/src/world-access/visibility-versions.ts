@@ -7,7 +7,8 @@ const key = (projectId: string) => `visibility:version:${projectId}`;
 
 /**
  * A version per world that moves whenever what its readers may see can
- * change: every committed change to its records (AuditLedgerService).
+ * change: every committed change to its records (AuditLedgerService), and
+ * the removal of a member, which deletes what was revealed to them.
  * Visibility caches each world's hiding by this version, so every API
  * process drops its copy at the next request after a change. A reader's
  * own characters come from their membership on each request, so a change

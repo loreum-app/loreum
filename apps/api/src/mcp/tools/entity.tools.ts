@@ -34,6 +34,7 @@ import {
   textResult,
   referenceSafeName,
   secretArg,
+  sectionsArg,
 } from "../tool-utils";
 
 const ENTITY_TYPES = ["CHARACTER", "LOCATION", "ORGANIZATION", "ITEM"] as const;
@@ -505,6 +506,7 @@ const contentFields = {
     .optional()
     .describe("Hidden truths; never shown on public wikis"),
   notes: z.string().optional().describe("Author notes"),
+  sections: sectionsArg("description, backstory, or notes"),
   secret: secretArg,
   imageUrl: z
     .string()
@@ -612,7 +614,7 @@ export function registerEntityTools(
     {
       title: "Get entity",
       description:
-        "Everything about one entity: all text fields (including secrets and notes), a character's gender and pronouns (pronouns only while the world uses them), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions read from this entity's side (relationships: id, kind, direction, label for this entity's side, which is absent on the target side of an older relationship saved with only the source's label, otherSideLabel, the deprecated bidirectional, description, start, end, period, age with ageText for this entity's age at the start when it is a character or organization with a life start such as Born or Founded, and other; memberships are relationships with kind membership), timeline events it appears in, linked lore articles, tags, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; a pool reads as { current, max } with display \"31 / 45\", a table has rows (id, and cells by column key, each with label, value, display, the entity a link cell points at, and error for a calculated cell that can't be computed), and a calculated field has the computed value, its display, and error, a sentence such as \"Cooldown is 0, so DPS can't be divided by it.\" when it can't be computed; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names. Keys whose value is null are left out, so a missing key means the entity has no value there.",
+        "Everything about one entity: all text fields (including secrets and notes), the secret sections of its text (sections: id, field, body, and grantCount, how many grants show it to someone; the text has a marker line where each belongs), a character's gender and pronouns (pronouns only while the world uses them), other names (names: name, secret, and the start and end of the period each holds for, as an event or a date), status changes in timeline order (statuses: id, status, secret, eventId, eventName, eventDate, and needsEvent, which is true when the change's event was deleted and eventDate is the date it kept), relationships in both directions read from this entity's side (relationships: id, kind, direction, label for this entity's side, which is absent on the target side of an older relationship saved with only the source's label, otherSideLabel, the deprecated bidirectional, description, start, end, period, age with ageText for this entity's age at the start when it is a character or organization with a life start such as Born or Founded, and other; memberships are relationships with kind membership), timeline events it appears in, linked lore articles, tags, and its image gallery (gallery: imageId, url, label, caption, position, isProfile, crop, and size per image in display order, for the gallery tools; imageUrl is the profile image's url; image URLs of private worlds need the owner's session or an API key to open). fieldValues lists its custom or item type field values in display order with label, section, unit, a readable display string, and the entity an entity_ref points at; a pool reads as { current, max } with display \"31 / 45\", a table has rows (id, and cells by column key, each with label, value, display, the entity a link cell points at, and error for a calculated cell that can't be computed), and a calculated field has the computed value, its display, and error, a sentence such as \"Cooldown is 0, so DPS can't be divided by it.\" when it can't be computed; retired: true marks a value whose field was removed from the schema. A slug the entity had before a rename, or the slug form of an other name no other entity has, also finds it; slug in the result is the current one. formerSlugs lists the old slugs that still lead to this entity, each with the name it had then and public, which is true when the public wiki follows the slug too; it does not while that name is one of the entity's secret names. Keys whose value is null are left out, so a missing key means the entity has no value there.",
       access: "read",
       linkedFrom: "Entity",
       input: z.object({ entitySlug: slugArg("entity") }),
@@ -704,17 +706,26 @@ export function registerEntityTools(
       // custom fields; see player-edits.ts.
       forPlayers: true,
       input: reg.isPlayer
-        ? updateEntityInput.pick({
-            entitySlug: true,
-            name: true,
-            summary: true,
-            description: true,
-            backstory: true,
-            secrets: true,
-            names: true,
-            namesPatch: true,
-            character: true,
-          })
+        ? updateEntityInput
+            .pick({
+              entitySlug: true,
+              name: true,
+              summary: true,
+              description: true,
+              backstory: true,
+              secrets: true,
+              names: true,
+              namesPatch: true,
+              character: true,
+            })
+            .extend({
+              shownTexts: z
+                .record(z.string(), z.string())
+                .optional()
+                .describe(
+                  'Send this whenever you change summary, description, backstory, or secrets: for each of them you send, the whole text exactly as you last read it with get_entity, or "" when it had none, such as { "description": "A sailor." }. If the text changed since you read it, nothing is saved; read the character again and redo the change.',
+                ),
+            })
         : updateEntityInput,
     },
     async ({ entitySlug, ...given }) => {

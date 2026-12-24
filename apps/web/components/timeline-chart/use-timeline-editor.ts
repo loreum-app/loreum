@@ -1,9 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Era, Significance, TimelineEvent } from "@loreum/types";
+import type {
+  Era,
+  Significance,
+  TimelineEvent,
+  SecretSectionInput,
+} from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
+import { sectionsInText, sectionsOf } from "@/lib/text-sections";
 import {
   EMPTY_STACKS,
   dropLatestDone,
@@ -33,6 +39,8 @@ export type EventUpdate = Partial<
   EventDatesPatch & {
     name: string;
     description: string | null;
+    /** The description's secret sections, sent with it. */
+    sections: SecretSectionInput[];
     significance: Significance;
     eraSlug: string;
     /** Replaces the entities that take part. */
@@ -153,8 +161,19 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
   const applyUpdates = useCallback(
     (event: TimelineEvent, updates: EventUpdate[]): TimelineEvent => {
       let next = event;
-      for (const { eraSlug, entitySlugs, ...fields } of updates) {
+      for (const { eraSlug, entitySlugs, sections, ...fields } of updates) {
         next = { ...next, ...fields };
+        if (sections !== undefined) {
+          const stored = sectionsOf(next) ?? [];
+          // The update also names the sections it deletes.
+          const kept = sectionsInText(next.description ?? "", sections);
+          const shown = kept.map((section) => ({
+            ...section,
+            grantCount:
+              stored.find((s) => s.id === section.id)?.grantCount ?? null,
+          }));
+          next = Object.assign({}, next, { sections: shown });
+        }
         // Removed entities go at once; added ones show when the save
         // returns them, since a slug alone doesn't give an entity's name.
         if (entitySlugs !== undefined) {

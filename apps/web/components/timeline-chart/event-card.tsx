@@ -18,12 +18,20 @@ import {
 import { cn } from "@/lib/utils";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 import { EventParticipantsField } from "@/components/event-participants-field";
-import { InlineReferences } from "@/components/references/inline-references";
+import { SectionedReferences } from "@/components/references/sectioned-references";
+import {
+  sectionedText,
+  sectionsOf,
+  sectionsToSave,
+  upgradeTextDraft,
+  type SectionedText,
+} from "@/lib/text-sections";
 import {
   SectionEditButton,
   useSectionEdit,
   type SectionEdit,
 } from "@/components/workspace/section-edit";
+import { sameValues } from "@/lib/drafts";
 import { confirmDiscard } from "@/lib/unsaved-changes";
 import { DEFAULT_ERA_COLOR, SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import {
@@ -295,12 +303,12 @@ function EventDetails({
           {event.secret && <SecretBadge />}
         </div>
         {event.description && (
-          <p className="text-sm leading-relaxed">
-            <InlineReferences
-              projectSlug={projectSlug}
-              text={event.description}
-            />
-          </p>
+          <SectionedReferences
+            projectSlug={projectSlug}
+            text={event.description}
+            sections={sectionsOf(event)}
+            className="text-sm leading-relaxed"
+          />
         )}
         <EntityChips event={event} />
         <StatusChanges event={event} />
@@ -314,7 +322,7 @@ function EventDetails({
 
 interface EventFormValues {
   name: string;
-  description: string;
+  description: SectionedText;
   eraSlug: string | null;
   significance: Significance;
   /** The slugs of the entities that take part, in order. */
@@ -331,7 +339,7 @@ function formValues(
 ): EventFormValues {
   return {
     name: event.name,
-    description: event.description ?? "",
+    description: sectionedText(event.description, sectionsOf(event)),
     eraSlug:
       eras.find((e) => e.id === (event.eraId ?? event.era?.id))?.slug ?? null,
     significance: event.significance,
@@ -340,6 +348,17 @@ function formValues(
       start: dateDraftOf(placement.start, calendar),
       end: placement.end === null ? null : dateDraftOf(placement.end, calendar),
     },
+  };
+}
+
+/** A draft kept before descriptions had sections. */
+function upgradeEventDraft(draft: unknown, initial: EventFormValues): unknown {
+  if (!draft || typeof draft !== "object" || !("description" in draft)) {
+    return draft;
+  }
+  return {
+    ...draft,
+    description: upgradeTextDraft(draft.description, initial.description),
   };
 }
 
@@ -390,9 +409,17 @@ function changedFields(
   const update: EventUpdate = {};
   const name = after.name.trim();
   if (name !== before.name.trim()) update.name = name;
-  const description = after.description.trim() || null;
-  if (description !== (before.description.trim() || null)) {
+  const description = after.description.text.trim() || null;
+  const { sections } = sectionsToSave("description", after.description);
+  if (
+    description !== (before.description.text.trim() || null) ||
+    !sameValues(
+      sections,
+      sectionsToSave("description", before.description).sections,
+    )
+  ) {
     update.description = description;
+    if (sections) update.sections = sections;
   }
   if (after.significance !== before.significance) {
     update.significance = after.significance;
@@ -454,6 +481,7 @@ function EditableEvent({
     initial,
     onSave: (values) => save(changedFields(baseline, values, calendar)),
     validate: (values) => formProblem(values, calendar),
+    upgradeDraft: upgradeEventDraft,
   });
   const { open: openSection } = section;
   const openEditor = useCallback(() => {
@@ -672,8 +700,18 @@ function EventForm({
           <ReferenceTextarea
             id="event-card-description"
             projectSlug={projectSlug}
-            value={values.description}
-            onValueChange={(description) => set({ description })}
+            value={values.description.text}
+            sections={values.description.sections}
+            onValueChange={(text, sections) =>
+              setValues((current) => ({
+                ...current,
+                description: {
+                  ...current.description,
+                  text,
+                  sections: current.description.sections && sections,
+                },
+              }))
+            }
             rows={4}
           />
         </div>

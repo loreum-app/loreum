@@ -68,7 +68,9 @@ export function EditEraSheet({
         `/projects/${projectSlug}/timeline/eras/${era.slug}`,
         { method: "PATCH", body: JSON.stringify(request.body) },
       );
-      setStored(form.values);
+      const saved = { ...form.values, grants: null };
+      setStored(saved);
+      form.set(saved);
       onUpdated(updated);
       onOpenChange(false);
     } catch (err) {
@@ -105,6 +107,8 @@ export function EditEraSheet({
           <div className="flex-1 overflow-y-auto px-4">
             <EraFormFields
               idPrefix="edit-era"
+              projectSlug={projectSlug}
+              eraId={era.id}
               values={form.values}
               onChange={form.set}
               config={config}

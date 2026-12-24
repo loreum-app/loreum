@@ -462,6 +462,87 @@ function renderVoyage(save = vi.fn<Save>(async () => {})) {
 
 const endInput = () => screen.getByRole("textbox", { name: "End" });
 
+describe("EventCard with a secret section in the description", () => {
+  const text = "Settled.\n\n<!-- loreum:section feast1 -->";
+  const event = {
+    ...FOUNDING,
+    description: text,
+    sections: [
+      {
+        id: "feast1",
+        field: "description",
+        body: "By smugglers.",
+        grantCount: 0,
+      },
+    ],
+  };
+
+  it("shows the section tinted among the event's details", () => {
+    renderCard({ event });
+    expect(
+      screen.getByRole("group", { name: "Secret section" }),
+    ).toHaveTextContent("SecretBy smugglers.");
+    expect(document.body).not.toHaveTextContent("loreum:section");
+  });
+
+  it("leaves the description out of a save that changes only the name", async () => {
+    const { save } = renderCard({ event });
+    openEditor();
+    fireEvent.change(nameInput(), { target: { value: "Saltmere founded" } });
+    await clickSave();
+    expect(save.mock.calls).toEqual([[{ name: "Saltmere founded" }]]);
+  });
+
+  it("names a section the author deleted, so the server deletes it", async () => {
+    const { save } = renderCard({ event });
+    openEditor();
+    const editor = await descriptionEditor();
+    act(() => {
+      editor.commands.setContent("<p>Settled.</p>");
+    });
+    await clickSave();
+    expect(save.mock.calls).toEqual([
+      [
+        {
+          description: "Settled.",
+          sections: [
+            { id: "feast1", field: "description", body: "By smugglers." },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it("sends the text and the section when only the section changed", async () => {
+    const { save } = renderCard({ event });
+    openEditor();
+    const editor = await descriptionEditor();
+    act(() => {
+      const end = editor.state.doc.content.size;
+      let at = end;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text === "By smugglers.") at = pos;
+      });
+      editor.commands.insertContentAt(at, "Founded ");
+    });
+    await clickSave();
+    expect(save.mock.calls).toEqual([
+      [
+        {
+          description: text,
+          sections: [
+            {
+              id: "feast1",
+              field: "description",
+              body: "Founded By smugglers.",
+            },
+          ],
+        },
+      ],
+    ]);
+  });
+});
+
 describe("EventCard in a standard calendar", () => {
   it("saves a typed end date on Ctrl+S while the field still has focus", async () => {
     const { save } = renderVoyage();

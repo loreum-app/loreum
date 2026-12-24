@@ -251,19 +251,26 @@ export class ProjectsController {
   @Get(":slug")
   @ApiOperation({ summary: "Get a project by slug" })
   findOne(@Viewer() viewer: WorldViewer) {
-    return viewer.project;
+    return this.projectsService.view(viewer, viewer.project);
   }
 
   @WorldAccess("admin")
   @UseGuards(WorldAccessGuard)
   @Patch(":slug")
   @ApiOperation({ summary: "Update a project" })
-  update(
+  async update(
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
     @Body() dto: UpdateProjectDto,
   ) {
-    return this.projectsService.update(viewer, dto, auditContextFromUser(user));
+    return this.projectsService.view(
+      viewer,
+      await this.projectsService.update(
+        viewer,
+        dto,
+        auditContextFromUser(user),
+      ),
+    );
   }
 
   @WorldAccess("owner")

@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
+import { EMPTY_SECTIONED_TEXT, sectionsToCreate } from "@/lib/text-sections";
 import type { LoreArticle } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { knowledgeToSave, KNOWN_TO_EVERYONE } from "@/lib/knowledge";
 import {
   Dialog,
   DialogContent,
@@ -42,24 +44,25 @@ export function CreateLoreArticleDialog({
   onCreated,
 }: CreateLoreArticleDialogProps) {
   const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
+  const [content, setContent] = useState(EMPTY_SECTIONED_TEXT);
   const [category, setCategory] = useState("");
-  const [secret, setSecret] = useState(false);
+  const [knowledge, setKnowledge] = useState(KNOWN_TO_EVERYONE);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reset = () => {
     setTitle("");
-    setContent("");
+    setContent(EMPTY_SECTIONED_TEXT);
     setCategory(defaultCategory ?? "");
-    setSecret(false);
+    setKnowledge(KNOWN_TO_EVERYONE);
     setError(null);
   };
   const dirty =
     title !== "" ||
-    content !== "" ||
+    content.text !== "" ||
     category !== (defaultCategory ?? "") ||
-    secret;
+    knowledge.secret ||
+    knowledge.grants !== null;
   const guardedOpenChange = useDialogCloseGuard(
     open,
     dirty,
@@ -79,7 +82,7 @@ export function CreateLoreArticleDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !content.trim()) return;
+    if (!title.trim() || !content.text.trim()) return;
 
     setSubmitting(true);
     setError(null);
@@ -89,10 +92,12 @@ export function CreateLoreArticleDialog({
         method: "POST",
         body: JSON.stringify({
           title: title.trim(),
-          content: content.trim(),
+          content: content.text.trim(),
+          ...sectionsToCreate({ content }),
           category: category.trim() || undefined,
           parentArticleSlug: parentArticle?.slug,
-          secret,
+          secret: knowledge.secret,
+          ...knowledgeToSave(knowledge.grants),
         }),
       });
       reset();
@@ -145,16 +150,22 @@ export function CreateLoreArticleDialog({
               <ReferenceTextarea
                 projectSlug={projectSlug}
                 id="lore-content"
-                value={content}
-                onValueChange={(value) => setContent(value)}
+                value={content.text}
+                sections={content.sections}
+                onValueChange={(text, sections) =>
+                  setContent((current) => ({ ...current, text, sections }))
+                }
                 placeholder="Open with a short summary, then add ## headings for sections."
                 rows={6}
               />
             </div>
-            <SecretSwitch
+            <WhoKnows
               id="lore-secret"
-              checked={secret}
-              onCheckedChange={setSecret}
+              projectSlug={projectSlug}
+              kind="lore"
+              recordId={null}
+              value={knowledge}
+              onChange={setKnowledge}
             />
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -166,7 +177,7 @@ export function CreateLoreArticleDialog({
           <DialogFooter className="mt-4">
             <Button
               type="submit"
-              disabled={submitting || !title.trim() || !content.trim()}
+              disabled={submitting || !title.trim() || !content.text.trim()}
             >
               {submitting ? "Creating..." : "Create"}
             </Button>

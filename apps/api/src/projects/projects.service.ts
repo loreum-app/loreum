@@ -1,9 +1,14 @@
+import { statusCalendarOf } from "../entities/entity-statuses";
+import { momentView } from "../knowledge/moment-view";
+import { storedPlayersNow } from "../world-access/world-knowledge";
+import { boundEventSelect } from "../timeline/period-bounds";
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
 import { cutoffLabel, prepareCutoff } from "./story-cutoff";
+import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import type { Visibility } from "../world-access/visibility";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -127,6 +132,7 @@ export class ProjectsService {
     private wikiRevalidation: WikiRevalidationService,
     private liveCredentials: LiveCredentials,
     private events: EventEmitter2,
+    private config: AppConfig,
   ) {}
 
   /** Without a `kind`, a world is a story. */
@@ -169,6 +175,7 @@ export class ProjectsService {
   async getSummary(projectId: string, reader: Visibility) {
     const project = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
+      include: { playersNowEvent: { select: boundEventSelect } },
     });
     // A player sees none of the storyboard.
     const storyboardShown = reader.audience !== "player";
@@ -228,6 +235,12 @@ export class ProjectsService {
         zeroSide: project.timelineZeroSide,
         publicUntil: cutoffLabel(project),
         mapRange: storedMapRange(project),
+        ...(reader.audience === "author" && {
+          playersNow: momentView(
+            storedPlayersNow(project),
+            statusCalendarOf(project),
+          ),
+        }),
         dateGuide: timelineDateGuide(project),
       },
       counts: {
@@ -274,6 +287,19 @@ export class ProjectsService {
     }
 
     return project;
+  }
+
+  /**
+   * The project as this viewer reads it: authors also see whether they can
+   * create secret sections, so the editor offers them only then.
+   */
+  view(viewer: WorldViewer, project: WorldViewer["project"]) {
+    return viewer.role === "PLAYER"
+      ? project
+      : {
+          ...project,
+          secretSectionsEnabled: this.config.secretSections.enabled,
+        };
   }
 
   async update(

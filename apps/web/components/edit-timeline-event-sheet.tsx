@@ -4,6 +4,13 @@ import { useState, useEffect } from "react";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
+import {
+  EMPTY_SECTIONED_TEXT,
+  sectionedText,
+  sectionsOf,
+  sectionsToSave,
+  type SectionedText,
+} from "@/lib/text-sections";
 import { Button } from "@loreum/ui/button";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
@@ -31,7 +38,8 @@ import { Trash2 } from "lucide-react";
 import type { Era, TimelineEvent } from "@loreum/types";
 import { SIGNIFICANCE_LABELS } from "@/lib/timeline-style";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
-import { SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { knowledgeToSave, type GrantsChange } from "@/lib/knowledge";
 import { unreadableDateMessage } from "@/components/calendar-date-field";
 import {
   formatIsoDate,
@@ -46,7 +54,7 @@ interface EventSheetFields {
   endDate: string;
   dateValue: string;
   endDateValue: string;
-  description: string;
+  description: SectionedText;
   significance: string;
   eraSlug: string;
   locationSlug: string;
@@ -62,7 +70,7 @@ function storedFields(event: TimelineEvent): EventSheetFields {
     endDate: event.endDate ?? "",
     dateValue: event.dateValue != null ? String(event.dateValue) : "",
     endDateValue: event.endDateValue != null ? String(event.endDateValue) : "",
-    description: event.description ?? "",
+    description: sectionedText(event.description, sectionsOf(event)),
     significance: event.significance,
     eraSlug: event.era?.slug ?? "",
     locationSlug: event.location?.slug ?? "",
@@ -94,13 +102,14 @@ export function EditTimelineEventSheet({
   const [endDate, setEndDate] = useState("");
   const [dateValue, setDateValue] = useState("");
   const [endDateValue, setEndDateValue] = useState("");
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(EMPTY_SECTIONED_TEXT);
   const [significance, setSignificance] = useState("moderate");
   const [eraSlug, setEraSlug] = useState("");
   const [locationSlug, setLocationSlug] = useState("");
   const [travelledFromSlug, setTravelledFromSlug] = useState("");
   const [entitySlugs, setEntitySlugs] = useState<string[]>([]);
   const [secret, setSecret] = useState(false);
+  const [grants, setGrants] = useState<GrantsChange | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,6 +139,7 @@ export function EditTimelineEventSheet({
   const dirty =
     stored !== null &&
     (JSON.stringify(fields) !== JSON.stringify(stored) ||
+      grants !== null ||
       (standard && (unreadable.start || unreadable.end)));
 
   const resetFields = (from: EventSheetFields) => {
@@ -145,6 +155,7 @@ export function EditTimelineEventSheet({
     setTravelledFromSlug(from.travelledFromSlug);
     setEntitySlugs(from.entitySlugs);
     setSecret(from.secret);
+    setGrants(null);
   };
 
   useEffect(() => {
@@ -202,7 +213,8 @@ export function EditTimelineEventSheet({
             dateValue: numericDate,
             endDate: endDate.trim() || null,
             endDateValue: numericEndDate,
-            description: description.trim() || null,
+            description: description.text.trim() || null,
+            ...sectionsToSave("description", description),
             significance,
             // An empty slug clears the era.
             eraSlug,
@@ -213,9 +225,11 @@ export function EditTimelineEventSheet({
               entitySlugs,
             }),
             secret,
+            ...knowledgeToSave(grants),
           }),
         },
       );
+      setGrants(null);
       onUpdated(updated);
       onOpenChange(false);
     } catch (err) {
@@ -424,15 +438,28 @@ export function EditTimelineEventSheet({
             <ReferenceTextarea
               projectSlug={projectSlug}
               id="edit-te-desc"
-              value={description}
-              onValueChange={(value) => setDescription(value)}
+              value={description.text}
+              sections={description.sections}
+              onValueChange={(text, sections) =>
+                setDescription((current) => ({
+                  ...current,
+                  text,
+                  sections: current.sections && sections,
+                }))
+              }
               rows={6}
             />
           </div>
-          <SecretSwitch
+          <WhoKnows
             id="edit-te-secret"
-            checked={secret}
-            onCheckedChange={setSecret}
+            projectSlug={projectSlug}
+            kind="event"
+            recordId={event.id}
+            value={{ secret, grants }}
+            onChange={(next) => {
+              setSecret(next.secret);
+              setGrants(next.grants);
+            }}
           />
           {error && (
             <p role="alert" className="text-sm text-destructive">

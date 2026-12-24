@@ -1,7 +1,7 @@
 import { CorsOptionsDelegate } from "@nestjs/common/interfaces/external/cors-options.interface";
 import { Request } from "express";
 import { AppConfig } from "../config/app.config";
-import { VIEW_AS_HEADER } from "@loreum/types";
+import { VIEW_AS_AT_HEADER, VIEW_AS_HEADER } from "@loreum/types";
 import { HISTORY_ENTRY_HEADER } from "../audit/history-entry-header";
 
 /** Paths that browser-based MCP/OAuth clients call cross-origin without cookies. */
@@ -50,7 +50,12 @@ export function corsOptionsDelegate(
     callback(null, {
       origin: config.api.corsOrigin,
       credentials: true,
-      allowedHeaders: ["Content-Type", "x-csrf-token", VIEW_AS_HEADER],
+      allowedHeaders: [
+        "Content-Type",
+        "x-csrf-token",
+        VIEW_AS_HEADER,
+        VIEW_AS_AT_HEADER,
+      ],
       exposedHeaders: [HISTORY_ENTRY_HEADER],
     });
   };

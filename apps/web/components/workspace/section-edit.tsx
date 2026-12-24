@@ -110,6 +110,7 @@ export function useSectionEdit<T>({
   initial,
   onSave,
   validate,
+  upgradeDraft,
 }: {
   /** From sectionDraftKey: unique per project, record, and section. */
   draftKey: string;
@@ -123,6 +124,8 @@ export function useSectionEdit<T>({
   onSave: (values: T) => Promise<void | false>;
   /** Returns a message to show instead of saving, or null when valid. */
   validate?: (values: T) => string | null;
+  /** Gives a draft kept by an earlier version of the form today's shape. */
+  upgradeDraft?: (draft: unknown, initial: T) => unknown;
 }): SectionEdit<T> {
   // A draft kept from an earlier visit reopens the form with its values. Read
   // once, on the first render: record pages render their sections only after
@@ -133,7 +136,11 @@ export function useSectionEdit<T>({
   const [restorable] = useState<{ draft: T } | null>(() => {
     if (!keepsDrafts) return null;
     adoptSlugKeyedDraft(draftKey);
-    const draft = readDraft(draftKey);
+    const stored = readDraft(draftKey);
+    const draft =
+      stored !== undefined && upgradeDraft
+        ? upgradeDraft(stored, initial)
+        : stored;
     return draft !== undefined &&
       matchesShape(initial, draft) &&
       !sameValues(draft, initial)

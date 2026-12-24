@@ -148,6 +148,7 @@ async function isMentioned(
       OR EXISTS (SELECT 1 FROM "eras" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "timeline_events" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "lore_articles" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
+      OR EXISTS (SELECT 1 FROM "text_sections" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "maps" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "plotlines" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "plot_points" t JOIN "plotlines" p ON p."id" = t."plotlineId" WHERE p."projectId" = ${projectId} AND t::text LIKE ${pattern})

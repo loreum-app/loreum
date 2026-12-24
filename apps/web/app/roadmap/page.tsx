@@ -524,24 +524,18 @@ const phases: RoadmapPhase[] = [
         title: "Who knows what",
         description:
           "Track which characters know each secret, and since when, and show players only what their characters know",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Secret sections",
         description:
           "Mark part of a page secret, and choose which players can read it",
-        status: "planned",
-      },
-      {
-        title: "Quick play controls",
-        description:
-          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Email notifications",
         description: "Comments and changes to shared worlds",
-        status: "planned",
+        status: "done",
       },
     ],
   },
@@ -644,6 +638,12 @@ const phases: RoadmapPhase[] = [
         description:
           "Rate limits shared across servers, request metrics, alerts when one client floods the API, and an admin dashboard of sign-ups and usage",
         status: "done",
+      },
+      {
+        title: "Quick play controls",
+        description:
+          "Adjust hit points, spell slots, and coins on a character sheet during a session, shaped by what game masters and players ask for",
+        status: "planned",
       },
       {
         title: "Offline desktop app",

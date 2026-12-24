@@ -1,9 +1,18 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Relationship } from "@loreum/types";
 import { api, ApiError } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
+import { boundDraft } from "@/components/workspace/period-bound-field";
+import { draftKey, writeDraft } from "@/lib/drafts";
 import {
   labelField,
   labelValue,
@@ -227,6 +236,39 @@ describe("EditRelationshipDialog", () => {
     expect(patchBodies()).toEqual([
       { targetLabel: "Counts on", start: { dateValue: -22 } },
     ]);
+  });
+
+  it("sends a changed grant alone when nothing else changed", async () => {
+    mockApi();
+    const kael = { id: "kael", name: "Kael", slug: "kael" };
+    writeDraft(draftKey("project-1", "rel-2", "relationship"), {
+      label: MEMBERSHIP.label,
+      targetLabel: MEMBERSHIP.targetLabel,
+      kind: MEMBERSHIP.kind,
+      description: "",
+      start: boundDraft(MEMBERSHIP.start),
+      end: boundDraft(MEMBERSHIP.end),
+      secret: false,
+      grants: {
+        set: [],
+        remove: [{ audience: "CHARACTER", character: kael, member: null }],
+      },
+    });
+    renderDialog(MEMBERSHIP);
+    const save = await screen.findByRole("button", { name: /^Save/ });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(patchBodies()).toEqual([
+        {
+          knowledge: {
+            set: [],
+            remove: [{ audience: "CHARACTER", character: { id: "kael" } }],
+          },
+        },
+      ]),
+    );
   });
 
   it("shows the API's refusal in the dialog and stays open", async () => {

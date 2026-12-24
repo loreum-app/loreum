@@ -12,9 +12,27 @@ import { StoryboardService } from "../../storyboard/storyboard.service";
 import { ConversationsService } from "../../quests/conversations.service";
 import { QuestsService } from "../../quests/quests.service";
 import { conversationText, questText } from "./quest-text";
+import { wordsOf } from "../../sections/section-reads";
+import { composeSections } from "../../sections/section-text";
 import { McpAuthContext } from "../../oauth/oauth.types";
 import { ToolRegistrar, structuredResult } from "../tool-utils";
 import { relationshipFromSide, relationshipLine } from "./entity-relationships";
+
+/**
+ * A text as one document: for an author, with each secret section named and
+ * in its place. Another reader's record has no `sections`, and its text is
+ * already as they may read it.
+ */
+function authorText(
+  text: string | null,
+  record: { sections?: { id: string; body: string }[] },
+): string {
+  const words = wordsOf(record.sections ?? []);
+  return composeSections(text ?? "", (id) => {
+    const body = words(id);
+    return body ? `**Secret section:**\n\n${body}` : null;
+  });
+}
 
 /**
  * ChatGPT connector contract. ChatGPT's regular connectors and deep research
@@ -163,7 +181,7 @@ export function registerChatGptTools(
       const visibility = await reg.visibility();
 
       if (kind === "entity") {
-        const e = visibility.redact(
+        const e = await visibility.redact(
           await deps.entities.findBySlugWithHub(ctx.projectId, key, visibility),
         );
         const relations = [
@@ -196,10 +214,10 @@ export function registerChatGptTools(
               .join("\n"),
           ) +
           section("Summary", e.summary) +
-          section("Description", e.description) +
-          section("Backstory", e.backstory) +
+          section("Description", authorText(e.description, e)) +
+          section("Backstory", authorText(e.backstory, e)) +
           section("Secrets", e.secrets) +
-          section("Notes", e.notes) +
+          section("Notes", authorText(e.notes, e)) +
           section("Relationships", relations) +
           section(
             "Timeline",
@@ -227,13 +245,13 @@ export function registerChatGptTools(
       }
 
       if (kind === "lore") {
-        const a = visibility.redact(
+        const a = await visibility.redact(
           await deps.lore.findBySlug(ctx.projectId, key),
         );
         return structuredResult({
           id,
           title: a.title,
-          text: `# ${a.title}\n\n${a.content}`,
+          text: `# ${a.title}\n\n${authorText(a.content, a)}`,
           url: urls.lore(a.slug),
           metadata: {
             kind,
@@ -245,13 +263,13 @@ export function registerChatGptTools(
       }
 
       if (kind === "timeline") {
-        const ev = visibility.redact(
+        const ev = await visibility.redact(
           await deps.timeline.findById(ctx.projectId, key, visibility),
         );
         const text =
           `# ${ev.name}\n\nDate: ${ev.date}${ev.endDate ? ` – ${ev.endDate}` : ""}\nSignificance: ${ev.significance}` +
           (ev.era ? `\nEra: ${ev.era.name}` : "") +
-          section("Description", ev.description) +
+          section("Description", authorText(ev.description, ev)) +
           section(
             "Involved",
             ev.entities
@@ -308,7 +326,7 @@ export function registerChatGptTools(
         });
       }
 
-      const s = visibility.redact(
+      const s = await visibility.redact(
         await deps.storyboard.findSceneById(ctx.projectId, key),
       );
       const title = s.title ?? `Scene ${s.sequenceNumber}`;

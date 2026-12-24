@@ -1,5 +1,6 @@
 import type { ErrorEvent } from "@sentry/nextjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { unsubscribeToken } from "../../api/src/notifications/unsubscribe-token";
 import {
   errorReportingOptions,
   redactSecrets,
@@ -34,6 +35,95 @@ describe("invite links", () => {
         },
       ],
     });
+  });
+});
+
+describe("unsubscribe links", () => {
+  // Made by the API's own function, so a change of the token's form that the
+  // redaction doesn't cover fails here.
+  const token = unsubscribeToken(
+    "test-secret",
+    "cmb1k2x3y0000abcd1234efgh",
+    "cmb9z8y7x0001wxyz9876stuv",
+  );
+
+  it("keeps the whole token out of every part of an event", () => {
+    const event: ErrorEvent = {
+      type: undefined,
+      transaction: `/unsubscribe/${token}`,
+      request: { url: `https://loreum.app/unsubscribe/${token}` },
+      message: `/v1/unsubscribe/${token}/details failed`,
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: `${token} was refused`,
+            stacktrace: {
+              frames: [
+                { filename: `https://loreum.app/unsubscribe/${token}` },
+                { filename: "app:///app/unsubscribe/[token]/page.js" },
+              ],
+            },
+          },
+        ],
+      },
+      contexts: {
+        nextjs: {
+          request_path: `/unsubscribe/${token}`,
+          router_path: "/unsubscribe/[token]",
+        },
+      },
+      breadcrumbs: [
+        {
+          category: "navigation",
+          data: { from: `/unsubscribe/${token}`, to: "/account" },
+        },
+        { category: "console", data: { arguments: ["opened", token] } },
+      ],
+    };
+
+    expect(scrubEvent(event)).toEqual({
+      type: undefined,
+      transaction: "/unsubscribe/[redacted]",
+      request: { url: "https://loreum.app/unsubscribe/[redacted]" },
+      message: "/v1/unsubscribe/[redacted]/details failed",
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: "[redacted] was refused",
+            stacktrace: {
+              frames: [
+                { filename: "https://loreum.app/unsubscribe/[redacted]" },
+                { filename: "app:///app/unsubscribe/[token]/page.js" },
+              ],
+            },
+          },
+        ],
+      },
+      contexts: {
+        nextjs: {
+          request_path: "/unsubscribe/[redacted]",
+          router_path: "/unsubscribe/[token]",
+        },
+      },
+      breadcrumbs: [
+        {
+          category: "navigation",
+          data: { from: "/unsubscribe/[redacted]", to: "/account" },
+        },
+        { category: "console", data: { arguments: ["opened", "[redacted]"] } },
+      ],
+    });
+  });
+
+  it("redacts the whole token quoted on its own or inside an encoded URL", () => {
+    expect(redactSecrets(`The token ${token}. It was refused.`)).toBe(
+      "The token [redacted]. It was refused.",
+    );
+    expect(redactSecrets(`next=%2Funsubscribe%2F${token}`)).toBe(
+      "next=%2Funsubscribe%2F[redacted]",
+    );
   });
 });
 

@@ -1,5 +1,6 @@
+import type { WorldDigests } from "../notifications/world-digests";
 import type { CurrentInviteEmails } from "../members/invite-email";
-import { INestApplication } from "@nestjs/common";
+import { INestApplication, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { Job } from "bullmq";
 import nodemailer from "nodemailer";
@@ -14,6 +15,7 @@ import {
   vi,
 } from "vitest";
 import { AppConfig } from "../config/app.config";
+import { unsubscribeToken } from "../notifications/unsubscribe-token";
 import { MetricsService } from "../observability/metrics.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationProcessor } from "../queue/processors/notification.processor";
@@ -111,6 +113,28 @@ describe("OutboundMail (integration)", () => {
     });
   }
 
+  it("offers a mail client one-click unsubscribing on an email that has a link for it", async () => {
+    const { sendMail } = smtpAnswers({ messageId: "<m1@example.test>" });
+
+    await mailWith(ENV).send({
+      ...alert,
+      kind: "WORLD_DIGEST",
+      listUnsubscribeUrl: "https://api.example.test/v1/unsubscribe/lrmu_a.b.c",
+    });
+
+    expect(sendMail.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          headers: {
+            "List-Unsubscribe":
+              "<https://api.example.test/v1/unsubscribe/lrmu_a.b.c>",
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        }),
+      ],
+    ]);
+  });
+
   it("sends plain text over implicit TLS with the configured login, and records it without its body", async () => {
     const { sendMail, createTransport } = smtpAnswers({
       messageId: "<m1@example.test>",
@@ -196,6 +220,39 @@ describe("OutboundMail (integration)", () => {
         status: "FAILED",
         error: "SMTP server answered 535 (EAUTH)",
       }),
+    ]);
+  });
+
+  it("keeps an unsubscribe link the server quotes out of the record and the log", async () => {
+    const token = unsubscribeToken("test-secret", "user-1", "world-1");
+    const link = `https://api.loreum.app/v1/unsubscribe/${token}`;
+    smtpAnswers(
+      Object.assign(new Error(`550 blocked URL ${link}`), {
+        code: "EMESSAGE",
+        responseCode: 550,
+        response: `550 blocked URL ${link}`,
+      }),
+    );
+    const warn = vi.spyOn(Logger.prototype, "warn");
+
+    await mailWith(ENV).send({
+      kind: "WORLD_DIGEST",
+      periodKey: null,
+      to: ["mira@example.test"],
+      subject: "New in Saltmere on Loreum",
+      text: `Turn off emails about this world: ${link}`,
+      listUnsubscribeUrl: link,
+    });
+
+    const rows = await recorded();
+    expect(rows).toEqual([
+      expect.objectContaining({
+        error: "SMTP server answered 550 (EMESSAGE)",
+      }),
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("lrmu_");
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([
+      "WORLD_DIGEST email not sent: SMTP server answered 550 (EMESSAGE)",
     ]);
   });
 
@@ -302,9 +359,11 @@ describe("OutboundMail (integration)", () => {
       }) as unknown as Job;
 
     const processorFor = (mail: OutboundMail) =>
-      new NotificationProcessor(mail, {
-        isCurrent: async () => true,
-      } as unknown as CurrentInviteEmails);
+      new NotificationProcessor(
+        mail,
+        { isCurrent: async () => true } as unknown as CurrentInviteEmails,
+        {} as WorldDigests,
+      );
 
     it("sends two emails whose jobs have the same queue id", async () => {
       // BullMQ numbers jobs from a counter in Redis, which starts again when

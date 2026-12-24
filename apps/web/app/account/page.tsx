@@ -21,6 +21,7 @@ import { PublicProfilePanel } from "@/components/public-profile-panel";
 import { PROVIDER_NAMES } from "@/components/sign-in-providers";
 import { OperatorAlertsPanel } from "@/components/operator-alerts-panel";
 import { CREDIT_LABELS } from "@/lib/profile";
+import { EmailNotificationsPanel } from "@/components/notifications/email-notifications-panel";
 import { BillingPanel } from "@/components/billing/billing-panel";
 
 function describeDevice(userAgent: string | null): string {
@@ -232,6 +233,8 @@ export default function AccountPage() {
               </ul>
             </SignalPanel>
           )}
+
+          <EmailNotificationsPanel />
 
           {profile && (
             <PublicProfilePanel

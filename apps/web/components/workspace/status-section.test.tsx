@@ -57,7 +57,11 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (url: string) =>
       Response.json(
-        url.endsWith("/status-labels") ? ["Alive", "Deceased"] : EVENTS,
+        url.endsWith("/status-labels")
+          ? ["Alive", "Deceased"]
+          : url.includes("/knowledge/")
+            ? { secret: true, grants: [] }
+            : EVENTS,
       ),
     ),
   );
@@ -137,6 +141,7 @@ describe("StatusSection", () => {
       screen.getByRole("button", { name: "Edit status changes" }),
     );
     fireEvent.click(document.getElementById("status-s1-secret")!);
+    fireEvent.click(screen.getByRole("radio", { name: "Secret" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

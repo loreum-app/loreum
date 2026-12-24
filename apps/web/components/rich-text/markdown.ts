@@ -12,6 +12,18 @@ import {
   parseReferences,
   type ParsedReference,
 } from "@loreum/references";
+import {
+  markerId,
+  sectionMarker,
+  sectionsInText,
+  type DraftSection,
+} from "@/lib/text-sections";
+import {
+  MISSING_SECTION,
+  SECTION,
+  markLoaded,
+  type SecretSectionAttributes,
+} from "./secret-sections";
 
 /*
  * Markdown <-> editor documents.
@@ -28,6 +40,10 @@ import {
  * (bullet marker, emphasis marker) where it has one. So loading and saving an
  * unchanged document returns the identical string, and an edit only rewrites
  * the blocks it touched.
+ *
+ * A marker line for a secret section becomes a node holding the section's
+ * blocks, parsed from the section's own text by the same steps. Saving writes
+ * the marker into the text and the blocks into the section, each as above.
  */
 
 interface LoreumReferenceNode extends Mdast.Node {
@@ -82,6 +98,12 @@ export interface MarkdownSnapshot {
   style: MarkdownStyle;
   /** Link reference definitions make "[text]" a link, so text must be escaped fully. */
   hasDefinitions: boolean;
+  /** The source's line ending, for the blocks written into it. */
+  newline: "\n" | "\r\n";
+  /** The text of each secret section shown in `doc`, by id. */
+  sections: ReadonlyMap<string, MarkdownSnapshot>;
+  /** Every section the text was loaded with, shown or not. */
+  loadedSections: readonly DraftSection[];
 }
 
 export interface MarkdownStyle {
@@ -413,17 +435,39 @@ function inferStyle(tree: Mdast.Root, tokens: Tokenized): MarkdownStyle {
   };
 }
 
-/** Parses Markdown into a document for `schema`, remembering each block's source. */
+/**
+ * Parses Markdown into a document for `schema`, remembering each block's
+ * source. With `sections`, a marker line becomes its section, or a missing
+ * section when the list has none for it.
+ */
 export function parseMarkdown(
   schema: Schema,
   source: string,
+  sections: readonly DraftSection[] | null = null,
 ): MarkdownSnapshot {
   const tokens = tokenize(source);
   const tree = parser.parse(tokens.text);
   const builder = new DocumentBuilder(schema, source, tokens);
+  const sectionType = sections && schema.nodes[SECTION];
+  const shown = new Map<string, MarkdownSnapshot>();
+  const block = (child: Mdast.RootContent): PMNode => {
+    const id =
+      sectionType && child.type === "html" ? markerId(child.value) : null;
+    if (!sectionType || id === null) return builder.block(child);
+    const section = sections.find((s) => s.id === id);
+    if (!section || shown.has(id)) {
+      return schema.nodes[MISSING_SECTION]!.create({ id });
+    }
+    const body = parseMarkdown(schema, section.body);
+    shown.set(id, body);
+    return sectionType.create(
+      { id, grantCount: section.grantCount },
+      body.doc.content,
+    );
+  };
   const blocks = tree.children.map((child) => {
     const [start, end] = builder.sourceRange(child);
-    return { node: builder.block(child), start, end };
+    return { node: block(child), start, end };
   });
   const doc = schema.nodes.doc!.create(
     null,
@@ -440,6 +484,9 @@ export function parseMarkdown(
     hasDefinitions: tree.children.some(
       (c) => c.type === "definition" || c.type === "footnoteDefinition",
     ),
+    newline: source.includes("\r\n") ? "\r\n" : "\n",
+    sections: shown,
+    loadedSections: sections ?? [],
   };
 }
 
@@ -454,9 +501,17 @@ export function rebaseSnapshot(
 ): MarkdownSnapshot {
   const children = contentBlocks(loaded);
   if (children.length !== snapshot.blocks.length) return snapshot;
+  const sections = new Map(snapshot.sections);
+  for (const child of children) {
+    const body = sections.get(child.attrs.id as string);
+    if (child.type.name === SECTION && body) {
+      sections.set(child.attrs.id as string, rebaseSnapshot(body, child));
+    }
+  }
   return {
     ...snapshot,
     doc: loaded,
+    sections,
     blocks: snapshot.blocks.map((block, i) => ({
       ...block,
       node: children[i]!,
@@ -673,6 +728,12 @@ function blockToMdast(node: PMNode): Mdast.RootContent | null {
     }
     case "markdownBlock":
       return { type: "loreumRaw", value: node.attrs.source as string };
+    case SECTION:
+    case MISSING_SECTION:
+      return {
+        type: "loreumRaw",
+        value: sectionMarker(node.attrs.id as string),
+      };
     default:
       return node.textContent
         ? {
@@ -749,13 +810,76 @@ function freshBlock(
 
 const LIST_TYPES = new Set(["bulletList", "orderedList"]);
 
+/** Whether two blocks have the same Markdown; a section's is its marker. */
+function sameBlock(a: PMNode, b: PMNode): boolean {
+  return a.type.name === SECTION && b.type.name === SECTION
+    ? a.attrs.id === b.attrs.id
+    : a.eq(b);
+}
+
+/** The source of an unchanged block that moved into or out of a section. */
+function sourceElsewhere(
+  node: PMNode,
+  elsewhere: readonly MarkdownSnapshot[],
+): string | null {
+  for (const { source, blocks } of elsewhere) {
+    const block = blocks.find((b) => b.node.eq(node));
+    if (block) return source.slice(block.start, block.end);
+  }
+  return null;
+}
+
 /**
- * Markdown for `doc`. With the snapshot it was loaded from, unchanged blocks
- * are written exactly as they were.
+ * Markdown for `doc`, with a marker for each secret section in it. With the
+ * snapshot it was loaded from, unchanged blocks are written exactly as they
+ * were.
  */
 export function serializeMarkdown(
   doc: PMNode,
   snapshot: MarkdownSnapshot | null = null,
+): string {
+  return writeBlocks(doc, snapshot, [...(snapshot?.sections.values() ?? [])]);
+}
+
+/**
+ * The secret sections of `doc`, in order, each with its own Markdown. `text`
+ * is the document's Markdown; a marker in it that the editor does not show as
+ * a section, such as one inside a quote, keeps the section it was loaded with.
+ */
+export function serializeSections(
+  doc: PMNode,
+  text: string,
+  snapshot: MarkdownSnapshot,
+): DraftSection[] {
+  const sections: DraftSection[] = [];
+  doc.forEach((node) => {
+    if (node.type.name !== SECTION) return;
+    const { id, grantCount } = node.attrs as SecretSectionAttributes;
+    const loaded = snapshot.sections.get(id);
+    // A new section is written in the style of the text around it.
+    const own = loaded ?? {
+      ...snapshot,
+      source: "",
+      blocks: [],
+      trailing: "",
+    };
+    const elsewhere = [snapshot, ...snapshot.sections.values()].filter(
+      (other) => other !== loaded,
+    );
+    sections.push({ id, body: writeBlocks(node, own, elsewhere), grantCount });
+  });
+  const shown = new Set(sections.map((section) => section.id));
+  return sectionsInText(text, [
+    ...sections,
+    ...snapshot.loadedSections.filter((section) => !shown.has(section.id)),
+  ]);
+}
+
+/** Markdown for the blocks of a document or a section. */
+function writeBlocks(
+  doc: PMNode,
+  snapshot: MarkdownSnapshot | null,
+  elsewhere: readonly MarkdownSnapshot[],
 ): string {
   const children = contentBlocks(doc);
   const style = snapshot?.style ?? DEFAULT_STYLE;
@@ -774,7 +898,7 @@ export function serializeMarkdown(
   for (const child of children) {
     let match = -1;
     for (let q = next; q < blocks.length; q++) {
-      if (blocks[q]!.node.eq(child)) {
+      if (sameBlock(blocks[q]!.node, child)) {
         match = q;
         break;
       }
@@ -822,12 +946,13 @@ export function serializeMarkdown(
 
   const allowMinimal = !snapshot?.hasDefinitions;
   // Written blocks follow the source's line endings.
-  const newline = snapshot?.source.includes("\r\n") ? "\r\n" : "\n";
+  const newline = snapshot?.newline ?? "\n";
   const leading =
     snapshot && blocks[0] ? snapshot.source.slice(0, blocks[0].start) : "";
   const parts = pieces.map((piece) =>
     "node" in piece
-      ? freshBlock(piece.node, style, allowMinimal).replaceAll("\n", newline)
+      ? (sourceElsewhere(piece.node, elsewhere) ??
+        freshBlock(piece.node, style, allowMinimal).replaceAll("\n", newline))
       : snapshot!.source.slice(
           blocks[piece.first]!.start,
           blocks[piece.last]!.end,
@@ -849,10 +974,15 @@ export function serializeMarkdown(
 export function loadMarkdown(
   editor: Editor,
   markdown: string,
+  sections: readonly DraftSection[] | null = null,
 ): MarkdownSnapshot {
-  const snapshot = parseMarkdown(editor.schema, markdown);
+  const snapshot = parseMarkdown(editor.schema, markdown, sections);
   editor
     .chain()
+    .command(({ tr }) => {
+      markLoaded(tr);
+      return true;
+    })
     .setMeta("addToHistory", false)
     .setContent(snapshot.doc.toJSON(), { emitUpdate: false })
     .run();

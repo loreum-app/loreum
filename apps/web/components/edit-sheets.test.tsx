@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Era, TimelineEvent } from "@loreum/types";
+import type { Era, KnowledgeGrant, TimelineEvent } from "@loreum/types";
 import { api } from "@/lib/api";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
@@ -66,6 +66,16 @@ const ILSA_LINK: TimelineEvent["entities"][number] = {
   entityId: "ilsa",
   role: null,
   entity: { id: "ilsa", name: "Ilsa", slug: "ilsa", type: "CHARACTER" },
+};
+
+const KAEL_KNOWS: KnowledgeGrant = {
+  id: "grant-kael",
+  audience: "CHARACTER",
+  character: { id: "kael", name: "Kael", slug: "kael" },
+  member: null,
+  from: null,
+  active: true,
+  note: null,
 };
 
 beforeEach(() => {
@@ -220,6 +230,101 @@ describe("EditTimelineEventSheet", () => {
     expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
       locationSlug: "the-woods",
       travelledFromSlug: "village",
+    });
+  });
+
+  it("takes the event from a character in the same save as its new text", async () => {
+    const answer = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) =>
+      path.includes("/knowledge/")
+        ? { secret: true, grants: [KAEL_KNOWS] }
+        : path.endsWith("/entities?type=CHARACTER") ||
+            (path.endsWith("/timeline") && !init?.method)
+          ? []
+          : answer(path, init),
+    );
+    render(
+      <EditTimelineEventSheet
+        open
+        onOpenChange={() => {}}
+        projectSlug="reach"
+        event={{ ...FOUNDING, secret: true }}
+        onUpdated={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Saltmere founded" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Who knows this? Known by Kael",
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Kael" }));
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save", hidden: true }),
+      );
+    });
+
+    expect(patchBody()).toMatchObject({
+      name: "Saltmere founded",
+      secret: true,
+      knowledge: {
+        set: [],
+        remove: [{ audience: "CHARACTER", character: { id: "kael" } }],
+      },
+    });
+    expect(
+      vi.mocked(api).mock.calls.filter(([, init]) => init?.method),
+    ).toHaveLength(1);
+  });
+
+  describe("with a secret section in the description", () => {
+    const text = "Settled.\n\n<!-- loreum:section feast1 -->";
+    const feast = {
+      id: "feast1",
+      field: "description",
+      body: "By smugglers.",
+      grantCount: 0,
+    };
+
+    async function saveRenamed(event: TimelineEvent) {
+      render(
+        <EditTimelineEventSheet
+          open
+          onOpenChange={() => {}}
+          projectSlug="reach"
+          event={event}
+          onUpdated={() => {}}
+          onDeleted={() => {}}
+        />,
+      );
+      fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+        target: { value: "Saltmere founded" },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      });
+      return patchBody();
+    }
+
+    it("sends the section with the description when another field changed", async () => {
+      const event = { ...FOUNDING, description: text, sections: [feast] };
+      expect(await saveRenamed(event)).toMatchObject({
+        name: "Saltmere founded",
+        description: text,
+        sections: [
+          { id: "feast1", field: "description", body: "By smugglers." },
+        ],
+      });
+    });
+
+    it("keeps the marker and sends no sections for an event loaded without them", async () => {
+      const body = await saveRenamed({ ...FOUNDING, description: text });
+      expect(body.description).toBe(text);
+      expect(body).not.toHaveProperty("sections");
     });
   });
 

@@ -17,17 +17,29 @@ describe("the members guide", () => {
       "Roles and admin rights",
       "Invite people",
       "The Members page",
+      "Emails about a world",
       "Game setup",
       "Assign characters",
       "What players see",
       "What players edit",
       "Secrets",
+      "Who knows a secret",
+      "Secret sections",
       "View as a player",
       "Comments",
       "Notes",
       "AI apps and API keys",
       "Plan limits",
     ]);
+  });
+
+  it("says who knows a secret can be set while a record is being created", () => {
+    render(<MembersDocsPage />);
+
+    expect(document.body).not.toHaveTextContent("Once a record is saved");
+    expect(document.body).toHaveTextContent(
+      /You can name them while you create the record/,
+    );
   });
 
   it("opens the Sharing & safety section, before the public wiki guide", () => {

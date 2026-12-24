@@ -95,6 +95,7 @@ function initialForm(
       start: OPEN,
       end: OPEN,
       secret: false,
+      grants: null,
     },
   };
 }
@@ -364,6 +365,8 @@ function CreateRelationshipForm({
           </div>
         </div>
         <RelationshipFields
+          projectSlug={projectSlug}
+          relationshipId={null}
           draft={draft}
           onChange={changeDraft}
           source={source}

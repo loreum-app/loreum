@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import type { Era } from "@loreum/types";
+import type { Era, RecordKnowledgeChange } from "@loreum/types";
 import { Input } from "@loreum/ui/input";
 import { Label } from "@loreum/ui/label";
 import { Textarea } from "@loreum/ui/textarea";
-import { SecretSwitch } from "@/components/secret-controls";
+import { WhoKnows } from "@/components/knowledge/who-knows";
+import { knowledgeToSave, type KnowledgeDraft } from "@/lib/knowledge";
 import {
   customDateLabel,
   timelineMode,
@@ -23,13 +24,12 @@ const ERA_COLORS = [
   "#7a7a7a",
 ];
 
-export interface EraFormValues {
+export interface EraFormValues extends KnowledgeDraft {
   name: string;
   color: string;
   start: string;
   end: string;
   description: string;
-  secret: boolean;
 }
 
 export interface EraRequest {
@@ -39,6 +39,7 @@ export interface EraRequest {
   endDate: number;
   description: string;
   secret: boolean;
+  knowledge?: RecordKnowledgeChange;
 }
 
 export function useEraForm(era?: Era) {
@@ -49,6 +50,7 @@ export function useEraForm(era?: Era) {
     end: era ? String(era.endDate) : "",
     description: era?.description ?? "",
     secret: era?.secret ?? false,
+    grants: null,
   });
   const set = (patch: Partial<EraFormValues>) =>
     setValues((prev) => ({ ...prev, ...patch }));
@@ -85,21 +87,27 @@ export function eraRequest(
       endDate,
       description: values.description.trim(),
       secret: values.secret,
+      ...knowledgeToSave(values.grants),
     },
   };
 }
 
 /**
- * Name, range, color, description, and secret fields for creating or editing
+ * Name, range, color, description, and who knows it, for creating or editing
  * an era.
  */
 export function EraFormFields({
   idPrefix,
+  projectSlug,
+  eraId,
   values,
   onChange,
   config,
 }: {
   idPrefix: string;
+  projectSlug: string;
+  /** Null for a new era. */
+  eraId: string | null;
   values: EraFormValues;
   onChange: (patch: Partial<EraFormValues>) => void;
   config: TimelineConfig;
@@ -202,10 +210,13 @@ export function EraFormFields({
         />
       </div>
 
-      <SecretSwitch
+      <WhoKnows
         id={`${idPrefix}-secret`}
-        checked={values.secret}
-        onCheckedChange={(secret) => onChange({ secret })}
+        projectSlug={projectSlug}
+        kind="era"
+        recordId={eraId}
+        value={values}
+        onChange={({ secret, grants }) => onChange({ secret, grants })}
       />
     </div>
   );

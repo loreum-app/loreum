@@ -194,6 +194,36 @@ export default function MembersDocsPage() {
         GM&apos;s <Ui>Admin rights</Ui> switch, which only the owner changes.
       </P>
 
+      <H2 id="emails">Emails about a world</H2>
+      <P>
+        Loreum emails you when something happens in a world while you&apos;re
+        away: at most one email an hour for each world, and none about what
+        happened before you last opened it. The email gives counts and a link,
+        and never names a record or quotes a comment.
+      </P>
+      <P>
+        Under <Ui>Email notifications</Ui> on your account page, choose for each
+        world:
+      </P>
+      <List
+        items={[
+          <>
+            <Ui>Everything</Ui>: other people&apos;s changes, all comments in
+            worlds you write in, and what <Ui>Replies to me</Ui> covers. Owners
+            and GMs start with this.
+          </>,
+          <>
+            <Ui>Replies to me</Ui>: replies in comment threads you wrote in,
+            from your first comment there on, and records shared with you.
+            Players start with this.
+          </>,
+          <>
+            <Ui>Nothing</Ui>. Every email also has a link that turns off that
+            world&apos;s emails without signing in.
+          </>,
+        ]}
+      />
+
       <H2 id="setup">Game setup</H2>
       <P>
         <Ui>Game setup</Ui> in the world sidebar (<Ui>Reader setup</Ui> in a
@@ -218,6 +248,11 @@ export default function MembersDocsPage() {
             Which other types&apos; sheets, such as creatures, players and the
             public wiki see. If the world is published, players can also read
             whatever its wiki shows.
+          </>,
+          <>
+            In a tabletop game, the players&apos; present: the event or date
+            your players have reached. See{" "}
+            <DocLink href="#who-knows">Who knows a secret</DocLink>.
           </>,
           <>Where the story cutoff is.</>,
           <>
@@ -275,24 +310,63 @@ export default function MembersDocsPage() {
       </P>
       <P>
         Status changes, relationships, which events the character takes part in,
-        the Secret switch, the character&apos;s type, and deleting the character
-        stay with the GMs. A player can ask for those changes in a{" "}
+        who knows the character, the character&apos;s type, and deleting the
+        character stay with the GMs. A player can ask for those changes in a{" "}
         <DocLink href="#comments">comment</DocLink>.
       </P>
 
       <H2 id="secrets">Secrets</H2>
       <P>
         Any GM can mark a whole character, location, organization or other
-        entity, lore article, timeline event, era, or relationship secret. Turn
-        on <Ui>Secret</Ui> in its create or edit form. A secret record is hidden
-        from players and the public wiki, and the workspace shows a{" "}
-        <Ui>Secret</Ui> badge beside it so GMs can tell. Turning the switch off
-        shows the record to players and wiki readers again.
+        entity, lore article, timeline event, era, or relationship secret. In
+        its create or edit form, set <Ui>Who knows this?</Ui> to <Ui>Secret</Ui>
+        . A secret record is hidden from players and the public wiki, and the
+        workspace shows a <Ui>Secret</Ui> badge beside it so GMs can tell.
+        Setting it to <Ui>Everyone</Ui> shows the record to players and wiki
+        readers again.
       </P>
       <P>
-        Other names and status changes have their own secret marks, and every
+        Other names and status changes can be secret on their own, and every
         character, location, and organization has a Secrets field for notes only
         GMs and the character&apos;s players read.
+      </P>
+
+      <H2 id="who-knows">Who knows a secret</H2>
+      <P>
+        <Ui>Who knows this?</Ui> also takes the characters who know the secret,
+        each with an optional event they know it from and a note. You can name
+        them while you create the record or later. In a tabletop game, a
+        character&apos;s player can read what the character knows, and you can
+        share a secret with all players or with one player directly. In other
+        worlds the list records who knows what in the story, and readers still
+        can&apos;t see the secret.
+      </P>
+      <P>
+        A character&apos;s page lists every secret they know under{" "}
+        <Ui>Knows</Ui>, for GMs only.
+      </P>
+      <P>
+        To prepare a reveal, choose the event a character knows the secret from,
+        and set the players&apos; present in <Ui>Game setup</Ui>. The reveal
+        starts when the players&apos; present reaches that event. While no
+        players&apos; present is set, every reveal has already started.
+      </P>
+
+      <H2 id="secret-sections">Secret sections</H2>
+      <P>
+        Part of a text can be secret while the rest stays open. This works in
+        the description, backstory, and notes of characters, locations, and
+        other entities, in lore articles, and in event descriptions. Select the
+        paragraphs in the editor and choose <Ui>Make secret section</Ui> in the
+        toolbar. GMs see the section tinted, and players and wiki readers see
+        the text without it and without a sign that something is missing.
+      </P>
+      <P>
+        Save the text first, then choose who knows the section with the button
+        on the section itself. Changes there save as you make them. What you
+        copy, cut, or drag out of a section stays secret in a new section, which
+        nobody knows until you share it. To let everyone read a section, put the
+        cursor in it and choose <Ui>Make ordinary text</Ui>.
       </P>
 
       <H2 id="view-as">View as a player</H2>
@@ -305,6 +379,11 @@ export default function MembersDocsPage() {
         the player, but nothing you do is saved. Their private notes stay
         hidden, and the pages that list notes say so. Choose <Ui>Stop</Ui> in
         the bar to return to your own view.
+      </P>
+      <P>
+        In a tabletop game, you can choose an event in the bar to see which
+        secrets the player knows once the story reaches it. Without one, the
+        view uses the players&apos; present.
       </P>
 
       <H2 id="comments">Comments</H2>

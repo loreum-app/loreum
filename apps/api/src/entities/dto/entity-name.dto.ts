@@ -19,6 +19,10 @@ import type {
 } from "@loreum/types";
 import { MAX_ENTITY_NAMES } from "../entity-names";
 import { IsReferenceSafeName } from "../../references/name-rules";
+import {
+  RecordKnowledge,
+  RecordKnowledgeDto,
+} from "../../knowledge/dto/knowledge.dto";
 
 /**
  * One end of an other name's period. The service checks that exactly one of
@@ -81,6 +85,9 @@ export class EntityNameDto implements EntityNameInput {
   @ValidateNested()
   @Type(() => EntityNameBoundDto)
   end?: EntityNameBoundDto | null;
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 }
 
 /** A change to one existing name; a field left out keeps its stored value. */
@@ -123,6 +130,9 @@ export class EntityNameChangeDto {
   @ValidateNested()
   @Type(() => EntityNameBoundDto)
   end?: EntityNameBoundDto | null;
+
+  @RecordKnowledge()
+  knowledge?: RecordKnowledgeDto;
 }
 
 export class EntityNamesPatchDto implements EntityNamesPatch {

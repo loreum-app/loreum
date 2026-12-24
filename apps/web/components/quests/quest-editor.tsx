@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -31,6 +37,7 @@ import {
   type QuestEditing,
 } from "@/components/quests/use-quest-editor";
 import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
+import { createKnowledgeStore } from "@/lib/knowledge-store";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { audienceLabel } from "@/lib/members";
@@ -166,6 +173,14 @@ export function QuestEditor({
     lookups: choices.lookups,
   });
   const { quest, change, undo, redo } = editor;
+  const [knowledge] = useState(() =>
+    createKnowledgeStore(projectSlug, "quest", initial.id),
+  );
+  const { unsaved: unsavedKnowledge } = useSyncExternalStore(
+    knowledge.subscribe,
+    knowledge.getState,
+    knowledge.getState,
+  );
   const [view, setView] = useState<"flowchart" | "list">("flowchart");
   const listed = mobile || view === "list";
   const [selection, setSelection] = useState<Selection>(NOTHING_SELECTED);
@@ -180,7 +195,13 @@ export function QuestEditor({
     () => followAddress(slug, questHref(projectSlug, slug)),
     [followAddress, projectSlug, slug],
   );
-  useUnsavedChangesGuard(editor.failed.length > 0, editor.discardAll);
+  useUnsavedChangesGuard(
+    editor.failed.length > 0 || unsavedKnowledge !== null,
+    () => {
+      editor.discardAll();
+      knowledge.discard();
+    },
+  );
 
   const changeFlow = useCallback(
     (flow: QuestFlowChange, done?: string) =>
@@ -348,6 +369,7 @@ export function QuestEditor({
         projectSlug={projectSlug}
         worldKind={project.kind}
         quest={quest}
+        knowledge={knowledge}
         choices={choices}
         readOnly={readOnly}
         onChange={(details) => change({ kind: "details", details })}

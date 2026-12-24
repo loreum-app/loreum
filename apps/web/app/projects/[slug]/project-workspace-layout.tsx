@@ -15,6 +15,7 @@ import {
 } from "@loreum/ui/sidebar";
 import { TooltipProvider } from "@loreum/ui/tooltip";
 import { ProjectProvider } from "@/lib/project-context";
+import { SectionKnowledge } from "@/components/knowledge/section-knowledge";
 import { CustomTypesProvider } from "@/lib/custom-types-context";
 import { BuiltInTypeColorsProvider } from "@/lib/built-in-type-colors-context";
 import { BreadcrumbLabelsProvider } from "@/lib/breadcrumb-labels";
@@ -31,13 +32,20 @@ import {
 } from "@/components/billing/plan-limit-banners";
 import { MembershipProvider } from "@/lib/members";
 import { ViewAsBar } from "@/components/members/view-as-bar";
-import { viewAsMemberId } from "@/lib/view-as";
+import { viewAsAtEventId, viewAsMemberId, viewWorldAt } from "@/lib/view-as";
 import { stopViewingAs } from "@/lib/view-as-actions";
 
 /** Whether the API answered that this account has no such record. */
 function isMissing(error: unknown): boolean {
   return (
     error instanceof ApiError && (error.status === 404 || error.status === 403)
+  );
+}
+
+/** Whether the API refused the request itself, apart from the session. */
+function isRefused(error: unknown): boolean {
+  return (
+    error instanceof ApiError && [400, 403, 404, 422].includes(error.status)
   );
 }
 
@@ -90,6 +98,18 @@ export function ProjectWorkspaceLayout({
       api<Project>(`/projects/${params.slug}`),
       api<MyWorldMembership>(`/projects/${params.slug}/members/me`),
     ]).then(([loaded, member]) => {
+      // The event the world is viewed at can be deleted meanwhile. The API
+      // then refuses every request that names it, so the view goes back to
+      // the players' present before anything else is concluded.
+      if (
+        viewAsAtEventId(params.slug) !== null &&
+        [loaded, member].some(
+          (result) => result.status === "rejected" && isRefused(result.reason),
+        )
+      ) {
+        viewWorldAt(params.slug, null);
+        return;
+      }
       // Without an answer about the member's role, the workspace would treat a
       // player as an author, so both requests need one.
       const unanswered = [loaded, member].find(
@@ -177,50 +197,52 @@ export function ProjectWorkspaceLayout({
                   onUploadImage={(file) => uploadImage(project.slug, file)}
                   resolveImageSrc={imageSrc}
                 >
-                  <TooltipProvider>
-                    <SidebarProvider>
-                      <ProjectSidebar
-                        projectSlug={project.slug}
-                        projectName={project.name}
-                      />
-                      {/* Viewport minus the site app bar (h-14), so the shell fits exactly. */}
-                      <SidebarInset className="h-[calc(100svh-3.5rem)] overflow-hidden">
-                        {/* Sticky so the sidebar toggle stays reachable while content scrolls. */}
-                        <header className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 border-b bg-background px-4 md:h-12">
-                          <SidebarTrigger className="-ml-1" />
-                          <Separator
-                            orientation="vertical"
-                            className="mx-1 h-4"
-                          />
-                          <ProjectBreadcrumbs
-                            projectName={project.name}
-                            projectSlug={project.slug}
-                          />
-                        </header>
-                        {membership && (
-                          <ViewAsBar
-                            projectSlug={project.slug}
-                            membership={membership}
-                          />
-                        )}
-                        {/* The API refuses every write to a read-only world. */}
-                        {project.readOnlySince ? (
-                          <ReadOnlyWorldBanner />
-                        ) : (
-                          membership?.status === "READ_ONLY" && (
-                            <ReadOnlyMemberBanner
-                              ownerName={membership.world.ownerName}
+                  <SectionKnowledge>
+                    <TooltipProvider>
+                      <SidebarProvider>
+                        <ProjectSidebar
+                          projectSlug={project.slug}
+                          projectName={project.name}
+                        />
+                        {/* Viewport minus the site app bar (h-14), so the shell fits exactly. */}
+                        <SidebarInset className="h-[calc(100svh-3.5rem)] overflow-hidden">
+                          {/* Sticky so the sidebar toggle stays reachable while content scrolls. */}
+                          <header className="sticky top-0 z-20 flex h-10 shrink-0 items-center gap-2 border-b bg-background px-4 md:h-12">
+                            <SidebarTrigger className="-ml-1" />
+                            <Separator
+                              orientation="vertical"
+                              className="mx-1 h-4"
                             />
-                          )
-                        )}
-                        {/* The workspace owns its own scroll area rather than the page. */}
-                        <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
-                          {children}
-                        </div>
-                      </SidebarInset>
-                      <BottomNav projectSlug={project.slug} />
-                    </SidebarProvider>
-                  </TooltipProvider>
+                            <ProjectBreadcrumbs
+                              projectName={project.name}
+                              projectSlug={project.slug}
+                            />
+                          </header>
+                          {membership && (
+                            <ViewAsBar
+                              projectSlug={project.slug}
+                              membership={membership}
+                            />
+                          )}
+                          {/* The API refuses every write to a read-only world. */}
+                          {project.readOnlySince ? (
+                            <ReadOnlyWorldBanner />
+                          ) : (
+                            membership?.status === "READ_ONLY" && (
+                              <ReadOnlyMemberBanner
+                                ownerName={membership.world.ownerName}
+                              />
+                            )
+                          )}
+                          {/* The workspace owns its own scroll area rather than the page. */}
+                          <div className="flex-1 overflow-y-auto pb-16 md:pb-0">
+                            {children}
+                          </div>
+                        </SidebarInset>
+                        <BottomNav projectSlug={project.slug} />
+                      </SidebarProvider>
+                    </TooltipProvider>
+                  </SectionKnowledge>
                 </RichTextImagesProvider>
               </BreadcrumbLabelsProvider>
             </BuiltInTypeColorsProvider>

@@ -11,7 +11,8 @@ import { MetricsService } from "../observability/metrics.service";
  * EMAIL_VERIFICATION_CODE carries the code an account enters to prove its
  * address (EmailVerificationService); WORLD_INVITE carries an invite link to
  * the invited address, and INVITE_CODE the code that lets an account with
- * another address accept it (MembersService).
+ * another address accept it (MembersService); WORLD_DIGEST tells someone
+ * what is new in a world (WorldDigests).
  */
 export type OutboundEmailKind =
   | "OPS_ALERT"
@@ -19,7 +20,8 @@ export type OutboundEmailKind =
   | "MEMBER_LIMIT_NOTICE"
   | "EMAIL_VERIFICATION_CODE"
   | "WORLD_INVITE"
-  | "INVITE_CODE";
+  | "INVITE_CODE"
+  | "WORLD_DIGEST";
 
 export interface OutgoingMessage {
   kind: OutboundEmailKind;
@@ -29,6 +31,11 @@ export interface OutgoingMessage {
   subject: string;
   /** Plain text only: nothing to escape and nothing for a mail client to load. */
   text: string;
+  /**
+   * Takes a POST that turns these emails off, for the unsubscribe button of
+   * the reader's mail client (RFC 8058). For recurring email to users.
+   */
+  listUnsubscribeUrl?: string;
   /**
    * Names one email across tries: every try with the same key updates one
    * outbound_emails row, and a try after a recorded send does not send
@@ -288,6 +295,12 @@ export class OutboundMail {
         to: [...message.to],
         subject: message.subject,
         text: message.text,
+        ...(message.listUnsubscribeUrl && {
+          headers: {
+            "List-Unsubscribe": `<${message.listUnsubscribeUrl}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        }),
       });
       if (info.rejected.length > 0) {
         this.logger.warn(
