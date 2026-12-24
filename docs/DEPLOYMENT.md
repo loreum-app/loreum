@@ -339,7 +339,8 @@ note and needs a maintenance window.
 
   0.16.0 ignores the new columns, so after a rollback a history entry that
   several people wrote names only the person who began it, and shows that
-  person the others' changes when they are a player. A text whose secret
+  person the others' changes when they are a player. A player who began such an
+  entry can also undo all of it, including what the others wrote. A text whose secret
   sections were changed by an undo made in 0.16.0 can't always be restored:
   0.17.0 refuses when the history lacks a section's words.
 
