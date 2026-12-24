@@ -1,5 +1,5 @@
 import type { CollabUnsavedReason } from "@loreum/types";
-import type { Doc } from "yjs";
+import type { Doc, Transaction } from "yjs";
 import type { TextRoom } from "./room";
 
 /** Why a text can't be saved, with a sentence for its authors. */
@@ -8,16 +8,11 @@ export interface Unsaved {
   message: string;
 }
 
-/** What a save did with the document. */
-export interface SaveResult {
-  /**
-   * Why readers don't see the changes, when the text can't be saved as it is.
-   * The changes are stored all the same, and the next save that fits holds
-   * them. Null when the text was saved.
-   */
+/** A document that was loaded. */
+export interface LoadedText {
+  epoch: string;
+  /** Set when the document holds changes that aren't saved. */
   unsaved: Unsaved | null;
-  /** Secret sections that this save gave a new id, and shared with nobody. */
-  separated: string[];
 }
 
 /**
@@ -25,26 +20,26 @@ export interface SaveResult {
  * room one call at a time, but another process may have the same room open, so
  * an implementation merges with what is stored and never overwrites it.
  *
- * Any method but closed can throw RoomGone, and save and refresh can throw
- * RoomRestarted. After any other error the document stays in memory and the
+ * open, load, save and refresh can throw RoomGone, and save and refresh can
+ * throw RoomRestarted. After any other error the document stays in memory and the
  * call is made again later.
  */
 export abstract class RoomDocuments {
   /**
    * The epoch of the text's document, which is made first when the text has
-   * none (see CollabTicket.epoch). Throws TextTooComplex and
-   * TextFromLaterRelease.
+   * none (see CollabTicket.epoch). `userId` is who asks. Throws
+   * TextTooComplex, TextFromLaterRelease, and TextBusy.
    */
-  abstract open(room: TextRoom): Promise<string>;
+  abstract open(room: TextRoom, userId: string): Promise<string>;
 
   /**
-   * Fills `document`, which is empty, when the room opens. Resolves to its
-   * epoch, and whether the text was saved with everything in the document.
+   * Fills `document`, which is empty, when `userId` opens the room.
    */
   abstract load(
     room: TextRoom,
     document: Doc,
-  ): Promise<{ epoch: string; stored: boolean }>;
+    userId: string,
+  ): Promise<LoadedText>;
 
   /**
    * Stores the live document, and resolves once that is committed: people are
@@ -53,6 +48,10 @@ export abstract class RoomDocuments {
    * room, and unless its transaction's origin is SERVER_CHANGE, it also
    * starts another save.
    *
+   * Resolves to why readers don't see the changes, when the text can't be
+   * saved as it is, or to null. The changes are then stored all the same, and
+   * the next save that fits holds them.
+   *
    * `contributorIds` are the users whose changes this save is the first to
    * store, in the order they last typed.
    */
@@ -60,7 +59,19 @@ export abstract class RoomDocuments {
     room: TextRoom,
     document: Doc,
     contributorIds: string[],
-  ): Promise<SaveResult>;
+  ): Promise<Unsaved | null>;
+
+  /**
+   * Stores the live document next to the saved text, without converting it,
+   * because the server stops before a save would finish. Readers see the
+   * changes after the next save, when someone opens the text again. Doesn't
+   * wait for a save that is running.
+   */
+  abstract storeUnsaved(
+    room: TextRoom,
+    document: Doc,
+    contributorIds: string[],
+  ): Promise<void>;
 
   /**
    * Merges into the open `document` what was written to the text outside it:
@@ -68,6 +79,27 @@ export abstract class RoomDocuments {
    * nothing was.
    */
   abstract refresh(room: TextRoom, document: Doc): Promise<void>;
+
+  /**
+   * Deletes from the document what `transaction` added to it that no editor
+   * writes and no release could read, which would make every later save of
+   * the text fail. Returns whether there was any.
+   */
+  abstract removeUnreadable(
+    room: TextRoom,
+    document: Doc,
+    transaction: Transaction,
+  ): boolean;
+
+  /**
+   * The secret sections of the text that nobody can read because of what
+   * happened to them: copies, and ones that came back without their readers.
+   * Listed until sectionsSeen is called for them or an author shares them.
+   */
+  abstract unshared(room: TextRoom): Promise<string[]>;
+
+  /** An author who can share these sections has seen that nobody reads them. */
+  abstract sectionsSeen(room: TextRoom, ids: string[]): Promise<void>;
 
   /**
    * Called after the last person left and this process dropped the document,
@@ -102,3 +134,6 @@ export class TextFromLaterRelease extends Error {}
 
 /** The text can't be shown with formatting, so it is edited in its form. */
 export class TextTooComplex extends Error {}
+
+/** The text can't be converted or stored now, and may be a moment later. */
+export class TextBusy extends Error {}

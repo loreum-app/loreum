@@ -404,12 +404,13 @@ model Project {
   entityFormerSlugs EntityFormerSlug[]
 
   // Storyboard
-  plotlines      Plotline[]
-  plotStructures PlotStructure[]
-  textDocuments  TextDocument[]
-  works          Work[]
-  quests         Quest[]
-  conversations  Conversation[]
+  plotlines       Plotline[]
+  plotStructures  PlotStructure[]
+  textDocuments   TextDocument[]
+  removedSections RemovedSection[]
+  works           Work[]
+  quests          Quest[]
+  conversations   Conversation[]
 
   // Style guide
   styleGuide StyleGuide?
@@ -2516,8 +2517,8 @@ model TextDocument {
   epoch         String
   /// COLLAB_SCHEMA_VERSION of the release that last wrote the state.
   schemaVersion Int
-  /// Raised by every write of the row.
-  version       Int    @default(1)
+  /// Raised by every write of the document, its unsaved state included.
+  version       Int     @default(1)
   /// Whether tables are shown as tables, decided when the epoch started.
   tables        Boolean
 
@@ -2527,20 +2528,22 @@ model TextDocument {
   /// The secret sections in syncedText: [{ "id": string, "body": string }].
   syncedSections Json
 
-  /// Sections that authors removed from the open text. Their rows, and with
-  /// them who they are shared with, are kept until the room closes, so that
-  /// undoing the removal brings both back.
-  removedSectionIds String[] @default([])
-  /// The author whose save removed the last of them.
-  removedById       String?
+  /// Secret sections that nobody can read because of what happened to them, not
+  /// by an author's choice: copies, and ones that came back without their
+  /// readers. Kept until an author has seen the notice.
+  unsharedSectionIds String[] @default([])
 
   /// The state with changes that can't be saved as text yet, such as those of
   /// a text over the length limit, and who made them.
-  unsavedState Bytes?
-  unsavedByIds String[] @default([])
-  /// The last state that could not be read or merged, kept so that an operator
-  /// can recover words from it.
-  damagedState Bytes?
+  unsavedState   Bytes?
+  unsavedByIds   String[] @default([])
+  /// A CollabUnsavedReason, and what the authors were told. Null for a state
+  /// that a stopping server stored without trying to save it.
+  unsavedReason  String?
+  unsavedMessage String?  @db.Text
+  /// The last states that could not be read or merged, up to a limit, kept so
+  /// that an operator can recover words from them.
+  damagedState   Bytes?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2550,6 +2553,32 @@ model TextDocument {
   @@unique([model, targetId, field])
   @@index([projectId])
   @@map("text_documents")
+}
+
+/// Who could read a secret section that was removed from its text. Only
+/// sections that someone could read are listed. When the section comes back
+/// with the same words, as after an undo in the open text, its grants are put
+/// back. Otherwise its authors are told that nobody can read it. After 30 days
+/// a daily job empties `body` and `grants`; the row stays with its record, so
+/// that a later return is still noticed.
+model RemovedSection {
+  /// The section's id.
+  id        String   @id
+  projectId String
+  /// The record that had it. There is no foreign key to it; the daily job
+  /// deletes rows whose record is gone.
+  model     String
+  recordId  String
+  body      String   @db.Text
+  /// The KnowledgeGrant rows, or [] when they must not be put back.
+  grants    Json
+  removedAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([recordId])
+  @@map("removed_sections")
 }
 
 /// Every email the API tried to send, without its body (see OutboundMail).

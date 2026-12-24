@@ -70,4 +70,9 @@ export class CollabLimits {
   drainAfterMs = 45_000;
   /** Time to store every room at shutdown, inside PM2's 60 s kill_timeout. */
   shutdownMs = 20_000;
+  /**
+   * The end of that time, for storing the texts whose save isn't finished as
+   * they are, without converting them.
+   */
+  storeUnsavedMs = 5_000;
 }

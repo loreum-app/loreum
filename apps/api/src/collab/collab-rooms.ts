@@ -3,16 +3,17 @@ import { Injectable, Logger } from "@nestjs/common";
 import {
   Hocuspocus,
   isTransactionOrigin,
+  type Connection,
   type Document,
   type WebSocketLike,
 } from "@hocuspocus/server";
 import { encodeStateAsUpdate, type Doc, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
-  COLLAB_SAVE_NOW,
   type CollabNotice,
   type CollabPerson,
   type CollabRefusal,
+  type CollabRequest,
 } from "@loreum/types";
 import type { RecordsChanged } from "../audit/record-changes";
 import { reportServerError } from "../common/filters/error-reporting.filter";
@@ -21,10 +22,11 @@ import { CollabLimits } from "./collab-limits";
 import type { ClientConnection, CollabSocket, Seat } from "./collab-socket";
 import { isTextRoom, JoinRefused, roomOf, type TextRoom } from "./room";
 import {
+  type LoadedText,
   RoomDocuments,
   RoomGone,
   RoomRestarted,
-  type SaveResult,
+  SERVER_CHANGE,
   type Unsaved,
 } from "./room-documents";
 
@@ -50,11 +52,17 @@ interface OpenText {
   bytes: number;
   /** Who typed since the last save, in the order they last did. */
   contributors: Set<string>;
+  /** Whose changes the save that is running stores. */
+  saving: string[];
   saves: number;
   /** False while the document has changes that no save has stored. */
   stored: boolean;
-  /** Why the last save could not save the text. */
+  /** Why readers don't see all of the document, after a save or a load. */
   unsaved: Unsaved | null;
+  /** Whether the document was loaded with changes that no save tried since. */
+  needsSave: boolean;
+  /** Sections nobody can read that the people here were told of. */
+  unshared: Set<string>;
   /**
    * Set once the room closed for good (RoomGone) or to open again with
    * another document (RoomRestarted). It is no longer stored.
@@ -148,22 +156,49 @@ export class CollabRooms {
   }
 
   /**
-   * Stores and drops every room, after their sockets were closed. Resolves to
-   * the number still open when `timeoutMs` passed.
+   * Stores and drops every room, after their sockets were closed. At the end
+   * of that time, texts whose save isn't finished are stored as they are.
+   * Resolves to the number that could not be stored when `timeoutMs` passed.
    */
   async settle(timeoutMs: number): Promise<number> {
     const deadline = Date.now() + timeoutMs;
-    const orDeadline = (work: Promise<unknown>) =>
+    const savesEnd =
+      deadline - Math.min(this.limits.storeUnsavedMs, timeoutMs / 2);
+    const until = (end: number, work: Promise<unknown>) =>
       Promise.race([
         work,
-        wait(Math.max(0, deadline - Date.now()), undefined, { ref: false }),
+        wait(Math.max(0, end - Date.now()), undefined, { ref: false }),
       ]);
-    while (this.size > 0 && Date.now() < deadline) {
-      await orDeadline(this.saveAll());
-      if (this.size > 0) await wait(SETTLE_MS);
+    while (this.size > 0 && Date.now() < savesEnd) {
+      await until(savesEnd, this.saveAll());
+      if (this.size > 0) await until(savesEnd, wait(SETTLE_MS));
     }
-    await orDeadline(Promise.all(this.closing));
-    return this.size;
+    const unfinished = new Set(this.server.documents.values());
+    await until(
+      deadline,
+      Promise.all(
+        [...unfinished].map(async (document) => {
+          if (await this.storeUnsaved(document)) unfinished.delete(document);
+        }),
+      ),
+    );
+    await until(deadline, Promise.all(this.closing));
+    return unfinished.size;
+  }
+
+  /** Resolves to whether nothing of the document is lost any more. */
+  private async storeUnsaved(document: Document): Promise<boolean> {
+    const text = this.texts.get(document);
+    if (!text || text.ended) return true;
+    const contributors = withoutRepeats([...text.saving, ...text.contributors]);
+    try {
+      await this.documents.storeUnsaved(text.room, document, contributors);
+      return true;
+    } catch (error) {
+      if (this.ends(document, text, error)) return true;
+      this.reportFailure("store", text.room, error);
+      return false;
+    }
   }
 
   private createServer(): Hocuspocus<Context> {
@@ -208,9 +243,10 @@ export class CollabRooms {
       onLoadDocument: async ({ document, documentName, context }) => {
         const { room } = context.seat;
         if (!isTextRoom(room)) return;
-        let loaded: { epoch: string; stored: boolean };
+        const { userId } = context.seat.session;
+        let loaded: LoadedText;
         try {
-          loaded = await this.documents.load(room, document);
+          loaded = await this.documents.load(room, document, userId);
         } catch (error) {
           this.keeper?.loadFailed(documentName);
           if (error instanceof RoomGone) throw new JoinRefused("gone");
@@ -218,16 +254,21 @@ export class CollabRooms {
           throw new JoinRefused("unavailable");
         }
         dropWaitingParts(document);
-        document.on("afterTransaction", ({ origin }: Transaction) =>
-          this.keepNoneWaiting(document, origin),
-        );
+        document.on("afterTransaction", (transaction: Transaction) => {
+          this.keepNoneWaiting(document, transaction.origin);
+          this.refuseUnreadable(document, transaction);
+        });
         this.texts.set(document, {
           room,
-          ...loaded,
-          unsaved: null,
+          epoch: loaded.epoch,
+          stored: loaded.unsaved === null,
           bytes: encodeStateAsUpdate(document).byteLength,
           contributors: new Set(),
+          saving: [],
           saves: 0,
+          unsaved: loaded.unsaved,
+          needsSave: loaded.unsaved !== null,
+          unshared: new Set(),
           ended: null,
         });
       },
@@ -245,9 +286,31 @@ export class CollabRooms {
         }
         seat.state = "joined";
         this.announceRoster(document);
+        if (!text) return;
+        if (text.unsaved) {
+          send(connection, resultNotice(text.saves, text.unsaved));
+        }
+        const mayEdit = !connection.readOnly;
+        if (mayEdit && text.needsSave) this.saveUnsaved(document, context);
         // What was written to the text while it loaded was announced before
         // the room was open.
-        if (text) void this.refresh(document);
+        void this.refresh(document);
+        if (mayEdit) void this.tellUnshared(document, connection);
+      },
+
+      onStateless: async ({ connection, document, payload }) => {
+        const text = this.texts.get(document);
+        const request = requestIn(payload);
+        if (!text || !request || connection.readOnly) return;
+        if (request.type === "save-now") {
+          await this.saveFor(connection, document, text);
+          return;
+        }
+        try {
+          await this.documents.sectionsSeen(text.room, request.ids);
+        } catch (error) {
+          this.reportFailure("update", text.room, error);
+        }
       },
 
       onDisconnect: async ({ document, context }) => {
@@ -319,26 +382,6 @@ export class CollabRooms {
         text.contributors.add(seat.session.userId);
       },
 
-      onStateless: async ({ payload, document, connection }) => {
-        const text = this.texts.get(document);
-        if (!text || payload !== COLLAB_SAVE_NOW) return;
-        const { seat, socket } = connection.context as Context;
-        // A save goes through the whole document.
-        if (seat.person?.mode !== "edit" || !socket.spend(text.bytes)) return;
-        await this.saveNow(document);
-        if (!text.stored && !this.savesLater(document)) {
-          await document.saveMutex.runExclusive(() => this.save(document));
-        }
-        if (!text.stored || text.ended || this.savesLater(document)) return;
-        const { saves: save, unsaved } = text;
-        for (const notice of [
-          { type: "saving", save },
-          resultNotice(save, unsaved),
-        ] satisfies CollabNotice[]) {
-          connection.sendStateless(JSON.stringify(notice));
-        }
-      },
-
       onStoreDocument: ({ document }) => this.save(document),
 
       beforeUnloadDocument: async ({ documentName }) => {
@@ -383,33 +426,95 @@ export class CollabRooms {
     }
   }
 
+  /**
+   * Deletes what the last change added that no release can read, and makes
+   * its sender connect again. Kept in the document, it would fail every save
+   * of what everyone else types.
+   */
+  private refuseUnreadable(document: Document, transaction: Transaction): void {
+    const { origin } = transaction;
+    const text = this.texts.get(document);
+    if (!text) return;
+    if (!isTransactionOrigin(origin) || origin.source !== "connection") return;
+    if (!this.documents.removeUnreadable(text.room, document, transaction)) {
+      return;
+    }
+    const { socket } = origin.connection.context as Context;
+    socket.close(COLLAB_CLOSE.restart, "unknown content", { discard: true });
+  }
+
   private async save(document: Document): Promise<void> {
     const text = this.texts.get(document);
     if (!text || text.ended) return;
-    const contributors = [...text.contributors];
+    text.needsSave = false;
+    text.saving = [...text.contributors];
     text.contributors.clear();
     const save = ++text.saves;
     text.stored = true;
     broadcast(document, { type: "saving", save });
-    let result: SaveResult;
     try {
-      result = await this.documents.save(text.room, document, contributors);
+      text.unsaved = await this.documents.save(
+        text.room,
+        document,
+        text.saving,
+      );
     } catch (error) {
       if (this.ends(document, text, error)) return;
       text.stored = false;
       text.contributors = new Set(
-        [...contributors, ...text.contributors].filter(
-          (id, index, all) => all.lastIndexOf(id) === index,
-        ),
+        withoutRepeats([...text.saving, ...text.contributors]),
       );
       this.reportFailure("save", text.room, error);
       throw new SaveFailed();
+    } finally {
+      text.saving = [];
     }
-    const { unsaved, separated } = result;
-    text.unsaved = unsaved;
-    broadcast(document, resultNotice(save, unsaved));
-    if (separated.length) {
-      broadcast(document, { type: "sections-separated", ids: separated });
+    broadcast(document, resultNotice(save, text.unsaved));
+    await this.tellUnshared(document);
+  }
+
+  /** Saves changes that were stored but not saved before the text was opened. */
+  private saveUnsaved(document: Document, context: Context): void {
+    void this.server.storeDocumentHooks(
+      document,
+      {
+        clientsCount: document.getConnectionsCount(),
+        document,
+        documentName: document.name,
+        instance: this.server,
+        lastContext: context,
+        lastTransactionOrigin: SERVER_CHANGE,
+      },
+      true,
+    );
+  }
+
+  /**
+   * Tells the people who may edit of the sections that nobody can read (see
+   * RoomDocuments.unshared): all of them when one was added to the list, and
+   * `joined`, who wasn't told yet, in any case.
+   */
+  private async tellUnshared(
+    document: Document,
+    joined?: Connection,
+  ): Promise<void> {
+    const text = this.texts.get(document);
+    if (!text || text.ended) return;
+    let ids: string[];
+    try {
+      ids = await this.documents.unshared(text.room);
+    } catch (error) {
+      this.reportFailure("read", text.room, error);
+      return;
+    }
+    const added = ids.some((id) => !text.unshared.has(id));
+    text.unshared = new Set(ids);
+    if (!added && !joined) return;
+    if (!ids.length) return;
+    const told = added || !joined ? document.getConnections() : [joined];
+    for (const connection of told) {
+      if (connection.readOnly) continue;
+      send(connection, { type: "sections-separated", ids });
     }
   }
 
@@ -428,9 +533,12 @@ export class CollabRooms {
     try {
       await this.documents.refresh(text.room, document);
     } catch (error) {
-      if (this.ends(document, text, error)) return;
-      this.reportFailure("refresh", text.room, error);
+      if (!this.ends(document, text, error)) {
+        this.reportFailure("refresh", text.room, error);
+      }
+      return;
     }
+    await this.tellUnshared(document);
   }
 
   /** Stores the document now if it has changes that are not stored. */
@@ -448,6 +556,23 @@ export class CollabRooms {
         true,
       );
     }
+  }
+
+  /** Saves what isn't stored yet, and tells `connection` how the text stands. */
+  private async saveFor(
+    connection: Connection,
+    document: Document,
+    text: OpenText,
+  ): Promise<void> {
+    // A save goes through the whole document.
+    if (!(connection.context as Context).socket.spend(text.bytes)) return;
+    await this.saveNow(document);
+    if (!text.stored && !this.savesLater(document)) {
+      await document.saveMutex.runExclusive(() => this.save(document));
+    }
+    if (!text.stored || text.ended || this.savesLater(document)) return;
+    send(connection, { type: "saving", save: text.saves });
+    send(connection, resultNotice(text.saves, text.unsaved));
   }
 
   /** Whether a save of the document is waiting or running. */
@@ -484,9 +609,7 @@ export class CollabRooms {
     for (const connection of document.getConnections()) {
       const you = (connection.context as Context).seat.person?.connectionId;
       if (!you) continue;
-      connection.sendStateless(
-        JSON.stringify({ type: "roster", you, people } satisfies CollabNotice),
-      );
+      send(connection, { type: "roster", you, people });
     }
   }
 
@@ -557,6 +680,31 @@ function resultNotice(save: number, unsaved: Unsaved | null): CollabNotice {
   return unsaved
     ? { type: "unsaved", save, ...unsaved }
     : { type: "saved", save };
+}
+
+function withoutRepeats(ids: string[]): string[] {
+  return ids.filter((id, index) => ids.lastIndexOf(id) === index);
+}
+
+/** What a client asks for; null for anything but a CollabRequest. */
+function requestIn(payload: string): CollabRequest | null {
+  let request: unknown;
+  try {
+    request = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  const { type, ids } = (request ?? {}) as { type?: unknown; ids?: unknown };
+  if (type === "save-now") return { type };
+  return type === "sections-seen" &&
+    Array.isArray(ids) &&
+    ids.every((id) => typeof id === "string")
+    ? { type, ids }
+    : null;
+}
+
+function send(connection: Connection, notice: CollabNotice): void {
+  connection.sendStateless(JSON.stringify(notice));
 }
 
 function broadcast(document: Document, notice: CollabNotice): void {

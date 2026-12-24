@@ -336,11 +336,13 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
-- **0.17.0, shared documents:** An expand-only migration and no maintenance
-  window. `20270217000000_text_documents` adds the `text_documents` table. It
-  gives up after waiting 5 seconds for a lock, and then changes nothing. If it
-  fails with "canceling statement due to lock timeout", run
-  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270217000000_text_documents`
+- **0.17.0, shared documents:** Two expand-only migrations and no maintenance
+  window. `20270217000000_text_documents` adds the `text_documents` table.
+  `20270218000000_removed_sections` adds `removed_sections` and replaces two
+  columns of `text_documents` that no release used. Each gives up after
+  waiting 5 seconds for a lock, and then changes nothing. If one fails with
+  "canceling statement due to lock timeout", run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back <its name>`
   and then the migrations again.
 
   Leave `CO_EDITING_ENABLED` unset for the deploy, and turn it on once 0.16 has
@@ -352,10 +354,8 @@ note and needs a maintenance window.
   the texts are next opened. Before a rollback, turn `CO_EDITING_ENABLED` off
   and deploy the live release again, or let the old slot drain: this stores
   the open texts. Changes that authors were told are not saved, because a text
-  was too long, stay in `text_documents` and can't be seen in 0.16. If the API
-  stopped without closing its rooms, a secret section that an author had just
-  removed shows again at the end of its text in 0.16, only to authors, who can
-  delete it there.
+  was too long, stay in `text_documents` and can't be seen in 0.16. The JSON
+  export of 0.17.0 has them as `unsavedTexts`.
 
 - **0.17.0, history sittings:** An expand-only migration and no maintenance
   window. `20270216000000_ledger_sittings` adds `contributorUserIds`,
@@ -1466,7 +1466,9 @@ connections, finishes its open requests (including MCP tool calls) and
 running queue jobs, then closes its database and Redis connections. PM2
 kills it after 60 seconds (`kill_timeout` in `ecosystem.config.cjs`); a job
 cut off that way is retried. With co-editing on, the API first stores every
-open text and closes the sockets, which takes at most 20 seconds.
+open text and closes the sockets, which takes at most 20 seconds. A text
+whose save isn't finished 5 seconds before that is stored as it is, and saved
+when an author next opens it.
 
 **Co-editing sockets.** With `CO_EDITING_ENABLED=true`, each API accepts
 WebSockets at `/v1/collab` while `live-slot` names its slot. Caddy forwards

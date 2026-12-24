@@ -114,10 +114,16 @@ export interface CollabPerson {
  *   ("too_long"), can't be converted ("too_complex"), or the API refuses it
  *   ("refused"), such as a new secret section over the limit. They are saved
  *   with the first later save that fits. `message` says it to the authors in
- *   a sentence.
- * - sections-separated: a save gave these secret sections, by id, a new
- *   identity, because each was a copy of another section or lost its own.
- *   Nobody has been given access to them yet.
+ *   a sentence. Also sent to someone who joins a text that holds such
+ *   changes, with the number of the last save, which can be 0 and can come
+ *   before the first sync.
+ * - sections-separated: nobody can read these secret sections, by id, though
+ *   no author decided that. Each is a copy of another section, lost its own
+ *   identity, or came back after it was removed and no longer has its
+ *   readers. Sent to those who may edit: when a section is added to the list,
+ *   and to each on joining, until someone answers with "sections-seen" or
+ *   shares the section. Always holds the whole list. A section can be missing
+ *   from the text for now.
  */
 export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
@@ -131,17 +137,24 @@ export type CollabNotice =
     }
   | { type: "sections-separated"; ids: string[] };
 
-export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";
-
 /**
- * What a page sends to a text's room as a stateless message. The server saves
- * what isn't stored yet, without waiting for typing to stop, and then answers
- * this connection with "saving" and "saved" (or "unsaved"), also when there
- * was nothing to save. No answer comes when the save fails; it is tried again
- * and announced as usual. A page asks when its author is done, and after each
- * sync, because a save that ended while it was away was not announced to it.
+ * What a client sends to a text's room, as JSON in a Hocuspocus stateless
+ * message.
+ * - sections-seen: an author has seen the "sections-separated" notice about
+ *   these sections, so that it isn't sent again.
+ * - save-now: the server saves what isn't stored yet, without waiting for
+ *   typing to stop, and then answers this connection with "saving" and
+ *   "saved" (or "unsaved"), also when there was nothing to save. No answer
+ *   comes when the save fails; it is tried again and announced as usual. A
+ *   page asks when its author is done, and after each sync, because a save
+ *   that ended while it was away was not announced to it.
+ *
+ * Both are ignored from someone who may not edit.
  */
-export const COLLAB_SAVE_NOW = "save-now";
+export type CollabRequest =
+  { type: "sections-seen"; ids: string[] } | { type: "save-now" };
+
+export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";
 
 /**
  * A person's awareness state as others receive it. The server writes `user`
@@ -158,7 +171,8 @@ export const COLLAB_CLOSE = {
    * Connect again with new tickets: the API is restarting or moving to
    * another release, the text was started again (its new ticket has another
    * epoch), or the client sent a change that builds on one the server doesn't
-   * have, which the sync of a new connection repairs.
+   * have or that holds content no editor writes, which the server removed.
+   * The sync of a new connection repairs both.
    */
   restart: 1012,
   /**

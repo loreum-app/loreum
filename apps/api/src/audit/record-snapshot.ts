@@ -2345,6 +2345,13 @@ async function insertRows(
   for (const table of INSERT_ORDER) {
     const list = rows[table];
     if (!list?.length) continue;
+    if (table === "textSection") {
+      // These come back with the grants of the change that is undone. What was
+      // kept for another way back (see removed-sections.ts) is out of date.
+      await tx.removedSection.deleteMany({
+        where: { id: { in: list.map((row) => String(row.id)) } },
+      });
+    }
     try {
       await db(tx, table).createMany({
         data: list.map((r) =>
