@@ -26,8 +26,8 @@ import { changeInCopy, digest } from "./shared-copy.js";
  * A repair only adds what is missing. It never deletes an element that could
  * hold words, because another author may be typing in it, and never copies
  * text, because two repairs of different states would both add it. The one
- * exception is a table cell with two paragraphs that both have words: there
- * is no other way to keep both.
+ * exception is a table cell with two paragraphs. An empty one is deleted, and
+ * when both have words, there is no other way to keep them.
  */
 
 export interface SeparatedSection {
@@ -40,13 +40,22 @@ export interface SeparatedSection {
   copyOf: string | null;
 }
 
-export interface SharedRepair {
+interface Changes {
   changed: boolean;
   /**
    * Sections that got a new id, because another had the same or theirs was
    * lost. Nobody was given access to them.
    */
   separated: SeparatedSection[];
+}
+
+export interface SharedRepair extends Changes {
+  /**
+   * The Yjs update that makes the same repair in another copy of the document,
+   * or null when nothing changed. A copy that has more than the repaired one
+   * may need a repair of its own afterwards.
+   */
+  update: Uint8Array | null;
 }
 
 /**
@@ -68,14 +77,14 @@ export function repairSharedDocument(
   if (!doc) throw new Error("The fragment must belong to a Yjs document");
   assertConvertible(fragment);
   if (!repair(fragment, schema, false).changed)
-    return { changed: false, separated: [] };
+    return { changed: false, separated: [], update: null };
 
   const name = findRootTypeKey(fragment);
   const { result, update } = changeInCopy(doc, "repair", (copy) =>
     repair(copy.getXmlFragment(name), schema, true),
   );
   applyUpdate(doc, update, origin);
-  return result;
+  return { ...result, update };
 }
 
 /** Repairs `fragment`, or with `write` false only tells whether it needs it. */
@@ -83,8 +92,8 @@ function repair(
   fragment: XmlFragment,
   schema: Schema,
   write: boolean,
-): SharedRepair {
-  const result: SharedRepair = { changed: false, separated: [] };
+): Changes {
+  const result: Changes = { changed: false, separated: [] };
   dropLostMarkers(fragment, write, result);
   repairBlocks(fragment, schema.topNodeType, write, result);
   separateSections(fragment, write, result);
@@ -95,7 +104,7 @@ function repair(
 function dropLostMarkers(
   fragment: XmlFragment,
   write: boolean,
-  result: SharedRepair,
+  result: Changes,
 ) {
   const lost = fragment
     .toArray()
@@ -115,7 +124,7 @@ function dropLostMarkers(
 function separateSections(
   fragment: XmlFragment,
   write: boolean,
-  result: SharedRepair,
+  result: Changes,
 ) {
   const sections = fragment
     .toArray()
@@ -150,6 +159,11 @@ function separateSections(
   }
 }
 
+const isEmptyLine = (line: XmlElement) =>
+  line
+    .toArray()
+    .every((child) => child instanceof XmlText && child.length === 0);
+
 /** Moves what a line holds to the end of the line before it. */
 function appendLine(line: XmlElement, moved: XmlElement) {
   const content = moved
@@ -162,7 +176,7 @@ function repairBlocks(
   parent: XmlFragment,
   type: NodeType,
   write: boolean,
-  result: SharedRepair,
+  result: Changes,
 ) {
   const { schema } = type;
   const add = (previous: XmlElement | null, missing: Fragment) => {
@@ -204,8 +218,11 @@ function repairBlocks(
           throw beyondRepair(type);
         result.changed = true;
         if (!write) continue;
-        if (child.length > 0) appendLine(previous, child);
-        parent.delete(parent.toArray().indexOf(child), 1);
+        const keepsSecond = isEmptyLine(previous) && !isEmptyLine(child);
+        const gone: XmlElement = keepsSecond ? previous : child;
+        if (!isEmptyLine(gone)) appendLine(previous, child);
+        parent.delete(parent.toArray().indexOf(gone), 1);
+        if (keepsSecond) previous = child;
         continue;
       }
       add(previous, missing);
@@ -232,7 +249,7 @@ function repairLine(
   line: XmlElement,
   type: NodeType,
   write: boolean,
-  result: SharedRepair,
+  result: Changes,
 ) {
   for (const child of line.toArray()) {
     if (child instanceof XmlElement) {

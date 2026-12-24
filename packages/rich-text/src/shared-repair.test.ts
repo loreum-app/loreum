@@ -127,6 +127,7 @@ describe("repairing a shared document", () => {
     expect(repairSharedDocument(fragmentOf(server), schema)).toEqual({
       changed: true,
       separated: [],
+      update: expect.any(Uint8Array) as Uint8Array,
     });
     expect(save(server, snapshot).text).toBe(repaired);
   });
@@ -171,6 +172,7 @@ describe("repairing a shared document", () => {
       expect(repairSharedDocument(fragmentOf(server), schema)).toEqual({
         changed: false,
         separated: [],
+        update: null,
       });
       expect(Y.encodeStateAsUpdate(server)).toEqual(once);
     },
@@ -286,8 +288,8 @@ describe("two secret sections with one id", () => {
     const { server } = twice();
     const other = load(Y.encodeStateAsUpdate(server));
     fragmentOf(other).insert(0, [element("paragraph", new Y.XmlText("New"))]);
-    const [one, two] = [server, other].map((shared) =>
-      repairSharedDocument(fragmentOf(shared), schema),
+    const [one, two] = [server, other].map(
+      (shared) => repairSharedDocument(fragmentOf(shared), schema).separated,
     );
     expect(two).toEqual(one);
     sync(server, other);
@@ -395,6 +397,53 @@ describe("a table cell with two paragraphs", () => {
     repairSharedDocument(fragmentOf(other), schema);
     expect(Y.encodeStateAsUpdate(other)).toEqual(Y.encodeStateAsUpdate(server));
   });
+
+  /** A cell with "one" whose document has another paragraph beside it. */
+  function cellWith(place: 0 | 1, ...added: Y.XmlText[]) {
+    const { snapshot, state } = store("| a |\n| - |\n| one |\n\nEnd");
+    const damaged = load(state);
+    elementOf(damaged, "tableCell", "one").insert(place, [
+      element("paragraph", ...added),
+    ]);
+    return { snapshot, state: Y.encodeStateAsUpdate(damaged) };
+  }
+
+  it.each<[string, 0 | 1, string[]]>([
+    ["empty paragraph after the words", 1, []],
+    ["empty paragraph before the words", 0, []],
+    ["paragraph with an empty text after the words", 1, [""]],
+    ["paragraph with an empty text before the words", 0, [""]],
+  ])(
+    "adds nothing for the %s, whatever two servers know of the words",
+    (_, place, texts) => {
+      const { snapshot, state } = cellWith(
+        place,
+        ...texts.map((text) => new Y.XmlText(text)),
+      );
+      const [one, two] = [load(state), load(state)];
+      const paragraph = elementOf(two, "paragraph", "one");
+      (paragraph.get(0) as Y.XmlText).insert(3, " more");
+      repairSharedDocument(fragmentOf(one), schema);
+      expect(save(one, snapshot).text).toContain("| one |");
+      repairSharedDocument(fragmentOf(two), schema);
+      sync(one, two);
+      expect(repairSharedDocument(fragmentOf(one), schema).changed).toBe(false);
+      expect(save(one, snapshot).text).toContain("| one more |");
+    },
+  );
+});
+
+it("returns the update that repairs another copy of the document", () => {
+  const [, text, removals, repaired] = damages[0]!;
+  const { snapshot, server } = merged(text, removals);
+  const live = load(Y.encodeStateAsUpdate(server));
+  const { update } = repairSharedDocument(fragmentOf(server), schema);
+  elementOf(live, "paragraph", "Before").insert(1, [new Y.XmlText(" more")]);
+  Y.applyUpdate(live, update!);
+  expect(repairSharedDocument(fragmentOf(live), schema).changed).toBe(false);
+  expect(save(live, snapshot).text).toBe(
+    repaired.replace("Before", "Before more"),
+  );
 });
 
 describe("an author's editor on a damaged document", () => {
