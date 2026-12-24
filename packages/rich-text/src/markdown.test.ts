@@ -163,6 +163,122 @@ describe("saving after an edit", () => {
   });
 });
 
+describe("formatting that Markdown can't hold", () => {
+  it.each<[string, JSONContent, string]>([
+    [
+      "struck text in front of a letter, next to bold text",
+      paragraph(
+        text("Important", "bold"),
+        text(" text "),
+        text("old.", "strike"),
+        text("new"),
+      ),
+      "**Important** text old.new",
+    ],
+    [
+      "struck text inside bold text",
+      paragraph(
+        text("Not ", "bold"),
+        text("old.", "bold", "strike"),
+        text("new", "bold"),
+        text(" and "),
+        text("fine", "italic"),
+      ),
+      "**Not old.new** and *fine*",
+    ],
+    [
+      "one of two struck parts",
+      paragraph(
+        text("kept", "strike"),
+        text(" "),
+        text("c.", "strike"),
+        text("d"),
+      ),
+      "~~kept~~ c.d",
+    ],
+  ])("is left out alone: %s", (_, block, written) => {
+    expect(write([block])).toBe(written);
+  });
+
+  it("changes nothing in the other items of a list and cells of a table", () => {
+    const struck = [text("old.", "strike"), text("new")];
+    const item = (...content: JSONContent[]): JSONContent => ({
+      type: "listItem",
+      content: [paragraph(...content)],
+    });
+    const cell = (type: string, ...content: JSONContent[]): JSONContent => ({
+      type,
+      content: [paragraph(...content)],
+    });
+    expect(
+      write([
+        {
+          type: "orderedList",
+          attrs: { start: 9 },
+          content: [item(text("a_b [c]", "bold")), item(...struck)],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                cell("tableHeader", text("a_b [c]", "bold")),
+                cell("tableHeader", ...struck),
+              ],
+            },
+          ],
+        },
+      ]),
+    ).toBe(
+      "9. **a_b [c]**\n10. old.new\n\n| **a_b [c]** | old.new |\n| ----------- | ------- |",
+    );
+  });
+});
+
+describe("typing in a long text", () => {
+  const many = (count: number, line: (i: number) => string, between = "\n") =>
+    Array.from({ length: count }, (_, i) => line(i)).join(between);
+
+  it.each<[string, string]>([
+    [
+      "a list of 2,000 items",
+      many(2000, (i) => `- Item ${i} with **some** words`),
+    ],
+    [
+      "a table of 500 rows",
+      `| a | b | c |\n|---|---|---|\n${many(500, (i) => `| **Item** ${i} with | x | y |`)}`,
+    ],
+    [
+      "1,000 paragraphs with two neighbouring lists",
+      `${many(1000, (i) => `Item ${i} with _some_ words`, "\n\n")}\n\n- a\n\n* b\n\nEnd`,
+    ],
+  ])(
+    "writes only the changed line of %s again",
+    (_, source) => {
+      const { editor, save } = open(source);
+      const end = positionAfter(editor, " 7 with");
+      editor.commands.insertContentAt(end, [
+        text(" "),
+        text("old.", "strike"),
+        text("new"),
+      ]);
+      expect(save()).toContain(" 7 with old.new");
+
+      const times = Array.from({ length: 5 }, () => {
+        editor.commands.insertContentAt(end, "x");
+        const start = performance.now();
+        save();
+        return performance.now() - start;
+      });
+      expect(save()).toContain(" 7 withxxxxx old.new");
+      // It takes 5 to 25 ms, and took 400 to 2,200 when all was written again.
+      expect(times.sort((a, b) => a - b)[2]).toBeLessThan(150);
+    },
+    60_000,
+  );
+});
+
 describe("a line break", () => {
   const br = (...marks: string[]): JSONContent => ({
     type: "hardBreak",
