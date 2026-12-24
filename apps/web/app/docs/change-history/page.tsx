@@ -74,6 +74,13 @@ export default function ChangeHistoryDocsPage() {
         character Brother Ostin&rdquo;, rather than erasing the original, so the
         record of what happened stays complete.
       </P>
+      <P>
+        When an undo gives a secret section its earlier words back, or brings
+        back a deleted one, Loreum shares that section with nobody until you
+        share it again. Someone may have joined your world or been given a
+        character since those words were written. Loreum tells you before you
+        confirm and after the undo.
+      </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}
         <DocLink href="/docs/mcp">MCP</DocLink> is recorded the same way as

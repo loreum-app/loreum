@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixes
+
+- When an undo brings back older words of a secret section, only you and your co-authors can read it until you share it again.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.

@@ -1007,9 +1007,16 @@ describe("Who knows what (integration)", () => {
         await deleteKael();
         await undo(reveal.entryId);
 
-        await undoLatest(kaelId);
+        const { id: deletion } = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, targetId: kaelId },
+          orderBy: { sequence: "desc" },
+        });
+        const undone = await undo(deletion);
         await playKael([kaelId]);
 
+        expect(undone.body.notices).toEqual([
+          'Not shared again: the lore article "The Betrayal", because sharing it was undone since the deletion.',
+        ]);
         expect(await loreStatus(mira)).toBe(404);
         expect((await getKnowledge("lore", loreId)).grants).toEqual([]);
       });

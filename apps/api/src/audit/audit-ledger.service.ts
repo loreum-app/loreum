@@ -43,7 +43,11 @@ import { shouldRerunTransaction } from "../common/database-conflicts";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { WikiRevalidationService } from "../wiki-revalidation/wiki-revalidation.service";
 import { actorUserId, AuditContext } from "./audit.types";
-import type { FieldDefinition, HistoryPerson } from "@loreum/types";
+import type {
+  FieldDefinition,
+  HistoryPerson,
+  UndoPreview,
+} from "@loreum/types";
 import { readFieldSchema } from "../entity-field-schemas/field-schema";
 import { recordFormerSlug } from "../entities/entity-slugs";
 import { loadStatusCalendar } from "../entities/entity-statuses";
@@ -92,10 +96,13 @@ import {
   isOutlineModel,
   isReversible,
   LedgerModel,
+  LeftOut,
+  leftOutData,
   legacyMembershipSet,
   lockRecord,
   lockRenames,
   RecordSnapshot,
+  recordsOfGrants,
   restoreDeleted,
   restoreOutline,
   restoreUpdated,
@@ -106,6 +113,7 @@ import {
   updateViews,
   viewOf,
 } from "./record-snapshot";
+import { planUnsharing, sharingNotice } from "./section-unsharing";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -974,13 +982,6 @@ export class AuditLedgerService {
   }
 
   /**
-   * Reverses the change an entry recorded and appends an UNDO entry, in one
-   * transaction. The entry is claimed with a conditional update first, so of
-   * two concurrent undo requests exactly one reverses the change. Undoing the
-   * first entry of an operation (a rename) also reverses the rest of it (the
-   * reference rewrites); every part is checked before anything changes.
-   */
-  /**
    * Throws unless a player may undo the entry: it opens its operation (or
    * stands alone), they made every entry of the operation, and each one is
    * an update of a character they may still
@@ -1059,6 +1060,21 @@ export class AuditLedgerService {
     }
   }
 
+  /**
+   * Reverses the change an entry recorded and appends an UNDO entry, in one
+   * transaction. The entry is claimed with a conditional update first, so of
+   * two concurrent undo requests exactly one reverses the change. Undoing the
+   * first entry of an operation (a rename) also reverses the rest of it (the
+   * reference rewrites); every part is checked before anything changes.
+   *
+   * A secret section that gets earlier words back, or comes back after it was
+   * deleted, is shared with nobody (see planUnsharing). Who a grant reaches
+   * changes over time (a player joins, or is given a character), so it doesn't
+   * say who could read the older words. An UNDO entry can't be undone, so only
+   * an author sharing the section again lets anyone read them.
+   *
+   * The returned `notices` tell the person what the undo left out.
+   */
   async undo(viewer: WorldViewer, entryId: string, actor: AuditContext) {
     const projectId = viewer.project.id;
     // An undo can rename the world or change its visibility; the wiki pages
@@ -1085,6 +1101,24 @@ export class AuditLedgerService {
     return result;
   }
 
+  /** What undoing the entry would do now that the person should know first. */
+  async previewUndo(projectId: string, entryId: string): Promise<UndoPreview> {
+    await this.findById(projectId, entryId);
+    return this.prisma.$transaction(async (tx) => {
+      const entry = await tx.ledgerEntry.findFirst({
+        where: { id: entryId, projectId },
+        omit: { sequence: false },
+      });
+      if (!entry) throw new NotFoundException("Ledger entry not found");
+      assertUndoable(entry);
+      const { losing } = await planUnsharing(
+        tx,
+        withRestoreData([...(await undoneWith(tx, entry)), entry]),
+      );
+      return { notices: sharingNotice(losing, "will") };
+    });
+  }
+
   private async undoEntry(
     viewer: WorldViewer,
     entryId: string,
@@ -1104,6 +1138,7 @@ export class AuditLedgerService {
         select: {
           targetModel: true,
           targetId: true,
+          operation: true,
           operationId: true,
           restoreData: true,
         },
@@ -1123,13 +1158,31 @@ export class AuditLedgerService {
         found.operationId === entryId
           ? await tx.ledgerEntry.findMany({
               where: { projectId, operationId: entryId, id: { not: entryId } },
-              select: { targetModel: true, targetId: true, restoreData: true },
+              select: {
+                targetModel: true,
+                targetId: true,
+                operation: true,
+                restoreData: true,
+              },
             })
           : [];
-      const locked = [found, ...members].flatMap((ref) => [
-        ref,
-        ...conversationsOfCards(ref),
-      ]);
+      const locked: { targetModel: string; targetId: string }[] = [];
+      for (const member of [found, ...members]) {
+        locked.push(member, ...conversationsOfCards(member));
+        if (member.operation === "DELETE") {
+          const shared = await recordsOfGrants(
+            tx,
+            projectId,
+            member.restoreData,
+          );
+          locked.push(
+            ...shared.map(({ model, targetId }) => ({
+              targetModel: model,
+              targetId,
+            })),
+          );
+        }
+      }
       for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
       }
@@ -1139,22 +1192,7 @@ export class AuditLedgerService {
       });
       assertUndoable(entry);
 
-      const group =
-        entry.operationId === entry.id
-          ? await tx.ledgerEntry.findMany({
-              where: {
-                projectId,
-                operationId: entry.id,
-                id: { not: entry.id },
-                operation: { not: "UNDO" },
-                undoneByEntryId: null,
-              },
-              omit: { sequence: false },
-              // Newest first: a batch may create a record and then change
-              // it, or create a chapter in a work it created.
-              orderBy: { sequence: "desc" },
-            })
-          : [];
+      const group = await undoneWith(tx, entry);
 
       // A lone member of an operation counts the operation's later entries
       // too: a batch can change the same record twice.
@@ -1178,8 +1216,20 @@ export class AuditLedgerService {
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
       }
-      for (const member of group) await reverseEntry(tx, member, actor);
-      return reverseEntry(tx, entry, actor);
+      // Decided for the whole undo: of a batch that changed a section twice,
+      // only the words it ends with count.
+      const { unshared, losing } = await planUnsharing(
+        tx,
+        withRestoreData([...group, entry]),
+      );
+      const notices = sharingNotice(losing, "did");
+      for (const member of group) {
+        const { leftOut } = await reverseEntry(tx, member, actor, unshared);
+        notices.push(...leftOut.notices);
+      }
+      const undone = await reverseEntry(tx, entry, actor, unshared);
+      notices.push(...undone.leftOut.notices);
+      return { ...undone.entry, notices: [...new Set(notices)] };
     });
   }
 
@@ -1769,6 +1819,32 @@ async function renameOf(
 
 type EntryRow = Awaited<ReturnType<Tx["ledgerEntry"]["findFirstOrThrow"]>>;
 
+type PlacedEntry = EntryRow & { sequence: bigint };
+
+/**
+ * The other entries that undoing this one also undoes: those of the operation
+ * it opens. Newest first: a batch may create a record and then change it, or
+ * create a chapter in a work it created.
+ */
+async function undoneWith(tx: Tx, entry: EntryRow): Promise<PlacedEntry[]> {
+  if (entry.operationId !== entry.id) return [];
+  return tx.ledgerEntry.findMany({
+    where: {
+      projectId: entry.projectId,
+      operationId: entry.id,
+      id: { not: entry.id },
+      operation: { not: "UNDO" },
+      undoneByEntryId: null,
+    },
+    omit: { sequence: false },
+    orderBy: { sequence: "desc" },
+  });
+}
+
+function withRestoreData(entries: PlacedEntry[]) {
+  return entries.map((entry) => ({ ...entry, restore: restoreOf(entry) }));
+}
+
 function refOf(
   projectId: string,
   entry: { targetModel: string; targetId: string },
@@ -1972,11 +2048,16 @@ function nameIn(data: unknown): string | null {
   return typeof name === "string" ? referenceKey(name) : null;
 }
 
-/** Reverses one entry: appends its UNDO entry, claims it, and restores. */
+/**
+ * Reverses one entry: appends its UNDO entry, claims it, and restores, leaving
+ * the sections in `unshared` shared with nobody. The UNDO entry keeps the
+ * grants it left out.
+ */
 async function reverseEntry(
   tx: Tx,
-  entry: EntryRow & { sequence: bigint },
+  entry: PlacedEntry,
   actor: AuditContext,
+  unshared: ReadonlySet<string>,
 ) {
   const ref = refOf(entry.projectId, entry);
   const current = await captureRecord(tx, ref, {
@@ -2009,6 +2090,7 @@ async function reverseEntry(
   }
 
   const restore = restoreOf(entry);
+  let leftOut: LeftOut = { grants: [], notices: [] };
   switch (entry.operation) {
     case "CREATE":
       await deleteCreated(tx, current);
@@ -2020,12 +2102,12 @@ async function reverseEntry(
         if (isLegacyMembershipEdit(entry, restore)) {
           await assertLegacyMembershipsUnchanged(tx, entry, restore!);
         }
-        await restoreUpdated(tx, entry, restore!);
+        leftOut.grants = await restoreUpdated(tx, entry, restore!, unshared);
         await recordUndoneRename(tx, entry, current);
       }
       break;
     case "DELETE":
-      await restoreDeleted(tx, entry, restore!);
+      leftOut = await restoreDeleted(tx, entry, restore!, unshared);
       break;
   }
   await assertRestoredMembershipsDontOverlap(
@@ -2045,11 +2127,18 @@ async function reverseEntry(
     current,
     await captureRecord(tx, ref, { dependents: false }),
   );
-  return tx.ledgerEntry.update({
+  const undone = await tx.ledgerEntry.update({
     where: { id: undoEntry.id },
-    data: { beforeData: json(beforeView), afterData: json(afterView) },
+    data: {
+      beforeData: json(beforeView),
+      afterData: json(afterView),
+      ...(leftOut.grants.length && {
+        restoreData: json(leftOutData(ref, leftOut.grants)),
+      }),
+    },
     omit: { restoreData: true },
   });
+  return { entry: undone, leftOut };
 }
 
 /** An entry's restore data, with the fields stored only in its view put back. */

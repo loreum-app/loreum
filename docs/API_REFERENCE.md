@@ -169,7 +169,7 @@ An Author/GM reads and writes the text with a marker where each section belongs,
 - A section listed with its marker in another field moves there and keeps its grants.
 - A copied marker never moves or shares a section. When a text is saved with the marker of another record's section, of no section, or of a section that is still in another place of the record, the API removes that marker from the text. To move a section to another field, list it with its new `field`, or remove its marker from the old one.
 - A new section without a marker and a section that contains a marker are refused with 400. A record holds up to 100 sections of up to 100,000 characters each, and a request lists up to 200, the ones it deletes included. The API refuses a request body over 2 MB with 413.
-- The text and its sections are saved as one history entry, and undo restores both.
+- The text and its sections are saved as one history entry, and undo restores both. A section that gets its earlier words back is then [shared with nobody](#post-projectsprojectslughistoryidundo---built).
 - While `SECRET_SECTIONS_ENABLED` is off, creating a section is refused with 400.
 
 Everyone else gets plain Markdown without markers or a `sections` field. A section granted to a player is in its place in the text, unless the record is hidden from them. The public wiki never shows a section. A marker with no section, or with the section of another record, shows nothing.
@@ -1600,6 +1600,14 @@ One entry, in the shape above. A player gets 404 for an entry that isn't theirs.
 
 Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights.
 
+A secret section that gets other words back, or comes back after it or its record was deleted, is shared with nobody until an author shares it again. A section whose words stay the same keeps its sharing; the old name that the undo of a rename puts back in a link doesn't count as other words. An undo can't be undone, so nothing but sharing the section again brings its sharing back.
+
+The response also has `notices`, one sentence for each thing the undo didn't share with players again: the sections above, and, for the undo of a character's delete, a record whose sharing was undone since the delete and a secret section whose words may have changed since.
+
+#### `GET /projects/:projectSlug/history/:id/undo` - Built
+
+What undoing the entry would do now, as `{ notices }`: a sentence that says how many secret sections would get their earlier words back and be shared with nobody, or an empty list. It changes nothing. An entry that is an undo or can't be undone gets 400, and one already undone 409. A player always gets an empty list.
+
 ---
 
 ### Members and invites
@@ -1995,7 +2003,7 @@ History tools. `list_history` is offered to every connection, as `GET .../histor
 | Tool           | Input                                                      | Returns                                                                                                                                                                                                                            |
 | -------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_history` | `targetModel?`, `targetId?`, `limit?` (max 200), `offset?` | `{ entries, total }`, newest first, as `GET .../history` with `at`, `actor` (`type`, `label`, and `person`, the name of the person behind the change), `summary`, `changes`, `operationId`, `batch`, but without the raw snapshots |
-| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules and conflict messages as `POST .../history/:id/undo`                                                                                                                                                    |
+| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules, conflict messages, and `notices` as `POST .../history/:id/undo`                                                                                                                                        |
 
 Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules in [Quests and conversations](#quests-and-conversations):
 

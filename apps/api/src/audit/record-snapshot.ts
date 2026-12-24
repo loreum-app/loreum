@@ -4,6 +4,8 @@ import { Prisma } from "../../generated/prisma/client";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { WORLD_COPY_MODELS } from "../prisma/world-copy";
+import { isSectionModel } from "../sections/section-text";
+import { digestsById } from "./section-digests";
 import { digestOf, excerptOf, textDigest } from "./view-text";
 
 /**
@@ -706,6 +708,18 @@ function mainRowOf(snapshot: RecordSnapshot): Row {
   const row = snapshot.rows[MAIN_TABLE[snapshot.model]]?.[0];
   if (!row) throw new Error(`Snapshot of ${snapshot.model} has no main row`);
   return row;
+}
+
+/** The record's own row, without its extension or links. */
+export function recordRowOf(
+  snapshot: RecordSnapshot,
+): Readonly<Record<string, unknown>> {
+  return mainRowOf(snapshot);
+}
+
+/** "lore article": what messages call this kind of record. */
+export function recordNoun(model: LedgerModel): string {
+  return NOUN[MAIN_TABLE[model]][0];
 }
 
 function keyWhere(table: Table, row: Row): Row {
@@ -2384,7 +2398,7 @@ async function restorableFormerSlugs(tx: Tx, rows: Row[]): Promise<Row[]> {
  * since the change was recorded stays gone, even when they were invited
  * again, and so does one about a section that no longer exists.
  */
-async function restorableGrants(
+export async function restorableGrants(
   tx: Tx,
   toWrite: TableRows,
   recordedAt: Date,
@@ -2651,14 +2665,10 @@ async function reconcileEventLinks(
   return out;
 }
 
-/** The history entry a snapshot is restored from. */
-interface RestoredEntry {
+/** The history entry a snapshot is restored from, with its place in the history. */
+export interface LedgerPlace {
   projectId: string;
   createdAt: Date;
-}
-
-/** A DELETE entry, with its place in the history. */
-interface DeleteEntry extends RestoredEntry {
   sequence: bigint;
 }
 
@@ -2673,48 +2683,144 @@ const GRANT_RECORDS = {
 } as const satisfies Record<string, LedgerModel>;
 
 /**
- * The record a grant is about, as `model:id`: the one in whose history it is
- * (see grantsAbout). Undefined when it isn't stored.
+ * The record a grant is about: the one in whose history it is (see
+ * grantsAbout). Undefined when it isn't stored.
  */
-async function grantRecordKey(tx: Tx, grant: Row): Promise<string | undefined> {
-  const keyOf = (row: object | null) => {
+async function recordOfGrant(
+  tx: Tx,
+  projectId: string,
+  grant: Row,
+): Promise<RecordRef | undefined> {
+  const refOf = (row: object | null): RecordRef | undefined => {
     for (const [column, model] of Object.entries(GRANT_RECORDS)) {
       const id = (row as Row | null)?.[column];
-      if (typeof id === "string") return `${model}:${id}`;
+      if (typeof id === "string") return { projectId, model, targetId: id };
     }
     return undefined;
   };
   const byId = (id: unknown) => ({ where: { id: String(id) } });
   if (grant.sectionId) {
-    return keyOf(await tx.textSection.findUnique(byId(grant.sectionId)));
+    return refOf(await tx.textSection.findUnique(byId(grant.sectionId)));
   }
   if (grant.entityNameId) {
-    return keyOf(await tx.entityName.findUnique(byId(grant.entityNameId)));
+    return refOf(await tx.entityName.findUnique(byId(grant.entityNameId)));
   }
   if (grant.entityStatusId) {
-    return keyOf(await tx.entityStatus.findUnique(byId(grant.entityStatusId)));
+    return refOf(await tx.entityStatus.findUnique(byId(grant.entityStatusId)));
   }
-  return keyOf(grant);
+  return refOf(grant);
 }
 
 /**
- * The grants that no undo has taken away since the delete that removed them.
- * Deleting a character removes what it knows about other records. Undoing an
- * older change that let the character know one of them then finds no grant to
- * remove, so putting the grant back with the character would give back what
- * that undo took away. When the undone change is no longer in the history,
- * the grant stays gone, because nothing tells whether it was taken away.
+ * The records that a delete's grants are about. Undoing the delete reads
+ * their history to decide which grants go back, so it locks them.
  */
-async function grantsNotTakenAway(
+export async function recordsOfGrants(
   tx: Tx,
-  deletion: DeleteEntry,
+  projectId: string,
+  restoreData: unknown,
+): Promise<RecordRef[]> {
+  const stored = restoreData as StoredRestore | null;
+  const records: RecordRef[] = [];
+  for (const grant of stored?.knowledge?.cascade.knowledgeGrant ?? []) {
+    const ref = await recordOfGrant(tx, projectId, grant);
+    if (ref) records.push(ref);
+  }
+  return records;
+}
+
+/** Grants to put back with a deleted record, and why others stay gone. */
+interface ReturningGrants {
+  kept: Row[];
+  notices: string[];
+}
+
+/**
+ * Of the grants a delete removed, those that still give what they gave.
+ * Deleting a character removes what it knows about other records, which can
+ * change before the character comes back. A grant stays gone when:
+ *
+ * - an older change that shared the record with the character was undone since.
+ *   That undo found no grant to remove, so nothing else shows that it took the
+ *   sharing away.
+ * - it is about a secret section whose words aren't those the character knew,
+ *   or whose words an undo brought back shared with nobody.
+ *
+ * It also stays gone when the history can't tell. The notices say so to the
+ * person who undoes the delete, who can share the record again.
+ */
+async function grantsStillGiven(
+  tx: Tx,
+  deletion: LedgerPlace,
   grants: Row[],
-): Promise<Row[]> {
-  const undos = await tx.ledgerEntry.findMany({
+): Promise<ReturningGrants> {
+  const about = new Map<string, { ref: RecordRef; grants: Row[] }>();
+  const kept: Row[] = [];
+  for (const grant of grants) {
+    const ref = await recordOfGrant(tx, deletion.projectId, grant);
+    if (!ref) {
+      kept.push(grant);
+      continue;
+    }
+    const key = `${ref.model}:${ref.targetId}`;
+    if (!about.has(key)) about.set(key, { ref, grants: [] });
+    about.get(key)!.grants.push(grant);
+  }
+  const notices: string[] = [];
+  for (const [, { ref, grants }] of [...about].sort(([a], [b]) =>
+    a < b ? -1 : 1,
+  )) {
+    const changes = await changesSince(tx, deletion, ref);
+    for (const grant of grants) {
+      const reason = whyNotGiven(
+        deletion,
+        grant,
+        changes,
+        grant.sectionId
+          ? (await sectionWordsKept(
+              tx,
+              ref,
+              String(grant.sectionId),
+              changes,
+            )) &&
+              !(await cameBackWithType(tx, deletion, String(grant.sectionId)))
+          : true,
+      );
+      if (!reason) {
+        kept.push(grant);
+        continue;
+      }
+      const notice = `Not shared again: ${await grantSubject(tx, ref, grant)}, because ${reason}.`;
+      if (!notices.includes(notice)) notices.push(notice);
+    }
+  }
+  return { kept, notices };
+}
+
+interface ChangeSince {
+  operation: string;
+  beforeData: unknown;
+  afterData: unknown;
+  undoOfEntryId: string | null;
+  /** The entry an UNDO reversed; undefined once the history lost it. */
+  undone?: {
+    createdAt: Date;
+    sequence: bigint;
+    restoreData: unknown;
+  };
+}
+
+/** A record's history since a delete, oldest first. */
+async function changesSince(
+  tx: Tx,
+  deletion: LedgerPlace,
+  ref: RecordRef,
+): Promise<ChangeSince[]> {
+  const changes = await tx.ledgerEntry.findMany({
     where: {
-      projectId: deletion.projectId,
-      operation: "UNDO",
-      targetModel: { in: Object.values(GRANT_RECORDS) },
+      projectId: ref.projectId,
+      targetModel: ref.model,
+      targetId: ref.targetId,
       OR: [
         { createdAt: { gt: deletion.createdAt } },
         {
@@ -2723,14 +2829,19 @@ async function grantsNotTakenAway(
         },
       ],
     },
-    select: { targetModel: true, targetId: true, undoOfEntryId: true },
+    orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
+    select: {
+      operation: true,
+      beforeData: true,
+      afterData: true,
+      undoOfEntryId: true,
+    },
   });
-  if (!undos.length) return grants;
   const undone = new Map(
     (
       await tx.ledgerEntry.findMany({
         where: {
-          id: { in: undos.flatMap((undo) => undo.undoOfEntryId ?? []) },
+          id: { in: changes.flatMap((change) => change.undoOfEntryId ?? []) },
         },
         select: {
           id: true,
@@ -2741,41 +2852,182 @@ async function grantsNotTakenAway(
       })
     ).map((entry) => [entry.id, entry]),
   );
-  const isTakenAway = (grant: Row, undoOfEntryId: string | null) => {
-    const entry = undoOfEntryId === null ? null : undone.get(undoOfEntryId);
-    if (!entry) return true;
-    // A change made after the delete never had the grant.
-    const older =
-      entry.createdAt < deletion.createdAt ||
-      (entry.createdAt.getTime() === deletion.createdAt.getTime() &&
-        entry.sequence < deletion.sequence);
-    const stored = entry.restoreData as unknown as StoredRestore | null;
-    const earlier = stored?.knowledge?.rows.knowledgeGrant;
-    return (
-      older &&
-      earlier !== undefined &&
-      !earlier.some((row) => row.id === grant.id)
-    );
-  };
-  const kept: Row[] = [];
-  for (const grant of grants) {
-    const record = await grantRecordKey(tx, grant);
-    const takenAway = undos.some(
-      (undo) =>
-        `${undo.targetModel}:${undo.targetId}` === record &&
-        isTakenAway(grant, undo.undoOfEntryId),
-    );
-    if (!takenAway) kept.push(grant);
-  }
-  return kept;
+  return changes.map((change) => ({
+    ...change,
+    undone: undone.get(change.undoOfEntryId ?? ""),
+  }));
 }
 
-/** Reverses a DELETE: re-inserts the record and everything the delete removed. */
+function whyNotGiven(
+  deletion: LedgerPlace,
+  grant: Row,
+  changes: ChangeSince[],
+  wordsKept: boolean,
+): string | null {
+  if (changes.some((change) => tookAway(deletion, grant, change))) {
+    return "sharing it was undone since the deletion";
+  }
+  return wordsKept ? null : "its words may have changed since the deletion";
+}
+
+/** Whether a change is the undo of an older one that gave the grant. */
+function tookAway(
+  deletion: LedgerPlace,
+  grant: Row,
+  { operation, undone }: ChangeSince,
+): boolean {
+  if (operation !== "UNDO") return false;
+  if (!undone) return true;
+  // A change made after the delete never had the grant.
+  const older =
+    undone.createdAt < deletion.createdAt ||
+    (undone.createdAt.getTime() === deletion.createdAt.getTime() &&
+      undone.sequence < deletion.sequence);
+  const stored = undone.restoreData as StoredRestore | null;
+  const earlier = stored?.knowledge?.rows.knowledgeGrant;
+  return (
+    older &&
+    earlier !== undefined &&
+    !earlier.some((row) => row.id === grant.id)
+  );
+}
+
+/**
+ * Whether a section has the words it had at the delete, which are those before
+ * the first of these changes to its record, and no undo changed them since: a
+ * section whose words an undo brings back is shared with nobody, even when
+ * they are the words the character knew. False when the history can't tell.
+ */
+async function sectionWordsKept(
+  tx: Tx,
+  ref: RecordRef,
+  sectionId: string,
+  changes: ChangeSince[],
+): Promise<boolean> {
+  const [first] = changes;
+  if (!first) return true;
+  if (!isSectionModel(ref.model)) return false;
+  const section = await tx.textSection.findUnique({
+    where: { id: sectionId },
+    select: { body: true },
+  });
+  const model = ref.model;
+  const digestIn = (view: unknown) => digestsById(model, view)?.get(sectionId);
+  return (
+    section !== null &&
+    digestIn(first.beforeData) === textDigest(section.body) &&
+    changes.every(
+      ({ operation, beforeData, afterData }) =>
+        operation !== "UNDO" || digestIn(beforeData) === digestIn(afterData),
+    )
+  );
+}
+
+/**
+ * Whether a section was deleted with its entity's type and came back when that
+ * was undone since. Those entries are in the history of the type, so
+ * changesSince doesn't find them.
+ */
+async function cameBackWithType(
+  tx: Tx,
+  deletion: LedgerPlace,
+  sectionId: string,
+): Promise<boolean> {
+  const section = JSON.stringify([{ id: sectionId }]);
+  const [undo] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT u."id" FROM "ledger_entries" u
+    JOIN "ledger_entries" undone ON undone."id" = u."undoOfEntryId"
+    WHERE u."projectId" = ${deletion.projectId} AND u."operation" = 'UNDO'
+      AND u."targetModel" = 'ItemType' AND u."sequence" > ${deletion.sequence}
+      AND undone."restoreData"->'cascade'->'textSection' @> ${section}::jsonb
+    LIMIT 1`;
+  return undo !== undefined;
+}
+
+/** 'a secret section of the lore article "Tides"' */
+async function grantSubject(
+  tx: Tx,
+  ref: RecordRef,
+  grant: Row,
+): Promise<string> {
+  const [table, field] = NAME_SOURCE[MAIN_TABLE[ref.model]] ?? [];
+  const [row] = table ? await rowsWhere(tx, table, { id: ref.targetId }) : [];
+  const name = row?.[field!];
+  const record = `the ${recordNoun(ref.model)}${name ? ` "${String(name)}"` : ""}`;
+  if (grant.sectionId) return `a secret section of ${record}`;
+  if (grant.entityNameId) return `another name of ${record}`;
+  if (grant.entityStatusId) return `a status change of ${record}`;
+  return record;
+}
+
+/** What an undo of a change left out of who knows what. */
+export interface LeftOut {
+  /**
+   * The grants the undo took away or didn't put back. Undoing an older change
+   * must not bring them back either (see grantsNotLeftOut).
+   */
+  grants: Row[];
+  /** One sentence for the person undoing about each thing not shared again. */
+  notices: string[];
+}
+
+/**
+ * The grants that no undo since the entry left out (see LeftOut). An entry
+ * that changed who knows any part of its record writes back all of the
+ * record's earlier grants, so it could return one that an undo took from a
+ * section with its earlier words.
+ */
+export async function grantsNotLeftOut(
+  tx: Tx,
+  entry: LedgerPlace,
+  grants: Row[],
+): Promise<Row[]> {
+  const ids = grants.flatMap((row) => (row.sectionId ? [String(row.id)] : []));
+  if (!ids.length) return grants;
+  const leftOut = await tx.$queryRaw<{ id: string }[]>`
+    SELECT DISTINCT kept->>'id' AS id
+    FROM "ledger_entries" l,
+      jsonb_array_elements(
+        CASE jsonb_typeof(l."restoreData"->'knowledge'->'rows'->'knowledgeGrant')
+          WHEN 'array' THEN l."restoreData"->'knowledge'->'rows'->'knowledgeGrant'
+        END) AS kept
+    WHERE l."projectId" = ${entry.projectId} AND l."operation" = 'UNDO'
+      AND l."sequence" > ${entry.sequence}
+      AND kept->>'id' = ANY(${ids}::text[])`;
+  const gone = new Set(leftOut.map((row) => row.id));
+  return grants.filter((row) => !gone.has(String(row.id)));
+}
+
+/** Restore data for an UNDO entry that says which grants it left out. */
+export function leftOutData(
+  { model, targetId }: RecordRef,
+  grants: Row[],
+): StoredRestore {
+  return {
+    model,
+    targetId,
+    rows: {},
+    cascade: {},
+    pointers: [],
+    labels: {},
+    knowledge: { rows: { knowledgeGrant: grants }, cascade: {}, pointers: [] },
+  };
+}
+
+const isAbout = (sectionIds: ReadonlySet<string>) => (grant: Row) =>
+  grant.sectionId != null && sectionIds.has(String(grant.sectionId));
+
+/**
+ * Reverses a DELETE: re-inserts the record and everything the delete removed,
+ * except grants that no longer give what they gave, and those about the
+ * sections in `unshared` (see planUnsharing).
+ */
 export async function restoreDeleted(
   tx: Tx,
-  entry: DeleteEntry,
+  entry: LedgerPlace,
   snapshot: RecordSnapshot,
-): Promise<void> {
+  unshared: ReadonlySet<string>,
+): Promise<LeftOut> {
   const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const mainRow = mainRowOf(snapshot);
@@ -2800,11 +3052,18 @@ export async function restoreDeleted(
       toWrite.entityFormerSlug,
     );
   }
+  const leftOut: LeftOut = { grants: [], notices: [] };
   if (toWrite.knowledgeGrant) {
-    toWrite.knowledgeGrant = await grantsNotTakenAway(
+    const restorable = await restorableGrants(tx, toWrite, entry.createdAt);
+    const returning = await grantsStillGiven(
       tx,
       entry,
-      await restorableGrants(tx, toWrite, entry.createdAt),
+      restorable.filter((grant) => !isAbout(unshared)(grant)),
+    );
+    toWrite.knowledgeGrant = returning.kept;
+    leftOut.notices = returning.notices;
+    leftOut.grants = restorable.filter(
+      (grant) => grant.sectionId && !returning.kept.includes(grant),
     );
   }
   await assertDependencies(tx, toWrite, snapshot.labels);
@@ -2831,6 +3090,7 @@ export async function restoreDeleted(
   if (snapshot.model === "TimelineEvent") {
     await relinkDetached(tx, projectId, snapshot.targetId);
   }
+  return leftOut;
 }
 
 /**
@@ -2915,12 +3175,17 @@ const RESTORED_IN_PLACE = new Set<Table>([
   "textSection",
 ]);
 
-/** Reverses an UPDATE: writes the earlier rows back over the current ones. */
+/**
+ * Reverses an UPDATE: writes the earlier rows back over the current ones. The
+ * record's sections in `unshared` (see planUnsharing) lose their grants, which
+ * are returned.
+ */
 export async function restoreUpdated(
   tx: Tx,
-  entry: RestoredEntry,
+  entry: LedgerPlace,
   snapshot: RecordSnapshot,
-): Promise<void> {
+  unshared: ReadonlySet<string>,
+): Promise<Row[]> {
   const { projectId } = entry;
   const main = MAIN_TABLE[snapshot.model];
   const sets = ownedSets(snapshot.model, snapshot.targetId);
@@ -2934,11 +3199,27 @@ export async function restoreUpdated(
   const keptGrants = toWrite.knowledgeGrant
     ? []
     : await grantsToKeep(tx, snapshot, toWrite);
+  const leftOut: Row[] = [];
+  const about = grantsAbout(snapshot.model, snapshot.targetId);
+  if (about && unshared.size) {
+    const taken = { AND: [about, { sectionId: { in: [...unshared] } }] };
+    leftOut.push(...(await rowsWhere(tx, "knowledgeGrant", taken)));
+    await tx.knowledgeGrant.deleteMany({ where: taken });
+  }
   if (toWrite.knowledgeGrant) {
-    toWrite.knowledgeGrant = await restorableGrants(
+    const restorable = await grantsNotLeftOut(
       tx,
-      toWrite,
-      entry.createdAt,
+      entry,
+      await restorableGrants(tx, toWrite, entry.createdAt),
+    );
+    const taken = new Set(leftOut.map((row) => row.id));
+    leftOut.push(
+      ...restorable.filter(
+        (grant) => isAbout(unshared)(grant) && !taken.has(grant.id),
+      ),
+    );
+    toWrite.knowledgeGrant = restorable.filter(
+      (grant) => !isAbout(unshared)(grant),
     );
   }
 
@@ -3008,6 +3289,7 @@ export async function restoreUpdated(
   await insertRows(tx, projectId, {
     knowledgeGrant: await stillAbout(tx, keptGrants),
   });
+  return leftOut;
 }
 
 /**

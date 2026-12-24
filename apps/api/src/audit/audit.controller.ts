@@ -14,6 +14,7 @@ import { ApiTags, ApiOperation, ApiCookieAuth } from "@nestjs/swagger";
 import { ApiKeyAuthGuard } from "../auth/guards/api-key-auth.guard";
 import { User } from "../auth/decorators/user.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
+import type { UndoPreview } from "@loreum/types";
 import { AuditLedgerService } from "./audit-ledger.service";
 import { PLAYER_UNDO_REFUSED } from "../world-access/player-edits";
 import { auditContextFromUser } from "./audit.types";
@@ -88,6 +89,19 @@ export class AuditController {
   }
 
   @WorldAccess("write")
+  @Get(":id/undo")
+  @ApiOperation({ summary: "What undoing an entry would stop sharing" })
+  async previewUndo(
+    @Viewer() viewer: WorldViewer,
+    @Param("id") id: string,
+  ): Promise<UndoPreview> {
+    // A player's undo never changes who can read a section, and a refusal
+    // here could tell them of one.
+    if (await this.playerScope(viewer)) return { notices: [] };
+    return this.auditLedger.previewUndo(viewer.project.id, id);
+  }
+
+  @WorldAccess("write")
   @Post(":id/undo")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Undo a ledger entry" })
@@ -127,6 +141,6 @@ export class AuditController {
           : undone,
       ],
     );
-    return entry;
+    return { ...entry!, notices: undone.notices };
   }
 }

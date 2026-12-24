@@ -1839,9 +1839,10 @@ function Notice({
   onDismiss: () => void;
 }) {
   useEffect(() => {
+    if (notice.lasting) return;
     const timer = setTimeout(onDismiss, 6000);
     return () => clearTimeout(timer);
-  }, [onDismiss]);
+  }, [notice.lasting, onDismiss]);
   return (
     <div
       role={notice.tone === "error" ? "alert" : "status"}
