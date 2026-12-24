@@ -623,6 +623,17 @@ describe("a text that is nested very deeply", () => {
     expect(serializeMarkdown(snapshot.doc, snapshot)).toBe(source);
   });
 
+  it.each([
+    [">", ">".repeat(300)],
+    ["*", `${"*a ".repeat(201)}${"b* ".repeat(201)}c`],
+  ])("can hold as many typed %s as someone likes", (_, typed) => {
+    const doc = write([paragraph(text(typed))]);
+    expect(parse(doc).doc.toJSON()).toEqual({
+      type: "doc",
+      content: [paragraph(text(typed))],
+    });
+  });
+
   it("is not written, because it could not be opened again", () => {
     const { blockquote, doc: top, paragraph } = richTextSchema.nodes;
     let block = paragraph!.create(null, richTextSchema.text("a"));

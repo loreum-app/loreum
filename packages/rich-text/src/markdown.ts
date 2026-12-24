@@ -1125,8 +1125,14 @@ function readsBackAs(
 ): boolean {
   // Reading many cells takes long, and escaping is always right.
   if (tables && countPipes(text) > MARKDOWN_LIMITS.tablePipes) return false;
-  const { schema } = nodes[0]!.type;
-  const { blocks } = parseMarkdown(schema, text, null, { tables });
+  let blocks: SourceBlock[];
+  try {
+    ({ blocks } = parseMarkdown(nodes[0]!.type.schema, text, null, { tables }));
+  } catch (error) {
+    // Plain words such as ">>>>" can look like something nested too deeply.
+    if (error instanceof RichTextError) return false;
+    throw error;
+  }
   return (
     blocks.length === nodes.length &&
     blocks.every(({ node }, i) => node.eq(nodes[i]!))
