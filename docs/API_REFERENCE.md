@@ -1188,7 +1188,7 @@ A quest starts hidden. Once `shownToPlayers` is true, players get its `id`, `nam
 
 A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it has to reach. It is followed by at most one line with `outcome: "PASS"` and one with `outcome: "FAIL"`; no other line has an `outcome`. A `SECTION` names a part of the conversation. It has no `parentId`, speaker, or conditions, and only `LINE`s follow it. A conversation starts at its `LINE`s without a `parentId`, or at its first `SECTION` when it has none. Deleting a line deletes everything under it and every jump to it.
 
-**Conditions and outcomes.** `conditions` (on a path or line) and `outcomes` (on a card, path, or line) are lists of `{ factId, operator, value }` about [story facts](#story-facts). A response has the whole `fact` (`id`, `name`, `type`, `startValue`) in place of `factId`. All conditions of a list must hold, and outcomes apply in order. The API drops a repeated condition, and setting a fact to the value it was just set to. A list holds 20.
+**Conditions and outcomes.** `conditions` (on a path or line) and `outcomes` (on a card, path, or line) are lists of `{ factId, operator, value }` about [story facts](#story-facts). A response has the whole `fact` (`id`, `name`, `type`, `startValue`) in place of `factId`. All conditions of a list must hold, and outcomes apply in order. The API drops a repeated condition, puts additions to one number together, and drops what an outcome did to a fact before setting it. A list holds 20.
 
 | Fact type | `value`                                                  | Operators in `conditions`                                               | Operators in `outcomes`  |
 | --------- | -------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------ |
@@ -1196,7 +1196,7 @@ A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it h
 | `NUMBER`  | A number of at most 1,000,000,000 either way, 3 decimals | `EQUALS`, `NOT_EQUALS`, `AT_LEAST`, `AT_MOST`, `MORE_THAN`, `LESS_THAN` | `SET`, `ADD`, `SUBTRACT` |
 | `TEXT`    | 1 to 200 characters                                      | `EQUALS`, `NOT_EQUALS`                                                  | `SET`                    |
 
-`onlyIf` and `makesTrue` are the same lists in words, for clients from before story facts: `Has the key` or `Has the key: no`, `Approval is at least 5`, `Approval goes up by 2`, `Faction is "Guild"`. A write takes either form of a list and answers 400 to both. Words that name no fact make a new yes/no fact, with a history entry of its own.
+`onlyIf` and `makesTrue` are the same lists in words, for clients from before story facts: `Has the key` or `Has the key: no`, `Approval is at least 5`, `Approval goes up by 2`, `Faction is "Guild"`. A write takes either form of a list and answers 400 to both. Words that name no fact make a new yes/no fact, with a history entry of its own. The words of a condition or outcome have at most 200 characters with the fact's name and value, and two in a list can't differ only in capital letters; both answer 400.
 
 A quest holds up to 300 cards and 1,000 paths, and a conversation up to 1,000 lines.
 
@@ -1206,14 +1206,14 @@ A quest holds up to 300 cards and 1,000 paths, and a conversation up to 1,000 li
 
 A story fact is something the story remembers, such as whether the player has the vault key or how much a companion approves of them. Facts follow conversations: players, readers, and the public wiki get nothing about them, from any route, and the routes answer 404 while `QUESTS_ENABLED` is off.
 
-| Method and path                   | Level      | Body or result                                                                                                                                       |
-| --------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /story-facts`                | `read-all` | `StoryFact[]` by name, each with every card, path, and line that checks it (`checkedBy`) and changes it (`changedBy`)                                |
-| `POST /story-facts`               | `author`   | `{ name, type?, description?, startValue? }`. `type` is `BOOLEAN` when left out, and can't change later. 409 when a fact has the name, ignoring case |
-| `PATCH /story-facts/:factId`      | `author`   | `{ name?, description?, startValue? }`. A new name shows everywhere the fact is used, and the id stays                                               |
-| `POST /story-facts/:factId/merge` | `author`   | `{ intoFactId }`, a fact of the same type. Every use moves to it and `:factId` is deleted, as one operation in the history. Returns the kept fact    |
-| `DELETE /story-facts/:factId`     | `author`   | 204, or 409 naming the places that use it                                                                                                            |
-| `GET /story-check`                | `author`   | `StoryCheckResult`. Limited to a few checks a minute                                                                                                 |
+| Method and path                   | Level      | Body or result                                                                                                                                                                                          |
+| --------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /story-facts`                | `read-all` | `StoryFact[]` by name, each with every card, path, and line that checks it (`checkedBy`) and changes it (`changedBy`)                                                                                   |
+| `POST /story-facts`               | `author`   | `{ name, type?, description?, startValue? }`. `type` is `BOOLEAN` when left out, and can't change later. 409 when a fact has the name, ignoring case, or when conditions on the two would read the same |
+| `PATCH /story-facts/:factId`      | `author`   | `{ name?, description?, startValue? }`. A new name shows everywhere the fact is used, and the id stays                                                                                                  |
+| `POST /story-facts/:factId/merge` | `author`   | `{ intoFactId }`, a fact of the same type. Every use moves to it and `:factId` is deleted, as one operation in the history. Returns the kept fact                                                       |
+| `DELETE /story-facts/:factId`     | `author`   | 204, or 409 naming the places that use it                                                                                                                                                               |
+| `GET /story-check`                | `author`   | `StoryCheckResult`. Limited to a few checks a minute, and 409 while a check of the world is running                                                                                                     |
 
 `GET /story-check` reads the world's quests and conversations and changes nothing. Each of its `problems` has a `kind` (`unreachable`, `never-true`, `dead-end`, `stuck`, `loop`, `never-changed`, or `never-checked`), a `message`, and the `place` to fix it. `certain` is false for something that is a problem only in some stories or games. `cutShort` is `story` when the world is too large to check in full, `problems` when there are more than the list holds, and otherwise null.
 
@@ -2050,7 +2050,7 @@ Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules 
 | `conversations`      | Lists `create`, `update`, `edit_lines` | Each conversation without its lines                              |
 | `quests`             | Lists `create`, `update`, `edit_flow`  | Each quest without its flowchart                                 |
 
-The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under. Conditions and outcomes are given in words, as `onlyIf` and `makesTrue`.
+The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under. Conditions and outcomes are given by the fact's id, as `conditions` and `outcomes`, or in words, as `onlyIf` and `makesTrue`.
 
 Who knows what, by the rules in [Who knows what](#who-knows-what). Not offered to players:
 

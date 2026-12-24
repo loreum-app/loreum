@@ -15,7 +15,8 @@ Out of scope: what a character or player knows (see `2026-12-23-knowledge-and-se
 | `story_fact_uses` | One row per condition or outcome of a card, path, or line |
 
 - `story_facts.type` is `BOOLEAN`, `NUMBER`, or `TEXT`. A fact keeps its type, so an undo can never put a number condition back on a text fact.
-- Names are unique in a world, ignoring case (`nameKey`), and can't end with `: no`, which says in words that a yes/no fact doesn't hold.
+- Names are unique in a world, ignoring case (`nameKey`). A new name can't end with `: no`, which says in words that a yes/no fact doesn't hold.
+- `formerNameKeys` holds the names a fact had before, and those of the facts merged into it. Words written before a rename or a merge are read with them.
 - `exportKey` holds the words that the fact's id in the game data export is made from. It is the fact's first name, so ids exported before facts were records stay the same, and a rename doesn't change them. When another fact of the world already has that key, a short code follows it.
 - `mergedExportKeys` holds the export keys of the facts merged into this one, so a game can find what replaced an id it saved.
 - A use belongs to exactly one card, path, or line, and to a fact of the same world. The database refuses to delete a fact that is in use.
@@ -31,16 +32,22 @@ Out of scope: what a character or player knows (see `2026-12-23-knowledge-and-se
 
 All conditions of an option or line must hold. Outcomes apply in order.
 
-A fact that nothing in the world changes is decided outside the story, as "Persuasion 14 or higher" is. If its starting value meets a condition, the condition holds. Otherwise Try it shows the condition as a note and the person decides.
+A fact that nothing in the world changes is decided by the game, as "Persuasion 14 or higher" is, whatever its starting value. An option with such a condition stays open in Try it, with the condition as a note. When the condition settles which line comes next, Try it asks the person whether it holds.
+
+A list has at most one new value and one addition or subtraction for each fact. A new value replaces what the list did to the fact before it, and additions are put together.
 
 ### Conditions in words
 
-`onlyIf` and `makesTrue` stay in the API and the database as the conditions in words, such as `Approval is at least 5`. A client that sends words instead of `conditions` and `outcomes` gets the fact those words name, and a yes/no fact is made when there is none. `packages/references/src/story-facts.ts` writes and reads the words, and the database function `story_facts_read_phrase` reads them the same way.
+`onlyIf` and `makesTrue` stay in the API and the database as the conditions in words, such as `Approval is at least 5`. A client that sends words instead of `conditions` and `outcomes` gets the fact those words name, and a yes/no fact is made when there is none. `packages/references/src/story-facts.ts` writes and reads the words, and the database function `story_facts_read_phrase` reads them the same way, except as "Migration" says.
+
+Words always mean one thing in a world. A name is refused when the conditions or outcomes of one fact could have the words of another's: a yes/no fact can't be called "Approval is at least 5" beside a number called "Approval", nor the other way around. Creating, renaming, making facts from words, and undoing all check this (`readsAs`), one transaction per world at a time. For the previous release's sake a phrase is also at most 200 characters, with the fact's name and value, and a list can't have two that are equal ignoring case.
+
+MCP clients can name a fact by its id, in `conditions` and `outcomes`, or use words.
 
 ## Changes to facts
 
 - **Rename.** The fact's id stays. The words stored on cards, paths, and lines are written again.
-- **Merge.** Both facts must have the same type. Every use of the merged fact moves to the kept one, conditions that become identical are left once, and the merged fact is deleted. It is one operation in the history: the kept fact, each quest and conversation, then the deleted fact.
+- **Merge.** Both facts must have the same type. Every use of the merged fact moves to the kept one, conditions that become identical are left once, and the merged fact is deleted. It is one operation in the history: the kept fact, each quest and conversation, then the deleted fact. Undoing any one of its entries undoes all of it.
 - **Delete.** Refused while the fact is in use, with the places that use it.
 - `StoryFact` is a ledger model. Uses are part of the quest or conversation that holds them. A fact made by typing a new name into a condition is an entry of its own, so undoing the quest's change is never blocked by another quest that uses the fact since.
 
@@ -58,7 +65,14 @@ A world's backup sends `storyFacts` and `storyFactUses` whole, and an incrementa
 
 The previous release shows a number condition as a phrase. When it saves, deletes, or restores one, the trigger reads the phrase back into the same condition.
 
-An entry that the previous release recorded holds words and no uses. Undoing it reads the words.
+Two rules for that release's words differ from this release's:
+
+- To the previous release `Met: no` is a phrase like any other. The database reads it as "Met is no" only when a condition or outcome already says that about "Met". Otherwise it is a yes/no fact of its own, with its own exported id, in whatever order the phrases are read. While a fact called "Met: no" exists, this release refuses to say that "Met" is no, and asks for that fact to be renamed.
+- Words of an outcome on a number, used as a condition, or the reverse, would make a fact that reads like another. Its name gets " (yes or no)" at the end.
+
+A phrase that a card, path, or line already had keeps its meaning when the list changes.
+
+An entry that the previous release recorded holds words and no uses. Undoing it finds the facts by the names they had at the time of the entry: any earlier name of a fact that existed then, and the first name of a fact that the upgrade made. When two facts fit, or the fact was deleted, the undo is refused with the reason. Words that never had a fact make one.
 
 ## Checker
 
@@ -68,20 +82,21 @@ It works out what could ever happen, and leans towards "possible" so that a repo
 
 1. Every quest can be started, and every conversation can be opened.
 2. A fact could have its starting value and any value that a reachable outcome sets. Once a reachable outcome adds to a number, it could be anything from its lowest value up, and the same downwards for subtracting. The order in which quests are played is not assumed.
-3. A condition could hold when one of those values meets it, together with the other conditions on the same fact in its list. A condition on a fact that nothing changes could always hold.
+3. A condition could hold when one of those values meets it, together with the other conditions on the same fact in its list. A condition on a fact that nothing changes may or may not hold, unless its list contradicts itself.
 4. Steps 2 and 3 repeat until nothing new is reachable.
+5. A second pass counts only on what happens whatever the game decides. A problem at a place that only the first pass reaches is a possible one.
 
-| Finding                                  | Certainty                                                            |
-| ---------------------------------------- | -------------------------------------------------------------------- |
-| A card or line that can't be reached     | Certain. Lines and cards that follow it aren't listed again          |
-| A condition that can never hold          | Certain                                                              |
-| A way on that leads nowhere              | Certain on a quest. Possible on a conversation that no quest uses    |
-| Play can stop because no condition holds | Possible. Left out when some choice, reply, or line has no condition |
-| A loop with no way out                   | Certain on a quest. Possible in a conversation that no quest uses    |
-| A fact that is checked and never changed | Possible: the game may decide it                                     |
-| A fact that is changed and never checked | Possible: the game may read it                                       |
+| Finding                                  | Certainty                                                                                                                              |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| A card or line that can't be reached     | Certain. What the game may allow counts as reachable. Lines and cards that follow it aren't listed again                               |
+| A condition that can never hold          | Certain                                                                                                                                |
+| A way on that leads nowhere              | Certain on a quest where play gets there whatever the game decides. Otherwise possible                                                 |
+| Play can stop because no condition holds | Possible, also when the game decides every condition. Left out when some choice, reply, or line has none                               |
+| A loop with no way out                   | Certain on a quest where play gets there whatever the game decides. Otherwise possible. A way out that the game may open counts as one |
+| A fact that is checked and never changed | Possible: the game may decide it                                                                                                       |
+| A fact that is changed and never checked | Possible: the game may read it                                                                                                         |
 
-**Limits.** A check loads at most 60,000 cards, paths, and lines and takes at most 2,000,000 steps, giving way to other requests between quests. At most 500 findings are listed. When a limit is reached, the page says so, and problems that need the whole story to be sure of are left out.
+**Limits.** A check loads at most 60,000 cards, paths, and lines with 200,000 conditions and outcomes. Each of its three parts takes at most 10,000,000 steps, where every comparison counts as one, and gives way to other requests every few milliseconds. An API process runs one check of a world at a time, and the MCP tool has the same limit per minute as the route. At most 500 findings are listed. When a limit is reached, the page says so, and problems that need the whole story to be sure of are left out.
 
 ## API
 

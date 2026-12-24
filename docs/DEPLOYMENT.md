@@ -349,7 +349,17 @@ note and needs a maintenance window.
   it, the triggers read the conditions it saves into facts. It shows a
   condition on a number or a text as a phrase, such as "Approval is at least
   5", and keeps its meaning. Facts made by the backfill and the triggers have
-  no history entry. After a rollback:
+  no history entry. Until the switch is complete:
+
+  - A phrase that ends in ": no" stays a fact of its own, as it is to the
+    previous release. The exception is a phrase that is new to a card, path,
+    or line, when something already says that the same fact is no. "Has the
+    key: no" then means that fact.
+  - A phrase that would read like a number or text fact, such as the name
+    "Approval" alone, becomes a yes/no fact with " (yes or no)" after its
+    name.
+
+  After a rollback:
 
   - The previous release can't undo creating, changing, merging, or deleting a
     fact.
