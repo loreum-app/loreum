@@ -7,7 +7,35 @@
 - A text that is too complex to show with formatting opens as Markdown.
 - Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
 - A line above a nested list with an empty first item no longer turns into a heading.
-- A line break at the end of a line is no longer saved as a backslash.
+
+## [0.16.3] - 2026-12-24
+
+Fixes for names and secrets that could show too early, and for line breaks.
+
+### Fixes
+
+- In a world with a story cutoff, a name that starts at a secret event stays hidden from readers and players.
+- A record with no name that is safe to show at the story cutoff stays hidden from readers and players.
+- Undoing a character's deletion no longer shares again what you stopped sharing since.
+- A line break at the end of a paragraph no longer leaves a backslash in the saved text.
+
+## [0.16.2] - 2026-12-24
+
+A corrected Compare page and an updated roadmap.
+
+### Fixes
+
+- The Compare page has current facts about World Anvil, Campfire, Notion, and Loreum.
+- The Roadmap page lists new planned features, and no longer a desktop app.
+
+## [0.16.1] - 2026-12-23
+
+Fixes for public wiki pages.
+
+### Fixes
+
+- Wiki pages with many linked texts, such as a long timeline, load reliably.
+- Links to other sites in public wiki text no longer pass on search ranking.
 
 ## [0.16.0] - 2026-12-23
 

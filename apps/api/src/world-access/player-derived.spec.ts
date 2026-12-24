@@ -259,6 +259,113 @@ describe("What players can derive (integration)", () => {
     });
   });
 
+  describe("names that start at a secret event", () => {
+    let coupId: string;
+
+    /** The names and addresses a reader is given, in reads that list them. */
+    const namesRead = async (session: Session | null) => {
+      const root = session ? world("") : `/v1/worlds/${slug}`;
+      const paths = ["/entities", ...(session ? [] : ["/search-index"])];
+      const bodies = [];
+      for (const path of paths) {
+        bodies.push((await as(session, "get", root + path).expect(200)).body);
+      }
+      const text = JSON.stringify(bodies);
+      return [
+        "Ser Oren",
+        "ser-oren",
+        "Usurper Oren",
+        "usurper-oren",
+        "Prince Aldric",
+        "prince-aldric",
+        "Exile Aldric",
+        "exile-aldric",
+        "King Aldric",
+        "king-aldric",
+      ].filter((name) => text.includes(`"${name}"`));
+    };
+    const statusAt = async (session: Session | null, address: string) => {
+      const root = session ? world("") : `/v1/worlds/${slug}`;
+      return (await as(session, "get", `${root}/entities/${address}`)).status;
+    };
+
+    // The story is shown up to 1500, and the secret coup is in 1300.
+    beforeEach(async () => {
+      const event = async (name: string, date: string, secret = false) =>
+        (
+          await as(owner, "post", world("/timeline"))
+            .send({ name, date, sortOrder: 1, secret })
+            .expect(201)
+        ).body.id as string;
+      coupId = await event("Coup", "1300-01-01", true);
+      const returnId = await event("Return", "1800-01-01");
+      for (const [name, names] of [
+        ["Ser Oren", [{ name: "Usurper Oren", start: { eventId: coupId } }]],
+        // Called King only from the return on, after the shown story.
+        [
+          "King Aldric",
+          [
+            { name: "Prince Aldric", end: { eventId: coupId } },
+            {
+              name: "Exile Aldric",
+              start: { eventId: coupId },
+              end: { eventId: returnId },
+            },
+          ],
+        ],
+      ] as const) {
+        await as(owner, "post", world("/entities"))
+          .send({ type: "CHARACTER", name, names })
+          .expect(201);
+      }
+    });
+
+    it.each([
+      ["a signed-out reader", () => null],
+      ["a player", () => player],
+    ])(
+      "aren't shown to %s, who sees the last name from before the event",
+      async (_who, session) => {
+        expect(await namesRead(session())).toEqual([
+          "Ser Oren",
+          "ser-oren",
+          "Prince Aldric",
+          "prince-aldric",
+        ]);
+        for (const [address, status] of [
+          ["ser-oren", 200],
+          ["usurper-oren", 404],
+          ["prince-aldric", 200],
+          ["exile-aldric", 404],
+          ["king-aldric", 404],
+        ] as const) {
+          expect(await statusAt(session(), address), address).toBe(status);
+        }
+      },
+    );
+
+    it("are shown to a player who was told of the event", async () => {
+      await prisma.knowledgeGrant.create({
+        data: {
+          projectId,
+          timelineEventId: coupId,
+          audience: "MEMBER",
+          memberId,
+        },
+      });
+      await module.get(VisibilityVersions).changed(projectId);
+
+      expect(await namesRead(player)).toEqual([
+        "Usurper Oren",
+        "usurper-oren",
+        // An earlier name of the character called Exile Aldric.
+        "Prince Aldric",
+        "Exile Aldric",
+        "exile-aldric",
+      ]);
+    });
+  });
+
   describe("history", () => {
     it("doesn't show another character's secrets after the player's rename rewrote a link in them", async () => {
       await as(owner, "post", world("/entities"))

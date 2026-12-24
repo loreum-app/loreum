@@ -5,11 +5,7 @@ import ReactMarkdown, {
   type UrlTransform,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type {
-  ReferenceResolution,
-  ReferenceResolutions,
-  ReferenceTarget,
-} from "@loreum/types";
+import type { ReferenceResolution, ReferenceTarget } from "@loreum/types";
 import {
   IMAGE_SOURCE_PREFIX,
   imageUrlFor,
@@ -20,7 +16,7 @@ import {
 } from "@/components/references/reference-markdown";
 import { imageSrc } from "@/lib/images";
 import { cn } from "@/lib/utils";
-import { MAX_API_PATH_LENGTH, wikiGet, worldPath } from "@/lib/wiki-api";
+import { worldPath } from "@/lib/wiki-api";
 import {
   REF_HREF,
   remarkReferences,
@@ -32,6 +28,7 @@ import {
   type ArticleHeadingOptions,
 } from "@/lib/article-outline";
 import { EntityLink } from "./entity-link";
+import { pageReferenceLookup } from "./reference-lookup";
 import "./wiki-prose.css";
 
 /** URL-safe id for a heading, stable across renders. */
@@ -75,46 +72,6 @@ export function wikiHrefForTarget(
   }
 }
 
-/** The most targets the API resolves in one request. */
-const MAX_TARGETS_PER_LOOKUP = 200;
-
-/**
- * What the world's written [[...]] targets refer to, cached like the page.
- * The targets are sent in as many requests as needed to keep each within
- * the API's limits on targets and path length. A target too long to send
- * on its own, longer than any name, stays unresolved.
- */
-async function resolveTargets(
-  worldSlug: string,
-  targets: string[],
-): Promise<ReferenceResolutions> {
-  const prefix = `/worlds/${worldSlug}/references/resolve?`;
-  const batches: string[][] = [];
-  let batch: string[] = [];
-  let length = prefix.length;
-  for (const target of new Set(targets)) {
-    const param = `target=${encodeURIComponent(target)}`;
-    if (prefix.length + param.length > MAX_API_PATH_LENGTH) continue;
-    if (
-      batch.length === MAX_TARGETS_PER_LOOKUP ||
-      (batch.length > 0 && length + 1 + param.length > MAX_API_PATH_LENGTH)
-    ) {
-      batches.push(batch);
-      batch = [];
-      length = prefix.length;
-    }
-    length += (batch.length > 0 ? 1 : 0) + param.length;
-    batch.push(param);
-  }
-  if (batch.length > 0) batches.push(batch);
-  const answers = await Promise.all(
-    batches.map((params) =>
-      wikiGet<ReferenceResolutions>(`${prefix}${params.join("&")}`),
-    ),
-  );
-  return Object.assign({}, ...answers.map((answer) => answer ?? {}));
-}
-
 /**
  * Renders a body field (description, backstory, notes, lore content, or
  * published manuscript) for the public wiki. [[...]] references link to the
@@ -143,8 +100,7 @@ export async function RichText({
   className?: string;
 }) {
   const { text, refs, raw } = tokenize(children);
-  const resolutions = await resolveTargets(
-    worldSlug,
+  const resolutions = await pageReferenceLookup(worldSlug).resolve(
     refs.map((ref) => ref.target),
   );
 
@@ -242,7 +198,10 @@ export async function RichText({
   );
 }
 
-/** A link that opens other sites in a new tab. */
+/**
+ * A link that opens other sites in a new tab. Anyone can write one on a public
+ * wiki, so it tells search engines not to credit the site it points to.
+ */
 function ExternalAwareLink({
   href,
   children,
@@ -250,11 +209,13 @@ function ExternalAwareLink({
   href?: string;
   children?: React.ReactNode;
 }) {
-  const external = href ? /^https?:\/\//.test(href) : false;
+  const external = href ? /^(https?:)?\/\//i.test(href) : false;
   return (
     <a
       href={href}
-      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      {...(external
+        ? { target: "_blank", rel: "noopener noreferrer nofollow ugc" }
+        : {})}
     >
       {children}
     </a>

@@ -4,7 +4,12 @@ import type { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { resolveEntitySlug } from "../entities/entity-slugs";
 import { secretRowsWhere, type SecretsShown } from "../entities/shown-secrets";
-import { loadStoryCutoff, type StoryCutoff } from "../projects/story-cutoff";
+import {
+  loadStoryCutoff,
+  namesAsOf,
+  type StoryCutoff,
+  type WorldCutoff,
+} from "../projects/story-cutoff";
 import {
   loadWorldKnowledge,
   revealedTo,
@@ -158,7 +163,7 @@ type BoundingEvents = ReadonlyMap<string, readonly string[]>;
  * changed after it is built.
  */
 interface WorldHiding {
-  cutoff: StoryCutoff | null;
+  cutoff: WorldCutoff | null;
   secret: {
     entities: ReadonlySet<string>;
     lore: ReadonlySet<string>;
@@ -316,7 +321,14 @@ async function loadWorldHiding(
         }),
       ])
     : [[], [], []];
-  const hiddenEntityList = [...union(cutoff?.entities ?? [], ids(entities))];
+  // Being told of an event only gives a reader more names, so no reader has
+  // an unnamed entity that isn't among these.
+  const unnamed = cutoff
+    ? namesAsOf(cutoff, (id) => secretEvents.has(id)).unnamed
+    : [];
+  const hiddenEntityList = [
+    ...union(cutoff?.entities ?? [], ids(entities), unnamed),
+  ];
   const [
     ends,
     works,
@@ -438,7 +450,13 @@ function hiddenFor(
       .filter(([, events]) => events.some((id) => !lifted.has(id)))
       .map(([id]) => id);
   const own = new Set(options.ownCharacterIds ?? []);
-  const entities = union(cutoff?.entities ?? [], secret.entities);
+  const events = union(cutoff?.events ?? [], secret.events);
+  const goesBy = cutoff && namesAsOf(cutoff, (id) => events.has(id));
+  const entities = union(
+    cutoff?.entities ?? [],
+    secret.entities,
+    goesBy?.unnamed ?? [],
+  );
   for (const id of own) entities.delete(id);
   const endsHidden = [...world.relationshipEnds]
     .filter(([, ends]) => ends.some((id) => entities.has(id)))
@@ -448,12 +466,15 @@ function hiddenFor(
   // than scenes and plot points join the scenes set, which every check
   // consults.
   const player = options.audience === "player";
-  const events = union(cutoff?.events ?? [], secret.events);
   const linkHidden = (id: string) =>
     entities.has(id) || events.has(id) || !!cutoff?.scenes.has(id);
   const unwrittenBeats = [...world.storyboard.bareBeats]
     .filter(([, links]) => links.every(linkHidden))
     .map(([id]) => id);
+  // A hidden entity is reached by no name, so it keeps no cutoff name.
+  const asOf = [...(goesBy?.names ?? [])].filter(
+    ([entityId]) => !own.has(entityId) && !entities.has(entityId),
+  );
   const hidden: StoryCutoff = {
     at: cutoff?.at ?? Number.POSITIVE_INFINITY,
     label: cutoff?.label ?? "",
@@ -491,12 +512,10 @@ function hiddenFor(
     openEvents: new Set(cutoff?.openEvents ?? []),
     openEras: new Set(cutoff?.openEras ?? []),
     entities,
-    // A hidden entity is reached by no name, so it keeps no cutoff name.
     asOf: new Map(
-      [...(cutoff?.asOf ?? [])].filter(
-        ([entityId]) => !own.has(entityId) && !entities.has(entityId),
-      ),
+      asOf.map(([entityId, { name, slug }]) => [entityId, { name, slug }]),
     ),
+    asOfNames: new Set(asOf.map(([, { id }]) => id)),
   };
   const kinds = [
     [world.secret.entities, hidden.entities],
@@ -1047,6 +1066,20 @@ export class Visibility {
       ...this.notIn(this.hidden?.names),
       ...secretRowsWhere(this.shownSecrets),
     }),
+    /**
+     * entityName, and the names entities go by at the cutoff: for matching
+     * a name only. Such a name can be hidden because of its period, so a
+     * response must not list what this finds.
+     */
+    knownName: (): Prisma.EntityNameWhereInput =>
+      this.hidden?.asOfNames.size
+        ? {
+            OR: [
+              this.where.entityName(),
+              { id: { in: [...this.hidden.asOfNames] } },
+            ],
+          }
+        : this.where.entityName(),
     scene: (): Prisma.SceneWhereInput => this.notIn(this.hidden?.scenes),
     plotPoint: (): Prisma.PlotPointWhereInput =>
       this.notIn(this.hidden?.plotPoints),
@@ -1067,7 +1100,7 @@ export class Visibility {
      * Conditions, any of which matches an entity with a name the reader
      * sees that matches `text`: for a
      * restricted reader, the main name only where no other name applies at
-     * the story cutoff, and other names they may see.
+     * the story cutoff, and other names they may see or see it by.
      * Matching the main name of an entity shown by an earlier name would
      * confirm the later one.
      */
@@ -1082,7 +1115,7 @@ export class Visibility {
         { name: text, ...(renamed.length && { id: { notIn: renamed } }) },
         {
           names: {
-            some: { name: text, ...this.where.entityName() },
+            some: { name: text, ...this.where.knownName() },
           },
         },
       ];
