@@ -6,6 +6,10 @@
 
 - Search your whole world with Ctrl+K, or on a search page with filters.
 
+### Fixes
+
+- Deleting a type together with its records works for types with many records, and so does undoing it.
+
 ## [0.16.2] - 2026-12-24
 
 A corrected Compare page and an updated roadmap.

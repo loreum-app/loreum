@@ -6,7 +6,7 @@ import type {
   RelationshipKind,
 } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
-import { lockRecord, type Tx } from "../audit/record-snapshot";
+import { lockRecords, type Tx } from "../audit/record-snapshot";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
 import {
   loadStatusCalendar,
@@ -368,11 +368,23 @@ export async function lockMembershipPair(
   sourceId: string,
   targetId: string,
 ): Promise<void> {
-  await lockRecord(db, {
-    projectId,
-    model: "Relationship",
-    targetId: `pair:${sourceId}:${targetId}`,
-  });
+  await lockMembershipPairs(db, projectId, [[sourceId, targetId]]);
+}
+
+/** Locks several pairs like lockMembershipPair, in the order listed. */
+export async function lockMembershipPairs(
+  db: Tx,
+  projectId: string,
+  pairs: readonly (readonly [sourceId: string, targetId: string])[],
+): Promise<void> {
+  await lockRecords(
+    db,
+    pairs.map(([sourceId, targetId]) => ({
+      projectId,
+      model: "Relationship",
+      targetId: `pair:${sourceId}:${targetId}`,
+    })),
+  );
 }
 
 /**
@@ -381,7 +393,7 @@ export async function lockMembershipPair(
  * stored end that can't be placed counts as open. `exceptId` is the
  * membership being written. The caller holds the pair's lock.
  */
-export async function findOverlappingMembership(
+async function findOverlappingMembership(
   db: Tx,
   projectId: string,
   sourceId: string,
@@ -396,12 +408,22 @@ export async function findOverlappingMembership(
       kind: "membership",
       sourceEntityId: sourceId,
       targetEntityId: targetId,
-      ...(exceptId && { id: { not: exceptId } }),
     },
     include: relationshipInclude,
   });
+  return firstOverlapping(others, period, exceptId, mode);
+}
+
+/** findOverlappingMembership among the pair's memberships already read. */
+export function firstOverlapping(
+  memberships: readonly RelationshipRow[],
+  period: Period,
+  exceptId: string | null,
+  mode: StatusCalendar["mode"],
+): RelationshipRow | null {
   return (
-    others
+    memberships
+      .filter(({ id }) => id !== exceptId)
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .find((other) =>
         periodsOverlap(period, relationshipPeriod(other, mode)),
