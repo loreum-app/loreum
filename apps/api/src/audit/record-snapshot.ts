@@ -2810,13 +2810,7 @@ async function grantsStillGiven(
         grant,
         changes,
         grant.sectionId
-          ? await sectionWordsKept(
-              tx,
-              deletion,
-              ref,
-              String(grant.sectionId),
-              changes,
-            )
+          ? await sectionWordsKept(tx, ref, String(grant.sectionId), changes)
           : true,
       );
       if (!reason) {
@@ -2922,27 +2916,17 @@ function tookAway(
 /**
  * Whether a section has the words it had at the delete, which are those before
  * the first of these changes to its record. False when the history can't tell.
+ *
+ * Automatic saves after the delete start a new entry, so an older one never
+ * holds later words: the delete changed who knows the record, and a sitting
+ * goes on only while the record is as it left it.
  */
 async function sectionWordsKept(
   tx: Tx,
-  deletion: DeleteEntry,
   ref: RecordRef,
   sectionId: string,
   changes: ChangeSince[],
 ): Promise<boolean> {
-  // An entry that began before the delete and that automatic saves extended
-  // after it doesn't keep the words from in between.
-  const extended = await tx.ledgerEntry.findFirst({
-    where: {
-      projectId: ref.projectId,
-      targetModel: ref.model,
-      targetId: ref.targetId,
-      createdAt: { lte: deletion.createdAt },
-      lastChangedAt: { gt: deletion.createdAt },
-    },
-    select: { id: true },
-  });
-  if (extended) return false;
   const [first] = changes;
   if (!first) return true;
   if (!isSectionModel(ref.model)) return false;

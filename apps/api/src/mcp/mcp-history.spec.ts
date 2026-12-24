@@ -174,7 +174,7 @@ describe("MCP history: the plan's cap and access by credential (integration)", (
       },
     });
     const deleted = await write<{ historyEntryId: string }>("delete", {
-      entities: ["kael"],
+      items: [{ kind: "entity", slug: "kael" }],
     });
     await prisma.ledgerEntry.create({
       data: {
