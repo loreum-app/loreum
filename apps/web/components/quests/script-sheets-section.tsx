@@ -26,10 +26,14 @@ import { LoadFailure } from "@/components/load-failure";
 import { QuestsTabs } from "@/components/quests/quests-tabs";
 import { TranslationReviewDialog } from "@/components/quests/translation-review-dialog";
 import { SignalDot } from "@/components/signal-panel";
+import { ApiError } from "@/lib/api";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
+import { membershipCanAuthor } from "@/lib/membership-context";
+import { useMembership } from "@/lib/members";
 import { failureMessage } from "@/lib/quests/api";
 import { counted } from "@/lib/quests/list";
 import {
+  downloadedVersion,
   downloadScriptSheet,
   forgetScriptSheets,
   getScriptSheetSummary,
@@ -49,11 +53,24 @@ interface Loaded {
   summary: ScriptSheetSummary;
 }
 
+/**
+ * Whether the API gives the signed-in person sheets: the owner and active
+ * Authors/GMs, also in a world that the owner's plan made read-only.
+ */
+function useMayDownload(): boolean {
+  const { viewerReadOnly } = useProject();
+  const membership = useMembership();
+  return (
+    viewerReadOnly !== true &&
+    (membership === null || membershipCanAuthor(membership))
+  );
+}
+
 /** Spreadsheets for voice actors and translators, and translations back in. */
 export function ScriptSheetsSection() {
   const { project } = useProject();
-  const readOnly = useWorldReadOnly();
   const mayRead = useReadsStories();
+  const mayDownload = useMayDownload();
 
   if (!mayRead) {
     return (
@@ -85,12 +102,12 @@ export function ScriptSheetsSection() {
       </header>
       <QuestsTabs projectSlug={project.slug} tab="sheets" />
       <div className="mt-7">
-        {readOnly ? (
+        {mayDownload ? (
+          <Sheets projectSlug={project.slug} />
+        ) : (
           <p className="text-sm text-muted-foreground">
             Only people who can edit this world can download its scripts.
           </p>
-        ) : (
-          <Sheets projectSlug={project.slug} />
         )}
       </div>
     </div>
@@ -98,6 +115,8 @@ export function ScriptSheetsSection() {
 }
 
 function Sheets({ projectSlug }: { projectSlug: string }) {
+  // Sheets can still be downloaded, but nothing marked or uploaded.
+  const readOnly = useWorldReadOnly();
   const [purpose, setPurpose] = useState<Purpose>("voice");
   const [language, setLanguage] = useState("");
   const [filter, setFilter] = useState<Filter>({});
@@ -172,6 +191,8 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
         changesOnly,
         secrets,
       });
+      // The file can hold newer texts than the page counted.
+      reload();
     } catch (failure) {
       setError(failureMessage(failure, "download the sheet"));
     } finally {
@@ -182,6 +203,10 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
     const { saved } = await markScriptSheet(projectSlug, {
       ...options,
       version: summary.version,
+    }).catch((failure: unknown) => {
+      // The dialog then shows what changed, and asks again.
+      if (failure instanceof ApiError && failure.status === 409) reload();
+      throw failure;
     });
     say(
       `Marked ${counted(saved, "change")} as ${translating ? "sent" : "recorded"}. You can undo this from the world's history.`,
@@ -196,6 +221,7 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
     reload();
   };
 
+  const downloaded = downloadedVersion(projectSlug, options);
   const nothingToMark =
     !counts || counts.added + counts.changed + counts.removed === 0;
   const rows = counts
@@ -236,7 +262,7 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
         )}
       </div>
 
-      {translating && (
+      {translating && !readOnly && (
         <section
           aria-label="Upload a translation"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm"
@@ -350,17 +376,20 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
               >
                 {downloading ? "Preparing..." : "Download spreadsheet"}
               </Button>
-              <Button
-                variant="outline"
-                disabled={nothingToMark}
-                onClick={() => {
-                  say(null);
-                  setAsking("mark");
-                }}
-              >
-                {translating ? "Mark as sent" : "Mark as recorded"}
-              </Button>
-              {isMarked && (
+              {!readOnly && (
+                <Button
+                  variant="outline"
+                  disabled={nothingToMark}
+                  onClick={() => {
+                    say(null);
+                    setAsking("mark");
+                    reload();
+                  }}
+                >
+                  {translating ? "Mark as sent" : "Mark as recorded"}
+                </Button>
+              )}
+              {isMarked && !readOnly && (
                 <Button
                   variant="ghost"
                   onClick={() => {
@@ -391,6 +420,17 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
         <MarkDialog
           translating={translating}
           counts={counts}
+          download={
+            downloaded === null
+              ? "none"
+              : downloaded === summary.version
+                ? "current"
+                : "older"
+          }
+          onDownload={() => {
+            setAsking(null);
+            void download();
+          }}
           onMark={mark}
           onClose={() => {
             setAsking(null);
@@ -437,17 +477,24 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
 function MarkDialog({
   translating,
   counts,
+  download,
+  onDownload,
   onMark,
   onClose,
 }: {
   translating: boolean;
   counts: SheetCounts;
+  /** Whether the last sheet downloaded here holds the texts as they are. */
+  download: "none" | "current" | "older";
+  onDownload: () => void;
   onMark: () => Promise<void>;
   onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const label = translating ? "Mark as sent" : "Mark as recorded";
+  const sheet = translating ? "sheet" : "script";
+  const texts = translating ? "texts" : "lines";
 
   const mark = async () => {
     setSaving(true);
@@ -483,6 +530,19 @@ function MarkDialog({
             counts.removed > 0 &&
             " Translations of removed texts are deleted."}
         </p>
+        {download === "none" && (
+          <p className="text-muted-foreground">
+            You haven&apos;t downloaded this {sheet} in this browser. This marks
+            the {texts} as they are now.
+          </p>
+        )}
+        {download === "older" && (
+          <p className="rounded-lg border border-signal/60 p-3">
+            Something changed after you downloaded this {sheet}. If you mark the{" "}
+            {texts} as they are now, later {sheet}s won&apos;t show that change.
+            Download the {sheet} again to send the newest {texts}.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-destructive">
             {error}
@@ -492,8 +552,20 @@ function MarkDialog({
           <Button variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={() => void mark()} disabled={saving}>
-            {saving ? "Marking..." : label}
+          {download === "older" && (
+            <Button variant="outline" onClick={onDownload} disabled={saving}>
+              Download again
+            </Button>
+          )}
+          <Button
+            onClick={() => void mark()}
+            disabled={saving || countsPhrase(counts) === ""}
+          >
+            {saving
+              ? "Marking..."
+              : download === "older"
+                ? "Mark as they are now"
+                : label}
           </Button>
         </DialogFooter>
       </DialogContent>

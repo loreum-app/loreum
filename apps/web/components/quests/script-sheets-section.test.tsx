@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -80,9 +81,14 @@ const REVIEW: TranslationReview = {
   version: "r1",
 };
 
+/** A download whose file holds this version of the texts. */
+const fileOf = (version: string) => () =>
+  Promise.resolve(new Headers({ "Loreum-Sheet-Version": version }));
+
 beforeEach(() => {
   vi.mocked(api).mockReset().mockResolvedValue(SUMMARY);
-  vi.mocked(downloadFile).mockReset().mockResolvedValue(undefined);
+  vi.mocked(downloadFile).mockReset().mockImplementation(fileOf("v1"));
+  window.localStorage.clear();
 });
 
 const show = async (props: Partial<Parameters<typeof WorldProvider>[0]> = {}) =>
@@ -163,6 +169,115 @@ describe("the voice and translation page", () => {
       method: "POST",
       body: JSON.stringify({ version: "v1" }),
     });
+  });
+
+  describe("marking after a download", () => {
+    const openMark = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Mark as/ }));
+      return within(await screen.findByRole("dialog"));
+    };
+    const downloadSheet = async () => {
+      await show();
+      await screen.findByText("12 lines");
+      fireEvent.click(button("Download spreadsheet"));
+      await waitFor(() => expect(button("Download spreadsheet")).toBeEnabled());
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    };
+    const CHANGED = /^Something changed after you downloaded this script\./;
+    const NOT_HERE = /^You haven't downloaded this script in this browser\./;
+
+    it("marks the downloaded sheet without a question when nothing changed", async () => {
+      await downloadSheet();
+      const dialog = await openMark();
+
+      expect(dialog.queryByText(CHANGED)).toBeNull();
+      expect(dialog.queryByText(NOT_HERE)).toBeNull();
+      expect(
+        dialog.getByRole("button", { name: "Mark as recorded" }),
+      ).toBeEnabled();
+    });
+
+    it("offers a new download when a line changed since, also after the page was left", async () => {
+      await downloadSheet();
+      cleanup();
+      vi.mocked(api).mockResolvedValue({ ...SUMMARY, version: "v2" });
+      await show();
+      const dialog = await openMark();
+      expect(await dialog.findByText(CHANGED)).toBeVisible();
+
+      vi.mocked(downloadFile).mockImplementation(fileOf("v2"));
+      fireEvent.click(dialog.getByRole("button", { name: "Download again" }));
+
+      await waitFor(() => expect(downloadFile).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(button("Download spreadsheet")).toBeEnabled());
+      expect((await openMark()).queryByText(CHANGED)).toBeNull();
+    });
+
+    it("marks the lines as they are now when the author chooses that", async () => {
+      await downloadSheet();
+      vi.mocked(api).mockImplementation((path) =>
+        Promise.resolve(
+          path.endsWith("/marks")
+            ? { saved: 4 }
+            : { ...SUMMARY, version: "v2" },
+        ),
+      );
+      const dialog = await openMark();
+      fireEvent.click(
+        await dialog.findByRole("button", { name: "Mark as they are now" }),
+      );
+
+      expect(await screen.findByText(/^Marked 4 changes/)).toBeVisible();
+      expect(api).toHaveBeenCalledWith(`${SHEETS}/marks`, {
+        method: "POST",
+        body: JSON.stringify({ version: "v2" }),
+      });
+    });
+
+    it("shows the choice when a line changes while the dialog is open", async () => {
+      await downloadSheet();
+      const dialog = await openMark();
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+      vi.mocked(api).mockImplementation((path) =>
+        path.endsWith("/marks")
+          ? Promise.reject(new ApiError(409, null, "The story changed."))
+          : Promise.resolve({ ...SUMMARY, version: "v2" }),
+      );
+      fireEvent.click(dialog.getByRole("button", { name: "Mark as recorded" }));
+
+      expect(await dialog.findByText(CHANGED)).toBeVisible();
+      expect(dialog.getByRole("alert")).toHaveTextContent("The story changed.");
+    });
+
+    it("says that it marks the texts as they are when nothing was downloaded here", async () => {
+      await show();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Translation" }),
+      );
+      await choose("Language", /^French/);
+      await screen.findByText(/5 translated/);
+
+      expect(
+        (await openMark()).getByText(
+          "You haven't downloaded this sheet in this browser. This marks the texts as they are now.",
+        ),
+      ).toBeVisible();
+    });
+  });
+
+  it("still gives the owner of a read-only world its sheets, and changes nothing", async () => {
+    await show({ readOnly: true });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Download spreadsheet" }),
+    );
+    await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+    fireEvent.click(button("Translation"));
+    await choose("Language", /^French/);
+    await screen.findByText(/5 translated/);
+    for (const name of [/^Mark as/, /^Forget/, /^Delete/, /^Upload/]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
   });
 
   it("asks for a language before it offers a translation sheet", async () => {
@@ -257,6 +372,23 @@ describe("the voice and translation page", () => {
       await waitFor(() =>
         expect(sent("translations")).toMatchObject([{ mismatched: "include" }]),
       );
+    });
+
+    it("stops the upload when its review is closed", async () => {
+      vi.mocked(api).mockImplementation((path) =>
+        path.endsWith("/review")
+          ? new Promise(() => undefined)
+          : Promise.resolve(SUMMARY),
+      );
+      const dialog = await upload();
+      const [, request] = vi
+        .mocked(api)
+        .mock.calls.find(([path]) => path.endsWith("/review"))!;
+      expect(request!.signal!.aborted).toBe(false);
+
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(request!.signal!.aborted).toBe(true));
     });
 
     it("says why a sheet can't be read", async () => {

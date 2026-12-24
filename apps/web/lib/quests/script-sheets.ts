@@ -23,7 +23,8 @@ export function getScriptSheetSummary(
   return api(`${sheetsPath(projectSlug)}?${queryOf(options)}`);
 }
 
-export function downloadScriptSheet(
+/** Saves the file, and remembers which version of the set it holds. */
+export async function downloadScriptSheet(
   projectSlug: string,
   options: ScriptSheetOptions & { changesOnly: boolean; secrets: boolean },
 ): Promise<void> {
@@ -36,20 +37,64 @@ export function downloadScriptSheet(
   const kind = filter.language
     ? `translation-${filter.language}`
     : "voice-script";
-  return downloadFile(
+  const headers = await downloadFile(
     `${sheetsPath(projectSlug)}/file?${query}`,
     `${projectSlug}-${kind}.xlsx`,
   );
+  const version = headers.get("Loreum-Sheet-Version");
+  if (version) remember(downloadKey(projectSlug, filter), version);
 }
 
-export function markScriptSheet(
+// The last download of each set, for the marks that follow it, often days
+// later. When storage is turned off, it holds until the page is left.
+const downloads = new Map<string, string>();
+
+const downloadKey = (projectSlug: string, options: ScriptSheetOptions) =>
+  `loreum.sheet-download.${projectSlug}?${queryOf(options)}`;
+
+function remember(key: string, version: string) {
+  downloads.set(key, version);
+  try {
+    window.localStorage.setItem(key, version);
+  } catch {
+    // The map has it.
+  }
+}
+
+/** The version of the set in the last file downloaded here, if any. */
+export function downloadedVersion(
   projectSlug: string,
-  options: ScriptSheetOptions & { version: string },
+  options: ScriptSheetOptions,
+): string | null {
+  const key = downloadKey(projectSlug, options);
+  try {
+    return window.localStorage.getItem(key) ?? downloads.get(key) ?? null;
+  } catch {
+    return downloads.get(key) ?? null;
+  }
+}
+
+function forgetDownload(projectSlug: string, options: ScriptSheetOptions) {
+  const key = downloadKey(projectSlug, options);
+  downloads.delete(key);
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Nothing was stored.
+  }
+}
+
+export async function markScriptSheet(
+  projectSlug: string,
+  { version, ...options }: ScriptSheetOptions & { version: string },
 ): Promise<ScriptSheetSaved> {
-  return api(`${sheetsPath(projectSlug)}/marks`, {
-    method: "POST",
-    body: JSON.stringify(options),
-  });
+  const saved = await api<ScriptSheetSaved>(
+    `${sheetsPath(projectSlug)}/marks`,
+    { method: "POST", body: JSON.stringify({ ...options, version }) },
+  );
+  // The mark is part of the version, so the download no longer compares.
+  forgetDownload(projectSlug, options);
+  return saved;
 }
 
 function formOf(file: File, fields: Record<string, string> = {}): FormData {
@@ -62,10 +107,12 @@ function formOf(file: File, fields: Record<string, string> = {}): FormData {
 export function reviewTranslations(
   projectSlug: string,
   file: File,
+  signal: AbortSignal,
 ): Promise<TranslationReview> {
   return api(`${sheetsPath(projectSlug)}/translations/review`, {
     method: "POST",
     body: formOf(file),
+    signal,
   });
 }
 

@@ -30,9 +30,9 @@ Texts are those the export gives, with links as plain words. When a linked chara
 
 The API writes and reads the format with fflate and saxes, which it already uses for archives and SVG images. A spreadsheet library would add a large dependency for one table of text.
 
-An uploaded sheet is untrusted, and a small archive can unpack to gigabytes whatever sizes it states. The API reads a sheet in a thread of its own, so other requests are answered meanwhile, and stops it at limits on time, memory, the bytes that are really unpacked, the rows, and the text. It refuses an archive that has a name twice and a document type declaration. A formula, a number, or an error value in a cell that is read is refused with the row's number, since the words that were meant are gone.
+An uploaded sheet is untrusted, and a small archive can unpack to gigabytes whatever sizes it states. The API reads a sheet in a thread of its own, so other requests are answered meanwhile, and stops it at limits on time, memory, the bytes that are really unpacked, the rows, and the text. Two sheets are read at a time and eight more can wait, one for each person. A read whose request closes is dropped. It refuses an archive that has a name twice and a document type declaration. A formula, a number, or an error value in a cell that is read is refused with the row's number, since the words that were meant are gone.
 
-A workbook can have other sheets, such as a translator's notes or the summary that Numbers adds. The API reads the first sheet that has the columns of a translation sheet.
+A workbook can have other sheets, such as a translator's notes or the summary that Numbers adds. The API reads the first of its first 20 sheets that has the columns of a translation sheet.
 
 ## Data
 
@@ -60,7 +60,9 @@ The migration only adds tables. The previous release never reads them, and its u
 ## Changes
 
 - A text is **new** when it was never marked, **changed** when it differs from what was marked, and **removed** when it was marked and is gone. For recording, a change of the speaker or of the direction counts as well.
-- A mark covers what the filters show. The page sends the version of the set it showed, and the API refuses the mark when the set has changed since, so an edit made in between is never marked as recorded.
+- A line that another speaker got is **removed** in the first speaker's script. The stored row holds one speaker, so once the new speaker's lines are marked, the first speaker's script no longer lists it.
+- A mark covers what the filters show. The page sends the version of the set it showed, and the API refuses the mark when the set has changed since.
+- A downloaded file comes with the version of the set it was made from, which the browser remembers. When the set has changed since the download, the page says so before a mark and offers a new download, so an edit that isn't in the sheet is only marked when the author chooses it.
 - Mark a set when its sheet is sent. Edits made after that show in the next sheet.
 
 ## Translations coming back
@@ -82,4 +84,4 @@ The review changes nothing. Saving sends the same file with the version the revi
 
 ## Access
 
-Authors only, on every route. The records reach no player, wiki page, or search. Sheets include secrets unless they are turned off, as the game data export does: without them, the names of secret speakers and the notes on how a character speaks are left out.
+Authors only, on every route. In a world that the owner's plan made read-only, they can still download sheets. The records reach no player, wiki page, or search. Sheets include secrets unless they are turned off, as the game data export does: without them, the names of secret speakers and the notes on how a character speaks are left out.

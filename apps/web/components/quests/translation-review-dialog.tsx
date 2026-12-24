@@ -46,11 +46,11 @@ export function TranslationReviewDialog({
   const inFlight = useRef(false);
 
   useEffect(() => {
-    let stale = false;
-    reviewTranslations(projectSlug, file).then(
-      (result) => !stale && setReview(result),
+    const closed = new AbortController();
+    reviewTranslations(projectSlug, file, closed.signal).then(
+      (result) => !closed.signal.aborted && setReview(result),
       (failure: unknown) => {
-        if (stale) return;
+        if (closed.signal.aborted) return;
         setError(
           failure instanceof ApiError && failure.status === 413
             ? "Couldn't read the sheet. It is larger than 10 MB."
@@ -58,9 +58,9 @@ export function TranslationReviewDialog({
         );
       },
     );
-    return () => {
-      stale = true;
-    };
+    // The API reads one file of a person at a time, so an upload that nobody
+    // waits for has to stop.
+    return () => closed.abort();
   }, [projectSlug, file, attempt]);
 
   const toSave = review

@@ -63,9 +63,15 @@ export default function VoiceAndTranslationDocsPage() {
         lines at a time.
       </P>
       <P>
-        A line also counts as changed for an actor when its speaker or its
-        direction changes. Renaming a character changes the lines that link to
-        that character by name.
+        If a line changes between your download and the mark, Loreum tells you
+        and offers a new download. It remembers downloads in the browser you
+        used.
+      </P>
+      <P>
+        A line also counts as changed when its speaker or its direction changes.
+        A line that you give to another character shows as removed in the first
+        character&apos;s script. Renaming a character changes the lines that
+        link to that character by name.
       </P>
 
       <H2 id="translations">Bring translations back</H2>
@@ -75,7 +81,8 @@ export default function VoiceAndTranslationDocsPage() {
             Ask the translator to fill in the <Code>Translation</Code> column
             and to leave the first row, <Code>Id</Code>, and{" "}
             <Code>Original</Code> as they are. Rows can be sorted, and a row
-            without a translation is skipped.
+            without a translation is skipped. The file can have other sheets,
+            such as the translator&apos;s notes.
           </>,
           <>
             Choose <Ui>Upload translations</Ui> and pick the file. It has to be

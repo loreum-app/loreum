@@ -46,12 +46,12 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
 /**
  * Saves a file the API sends under `filename`. It is saved only once the
  * whole file has arrived, so a download that is cut off throws and leaves
- * no broken file behind.
+ * no broken file behind. Returns the headers of the response.
  */
 export async function downloadFile(
   path: string,
   filename: string,
-): Promise<void> {
+): Promise<Headers> {
   const res = await request(path);
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
@@ -59,6 +59,7 @@ export async function downloadFile(
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+  return res.headers;
 }
 
 /**
