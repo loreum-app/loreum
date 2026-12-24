@@ -65,6 +65,12 @@ export interface HistoryPerson {
   name: string;
 }
 
+/** A long text of a record: its field in the snapshots, and its label. */
+export interface HistoryText {
+  field: string;
+  label: string;
+}
+
 /** An entry of GET /projects/:slug/history. */
 export interface HistoryEntry {
   id: string;
@@ -89,6 +95,23 @@ export interface HistoryEntry {
    * recorded and its user, key, or connection was deleted.
    */
   person: HistoryPerson | null;
+  /**
+   * Everyone whose changes the entry holds, in the order they joined in: the
+   * people who wrote in a text while its automatic saves extended the entry,
+   * or `person` alone. Accounts deleted since are left out.
+   */
+  contributors: HistoryPerson[];
+  /**
+   * When automatic saves last extended the entry; null for a change made once,
+   * at createdAt.
+   */
+  lastChangedAt: string | null;
+  /**
+   * The texts POST .../history/:id/restore puts back to how this entry left
+   * them. Empty when the entry changed no text, is the record's latest, or the
+   * record is gone, and always for a player.
+   */
+  restorableTexts: HistoryText[];
   /** Flat display snapshots of the record before and after the change. */
   beforeData: Record<string, unknown> | null;
   afterData: Record<string, unknown> | null;
@@ -97,6 +120,39 @@ export interface HistoryEntry {
   summary: string;
   /** What an UPDATE or UNDO changed, in the order the record shows its fields. */
   changes: HistoryChange[];
+}
+
+/** POST /projects/:slug/history/:id/undo: the new entry. */
+export interface UndoneEntry extends HistoryEntry {
+  /**
+   * One sentence for each thing the undo of a delete didn't share with players
+   * again.
+   */
+  notices: string[];
+}
+
+/**
+ * GET /projects/:slug/history/:id/restore: what restoring the entry would do
+ * now to the record's secret sections and to who can read their words.
+ */
+export interface RestorePreview {
+  sections: {
+    /** Get the words they had then, and are shared with nobody. */
+    reworded: number;
+    /** Were deleted since, and come back shared with nobody. */
+    returning: number;
+    /** Were added since, and are deleted. */
+    removed: number;
+    /** Stay in the text, because the version had them in another text. */
+    staying: number;
+  };
+  /** Texts the entry didn't change that lose a section to one it did. */
+  otherTexts: HistoryText[];
+  /**
+   * Passages of the restored open text that are in a secret section now.
+   * Everyone who can read the record could read them again.
+   */
+  exposed: string[];
 }
 
 export interface HistoryListResponse {

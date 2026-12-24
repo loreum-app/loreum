@@ -197,6 +197,12 @@ const QUEST_STATUS: Options = {
 };
 const TIMELINE_MODE: Options = { standard: "Standard", custom: "Custom" };
 
+/** What people call a field of a record listed in FIELDS. */
+export function fieldLabel(model: string, field: string): string {
+  const spec = FIELDS[model]?.[field];
+  return spec && "label" in spec ? spec.label : field;
+}
+
 const short = (
   label: string,
   options?: Extract<FieldSpec, { type: "short" }>["options"],

@@ -158,6 +158,8 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Creates a world. An MCP connection belongs to one existing world.",
   "POST templates/:key/worlds":
     "Creates a world from a template. An MCP connection belongs to one existing world; get_world_templates describes the templates.",
+  "POST projects/:projectSlug/history/:id/restore":
+    "Can show readers passages that are secret now; a person reads the preview in the web app and confirms.",
   "POST projects/:projectSlug/quests/import":
     "Moves old quest records and leaves some of what they hold behind; a person reads what in the web app and confirms.",
   "DELETE projects/:slug":

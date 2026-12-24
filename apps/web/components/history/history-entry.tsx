@@ -4,16 +4,22 @@ import { useId, useState } from "react";
 import { diffWords } from "diff";
 import type { HistoryChange, HistoryEntry } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
-import { Undo2 } from "lucide-react";
+import { RotateCcw, Undo2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useWorldReadOnly } from "@/lib/project-context";
 
 /**
- * Who made a change, as the history shows it: the person, and for a change
- * made with an API key or AI connection, which one ("Ravi via Claude").
+ * Who made a change, as the history shows it: the person, everyone who wrote
+ * in a text while its automatic saves extended the entry, or for a change made
+ * with an API key or AI connection, which one ("Ravi via Claude").
  * Entries from before people were recorded show what they always did.
  */
 export function actorDisplay(entry: HistoryEntry): string {
+  if (entry.contributors.length > 1) {
+    return new Intl.ListFormat("en").format(
+      entry.contributors.map(({ name }) => name),
+    );
+  }
   const person = entry.person?.name;
   if (entry.actorType === "user") return person ?? entry.actorLabel ?? "You";
   const credential =
@@ -34,6 +40,28 @@ export function formatHistoryDate(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+/**
+ * When an entry's change was made, with the time of the last save of an entry
+ * that automatic saves extended: "Dec 1, 2026, 3:04 PM to 4:10 PM".
+ */
+export function entryTimes(entry: HistoryEntry): string {
+  const made = formatHistoryDate(entry.createdAt);
+  if (entry.lastChangedAt === null) return made;
+  const last = formatHistoryDate(entry.lastChangedAt);
+  if (last === made) return made;
+  const sameDay =
+    new Date(entry.createdAt).toDateString() ===
+    new Date(entry.lastChangedAt).toDateString();
+  return `${made} to ${
+    sameDay
+      ? new Date(entry.lastChangedAt).toLocaleTimeString(undefined, {
+          hour: "numeric",
+          minute: "2-digit",
+        })
+      : last
+  }`;
 }
 
 /** "Character: Brother Ostin", or "Style guide" for records without a name. */
@@ -65,12 +93,13 @@ function hasDetail(change: HistoryChange): boolean {
 
 /**
  * One history entry: its summary, the record it changed (when the list mixes
- * records), when and by whom, the individual changes, and Undo.
+ * records), when and by whom, the individual changes, Undo, and Restore.
  */
 export function HistoryEntryItem({
   entry,
   showRecord,
   onUndo,
+  onRestore,
   undoing = false,
 }: {
   entry: HistoryEntry;
@@ -81,6 +110,11 @@ export function HistoryEntryItem({
    * accepts writes.
    */
   onUndo?: () => void;
+  /**
+   * Shown as a Restore button when the entry has an older version of a text
+   * and the world accepts writes.
+   */
+  onRestore?: () => void;
   undoing?: boolean;
 }) {
   const readOnly = useWorldReadOnly();
@@ -104,21 +138,28 @@ export function HistoryEntryItem({
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground break-words">
             {showRecord && <>{recordDisplay(entry)} &middot; </>}
-            {formatHistoryDate(entry.createdAt)} &middot; {actorDisplay(entry)}
+            {entryTimes(entry)} &middot; {actorDisplay(entry)}
           </p>
         </div>
-        {onUndo && !readOnly && canUndo(entry) && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="shrink-0"
-            onClick={onUndo}
-            disabled={undoing}
-          >
-            <Undo2 className="mr-1 size-3.5" />
-            Undo
-          </Button>
-        )}
+        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          {onRestore && !readOnly && entry.restorableTexts.length > 0 && (
+            <Button size="sm" variant="ghost" onClick={onRestore}>
+              <RotateCcw className="mr-1 size-3.5" />
+              Restore
+            </Button>
+          )}
+          {onUndo && !readOnly && canUndo(entry) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onUndo}
+              disabled={undoing}
+            >
+              <Undo2 className="mr-1 size-3.5" />
+              Undo
+            </Button>
+          )}
+        </div>
       </div>
       {summaryDetail && <ChangeDetailToggle change={summaryDetail} />}
       {listed.length > 0 && <ChangeList changes={listed} />}

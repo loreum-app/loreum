@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, ApiError, onWorldWrite } from "@/lib/api";
+import { ApiError, onWorldWrite } from "@/lib/api";
+import { fetchHistory, undoHistoryEntry } from "@/lib/history";
 import { isKnowledgePath } from "@/lib/knowledge";
 import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -10,6 +11,8 @@ import { History } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
+import { UndoNotices } from "@/components/history/undo-notices";
 
 const PAGE_SIZE = 10;
 
@@ -19,7 +22,10 @@ interface HistorySectionProps {
   targetId: string;
   /** Bump after the page saves the record, so the new entry shows up. */
   reloadKey?: number;
-  /** Called after an undo succeeds, so the page can refetch the record. */
+  /**
+   * Called after an undo or a restore of a text succeeds, so the page can
+   * refetch the record.
+   */
   onUndone?: () => void;
   /** Section title; defaults to "Change history". */
   title?: string;
@@ -38,19 +44,19 @@ export function HistorySection({
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
+  const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let stale = false;
-    const qs = new URLSearchParams({
+    fetchHistory(projectSlug, {
       targetModel,
       targetId,
-      limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
-    });
-
-    api<HistoryListResponse>(`/projects/${projectSlug}/history?${qs}`)
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
       .then((res) => {
         if (stale) return;
         setData(res);
@@ -90,9 +96,7 @@ export function HistorySection({
     setUndoing(true);
     setUndoError(null);
     try {
-      await api(`/projects/${projectSlug}/history/${previewEntry.id}/undo`, {
-        method: "POST",
-      });
+      setNotices(await undoHistoryEntry(projectSlug, previewEntry.id));
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
       onUndone?.();
@@ -140,6 +144,7 @@ export function HistorySection({
         </Link>
       }
     >
+      <UndoNotices notices={notices} onDismiss={() => setNotices([])} />
       <div className="space-y-2">
         {data.entries.map((entry) => (
           <div key={entry.id} className="rounded-md border px-3 py-2">
@@ -147,6 +152,7 @@ export function HistorySection({
               entry={entry}
               showRecord={false}
               onUndo={() => openPreview(entry)}
+              onRestore={() => setRestoreEntry(entry)}
             />
           </div>
         ))}
@@ -190,6 +196,15 @@ export function HistorySection({
         onConfirm={handleConfirmUndo}
         confirming={undoing}
         error={undoError}
+      />
+      <RestoreTextDialog
+        projectSlug={projectSlug}
+        entry={restoreEntry}
+        onClose={() => setRestoreEntry(null)}
+        onRestored={() => {
+          setRefreshKey((k) => k + 1);
+          onUndone?.();
+        }}
       />
     </WorkspaceSection>
   );

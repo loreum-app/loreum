@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import type { PublicWorldPage, PublicWorldSort } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { SITTING_MAX_MS } from "../audit/sittings";
 import { worldCredit, worldCreditSelect } from "../profiles/profile-rules";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import {
@@ -90,7 +91,15 @@ export class PublicWorldsService {
             AS "recentChanges",
           GREATEST(
             p."updatedAt",
-            (SELECT max(l."createdAt") FROM ledger_entries l WHERE l."projectId" = p."id")
+            -- An automatic save extends an entry for at most SITTING_MAX_MS
+            -- after it began, so no entry older than that has a later change
+            -- than the newest one.
+            (SELECT max(COALESCE(l."lastChangedAt", l."createdAt"))
+              FROM ledger_entries l
+              WHERE l."projectId" = p."id" AND l."createdAt" >= (
+                SELECT max(n."createdAt") FROM ledger_entries n
+                WHERE n."projectId" = p."id"
+              ) - ${SITTING_MAX_MS}::float8 * interval '1 millisecond')
           ) AS "updatedAt"
         FROM projects p
         WHERE p."visibility" = 'PUBLIC' ${matches}

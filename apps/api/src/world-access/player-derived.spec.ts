@@ -353,7 +353,7 @@ describe("What players can derive (integration)", () => {
         world(`/history/${undo.body.id}`),
       ).expect(200);
 
-      expect(undo.body).toEqual(listed.body);
+      expect(undo.body).toEqual({ ...listed.body, notices: [] });
       expect(undo.body.targetId).toBe(kaelId);
       expect(JSON.stringify(undo.body)).not.toContain("trusts");
     });

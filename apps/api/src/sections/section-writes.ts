@@ -208,13 +208,48 @@ interface SectionRow {
   body: string;
 }
 
+/** What an author's save writes; see planAuthorSections. */
+export interface SectionChanges {
+  /** The texts to store: the sent fields, and those a section leaves. */
+  texts: SectionTexts;
+  created: SecretSectionInput[];
+  deleted: SectionRow[];
+  /** Sections that get another text or other words. */
+  updated: { from: SectionRow; to: SectionRow }[];
+}
+
+type AuthorSections = Omit<SaveSectionsInput, "sent" | "writer">;
+
 async function saveAuthorSections(
   db: Db,
   config: AppConfig,
-  { projectId, model, recordId, sections }: Omit<SaveSectionsInput, "writer">,
+  input: AuthorSections,
   sent: SectionTexts,
   stored: Texts,
 ): Promise<{ texts: SectionTexts; sectionsChanged: boolean }> {
+  const changes = await planAuthorSections(db, config, input, sent, stored);
+  await writeSectionChanges(db, input, changes);
+  return { texts: changes.texts, sectionsChanged: changesSections(changes) };
+}
+
+/** Whether any section is created, deleted, moved, or reworded. */
+export function changesSections(changes: SectionChanges): boolean {
+  const { created, deleted, updated } = changes;
+  return created.length + deleted.length + updated.length > 0;
+}
+
+/**
+ * What saving an author's `sent` texts and sections over the `stored` texts
+ * changes (see saveSections), without writing anything. Throws every refusal
+ * of the save.
+ */
+export async function planAuthorSections(
+  db: Db,
+  config: AppConfig,
+  { model, recordId, sections }: AuthorSections,
+  sent: SectionTexts,
+  stored: Texts,
+): Promise<SectionChanges> {
   const rows: SectionRow[] = await db.textSection.findMany({
     where: { [SECTION_SOURCE[model]]: recordId },
     select: { id: true, field: true, body: true },
@@ -251,23 +286,41 @@ async function saveAuthorSections(
     );
   }
 
+  const gone = new Set(deleted.map((row) => row.id));
+  const updated = rows
+    .filter((row) => !gone.has(row.id))
+    .map((from) => ({
+      from,
+      to: {
+        id: from.id,
+        field: fieldOf.get(from.id) ?? from.field,
+        body: wanted.get(from.id)?.body ?? from.body,
+      },
+    }))
+    .filter(({ from, to }) => from.field !== to.field || from.body !== to.body);
+  return { texts, created, deleted, updated };
+}
+
+/** Writes the section rows of a plan; the caller stores its texts. */
+export async function writeSectionChanges(
+  db: Db,
+  {
+    projectId,
+    model,
+    recordId,
+  }: Pick<SaveSectionsInput, "projectId" | "model" | "recordId">,
+  { created, deleted, updated }: SectionChanges,
+): Promise<void> {
   if (deleted.length) {
     await db.textSection.deleteMany({
       where: { id: { in: deleted.map((row) => row.id) } },
     });
   }
-  const gone = new Set(deleted.map((row) => row.id));
-  let updated = 0;
-  for (const row of rows) {
-    if (gone.has(row.id)) continue;
-    const field = fieldOf.get(row.id) ?? row.field;
-    const body = wanted.get(row.id)?.body ?? row.body;
-    if (field === row.field && body === row.body) continue;
+  for (const { to } of updated) {
     await db.textSection.update({
-      where: { id: row.id },
-      data: { field, body },
+      where: { id: to.id },
+      data: { field: to.field, body: to.body },
     });
-    updated += 1;
   }
   if (created.length) {
     await db.textSection.createMany({
@@ -280,10 +333,6 @@ async function saveAuthorSections(
       })),
     });
   }
-  return {
-    texts,
-    sectionsChanged: deleted.length + updated + created.length > 0,
-  };
 }
 
 /**

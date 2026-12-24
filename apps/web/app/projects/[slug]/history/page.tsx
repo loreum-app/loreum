@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
-import { api, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { fetchHistory, undoHistoryEntry } from "@/lib/history";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -15,6 +16,8 @@ import { History, ChevronLeft, ChevronRight } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
+import { RestoreTextDialog } from "@/components/history/restore-text-dialog";
+import { UndoNotices } from "@/components/history/undo-notices";
 
 const PAGE_SIZE = 50;
 
@@ -54,19 +57,19 @@ export default function HistoryPage() {
   const [page, setPage] = useState(0);
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undoError, setUndoError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
   const [previewEntry, setPreviewEntry] = useState<HistoryEntry | null>(null);
+  const [restoreEntry, setRestoreEntry] = useState<HistoryEntry | null>(null);
   const [filterModel, setFilterModel] = useState("all");
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let stale = false;
-    const qs = new URLSearchParams({
-      limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
-    });
-    if (filterModel !== "all") qs.set("targetModel", filterModel);
-
-    api<HistoryListResponse>(`/projects/${params.slug}/history?${qs}`)
+    fetchHistory(params.slug, {
+      targetModel: filterModel === "all" ? undefined : filterModel,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
       .then((res) => {
         if (stale) return;
         setData(res);
@@ -98,9 +101,7 @@ export default function HistoryPage() {
     setUndoing(entryId);
     setUndoError(null);
     try {
-      await api(`/projects/${params.slug}/history/${entryId}/undo`, {
-        method: "POST",
-      });
+      setNotices(await undoHistoryEntry(params.slug, entryId));
       setPreviewEntry(null);
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -126,7 +127,7 @@ export default function HistoryPage() {
         <div>
           <h1>Change History</h1>
           <p className="text-sm text-muted-foreground">
-            Append-only ledger of all changes to this world
+            Every change to this world
           </p>
         </div>
       </div>
@@ -159,6 +160,8 @@ export default function HistoryPage() {
         )}
       </div>
 
+      <UndoNotices notices={notices} onDismiss={() => setNotices([])} />
+
       {loadError ? (
         <div
           role="alert"
@@ -189,6 +192,7 @@ export default function HistoryPage() {
                   entry={entry}
                   showRecord
                   onUndo={() => openPreview(entry)}
+                  onRestore={() => setRestoreEntry(entry)}
                   undoing={undoing === entry.id}
                 />
               </div>
@@ -236,6 +240,12 @@ export default function HistoryPage() {
         }}
         confirming={!!undoing}
         error={undoError}
+      />
+      <RestoreTextDialog
+        projectSlug={params.slug}
+        entry={restoreEntry}
+        onClose={() => setRestoreEntry(null)}
+        onRestored={() => setRefreshKey((k) => k + 1)}
       />
     </div>
   );

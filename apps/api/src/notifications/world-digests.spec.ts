@@ -257,6 +257,93 @@ describe("Emails about worlds", () => {
     expect(linesOf(emailTo(owner))).toEqual(["- 2 changes by 2 people"]);
   });
 
+  describe("about a text whose saves extend one history entry", () => {
+    /** Such an entry about Kael's description, in minutes from now. */
+    const sitting = (
+      opened: number,
+      lastChanged: number,
+      writers: string[],
+    ) => ({
+      projectId,
+      operation: "UPDATE" as const,
+      targetModel: "Entity",
+      targetId: kaelId,
+      beforeData: { name: "Kael", description: "Old." },
+      afterData: { name: "Kael", description: "New." },
+      actorType: "user",
+      actorId: writers[0]!,
+      actorUserId: writers[0]!,
+      contributorUserIds: writers,
+      createdAt: new Date(Date.now() + opened * MINUTE),
+      sittingOpenedAt: new Date(Date.now() + opened * MINUTE),
+      lastChangedAt: new Date(Date.now() + lastChanged * MINUTE),
+    });
+
+    it("tells an author who opened the entry that others joined in", async () => {
+      await prisma.ledgerEntry.create({
+        data: sitting(1, 2, [owner.userId, "ravi", "vela"]),
+      });
+      ahead = 10;
+
+      await emailEveryone();
+
+      expect(linesOf(emailTo(owner))).toEqual(["- 1 change by 2 people"]);
+    });
+
+    it("counts one that began before the person last opened the world and went on after", async () => {
+      await setLevel(mira.userId, "ALL");
+      await prisma.ledgerEntry.create({
+        data: sitting(-200, 2, ["ravi", mira.userId]),
+      });
+      ahead = 10;
+
+      await emailEveryone();
+
+      expect(linesOf(emailTo(owner))).toEqual(["- 1 change by 2 people"]);
+      expect(linesOf(emailTo(mira))).toEqual(["- 1 change by 1 person"]);
+    });
+
+    it("tells nobody of one that ended before they opened the world, or that they wrote alone", async () => {
+      await setLevel(mira.userId, "ALL");
+      await prisma.ledgerEntry.createMany({
+        data: [sitting(-200, -20, ["ravi"]), sitting(1, 2, [owner.userId])],
+      });
+      await setLevel(owner.userId, "ALL");
+      ahead = 10;
+
+      await emailEveryone();
+
+      expect(emailTo(owner)).toBeUndefined();
+      expect(linesOf(emailTo(mira))).toEqual(["- 1 change by 1 person"]);
+    });
+
+    it("counts one once, after its latest save, however many looks there are", async () => {
+      const { id } = await prisma.ledgerEntry.create({
+        data: sitting(1, 9, ["ravi"]),
+      });
+      ahead = 10;
+      // Saved a minute ago: a later look counts it.
+      await emailEveryone();
+      expect(sent).toEqual([]);
+
+      ahead = 20;
+      await emailEveryone();
+      ahead = 100;
+      await emailEveryone();
+      expect(sent.map(linesOf)).toEqual([["- 1 change by 1 person"]]);
+
+      await prisma.ledgerEntry.update({
+        where: { id },
+        data: { lastChangedAt: new Date(Date.now() + 90 * MINUTE) },
+      });
+      await emailEveryone();
+      expect(sent.map(linesOf)).toEqual([
+        ["- 1 change by 1 person"],
+        ["- 1 change by 1 person"],
+      ]);
+    });
+  });
+
   describe("at most one email an hour", () => {
     it("sends one email when two processes run the same person's job at once", async () => {
       await comment(mira);

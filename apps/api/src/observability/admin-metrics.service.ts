@@ -23,16 +23,18 @@ const TOP_WORLDS = 10;
  * the key or connection, whose owner is the account.
  */
 const ACTING_USER = Prisma.sql`
-  CASE le."actorType"
+  COALESCE(wrote."userId", CASE le."actorType"
     WHEN 'user' THEN le."actorId"
     WHEN 'api_key' THEN ak."userId"
     WHEN 'oauth_connection' THEN mc."userId"
-  END`;
+  END)`;
 const ACTOR_JOINS = Prisma.sql`
   LEFT JOIN "api_keys" ak
     ON le."actorType" = 'api_key' AND ak."id" = le."actorId"
   LEFT JOIN "mcp_connections" mc
-    ON le."actorType" = 'oauth_connection' AND mc."id" = le."actorId"`;
+    ON le."actorType" = 'oauth_connection' AND mc."id" = le."actorId"
+  LEFT JOIN LATERAL unnest(le."contributorUserIds") AS wrote("userId")
+    ON true`;
 
 /**
  * Usage figures for the admin dashboard, computed from the live tables on

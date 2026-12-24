@@ -1631,6 +1631,7 @@ describe("MCP write, delete, and history tools (integration)", () => {
               expect.objectContaining({ field: "summary", label: "Summary" }),
             ],
             actor: { type: "api_key", label: "rw", person: "Test User" },
+            contributors: ["Test User"],
             operationId: expect.any(String),
             batch: true,
             reversible: true,
