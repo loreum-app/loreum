@@ -36,7 +36,7 @@ schemas/Sheet_Creatures.schema.json
 | `ConversationLines`    | Line, reply, check, jump, section, or ending of a conversation                      |
 | `Conditions`           | Fact that a path or line needs                                                      |
 | `Outcomes`             | Fact that a step, path, or line changes                                             |
-| `Facts`                | Fact that a condition or outcome names                                              |
+| `Facts`                | Story fact, also one that nothing uses yet                                          |
 | `Records`              | Character, place, organization, or entry of your own types                          |
 | `Sheet_<Type>`         | Record of that type, with a column for each field                                   |
 | `Sheet_<Type>_<Field>` | Row of a table field on that type's sheet, such as a creature's attacks             |
@@ -44,8 +44,8 @@ schemas/Sheet_Creatures.schema.json
 
 - **Rows.** `Name` is the row's id and is unique in its table, ignoring case. Every row has every column.
 - **Columns.** A column has one type in every row. No value is `null`: text and ids are `""`, numbers are `0`, and lists are `[]` when empty.
-- **References.** A column ending in `Id` or `Ids` holds the `Name` of rows in another table. The schema says which.
-- **Renaming.** Renaming a character, quest, or field label changes no id and no column. A fact's id is made from its words, so changing the words makes another fact. Renaming one of your own types renames its sheet's table and file; the manifest's `typeId` stays the same.
+- **References.** A column ending in `Id` or `Ids` holds the `Name` of rows in another table. The schema says which. `MergedIds` is the exception: it names facts that no longer have a row.
+- **Renaming.** Renaming a character, quest, fact, or field label changes no id and no column. Renaming one of your own types renames its sheet's table and file; the manifest's `typeId` stays the same.
 - **Order.** Rows are sorted by the id of the record they belong to, so two exports compare well in version control. Use `SortOrder` for the order a player sees.
 - **Text.** `Summary`, `Description`, and `Backstory` are Markdown. Links such as `[[Mira|the ferryman]]` become the words they show.
 
@@ -71,11 +71,15 @@ A path out of a conversation repeats the conditions and outcomes of its ending l
 
 A fact is something the story remembers, such as "Met the ferryman". `Facts.Type` says what its values are, and `DefaultValue` is its value when the game starts. `Conditions` and `Outcomes` name the fact, an `Operator`, and a `Value`, which is always text in the form the fact's type uses.
 
-| Column                | Now       | Meaning                                                   |
-| --------------------- | --------- | --------------------------------------------------------- |
-| `Facts.Type`          | `Boolean` | Values are `true` and `false`                             |
-| `Conditions.Operator` | `Equals`  | The condition holds while the fact has exactly this value |
-| `Outcomes.Operator`   | `Set`     | The fact takes this value                                 |
+| `Facts.Type` | Values                                                                    | Operators in `Conditions`                                          | Operators in `Outcomes`  |
+| ------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------ |
+| `Boolean`    | `true` and `false`                                                        | `Equals`                                                           | `Set`                    |
+| `Number`     | Such as `5` or `-2.5`, with a point and at most 3 decimals in any country | `Equals`, `NotEquals`, `AtLeast`, `AtMost`, `MoreThan`, `LessThan` | `Set`, `Add`, `Subtract` |
+| `Text`       | Any text, compared exactly. `DefaultValue` can be empty                   | `Equals`, `NotEquals`                                              | `Set`                    |
+
+A path or line is open when all its conditions hold. Apply outcomes in the order of `OutcomeIds`.
+
+A fact keeps its id when you rename it. When you merge two facts, the fact you keep lists the other one's id in `MergedIds`, so your game can move a saved value from the old id to the new one. Facts keep the ids they had in exports from before facts were records of their own.
 
 When `SetByStory` is false, nothing in the world changes the fact. "Persuasion 14 or higher" is one, and your game decides whether it holds.
 
@@ -130,6 +134,7 @@ An export with secrets has everything the world's owner can read. Without them, 
 
 - records marked secret, with their sheets
 - secret sections of text
+- the descriptions of story facts
 - the secrets, notes, and voice notes of every record, and the notes of quests and conversations
 - `Fields` rows of sheets that have no rows left
 
@@ -319,11 +324,15 @@ struct FLoreumFactsRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FString DisplayName;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FString Description;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName Type;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FString DefaultValue;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool SetByStory = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TArray<FString> MergedIds;
 };
 
 USTRUCT(BlueprintType)
@@ -380,6 +389,35 @@ struct FLoreumFieldsRow : public FTableRowBase
 	TArray<FString> Options;
 };
 ```
+
+Keep each fact's value as an `FString`, starting from its `DefaultValue`. This function says whether a condition holds:
+
+```cpp
+bool ConditionHolds(const FLoreumConditionsRow& Condition, FName FactType, const FString& Current)
+{
+	const FName Operator = Condition.Operator;
+	if (FactType == "Number")
+	{
+		const double Value = FCString::Atod(*Current);
+		const double Wanted = FCString::Atod(*Condition.Value);
+		if (Operator == "Equals") return Value == Wanted;
+		if (Operator == "NotEquals") return Value != Wanted;
+		if (Operator == "AtLeast") return Value >= Wanted;
+		if (Operator == "AtMost") return Value <= Wanted;
+		if (Operator == "MoreThan") return Value > Wanted;
+		if (Operator == "LessThan") return Value < Wanted;
+	}
+	else
+	{
+		if (Operator == "Equals") return Current.Equals(Condition.Value, ESearchCase::CaseSensitive);
+		if (Operator == "NotEquals") return !Current.Equals(Condition.Value, ESearchCase::CaseSensitive);
+	}
+	UE_LOG(LogTemp, Warning, TEXT("Unknown operator %s"), *Operator.ToString());
+	return false;
+}
+```
+
+After adding to or subtracting from a number, round it to 3 decimals before you store it, so that 0.1 and 0.2 make 0.3.
 
 A sheet's columns are your own fields, so write its struct from the sheet's schema file with these types:
 
@@ -481,6 +519,54 @@ public class LoreumTable<T>
 // RecordRow[] records = LoreumTable<RecordRow>.Read(recordsFile);
 ```
 
+Conditions and outcomes read the same way. Numbers use a point in every language, so read them with the invariant culture:
+
+```csharp
+using System;
+using System.Globalization;
+using UnityEngine;
+
+[Serializable]
+public class FactRow
+{
+    public string Name;
+    public string Type;
+    public string DefaultValue;
+    public string[] MergedIds;
+}
+
+[Serializable]
+public class ConditionRow
+{
+    public string Name;
+    public string FactId;
+    public string Operator;
+    public string Value;
+
+    public bool Holds(FactRow fact, string current)
+    {
+        if (fact.Type == "Number")
+        {
+            double value = double.Parse(current, CultureInfo.InvariantCulture);
+            double wanted = double.Parse(Value, CultureInfo.InvariantCulture);
+            switch (Operator)
+            {
+                case "Equals": return value == wanted;
+                case "NotEquals": return value != wanted;
+                case "AtLeast": return value >= wanted;
+                case "AtMost": return value <= wanted;
+                case "MoreThan": return value > wanted;
+                case "LessThan": return value < wanted;
+            }
+        }
+        else if (Operator == "Equals") return current == Value;
+        else if (Operator == "NotEquals") return current != Value;
+        Debug.LogWarning($"{Name} has an unknown operator: {Operator}");
+        return false;
+    }
+}
+```
+
 Read columns such as `Kind` as `string`, because `JsonUtility` stores an enum as a number. See Unity's guide to [JSON serialization](https://docs.unity3d.com/6000.0/Documentation/Manual/json-serialization.html).
 
 ## Godot
@@ -498,6 +584,30 @@ func read_table(path: String) -> Dictionary:
 # var quests := read_table("res://tables/Quests.json")
 # var records := read_table("res://tables/Records.json")
 # var backstory: String = records[quests[quest_id]["GiverId"]]["Backstory"]
+```
+
+Turn each fact's text into a value of its type, and compare that:
+
+```gdscript
+func fact_value(type: String, text: String) -> Variant:
+	match type:
+		"Boolean": return text == "true"
+		"Number": return text.to_float()
+	return text
+
+func condition_holds(condition: Dictionary, fact: Dictionary, current: Variant) -> bool:
+	var wanted: Variant = fact_value(fact["Type"], condition["Value"])
+	match condition["Operator"]:
+		"Equals": return current == wanted
+		"NotEquals": return current != wanted
+		"AtLeast": return current >= wanted
+		"AtMost": return current <= wanted
+		"MoreThan": return current > wanted
+		"LessThan": return current < wanted
+	push_warning("Unknown operator in " + condition["Name"])
+	return false
+
+# var approval = fact_value("Number", facts["approval_1a2b3c4d"]["DefaultValue"])
 ```
 
 Every number reads as a `float`, so use `int()` where you need a whole number. Add `*.json` to the non-resource files in the export preset's Resources tab, or the exported game won't have the tables. See Godot's guides to [`JSON`](https://docs.godotengine.org/en/stable/classes/class_json.html) and [exporting](https://docs.godotengine.org/en/stable/tutorials/export/exporting_projects.html).

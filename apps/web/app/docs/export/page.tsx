@@ -41,7 +41,7 @@ export default function ExportDocsPage() {
           ],
           [
             "Readable files",
-            "A ZIP file with a Markdown file for each character, place, article, chapter, quest, conversation, and note, and one file each for the timeline, relationships, and style guide. Maps, images, comments, and who knows what are only in the JSON file.",
+            "A ZIP file with a Markdown file for each character, place, article, chapter, quest, conversation, and note, and one file each for the timeline, relationships, story facts, and style guide. Maps, images, comments, and who knows what are only in the JSON file.",
           ],
           [
             "Game data",
@@ -78,7 +78,7 @@ export default function ExportDocsPage() {
           ],
           [
             "Facts, Conditions, Outcomes",
-            "What the story remembers, what each choice needs, and what it changes",
+            "What the story remembers as a yes or no, a number, or a text, what each choice needs, and what it changes",
           ],
           [
             "Records, Fields, and a Sheet table for each type",
@@ -88,11 +88,12 @@ export default function ExportDocsPage() {
       />
       <P>
         Leaving secrets out removes secret records and their sheets, secret
-        sections, the secrets field, voice notes, and all notes. Quests and
-        conversations stay, including those your players can&apos;t see yet, and
-        so do sheets you hide from players. If you wrote about a secret in other
-        text, that text stays as you wrote it, and a link to a secret record
-        still shows the record&apos;s current name.
+        sections, the secrets field, voice notes, the descriptions of story
+        facts, and all notes. Quests and conversations stay, including those
+        your players can&apos;t see yet, and so do sheets you hide from players.
+        If you wrote about a secret in other text, that text stays as you wrote
+        it, and a link to a secret record still shows the record&apos;s current
+        name.
       </P>
 
       <H3 id="unreal">Unreal Engine</H3>

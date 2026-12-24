@@ -329,7 +329,7 @@ Get a project by slug. Anyone with a role in the world can read it. The response
 
 Everything in the project as one JSON document, for backups. The owner and Authors/GMs with admin rights can call it, and so can their API keys for the project, including read-only keys. Secrets are included.
 
-The response has `format` (`loreum-export`), `version` (`1`), `containsSecrets` (always `true`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
+The response has `format` (`loreum-export`), `version` (`1`), `containsSecrets` (always `true`), `exportedAt`, `since`, `cursor`, `project`, and an array for each kind of record: `entities` (each with its type record, other names, status changes, gallery, tag links, and former slugs), `itemTypes`, `entityFieldSchemas`, `builtInTypeAppearances`, `relationships`, `eras`, `timelineEvents`, `loreCategories`, `loreArticles`, `tags`, `plotlines`, `plotStructures`, `plotPoints`, `works`, `chapters`, `scenes`, `storyFacts`, `storyFactUses` (each condition and outcome with its `factId` and the card, path, or line it belongs to), `quests` (each with its cards in `nodes` and its `paths`), `conversations` (each with its `lines`), `maps`, `knowledgeGrants`, `comments`, `memberNotes`, and `images`. `comments` holds every comment, deleted ones without their text; `memberNotes` holds shared notes and the exporter's own private notes, never another member's. Records in each array are in id order, which has no meaning in the story. All tables are read from one database snapshot, and the body is streamed as it is read.
 
 Records are exported as stored, so the owner's export also holds values the workspace hides: a character's `pronouns` while the world's `usePronouns` is off, and custom field values (`customFields`, and an item's `fields`) whose field was removed from `entityFieldSchemas` or `itemTypes` or belongs to a kind the entity no longer has. Such a value has no definition in the export.
 
@@ -1161,7 +1161,7 @@ These routes answer 404 while `QUESTS_ENABLED` is off, and search, links, and ba
 | `GET /quests`                      | `read`     | `QuestSummary[]` by name; `PlayerQuest[]` for a player                                                                |
 | `POST /quests`                     | `author`   | `{ name, summary?, notes?, status?, giverId?, locationId?, reward?, recommendedLevel?, chapterId?, shownToPlayers? }` |
 | `POST /quests/import`              | `author`   | `{ dryRun? }`; returns `QuestImportResult`. See below                                                                 |
-| `GET /quests/phrases`              | `read-all` | Every condition phrase, with what makes it true and what needs it                                                     |
+| `GET /quests/phrases`              | `read-all` | Every condition and outcome in words, with where it is used. `GET /story-facts` lists the facts                       |
 | `GET /quests/:questSlug`           | `read`     | `Quest` with its flowchart; `PlayerQuest` for a player                                                                |
 | `PATCH /quests/:questSlug`         | `author`   | Any of the fields above. A rename changes the slug and rewrites links to the quest                                    |
 | `PATCH /quests/:questSlug/flow`    | `author`   | `{ nodes?, paths?, deleteNodeIds?, deletePathIds? }`; returns the quest                                               |
@@ -1188,7 +1188,34 @@ A quest starts hidden. Once `shownToPlayers` is true, players get its `id`, `nam
 
 A `CHECK` is a skill check: `text` says what it tests and `difficulty` what it has to reach. It is followed by at most one line with `outcome: "PASS"` and one with `outcome: "FAIL"`; no other line has an `outcome`. A `SECTION` names a part of the conversation. It has no `parentId`, speaker, or conditions, and only `LINE`s follow it. A conversation starts at its `LINE`s without a `parentId`, or at its first `SECTION` when it has none. Deleting a line deletes everything under it and every jump to it.
 
-`onlyIf` and `makesTrue` are lists of phrases. The API trims them and drops empty ones and repeats that differ only in case. A list holds 20 phrases of up to 200 characters. A quest holds up to 300 cards and 1,000 paths, and a conversation up to 1,000 lines.
+**Conditions and outcomes.** `conditions` (on a path or line) and `outcomes` (on a card, path, or line) are lists of `{ factId, operator, value }` about [story facts](#story-facts). A response has the whole `fact` (`id`, `name`, `type`, `startValue`) in place of `factId`. All conditions of a list must hold, and outcomes apply in order. The API drops a repeated condition, and setting a fact to the value it was just set to. A list holds 20.
+
+| Fact type | `value`                                                  | Operators in `conditions`                                               | Operators in `outcomes`  |
+| --------- | -------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------ |
+| `BOOLEAN` | `true` or `false`                                        | `EQUALS`                                                                | `SET`                    |
+| `NUMBER`  | A number of at most 1,000,000,000 either way, 3 decimals | `EQUALS`, `NOT_EQUALS`, `AT_LEAST`, `AT_MOST`, `MORE_THAN`, `LESS_THAN` | `SET`, `ADD`, `SUBTRACT` |
+| `TEXT`    | 1 to 200 characters                                      | `EQUALS`, `NOT_EQUALS`                                                  | `SET`                    |
+
+`onlyIf` and `makesTrue` are the same lists in words, for clients from before story facts: `Has the key` or `Has the key: no`, `Approval is at least 5`, `Approval goes up by 2`, `Faction is "Guild"`. A write takes either form of a list and answers 400 to both. Words that name no fact make a new yes/no fact, with a history entry of its own.
+
+A quest holds up to 300 cards and 1,000 paths, and a conversation up to 1,000 lines.
+
+#### Story facts
+
+**Prefix:** `/projects/:projectSlug`
+
+A story fact is something the story remembers, such as whether the player has the vault key or how much a companion approves of them. Facts follow conversations: players, readers, and the public wiki get nothing about them, from any route, and the routes answer 404 while `QUESTS_ENABLED` is off.
+
+| Method and path                   | Level      | Body or result                                                                                                                                       |
+| --------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /story-facts`                | `read-all` | `StoryFact[]` by name, each with every card, path, and line that checks it (`checkedBy`) and changes it (`changedBy`)                                |
+| `POST /story-facts`               | `author`   | `{ name, type?, description?, startValue? }`. `type` is `BOOLEAN` when left out, and can't change later. 409 when a fact has the name, ignoring case |
+| `PATCH /story-facts/:factId`      | `author`   | `{ name?, description?, startValue? }`. A new name shows everywhere the fact is used, and the id stays                                               |
+| `POST /story-facts/:factId/merge` | `author`   | `{ intoFactId }`, a fact of the same type. Every use moves to it and `:factId` is deleted, as one operation in the history. Returns the kept fact    |
+| `DELETE /story-facts/:factId`     | `author`   | 204, or 409 naming the places that use it                                                                                                            |
+| `GET /story-check`                | `author`   | `StoryCheckResult`. Limited to a few checks a minute                                                                                                 |
+
+`GET /story-check` reads the world's quests and conversations and changes nothing. Each of its `problems` has a `kind` (`unreachable`, `never-true`, `dead-end`, `stuck`, `loop`, `never-changed`, or `never-checked`), a `message`, and the `place` to fix it. `certain` is false for something that is a problem only in some stories or games. `cutShort` is `story` when the world is too large to check in full, `problems` when there are more than the list holds, and otherwise null.
 
 **Moving old quest records.** Worlds made from the 5e template before 0.14 keep quests as records of a custom type. `POST /quests/import` makes a quest of each record, points fields, table columns, and `[[links]]` that referred to the records at the quests, and deletes the type with its records. The type is recognised by its fields, so it can have been renamed. All of it is one history entry, and undoing that entry restores the world as it was.
 
@@ -2017,11 +2044,13 @@ Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules 
 | `get_quest`          | `questSlug`                            | As `GET .../quests/:questSlug`, with the records that link to it |
 | `list_conversations` | -                                      | As `GET .../conversations`. Not offered to players               |
 | `get_conversation`   | `conversationSlug`                     | As `GET .../conversations/:slug`. Not offered to players         |
-| `list_quest_phrases` | -                                      | As `GET .../quests/phrases`. Not offered to players              |
+| `list_story_facts`   | -                                      | As `GET .../story-facts`. Not offered to players                 |
+| `check_story`        | -                                      | As `GET .../story-check`. Not offered to players                 |
+| `story_facts`        | Lists `create`, `update`, `merge`      | Each fact as it is after the change                              |
 | `conversations`      | Lists `create`, `update`, `edit_lines` | Each conversation without its lines                              |
 | `quests`             | Lists `create`, `update`, `edit_flow`  | Each quest without its flowchart                                 |
 
-The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under.
+The write tools run as the other write tools do. They take slugs where REST takes entity and conversation ids: `giverSlug`, `locationSlug`, `characterSlugs`, `conversationSlug`, and `speakerSlug`. In `edit_flow` and `edit_lines`, a client gives each new row a short name of its own as the `id` and uses that name in the rest of the item; the result's `ids` maps each name to the id it was saved under. Conditions and outcomes are given in words, as `onlyIf` and `makesTrue`.
 
 Who knows what, by the rules in [Who knows what](#who-knows-what). Not offered to players:
 

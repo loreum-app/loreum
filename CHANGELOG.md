@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Story facts can be a yes or no, a number, or a text, and a new page lists every fact and where it is used.
+- The new story checker finds lines nobody can reach, conditions that can never be met, and dead ends.
+
 ## [0.16.0] - 2026-12-23
 
 Map layers, regions whose borders change over the story, and plot structures.

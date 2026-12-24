@@ -313,10 +313,21 @@ const groups: { id: string; title: string; tools: Tool[] }[] = [
           "One conversation with its lines, replies, checks, and sections. Players' connections don't get this tool.",
       },
       {
-        name: "list_quest_phrases",
+        name: "list_story_facts",
         access: "read",
         summary:
-          "The conditions and results already used in the world's quests and conversations, so a client can word new ones the same way. Players' connections don't get this tool.",
+          "What the story remembers, such as whether the player has a key, with every place that checks or changes it. Players' connections don't get this tool.",
+      },
+      {
+        name: "check_story",
+        access: "read",
+        summary:
+          "Looks for problems in the quests and conversations, such as lines nobody can reach. Players' connections don't get this tool.",
+      },
+      {
+        name: "story_facts",
+        access: "write",
+        summary: "Create, rename, and merge story facts.",
       },
       {
         name: "quests",

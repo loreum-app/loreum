@@ -611,6 +611,18 @@ const phases: RoadmapPhase[] = [
           "Character, name, location, and monster generators with no account required",
         status: "planned",
       },
+      {
+        title: "Story checker",
+        description:
+          "Find lines nobody can reach, conditions nothing makes true, and quests that can get stuck",
+        status: "done",
+      },
+      {
+        title: "Story facts with numbers and text",
+        description:
+          "Track values such as a companion's approval, use them in conditions, and see every fact on one page",
+        status: "done",
+      },
     ],
   },
   {

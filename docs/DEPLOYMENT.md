@@ -315,6 +315,7 @@ fresh database, is harmless.
 | Image fingerprints (`sha256`)     | `pnpm --filter api images:backfill-sha256`            | Stores the SHA-256 of image files (originals and resized copies) stored before 0.13.0, which exports list as `sha256`. Reads every such file from R2, so it needs the R2 variables. It reads 8 files at once and hashes each as it streams, so it holds little memory. Its time is set by R2's latency and the link: about 5 to 6 minutes per 10,000 images at about 50 ms per read, and longer on a slow link, where it is about the images' total stored size divided by the bandwidth. Until a file is processed, exports list its `sha256` as null. Exits non-zero and names any file it could not read; run it again to retry them. |
 | History people (`ledger_entries`) | `pnpm --filter api db:backfill-actor-users`           | Records the person behind history entries written before 0.13.0: the user, or the user who created the API key or AI connection. Entries whose user, key, or connection was deleted stay without one. It works in batches of 5,000 entries and skips entries that already name a person.                                                                                                                                                                                                                                                                                                                                                 |
 | Sheet options (`fieldSchema`)     | `pnpm --filter api db:backfill-sheet-options --apply` | Converts the options 0.12 saved in types' fields to the 0.13.0 ones: a number shown as an ability score becomes a score box with a calculated modifier, and a signed number gets the signed format. Records' values and other types are left alone. Run it only after 0.12 has stopped serving. Without `--apply` it prints how many it would convert and writes nothing. It works in batches of 100 types and writes no history entries, so undoing a change to a type's fields from before the conversion brings the old options back; run it again to convert them.                                                                   |
+| Story facts (`story_facts`)       | `CALL story_facts_backfill();` in `psql`              | Makes a story fact of each condition and result that quests and conversations have in words, as the `20270302000100_story_facts_backfill` migration does. It works in batches of 500, skips what already has its facts, and is safe while people write.                                                                                                                                                                                                                                                                                                                                                                                  |
 
 The references migration also creates `ledger_entries_operationId_idx` with a
 plain `CREATE INDEX`, which blocks writes to `ledger_entries` while it builds.
@@ -327,6 +328,33 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
+
+- **Next release, story facts:** Expand and migrate, and no maintenance
+  window. The migrations, in order:
+
+  - `20270302000000_story_facts` adds the `story_facts` and
+    `story_fact_uses` tables, and triggers on `quest_nodes`, `quest_paths`, and
+    `conversation_lines`. It gives up after waiting 5 seconds for a lock, and
+    then changes nothing. If it fails with "canceling statement due to lock
+    timeout", run
+    `pnpm --filter api exec prisma migrate resolve --rolled-back 20270302000000_story_facts`
+    and then the migrations again.
+  - `20270302000100_story_facts_backfill` makes a fact of each condition and
+    result that quests and conversations have, 500 rows at a time. It skips
+    what it has done, so after an interruption mark it rolled back as above
+    and run the migrations again. The same backfill can be run by
+    hand; see "Backfills" above.
+
+  While the previous release still serves requests, and after a rollback to
+  it, the triggers read the conditions it saves into facts. It shows a
+  condition on a number or a text as a phrase, such as "Approval is at least
+  5", and keeps its meaning. Facts made by the backfill and the triggers have
+  no history entry. After a rollback:
+
+  - The previous release can't undo creating, changing, merging, or deleting a
+    fact.
+  - An incremental export fails for a world whose facts changed after its
+    cursor. A full export works and leaves the facts out.
 
 - **0.16.0, map layers:** Expand-only migrations and no maintenance window.
   Until `MAP_LAYERS_ENABLED` is on, the API refuses to make a layer secret.
