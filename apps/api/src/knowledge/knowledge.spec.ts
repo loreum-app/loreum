@@ -973,6 +973,79 @@ describe("Who knows what (integration)", () => {
       expect(await loreStatus(mira)).toBe(200);
     });
 
+    describe("when sharing changed since", () => {
+      const playKael = (entityIds: string[]) =>
+        as(owner, "put", world(`/members/${miraId}/characters`))
+          .send({ entityIds })
+          .expect(200);
+      const deleteKael = () =>
+        as(owner, "delete", world("/entities/kael")).expect((res) => {
+          if (res.status >= 300) throw new Error(res.text);
+        });
+
+      it("refuses to undo an edit made before a reveal was taken back, until that is undone", async () => {
+        await setKnowledge("lore", loreId, [{ audience: "ALL_PLAYERS" }]);
+        const edited = await as(owner, "patch", world("/lore/the-betrayal"))
+          .send({ content: "The duke is innocent." })
+          .expect(200);
+        const { id: edit } = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, targetId: edited.body.id },
+          orderBy: { sequence: "desc" },
+        });
+        await changeKnowledge("lore", loreId, {
+          remove: [{ audience: "ALL_PLAYERS" }],
+        });
+
+        await as(owner, "post", world(`/history/${edit}/undo`)).expect(409);
+
+        expect(await loreStatus(mira)).toBe(404);
+      });
+
+      it("doesn't bring back with a deleted character a reveal that was undone meanwhile", async () => {
+        const reveal = await setKnowledge("lore", loreId, [toKael()]);
+        expect(await loreStatus(mira)).toBe(200);
+        await deleteKael();
+        await undo(reveal.entryId);
+
+        await undoLatest(kaelId);
+        await playKael([kaelId]);
+
+        expect(await loreStatus(mira)).toBe(404);
+        expect((await getKnowledge("lore", loreId)).grants).toEqual([]);
+      });
+
+      it("brings back with a deleted character what it knew when only other changes were undone", async () => {
+        await as(owner, "patch", world("/lore/the-betrayal"))
+          .send({ content: "The duke is innocent." })
+          .expect(200);
+        const reveal = await setKnowledge("lore", loreId, [toKael()]);
+        await as(owner, "patch", world("/lore/the-betrayal"))
+          .send({ content: "The duke sold the city twice." })
+          .expect(200);
+        const { id: edit } = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, targetId: loreId },
+          orderBy: { sequence: "desc" },
+        });
+        expect(edit).not.toBe(reveal.entryId);
+        await deleteKael();
+        const deleted = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, targetId: kaelId },
+          orderBy: { sequence: "desc" },
+        });
+        // One made after the delete, and the edit made before it.
+        const later = await setKnowledge("lore", loreId, [
+          { audience: "MEMBER", member: { id: tomasId } },
+        ]);
+        await undo(later.entryId);
+        await undo(edit);
+
+        await undo(deleted.id);
+        await playKael([kaelId]);
+
+        expect(await loreStatus(mira)).toBe(200);
+      });
+    });
+
     it("brings back what a deleted character knew, and who knew their relationships, when the deletion is undone", async () => {
       const bond = await make("/relationships", {
         sourceEntitySlug: "kael",
