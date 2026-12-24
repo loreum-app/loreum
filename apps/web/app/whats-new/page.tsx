@@ -7,6 +7,15 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.16.2",
+    date: "December 2026",
+    title: "A corrected Compare page",
+    highlights: [
+      "The Compare page has current facts about World Anvil, Campfire, Notion, and Loreum",
+      "The Roadmap page lists new planned features",
+    ],
+  },
+  {
     version: "0.16.1",
     date: "December 2026",
     title: "Reliable long wiki pages",

@@ -8,12 +8,16 @@ import { SignalPanel } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
 import { CreateWorldLink } from "@/components/landing/create-world-link";
 
+/**
+ * A competitor is left out of a row when no source settles the answer, and
+ * its table then skips the row.
+ */
 interface ComparisonRow {
   feature: string;
   loreum: string;
-  worldAnvil: string;
-  campfire: string;
-  notion: string;
+  worldAnvil?: string;
+  campfire?: string;
+  notion?: string;
 }
 
 const competitors = [
@@ -26,11 +30,17 @@ type CompetitorKey = (typeof competitors)[number]["key"];
 
 const comparison: ComparisonRow[] = [
   {
-    feature: "Free tier",
+    feature: "Free plan",
     loreum: "All core features",
-    worldAnvil: "Limited (ads, watermarks)",
-    campfire: "No (one-time $45+)",
-    notion: "Limited",
+    worldAnvil: "Yes, with limits",
+    campfire: "Yes, with a limit on each module",
+    notion: "Yes, with limits",
+  },
+  {
+    feature: "Price",
+    loreum: "$0 Free, $8 a month Pro (coming)",
+    campfire: "$12 a month, or yearly and lifetime plans",
+    notion: "$10 a month, or $20 with AI credits",
   },
   {
     feature: "Open source",
@@ -47,39 +57,42 @@ const comparison: ComparisonRow[] = [
     notion: "no",
   },
   {
-    feature: "Characters and entities",
+    feature: "Characters and places",
     loreum: "yes",
     worldAnvil: "yes",
     campfire: "yes",
-    notion: "Manual databases",
+    notion: "Databases you build",
   },
   {
-    feature: "Custom entity types",
+    feature: "Custom types and fields",
     loreum: "yes",
     worldAnvil: "yes",
-    campfire: "partial",
-    notion: "Manual databases",
+    campfire: "Custom templates",
+    notion: "Databases you build",
   },
   {
-    feature: "Knowledge graph",
-    loreum: "Interactive",
-    worldAnvil: "Basic connections",
-    campfire: "Basic",
-    notion: "no",
+    feature: "Relationship map",
+    loreum: "3D map of the whole world",
+    campfire: "Relationship webs",
   },
   {
     feature: "Timeline",
     loreum: "Interactive Gantt chart",
     worldAnvil: "yes",
-    campfire: "Timeline view",
-    notion: "Date field only",
+    campfire: "yes",
+    notion: "yes",
   },
   {
     feature: "Custom calendars",
-    loreum: "yes",
+    loreum: "Numbered years with your own labels",
     worldAnvil: "yes",
-    campfire: "no",
-    notion: "no",
+    campfire: "Months, weeks, moons, and seasons",
+  },
+  {
+    feature: "Maps",
+    loreum: "Pins, routes, regions, and layers",
+    worldAnvil: "yes",
+    campfire: "yes",
   },
   {
     feature: "Lore wiki",
@@ -89,88 +102,60 @@ const comparison: ComparisonRow[] = [
     notion: "Pages",
   },
   {
-    feature: "Storyboard and plot planning",
+    feature: "Story planning",
     loreum: "Plotlines, works, chapters, and scenes",
-    worldAnvil: "Manuscripts (paid)",
-    campfire: "Stories and chapters",
-    notion: "no",
+    worldAnvil: "Manuscripts",
+    campfire: "Manuscripts and arcs",
+    notion: "Databases you build",
   },
   {
-    feature: "Public wiki",
-    loreum: "Free",
-    worldAnvil: "Paid",
-    campfire: "no",
-    notion: "Notion pages (branded)",
+    feature: "Share a world publicly",
+    loreum: "Free public wiki",
+    worldAnvil: "Free",
+    campfire: "Public or shared by link",
+    notion: "Published pages",
   },
   {
-    feature: "AI integration",
-    loreum: "MCP server (read and write, any AI)",
-    worldAnvil: "no",
-    campfire: "no",
-    notion: "Built-in (limited)",
-  },
-  {
-    feature: "Style guide for AI",
-    loreum: "Voice, tone, POV, and character voices",
-    worldAnvil: "no",
-    campfire: "no",
-    notion: "no",
-  },
-  {
-    feature: "Maps",
-    loreum: "planned",
-    worldAnvil: "yes",
-    campfire: "yes",
-    notion: "no",
-  },
-  {
-    feature: "Secrets (GM-only)",
-    loreum: "Built into every entity",
-    worldAnvil: "Paid feature",
-    campfire: "no",
-    notion: "Manual permissions",
+    feature: "Secrets hidden from players",
+    loreum: "On every entry",
+    notion: "Page permissions",
   },
   {
     feature: "Invite players and readers",
-    loreum: "yes",
-    worldAnvil: "no",
-    campfire: "Paid add-on",
+    loreum: "Free",
+    worldAnvil: "yes",
+    campfire: "Free",
     notion: "yes",
   },
   {
     feature: "Real-time co-editing",
     loreum: "planned",
-    worldAnvil: "no",
-    campfire: "no",
-    notion: "yes",
-  },
-  {
-    feature: "API access",
-    loreum: "REST and MCP",
-    worldAnvil: "no",
-    campfire: "no",
-    notion: "yes",
-  },
-  {
-    feature: "Offline desktop app",
-    loreum: "planned",
-    worldAnvil: "no",
     campfire: "yes",
     notion: "yes",
   },
   {
-    feature: "Export",
-    loreum: "planned",
-    worldAnvil: "Limited",
-    campfire: "Limited",
-    notion: "CSV and Markdown",
+    feature: "Connect your own AI",
+    loreum: "Reads and writes through MCP",
+    notion: "Reads and writes through MCP",
   },
   {
-    feature: "Price (full features)",
-    loreum: "$0 Free, $8 Pro (coming)",
-    worldAnvil: "$50/year+",
-    campfire: "$45 one-time",
-    notion: "$10/month",
+    feature: "API",
+    loreum: "REST and MCP",
+    worldAnvil: "On the top plan",
+    notion: "yes",
+  },
+  {
+    feature: "Export",
+    loreum: "JSON through the API",
+    worldAnvil: "JSON on paid plans",
+    campfire: "PDF, EPUB, and DOCX",
+    notion: "PDF, HTML, Markdown, and CSV",
+  },
+  {
+    feature: "Works offline",
+    loreum: "no",
+    campfire: "Desktop app",
+    notion: "Desktop and mobile apps",
   },
 ];
 
@@ -178,18 +163,18 @@ const takeaways: Record<CompetitorKey, { differences: string; wins: string }> =
   {
     worldAnvil: {
       differences:
-        "World Anvil is the most established worldbuilding platform, with a large community. Core features like manuscripts, secrets, and public wiki customization require a paid plan ($50/year and up). Loreum gives you every core feature free, is open source, and includes an MCP server with 48 tools so your AI assistant can read and write your world data. World Anvil has no AI integration or API access.",
-      wins: "A larger community, more mature map tools, and an established ecosystem with years of user content.",
+        "World Anvil is the most established worldbuilding platform. Its free worlds are public, and private ones need a paid plan. Loreum's worlds can be private for free, its code is open source, and its MCP server lets your own AI assistant read and write your world. Loreum also has quests and branching conversations for people designing games.",
+      wins: "A large community, years of guides and shared worlds, detailed calendars, and tools for running a tabletop session.",
     },
     campfire: {
       differences:
-        "Campfire is a polished desktop and web app sold as a one-time purchase, with offline support and mature features. It is closed source and has no public wiki, AI integration, or API access. Loreum is free, open source, web-first, and built for AI-assisted worldbuilding, with a full MCP server and a style guide.",
-      wins: "An offline desktop app, one-time pricing with no subscription, a UI with years of refinement, and a built-in map editor.",
+        "Campfire divides a project into modules, such as characters, timelines, and languages, and its free plan limits each one. Loreum's core features are free, its code is open source, and its MCP server lets your own AI assistant read and write your world. Loreum also has quests and branching conversations for people designing games.",
+      wins: "Real-time collaboration, a desktop app that works offline, calendars with months, moons, and seasons, manuscripts you can export as PDF or EPUB, and a lifetime plan.",
     },
     notion: {
       differences:
-        "Notion is flexible and powerful, but it is a general-purpose tool. It has no visual relationship graph, interactive timeline, structured storyboard, or style guide for AI writing. You can build a worldbuilding system in Notion with databases and templates, but Loreum gives you that structure out of the box, plus an MCP server with 48 tools that lets AI understand your whole world in context.",
-      wins: "General-purpose flexibility, an offline desktop app, real-time collaboration that already ships, and a large ecosystem of templates and integrations.",
+        "Notion is a general-purpose tool, and you can build a worldbuilding system in it with databases and templates. Loreum comes with that structure: characters that link to each other, story timelines, maps, plotlines, quests, and secrets that players can't see.",
+      wins: "Flexibility for any kind of project, real-time collaboration, apps that work offline, and a large ecosystem of templates and integrations.",
     },
   };
 
@@ -214,6 +199,10 @@ export default function ComparePage() {
   const [selected, setSelected] = useState<CompetitorKey>("worldAnvil");
   const competitor = competitors.find((c) => c.key === selected)!;
   const takeaway = takeaways[selected];
+  const rows = comparison.flatMap((row) => {
+    const theirs = row[selected];
+    return theirs ? [{ ...row, theirs }] : [];
+  });
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
@@ -286,7 +275,7 @@ export default function ComparePage() {
                 </tr>
               </thead>
               <tbody>
-                {comparison.map((row) => (
+                {rows.map((row) => (
                   <tr key={row.feature} className="border-b last:border-0">
                     <td className="px-4 py-2.5 text-muted-foreground">
                       {row.feature}
@@ -295,13 +284,17 @@ export default function ComparePage() {
                       <CellValue value={row.loreum} />
                     </td>
                     <td className="px-4 py-2.5 text-center">
-                      <CellValue value={row[selected]} />
+                      <CellValue value={row.theirs} />
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Checked in December 2026. Plans and prices change, so check{" "}
+            {competitor.name}&apos;s own site before you decide.
+          </p>
         </div>
       </div>
 
