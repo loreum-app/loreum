@@ -160,7 +160,7 @@ describe("RichText", () => {
     await renderRichText(names.map((name) => `[[${name}]]`).join(" "));
 
     expect(lookups.map((targets) => targets.length)).toEqual([200, 200, 50]);
-    expect(lookups.flat()).toEqual(names);
+    expect(lookups.flat()).toEqual([...names].sort());
     expect(
       screen.getAllByRole("link").map((link) => link.getAttribute("href")),
     ).toEqual(names.map((_, i) => `/worlds/star-wars/entities/ship-${i}`));
