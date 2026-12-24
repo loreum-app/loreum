@@ -1,11 +1,7 @@
 import type { HistoryText } from "@loreum/types";
-import {
-  isSectionModel,
-  markerIds,
-  sectionFieldsOf,
-  type SectionModel,
-} from "../sections/section-text";
+import { isSectionModel, markerIds } from "../sections/section-text";
 import { fieldLabel } from "./describe-entry";
+import { digestsById, sectionDigests } from "./section-digests";
 
 /** The long texts of each kind of record that can be restored from history. */
 const RESTORABLE_FIELDS: Partial<Record<string, readonly string[]>> = {
@@ -60,12 +56,6 @@ export function textsOfVersion(entry: VersionEntry): HistoryText[] {
     .map((field) => ({ field, label: fieldLabel(model, field) }));
 }
 
-/** The digests of a version's section words, as its view keeps them. */
-export function sectionDigests(view: unknown): string[] {
-  const digests = (view as View | null)?.sectionTexts;
-  return Array.isArray(digests) ? digests.map(String) : [];
-}
-
 function fieldsWithChangedSections(
   model: string,
   fields: readonly string[],
@@ -86,25 +76,4 @@ function fieldsWithChangedSections(
       ),
     ),
   );
-}
-
-/**
- * Each section's digest by its id. A view lists digests in the order of the
- * sections' ids (see sectionsView) without naming them, and the texts' markers
- * name the ids. Null when a section has no marker or a marker no section.
- */
-export function digestsById(
-  model: SectionModel,
-  view: unknown,
-): Map<string, string> | null {
-  const ids = [
-    ...new Set(
-      sectionFieldsOf(model).flatMap((field) =>
-        markerIds((view as View | null)?.[field] as string | null),
-      ),
-    ),
-  ].sort((a, b) => a.localeCompare(b));
-  const digests = sectionDigests(view);
-  if (ids.length !== digests.length) return null;
-  return new Map(ids.map((id, index) => [id, digests[index]!]));
 }

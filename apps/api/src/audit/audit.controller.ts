@@ -122,7 +122,7 @@ export class AuditController {
           : undone,
       ],
     );
-    return entry;
+    return { ...entry!, notices: undone.notices };
   }
 
   @WorldAccess("author")

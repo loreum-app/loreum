@@ -169,3 +169,27 @@ it("doesn't offer to restore a version the server says it can't", async () => {
   );
   expect(restoreButton(dialog)).toBeDisabled();
 });
+
+it("says after an undo what wasn't shared again, until dismissed", async () => {
+  const notice = 'Not shared again: the lore article "The Betrayal".';
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === "/projects/saltmere/history/entry1/undo"
+      ? { ...entry, id: "undo", notices: [notice] }
+      : { entries: [entry], total: 1 },
+  );
+  render(
+    <HistorySection
+      projectSlug="saltmere"
+      targetModel="LoreArticle"
+      targetId="tides"
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Confirm undo" }));
+
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText(notice)).toBeNull();
+});

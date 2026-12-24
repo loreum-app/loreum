@@ -27,7 +27,8 @@ import {
   type Tx,
   updateRecordRow,
 } from "./record-snapshot";
-import { digestsById, sectionDigests, textsOfVersion } from "./version-texts";
+import { digestsById, sectionDigests } from "./section-digests";
+import { textsOfVersion } from "./version-texts";
 import { textDigest } from "./view-text";
 
 interface Version {

@@ -401,6 +401,47 @@ describe("Sittings (integration)", () => {
     });
   });
 
+  it("doesn't share a section again with a deleted character once the sitting goes on after the delete", async () => {
+    const kael = await api(dana, "post", "/entities", {
+      type: "CHARACTER",
+      name: "Kael the Lost",
+    }).expect(201);
+    await prisma.textSection.create({
+      data: {
+        id: "heir",
+        projectId,
+        loreArticleId: articleId,
+        field: "content",
+        body: "There is an heir.",
+        knowledgeGrants: {
+          create: {
+            audience: "CHARACTER",
+            characterId: kael.body.id,
+          },
+        },
+      },
+    });
+    const sitting = await autosave(dana, "One.");
+    await api(dana, "delete", `/entities/${kael.body.slug}`).expect((res) =>
+      expect(res.status).toBeLessThan(300),
+    );
+    const deletion = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, targetId: kael.body.id, operation: "DELETE" },
+    });
+    expect(await autosave(dana, "Two.")).toBe(sitting);
+
+    const undone = await api(
+      dana,
+      "post",
+      `/history/${deletion.id}/undo`,
+    ).expect(200);
+
+    expect(undone.body.notices).toEqual([
+      'Not shared again: a secret section of the lore article "Tides", because its words may have changed since the deletion.',
+    ]);
+    expect(await prisma.knowledgeGrant.count()).toBe(0);
+  });
+
   describe("incremental exports", () => {
     const exported = (since?: string, etag?: string) => {
       const req = api(dana, "get", "/export");

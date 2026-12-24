@@ -103,6 +103,7 @@ import {
   lockRecord,
   lockRenames,
   RecordSnapshot,
+  recordsOfGrants,
   restoreDeleted,
   restoreOutline,
   restoreUpdated,
@@ -1198,6 +1199,8 @@ export class AuditLedgerService {
    * Pass `player` when a player undoes: only a change assertPlayerMayUndo
    * accepts is undone. Any other refusal can name a record changed since that
    * they can't see, so it becomes PLAYER_UNDO_REFUSED.
+   *
+   * The returned `notices` tell the person what the undo left out.
    */
   async undo(
     viewer: WorldViewer,
@@ -1261,6 +1264,7 @@ export class AuditLedgerService {
         select: {
           targetModel: true,
           targetId: true,
+          operation: true,
           operationId: true,
           restoreData: true,
         },
@@ -1281,13 +1285,31 @@ export class AuditLedgerService {
         found.operationId === entryId
           ? await tx.ledgerEntry.findMany({
               where: { projectId, operationId: entryId, id: { not: entryId } },
-              select: { targetModel: true, targetId: true, restoreData: true },
+              select: {
+                targetModel: true,
+                targetId: true,
+                operation: true,
+                restoreData: true,
+              },
             })
           : [];
-      const locked = [found, ...members].flatMap((ref) => [
-        ref,
-        ...conversationsOfCards(ref),
-      ]);
+      const locked: { targetModel: string; targetId: string }[] = [];
+      for (const member of [found, ...members]) {
+        locked.push(member, ...conversationsOfCards(member));
+        if (member.operation === "DELETE") {
+          const shared = await recordsOfGrants(
+            tx,
+            projectId,
+            member.restoreData,
+          );
+          locked.push(
+            ...shared.map(({ model, targetId }) => ({
+              targetModel: model,
+              targetId,
+            })),
+          );
+        }
+      }
       for (const ref of locked.sort(compareLockOrder)) {
         await lockRecord(tx, refOf(projectId, ref));
       }
@@ -1347,8 +1369,13 @@ export class AuditLedgerService {
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
       }
-      for (const member of group) await reverseEntry(tx, member, actor);
-      return reverseEntry(tx, entry, actor);
+      const notices: string[] = [];
+      for (const member of group) {
+        notices.push(...(await reverseEntry(tx, member, actor)).notices);
+      }
+      const undone = await reverseEntry(tx, entry, actor);
+      notices.push(...undone.notices);
+      return { ...undone.entry, notices: [...new Set(notices)] };
     });
   }
 
@@ -2261,7 +2288,10 @@ class PlayerMayNotUndo extends Error {
   }
 }
 
-/** Reverses one entry: appends its UNDO entry, claims it, and restores. */
+/**
+ * Reverses one entry: appends its UNDO entry, claims it, and restores. The
+ * notices say what wasn't restored.
+ */
 async function reverseEntry(
   tx: Tx,
   entry: EntryRow & { sequence: bigint },
@@ -2298,6 +2328,7 @@ async function reverseEntry(
   }
 
   const restore = restoreOf(entry);
+  let notices: string[] = [];
   switch (entry.operation) {
     case "CREATE":
       await deleteCreated(tx, current);
@@ -2314,7 +2345,7 @@ async function reverseEntry(
       }
       break;
     case "DELETE":
-      await restoreDeleted(tx, entry, restore!);
+      notices = await restoreDeleted(tx, entry, restore!);
       break;
   }
   await assertRestoredMembershipsDontOverlap(
@@ -2333,7 +2364,7 @@ async function reverseEntry(
   const restored = await captureRecord(tx, ref, { dependents: false });
   const [beforeView, afterView] = updateViews(current, restored);
   const replaced = sectionsReplaced(current, restored);
-  return tx.ledgerEntry.update({
+  const undone = await tx.ledgerEntry.update({
     where: { id: undoEntry.id },
     data: {
       beforeData: json(beforeView),
@@ -2344,6 +2375,7 @@ async function reverseEntry(
     },
     omit: ENTRY_OMIT,
   });
+  return { entry: undone, notices };
 }
 
 /** An entry's restore data, with the fields stored only in its view put back. */

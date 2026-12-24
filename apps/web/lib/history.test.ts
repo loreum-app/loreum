@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { fetchHistory } from "./history";
+import { fetchHistory, undoHistoryEntry } from "./history";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 
@@ -67,3 +67,19 @@ it("asks for one record's page and keeps what the API says of each entry", async
     ],
   ]);
 });
+
+it.each([
+  [{ id: "undo", notices: ["Not shared again."] }, ["Not shared again."]],
+  // An API from before 0.17.0.
+  [{ id: "undo" }, []],
+])(
+  "undoes an entry and returns what the undo left out",
+  async (answer, notices) => {
+    vi.mocked(api).mockResolvedValue(answer);
+
+    expect(await undoHistoryEntry("saltmere", "one")).toEqual(notices);
+    expect(vi.mocked(api).mock.calls).toEqual([
+      ["/projects/saltmere/history/one/undo", { method: "POST" }],
+    ]);
+  },
+);

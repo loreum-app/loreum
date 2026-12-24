@@ -1604,6 +1604,8 @@ One entry, in the shape above. A player gets 404 for an entry that isn't theirs.
 
 Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights. Undoing an entry that automatic saves extended reverses all of its saves, whoever made them.
 
+The response also has `notices`, one sentence for each thing the undo didn't share with players again. Undoing the delete of a character shares records with that character again, except a record whose sharing was undone since the delete, and a secret section whose words may have changed since. For any other undo `notices` is empty.
+
 #### `GET /projects/:projectSlug/history/:id/restore` - Built
 
 What restoring the entry would do to the record's secret sections now, as `{ sections: { reworded, returning, removed } }`: how many get the words they had then, how many come back after being deleted, and how many are removed because they were added since. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below, except that the version already being the current text is reported only by the `POST`.

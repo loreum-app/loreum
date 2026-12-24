@@ -122,6 +122,15 @@ export interface HistoryEntry {
   changes: HistoryChange[];
 }
 
+/** POST /projects/:slug/history/:id/undo: the new entry. */
+export interface UndoneEntry extends HistoryEntry {
+  /**
+   * One sentence for each thing the undo of a delete didn't share with players
+   * again.
+   */
+  notices: string[];
+}
+
 /**
  * GET /projects/:slug/history/:id/restore: how many of the record's secret
  * sections restoring the entry would change now.

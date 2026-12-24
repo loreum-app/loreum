@@ -77,6 +77,13 @@ export default function ChangeHistoryDocsPage() {
         record of what happened stays complete. Undoing an entry that several
         people wrote reverses what all of them wrote in it.
       </P>
+      <P>
+        Undoing the deletion of a character also shares with that character what
+        you had shared before. Loreum leaves out a secret section whose words
+        may have changed since the deletion, and anything whose sharing you
+        undid since, and tells you which records those are so that you can share
+        them again.
+      </P>
 
       <H2 id="restore">Restore an older version of a text</H2>
       <P>

@@ -1,4 +1,8 @@
-import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
+import type {
+  HistoryEntry,
+  HistoryListResponse,
+  UndoneEntry,
+} from "@loreum/types";
 import { api } from "@/lib/api";
 
 export interface HistoryQuery {
@@ -42,4 +46,19 @@ export async function fetchHistory(
     })),
     total,
   };
+}
+
+/**
+ * Undoes an entry, and returns a sentence for each thing the undo didn't share
+ * with players again. An API from before 0.17.0 sends none.
+ */
+export async function undoHistoryEntry(
+  projectSlug: string,
+  entryId: string,
+): Promise<string[]> {
+  const { notices } = await api<Partial<UndoneEntry>>(
+    `/projects/${projectSlug}/history/${entryId}/undo`,
+    { method: "POST" },
+  );
+  return notices ?? [];
 }

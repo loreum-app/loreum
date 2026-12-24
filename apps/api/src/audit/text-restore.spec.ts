@@ -462,6 +462,90 @@ describe("Restoring an older version of a text (integration)", () => {
       expect(await storedTides()).toBe("Open.");
     });
 
+    describe("shared with a character that is deleted meanwhile", () => {
+      let kaelId: string;
+      let deletion: string;
+
+      const deleteKael = async () => {
+        const kael = await api(dana, "post", "/entities", {
+          type: "CHARACTER",
+          name: "Kael",
+        }).expect(201);
+        kaelId = kael.body.id;
+        await prisma.knowledgeGrant.create({
+          data: {
+            projectId,
+            sectionId: id("heir"),
+            audience: "CHARACTER",
+            characterId: kaelId,
+          },
+        });
+        await api(dana, "delete", "/entities/kael").expect((res) =>
+          expect(res.status).toBeLessThan(300),
+        );
+        deletion = (await historyOf(kaelId))[0]!.id;
+      };
+      const undoDeletion = async () => {
+        const res = await api(dana, "post", `/history/${deletion}/undo`).expect(
+          200,
+        );
+        return {
+          notices: res.body.notices,
+          grants: await prisma.knowledgeGrant.count(),
+        };
+      };
+      const LEFT_OUT = [
+        'Not shared again: a secret section of the lore article "Tides", because its words may have changed since the deletion.',
+      ];
+
+      it("doesn't share with them earlier words that a restore brought back", async () => {
+        const version = await withHeir();
+        await saveTides({ sections: [heir("There is an heir.")] });
+        await deleteKael();
+        await restore(version.id).expect(200);
+
+        expect(await undoDeletion()).toEqual({ notices: LEFT_OUT, grants: 0 });
+      });
+
+      it("doesn't share with them a deleted section that a restore brought back with earlier words", async () => {
+        const version = await withHeir();
+        await saveTides({ sections: [heir("There is an heir.")] });
+        await deleteKael();
+        await saveTides({
+          content: "Open.",
+          sections: [heir("There is an heir.")],
+        });
+        await restore(version.id).expect(200);
+
+        expect(await undoDeletion()).toEqual({ notices: LEFT_OUT, grants: 0 });
+      });
+
+      it("shares the section with them again while it has the words they knew", async () => {
+        await deleteKael();
+        await saveTides({ content: text("Opened.", marker("heir")) });
+        await saveTides({ sections: [heir("There is an heir.")] });
+        await saveTides({ sections: [heir("Kael is the heir.")] });
+
+        expect(await undoDeletion()).toEqual({ notices: [], grants: 1 });
+      });
+
+      it("doesn't share it again when the history doesn't say which words they knew", async () => {
+        await prisma.textSection.create({
+          data: {
+            id: id("lost"),
+            projectId,
+            loreArticleId: tides,
+            field: "content",
+            body: "No marker.",
+          },
+        });
+        await deleteKael();
+        await saveTides({ content: text("Opened.", marker("heir")) });
+
+        expect(await undoDeletion()).toEqual({ notices: LEFT_OUT, grants: 0 });
+      });
+    });
+
     describe("read by a player", () => {
       let mira: Member;
 
