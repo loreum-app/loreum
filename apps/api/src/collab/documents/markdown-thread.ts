@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
@@ -17,69 +18,183 @@ import {
 const INLINE_CHARACTERS = 4_000;
 /** The same for Yjs states, which also hold what was deleted. */
 const INLINE_STATE_BYTES = 10_000;
-/** The longest a conversion may take; the known worst are under 15 s. */
-const TASK_MS = 25_000;
 
-interface Waiting {
+/** After this long, half of a person's use is forgotten. */
+const USE_HALF_LIFE_MS = 60_000;
+/** Failures and people remembered at most; the oldest are forgotten first. */
+const REMEMBERED = 1_000;
+
+/** The conversion can't be made now; the same call can succeed later. */
+export class MarkdownBusy extends Error {}
+
+interface Job {
   task: MarkdownTask;
+  key: string;
+  people: readonly string[];
   resolve: (answer: MarkdownAnswer) => void;
   reject: (error: Error) => void;
 }
 
+/** One worker thread, started for its first conversion. */
+interface Lane {
+  /** Takes only the texts of people who used little lately. */
+  reserved: boolean;
+  worker: Worker | null;
+  running: { job: Job; startedAt: number; timer: NodeJS.Timeout } | null;
+}
+
 /**
  * Converts shared texts from and to Markdown without holding up the API: long
- * ones run in one worker thread, one after another.
+ * ones run in worker threads.
+ *
+ * The threads are shared between people by how long their texts took lately.
+ * Whoever used least goes first, nobody has more than one thread at a time,
+ * and one thread is reserved for people who used little. So someone whose
+ * texts take long, on purpose or not, waits mostly for themselves.
  */
 @Injectable()
 export class MarkdownThread implements OnModuleDestroy {
-  private worker: Worker | null = null;
-  private readonly queue: Waiting[] = [];
-  private running: (Waiting & { timer: NodeJS.Timeout }) | null = null;
+  // Fields, so that tests can lower them.
+  /** The longest a conversion may take; the known worst are under 15 s. */
+  taskMs = 25_000;
+  /** How long a text that took too long is refused without trying again. */
+  forgetTimeoutMs = 10 * 60_000;
+  /** Someone who used more than this lately isn't given the reserved thread. */
+  littleUseMs = 2_000;
+  /** More than one person's 30 rooms can wait to save at once. */
+  waitingPerPerson = 40;
+  waitingAtMost = 200;
+
+  private readonly lanes: Lane[] = [
+    { reserved: false, worker: null, running: null },
+    { reserved: true, worker: null, running: null },
+  ];
+  private readonly waiting: Job[] = [];
+  /** Conversions that wait or run, for others who ask for the same. */
+  private readonly unfinished = new Map<string, Promise<MarkdownAnswer>>();
+  private readonly failures = new Map<
+    string,
+    { error: RichTextError; until: number }
+  >();
+  private readonly use = new Map<string, { ms: number; at: number }>();
+  private stopped = false;
 
   /**
+   * `people` are the users the conversion is for, at least one. A text that
+   * several people write waits as long as the one of them who used most.
+   *
    * Throws RichTextError, with the reason "too-complex" also when the
-   * conversion takes too long.
+   * conversion takes too long, and at once when the same text failed before.
+   * Throws MarkdownBusy when too many conversions wait.
    */
-  async convert<T extends MarkdownTask>(task: T): Promise<ResultOf<T>> {
-    if (isShort(task)) return convert(task) as ResultOf<T>;
-    const answer = await this.run(task);
-    if ("result" in answer) return answer.result as ResultOf<T>;
-    const { reason, message } = answer.error;
-    throw reason ? new RichTextError(reason, message) : new Error(message);
+  async convert<T extends MarkdownTask>(
+    task: T,
+    people: readonly string[],
+  ): Promise<ResultOf<T>> {
+    if (this.stopped) throw new MarkdownBusy("The Markdown threads stopped");
+    const content = contentKey(task);
+    const failure = this.failures.get(content);
+    if (failure && failure.until > Date.now()) throw failure.error;
+    this.failures.delete(content);
+    try {
+      if (isShort(task) && this.usedLittle(people)) {
+        return this.convertHere(task, people);
+      }
+      const answer = await this.queue(task, content, people);
+      if ("result" in answer) return answer.result as ResultOf<T>;
+      const { reason, message } = answer.error;
+      throw reason ? new RichTextError(reason, message) : new Error(message);
+    } catch (error) {
+      if (error instanceof RichTextError) {
+        const until =
+          error instanceof TookTooLong
+            ? Date.now() + this.forgetTimeoutMs
+            : Infinity;
+        this.failures.set(content, { error, until });
+        dropOldest(this.failures);
+      }
+      throw error;
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.terminate();
+    this.stopped = true;
+    const error = new MarkdownBusy("The Markdown threads stopped");
+    for (const { reject } of this.waiting.splice(0)) reject(error);
+    await Promise.all(this.lanes.map((lane) => this.stop(lane, error)));
   }
 
-  private run(task: MarkdownTask): Promise<MarkdownAnswer> {
-    return new Promise((resolve, reject) => {
-      this.queue.push({ task, resolve, reject });
-      this.next();
+  private convertHere<T extends MarkdownTask>(
+    task: T,
+    people: readonly string[],
+  ): ResultOf<T> {
+    const startedAt = performance.now();
+    try {
+      return convert(task) as ResultOf<T>;
+    } finally {
+      this.charge(people, startedAt);
+    }
+  }
+
+  private queue(
+    task: MarkdownTask,
+    content: string,
+    people: readonly string[],
+  ): Promise<MarkdownAnswer> {
+    const key = `${content} ${openKey(task)}`;
+    const same = this.unfinished.get(key);
+    if (same) return same;
+    const waitingFor = (person: string) =>
+      this.waiting.filter((job) => job.people.includes(person)).length;
+    if (
+      this.waiting.length >= this.waitingAtMost ||
+      people.some((person) => waitingFor(person) >= this.waitingPerPerson)
+    ) {
+      throw new MarkdownBusy("Too many texts wait to be converted");
+    }
+    const answer = new Promise<MarkdownAnswer>((resolve, reject) => {
+      this.waiting.push({ task, key, people, resolve, reject });
     });
+    this.unfinished.set(key, answer);
+    this.startNext();
+    return answer;
   }
 
-  private next(): void {
-    if (this.running) return;
-    const waiting = this.queue.shift();
-    if (!waiting) return;
-    const worker = (this.worker ??= this.start());
-    const timer = setTimeout(
-      () =>
-        this.stopped(
-          worker,
-          new RichTextError(
-            "too-complex",
-            "The text takes too long to convert",
-          ),
-        ),
-      TASK_MS,
+  private startNext(): void {
+    if (this.stopped) return;
+    for (const lane of this.lanes) {
+      if (lane.running) continue;
+      const job = this.nextFor(lane);
+      if (!job) continue;
+      this.waiting.splice(this.waiting.indexOf(job), 1);
+      const worker = (lane.worker ??= this.startWorker(lane));
+      const timer = setTimeout(
+        () => void this.stop(lane, new TookTooLong()),
+        this.taskMs,
+      );
+      lane.running = { job, startedAt: performance.now(), timer };
+      worker.postMessage(job.task);
+    }
+  }
+
+  /** The first text of those who used least, that this thread may take. */
+  private nextFor(lane: Lane): Job | null {
+    const busy = new Set(
+      this.lanes.flatMap(({ running }) => running?.job.people ?? []),
     );
-    this.running = { ...waiting, timer };
-    worker.postMessage(waiting.task);
+    // One moment for all, so that equal use stays equal and the first goes.
+    const now = performance.now();
+    let next: { job: Job; use: number } | null = null;
+    for (const job of this.waiting) {
+      if (job.people.some((person) => busy.has(person))) continue;
+      const use = this.useOf(job.people, now);
+      if (lane.reserved && use > this.littleUseMs) continue;
+      if (!next || use < next.use) next = { job, use };
+    }
+    return next?.job ?? null;
   }
 
-  private start(): Worker {
+  private startWorker(lane: Lane): Worker {
     // The compiled file in production, and the source file in tests.
     const file = `markdown-worker${path.extname(__filename)}`;
     const worker = new Worker(path.join(__dirname, file), {
@@ -87,34 +202,111 @@ export class MarkdownThread implements OnModuleDestroy {
       resourceLimits: { maxOldGenerationSizeMb: 512 },
     });
     worker.unref();
+    const failed = (error: Error) => {
+      if (worker === lane.worker) void this.stop(lane, error);
+    };
     worker.on("message", (answer: MarkdownAnswer) => {
-      const done = this.running;
-      if (!done || worker !== this.worker) return;
-      clearTimeout(done.timer);
-      this.running = null;
-      done.resolve(answer);
-      this.next();
+      if (worker === lane.worker) this.finish(lane)?.resolve(answer);
+      this.startNext();
     });
-    worker.on("error", (error: Error) => this.stopped(worker, error));
-    worker.on("exit", () =>
-      this.stopped(worker, new Error("The Markdown thread stopped")),
+    worker.on("error", (error: Error & { code?: string }) =>
+      failed(
+        error.code === "ERR_WORKER_OUT_OF_MEMORY" ? new TookTooMuch() : error,
+      ),
     );
+    worker.on("exit", () => failed(new Error("The Markdown thread stopped")));
     return worker;
   }
 
-  /** Fails the conversion that ran; the next one starts a new thread. */
-  private stopped(worker: Worker, error: Error): void {
-    if (worker !== this.worker) return;
-    this.worker = null;
-    void worker.terminate();
-    const failed = this.running;
-    this.running = null;
-    if (failed) {
-      clearTimeout(failed.timer);
-      failed.reject(error);
-    }
-    this.next();
+  /** Ends the thread and fails its conversion; the next one starts another. */
+  private async stop(lane: Lane, error: Error): Promise<void> {
+    const { worker } = lane;
+    lane.worker = null;
+    this.finish(lane)?.reject(error);
+    this.startNext();
+    await worker?.terminate();
   }
+
+  private finish(lane: Lane): Job | null {
+    const { running } = lane;
+    if (!running) return null;
+    clearTimeout(running.timer);
+    lane.running = null;
+    this.unfinished.delete(running.job.key);
+    this.charge(running.job.people, running.startedAt);
+    return running.job;
+  }
+
+  // -------------------------------------------------------------------------
+  // Who used how much
+  // -------------------------------------------------------------------------
+
+  private charge(people: readonly string[], startedAt: number): void {
+    const ms = (performance.now() - startedAt) / people.length;
+    for (const person of people) {
+      const used = this.useOf([person]);
+      this.use.delete(person);
+      this.use.set(person, { ms: used + ms, at: performance.now() });
+    }
+    dropOldest(this.use);
+  }
+
+  private useOf(people: readonly string[], now = performance.now()): number {
+    return Math.max(
+      ...people.map((person) => {
+        const use = this.use.get(person);
+        if (!use) return 0;
+        const age = now - use.at;
+        return use.ms * 0.5 ** (age / USE_HALF_LIFE_MS);
+      }),
+    );
+  }
+
+  private usedLittle(people: readonly string[]): boolean {
+    return this.useOf(people) <= this.littleUseMs;
+  }
+}
+
+class TookTooLong extends RichTextError {
+  constructor() {
+    super("too-complex", "The text takes too long to convert");
+  }
+}
+
+class TookTooMuch extends RichTextError {
+  constructor() {
+    super("too-complex", "The text takes too much memory to convert");
+  }
+}
+
+function dropOldest(map: Map<string, unknown>): void {
+  if (map.size > REMEMBERED) map.delete(map.keys().next().value!);
+}
+
+/** Names what is converted, by its content. */
+function contentKey(task: MarkdownTask): string {
+  const [text, states, rest] =
+    task.kind === "write"
+      ? [task.written, [task.state], [task.tables]]
+      : [task.base, task.states, [task.tables, task.newIds]];
+  return digestOf([task.kind, text, rest], states);
+}
+
+/** Names the open document that a conversion takes into account. */
+function openKey(task: MarkdownTask): string {
+  return digestOf([], [task.kind === "write" ? task.live : task.liveVector]);
+}
+
+function digestOf(
+  values: unknown[],
+  states: readonly (Uint8Array | undefined)[],
+): string {
+  const hash = createHash("sha256").update(JSON.stringify(values));
+  for (const state of states) {
+    hash.update(`/${state?.byteLength ?? "none"}/`);
+    if (state) hash.update(state);
+  }
+  return hash.digest("base64");
 }
 
 function isShort(task: MarkdownTask): boolean {

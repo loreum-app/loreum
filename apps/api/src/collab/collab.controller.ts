@@ -52,6 +52,7 @@ import {
 import {
   RoomDocuments,
   RoomGone,
+  TextBusy,
   TextFromLaterRelease,
   TextTooComplex,
 } from "./room-documents";
@@ -119,7 +120,7 @@ export class CollabController {
     if (!(await this.access.recordExists(room))) {
       throw new NotFoundException("Record not found");
     }
-    const epoch = isTextRoom(room) ? await this.openText(room) : null;
+    const epoch = isTextRoom(room) ? await this.openText(room, user.id) : null;
     const ticket = this.tickets.issue({
       userId: user.id,
       sessionId: user.sessionId,
@@ -135,9 +136,9 @@ export class CollabController {
     };
   }
 
-  private async openText(room: TextRoom): Promise<string> {
+  private async openText(room: TextRoom, userId: string): Promise<string> {
     try {
-      return await this.documents.open(room);
+      return await this.documents.open(room, userId);
     } catch (error) {
       if (error instanceof RoomGone) {
         throw new NotFoundException("Record not found");
@@ -148,7 +149,7 @@ export class CollabController {
           "This text is too complex to edit together.",
         );
       }
-      if (error instanceof TextFromLaterRelease) {
+      if (error instanceof TextFromLaterRelease || error instanceof TextBusy) {
         throw new ServiceUnavailableException("Try again in a moment.");
       }
       throw error;

@@ -109,10 +109,16 @@ export interface CollabPerson {
  *   ("too_long"), can't be converted ("too_complex"), or the API refuses it
  *   ("refused"), such as a new secret section over the limit. They are saved
  *   with the first later save that fits. `message` says it to the authors in
- *   a sentence.
- * - sections-separated: a save gave these secret sections, by id, a new
- *   identity, because each was a copy of another section or lost its own.
- *   Nobody has been given access to them yet.
+ *   a sentence. Also sent to someone who joins a text that holds such
+ *   changes, with the number of the last save, which can be 0 and can come
+ *   before the first sync.
+ * - sections-separated: nobody can read these secret sections, by id, though
+ *   no author decided that. Each is a copy of another section, lost its own
+ *   identity, or came back after it was removed and no longer has its
+ *   readers. Sent to those who may edit: when a section is added to the list,
+ *   and to each on joining, until someone answers with "sections-seen" or
+ *   shares the section. Always holds the whole list. A section can be missing
+ *   from the text for now.
  */
 export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
@@ -125,6 +131,15 @@ export type CollabNotice =
       message: string;
     }
   | { type: "sections-separated"; ids: string[] };
+
+/**
+ * What a client sends to a text's room, as JSON in a Hocuspocus stateless
+ * message.
+ * - sections-seen: an author has seen the "sections-separated" notice about
+ *   these sections, so that it isn't sent again. Ignored from someone who may
+ *   not edit.
+ */
+export type CollabRequest = { type: "sections-seen"; ids: string[] };
 
 export type CollabUnsavedReason = "too_long" | "too_complex" | "refused";
 
@@ -143,7 +158,8 @@ export const COLLAB_CLOSE = {
    * Connect again with new tickets: the API is restarting or moving to
    * another release, the text was started again (its new ticket has another
    * epoch), or the client sent a change that builds on one the server doesn't
-   * have, which the sync of a new connection repairs.
+   * have or that holds content no editor writes, which the server removed.
+   * The sync of a new connection repairs both.
    */
   restart: 1012,
   /**

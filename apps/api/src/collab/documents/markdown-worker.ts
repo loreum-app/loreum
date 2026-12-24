@@ -117,6 +117,7 @@ function read(task: ReadTask): ReadResult {
   const merged = new Y.Doc();
   for (const state of states) Y.applyUpdate(merged, state);
   const fragment = merged.getXmlFragment(COLLAB_FRAGMENT);
+  removeZeroCharacters(fragment);
   const schema = sharedSchema(base.sections !== null);
   const { separated } = repairSharedDocument(fragment, schema);
   const newIds = new Map(task.newIds);
@@ -139,6 +140,60 @@ function read(task: ReadTask): ReadResult {
     sections: sections.map(({ id, body }) => ({ id, body })),
     separated: separated.map(({ id }) => newIds.get(id) ?? id),
   };
+}
+
+const ZERO = "\0";
+/** The value without zero characters, in the strings it holds too. */
+function withoutZero(value: unknown): unknown {
+  if (typeof value === "string") return value.replaceAll(ZERO, "");
+  if (Array.isArray(value)) return value.map(withoutZero);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, held]) => [key, withoutZero(held)]),
+  );
+}
+
+const hasZero = (value: unknown) =>
+  JSON.stringify(value) !== JSON.stringify(withoutZero(value));
+
+/**
+ * PostgreSQL can't store the character U+0000, which nobody can type but a
+ * paste or a program can send.
+ */
+function removeZeroCharacters(parent: Y.XmlFragment): void {
+  for (const child of parent.toArray()) {
+    if (child instanceof Y.XmlText) removeZerosFrom(child);
+    if (!(child instanceof Y.XmlElement)) continue;
+    const attributes = child.getAttributes() as Record<string, unknown>;
+    for (const [name, value] of Object.entries(attributes)) {
+      if (hasZero(value)) {
+        child.setAttribute(name, withoutZero(value) as string);
+      }
+    }
+    removeZeroCharacters(child);
+  }
+}
+
+function removeZerosFrom(text: Y.XmlText): void {
+  let at = 0;
+  const runs = text.toDelta() as {
+    insert: unknown;
+    attributes?: Record<string, unknown>;
+  }[];
+  for (const { insert, attributes } of runs) {
+    if (typeof insert !== "string") {
+      at += 1;
+      continue;
+    }
+    if (hasZero(attributes)) {
+      const clean = withoutZero(attributes) as Record<string, object>;
+      text.format(at, insert.length, clean);
+    }
+    for (const part of insert.split(/(\0+)/)) {
+      if (part.startsWith(ZERO)) text.delete(at, part.length);
+      else at += part.length;
+    }
+  }
 }
 
 /** Parsed texts kept, because each save starts from the one before it. */

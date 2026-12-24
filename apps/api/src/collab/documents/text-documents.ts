@@ -18,6 +18,7 @@ import {
   encodeStateAsUpdate,
   encodeStateVectorFromUpdate,
   mergeUpdates,
+  type Transaction,
 } from "yjs";
 import type { Prisma } from "../../../generated/prisma/client";
 import { AuditLedgerService } from "../../audit/audit-ledger.service";
@@ -34,24 +35,28 @@ import { writeRecordTexts } from "../../audit/record-texts";
 import { PROSE_MAX } from "../../common/prose-limits";
 import { AppConfig } from "../../config/app.config";
 import { PrismaService } from "../../prisma/prisma.service";
+import { reportUnshared } from "../../sections/removed-sections";
 import { SECTION_SOURCE } from "../../sections/section-reads";
+import { sectionMarker } from "../../sections/section-text";
 import { saveSections } from "../../sections/section-writes";
 import { WikiRevalidationService } from "../../wiki-revalidation/wiki-revalidation.service";
 import { Visibility } from "../../world-access/visibility";
-import type { TextRoom } from "../room";
+import { roomName, type TextRoom } from "../room";
 import {
+  type LoadedText,
   RoomDocuments,
   RoomGone,
   RoomRestarted,
-  type SaveResult,
   SERVER_CHANGE,
+  TextBusy,
   TextFromLaterRelease,
   TextTooComplex,
   type Unsaved,
 } from "../room-documents";
-import { MarkdownThread } from "./markdown-thread";
+import { MarkdownBusy, MarkdownThread } from "./markdown-thread";
 import {
   type ReadResult,
+  type ReadTask,
   sharedSchema,
   type SharedText,
 } from "./markdown-worker";
@@ -64,6 +69,7 @@ import {
   shownSections,
   type TextSectionBody,
 } from "./record-text";
+import { unreadableItems } from "./unreadable-content";
 
 type Tx = Prisma.TransactionClient;
 
@@ -73,8 +79,21 @@ const TRANSACTION = { maxWait: 10_000, timeout: 30_000 };
 const REPAIR = { source: "local" } as const;
 
 /** What the sweep leaves alone, because a room may have it open. */
-const SWEEP_AFTER_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SWEEP_AFTER_MS = DAY_MS;
 const SWEEP_BATCH = 500;
+/** How long who could read a removed section can be put back. */
+const REMOVED_SECTIONS_KEPT_MS = 30 * DAY_MS;
+
+/**
+ * How often a text is converted again because something else changed it
+ * between the conversion and taking its record's lock.
+ */
+const TRIES = 5;
+/** Saves of one document that fail in a row before its authors are told. */
+const FAILURES_BEFORE_TELLING = 3;
+/** Twice what a room can hold: the newest damaged state and one before it. */
+const DAMAGED_BYTES = 6 * 1024 * 1024;
 
 const EMPTY_STATE = encodeStateAsUpdate(new Doc());
 
@@ -89,8 +108,18 @@ const ROW = {
   syncedSections: true,
 } as const satisfies Prisma.TextDocumentSelect;
 
+/** The same with what a save merges. */
+const STATES = {
+  ...ROW,
+  state: true,
+  unsavedState: true,
+  unsavedByIds: true,
+  unsavedReason: true,
+  unsavedMessage: true,
+} as const satisfies Prisma.TextDocumentSelect;
+
 type Row = Prisma.TextDocumentGetPayload<{ select: typeof ROW }>;
-type FullRow = Prisma.TextDocumentGetPayload<object>;
+type RowWithStates = Prisma.TextDocumentGetPayload<{ select: typeof STATES }>;
 
 /** What this process keeps about a document that is open in it. */
 interface OpenDocument {
@@ -101,6 +130,10 @@ interface OpenDocument {
   base: RecordText;
   /** Sections with a new id that authors were not told about yet. */
   separated: Set<string>;
+  /** Whom conversions are made for that no save asks for. */
+  people: string[];
+  /** Saves that failed since the last one that didn't. */
+  failures: number;
   /** The last save or refresh of the document; the next waits for it. */
   turn: Promise<unknown>;
 }
@@ -112,14 +145,20 @@ interface OpenDocument {
  * shared document and the text it stands for (`syncedText` and
  * `syncedSections`), and both are always written together. So whenever the
  * column differs from the synced text, something other than a room wrote it,
- * and `reconcile` applies that difference to the stored document. Every load,
- * save, and refresh does this first, under the record's lock, which is how
- * forms, MCP, undo, renames, and a release without this table reach a room,
- * and why a room never overwrites them.
+ * and `upToDate` applies that difference to the stored document. Every load,
+ * save, and refresh does this first, which is how forms, MCP, undo, renames,
+ * and a release without this table reach a room, and why a room never
+ * overwrites them.
+ *
+ * Converting a text can take seconds, so it is done without a transaction. The
+ * result is stored under the record's lock, and only when the text and its row
+ * are still what was converted. Otherwise all of it is done again.
  */
 @Injectable()
 export class TextDocuments extends RoomDocuments {
   private readonly documents = new WeakMap<Doc, OpenDocument>();
+  /** The documents that rooms of this process have open, by room name. */
+  private readonly inRooms = new Map<string, Doc>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -131,35 +170,52 @@ export class TextDocuments extends RoomDocuments {
     super();
   }
 
-  async open(room: TextRoom): Promise<string> {
-    return (await this.upToDate(room)).epoch;
+  async open(room: TextRoom, userId: string): Promise<string> {
+    const document = this.inRooms.get(roomName(room));
+    const live = document && encodeStateAsUpdate(document);
+    return (await this.upToDate(room, [userId], live)).epoch;
   }
 
-  async load(room: TextRoom, document: Doc): Promise<string> {
-    await this.upToDate(room);
+  async load(
+    room: TextRoom,
+    document: Doc,
+    userId: string,
+  ): Promise<LoadedText> {
+    await this.upToDate(room, [userId]);
     const row = await findRow(this.prisma, room);
     if (!row) throw new RoomGone();
     assertKnownSchema(row);
     applyUpdate(document, row.state, SERVER_CHANGE);
     if (row.unsavedState) {
       applyUpdate(document, row.unsavedState, SERVER_CHANGE);
+      // The API stores no document with such content but as unsaved.
+      if (unreadableItems(document, schemaOf(room)).length) {
+        throw new TextFromLaterRelease();
+      }
     }
     this.documents.set(document, {
       epoch: row.epoch,
       version: row.version,
       base: syncedOf(row),
       separated: new Set(),
+      people: [userId],
+      failures: 0,
       turn: Promise.resolve(),
     });
+    const name = roomName(room);
+    this.inRooms.set(name, document);
+    document.on("destroy", () => {
+      if (this.inRooms.get(name) === document) this.inRooms.delete(name);
+    });
     this.repairIfPossible(room, document, REPAIR);
-    return row.epoch;
+    return { epoch: row.epoch, unsaved: row.unsavedState && unsavedOf(row) };
   }
 
   save(
     room: TextRoom,
     document: Doc,
     contributorIds: string[],
-  ): Promise<SaveResult> {
+  ): Promise<Unsaved | null> {
     // Editors pause on a damaged document, so it is repaired without waiting
     // for the save, which repairs what the merge damages.
     this.repairIfPossible(room, document, SERVER_CHANGE);
@@ -173,15 +229,13 @@ export class TextDocuments extends RoomDocuments {
 
   refresh(room: TextRoom, document: Doc): Promise<void> {
     return this.inTurn(document, async (open) => {
+      const live = encodeStateAsUpdate(document);
       let row: Row;
       try {
-        row = await this.upToDate(room, encodeStateAsUpdate(document));
+        row = await this.upToDate(room, open.people, live);
+        if (row.epoch !== open.epoch) throw new OtherEpoch();
       } catch (error) {
         if (!cannotMerge(error)) throw error;
-        await this.keep(room, open, encodeStateAsUpdate(document), []);
-        throw new RoomRestarted();
-      }
-      if (row.epoch !== open.epoch) {
         await this.keep(room, open, encodeStateAsUpdate(document), []);
         throw new RoomRestarted();
       }
@@ -196,18 +250,84 @@ export class TextDocuments extends RoomDocuments {
     });
   }
 
-  async closed(room: TextRoom): Promise<void> {
-    try {
-      await this.deleteRemovedSections(room);
-    } finally {
-      await this.wiki.flush(room.projectId);
+  async storeUnsaved(
+    room: TextRoom,
+    document: Doc,
+    contributorIds: string[],
+  ): Promise<void> {
+    const open = this.openOf(document);
+    await this.keep(room, open, encodeStateAsUpdate(document), contributorIds);
+  }
+
+  removeUnreadable(
+    room: TextRoom,
+    document: Doc,
+    { beforeState }: Transaction,
+  ): boolean {
+    const items = unreadableItems(document, schemaOf(room), beforeState);
+    if (!items.length) return false;
+    document.transact((transaction) => {
+      // Deleting one deletes what it holds.
+      for (const item of items) if (!item.deleted) item.delete(transaction);
+    }, REPAIR);
+    return true;
+  }
+
+  async unshared(room: TextRoom): Promise<string[]> {
+    if (!canHaveSections(room)) return [];
+    const row = await this.prisma.textDocument.findUnique({
+      where: keyOf(room),
+      select: { unsharedSectionIds: true },
+    });
+    if (!row?.unsharedSectionIds.length) return [];
+    const { model, id, field } = room;
+    const sections = await this.prisma.textSection.findMany({
+      where: {
+        id: { in: row.unsharedSectionIds },
+        [SECTION_SOURCE[model]]: id,
+        field,
+      },
+      select: { id: true, _count: { select: { knowledgeGrants: true } } },
+      orderBy: { id: "asc" },
+    });
+    const shared = sections.filter((row) => row._count.knowledgeGrants > 0);
+    // An author who takes a reader away later knows of it.
+    if (shared.length) {
+      await this.sectionsSeen(
+        room,
+        shared.map((row) => row.id),
+      );
     }
+    return sections
+      .filter((row) => row._count.knowledgeGrants === 0)
+      .map((row) => row.id);
+  }
+
+  async sectionsSeen(room: TextRoom, ids: string[]): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await lockRoom(tx, room);
+      const row = await tx.textDocument.findUnique({
+        where: keyOf(room),
+        select: { id: true, unsharedSectionIds: true },
+      });
+      const left = row?.unsharedSectionIds.filter((id) => !ids.includes(id));
+      if (!row || left!.length === row.unsharedSectionIds.length) return;
+      await tx.textDocument.update({
+        where: { id: row.id },
+        data: { unsharedSectionIds: left },
+        select: { id: true },
+      });
+    }, TRANSACTION);
+  }
+
+  closed(room: TextRoom): Promise<void> {
+    return this.wiki.flush(room.projectId);
   }
 
   /**
-   * Deletes the documents of records that are gone, and the sections that a
-   * room could not delete when it closed, such as after a crash. Resolves to
-   * the number of documents deleted.
+   * Deletes the documents of records that are gone, and forgets who could
+   * read the sections removed long ago. Resolves to the number of documents
+   * deleted.
    */
   async sweep(now = new Date()): Promise<number> {
     let deleted = 0;
@@ -240,14 +360,62 @@ export class TextDocuments extends RoomDocuments {
         deleted += count;
       }
     }
-    const unfinished = await this.prisma.textDocument.findMany({
-      where: { ...idle, removedSectionIds: { isEmpty: false } },
-      select: { projectId: true, model: true, targetId: true, field: true },
-    });
-    for (const { targetId, ...text } of unfinished) {
-      await this.deleteRemovedSections({ ...text, id: targetId } as TextRoom);
-    }
+    await this.forgetRemovedSections(now);
     return deleted;
+  }
+
+  /**
+   * Empties what is kept of sections removed more than 30 days ago. The rows
+   * stay, so that a section that comes back later is still noticed. Those of
+   * a record with unsaved words are kept, which can hold a section again.
+   */
+  private async forgetRemovedSections(now: Date): Promise<void> {
+    const before = new Date(+now - REMOVED_SECTIONS_KEPT_MS);
+    for (let after = ""; ;) {
+      const rows = await this.prisma.removedSection.findMany({
+        where: { id: { gt: after } },
+        select: { id: true, model: true, recordId: true, removedAt: true },
+        orderBy: { id: "asc" },
+        take: SWEEP_BATCH,
+      });
+      if (!rows.length) return;
+      after = rows.at(-1)!.id;
+      const gone: string[] = [];
+      for (const model of new Set(rows.map((row) => row.model))) {
+        const ofModel = rows.filter((row) => row.model === model);
+        const existing = await existingRecords(
+          this.prisma,
+          model as LedgerModel,
+          ofModel.map((row) => row.recordId),
+        );
+        for (const row of ofModel) {
+          if (!existing.has(row.recordId)) gone.push(row.id);
+        }
+      }
+      await this.prisma.removedSection.deleteMany({
+        where: { id: { in: gone } },
+      });
+      const unsaved = await this.prisma.textDocument.findMany({
+        where: {
+          targetId: { in: rows.map((row) => row.recordId) },
+          unsavedState: { not: null },
+        },
+        select: { targetId: true },
+      });
+      const kept = new Set(unsaved.map((row) => row.targetId));
+      await this.prisma.removedSection.updateMany({
+        where: {
+          id: {
+            in: rows
+              .filter((row) => !kept.has(row.recordId))
+              .map((row) => row.id),
+          },
+          removedAt: { lt: before },
+          NOT: { grants: { equals: [] } },
+        },
+        data: { body: "", grants: [] },
+      });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -255,94 +423,66 @@ export class TextDocuments extends RoomDocuments {
   // -------------------------------------------------------------------------
 
   /**
-   * The text's row, made or brought up to date first when it has to be (see
-   * reconcile for `live`).
+   * The text's row, made first when there is none, with everything applied
+   * that was written to the record's text outside its document. `live` is the
+   * document as authors have it open here: what they typed and nobody saved
+   * yet then keeps its place. The change is the same only for the same `live`,
+   * so it reaches an open document once it is committed and never before.
    */
-  private async upToDate(room: TextRoom, live?: Uint8Array): Promise<Row> {
-    const [text, row] = await this.peek(room);
-    if (row && sameText(syncedOf(row), text)) return row;
-    await this.parse(room, text, row?.tables);
-    return this.prisma.$transaction(async (tx) => {
-      await lockRoom(tx, room);
-      const current = await this.reconcile(tx, room, live);
-      if (!current) throw new RoomGone();
-      return current;
-    }, TRANSACTION);
+  private async upToDate(
+    room: TextRoom,
+    people: readonly string[],
+    live?: Uint8Array,
+  ): Promise<Row> {
+    for (let tries = 0; tries < TRIES; tries++) {
+      const [text, row] = await this.peek(room);
+      if (row && sameText(syncedOf(row), text)) return row;
+      const written = await this.apply(room, text, row, people, live);
+      const stored = await this.prisma.$transaction(async (tx) => {
+        await lockRoom(tx, room);
+        const [now, current] = await readBoth(tx, room);
+        if (!now) throw new RoomGone();
+        if (current?.version !== row?.version || !sameText(now, text)) {
+          return null;
+        }
+        const { state, tables } = written;
+        const data = {
+          state,
+          schemaVersion: COLLAB_SCHEMA_VERSION,
+          ...syncedData(text),
+        };
+        if (current) {
+          return tx.textDocument.update({
+            where: { id: current.id },
+            data: { ...data, version: { increment: 1 } },
+            select: ROW,
+          });
+        }
+        const { projectId, model, id: targetId, field } = room;
+        return tx.textDocument.create({
+          data: {
+            ...data,
+            projectId,
+            model,
+            targetId,
+            field,
+            epoch: randomUUID(),
+            tables,
+          },
+          select: ROW,
+        });
+      }, TRANSACTION);
+      if (stored) return stored;
+    }
+    throw new TextBusy();
   }
 
   /** The record's text and its row, read without the lock. */
   private async peek(room: TextRoom): Promise<[RecordText, Row | null]> {
-    const text = await readRecordText(this.prisma, room);
+    const [text, row] = await readBoth(this.prisma, room);
     if (!text) throw new RoomGone();
-    const row = await this.prisma.textDocument.findUnique({
-      where: keyOf(room),
-      select: ROW,
-    });
     if (row) assertKnownSchema(row);
     return [text, row];
-  }
-
-  /**
-   * Applies to the stored document what was written to the record's text
-   * outside it, or makes the document. `live` is the document as authors have
-   * it open here: what they typed and nobody saved yet then keeps its place.
-   * The change is the same only for the same `live`, so it reaches a document
-   * once it is committed and never before. The caller holds the record's
-   * lock. Resolves to null when the record is gone.
-   */
-  private async reconcile(
-    tx: Tx,
-    room: TextRoom,
-    live?: Uint8Array,
-  ): Promise<FullRow | null> {
-    const text = await readRecordText(tx, room);
-    if (!text) return null;
-    const row = await findRow(tx, room);
-    if (row) {
-      assertKnownSchema(row);
-      if (sameText(syncedOf(row), text)) return row;
-    }
-    const written = await this.apply(room, text, row, live);
-    const data = {
-      state: written.state,
-      schemaVersion: COLLAB_SCHEMA_VERSION,
-      ...syncedData(text),
-    };
-    if (row) {
-      return tx.textDocument.update({
-        where: { id: row.id },
-        data: { ...data, version: { increment: 1 } },
-      });
-    }
-    const { projectId, model, id: targetId, field } = room;
-    return tx.textDocument.create({
-      data: {
-        ...data,
-        projectId,
-        model,
-        targetId,
-        field,
-        epoch: randomUUID(),
-        tables: written.tables,
-      },
-    });
-  }
-
-  /**
-   * Parses a text before the caller takes the lock, under which `apply` then
-   * finds it parsed. Throws TextTooComplex.
-   */
-  private async parse(
-    room: TextRoom,
-    text: RecordText,
-    tables: boolean | undefined,
-  ): Promise<void> {
-    try {
-      const written = sharedTextOf(room, text);
-      await this.markdown.convert({ kind: "write", written, tables });
-    } catch (error) {
-      throw outsideError(error);
-    }
   }
 
   /**
@@ -352,17 +492,27 @@ export class TextDocuments extends RoomDocuments {
   private async apply(
     room: TextRoom,
     text: RecordText,
-    stored: Pick<FullRow, "state" | "tables"> | null,
+    row: Row | null,
+    people: readonly string[],
     live?: Uint8Array,
   ): Promise<{ state: Uint8Array<ArrayBuffer>; tables: boolean }> {
+    const stored =
+      row &&
+      (await this.prisma.textDocument.findUnique({
+        where: { id: row.id },
+        select: { state: true },
+      }));
     try {
-      const { state, tables } = await this.markdown.convert({
-        kind: "write",
-        written: sharedTextOf(room, text),
-        tables: stored?.tables,
-        state: stored?.state ?? EMPTY_STATE,
-        live: stored ? live : undefined,
-      });
+      const { state, tables } = await this.markdown.convert(
+        {
+          kind: "write",
+          written: sharedTextOf(room, text),
+          tables: row?.tables,
+          state: stored?.state ?? EMPTY_STATE,
+          live: stored ? live : undefined,
+        },
+        people,
+      );
       return { state: bytes(state!), tables };
     } catch (error) {
       throw outsideError(error);
@@ -379,35 +529,52 @@ export class TextDocuments extends RoomDocuments {
     open: OpenDocument,
     live: Uint8Array,
     contributorIds: string[],
-  ): Promise<SaveResult> {
+  ): Promise<Unsaved | null> {
+    if (contributorIds.length) open.people = contributorIds;
     try {
       const saved = await this.commit(room, live, open, contributorIds);
       applyUpdate(document, saved.changes, SERVER_CHANGE);
       open.version = saved.version;
       open.base = saved.base;
-      const separated = [...new Set([...open.separated, ...saved.separated])];
-      open.separated.clear();
+      open.failures = 0;
       // What was typed during the save can need a repair of its own.
       this.repairIfPossible(room, document, REPAIR);
-      return { unsaved: null, separated };
+      return null;
     } catch (error) {
       if (error instanceof ForbiddenException) throw new RoomGone();
+      if (error instanceof RoomGone) throw error;
       const unsaved = unsavedBecause(error);
       if (unsaved) {
-        const kept = await this.keep(room, open, live, contributorIds);
-        if (kept) return { unsaved, separated: [] };
-        throw new RoomRestarted();
+        return this.keepAndTell(room, open, live, contributorIds, unsaved);
       }
-      if (error instanceof RichTextError) {
+      if (error instanceof RichTextError && error.reason === "damaged") {
         await this.startAgain(room, open, live);
         throw new RoomRestarted();
       }
-      if (cannotMerge(error)) {
+      // Another release wrote content this one doesn't know, or the record's
+      // own text can't be shared any more.
+      if (error instanceof RichTextError || cannotMerge(error)) {
         await this.keep(room, open, live, contributorIds);
         throw new RoomRestarted();
       }
-      throw error;
+      open.failures += 1;
+      if (open.failures < FAILURES_BEFORE_TELLING) throw error;
+      // When this fails too, the database is what fails, and the save is
+      // tried again.
+      return this.keepAndTell(room, open, live, contributorIds, CANT_BE_SAVED);
     }
+  }
+
+  private async keepAndTell(
+    room: TextRoom,
+    open: OpenDocument,
+    live: Uint8Array,
+    contributorIds: readonly string[],
+    unsaved: Unsaved,
+  ): Promise<Unsaved> {
+    const kept = await this.keep(room, open, live, contributorIds, unsaved);
+    if (!kept) throw new RoomRestarted();
+    return unsaved;
   }
 
   /**
@@ -419,85 +586,94 @@ export class TextDocuments extends RoomDocuments {
     live: Uint8Array,
     open: OpenDocument,
     contributorIds: string[],
-  ): Promise<{
-    changes: Uint8Array;
-    version: number;
-    base: RecordText;
-    separated: string[];
-  }> {
-    const { projectId, id, field } = room;
-    const model: LedgerModel = room.model;
-    const baseOf = (row: Row) =>
-      row.version === open.version ? open.base : syncedOf(row);
-    // Converting a long text can take seconds, so it is done before taking
-    // the lock, and again under it when the row changed in between.
-    await this.upToDate(room, live);
-    const early = await findRow(this.prisma, room);
-    if (!early) throw new RoomGone();
-    assertKnownSchema(early);
-    if (early.epoch !== open.epoch) throw new OtherEpoch();
-    const merged = await this.merge(
-      this.prisma,
-      room,
-      early,
-      live,
-      baseOf(early),
-    );
-    const audit = await this.actor(room, contributorIds);
-    return this.ledger.transact(audit, async (tx, ledger) => {
-      const before = await ledger.capture(projectId, model, id, "update");
-      const row = await this.reconcile(tx, room, live);
+  ): Promise<{ changes: Uint8Array; version: number; base: RecordText }> {
+    for (let tries = 0; tries < TRIES; tries++) {
+      await this.upToDate(room, open.people, live);
+      const row = await findRow(this.prisma, room);
       if (!row) throw new RoomGone();
+      assertKnownSchema(row);
       if (row.epoch !== open.epoch) throw new OtherEpoch();
-      const synced = syncedOf(row);
-      const base = baseOf(row);
-      // In between, another process can also have stored changes that it
-      // couldn't save, or a section elsewhere can have taken an id.
-      const isCurrent =
-        row.version === early.version &&
-        sameBytes(row.unsavedState, early.unsavedState) &&
-        !(await newIdsForForeign(tx, room, merged.next.sections)).length;
-      const { state, next, changes, separated } = isCurrent
-        ? merged
-        : await this.merge(tx, room, row, live, base);
-      assertFits(next, synced);
-
-      if (!sameText(next, synced)) {
-        await this.write(tx, room, next);
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model,
-          targetId: id,
-          before,
-          sitting: {
-            contributorUserIds: [...row.unsavedByIds, ...contributorIds],
-          },
-        });
+      const base = row.version === open.version ? open.base : syncedOf(row);
+      const merged = await this.merge(room, row, live, base, open.people);
+      assertFits(merged.next, syncedOf(row));
+      const audit = await this.actor(room, contributorIds);
+      const earlier = [...open.separated];
+      const separated = [...earlier, ...merged.separated];
+      try {
+        const version = await this.ledger.transact(audit, (tx, ledger) =>
+          this.store(tx, ledger, room, row, merged, separated, contributorIds),
+        );
+        for (const id of earlier) open.separated.delete(id);
+        return { changes: merged.changes, version, base };
+      } catch (error) {
+        if (!(error instanceof Moved)) throw error;
       }
-      const present = new Set(next.sections.map((section) => section.id));
-      const removed = synced.sections
-        .map((section) => section.id)
-        .filter((sectionId) => !present.has(sectionId));
-      const removedSectionIds = [
-        ...new Set([...row.removedSectionIds, ...removed]),
-      ].filter((sectionId) => !present.has(sectionId));
-      const { version } = await tx.textDocument.update({
-        where: { model_targetId_field: { model, targetId: id, field } },
-        data: {
-          state: bytes(state),
-          schemaVersion: COLLAB_SCHEMA_VERSION,
-          ...syncedData(next),
-          removedSectionIds,
-          ...(removed.length && { removedById: audit.id }),
-          unsavedState: null,
-          unsavedByIds: [],
-          version: { increment: 1 },
+    }
+    throw new TextBusy();
+  }
+
+  /**
+   * Writes a merged document and its text, when nothing changed since they
+   * were made from `row`. Throws Moved otherwise.
+   */
+  private async store(
+    tx: Tx,
+    ledger: LedgerWriter,
+    room: TextRoom,
+    row: RowWithStates,
+    { state, next }: Merged,
+    separated: readonly string[],
+    contributorIds: readonly string[],
+  ): Promise<number> {
+    const { projectId, id: targetId, field } = room;
+    const model: LedgerModel = room.model;
+    const before = await ledger.capture(projectId, model, targetId, "update");
+    const [text, current] = await readBoth(tx, room);
+    if (!text || !current) throw new RoomGone();
+    const synced = syncedOf(current);
+    if (
+      current.version !== row.version ||
+      !sameText(text, synced) ||
+      // A section elsewhere can have taken an id in between.
+      (await newIdsForForeign(tx, room, next.sections)).length
+    ) {
+      throw new Moved();
+    }
+
+    if (!sameText(next, synced)) {
+      await this.write(tx, room, next);
+      await ledger.record({
+        projectId,
+        operation: "UPDATE",
+        model,
+        targetId,
+        before,
+        sitting: {
+          contributorUserIds: [...row.unsavedByIds, ...contributorIds],
         },
-        select: { version: true },
       });
-      return { changes, version, base, separated };
+    }
+    if (canHaveSections(room)) {
+      await reportUnshared(
+        tx,
+        { projectId, model: room.model, recordId: targetId },
+        next.sections
+          .filter(({ id }) => separated.includes(id))
+          .map(({ id }) => ({ id, field })),
+      );
+    }
+    const { version } = await tx.textDocument.update({
+      where: { id: row.id },
+      data: {
+        state: bytes(state),
+        schemaVersion: COLLAB_SCHEMA_VERSION,
+        ...syncedData(next),
+        ...NOTHING_UNSAVED,
+        version: { increment: 1 },
+      },
+      select: { version: true },
     });
+    return version;
   }
 
   /**
@@ -506,12 +682,12 @@ export class TextDocuments extends RoomDocuments {
    * the text could not be opened again.
    */
   private async merge(
-    db: Tx,
     room: TextRoom,
-    row: FullRow,
+    row: RowWithStates,
     live: Uint8Array,
     base: RecordText,
-  ): Promise<Omit<ReadResult, "text" | "sections"> & { next: RecordText }> {
+    people: readonly string[],
+  ): Promise<Merged> {
     const task = {
       kind: "read" as const,
       states: [row.state, row.unsavedState, live].filter(
@@ -521,10 +697,36 @@ export class TextDocuments extends RoomDocuments {
       tables: row.tables,
       liveVector: encodeStateVectorFromUpdate(live),
     };
-    let read = await this.markdown.convert({ ...task, newIds: [] });
-    const newIds = await newIdsForForeign(db, room, read.sections);
-    if (newIds.length) read = await this.markdown.convert({ ...task, newIds });
-    const { state, changes, text, sections, separated } = read;
+    const convert = (more: Pick<ReadTask, "newIds"> & Partial<ReadTask>) =>
+      this.markdown.convert({ ...task, ...more }, people);
+    let read = await convert({ newIds: [] });
+    const newIds = await newIdsForForeign(this.prisma, room, read.sections);
+    if (newIds.length) read = await convert({ newIds });
+
+    // A section that comes back is written anew, and its Markdown can then
+    // differ from what was removed though its words are the same. Written
+    // back from what was removed, it is the same when nobody changed it.
+    let { sections } = read;
+    const removed = await this.returning(room, base, sections);
+    if (removed.length) {
+      const again = await convert({
+        newIds,
+        base: {
+          text: [base.text, ...removed.map(({ id }) => sectionMarker(id))].join(
+            "\n\n",
+          ),
+          sections: [...base.sections, ...removed],
+        },
+      });
+      const ids = new Set(removed.map(({ id }) => id));
+      const bodies = new Map(again.sections.map(({ id, body }) => [id, body]));
+      sections = sections.map((section) =>
+        ids.has(section.id)
+          ? { ...section, body: bodies.get(section.id)! }
+          : section,
+      );
+    }
+    const { state, changes, text, separated } = read;
     return {
       state,
       changes,
@@ -533,10 +735,32 @@ export class TextDocuments extends RoomDocuments {
     };
   }
 
+  /** Those of the sections that were removed from the record, as they were. */
+  private async returning(
+    room: TextRoom,
+    base: RecordText,
+    sections: readonly TextSectionBody[],
+  ): Promise<TextSectionBody[]> {
+    if (!canHaveSections(room)) return [];
+    const known = new Set(base.sections.map(({ id }) => id));
+    const added = sections.map(({ id }) => id).filter((id) => !known.has(id));
+    if (!added.length) return [];
+    return this.prisma.removedSection.findMany({
+      where: {
+        id: { in: added },
+        model: room.model,
+        recordId: room.id,
+        body: { not: "" },
+      },
+      select: { id: true, body: true },
+      orderBy: { id: "asc" },
+    });
+  }
+
   /**
    * Writes the text and its sections to the record. The stored text can
    * differ from the document's, which has no marker of an unknown section
-   * left after the next reconcile.
+   * left after the next upToDate.
    */
   private async write(tx: Tx, room: TextRoom, next: RecordText): Promise<void> {
     const { projectId, model, id, field } = room;
@@ -549,7 +773,7 @@ export class TextDocuments extends RoomDocuments {
         sent: texts,
         sections: next.sections.map((section) => ({ ...section, field })),
         writer: Visibility.all(),
-        keepRemovedRows: true,
+        fromSharedText: true,
       });
       texts = saved.texts;
     }
@@ -607,121 +831,107 @@ export class TextDocuments extends RoomDocuments {
     open: OpenDocument,
     live: Uint8Array,
     contributorIds: readonly string[],
+    unsaved?: Unsaved,
   ): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       await lockRoom(tx, room);
       const row = await findRow(tx, room);
       if (!row) throw new RoomGone();
-      const mergeable = row.epoch === open.epoch;
-      await tx.textDocument.update({
+      if (row.epoch !== open.epoch) {
+        await this.keepDamaged(tx, row.id, [live]);
+        return false;
+      }
+      const { version } = await tx.textDocument.update({
         where: { id: row.id },
-        data: mergeable
-          ? {
-              unsavedState: joined(row.unsavedState, live),
-              unsavedByIds: [
-                ...new Set([...row.unsavedByIds, ...contributorIds]),
-              ],
-            }
-          : { damagedState: joined(row.damagedState, live) },
+        data: {
+          unsavedState: joined([row.unsavedState, live]),
+          unsavedByIds: [...new Set([...row.unsavedByIds, ...contributorIds])],
+          ...(unsaved && {
+            unsavedReason: unsaved.reason,
+            unsavedMessage: unsaved.message,
+          }),
+          version: { increment: 1 },
+        },
+        select: { version: true },
       });
-      return mergeable;
+      // The saved text is the same, so the open document still has all of it.
+      if (open.version === row.version) open.version = version;
+      return true;
     }, TRANSACTION);
+  }
+
+  /** Keeps states for recovery, and drops older ones when they are too many. */
+  private async keepDamaged(
+    tx: Tx,
+    rowId: string,
+    states: (Uint8Array | null)[],
+  ): Promise<void> {
+    const { damagedState } = await tx.textDocument.findUniqueOrThrow({
+      where: { id: rowId },
+      select: { damagedState: true },
+    });
+    const all = joined([damagedState, ...states]);
+    await tx.textDocument.update({
+      where: { id: rowId },
+      data: {
+        damagedState:
+          all && all.byteLength > DAMAGED_BYTES ? joined(states) : all,
+      },
+      select: { id: true },
+    });
   }
 
   /**
    * Starts a new document from the saved text, because the live one can't be
-   * read or repaired. The live state is kept for recovery.
+   * repaired. The live state is kept for recovery.
    */
   private async startAgain(
     room: TextRoom,
     open: OpenDocument,
     live: Uint8Array,
   ): Promise<void> {
-    const [text] = await this.peek(room);
-    await this.parse(room, text, undefined);
-    await this.prisma.$transaction(async (tx) => {
-      await lockRoom(tx, room);
-      const row = await findRow(tx, room);
-      const saved = await readRecordText(tx, room);
-      if (!row || !saved) throw new RoomGone();
-      const damagedState = joined(
-        joined(row.damagedState, row.unsavedState),
-        live,
-      );
-      if (row.epoch !== open.epoch) {
-        // Another process with the same document already started again.
+    for (let tries = 0; tries < TRIES; tries++) {
+      const [text, row] = await this.peek(room);
+      if (!row) throw new RoomGone();
+      // Another process with the same document may have started again. While
+      // the saved text is too complex, no document is opened (see open).
+      const started =
+        row.epoch === open.epoch
+          ? await this.apply(room, text, null, open.people).catch((error) => {
+              if (error instanceof TextTooComplex) return null;
+              throw error;
+            })
+          : null;
+      const done = await this.prisma.$transaction(async (tx) => {
+        await lockRoom(tx, room);
+        const saved = await readRecordText(tx, room);
+        const current = await findRow(tx, room);
+        if (!saved || !current) throw new RoomGone();
+        if (current.version !== row.version || !sameText(saved, text)) {
+          return false;
+        }
+        await this.keepDamaged(tx, row.id, [
+          started && current.unsavedState,
+          live,
+        ]);
+        if (!started) return true;
         await tx.textDocument.update({
           where: { id: row.id },
-          data: { damagedState },
+          data: {
+            epoch: randomUUID(),
+            schemaVersion: COLLAB_SCHEMA_VERSION,
+            ...started,
+            ...syncedData(saved),
+            ...NOTHING_UNSAVED,
+            version: { increment: 1 },
+          },
+          select: { id: true },
         });
-        return;
-      }
-      const started = await this.apply(room, saved, null);
-      await tx.textDocument.update({
-        where: { id: row.id },
-        data: {
-          epoch: randomUUID(),
-          schemaVersion: COLLAB_SCHEMA_VERSION,
-          ...started,
-          ...syncedData(saved),
-          unsavedState: null,
-          unsavedByIds: [],
-          damagedState,
-          version: { increment: 1 },
-        },
-      });
-    }, TRANSACTION);
-  }
-
-  // -------------------------------------------------------------------------
-  // Sections removed from an open text
-  // -------------------------------------------------------------------------
-
-  /**
-   * Deletes the sections that authors removed from the text and nobody put
-   * back. Those of a read-only world stay until the sweep finds it writable;
-   * nobody sees them meanwhile.
-   */
-  private async deleteRemovedSections(room: TextRoom): Promise<void> {
-    const pending = await this.prisma.textDocument.findUnique({
-      where: keyOf(room),
-      select: { removedSectionIds: true, removedById: true },
-    });
-    if (!pending?.removedSectionIds.length || !canHaveSections(room)) return;
-    const { projectId, model, id } = room;
-    const audit = await this.actor(
-      room,
-      pending.removedById ? [pending.removedById] : [],
-    );
-    try {
-      await this.ledger.transact(audit, async (tx, ledger) => {
-        const before = await ledger.capture(projectId, model, id, "update");
-        const row = await findRow(tx, room);
-        if (!row) return;
-        const marked = [...(await markersByField(tx, room)).values()];
-        const gone = row.removedSectionIds.filter(
-          (sectionId) => !marked.some((ids) => ids.has(sectionId)),
-        );
-        const { count } = await tx.textSection.deleteMany({
-          where: { id: { in: gone }, [SECTION_SOURCE[model]]: id },
-        });
-        await tx.textDocument.update({
-          where: { id: row.id },
-          data: { removedSectionIds: [], removedById: null },
-        });
-        if (!count) return;
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model,
-          targetId: id,
-          before,
-          sitting: { contributorUserIds: [] },
-        });
-      });
-    } catch (error) {
-      if (!(error instanceof ForbiddenException)) throw error;
+        return true;
+      }, TRANSACTION);
+      if (done) return;
     }
+    throw new TextBusy();
   }
 
   // -------------------------------------------------------------------------
@@ -733,11 +943,16 @@ export class TextDocuments extends RoomDocuments {
     document: Doc,
     run: (open: OpenDocument) => Promise<T>,
   ): Promise<T> {
-    const open = this.documents.get(document);
-    if (!open) return Promise.reject(new Error("The document wasn't loaded"));
+    const open = this.openOf(document);
     const result = open.turn.then(() => run(open));
     open.turn = result.catch(() => undefined);
     return result;
+  }
+
+  private openOf(document: Doc): OpenDocument {
+    const open = this.documents.get(document);
+    if (!open) throw new Error("The document wasn't loaded");
+    return open;
   }
 
   /**
@@ -752,7 +967,7 @@ export class TextDocuments extends RoomDocuments {
     try {
       const { separated } = repairSharedDocument(
         document.getXmlFragment(COLLAB_FRAGMENT),
-        sharedSchema(canHaveSections(room)),
+        schemaOf(room),
         origin,
       );
       const open = this.documents.get(document);
@@ -762,6 +977,30 @@ export class TextDocuments extends RoomDocuments {
     }
   }
 }
+
+/** What a save stores: the merged document and its text. */
+type Merged = Omit<ReadResult, "text" | "sections"> & { next: RecordText };
+
+type LedgerWriter = Parameters<
+  Parameters<AuditLedgerService["transact"]>[1]
+>[1];
+
+const NOTHING_UNSAVED = {
+  unsavedState: null,
+  unsavedByIds: [],
+  unsavedReason: null,
+  unsavedMessage: null,
+};
+
+/** For a save that keeps failing for a reason that has no words of its own. */
+const CANT_BE_SAVED: Unsaved = {
+  reason: "refused",
+  message:
+    "This text can't be saved right now. Your changes are kept, and the next change tries again.",
+};
+
+/** The text or its row changed between a conversion and storing its result. */
+class Moved extends Error {}
 
 /** The stored document was started again since this one was loaded. */
 class OtherEpoch extends Error {}
@@ -790,8 +1029,33 @@ function keyOf({ model, id, field }: TextRoom) {
   return { model_targetId_field: { model, targetId: id, field } };
 }
 
-function findRow(db: Tx, room: TextRoom): Promise<FullRow | null> {
-  return db.textDocument.findUnique({ where: keyOf(room) });
+function findRow(db: Tx, room: TextRoom): Promise<RowWithStates | null> {
+  return db.textDocument.findUnique({ where: keyOf(room), select: STATES });
+}
+
+/** The record's text, null when it is gone, and the row of its document. */
+async function readBoth(
+  db: Tx,
+  room: TextRoom,
+): Promise<[RecordText | null, Row | null]> {
+  const text = await readRecordText(db, room);
+  return [
+    text,
+    await db.textDocument.findUnique({ where: keyOf(room), select: ROW }),
+  ];
+}
+
+function schemaOf(room: TextRoom) {
+  return sharedSchema(canHaveSections(room));
+}
+
+/** Why the row's unsaved changes aren't saved, as their authors were told. */
+function unsavedOf({ unsavedReason, unsavedMessage }: RowWithStates): Unsaved {
+  return {
+    // Written only by keep.
+    reason: (unsavedReason as Unsaved["reason"] | null) ?? "refused",
+    message: unsavedMessage ?? "This text has changes that aren't saved yet.",
+  };
 }
 
 function lockRoom(tx: Tx, { projectId, model, id }: TextRoom): Promise<void> {
@@ -824,20 +1088,14 @@ function bytes(update: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(update);
 }
 
-function sameBytes(a: Uint8Array | null, b: Uint8Array | null): boolean {
-  return a && b ? Buffer.compare(a, b) === 0 : a === b;
-}
-
-function joined(
-  kept: Uint8Array | null,
-  added: Uint8Array | null,
-): Uint8Array<ArrayBuffer> | null {
-  const states = [kept, added].filter((state) => state !== null);
-  return states.length ? bytes(mergeUpdates(states)) : null;
+function joined(states: (Uint8Array | null)[]): Uint8Array<ArrayBuffer> | null {
+  const present = states.filter((state) => state !== null);
+  return present.length ? bytes(mergeUpdates(present)) : null;
 }
 
 /** An error of a text that something other than the open document wrote. */
 function outsideError(error: unknown): unknown {
+  if (error instanceof MarkdownBusy) return new TextBusy();
   return error instanceof RichTextError && error.reason === "too-complex"
     ? new TextTooComplex()
     : error;
@@ -872,7 +1130,8 @@ function assertFits(next: RecordText, stored: RecordText): void {
  * New ids for the document's sections whose id stands for a section of
  * another record or another text, or can't be stored: they were pasted from
  * there. Under its old id such a section would take the other's place, or be
- * refused. Nobody is given access to the new ones.
+ * refused. A section removed from another record counts too, because it can
+ * come back there. Nobody is given access to the new ones.
  */
 async function newIdsForForeign(
   db: Tx,
@@ -884,12 +1143,20 @@ async function newIdsForForeign(
     where: { id: { in: sections.map(({ id }) => id) } },
     select: { id: true, field: true, entityId: true, loreArticleId: true },
   });
+  const removed = await db.removedSection.findMany({
+    where: {
+      id: { in: sections.map(({ id }) => id) },
+      NOT: { model: room.model, recordId: room.id },
+    },
+    select: { id: true },
+  });
+  const removedElsewhere = new Set(removed.map(({ id }) => id));
   const rowOf = new Map(rows.map((row) => [row.id, row]));
   const marked = await markersByField(db, room);
   const isOwn = (id: string) => {
     if (!CLIENT_ID_PATTERN.test(id)) return false;
     const row = rowOf.get(id);
-    if (!row) return true;
+    if (!row) return !removedElsewhere.has(id);
     if (row[SECTION_SOURCE[room.model]] !== room.id) return false;
     return row.field === room.field || !marked.get(row.field)?.has(id);
   };

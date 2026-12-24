@@ -11,7 +11,6 @@ import type {
 } from "@loreum/types";
 import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
-import { sectionsBeingRemoved } from "../sections/section-reads";
 import {
   isSectionModel,
   markerIds,
@@ -65,11 +64,6 @@ interface SectionPlan {
   current: SecretSectionInput[];
   /** Sections kept in a restored text that had them elsewhere in the version. */
   staying: string[];
-  /**
-   * Sections that come back whose rows still exist: authors removed them from
-   * a text that is open now, and undoing that would need the rows.
-   */
-  revived: string[];
 }
 
 /** Puts a record's text back to how a history entry left it. */
@@ -124,14 +118,14 @@ export class TextRestoreService {
       // Read under the record's lock: automatic saves can extend the entry.
       const plan = await this.plan(tx, projectId, entryId, model, before);
       if (plan.sections) {
-        const { model, changes, revived } = plan.sections;
+        const { model, changes } = plan.sections;
         await writeSectionChanges(
           tx,
           { projectId, model, recordId: targetId },
           changes,
         );
         await tx.knowledgeGrant.deleteMany({
-          where: { sectionId: { in: [...reworded(changes), ...revived] } },
+          where: { sectionId: { in: reworded(changes) } },
         });
       }
       await writeRecordTexts(tx, model, targetId, plan.texts);
@@ -234,17 +228,12 @@ export class TextRestoreService {
       sent,
       stored,
     );
-    const removed = await sectionsBeingRemoved(tx, model, [version.targetId]);
-    const present = new Set(Object.values(stored).flatMap(markerIds));
     return {
       model,
       changes,
       replaced: pickTexts(stored, Object.keys(sent)),
       current,
       staying: others.filter(({ id }) => known.has(id)).map(({ id }) => id),
-      revived: wanted
-        .filter(({ id }) => removed.has(id) && !present.has(id))
-        .map(({ id }) => id),
     };
   }
 }
@@ -264,11 +253,11 @@ function previewOf({ sections }: RestorePlan): RestorePreview {
       exposed: [],
     };
   }
-  const { model, changes, replaced, current, staying, revived } = sections;
+  const { model, changes, replaced, current, staying } = sections;
   return {
     sections: {
-      reworded: reworded(changes).filter((id) => !revived.includes(id)).length,
-      returning: changes.created.length + revived.length,
+      reworded: reworded(changes).length,
+      returning: changes.created.length,
       removed: changes.deleted.length,
       staying: staying.length,
     },

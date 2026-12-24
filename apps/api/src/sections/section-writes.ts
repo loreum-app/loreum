@@ -8,6 +8,11 @@ import {
   assertIdsUnused,
 } from "../quests/row-changes";
 import type { SectionsShown, Visibility } from "../world-access/visibility";
+import {
+  recallReaders,
+  rememberReaders,
+  type SectionRecord,
+} from "./removed-sections";
 import { SECTION_SOURCE } from "./section-reads";
 import {
   keepMarkers,
@@ -39,11 +44,11 @@ export interface SaveSectionsInput {
   writer: Visibility;
   /**
    * For a text that authors edit together, whose document knows every section
-   * the text has. A section that is neither listed nor marked was removed
-   * from it: the marker isn't put back, and the row stays until the caller
-   * deletes it, so that undoing the removal keeps who can read the section.
+   * the text has. A section of the sent text that has no marker was removed
+   * from it, listed or not, and one that comes back can get its readers back
+   * (see removed-sections.ts).
    */
-  keepRemovedRows?: boolean;
+  fromSharedText?: boolean;
 }
 
 /**
@@ -235,7 +240,7 @@ async function saveAuthorSections(
   stored: Texts,
 ): Promise<{ texts: SectionTexts; sectionsChanged: boolean }> {
   const changes = await planAuthorSections(db, config, input, sent, stored);
-  await writeSectionChanges(db, input, changes);
+  await writeSectionChanges(db, input, changes, input.fromSharedText);
   return { texts: changes.texts, sectionsChanged: changesSections(changes) };
 }
 
@@ -253,7 +258,7 @@ export function changesSections(changes: SectionChanges): boolean {
 export async function planAuthorSections(
   db: Db,
   config: AppConfig,
-  { model, recordId, sections, keepRemovedRows = false }: AuthorSections,
+  { model, recordId, sections, fromSharedText = false }: AuthorSections,
   sent: SectionTexts,
   stored: Texts,
 ): Promise<SectionChanges> {
@@ -268,7 +273,7 @@ export async function planAuthorSections(
     ...withKeptMarkers(
       sent,
       stored,
-      (id) => !keepRemovedRows && known.has(id) && !wanted.has(id),
+      (id) => !fromSharedText && known.has(id) && !wanted.has(id),
     ),
   };
   const fieldOf = fieldsOfSections(marked, known, wanted);
@@ -288,7 +293,10 @@ export async function planAuthorSections(
     await assertCanCreate(db, config, created);
   }
   const deleted = rows.filter(
-    (row) => wanted.has(row.id) && row.field in sent && !fieldOf.has(row.id),
+    (row) =>
+      (fromSharedText || wanted.has(row.id)) &&
+      row.field in sent &&
+      !fieldOf.has(row.id),
   );
   const count = rows.length - deleted.length + created.length;
   if (created.length && count > SECTION_LIMITS.sections) {
@@ -312,17 +320,20 @@ export async function planAuthorSections(
   return { texts, created, deleted, updated };
 }
 
-/** Writes the section rows of a plan; the caller stores its texts. */
+/**
+ * Writes the section rows of a plan; the caller stores its texts. With
+ * `keepsReaders`, a section that comes back unchanged gets back who could read
+ * it when it was removed the same way.
+ */
 export async function writeSectionChanges(
   db: Db,
-  {
-    projectId,
-    model,
-    recordId,
-  }: Pick<SaveSectionsInput, "projectId" | "model" | "recordId">,
+  record: SectionRecord,
   { created, deleted, updated }: SectionChanges,
+  keepsReaders = false,
 ): Promise<void> {
+  const { projectId, model, recordId } = record;
   if (deleted.length) {
+    await rememberReaders(db, record, deleted, keepsReaders);
     await db.textSection.deleteMany({
       where: { id: { in: deleted.map((row) => row.id) } },
     });
@@ -343,6 +354,7 @@ export async function writeSectionChanges(
         body,
       })),
     });
+    await recallReaders(db, record, created, keepsReaders);
   }
 }
 

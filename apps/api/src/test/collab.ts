@@ -20,8 +20,9 @@ import { CollabLimits } from "../collab/collab-limits";
 import { type TextRoom, roomName } from "../collab/room";
 import {
   RoomDocuments,
+  type LoadedText,
   RoomGone,
-  type SaveResult,
+  type Unsaved,
 } from "../collab/room-documents";
 import { createTestApp } from "./helpers";
 import type { Session } from "./world-members";
@@ -43,19 +44,19 @@ export class InMemoryRoomDocuments extends RoomDocuments {
     return Promise.resolve("in-memory");
   }
 
-  load(room: TextRoom, document: Y.Doc): Promise<string> {
+  async load(room: TextRoom, document: Y.Doc): Promise<LoadedText> {
     const name = roomName(room);
-    if (this.gone.has(name)) return Promise.reject(new RoomGone());
+    if (this.gone.has(name)) throw new RoomGone();
     const update = this.stored.get(name);
     if (update) Y.applyUpdate(document, update);
-    return this.open();
+    return { epoch: await this.open(), unsaved: null };
   }
 
   save(
     room: TextRoom,
     document: Y.Doc,
     contributorIds: string[],
-  ): Promise<SaveResult> {
+  ): Promise<Unsaved | null> {
     const name = roomName(room);
     if (this.gone.has(name)) return Promise.reject(new RoomGone());
     if (this.failure) {
@@ -66,7 +67,24 @@ export class InMemoryRoomDocuments extends RoomDocuments {
     const before = this.stored.get(name);
     this.stored.set(name, before ? Y.mergeUpdates([before, update]) : update);
     this.contributors.push(contributorIds);
-    return Promise.resolve({ unsaved: null, separated: [] });
+    return Promise.resolve(null);
+  }
+
+  async storeUnsaved(room: TextRoom, document: Y.Doc): Promise<void> {
+    if (this.failure) throw this.failure;
+    this.stored.set(roomName(room), Y.encodeStateAsUpdate(document));
+  }
+
+  removeUnreadable(): boolean {
+    return false;
+  }
+
+  unshared(): Promise<string[]> {
+    return Promise.resolve([]);
+  }
+
+  sectionsSeen(): Promise<void> {
+    return Promise.resolve();
   }
 
   refresh(): Promise<void> {
