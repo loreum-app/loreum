@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-24
+
+Fixes for names and secrets that could show too early.
+
+### Fixes
+
+- In a world with a story cutoff, a name that starts at a secret event stays hidden from readers and players.
+- Undoing a character's deletion no longer shares again what you stopped sharing since.
+
 ## [0.16.2] - 2026-12-24
 
 A corrected Compare page and an updated roadmap.
