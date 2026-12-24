@@ -208,7 +208,8 @@ interface FindOptions {
 
 // Snapshots of large records (a work with many scenes) take several queries.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
-// A batch runs up to 100 writes in one transaction.
+// A batch runs up to 100 writes in one transaction, and an undo can bring back
+// a type with thousands of records.
 const BATCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
 // No transaction that writes ledger entries runs longer than this.
 const LONGEST_TRANSACTION_MS = Math.max(
@@ -288,6 +289,7 @@ export class AuditLedgerService {
   async transact<T>(
     audit: AuditContext | undefined,
     work: (tx: Tx, ledger: LedgerWriter) => Promise<T>,
+    options: { maxWait: number; timeout: number } = TRANSACTION_OPTIONS,
   ): Promise<T> {
     const batch = this.batches.getStore();
     if (batch) return work(batch.tx, batch.ledger);
@@ -310,7 +312,7 @@ export class AuditLedgerService {
         hiding = await this.picturesItHides(tx, written);
         reveals = await this.recordsItReveals(tx, written, hiding, audit);
         return done;
-      }, TRANSACTION_OPTIONS);
+      }, options);
       await this.afterCommit(
         touchedProjects,
         madePrivate,
@@ -1116,96 +1118,108 @@ export class AuditLedgerService {
   ) {
     const projectId = viewer.project.id;
     const retained = await this.retainedFilter(projectId);
-    return this.transact(actor, async (tx, ledger) => {
-      // An undo writes its entries directly, not through the ledger writer.
-      await this.entitlements.assertProjectWritable(tx, projectId);
-      const found = await tx.ledgerEntry.findFirst({
-        where: {
-          id: entryId,
-          projectId,
-          ...(retained && { AND: [retained] }),
-        },
-        select: {
-          targetModel: true,
-          targetId: true,
-          operationId: true,
-          restoreData: true,
-        },
-      });
-      if (!found) throw new NotFoundException("Ledger entry not found");
-      // Undoing a rename changes names and rewrites text like a rename does,
-      // so it queues behind other renames the same way.
-      if (found.operationId === entryId) await lockRenames(tx, projectId);
-
-      // Waits for any write or undo in flight on the records this undo
-      // changes, so the checks below see their committed results. An
-      // operation's entries were all written in one transaction and never
-      // change, so they can be read before locking; locking them all up
-      // front, in the order writes use, keeps the undo from deadlocking
-      // with a write that holds one of them.
-      const members =
-        found.operationId === entryId
-          ? await tx.ledgerEntry.findMany({
-              where: { projectId, operationId: entryId, id: { not: entryId } },
-              select: { targetModel: true, targetId: true, restoreData: true },
-            })
-          : [];
-      const locked = [found, ...members].flatMap((ref) => [
-        ref,
-        ...conversationsOfCards(ref),
-      ]);
-      await lockRecords(
-        tx,
-        locked.sort(compareLockOrder).map((ref) => refOf(projectId, ref)),
-      );
-      const entry = await tx.ledgerEntry.findFirstOrThrow({
-        where: { id: entryId, projectId },
-        omit: { sequence: false },
-      });
-      assertUndoable(entry);
-
-      const group =
-        entry.operationId === entry.id
-          ? await tx.ledgerEntry.findMany({
-              where: {
-                projectId,
-                operationId: entry.id,
-                id: { not: entry.id },
-                operation: { not: "UNDO" },
-                undoneByEntryId: null,
-              },
-              omit: { sequence: false },
-              // Newest first: a batch may create a record and then change
-              // it, or create a chapter in a work it created.
-              orderBy: { sequence: "desc" },
-            })
-          : [];
-
-      // A lone member of an operation counts the operation's later entries
-      // too: a batch can change the same record twice.
-      await assertNoLaterChange(
-        tx,
-        entry,
-        entry.operationId === entry.id ? entry.id : null,
-        null,
-      );
-      const kind = operationKind(entry, group);
-      for (const member of group) {
-        assertUndoable(member);
-        await assertNoLaterChange(tx, member, entry.id, {
-          kind,
-          name: describe(member),
+    return this.transact(
+      actor,
+      async (tx, ledger) => {
+        // An undo writes its entries directly, not through the ledger writer.
+        await this.entitlements.assertProjectWritable(tx, projectId);
+        const found = await tx.ledgerEntry.findFirst({
+          where: {
+            id: entryId,
+            projectId,
+            ...(retained && { AND: [retained] }),
+          },
+          select: {
+            targetModel: true,
+            targetId: true,
+            operationId: true,
+            restoreData: true,
+          },
         });
-      }
+        if (!found) throw new NotFoundException("Ledger entry not found");
+        // Undoing a rename changes names and rewrites text like a rename does,
+        // so it queues behind other renames the same way.
+        if (found.operationId === entryId) await lockRenames(tx, projectId);
 
-      if (!viewer.isAdmin) assertNoAdminSettings([entry, ...group]);
-      await lockRestoredMemberships(tx, projectId, [...group, entry]);
-      if ([entry, ...group].some((e) => e.targetModel === "Project")) {
-        ledger.projectChanged(projectId);
-      }
-      for (const member of group) await reverseEntry(tx, member, actor);
-      return reverseEntry(tx, entry, actor);
-    });
+        // Waits for any write or undo in flight on the records this undo
+        // changes, so the checks below see their committed results. An
+        // operation's entries were all written in one transaction and never
+        // change, so they can be read before locking; locking them all up
+        // front, in the order writes use, keeps the undo from deadlocking
+        // with a write that holds one of them.
+        const members =
+          found.operationId === entryId
+            ? await tx.ledgerEntry.findMany({
+                where: {
+                  projectId,
+                  operationId: entryId,
+                  id: { not: entryId },
+                },
+                select: {
+                  targetModel: true,
+                  targetId: true,
+                  restoreData: true,
+                },
+              })
+            : [];
+        const locked = [found, ...members].flatMap((ref) => [
+          ref,
+          ...conversationsOfCards(ref),
+        ]);
+        await lockRecords(
+          tx,
+          locked.sort(compareLockOrder).map((ref) => refOf(projectId, ref)),
+        );
+        const entry = await tx.ledgerEntry.findFirstOrThrow({
+          where: { id: entryId, projectId },
+          omit: { sequence: false },
+        });
+        assertUndoable(entry);
+
+        const group =
+          entry.operationId === entry.id
+            ? await tx.ledgerEntry.findMany({
+                where: {
+                  projectId,
+                  operationId: entry.id,
+                  id: { not: entry.id },
+                  operation: { not: "UNDO" },
+                  undoneByEntryId: null,
+                },
+                omit: { sequence: false },
+                // Newest first: a batch may create a record and then change
+                // it, or create a chapter in a work it created.
+                orderBy: { sequence: "desc" },
+              })
+            : [];
+
+        // A lone member of an operation counts the operation's later entries
+        // too: a batch can change the same record twice.
+        await assertNoLaterChange(
+          tx,
+          entry,
+          entry.operationId === entry.id ? entry.id : null,
+          null,
+        );
+        const kind = operationKind(entry, group);
+        for (const member of group) {
+          assertUndoable(member);
+          await assertNoLaterChange(tx, member, entry.id, {
+            kind,
+            name: describe(member),
+          });
+        }
+
+        if (!viewer.isAdmin) assertNoAdminSettings([entry, ...group]);
+        await lockRestoredMemberships(tx, projectId, [...group, entry]);
+        if ([entry, ...group].some((e) => e.targetModel === "Project")) {
+          ledger.projectChanged(projectId);
+        }
+        for (const member of group) await reverseEntry(tx, member, actor);
+        return reverseEntry(tx, entry, actor);
+      },
+      BATCH_TRANSACTION_OPTIONS,
+    );
   }
 
   /** Which records a rename's reference rewrites touch, and how. */

@@ -8,6 +8,7 @@ import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
 import { History } from "lucide-react";
 import type { HistoryEntry, HistoryListResponse } from "@loreum/types";
+import { undoFailureText } from "@/lib/undo-failure";
 import { UndoPreviewDialog } from "@/components/undo-preview-dialog";
 import { HistoryEntryItem } from "@/components/history/history-entry";
 
@@ -97,9 +98,7 @@ export function HistorySection({
       setRefreshKey((k) => k + 1);
       onUndone?.();
     } catch (err) {
-      setUndoError(
-        err instanceof ApiError ? err.message : "Couldn't undo this change",
-      );
+      setUndoError(undoFailureText(err));
     } finally {
       setUndoing(false);
     }
