@@ -21,26 +21,27 @@ schemas/Sheet_Creatures.schema.json
 | `exportedAt`      | When the export was made                                                                                                                                                                  |
 | `world`           | The world's `id`, `name`, and `slug`                                                                                                                                                      |
 | `containsSecrets` | Whether the export has the world's secrets. See [Secrets](#secrets)                                                                                                                       |
-| `tables`          | Each table's `name`, `file`, `schema`, and `rows`. A sheet also has its `type`, and `typeId` for a type you made                                                                          |
+| `tables`          | Each table's `name`, `file`, `schema`, and `rows`. A sheet also has its `type`, and `typeId` for a type you made. A table of translations has its `language`                              |
 | `warnings`        | Values that could not be written, and names that have a code (see [Names](#names)), each with its `table`, `row`, `column`, and `message`. `row` is empty for a name. Lists 1,000 at most |
 | `warningCount`    | How many there are in all                                                                                                                                                                 |
 
 ## Tables
 
-| Table                  | One row per                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| `Quests`               | Quest, with its giver, place, and reward                                            |
-| `QuestSteps`           | Step, choice, conversation, or ending of a quest                                    |
-| `QuestPaths`           | Way from one step to the next                                                       |
-| `Conversations`        | Conversation                                                                        |
-| `ConversationLines`    | Line, reply, check, jump, section, or ending of a conversation                      |
-| `Conditions`           | Fact that a path or line needs                                                      |
-| `Outcomes`             | Fact that a step, path, or line changes                                             |
-| `Facts`                | Story fact, also one that nothing uses yet                                          |
-| `Records`              | Character, place, organization, or entry of your own types                          |
-| `Sheet_<Type>`         | Record of that type, with a column for each field                                   |
-| `Sheet_<Type>_<Field>` | Row of a table field on that type's sheet, such as a creature's attacks             |
-| `Fields`               | Column of a sheet in this export that comes from one of your fields, with its label |
+| Table                     | One row per                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `Quests`                  | Quest, with its giver, place, and reward                                            |
+| `QuestSteps`              | Step, choice, conversation, or ending of a quest                                    |
+| `QuestPaths`              | Way from one step to the next                                                       |
+| `Conversations`           | Conversation                                                                        |
+| `ConversationLines`       | Line, reply, check, jump, section, or ending of a conversation                      |
+| `Conditions`              | Fact that a path or line needs                                                      |
+| `Outcomes`                | Fact that a step, path, or line changes                                             |
+| `Facts`                   | Story fact, also one that nothing uses yet                                          |
+| `Records`                 | Character, place, organization, or entry of your own types                          |
+| `Sheet_<Type>`            | Record of that type, with a column for each field                                   |
+| `Sheet_<Type>_<Field>`    | Row of a table field on that type's sheet, such as a creature's attacks             |
+| `Fields`                  | Column of a sheet in this export that comes from one of your fields, with its label |
+| `Translations_<Language>` | Text translated into that language, such as `Translations_pt_BR`                    |
 
 - **Rows.** `Name` is the row's id and is unique in its table, ignoring case. Every row has every column.
 - **Columns.** A column has one type in every row. No value is `null`: text and ids are `""`, numbers are `0`, and lists are `[]` when empty.
@@ -109,6 +110,21 @@ The columns of a sheet come from the fields you designed for the type, named aft
 
 - Percentages are fractions: 25% is `0.25`.
 - `Unset` lists the columns a record has no value for, so an empty number can be told from `0`. A calculated value or pool maximum whose formula fails is listed there and in the manifest's `warnings`.
+
+### Translations
+
+A language gets a table once a filled translation sheet is saved for it. `Name` is the text's id in voice scripts and translation sheets:
+
+| Text                  | `Name`                                                       |
+| --------------------- | ------------------------------------------------------------ |
+| A line or reply       | The line's id, as in `ConversationLines`                     |
+| A text of a quest     | The quest's id with `_DisplayName`, `_Summary`, or `_Reward` |
+| A text of a step      | The step's id with `_DisplayName` or `_Description`          |
+| An option of a choice | The path's id with `_Label`                                  |
+
+`Table`, `RowId`, and `Column` name the original. A text without a row isn't translated yet, so show the original. `UpToDate` is false when the original changed after it was translated.
+
+The audio file names that voice scripts suggest end with the line's id, after the speaker's name and `_`. Match recordings by that id, since the name in front changes when a speaker is renamed.
 
 ### Names
 
@@ -389,6 +405,24 @@ struct FLoreumFieldsRow : public FTableRowBase
 	FString Kind;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FString> Options;
+};
+
+// For every Translations_<Language> table.
+USTRUCT(BlueprintType)
+struct FLoreumTranslationsRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Table;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName RowId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Column;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FString Text;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool UpToDate = false;
 };
 ```
 

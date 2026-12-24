@@ -20,6 +20,7 @@ import {
   namesByAge,
   RECORDS,
   tableSchema,
+  translationsTable,
   type GameRow,
   type GameTable,
 } from "./game-data-tables";
@@ -42,6 +43,7 @@ import {
 import { loadFieldNames } from "./field-export-names";
 import { pages } from "./pages";
 import { exportedText, plainLinks } from "./plain-text";
+import { loadSources, readStoryTexts } from "../../script-sheets/story-texts";
 import type { ZipFile, ZipStream } from "./zip-stream";
 
 type Tx = Prisma.TransactionClient;
@@ -242,6 +244,19 @@ export async function writeGameData(
     FIELDS,
     sheets.map(({ fields }) => fields.filter((row) => isWritten(row.Table))),
   );
+  const languages = await tx.scriptTrack.findMany({
+    where: { projectId, language: { not: "" } },
+    distinct: ["language"],
+    orderBy: { language: "asc" },
+    select: { language: true },
+  });
+  for (const { language } of languages) {
+    await writeTable(
+      translationsTable(language),
+      translationRows(tx, projectId, language),
+      { language },
+    );
+  }
   for (const { type, clashes: columns } of sheets) {
     if (type.clashes) {
       clashes.push({
@@ -383,6 +398,34 @@ async function* storyRows(
         rowsOf(conversationRows(conversation, facts, context)),
       );
     }
+  }
+}
+
+/** The translations of the texts the world has now. */
+async function* translationRows(
+  tx: Tx,
+  projectId: string,
+  language: string,
+): AsyncGenerator<GameRow[]> {
+  const sources = await loadSources(tx, projectId);
+  // By id, as every table, so that a rename moves no rows.
+  sources.sort((a, b) => (a.id < b.id ? -1 : 1));
+  for await (const { texts } of readStoryTexts(tx, projectId, {
+    language,
+    sources,
+  })) {
+    yield texts.flatMap(({ id, table, rowId, column, text, stored }) =>
+      stored?.translation == null
+        ? []
+        : {
+            Name: id,
+            Table: table,
+            RowId: rowId,
+            Column: column,
+            Text: stored.translation,
+            UpToDate: stored.translatedFrom === text,
+          },
+    );
   }
 }
 
