@@ -139,6 +139,15 @@ export async function planUnsharing(
       ]),
     );
     const markers = returningMarkers(record.model, now, rows);
+    if (record.model === "Entity") {
+      revealed.push(
+        ...(await membershipsBroughtBack(
+          tx,
+          record.rows.relationship ?? [],
+          sameWords,
+        )),
+      );
+    }
     for (const thing of things) {
       if (thing.kind === "record" && record.model === "Entity") {
         entities.set(thing.key, thing);
@@ -182,7 +191,9 @@ export async function planUnsharing(
   }
 
   // Only those who know a secret record read its open relationships, so one
-  // that the undo shows them again counts as words of the record.
+  // that the undo brings back counts as words of the record. Making the entity
+  // at its other end open again also shows them the relationship, as it would
+  // when an author does it by hand, and leaves the sharing as it is.
   const ends = revealed.filter((row) => !isSecret(row)).flatMap(endsOf);
   for (const thing of await entitiesAfter(tx, ends, entities)) {
     if (!thing.secret || returned.has(thing.key)) continue;
@@ -242,6 +253,31 @@ function recordsAfter(entries: EntryToUndo[]): RecordAfterUndo[] {
     });
   }
   return [...records.values()];
+}
+
+/**
+ * Of the memberships that an organization's entry from an older release writes
+ * back (see legacyMembershipSet), those that were removed or changed since.
+ */
+async function membershipsBroughtBack(
+  tx: Tx,
+  written: Row[],
+  sameWords: SameWords,
+): Promise<Row[]> {
+  if (!written.length) return [];
+  const stored = await tx.relationship.findMany({
+    where: { id: { in: written.map(({ id }) => String(id)) } },
+  });
+  const wordsOf = (row: Row) =>
+    recordWords("relationship", row, { relationship: [row] }, []);
+  return written.filter((row) => {
+    const now = stored.find(({ id }) => id === row.id);
+    return (
+      !now ||
+      now.secret ||
+      bringsWordsBack(wordsOf(now), wordsOf({ ...now, ...row }), sameWords)
+    );
+  });
 }
 
 /** The entities at the two ends of a relationship. */

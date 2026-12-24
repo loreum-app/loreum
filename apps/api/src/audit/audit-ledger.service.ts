@@ -1163,6 +1163,7 @@ export class AuditLedgerService {
           targetId: true,
           operation: true,
           operationId: true,
+          beforeData: true,
           restoreData: true,
         },
       });
@@ -1185,6 +1186,7 @@ export class AuditLedgerService {
                 targetModel: true,
                 targetId: true,
                 operation: true,
+                beforeData: true,
                 restoreData: true,
               },
             })
@@ -1192,10 +1194,7 @@ export class AuditLedgerService {
       const locked: { targetModel: string; targetId: string }[] = [];
       for (const member of [found, ...members]) {
         locked.push(member, ...conversationsOfCards(member));
-        const ends = relationshipEnds(
-          member.restoreData as unknown as RecordSnapshot | null,
-        );
-        for (const targetId of ends) {
+        for (const targetId of relationshipEnds(restoreOf(member))) {
           locked.push({ targetModel: "Entity", targetId });
         }
         if (member.operation === "DELETE") {
@@ -2180,7 +2179,9 @@ async function reverseEntry(
 }
 
 /** An entry's restore data, with the fields stored only in its view put back. */
-function restoreOf(entry: EntryRow): RecordSnapshot | null {
+function restoreOf(
+  entry: Pick<EntryRow, "beforeData" | "restoreData">,
+): RecordSnapshot | null {
   const stored = entry.restoreData as unknown as StoredRestore | null;
   return (
     stored &&

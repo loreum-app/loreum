@@ -5,7 +5,9 @@ import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
+import { heldTransaction, sessionsWait } from "../test/held-transaction";
 import { TestMcpClient } from "../test/mcp-client";
+import { lockRecord } from "./record-snapshot";
 import {
   type Member,
   type Session,
@@ -708,6 +710,37 @@ describe("Undo and who can read something secret (integration)", () => {
         },
       );
     });
+
+    it.each(["patch", "delete"] as const)(
+      "the undo of a %s of a relationship waits for a change of either end",
+      async (method) => {
+        const { body } = await save("post", "/relationships", {
+          sourceEntitySlug: "kael",
+          targetEntitySlug: "sena",
+          label: "Spies on",
+          targetLabel: "Is spied on by",
+        });
+        const { sourceEntityId, targetEntityId } =
+          await prisma.relationship.findUniqueOrThrow({
+            where: { id: body.id },
+          });
+        for (const targetId of [sourceEntityId, targetEntityId]) {
+          await save(
+            method,
+            `/relationships/${body.id}`,
+            method === "patch" ? { label: `Knows ${targetId}` } : undefined,
+          );
+          const change = await heldTransaction(prisma, (tx) =>
+            lockRecord(tx, { projectId, model: "Entity", targetId }),
+          );
+
+          const undone = undo(await latest(body.id));
+
+          await sessionsWait(prisma).finally(() => change.commit());
+          await undone;
+        }
+      },
+    );
 
     it("keeps its sharing when the undo brings back no words a player reads", async () => {
       const { body: era } = await save("post", "/timeline/eras", {
