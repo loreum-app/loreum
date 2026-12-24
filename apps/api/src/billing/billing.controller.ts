@@ -90,6 +90,11 @@ class StorageAddonDto {
   @Min(0)
   @Max(MAX_STORAGE_ADDON_BLOCKS)
   blocks!: number;
+
+  /** The blocks the page showed when the owner chose the new number. */
+  @IsInt()
+  @Min(0)
+  currentBlocks!: number;
 }
 
 class KeptWorldDto {
@@ -157,7 +162,7 @@ export class BillingController {
   @ApiCookieAuth("auth_token")
   @ApiOperation({ summary: "Set the number of 10 GB storage add-on blocks" })
   storageAddon(@User() user: AuthUser, @Body() dto: StorageAddonDto) {
-    return this.billing.setStorageAddon(user.id, dto.blocks);
+    return this.billing.setStorageAddon(user.id, dto.blocks, dto.currentBlocks);
   }
 
   @Put("seats")

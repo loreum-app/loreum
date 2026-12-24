@@ -1089,7 +1089,10 @@ describe("Stripe billing (integration)", () => {
       await onTeam(2);
       stripeAppliesUpdates();
 
-      const res = await put("/storage-addon", { blocks: 1 }).expect(200);
+      const res = await put("/storage-addon", {
+        blocks: 1,
+        currentBlocks: 0,
+      }).expect(200);
 
       expect(res.body.imageStorage.limitBytes).toBe(60 * GB);
     });
@@ -1114,19 +1117,60 @@ describe("Stripe billing (integration)", () => {
   });
 
   describe("storage add-on", () => {
-    function putBlocks(blocks: number) {
-      return request(app.getHttpServer())
-        .put("/v1/billing/storage-addon")
-        .set("Cookie", cookie)
-        .set("x-csrf-token", csrfToken)
-        .send({ blocks });
+    /** Asks for `blocks` from a page that shows `currentBlocks`. */
+    function putBlocks(blocks: number, currentBlocks: number) {
+      return put("/storage-addon", { blocks, currentBlocks });
     }
+
+    async function hasBlocks(blocks: number) {
+      await completeCheckout();
+      stripeSide.get("sub_1")!.storageBlocks = blocks;
+      await subscriptionEvent("customer.subscription.updated").expect(200);
+    }
+
+    it("changes nothing when the blocks changed after the page showed them", async () => {
+      await hasBlocks(3);
+      const update = stripeAppliesUpdates();
+
+      const res = await putBlocks(4, 5).expect(409);
+
+      expect(res.body).toMatchObject({
+        error: "storage_changed",
+        message:
+          "Your extra storage changed since this page loaded, so nothing was changed now. It has 3 blocks. Choose the number again.",
+      });
+      expect(update).not.toHaveBeenCalled();
+      expect((await billingSummary()).subscription.addonBlocks).toBe(3);
+    });
+
+    it("charges once for more blocks when a request that already succeeded is sent again", async () => {
+      await hasBlocks(1);
+      const update = stripeAppliesUpdates();
+
+      const first = await putBlocks(2, 1).expect(200);
+      const second = await putBlocks(2, 1).expect(200);
+
+      expect([
+        first.body.subscription.addonBlocks,
+        second.body.subscription.addonBlocks,
+      ]).toEqual([2, 2]);
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a change that doesn't say how many blocks the page showed", async () => {
+      await completeCheckout();
+      const update = stripeAppliesUpdates();
+
+      await put("/storage-addon", { blocks: 1 }).expect(400);
+
+      expect(update).not.toHaveBeenCalled();
+    });
 
     it("adds storage blocks, invoiced at once and granted once paid", async () => {
       await completeCheckout();
       const update = stripeAppliesUpdates();
 
-      const res = await putBlocks(2).expect(200);
+      const res = await putBlocks(2, 0).expect(200);
 
       expect(update).toHaveBeenCalledWith("sub_1", {
         items: [{ price: "price_storage", quantity: 2 }],
@@ -1145,7 +1189,7 @@ describe("Stripe billing (integration)", () => {
       await subscriptionEvent("customer.subscription.updated");
       const update = stripeAppliesUpdates();
 
-      const res = await putBlocks(0).expect(200);
+      const res = await putBlocks(0, 3).expect(200);
 
       expect(update).toHaveBeenCalledWith("sub_1", {
         items: [{ id: "si_sub_1_storage", deleted: true }],
@@ -1158,7 +1202,7 @@ describe("Stripe billing (integration)", () => {
       await completeCheckout();
       const update = stripeAppliesUpdates();
 
-      await putBlocks(0).expect(200);
+      await putBlocks(0, 0).expect(200);
 
       expect(update).not.toHaveBeenCalled();
     });
@@ -1172,7 +1216,7 @@ describe("Stripe billing (integration)", () => {
         }),
       } as Stripe.Response<Stripe.Subscription>);
 
-      const res = await putBlocks(1).expect(402);
+      const res = await putBlocks(1, 0).expect(402);
 
       expect(res.body.message).toBe(
         "Your payment didn't go through, so nothing changed. Update your payment method under Manage billing and try again.",
@@ -1191,7 +1235,7 @@ describe("Stripe billing (integration)", () => {
       await subscriptionEvent("customer.subscription.created").expect(200);
       const update = stripeAppliesUpdates();
 
-      const res = await putBlocks(1).expect(200);
+      const res = await putBlocks(1, 0).expect(200);
 
       expect(update).toHaveBeenCalledWith("sub_1", {
         items: [{ price: "price_storage_year", quantity: 1 }],
@@ -1248,7 +1292,7 @@ describe("Stripe billing (integration)", () => {
     });
 
     it("is not offered on Free", async () => {
-      const res = await putBlocks(1).expect(409);
+      const res = await putBlocks(1, 0).expect(409);
       expect(res.body.message).toBe("This needs a paid plan.");
     });
   });

@@ -31,19 +31,43 @@ export async function startCheckout(
  * page then gets the current numbers through `onChange` before this throws
  * the refusal, so the owner decides again from them.
  */
-export async function changeSeats(
+export function changeSeats(
   change: { seats: number; currentSeats: number },
-  onChange: (billing: BillingSummary) => void | Promise<void>,
+  onChange: ShowBilling,
+): Promise<void> {
+  return changeFromShown("/billing/seats", change, "seats_changed", onChange);
+}
+
+/** Sets the number of storage blocks, refused and reloaded like changeSeats. */
+export function changeStorage(
+  change: { blocks: number; currentBlocks: number },
+  onChange: ShowBilling,
+): Promise<void> {
+  return changeFromShown(
+    "/billing/storage-addon",
+    change,
+    "storage_changed",
+    onChange,
+  );
+}
+
+type ShowBilling = (billing: BillingSummary) => void | Promise<void>;
+
+async function changeFromShown(
+  path: string,
+  change: object,
+  outdated: "seats_changed" | "storage_changed",
+  onChange: ShowBilling,
 ): Promise<void> {
   try {
     await onChange(
-      await api<BillingSummary>("/billing/seats", {
+      await api<BillingSummary>(path, {
         method: "PUT",
         body: JSON.stringify(change),
       }),
     );
   } catch (error) {
-    if (isRefusedAs(error, "seats_changed")) await reload(onChange);
+    if (isRefusedAs(error, outdated)) await reload(onChange);
     throw error;
   }
 }
@@ -61,9 +85,7 @@ function isRefusedAs(error: unknown, code: string): boolean {
  * keeps the old ones: the refusal shown next names the current number, and
  * the API refuses another change made from the old ones.
  */
-async function reload(
-  onChange: (billing: BillingSummary) => void | Promise<void>,
-): Promise<void> {
+async function reload(onChange: ShowBilling): Promise<void> {
   try {
     await onChange(await api<BillingSummary>("/billing/me"));
   } catch (error) {

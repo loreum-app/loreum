@@ -202,12 +202,13 @@ export class BillingService {
 
   /**
    * Sets how many storage add-on blocks a paid subscription has, at the
-   * add-on price of the plan's interval. The number is absolute, so sending
-   * it twice changes nothing the second time. More blocks are invoiced at
+   * add-on price of the plan's interval. `shown` is the number the owner was
+   * looking at when they chose; an outdated one is refused and a repeated
+   * request changes nothing, as in setSeats. More blocks are invoiced at
    * once, prorated, and take effect only once paid; fewer are credited
    * against the next invoice.
    */
-  async setStorageAddon(userId: string, blocks: number) {
+  async setStorageAddon(userId: string, blocks: number, shown: number) {
     if (
       !Number.isInteger(blocks) ||
       blocks < 0 ||
@@ -223,6 +224,13 @@ export class BillingService {
       ({ planItem, addonItem }, settings) => {
         const have = addonItem?.quantity ?? 0;
         if (blocks === have) return null;
+        if (shown !== have) {
+          return new ConflictException({
+            statusCode: HttpStatus.CONFLICT,
+            error: "storage_changed",
+            message: `Your extra storage changed since this page loaded, so nothing was changed now. It has ${have === 1 ? "1 block" : `${have} blocks`}. Choose the number again.`,
+          });
+        }
         const price = pricesFor(planItem.interval, settings).addon;
         const items: Stripe.SubscriptionUpdateParams.Item[] =
           blocks === 0

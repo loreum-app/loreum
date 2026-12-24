@@ -7,16 +7,21 @@ import {
   within,
 } from "@testing-library/react";
 import type { BillingSummary } from "@loreum/types";
+import { useState } from "react";
+import { ApiError } from "@/lib/api";
 import { BillingPanel } from "./billing-panel";
 
 const GB = 1024 ** 3;
 const apiCalls: [string, RequestInit | undefined][] = [];
 
-vi.mock("@/lib/api", () => ({
-  ApiError: class ApiError extends Error {},
+/** Answers a request in place of the usual summary; see beforeEach. */
+let answer: (path: string) => BillingSummary;
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
   api: async (path: string, options?: RequestInit) => {
     apiCalls.push([path, options]);
-    return summary({});
+    return answer(path);
   },
 }));
 
@@ -62,6 +67,7 @@ function summary(overrides: Partial<BillingSummary>): BillingSummary {
 
 beforeEach(() => {
   apiCalls.length = 0;
+  answer = () => summary({});
 });
 
 describe("BillingPanel", () => {
@@ -279,6 +285,74 @@ describe("BillingPanel", () => {
         { method: "PUT", body: JSON.stringify({ interval: "year" }) },
       ],
     ]);
+  });
+
+  describe("extra storage", () => {
+    const withBlocks = (addonBlocks: number) =>
+      summary({
+        subscription: { ...summary({}).subscription!, addonBlocks },
+      });
+
+    /** The account page: it shows whatever summary the panel hands back. */
+    function AccountPage({ blocks }: { blocks: number }) {
+      const [billing, setBilling] = useState(withBlocks(blocks));
+      return (
+        <BillingPanel
+          billing={billing}
+          onChange={setBilling}
+          checkoutReturned={false}
+        />
+      );
+    }
+
+    it("sends the blocks the page showed with the new number", async () => {
+      answer = () => withBlocks(4);
+      render(<AccountPage blocks={5} />);
+
+      fireEvent.change(screen.getByLabelText(/^Extra storage/), {
+        target: { value: "4" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(),
+      );
+      expect(apiCalls).toEqual([
+        [
+          "/billing/storage-addon",
+          {
+            method: "PUT",
+            body: JSON.stringify({ blocks: 4, currentBlocks: 5 }),
+          },
+        ],
+      ]);
+    });
+
+    it("shows the current blocks when they changed elsewhere, and waits for another choice", async () => {
+      answer = (path) => {
+        if (path === "/billing/me") return withBlocks(3);
+        throw new ApiError(
+          409,
+          { error: "storage_changed" },
+          "Your extra storage changed.",
+        );
+      };
+      render(<AccountPage blocks={5} />);
+
+      const field = screen.getByLabelText(/^Extra storage/);
+      fireEvent.change(field, { target: { value: "4" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Your extra storage changed.",
+      );
+      expect(field).toHaveValue(3);
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(apiCalls.map(([path]) => path)).toEqual([
+        "/billing/storage-addon",
+        "/billing/me",
+      ]);
+    });
   });
 
   it("saves the world the owner keeps editing while over the limit", async () => {

@@ -11,7 +11,12 @@ import type {
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes } from "@/lib/images";
-import { formatBillingDate, openBillingPortal, planName } from "@/lib/billing";
+import {
+  changeStorage,
+  formatBillingDate,
+  openBillingPortal,
+  planName,
+} from "@/lib/billing";
 import { roleLabel } from "@/lib/members";
 import { MAX_TEAM_SEATS, teamPrice } from "@/lib/plans";
 import { SignalPanel } from "@/components/signal-panel";
@@ -443,11 +448,12 @@ function StorageAddon({
     setSaving(true);
     setError(null);
     try {
-      onChange(
-        await api<BillingSummary>("/billing/storage-addon", {
-          method: "PUT",
-          body: JSON.stringify({ blocks: wanted }),
-        }),
+      await changeStorage(
+        { blocks: wanted, currentBlocks: blocks },
+        (billing) => {
+          setWanted(billing.subscription?.addonBlocks ?? 0);
+          onChange(billing);
+        },
       );
     } catch (err) {
       setError(
