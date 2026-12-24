@@ -121,6 +121,8 @@ export function unsharedMessage(count: number): string {
 
 /** Why these words are shown to be copied. */
 export function setAsideMessage({ reason, kept }: SetAside): string {
+  if (reason === "removed")
+    return "Someone else's change removed words that you had just typed. Here they are, so you can copy what you need. Nothing else keeps them, so copy them before you leave this page.";
   // The next opening of the text brings these back by itself.
   if (kept && reason === "signed-out")
     return "Your last changes are not saved yet. This browser keeps them, and Loreum saves them when you sign in and open this text again.";
@@ -137,7 +139,7 @@ export function setAsideMessage({ reason, kept }: SetAside): string {
 
 const NOT_SAVED = "Your last changes were not saved.";
 
-const WHY_SET_ASIDE: Record<SetAside["reason"], string> = {
+const WHY_SET_ASIDE: Record<Exclude<SetAside["reason"], "removed">, string> = {
   earlier: "You typed here earlier, and your last changes were never saved.",
   "started-again": "The text was opened again without your last changes.",
   "too-large": "The text grew too large, so your last changes were not saved.",

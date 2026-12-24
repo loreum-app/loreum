@@ -8,7 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
-import type { CollabPerson, MyWorldMembership, Project } from "@loreum/types";
+import {
+  COLLAB_FRAGMENT,
+  type CollabPerson,
+  type MyWorldMembership,
+  type Project,
+} from "@loreum/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { forgetCopies, keepCopy } from "@/lib/co-editing/kept-copies";
@@ -401,6 +406,27 @@ describe("when a save doesn't get through", () => {
     expect(server.text).toContain("Gulls cry.");
     expect(screen.queryByRole("textbox", { name: "Your words" })).toBeNull();
   });
+});
+
+it("leads from the status to words that someone else's change removed", async () => {
+  show();
+  const editor = await openEditor();
+  type(editor, "Gulls cry.");
+  await waitFor(() => expect(server.text).toContain("Gulls cry."));
+  act(() =>
+    server.typeElsewhere((document) => {
+      const fragment = document.getXmlFragment(COLLAB_FRAGMENT);
+      fragment.delete(fragment.length - 1, 1);
+    }),
+  );
+
+  const words = await wordsToCopy();
+  press("Show the words that were not saved");
+
+  expect(words.value).toBe("Gulls cry.");
+  expect(document.activeElement).toBe(words);
+  press("Dismiss");
+  expect(screen.queryByRole("button", { name: /Show the words/ })).toBeNull();
 });
 
 describe("changes from an earlier visit", () => {

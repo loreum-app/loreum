@@ -1,6 +1,13 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import {
+  applyUpdate,
+  Doc,
+  encodeStateAsUpdate,
+  type XmlElement,
+  type XmlText,
+} from "yjs";
+import { COLLAB_FRAGMENT } from "@loreum/types";
 import { api } from "@/lib/api";
 import {
   addSection,
@@ -66,6 +73,14 @@ const isSaved = (text: SharedText) =>
 
 const type = (text: SharedText, words: string) =>
   typeParagraph(text.getState().open!.document, words);
+
+const typeFirst = (text: SharedText, words: string) => {
+  const fragment = text
+    .getState()
+    .open!.document.getXmlFragment(COLLAB_FRAGMENT);
+  const [first] = (fragment.get(0) as XmlElement).toArray();
+  (first as XmlText).insert(0, words);
+};
 
 const shown = (text: SharedText) => textOf(text.getState().open!.document);
 
@@ -483,6 +498,62 @@ describe("a text that can't go on", () => {
       setAside: [],
     });
     await vi.waitFor(async () => expect(await copiedWords("dana")).toEqual([]));
+  });
+});
+
+describe("words that someone else's change removes", () => {
+  /** Deletes the last paragraph, as a restored version can. */
+  const deleteLast = (document: Doc) => {
+    const fragment = document.getXmlFragment(COLLAB_FRAGMENT);
+    fragment.delete(fragment.length - 1, 1);
+  };
+
+  it("are offered when they were not saved yet", async () => {
+    const text = await open();
+    await isSaved(text);
+    type(text, "Gulls cry.");
+    await vi.waitFor(() => expect(server.text).toContain("Gulls cry."));
+
+    server.typeElsewhere(deleteLast);
+
+    await until(text, ({ setAside }) => setAside.length > 0);
+    expect(shown(text)).toBe("The tide turns.");
+    expect(setAside(text)).toEqual([
+      { words: "Gulls cry.", reason: "removed", kept: false },
+    ]);
+  });
+
+  it("are not offered once they were saved, because the history has them", async () => {
+    const text = await open();
+    await isSaved(text);
+    type(text, "Gulls cry.");
+    await vi.waitFor(() => expect(server.text).toContain("Gulls cry."));
+    server.save();
+    await isSaved(text);
+    // Something unsaved, so that only the deleted words were saved.
+    typeFirst(text, "Now ");
+
+    server.typeElsewhere(deleteLast);
+
+    await vi.waitFor(() => expect(shown(text)).not.toContain("Gulls"));
+    expect(setAside(text)).toEqual([]);
+  });
+
+  it("are not offered when the change puts them elsewhere in the text", async () => {
+    const text = await open();
+    await isSaved(text);
+    type(text, "Gulls cry.");
+    await vi.waitFor(() => expect(server.text).toContain("Gulls cry."));
+
+    server.typeElsewhere((document) =>
+      document.transact(() => {
+        deleteLast(document);
+        typeParagraph(document, "Then: Gulls cry.");
+      }),
+    );
+
+    await vi.waitFor(() => expect(shown(text)).toContain("Then:"));
+    expect(setAside(text)).toEqual([]);
   });
 });
 

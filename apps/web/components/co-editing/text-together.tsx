@@ -128,10 +128,17 @@ export function TextTogether({
   };
 
   const status = statusOf(state);
+  const top = useRef<HTMLDivElement>(null);
+  const showWords = () => {
+    const words = top.current?.querySelector("textarea[readonly]");
+    if (!(words instanceof HTMLTextAreaElement)) return;
+    words.focus({ preventScroll: true });
+    words.scrollIntoView?.({ block: "center" });
+  };
   const settled = closing === "failed" && !state.hasUnsavedChanges;
 
   return (
-    <div className="space-y-3" onKeyDownCapture={onKeyDownCapture}>
+    <div ref={top} className="space-y-3" onKeyDownCapture={onKeyDownCapture}>
       {setAside.map((words) => (
         <WordsPanel
           key={words.id}
@@ -212,6 +219,17 @@ export function TextTogether({
                 </Button>
               )}
             </p>
+          )}
+          {/* They can be out of sight above a long text. */}
+          {open && !ending && setAside.length > 0 && (
+            <Button
+              size="sm"
+              variant="link"
+              className="h-auto p-0 text-xs"
+              onClick={showWords}
+            >
+              Show the words that were not saved
+            </Button>
           )}
           {closing === "failed" && !settled && !ending && (
             <p role="alert" className="mt-1">

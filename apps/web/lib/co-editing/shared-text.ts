@@ -2,7 +2,7 @@ import {
   HocuspocusProvider,
   HocuspocusProviderWebsocket,
 } from "@hocuspocus/provider";
-import { applyUpdate, Doc } from "yjs";
+import { applyUpdate, Doc, getState, type Transaction } from "yjs";
 import {
   COLLAB_CLOSE,
   COLLAB_PATH,
@@ -19,7 +19,12 @@ import {
 } from "@loreum/types";
 import { api, ApiError, API_ORIGIN } from "@/lib/api";
 import { CopyKeeper } from "./copy-keeper";
-import { sectionsIn, wordsInState, wordsOf } from "./document-text";
+import {
+  removedWords,
+  sectionsIn,
+  wordsInState,
+  wordsOf,
+} from "./document-text";
 import {
   dropCopy,
   leftCopies,
@@ -83,6 +88,8 @@ export interface SetAside {
     | "started-again"
     | "too-large"
     | "not-accepted"
+    /** Someone else's change deleted them before they were saved. */
+    | "removed"
     | "read-only"
     | "earlier"
     | Exclude<Ending, "other-account">;
@@ -205,7 +212,10 @@ interface Joined extends OpenDocument {
   /** How many of them the server saved, or keeps as unsaved. */
   stored: number;
   /** The save that is under way, and the changes it covers. */
-  saving: { save: number; covers: number } | null;
+  saving: { save: number; covers: number; clock: number } | null;
+  /** This tab's Yjs clock in what was acknowledged, and in what was saved. */
+  acknowledgedClock: number;
+  storedClock: number;
   unsaved: string | null;
   /** The whole list of the last "sections-separated" on this connection. */
   unshared: string[];
@@ -547,6 +557,8 @@ export class SharedText {
       acknowledged: 0,
       stored: 0,
       saving: null,
+      acknowledgedClock: 0,
+      storedClock: 0,
       unsaved: null,
       unshared: NO_SECTIONS,
       asked: false,
@@ -566,6 +578,10 @@ export class SharedText {
         this.update({});
       }, TIMES.lateMs);
       this.update({});
+    });
+    document.on("afterTransaction", (transaction: Transaction) => {
+      if (this.joined !== joined || transaction.origin !== provider) return;
+      if (joined.edits > joined.stored) this.offerRemoved(joined, transaction);
     });
     provider.attach();
     return joined;
@@ -626,6 +642,7 @@ export class SharedText {
     joined.asked = false;
     joined.answered = false;
     joined.acknowledged = joined.stored;
+    joined.acknowledgedClock = joined.storedClock;
     // Joining again brings the list again.
     joined.unshared = NO_SECTIONS;
     this.update({ people: NOBODY, you: null });
@@ -674,6 +691,8 @@ export class SharedText {
   /** The server has every change made so far in memory. */
   private acknowledged(joined: Joined): void {
     joined.acknowledged = joined.edits;
+    const { document } = joined;
+    joined.acknowledgedClock = getState(document.store, document.clientID);
     // A save that ended while the page was away was not announced to it.
     if (!joined.asked) {
       joined.asked = true;
@@ -696,7 +715,11 @@ export class SharedText {
         this.update({ people: notice.people, you: notice.you });
         return;
       case "saving":
-        joined.saving = { save: notice.save, covers: joined.acknowledged };
+        joined.saving = {
+          save: notice.save,
+          covers: joined.acknowledged,
+          clock: joined.acknowledgedClock,
+        };
         return;
       case "saved":
       case "unsaved":
@@ -709,6 +732,7 @@ export class SharedText {
           return;
         }
         joined.stored = Math.max(joined.stored, joined.saving.covers);
+        joined.storedClock = Math.max(joined.storedClock, joined.saving.clock);
         joined.saving = null;
         joined.answered = true;
         joined.unsaved = notice.type === "unsaved" ? notice.message : null;
@@ -780,6 +804,23 @@ export class SharedText {
       earlier.push({ id: copy.editor, words, reason: "earlier", kept: true });
     }
     this.update({ setAside: [...this.state.setAside, ...earlier] });
+  }
+
+  /**
+   * Offers words that someone else's change deleted before they were saved,
+   * such as a restored version without the paragraph they were typed in. The
+   * history doesn't have them either.
+   */
+  private offerRemoved(joined: Joined, transaction: Transaction): void {
+    const words = removedWords(transaction, joined.storedClock);
+    // One letter is a corrected typing error rather than a loss.
+    if (words.length < 2) return;
+    this.update({
+      setAside: [
+        ...this.state.setAside,
+        { id: crypto.randomUUID(), words, reason: "removed", kept: false },
+      ],
+    });
   }
 
   /** Closes the document, which the next connection replaces. */
