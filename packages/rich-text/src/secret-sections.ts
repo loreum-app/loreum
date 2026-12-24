@@ -19,7 +19,7 @@ import {
 import { handlePaste as pasteCells } from "@tiptap/pm/tables";
 import { ReplaceAroundStep, dropPoint } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
-import { newClientId } from "@/lib/quests/flow";
+import { newSectionId } from "./section-markers.js";
 
 /*
  * Secret sections in the editor: whole blocks at the top level of a text
@@ -155,7 +155,7 @@ export function canMakeSection(state: EditorState): boolean {
 export function makeSection(state: EditorState): Transaction | null {
   if (!canMakeSection(state)) return null;
   const { start, end } = selectedBlocks(state);
-  const id = newClientId();
+  const id = newSectionId();
   const wrapper = state.schema.nodes[SECTION]!.create({ id });
   return state.tr
     .step(
@@ -694,7 +694,7 @@ function separateCopies(
       );
       return;
     }
-    const fresh = newClientId();
+    const fresh = newSectionId();
     created.push(fresh);
     tr.setNodeMarkup(at, undefined, { id: fresh, grantCount: null });
   });

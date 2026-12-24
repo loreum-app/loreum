@@ -21,7 +21,12 @@ import {
   SECTION,
   SecretSection,
   SecretSectionEditing,
-} from "./secret-sections";
+} from "./secret-sections.js";
+
+// The extensions add their commands to TipTap's types. Without these lines the
+// built package would not mention them, and callers could not use the commands.
+export type {} from "@tiptap/starter-kit";
+export type {} from "@tiptap/extension-table";
 
 /*
  * The document model of the rich text editor. Everything here has a Markdown

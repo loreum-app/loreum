@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sectionsInText } from "@loreum/rich-text/section-markers";
 import type {
   Era,
   Significance,
@@ -9,7 +10,7 @@ import type {
 } from "@loreum/types";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
-import { sectionsInText, sectionsOf } from "@/lib/text-sections";
+import { sectionsOf } from "@/lib/text-sections";
 import {
   EMPTY_STACKS,
   dropLatestDone,

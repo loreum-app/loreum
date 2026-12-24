@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor, type JSONContent } from "@tiptap/core";
-import { documentExtensions, richTextSchema } from "./schema";
-import { loadMarkdown, parseMarkdown, serializeMarkdown } from "./markdown";
+import { documentExtensions, richTextSchema } from "./schema.js";
+import { loadMarkdown, parseMarkdown, serializeMarkdown } from "./markdown.js";
 
 let editor: Editor | null = null;
 

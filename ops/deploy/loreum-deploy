@@ -344,14 +344,13 @@ cmd_deploy() {
   run ln -sfn "$LOREUM_SHARED/env/web.env" "$dir/apps/web/.env"
 
   # Fresh build outputs each time, so old builds never pile up.
-  run rm -rf "$dir/apps/api/dist" "$dir/apps/web/.next" \
-    "$dir/packages/types/dist" "$dir/packages/references/dist"
+  run rm -rf "$dir/apps/api/dist" "$dir/apps/web/.next" "$dir"/packages/*/dist
   (
     cd "$dir"
     export CI=true
     run pnpm install --frozen-lockfile
-    run pnpm --filter @loreum/types build
-    run pnpm --filter @loreum/references build
+    # Every shared package, each after the ones it depends on.
+    run pnpm --filter "./packages/*" run build
     run pnpm --filter api exec prisma generate
     run pnpm --filter api exec nest build
     run pnpm --filter web exec next build

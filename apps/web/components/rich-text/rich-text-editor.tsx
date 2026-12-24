@@ -23,6 +23,23 @@ import { Fragment, Slice, type Schema } from "@tiptap/pm/model";
 import { Placeholder } from "@tiptap/extensions";
 import Suggestion, { exitSuggestion } from "@tiptap/suggestion";
 import { referenceKey, splitTarget } from "@loreum/references";
+import {
+  InlineImage,
+  MissingSection,
+  Reference,
+  SECTION,
+  SecretSection,
+  deleteAcrossSections,
+  documentExtensions,
+  loadMarkdown,
+  markerIds,
+  onOneSide,
+  parseMarkdown,
+  serializeMarkdown,
+  serializeSections,
+  type DraftSection,
+  type MarkdownSnapshot,
+} from "@loreum/rich-text";
 import { cn } from "@/lib/utils";
 import { openReferenceAt } from "../references/record-search";
 import { RecordPicker, useRecordPicker } from "../references/record-picker";
@@ -34,15 +51,6 @@ import {
 import { imageSource } from "../references/image-source";
 import { ReferenceSourceTextarea } from "../references/reference-source-textarea";
 import { useOffersSecretSections } from "@/lib/project-context";
-import { markerIds, type DraftSection } from "@/lib/text-sections";
-import { InlineImage, Reference, documentExtensions } from "./schema";
-import {
-  loadMarkdown,
-  parseMarkdown,
-  serializeMarkdown,
-  serializeSections,
-  type MarkdownSnapshot,
-} from "./markdown";
 import {
   EditorViewContext,
   ImageView,
@@ -50,13 +58,6 @@ import {
   ReferenceChip,
   SecretSectionView,
 } from "./node-views";
-import {
-  MissingSection,
-  SECTION,
-  SecretSection,
-  deleteAcrossSections,
-  onOneSide,
-} from "./secret-sections";
 import { LinkPanel, type LinkKind, type LinkPanelStart } from "./link-panel";
 import { Toolbar } from "./toolbar";
 import "../markdown.css";

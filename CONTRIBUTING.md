@@ -51,6 +51,7 @@ apps/
   web/          Next.js frontend (App Router, React Three Fiber relationship map)
 packages/
   types/        Shared TypeScript interfaces (@loreum/types)
+  rich-text/    Rich text document model and its Markdown conversion (@loreum/rich-text)
   ui/           Shared UI primitives (@loreum/ui, shadcn on top of Base UI)
   typescript-config/
   eslint-config/

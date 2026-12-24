@@ -3,10 +3,18 @@ import { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
 import { CellSelection } from "@tiptap/pm/tables";
-import { sectionMarker, type DraftSection } from "@/lib/text-sections";
-import { documentExtensions } from "./schema";
-import { loadMarkdown, serializeMarkdown, serializeSections } from "./markdown";
-import { makeOrdinary, makeSection, selectedSection } from "./secret-sections";
+import { sectionMarker, type DraftSection } from "./section-markers.js";
+import { documentExtensions } from "./schema.js";
+import {
+  loadMarkdown,
+  serializeMarkdown,
+  serializeSections,
+} from "./markdown.js";
+import {
+  makeOrdinary,
+  makeSection,
+  selectedSection,
+} from "./secret-sections.js";
 
 let editor: Editor;
 

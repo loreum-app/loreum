@@ -1,6 +1,6 @@
 "use client";
 
-import type { DraftSection } from "@/lib/text-sections";
+import type { DraftSection } from "@loreum/rich-text/section-markers";
 import { ReferenceTextarea } from "@/components/references/reference-textarea";
 
 /** The editor with the [[ link hint, for a section's form. */

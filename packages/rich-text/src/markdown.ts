@@ -17,13 +17,13 @@ import {
   sectionMarker,
   sectionsInText,
   type DraftSection,
-} from "@/lib/text-sections";
+} from "./section-markers.js";
 import {
   MISSING_SECTION,
   SECTION,
   markLoaded,
   type SecretSectionAttributes,
-} from "./secret-sections";
+} from "./secret-sections.js";
 
 /*
  * Markdown <-> editor documents.

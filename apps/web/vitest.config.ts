@@ -37,6 +37,14 @@ export default defineConfig({
         webRoot,
         "../../packages/references/src/index.ts",
       ),
+      "@loreum/rich-text/section-markers": path.resolve(
+        webRoot,
+        "../../packages/rich-text/src/section-markers.ts",
+      ),
+      "@loreum/rich-text": path.resolve(
+        webRoot,
+        "../../packages/rich-text/src/index.ts",
+      ),
       "@loreum/types": path.resolve(
         webRoot,
         "../../packages/types/src/index.ts",

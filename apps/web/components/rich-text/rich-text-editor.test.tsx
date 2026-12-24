@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { api } from "@/lib/api";
-import { sectionMarker } from "@/lib/text-sections";
+import { sectionMarker } from "@loreum/rich-text/section-markers";
 import { RichTextEditor } from "./rich-text-editor";
 
 vi.mock("@/lib/api", async (importOriginal) => ({

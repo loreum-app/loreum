@@ -30,7 +30,7 @@ import {
   makeOrdinary,
   makeSection,
   selectedSection,
-} from "./secret-sections";
+} from "@loreum/rich-text";
 
 interface Props {
   editor: Editor | null;

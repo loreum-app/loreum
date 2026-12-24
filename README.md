@@ -120,6 +120,7 @@ apps/
   web/          Next.js frontend (shadcn/ui, Three.js)
 packages/
   types/        Shared TypeScript interfaces
+  rich-text/    Rich text document model and its Markdown conversion
   ui/           Shared UI components
   typescript-config/
   eslint-config/
