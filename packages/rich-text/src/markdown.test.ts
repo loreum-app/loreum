@@ -160,6 +160,145 @@ describe("saving after an edit", () => {
   });
 });
 
+describe("a line break", () => {
+  const br = (...marks: string[]): JSONContent => ({
+    type: "hardBreak",
+    ...(marks.length ? { marks: marks.map((type) => ({ type })) } : {}),
+  });
+  const heading = (level: number, ...content: JSONContent[]): JSONContent => ({
+    type: "heading",
+    attrs: { level },
+    content,
+  });
+  const list = (...content: JSONContent[]): JSONContent => ({
+    type: "bulletList",
+    content: [{ type: "listItem", content }],
+  });
+  const table = (...content: JSONContent[]): JSONContent => ({
+    type: "table",
+    content: [
+      { type: "tableRow", content: [cell("tableHeader", text("a"))] },
+      { type: "tableRow", content: [cell("tableCell", ...content)] },
+    ],
+  });
+  const cell = (type: string, ...content: JSONContent[]) => ({
+    type,
+    content: [paragraph(...content)],
+  });
+
+  it("typed at the end of a paragraph is saved once words follow it", () => {
+    const { editor, save } = open("One\n\nTwo");
+    editor.commands.setTextSelection(positionAfter(editor, "One"));
+    editor.commands.setHardBreak();
+    expect(save()).toBe("One\n\nTwo");
+    expect(editor.state.doc.firstChild!.lastChild!.type.name).toBe("hardBreak");
+
+    editor.commands.insertContent("more");
+    expect(save()).toBe("One\\\nmore\n\nTwo");
+  });
+
+  it("typed at the end of an unchanged paragraph leaves its Markdown alone", () => {
+    const { editor, save } = open("One __two__\n\n***\n");
+    editor.commands.setTextSelection(positionAfter(editor, "two"));
+    editor.commands.setHardBreak();
+    expect(save()).toBe("One __two__\n\n***\n");
+  });
+
+  it.each<[string, JSONContent, string]>([
+    ["a paragraph", paragraph(text("foo"), br()), "foo"],
+    ["a paragraph, twice", paragraph(text("foo"), br(), br()), "foo"],
+    ["a heading", heading(1, text("foo"), br()), "# foo"],
+    ["a small heading", heading(4, text("foo"), br()), "#### foo"],
+    ["a list item", list(paragraph(text("foo"), br())), "- foo"],
+    [
+      "a quote",
+      { type: "blockquote", content: [paragraph(text("foo"), br())] },
+      "> foo",
+    ],
+    ["a table cell", table(text("b"), br()), "| a |\n| - |\n| b |"],
+    ["bold text", paragraph(text("foo", "bold"), br("bold")), "**foo**"],
+    [
+      "bold and italic text",
+      paragraph(text("foo", "bold", "italic"), br("bold", "italic")),
+      "***foo***",
+    ],
+  ])("at the end of %s is not written", (_, block, written) => {
+    expect(write([block])).toBe(written);
+  });
+
+  it.each<[string, JSONContent[], string]>([
+    ["alone in a paragraph", [paragraph(br())], "One\n\nTwo"],
+    [
+      "alone in a quote",
+      [{ type: "blockquote", content: [paragraph(br())] }],
+      "One\n\n>\n\nTwo",
+    ],
+  ])("%s leaves no backslash", (_, blocks, written) => {
+    expect(
+      write([paragraph(text("One")), ...blocks, paragraph(text("Two"))]),
+    ).toBe(written);
+  });
+
+  it.each<[string, JSONContent, string]>([
+    [
+      "at the end of bold text",
+      paragraph(text("foo", "bold"), br("bold"), text("bar")),
+      "**foo**\\\nbar",
+    ],
+    [
+      "at the start of struck text",
+      paragraph(text("foo"), br("strike"), text("bar", "strike")),
+      "foo\\\n~~bar~~",
+    ],
+    [
+      "after a space at the end of italic text",
+      paragraph(text("foo ", "italic"), br("italic"), text("bar")),
+      "*foo* \\\nbar",
+    ],
+    [
+      "inside bold text",
+      paragraph(text("foo", "bold"), br("bold"), text("bar", "bold")),
+      "**foo\\\nbar**",
+    ],
+    ["at the start of a paragraph", paragraph(br(), text("foo")), "\\\nfoo"],
+    [
+      "in a large heading",
+      heading(1, text("foo"), br(), text("bar")),
+      "foo\\\nbar\n===",
+    ],
+    [
+      "in a small heading, which is one line,",
+      heading(3, text("foo"), br(), text("bar")),
+      "### foo bar",
+    ],
+    [
+      "in a table cell, which is one line,",
+      table(br(), text("b "), br(), br(), text("c"), br()),
+      "| a   |\n| --- |\n| b c |",
+    ],
+  ])("%s keeps the words on both sides", (_, block, written) => {
+    expect(write([block])).toBe(written);
+  });
+
+  it("before raw HTML that would start a block becomes a space", () => {
+    expect(
+      write([
+        paragraph(text("foo"), br(), {
+          type: "markdownInline",
+          attrs: { source: "<div>" },
+        }),
+      ]),
+    ).toBe("foo <div>");
+  });
+
+  it.each(["[foo\\\n](/a)", "[\\\n](/a)", "One\n\n[\\\n](/a)"])(
+    "at the end of a link is returned as written: %j",
+    (source) => {
+      expect(open(source).save()).toBe(source);
+    },
+  );
+});
+
 describe("writing new content", () => {
   it("writes bold text with a long run of inner spaces quickly", () => {
     const start = performance.now();

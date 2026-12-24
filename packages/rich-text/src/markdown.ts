@@ -6,7 +6,12 @@ import remarkStringify, {
   type Options as StringifyOptions,
 } from "remark-stringify";
 import type { Editor } from "@tiptap/core";
-import type { Mark, Node as PMNode, Schema } from "@tiptap/pm/model";
+import {
+  Fragment,
+  type Mark,
+  type Node as PMNode,
+  type Schema,
+} from "@tiptap/pm/model";
 import {
   formatReference,
   parseReferences,
@@ -464,7 +469,17 @@ class DocumentBuilder {
             href: this.restore(node.url),
             title: node.title ? this.restore(node.title) : null,
           });
-          out.push(...this.inline(node.children, link.addToSet(marks)));
+          const content = this.inline(node.children, link.addToSet(marks));
+          // A link without words has no form in the editor.
+          if (content.length && content.every(isBreak))
+            out.push(
+              this.leaf(
+                "markdownInline",
+                { source: this.sourceOf(node) },
+                marks,
+              ),
+            );
+          else out.push(...content);
           break;
         }
         case "inlineCode":
@@ -737,8 +752,131 @@ export function rebaseSnapshot(
 
 // ── Document -> Markdown ──
 
-function isEmptyParagraph(node: PMNode): boolean {
-  return node.type.name === "paragraph" && node.childCount === 0;
+const isBreak = (node: PMNode) => node.type.name === "hardBreak";
+
+/** Headings below the second level and table cells are one line in Markdown. */
+const isOneLine = (block: PMNode, parent: PMNode | null) =>
+  parent?.type.spec.tableRole !== undefined ||
+  (block.type.name === "heading" && (block.attrs.level as number) > 2);
+
+/** A line of text with the line breaks Markdown can hold there. */
+function withWritableBreaks(line: PMNode, oneLine: boolean): PMNode {
+  const nodes: PMNode[] = [];
+  line.forEach((child) => nodes.push(child));
+  if (!nodes.some(isBreak)) return line;
+  while (nodes.length && isBreak(nodes[nodes.length - 1]!)) nodes.pop();
+  if (!oneLine) return line.copy(Fragment.from(nodes));
+  const out: PMNode[] = [];
+  nodes.forEach((node, i) => {
+    if (!isBreak(node)) out.push(node);
+    else if (
+      out.length &&
+      !/\s$/.test(out[out.length - 1]!.text ?? "") &&
+      !/^\s/.test(nodes[i + 1]!.text ?? "")
+    )
+      out.push(line.type.schema.text(" ", node.marks));
+  });
+  return line.copy(Fragment.from(out));
+}
+
+const isEmptyParagraph = (node: PMNode) =>
+  node.type.name === "paragraph" && node.childCount === 0;
+
+/**
+ * The blocks of a quote or a list item without the empty paragraphs, which
+ * have no Markdown. A quote needs a block, and an item starts with a paragraph.
+ */
+function withoutEmptyParagraphs(parent: PMNode, blocks: PMNode[]): PMNode[] {
+  const kept = blocks.filter((block) => !isEmptyParagraph(block));
+  const needsParagraph =
+    parent.type.name === "listItem"
+      ? kept[0]?.type.name !== "paragraph"
+      : kept.length === 0;
+  const empty = parent.type.schema.nodes.paragraph!.create();
+  return needsParagraph ? [empty, ...kept] : kept;
+}
+
+function writableWithin(block: PMNode, parent: PMNode | null): PMNode {
+  // The body of a section is written by itself.
+  if (block.isLeaf || block.type.spec.code || block.type.name === SECTION)
+    return block;
+  if (block.isTextblock)
+    return withWritableBreaks(block, isOneLine(block, parent));
+  let children: PMNode[] = [];
+  block.forEach((child) => children.push(writableWithin(child, block)));
+  if (block.type.name === "listItem" || block.type.name === "blockquote")
+    children = withoutEmptyParagraphs(block, children);
+  const same =
+    children.length === block.childCount &&
+    children.every((child, i) => child === block.child(i));
+  return same ? block : block.copy(Fragment.from(children));
+}
+
+const writableBlocks = new WeakMap<PMNode, PMNode>();
+
+/**
+ * A top-level block as Markdown can hold it. A line break at the end of a line
+ * has no form there: a "\" with nothing after it is a character.
+ */
+function writable(block: PMNode): PMNode {
+  let found = writableBlocks.get(block);
+  if (!found) {
+    found = writableWithin(block, null);
+    writableBlocks.set(block, found);
+  }
+  return found;
+}
+
+/** A block as it is read back: the parser gives line breaks no marks. */
+function withPlainBreaks(node: PMNode): PMNode {
+  if (isBreak(node)) return node.type.create();
+  if (node.isLeaf) return node;
+  const children: PMNode[] = [];
+  node.forEach((child) => children.push(withPlainBreaks(child)));
+  return children.every((child, i) => child === node.child(i))
+    ? node
+    : node.copy(Fragment.from(children));
+}
+
+/** The words of `blocks` with all that is not text, and nothing on marks. */
+function wordsOf(blocks: readonly PMNode[]): string {
+  const parts: string[] = [];
+  const add = (node: PMNode) => {
+    const { source, target, label, src, alt } = node.attrs;
+    if (node.isText) parts.push(node.text!);
+    else if (source !== undefined) parts.push(source as string);
+    else if (target !== undefined)
+      parts.push(formatReference(target as string, label as string | null));
+    else if (src !== undefined) parts.push(` ${src} ${alt} `);
+    else parts.push(" ");
+    node.forEach(add);
+  };
+  blocks.forEach(add);
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+/** A line of text without bold, italic, and strikethrough. */
+function withoutFormatting(line: PMNode): PMNode {
+  const nodes: PMNode[] = [];
+  line.forEach((child) =>
+    nodes.push(
+      child.mark(
+        child.marks.filter(
+          ({ type }) => !["bold", "italic", "strike"].includes(type.name),
+        ),
+      ),
+    ),
+  );
+  return line.copy(Fragment.from(nodes));
+}
+
+/** `block` with `change` made to each line of text in it. */
+function mapLines(block: PMNode, change: (line: PMNode) => PMNode): PMNode {
+  if (block.isLeaf || block.type.spec.code) return block;
+  if (block.isTextblock) return change(block);
+  const children: PMNode[] = [];
+  block.forEach((child) => children.push(mapLines(child, change)));
+  return block.copy(Fragment.from(children));
 }
 
 /** Top-level blocks that have a Markdown form; empty paragraphs have none. */
@@ -829,8 +967,9 @@ function inlineLeaf(
 }
 
 /**
- * "** bold**" is not bold in Markdown, so whitespace at the edges of
- * emphasis, strong, and strikethrough moves outside them.
+ * "** bold**" is not bold in Markdown, so whitespace and line breaks at the
+ * edges of emphasis, strong, and strikethrough move outside them. So do line
+ * breaks at the edges of a link, where a link of nothing else is not one.
  */
 function moveEdgeWhitespaceOut(
   children: Mdast.PhrasingContent[],
@@ -845,33 +984,57 @@ function moveEdgeWhitespaceOut(
     if (
       child.type !== "emphasis" &&
       child.type !== "strong" &&
-      child.type !== "delete"
+      child.type !== "delete" &&
+      child.type !== "link"
     ) {
       out.push(child);
       continue;
     }
-    const first = child.children[0];
-    const last = child.children[child.children.length - 1];
-    let lead = "";
-    let tail = "";
-    if (first?.type === "text") {
-      lead = /^\s*/.exec(first.value)![0];
-      first.value = first.value.slice(lead.length);
+    const inner = child.children as Mdast.PhrasingContent[];
+    const tail: Mdast.PhrasingContent[] = [];
+    for (let first = inner[0]; first; first = inner[0]) {
+      const [space, rest] = splitSpace(first, "start", child.type);
+      if (space) out.push(space);
+      if (rest) {
+        inner[0] = rest;
+        break;
+      }
+      inner.shift();
     }
-    if (last?.type === "text") {
-      // trimEnd() removes the same characters as /\s*$/, which is
-      // quadratic in a long run of inner whitespace.
-      tail = last.value.slice(last.value.trimEnd().length);
-      last.value = last.value.slice(0, last.value.length - tail.length);
+    for (let last = inner.at(-1); last; last = inner.at(-1)) {
+      const [space, rest] = splitSpace(last, "end", child.type);
+      if (space) tail.unshift(space);
+      if (rest) {
+        inner[inner.length - 1] = rest;
+        break;
+      }
+      inner.pop();
     }
-    child.children = child.children.filter(
-      (c) => c.type !== "text" || c.value,
-    ) as typeof child.children;
-    if (lead) out.push({ type: "text", value: lead });
-    if (child.children.length) out.push(child);
-    if (tail) out.push({ type: "text", value: tail });
+    if (inner.length) out.push(child);
+    out.push(...tail);
   }
   return out;
+}
+
+/** What moves out of one side of an inline node, and what is left of it. */
+function splitSpace(
+  node: Mdast.PhrasingContent,
+  side: "start" | "end",
+  parent: Mdast.PhrasingContent["type"],
+): [Mdast.PhrasingContent | null, Mdast.PhrasingContent | null] {
+  if (node.type === "break") return [node, null];
+  if (node.type !== "text" || parent === "link") return [null, node];
+  const { value } = node;
+  // Not /\s*$/, which is quadratic in a long run of inner whitespace.
+  const rest = side === "start" ? value.trimStart() : value.trimEnd();
+  if (rest === value && value) return [null, node];
+  const length = value.length - rest.length;
+  const space =
+    side === "start" ? value.slice(0, length) : value.slice(rest.length);
+  return [
+    space ? { type: "text", value: space } : null,
+    rest ? { type: "text", value: rest } : null,
+  ];
 }
 
 function blockToMdast(node: PMNode): Mdast.RootContent | null {
@@ -1117,32 +1280,61 @@ function stringify(
   return out.slice(0, end);
 }
 
-/** Whether `text`, read with or without tables, is these blocks. */
-function readsBackAs(
+/** The blocks `text` is read as, or null when reading it takes too long. */
+function readBack(
   text: string,
-  nodes: readonly PMNode[],
+  schema: Schema,
   tables: boolean,
-): boolean {
-  // Reading many cells takes long, and escaping is always right.
-  if (tables && countPipes(text) > MARKDOWN_LIMITS.tablePipes) return false;
-  let blocks: SourceBlock[];
+): PMNode[] | null {
+  if (tables && countPipes(text) > MARKDOWN_LIMITS.tablePipes) return null;
   try {
-    ({ blocks } = parseMarkdown(nodes[0]!.type.schema, text, null, { tables }));
+    const { blocks } = parseMarkdown(schema, text, null, { tables });
+    return blocks.map(({ node }) => node);
   } catch (error) {
     // Plain words such as ">>>>" can look like something nested too deeply.
-    if (error instanceof RichTextError) return false;
+    if (error instanceof RichTextError) return null;
     throw error;
   }
-  return (
-    blocks.length === nodes.length &&
-    blocks.every(({ node }, i) => node.eq(nodes[i]!))
-  );
+}
+
+/**
+ * Writes a block with Markdown's escaping. Some things have no Markdown even
+ * so: "**a.**" is not bold in front of a letter, and a line that starts with
+ * a tag can end the paragraph. A line whose words would change is written
+ * with spaces for its line breaks or without its formatting.
+ */
+function escapedBlock(
+  block: PMNode,
+  form: Pick<MarkdownSnapshot, "style" | "tables">,
+): string {
+  const write = (node: PMNode) => {
+    const tree = blockToMdast(node);
+    return tree ? stringify([tree], form, false) : "";
+  };
+  const keepsWords = (node: PMNode, text: string) => {
+    const read = readBack(text, node.type.schema, form.tables);
+    return !read || wordsOf(read) === wordsOf([node]);
+  };
+  const written = write(block);
+  if (keepsWords(block, written)) return written;
+  const simpler = mapLines(block, (line) => {
+    const oneLine = withWritableBreaks(line, true);
+    const forms = [
+      line,
+      oneLine,
+      withoutFormatting(line),
+      withoutFormatting(oneLine),
+    ];
+    return forms.find((node) => keepsWords(node, write(node))) ?? line;
+  });
+  const rewritten = write(simpler);
+  return keepsWords(simpler, rewritten) ? rewritten : written;
 }
 
 /**
  * Writes changed blocks. Text is first written exactly as typed; if that
  * would read back differently (a literal "*" that would start emphasis, for
- * example), the block is written again with Markdown's escaping. The blocks
+ * example), the block is written again with escapedBlock. The blocks
  * are read back together, and in halves when one of them differs, because
  * starting the parser takes longer than reading a short block.
  */
@@ -1150,17 +1342,24 @@ function freshBlocks(
   nodes: readonly PMNode[],
   form: Pick<MarkdownSnapshot, "style" | "tables" | "hasDefinitions">,
 ): string[] {
-  const trees = nodes.map(blockToMdast);
-  const write = (i: number, minimal: boolean) =>
-    trees[i] ? stringify([trees[i]], form, minimal) : "";
-  if (form.hasDefinitions) return nodes.map((_, i) => write(i, false));
-  const written = nodes.map((_, i) => write(i, true));
+  if (form.hasDefinitions) return nodes.map((node) => escapedBlock(node, form));
+  const written = nodes.map((node) => {
+    const tree = blockToMdast(node);
+    return tree ? stringify([tree], form, true) : "";
+  });
   const check = (from: number, to: number) => {
     if (from >= to) return;
-    const together = written.slice(from, to).join("\n\n");
-    if (readsBackAs(together, nodes.slice(from, to), form.tables)) return;
+    const read = readBack(
+      written.slice(from, to).join("\n\n"),
+      nodes[from]!.type.schema,
+      form.tables,
+    );
+    const same =
+      read?.length === to - from &&
+      read.every((node, i) => node.eq(withPlainBreaks(nodes[from + i]!)));
+    if (same) return;
     if (to - from === 1) {
-      written[from] = write(from, false);
+      written[from] = escapedBlock(nodes[from]!, form);
       return;
     }
     const middle = (from + to) >> 1;
@@ -1198,7 +1397,7 @@ const blockKey = (node: PMNode) =>
 function blockKeys(blocks: readonly SourceBlock[]): BlockKeys {
   let found = keysOfBlocks.get(blocks);
   if (!found) {
-    const keys = blocks.map(({ node }) => blockKey(node));
+    const keys = blocks.map(({ node }) => blockKey(writable(node)));
     const first = new Map<string, SourceBlock>();
     keys.forEach((key, i) => {
       if (!first.has(key)) first.set(key, blocks[i]!);
@@ -1217,7 +1416,8 @@ function sourceElsewhere(
   const key = blockKey(node);
   for (const { source, blocks } of elsewhere) {
     const block = blockKeys(blocks).first.get(key);
-    if (block?.node.eq(node)) return source.slice(block.start, block.end);
+    if (block && writable(block.node).eq(node))
+      return source.slice(block.start, block.end);
   }
   return null;
 }
@@ -1286,7 +1486,9 @@ function writeBlocks(
   elsewhere: readonly MarkdownSnapshot[],
 ): string {
   if (isDocumentDeeper(doc, MARKDOWN_LIMITS.nesting)) throw tooDeep();
-  const children = contentBlocks(doc);
+  const children = contentBlocks(doc)
+    .map(writable)
+    .filter((child) => !isEmptyParagraph(child));
   const {
     style = DEFAULT_STYLE,
     tables = true,
@@ -1308,7 +1510,8 @@ function writeBlocks(
     matchSame({
       before: blocks.length,
       after: children.length,
-      same: (block, child) => sameBlock(blocks[block]!.node, children[child]!),
+      same: (block, child) =>
+        sameBlock(writable(blocks[block]!.node), children[child]!),
       beforeKey: (block) => blockKeys(blocks).keys[block]!,
       afterKey: (child) => blockKey(children[child]!),
       weight: (key) => key.length,

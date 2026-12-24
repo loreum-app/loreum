@@ -212,3 +212,18 @@ it("says so when a change can't be saved, until it is undone", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(editor.state.doc.textContent).toBe("One");
 });
+
+it("keeps a line break at the end of the text until words follow it", async () => {
+  const { editor, onChange } = await openEditor("One");
+  const report = async (edit: () => void) => {
+    await act(async () => edit());
+    return (onChange.mock.lastCall as [string] | undefined)?.[0];
+  };
+  await report(() => editor.commands.insertContentAt(4, " two"));
+  await report(() => editor.commands.setTextSelection(8));
+  expect(await report(() => editor.commands.setHardBreak())).toBe("One two");
+  expect(editor.state.doc.firstChild!.lastChild!.type.name).toBe("hardBreak");
+  expect(await report(() => editor.commands.insertContent("more"))).toBe(
+    "One two\\\nmore",
+  );
+});
