@@ -381,6 +381,7 @@ note and needs a maintenance window.
   without an error. After a rollback, run a full export of each world that is
   backed up incrementally, and use its cursor from then on.
 
+- **0.16.4:** No migrations, environment variables, or backfills.
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no

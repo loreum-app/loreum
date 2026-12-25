@@ -200,6 +200,7 @@ export function HistorySection({
       </div>
 
       <UndoPreviewDialog
+        projectSlug={projectSlug}
         entry={previewEntry}
         open={previewEntry !== null}
         onOpenChange={(isOpen) => !isOpen && setPreviewEntry(null)}
@@ -211,7 +212,8 @@ export function HistorySection({
         projectSlug={projectSlug}
         entry={restoreEntry}
         onClose={() => setRestoreEntry(null)}
-        onRestored={() => {
+        onRestored={(unshared) => {
+          setNotices(unshared);
           setRefreshKey((k) => k + 1);
           onUndone?.();
         }}

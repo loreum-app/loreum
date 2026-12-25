@@ -124,10 +124,19 @@ export interface HistoryEntry {
 
 /** POST /projects/:slug/history/:id/undo: the new entry. */
 export interface UndoneEntry extends HistoryEntry {
-  /**
-   * One sentence for each thing the undo of a delete didn't share with players
-   * again.
-   */
+  /** One sentence for each thing the undo didn't share with players again. */
+  notices: string[];
+}
+
+/** GET /projects/:slug/history/:id/undo: what undoing the entry would do now. */
+export interface UndoPreview {
+  /** What the undo would stop sharing with players, one sentence each. */
+  notices: string[];
+}
+
+/** POST /projects/:slug/history/:id/restore: the new entry. */
+export interface RestoredEntry extends HistoryEntry {
+  /** One sentence for each kind of secret section now shared with nobody. */
   notices: string[];
 }
 
@@ -136,11 +145,9 @@ export interface UndoneEntry extends HistoryEntry {
  * now to the record's secret sections and to who can read their words.
  */
 export interface RestorePreview {
+  /** What the restore would stop sharing with players, as an undo says it. */
+  notices: string[];
   sections: {
-    /** Get the words they had then, and are shared with nobody. */
-    reworded: number;
-    /** Were deleted since, and come back shared with nobody. */
-    returning: number;
     /** Were added since, and are deleted. */
     removed: number;
     /** Stay in the text, because the version had them in another text. */

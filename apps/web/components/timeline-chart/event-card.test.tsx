@@ -495,6 +495,7 @@ function EditorHarness() {
       <button disabled={!editing.canUndo} onClick={editing.undo}>
         Undo
       </button>
+      {editing.notice && <p role="status">{editing.notice.message}</p>}
     </>
   );
 }
@@ -698,6 +699,7 @@ describe("EventCard with the timeline editor", () => {
     expect(undo).toBeEnabled();
 
     vi.mocked(api).mockClear();
+    vi.mocked(api).mockResolvedValueOnce({ notices: ["Shared with nobody."] });
     await act(async () => {
       fireEvent.click(undo);
     });
@@ -706,6 +708,7 @@ describe("EventCard with the timeline editor", () => {
       ["/projects/reach/history/history-1/undo", { method: "POST" }],
     ]);
     expect(undo).toBeDisabled();
+    expect(screen.getByText("Undone. Shared with nobody.")).toBeInTheDocument();
   });
 });
 

@@ -132,6 +132,11 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
     where: { entityId },
     select: { id: true, secret: true },
   });
+  // The player reads these names as still running, since the story cutoff
+  // hides when they end. Sent back like that, they keep the stored end.
+  const readsAsOpen = visibility.hidden?.openNames;
+  const endOf = (id: string, end: unknown) =>
+    end === null && readsAsOpen?.has(id) ? undefined : end;
   const seen = new Set(
     stored.filter((row) => visibility.shows(row)).map((row) => row.id),
   );
@@ -154,6 +159,11 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
       assertNoAuthorFields(change);
     }
     for (const id of patch.remove ?? []) assertSeen(id);
+    const update = patch.update?.map((change) => ({
+      ...change,
+      end: endOf(change.id, change.end),
+    }));
+    dto = { ...dto, namesPatch: { ...patch, update } };
   }
   if (dto.names === undefined) return dto;
 
@@ -175,7 +185,7 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
               id,
               ...change,
               start: change.start ?? null,
-              end: change.end ?? null,
+              end: endOf(id, change.end ?? null),
             },
           ],
     ),

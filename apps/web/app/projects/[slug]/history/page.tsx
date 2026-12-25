@@ -230,6 +230,7 @@ export default function HistoryPage() {
         </>
       )}
       <UndoPreviewDialog
+        projectSlug={params.slug}
         entry={previewEntry}
         open={!!previewEntry}
         onOpenChange={(open) => {
@@ -245,7 +246,10 @@ export default function HistoryPage() {
         projectSlug={params.slug}
         entry={restoreEntry}
         onClose={() => setRestoreEntry(null)}
-        onRestored={() => setRefreshKey((k) => k + 1)}
+        onRestored={(unshared) => {
+          setNotices(unshared);
+          setRefreshKey((k) => k + 1);
+        }}
       />
     </div>
   );

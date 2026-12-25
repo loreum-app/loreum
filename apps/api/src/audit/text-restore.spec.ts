@@ -83,9 +83,8 @@ describe("Restoring an older version of a text (integration)", () => {
     (await previewOf(entryId).expect(200)).body;
   /** A preview with these counts of sections, and nothing else to tell. */
   const effects = (sections: object, more: object = {}) => ({
+    notices: [],
     sections: {
-      reworded: 0,
-      returning: 0,
       removed: 0,
       staying: 0,
       ...sections,
@@ -344,7 +343,7 @@ describe("Restoring an older version of a text (integration)", () => {
       expect(await prisma.knowledgeGrant.count()).toBe(0);
     });
 
-    it("removes a section added since, and an undo brings it back with who knows it", async () => {
+    it("removes a section added since, and an undo brings it back shared with nobody", async () => {
       const version = await withHeir();
       await saveTides({
         content: text("Open.", marker("heir"), marker("map")),
@@ -362,7 +361,7 @@ describe("Restoring an older version of a text (integration)", () => {
         id("heir"),
         id("map"),
       ]);
-      expect(await prisma.knowledgeGrant.count()).toBe(1);
+      expect(await prisma.knowledgeGrant.count()).toBe(0);
     });
 
     it("finds the words of a version that was undone and written over", async () => {
@@ -458,8 +457,20 @@ describe("Restoring an older version of a text (integration)", () => {
           { id: id("map"), field: "content", body: "The map." },
         ],
       });
+      expect(await preview(version.id)).toEqual(effects({ removed: 1 }));
+
+      await prisma.knowledgeGrant.create({
+        data: { projectId, sectionId: id("heir"), audience: "ALL_PLAYERS" },
+      });
       expect(await preview(version.id)).toEqual(
-        effects({ reworded: 1, removed: 1 }),
+        effects(
+          { removed: 1 },
+          {
+            notices: [
+              "This section gets its earlier words back and will be shared with nobody until you share it again.",
+            ],
+          },
+        ),
       );
 
       await saveTides({
@@ -469,7 +480,16 @@ describe("Restoring an older version of a text (integration)", () => {
           { id: id("map"), field: "content", body: "The map." },
         ],
       });
-      expect(await preview(version.id)).toEqual(effects({ returning: 1 }));
+      expect(await preview(version.id)).toEqual(
+        effects(
+          {},
+          {
+            notices: [
+              "This section comes back and will be shared with nobody until you share it again.",
+            ],
+          },
+        ),
+      );
       expect(await storedTides()).toBe("Open.");
     });
 
@@ -484,7 +504,7 @@ describe("Restoring an older version of a text (integration)", () => {
       });
 
       expect(await preview(version!.id)).toEqual(
-        effects({ reworded: 1 }, { exposed: ["Vela betrayed Kael."] }),
+        effects({}, { exposed: ["Vela betrayed Kael."] }),
       );
     });
 
@@ -745,7 +765,7 @@ describe("Restoring an older version of a text (integration)", () => {
       };
       const reword = (body: string) => saveTides({ sections: [heir(body)] });
 
-      it("shares a section with nobody once its words change, until the restore is undone", async () => {
+      it("shares a section with nobody once its words change, also after the restore is undone", async () => {
         const version = await withHeir();
         await reword("There is an heir.");
         await share({ audience: "MEMBER", memberId: mira.memberId });
@@ -753,12 +773,29 @@ describe("Restoring an older version of a text (integration)", () => {
 
         const restored = await restore(version.id).expect(200);
 
+        expect(restored.body.notices).toEqual([
+          'A secret section of the lore article "Tides" got its earlier words back and is shared with nobody until you share it again.',
+        ]);
         expect(await read()).not.toContain("heir");
         expect(await prisma.knowledgeGrant.count()).toBe(0);
         await api(dana, "post", `/history/${restored.body.id}/undo`).expect(
           200,
         );
-        expect(await read()).toContain("There is an heir.");
+        expect(await storedSections()).toEqual([heir("There is an heir.")]);
+        expect(await read()).not.toContain("heir");
+      });
+
+      it("keeps the words an undo replaced while it stops sharing the section", async () => {
+        await reword("There is an heir.");
+        const [version] = await historyOf(tides);
+        await share({ audience: "ALL_PLAYERS" });
+        await api(dana, "post", `/history/${version!.id}/undo`).expect(200);
+        expect(await read()).not.toContain("heir");
+
+        await restore(version!.id).expect(200);
+
+        expect(await storedSections()).toEqual([heir("There is an heir.")]);
+        expect(await read()).not.toContain("heir");
       });
 
       it("keeps sharing a section whose words don't change", async () => {

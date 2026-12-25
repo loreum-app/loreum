@@ -51,20 +51,16 @@ const RESTORE = "/projects/saltmere/history/entry1/restore";
 let restore: () => Promise<unknown>;
 let preview: () => Promise<unknown>;
 
-const sections = (
-  reworded: number,
-  returning: number,
-  removed: number,
-  staying = 0,
-) => ({
-  sections: { reworded, returning, removed, staying },
+const sections = (removed: number, staying = 0) => ({
+  notices: [] as string[],
+  sections: { removed, staying },
   otherTexts: [] as { field: string; label: string }[],
   exposed: [] as string[],
 });
 
 beforeEach(() => {
-  restore = async () => entry;
-  preview = async () => sections(0, 0, 0);
+  restore = async () => ({ ...entry, id: "restored", notices: [] });
+  preview = async () => sections(0);
   vi.mocked(api)
     .mockReset()
     .mockImplementation(async (path, init) => {
@@ -135,25 +131,24 @@ it("keeps the dialog open with the reason when the version can't be restored", a
   expect(dialog).toBeInTheDocument();
 });
 
-it("says what happens to each secret section before it can be confirmed", async () => {
+it("says what happens to the secret sections before it can be confirmed", async () => {
+  const notice =
+    "This section gets its earlier words back and will be shared with nobody until you share it again.";
   let answer!: (value: unknown) => void;
   preview = () => new Promise((resolve) => (answer = resolve));
   const dialog = await openDialog();
   expect(restoreButton(dialog)).toBeDisabled();
 
-  answer(sections(2, 1, 1));
+  answer({ ...sections(1), notices: [notice] });
 
   await waitFor(() => expect(restoreButton(dialog)).toBeEnabled());
+  expect(dialog).toHaveTextContent(notice);
   const list = within(dialog).getByRole("list", { name: "Secret sections" });
   expect(
     within(list)
       .getAllByRole("listitem")
       .map((item) => item.textContent),
-  ).toEqual([
-    "2 secret sections get their earlier words back and will be shared with nobody.",
-    "1 secret section deleted since then comes back, shared with nobody.",
-    "1 secret section added since then is removed from the text.",
-  ]);
+  ).toEqual(["1 secret section added since then is removed from the text."]);
 });
 
 it("says nothing about secret sections when the restore changes none", async () => {
@@ -179,7 +174,7 @@ it("doesn't offer to restore a version the server says it can't", async () => {
 
 it("names another text that changes too, and a section that stays", async () => {
   preview = async () => ({
-    ...sections(0, 0, 0, 1),
+    ...sections(0, 1),
     otherTexts: [{ field: "backstory", label: "Backstory" }],
   });
   const dialog = await openDialog();
@@ -199,7 +194,7 @@ it("names another text that changes too, and a section that stays", async () => 
 
 it("warns about each passage that is secret now and would be open again", async () => {
   preview = async () => ({
-    ...sections(0, 0, 0),
+    ...sections(0),
     exposed: ["Vela betrayed Kael."],
   });
   const dialog = await openDialog();
@@ -214,23 +209,12 @@ it("warns about each passage that is secret now and would be open again", async 
   expect(restoreButton(dialog)).toBeEnabled();
 });
 
-it("says after an undo what wasn't shared again, until dismissed", async () => {
-  const notice = 'Not shared again: the lore article "The Betrayal".';
-  vi.mocked(api).mockImplementation(async (path) =>
-    path === "/projects/saltmere/history/entry1/undo"
-      ? { ...entry, id: "undo", notices: [notice] }
-      : { entries: [entry], total: 1 },
-  );
-  render(
-    <HistorySection
-      projectSlug="saltmere"
-      targetModel="LoreArticle"
-      targetId="tides"
-    />,
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Confirm undo" }));
+it("says after a restore what is shared with nobody, until dismissed", async () => {
+  const notice =
+    'A secret section of the lore article "Tides" got its earlier words back and is shared with nobody until you share it again.';
+  restore = async () => ({ ...entry, id: "restored", notices: [notice] });
+
+  await confirm(await openDialog());
 
   expect(await screen.findByText(notice)).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
