@@ -337,6 +337,57 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.17.0, deploying it:** No maintenance window and no backfills. The
+  entries below describe the migrations. The release needs Node 22.19 or later
+  (0.16 needed 22.12); check `node --version` as the user that runs PM2.
+
+  1. Run the deploy with the 0.17.0 copy of the script. The installed one comes
+     from the live release and doesn't build `packages/rich-text`, so the build
+     would fail, with the live slot still serving.
+
+     ```sh
+     git -C /opt/loreum fetch --tags
+     git -C /opt/loreum show v0.17.0:ops/deploy/loreum-deploy > /tmp/loreum-deploy-0.17.0
+     bash /tmp/loreum-deploy-0.17.0 deploy v0.17.0
+     ```
+
+     Leave `CO_EDITING_ENABLED` unset. Later deploys and rollbacks use the
+     installed `loreum-deploy` again.
+
+  2. Before you turn co-editing on, check that `loreum-deploy status` shows the
+     old slot's workers paused, and that `DATABASE_POOL_SIZE` is unset or at
+     least 10: open texts use up to 6 of those connections. Both slots together
+     open up to twice the pool size plus 6, which must stay below Postgres's
+     `max_connections`.
+
+  3. Set `CO_EDITING_ENABLED=true` in `/opt/loreum-shared/env/api.env`, and
+     apply it with `loreum-deploy deploy v0.17.0`. This deploy replaces the
+     0.16 build in the idle slot, so from then on going back to 0.16 takes a
+     deploy of its tag, and `loreum-deploy rollback` goes to 0.17.0 without
+     co-editing.
+
+  4. Check the socket through the public address, as two authors in two
+     browsers with the same scene open. In the browser's developer tools, the
+     Network tab lists the socket as `/v1/collab`:
+     - The address starts with `wss://`, the status is 101, and each author sees
+       the other's typing.
+     - The same socket is still open after both have left the text alone for
+       three minutes. Cloudflare closes a socket that carries nothing for 100
+       seconds; the API sends a ping every 20 seconds to prevent that.
+     - Remove one author from the world. Their socket closes with code 4403,
+       and their page says that they can't edit the text any more.
+     - Leave the scene open in one tab, type in it, and run the deploy of step 3
+       again. About 45 seconds after the switch the socket closes with code
+       1012, the page connects again by itself, and the text goes on to `Saved`
+       with nothing missing. `/v1/health` on the old slot's own port shows
+       `coEditing` as `closed`. Both slots now have co-editing on.
+
+  To turn co-editing off, set `CO_EDITING_ENABLED=false` and run
+  `loreum-deploy deploy v0.17.0`. The old slot stores the open texts before it
+  closes their sockets, and open pages change to the form with `Save` by
+  themselves. In an emergency, `pm2 restart loreum-api-<slot> --update-env`
+  does the same at once and drops requests for up to a minute.
+
 - **0.17.0, shared documents:** Two expand-only migrations and no maintenance
   window. `20270217000000_text_documents` adds the `text_documents` table.
   `20270218000000_removed_sections` adds `removed_sections` and replaces two
@@ -346,8 +397,7 @@ note and needs a maintenance window.
   `pnpm --filter api exec prisma migrate resolve --rolled-back <its name>`
   and then the migrations again.
 
-  Leave `CO_EDITING_ENABLED` unset for the deploy, and turn it on once 0.16 has
-  drained. While it is off, nothing reads or writes the table except the daily
+  While `CO_EDITING_ENABLED` is off, nothing reads or writes the table except the daily
   cleanup, and texts are saved as before. The Roadmap and Compare pages list
   live editing as available from the deploy on, so don't leave a long gap.
 
