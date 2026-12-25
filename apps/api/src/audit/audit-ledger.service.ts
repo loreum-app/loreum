@@ -98,6 +98,7 @@ import {
   compactForStorage,
   deleteCreated,
   existingRecords,
+  addedKeys,
   differsOnlyInText,
   expandStored,
   isOutlineModel,
@@ -126,6 +127,14 @@ import {
   viewOf,
 } from "./record-snapshot";
 import { RecordChanges } from "./record-changes";
+import {
+  hasAllRows,
+  markHistoryIncomplete,
+  type ReplacedRows,
+  rowsOfChange,
+  rowsOfUndo,
+  UNKNOWN_ROWS,
+} from "./history-rows";
 import { canHaveSittings, isOpenSitting } from "./sittings";
 import { textsOfVersion } from "./version-texts";
 import { inBatches, inRewriteBatches } from "../prisma/batches";
@@ -673,6 +682,7 @@ export class AuditLedgerService {
             });
           }
         }
+        if (!audit) await markHistoryIncomplete(tx, [input.projectId]);
         if (input.operation !== "DELETE" && isSourceModel(input.model)) {
           await reindexSource(tx, input.projectId, input.model, input.targetId);
         }
@@ -711,6 +721,8 @@ export class AuditLedgerService {
           for (const [key, id] of ids) recordedEntries.set(key, id);
           touchedProjects.add(projectId);
           if (batch) batch.entries += targets.length;
+        } else {
+          await markHistoryIncomplete(tx, [projectId]);
         }
         await reindexAll(tx, projectId, targets);
       },
@@ -1931,8 +1943,20 @@ export class AuditLedgerService {
       throw err;
     }
     if (!retained) return 0;
-    const { count: pruned } = await this.prisma.ledgerEntry.deleteMany({
-      where: { projectId, NOT: retained },
+    const where = { projectId, NOT: retained };
+    const pruned = await this.prisma.$transaction(async (tx) => {
+      const { _max: newest } = await tx.ledgerEntry.aggregate({
+        where,
+        _max: { sequence: true },
+      });
+      if (newest.sequence === null) return 0;
+      // A sitting that is kept can be older than entries that are deleted, so
+      // the oldest entry left doesn't show from when the history has no gap.
+      await tx.$executeRaw`
+        UPDATE "projects" SET "historyCompleteFrom" =
+          GREATEST("historyCompleteFrom", ${newest.sequence})
+         WHERE "id" = ${projectId}`;
+      return (await tx.ledgerEntry.deleteMany({ where })).count;
     });
     if (pruned > 0) {
       this.logger.log(
@@ -2045,13 +2069,29 @@ function restoreDataFor(
       expectedRows: after?.rows ?? {},
     } as unknown as Prisma.InputJsonValue;
   }
-  const restore =
-    operation === "UPDATE" ? changedRowsOnly(before, after) : before;
-  return compactForStorage(
-    restore,
+  return storedBefore(
+    before,
     beforeView,
     operation === "UPDATE" ? after : null,
   ) as unknown as Prisma.InputJsonValue;
+}
+
+/**
+ * A record as a change found it, in stored form: what the change left alone is
+ * left out. `after` is null when the change removed the record.
+ */
+function storedBefore(
+  before: RecordSnapshot,
+  beforeView: Record<string, unknown> | null,
+  after: RecordSnapshot | null,
+): StoredRestore {
+  // Kept in the entry's replacedRows (see rowsOfChange).
+  const { linkedRows: _, ...snapshot } = before;
+  return compactForStorage(
+    after ? changedRowsOnly(snapshot, after) : snapshot,
+    beforeView,
+    after,
+  );
 }
 
 function json(
@@ -2077,6 +2117,7 @@ function entryData(
     beforeData: json(beforeView),
     afterData: json(afterView),
     restoreData: restoreDataFor(input.operation, before, beforeView, after),
+    ...rowsOfChange(input.operation, before, after),
     reversible:
       isReversible(input.model, input.operation) &&
       (input.operation === "CREATE" || before !== null),
@@ -2137,7 +2178,13 @@ export interface UndoingPlayer {
 }
 
 /** What the history never shows of an entry. */
-const ENTRY_OMIT = { restoreData: true, sittingOpenedAt: true } as const;
+const ENTRY_OMIT = {
+  restoreData: true,
+  sittingOpenedAt: true,
+  replacedRows: true,
+  rowsVersion: true,
+  restoreId: true,
+} as const;
 
 /** What describe reads of an entry besides what describeEntry does. */
 interface ListedEntry {
@@ -2221,6 +2268,7 @@ async function extendSitting(
       targetId: input.targetId,
     },
     orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+    omit: { rowsVersion: false, rowsXactId: false, xactId: false },
   });
   if (!newest || !isOpenSitting(newest, save.now)) {
     return null;
@@ -2228,6 +2276,7 @@ async function extendSitting(
   const [beforeView, afterView] = updateViews(save.before, save.after);
   if (!sameView(newest.afterData, beforeView)) return null;
   const original = stateBefore(restoreOf(newest)!, save.before);
+  const transactionId = await currentTransactionId(tx);
   const { count } = await tx.ledgerEntry.updateMany({
     where: { id: newest.id },
     data: {
@@ -2243,7 +2292,13 @@ async function extendSitting(
         ...save.writers,
       ]),
       lastChangedAt: save.now,
-      xactId: await currentTransactionId(tx),
+      xactId: transactionId,
+      ...(hasAllRows(newest)
+        ? {
+            ...rowsOfChange("UPDATE", original, save.after),
+            rowsXactId: transactionId,
+          }
+        : UNKNOWN_ROWS),
     },
   });
   // Zero when retention deleted the entry just now.
@@ -2596,7 +2651,7 @@ async function reverseTextChanges(
         ...undoData(entries[index]!, actor),
         beforeData: json(beforeView),
         afterData: json(afterView),
-        ...replacedSections(current[index]!, restored[index]!),
+        ...undoneRows(current[index]!, beforeView, restored[index]!),
       };
     }),
     select: { id: true, undoOfEntryId: true },
@@ -2630,17 +2685,32 @@ function undoData(entry: EntryRow, actor: AuditContext) {
   };
 }
 
-/** An undo's restore data: the secret sections it replaced, if any. */
-function replacedSections(
+/**
+ * What an undo's entry stores about the rows it changed: its restore data, the
+ * secret sections it replaced, and everything else in replacedRows. `others`
+ * is what it changed besides the record it found.
+ */
+function undoneRows(
   before: RecordSnapshot | null,
+  beforeView: Record<string, unknown> | null,
   after: RecordSnapshot | null,
+  others: Pick<ReplacedRows, "rows" | "added"> = {},
 ) {
   const replaced = sectionsReplaced(before, after);
-  return (
-    replaced && {
-      restoreData: replaced as unknown as Prisma.InputJsonValue,
-    }
+  const stored = rowsOfUndo(
+    {
+      ...(before && { record: storedBefore(before, beforeView, after) }),
+      ...(before && after && { added: addedKeys(before, after) }),
+      ...others,
+    },
+    replaced,
   );
+  return {
+    ...stored,
+    ...(replaced && {
+      restoreData: replaced as unknown as Prisma.InputJsonValue,
+    }),
+  };
 }
 
 /**
@@ -2671,6 +2741,7 @@ async function reverseEntry(tx: Tx, entry: PlacedEntry, actor: AuditContext) {
 
   const restore = restoreOf(entry);
   let notices: string[] = [];
+  let others: Pick<ReplacedRows, "rows" | "added"> | undefined;
   switch (entry.operation) {
     case "CREATE":
       await deleteCreated(tx, current);
@@ -2687,7 +2758,7 @@ async function reverseEntry(tx: Tx, entry: PlacedEntry, actor: AuditContext) {
       }
       break;
     case "DELETE":
-      notices = await restoreDeleted(tx, entry, restore!);
+      ({ notices, ...others } = await restoreDeleted(tx, entry, restore!));
       break;
   }
   await assertRestoredMembershipsDontOverlap(
@@ -2710,7 +2781,9 @@ async function reverseEntry(tx: Tx, entry: PlacedEntry, actor: AuditContext) {
     data: {
       beforeData: json(beforeView),
       afterData: json(afterView),
-      ...replacedSections(current, restored),
+      ...undoneRows(current, beforeView, restored, others),
+      // Its undo also replaces memberships, which have a history of their own.
+      ...(isLegacyMembershipEdit(entry, restore) && UNKNOWN_ROWS),
     },
     omit: ENTRY_OMIT,
   });

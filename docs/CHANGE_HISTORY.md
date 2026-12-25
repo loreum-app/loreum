@@ -84,6 +84,14 @@ Everything a user can create or edit inside a world: `Entity` and its extensions
 
 **Not logged:** credentials (`ApiKey`, OAuth tables), billing, and account data. Deleting a project is not revertable, and its history goes with it.
 
+### What an entry holds for a restore
+
+An entry written since `rowsVersion` was added holds every row its change replaced: in `restoreData` what an undo writes back, and in `replacedRows` the keys of the rows it added, the rows of other records it changed, and, for an undo, the record as the undo found it. `reversedRows` in `apps/api/src/audit/history-rows.ts` reads them. No route returns these columns.
+
+- An entry is complete when it has a known `rowsVersion` and its `rowsXactId` equals its `xactId`. An earlier release writes neither, and its extension of a sitting makes the two transaction ids differ.
+- A write to recorded rows that adds no entry calls `markHistoryIncomplete` in its transaction. It raises `projects.historyCompleteFrom`, the last `sequence` that a restore can't go behind. Retention raises it too.
+- Every test checks this. Triggers in the test database note each changed row, and `apps/api/src/test/history-coverage.ts` fails the test when an entry doesn't hold a row that its transaction changed, or when a request changed a recorded row without an entry. A new table must be recorded, or listed in `unrecorded-tables.ts` with the reason.
+
 ## Write path
 
 A `ChangeLogService` records changes inside the same Prisma transaction as the write. Every domain service uses it, so REST controllers and MCP tools share one path:

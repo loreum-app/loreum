@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from "../../generated/prisma/client";
+import { markHistoryIncomplete } from "../audit/history-rows";
 import {
   generateUniqueProjectSlug,
   generateUniqueSlug,
@@ -189,6 +190,7 @@ export async function backfillSlugs(
       await prisma.$transaction(
         async (tx) => {
           const rows = await rowsOf(tx, table);
+          const changed = new Set<string>();
           for (const row of rows) {
             if (!needsNewSlug(row, options.includeAccented)) continue;
             const to =
@@ -203,6 +205,7 @@ export async function backfillSlugs(
                   );
             if (to === row.slug) continue;
             await writeSlug(tx, table, row.id, to);
+            changed.add(row.projectId ?? row.id);
             tableChanges.push({
               table,
               id: row.id,
@@ -212,6 +215,7 @@ export async function backfillSlugs(
               to,
             });
           }
+          await markHistoryIncomplete(tx, changed);
           if (!options.apply) throw new DryRunRollback();
         },
         { timeout: 120_000 },

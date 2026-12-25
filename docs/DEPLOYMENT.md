@@ -337,6 +337,26 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **Unreleased, complete history:** An expand-only migration and no
+  maintenance window. `20270402000000_complete_history` adds `replacedRows`,
+  `rowsVersion`, `rowsXactId`, and `restoreId` to `ledger_entries` and
+  `historyCompleteFrom` and `restoringUntil` to `projects`, without rewriting
+  either table. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270402000000_complete_history`
+  and then the migrations again.
+
+  The columns prepare restoring a world to an earlier moment. History written
+  by an earlier release, during the deploy or after a rollback, is marked as
+  incomplete by itself. After a rollback, once this release runs again, also
+  mark what that release may have deleted or changed without a history entry:
+
+  ```sql
+  UPDATE "projects" SET "historyCompleteFrom" =
+    (SELECT "last_value" FROM "ledger_entries_sequence_seq");
+  ```
+
 - **Unreleased, workspace search:** Expand-only migrations and no maintenance
   window. The first migration creates the `pg_trgm` and `btree_gin`
   extensions, which a database role may do when it has `CREATE` on the

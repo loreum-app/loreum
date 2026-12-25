@@ -2,6 +2,7 @@ import { readFileSync } from "fs";
 import path from "path";
 import { config } from "dotenv";
 import { PrismaClient } from "../generated/prisma/client";
+import { markHistoryIncomplete } from "../src/audit/history-rows";
 import { createPgAdapter } from "../src/prisma/pg-adapter";
 
 config();
@@ -26,7 +27,18 @@ async function main() {
     adapter: createPgAdapter({ connectionString: process.env.DATABASE_URL }),
   });
   try {
-    const updated = await prisma.$executeRawUnsafe(BACKFILL);
+    const updated = await prisma.$transaction(async (tx) => {
+      const count = await tx.$executeRawUnsafe(BACKFILL);
+      // The statement doesn't say which worlds it changed.
+      if (count) {
+        const worlds = await tx.project.findMany({ select: { id: true } });
+        await markHistoryIncomplete(
+          tx,
+          worlds.map(({ id }) => id),
+        );
+      }
+      return count;
+    });
     console.log(`Set the location of ${updated} events.`);
   } finally {
     await prisma.$disconnect();

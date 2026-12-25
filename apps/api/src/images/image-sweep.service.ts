@@ -135,7 +135,7 @@ async function isMentioned(
   const rows = await tx.$queryRaw<{ mentioned: boolean }[]>(Prisma.sql`
     SELECT (
       EXISTS (SELECT 1 FROM "ledger_entries" l WHERE l."projectId" = ${projectId}
-        AND (l."restoreData"::text LIKE ${pattern} OR l."beforeData"::text LIKE ${pattern} OR l."afterData"::text LIKE ${pattern}))
+        AND (l."restoreData"::text LIKE ${pattern} OR l."beforeData"::text LIKE ${pattern} OR l."afterData"::text LIKE ${pattern} OR l."replacedRows"::text LIKE ${pattern}))
       OR EXISTS (SELECT 1 FROM "projects" t WHERE t."id" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "style_guides" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})
       OR EXISTS (SELECT 1 FROM "entities" t WHERE t."projectId" = ${projectId} AND t::text LIKE ${pattern})

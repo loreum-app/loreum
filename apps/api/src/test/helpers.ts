@@ -29,6 +29,7 @@ import { ErrorReportingFilter } from "../common/filters/error-reporting.filter";
 import { HttpAdapterHost } from "@nestjs/core";
 import { shouldRerunTransaction } from "../common/database-conflicts";
 import { assertTestDatabase } from "./db-guard";
+import { checkHistoryCoverage, noteRequest } from "./history-coverage";
 import { IMAGE_STORAGE, ImageStorage } from "../images/image-storage";
 import { InMemoryImageStorage } from "./in-memory-image-storage";
 
@@ -58,6 +59,7 @@ export async function createTestApp(options?: {
   const module = await (options?.override?.(builder) ?? builder).compile();
 
   const app = module.createNestApplication<NestExpressApplication>();
+  app.use(noteRequest);
   installClientIp(app, app.get(AppConfig).trustedProxies);
 
   app.setGlobalPrefix("v1", {
@@ -177,6 +179,7 @@ export async function giveSubscription(
  */
 export async function cleanDatabase(prisma: PrismaService) {
   assertTestDatabase();
+  await checkHistoryCoverage();
   for (let left = 4; ; left--) {
     try {
       return await truncateTables(prisma);

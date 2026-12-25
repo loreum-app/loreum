@@ -380,6 +380,14 @@ model Project {
   /// PlanLimitsService); every write to the world is refused while it is set.
   readOnlySince DateTime?
 
+  /// The newest history entry that a change without an entry may have followed,
+  /// or that was deleted, as a `sequence`. The world can only be restored by
+  /// reversing entries after it. Null when there is none.
+  historyCompleteFrom BigInt?
+  /// While this is in the future, the world is being restored to an earlier
+  /// moment and takes no changes.
+  restoringUntil      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1966,6 +1974,21 @@ model LedgerEntry {
   /// Everyone whose changes a sitting holds, each once, actorUserId included.
   /// Empty on every other entry, whose one author is actorUserId.
   contributorUserIds String[]  @default([])
+
+  /// Rows the change replaced or added that restoreData doesn't name, for
+  /// restoring a world to an earlier moment (see audit/history-rows.ts). For
+  /// authors only, like restoreData.
+  replacedRows Json?
+  /// Which recorded tables and columns the entry covers. Null when it doesn't
+  /// hold every row its change replaced, as in entries of releases before
+  /// the column.
+  rowsVersion  Int?
+  /// The transaction that last wrote replacedRows. It differs from xactId when
+  /// a release that doesn't know the column extended the entry since.
+  rowsXactId   BigInt? @default(dbgenerated("((pg_current_xact_id())::text)::bigint"))
+  /// The restore of the world that wrote the entry. Its entries count as one
+  /// in the plan's history limit and are deleted together.
+  restoreId    String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 

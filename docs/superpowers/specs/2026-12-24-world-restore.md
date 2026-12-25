@@ -14,15 +14,15 @@ Status: design. Roadmap item: "Point-in-time restore". Read against the 0.17.0 b
 
 ### In place or into a new world
 
-|                                      | In place                                      | New world                                                                                               |
-| ------------------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Working out the state at the moment  | Needed                                        | Needed, the same work                                                                                   |
-| Record ids                           | Kept                                          | New ones for every record, also inside grants, quest conditions, sheets, dates and `image:<id>` in text |
-| Members, comments, notes, characters | Kept                                          | Lost, or a second copying feature                                                                       |
-| Images                               | Kept, no extra quota                          | Files copied, or shared between worlds, which the image access checks and the sweep don't support       |
-| Plans                                | No effect                                     | Free allows one world, so its authors couldn't use it once billing is on                                |
-| Risk                                 | The current world changes; undo has to work   | The current world is untouched                                                                          |
-| What the restore must pause          | Writes, for the time the changes are written  | Nothing                                                                                                 |
+|                                      | In place                                     | New world                                                                                               |
+| ------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Working out the state at the moment  | Needed                                       | Needed, the same work                                                                                   |
+| Record ids                           | Kept                                         | New ones for every record, also inside grants, quest conditions, sheets, dates and `image:<id>` in text |
+| Members, comments, notes, characters | Kept                                         | Lost, or a second copying feature                                                                       |
+| Images                               | Kept, no extra quota                         | Files copied, or shared between worlds, which the image access checks and the sweep don't support       |
+| Plans                                | No effect                                    | Free allows one world, so its authors couldn't use it once billing is on                                |
+| Risk                                 | The current world changes; undo has to work  | The current world is untouched                                                                          |
+| What the restore must pause          | Writes, for the time the changes are written | Nothing                                                                                                 |
 
 A new world looks safer, but the larger part of its work is id rewriting that a restore in place doesn't need. The preview, a single transaction and the undo cover the risk of changing the world in place. Restoring into a new world can be added later on the same plan, together with a "duplicate world" feature.
 
@@ -41,33 +41,37 @@ A moment is always a boundary between operations. A rename and its link rewrites
 
 ### What the ledger is missing today
 
-| Gap                                                                                                                                                               | Effect                                                              |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| An UNDO entry stores the display views and not the rows it replaced (`undoEntry` in `audit-ledger.service.ts`)                                                   | A moment between a change and its undo can't be rebuilt             |
-| Deleting a record changes rows of others: cascades, cleared pointers, dates copied from a deleted event                                                          | Stored in the DELETE entry in a form made for its undo only         |
-| Entries from before migration `20261130120000` only display. Later releases added tables and columns that older entries lack                                      | Older moments are partly unknown                                    |
-| Backfills (slugs, sheet options, word counts, event locations) and removing a member write recorded tables without an entry                                       | Rows change between two entries                                     |
-| Automatic saves extend one entry, a sitting, for up to 4 hours (`sittings.ts`)                                                                                   | Only the text before and after the sitting is known                 |
+| Gap                                                                                                                          | Effect                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| An UNDO entry stores the display views and not the rows it replaced (`undoEntry` in `audit-ledger.service.ts`)               | A moment between a change and its undo can't be rebuilt     |
+| Deleting a record changes rows of others: cascades, cleared pointers, dates copied from a deleted event                      | Stored in the DELETE entry in a form made for its undo only |
+| Entries from before migration `20261130120000` only display. Later releases added tables and columns that older entries lack | Older moments are partly unknown                            |
+| Backfills (slugs, sheet options, word counts, event locations) and removing a member write recorded tables without an entry  | Rows change between two entries                             |
+| Automatic saves extend one entry, a sitting, for up to 4 hours (`sittings.ts`)                                               | Only the text before and after the sitting is known         |
 
 New entries close the first two gaps:
 
 - `ledger_entries.replacedRows` (nullable JSON): for an UNDO, the rows it replaced; for every operation, the previous rows of other records that it changed and `restoreData` doesn't hold. A separate column is used because 0.16.4 already reads `restoreData` on UNDO entries.
 - `ledger_entries.rowsVersion` (nullable integer): which set of recorded tables and columns the entry covers. Null means it was written before this work or by an older release.
+- `ledger_entries.rowsXactId` (nullable bigint): the transaction that last wrote `replacedRows`. An older release that extends a sitting changes the entry's `xactId` and leaves this one, so the entry counts as complete only while the two are equal.
+
+`replacedRows` has three parts, each stored only when it isn't empty: `added` (the keys of rows the change added), `rows` (keys and previous values of the columns it changed in other records), and `record` (for an UNDO, the record as the undo found it, in the compact form of `restoreData`). `reversedRows` in `audit/history-rows.ts` turns any complete entry into rows to write back and keys to remove. It leaves out the world's id, which is the entry's own.
 
 A release that adds a recorded column raises `rowsVersion` and declares how an entry without the column is read: with a fixed default, or not at all. "Not at all" makes that release the earliest moment for existing worlds.
 
 ### What history doesn't record
 
-| Not recorded                                                                                       | What a restore does                                                                                                                    |
-| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Members, roles, invites, API keys, connections, webhooks, notifications                            | Leaves them as they are                                                                                                                |
-| Theme, world type, pronouns, which sheets players see                                              | Leaves them as they are                                                                                                                |
-| Comments                                                                                           | Keeps them. Those on a record that goes away can't be read until the record returns, because comments refer to records by id only      |
-| Member and party notes                                                                             | Keeps them                                                                                                                             |
-| Which player has which character                                                                   | Keeps it for characters that stay. The database deletes it with a character that goes away; the preview names the player and character |
-| Who could read a secret                                                                            | See section 5                                                                                                                          |
-| A text that couldn't be saved (`unsavedState`)                                                     | The preview lists it, with a link to copy it first                                                                                     |
-| The world itself, once deleted                                                                     | Not recoverable by this feature                                                                                                        |
+| Not recorded                                                            | What a restore does                                                                                                                    |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Members, roles, invites, API keys, connections, webhooks, notifications | Leaves them as they are                                                                                                                |
+| Theme, world type, pronouns, which sheets players see                   | Leaves them as they are                                                                                                                |
+| Comments                                                                | Keeps them. Those on a record that goes away can't be read until the record returns, because comments refer to records by id only      |
+| Member and party notes                                                  | Keeps them                                                                                                                             |
+| Which player has which character                                        | Keeps it for characters that stay. The database deletes it with a character that goes away; the preview names the player and character |
+| What a member knew themselves, which removing the member deletes        | Leaves it deleted, like every grant that was removed since                                                                             |
+| Who could read a secret                                                 | See section 5                                                                                                                          |
+| A text that couldn't be saved (`unsavedState`)                          | The preview lists it, with a link to copy it first                                                                                     |
+| The world itself, once deleted                                          | Not recoverable by this feature                                                                                                        |
 
 The Project row is recorded, but some of its fields are left at their current values: the address (slug), visibility, story cutoff, the players' present, and the credit. The name, description, calendar and map range are restored.
 
@@ -77,7 +81,7 @@ The earliest moment is the latest of:
 
 1. just before the oldest entry the plan keeps (`retainedFilter`);
 2. just after the newest entry whose `rowsVersion` is null or can't be read any more;
-3. `projects.historyCompleteFrom`, a new nullable `sequence` that is raised by pruning, and by any script that writes recorded tables without entries.
+3. `projects.historyCompleteFrom`, a new nullable `sequence` that is raised by pruning, and by any script that writes recorded tables without entries (`markHistoryIncomplete`).
 
 Point 3 is needed because pruning keeps an old sitting whose last save is recent while it deletes entries around it, so the oldest kept entry alone doesn't prove that nothing is missing.
 
@@ -128,15 +132,15 @@ Two new tables:
 
 A new `world-restore` queue runs the jobs, one at a time per server. Planning reads one consistent snapshot (`RepeatableRead`, as the export does).
 
-1. The author confirms. `projects.restoringSince` is set, and every write to the world is refused with "This world is being restored. Try again in a minute."
+1. The author confirms. `projects.restoringUntil` is set a few minutes ahead, and every write to the world is refused with "This world is being restored. Try again in a minute."
 2. The job starts one transaction and takes the world's exclusive lock, which waits for writes already under way.
 3. If anything changed since the plan, the job stops and leaves the world as it is. It works out the additional changes, and the author confirms again. Writes stay refused for up to 5 minutes, so that a busy world can be restored at all.
 4. The job writes the rows and the history entries, marks the restore `DONE`, and commits. All of it is saved, or none.
-5. `restoringSince` is cleared. Search, the wiki, open pages and webhooks are told (section 6).
+5. `restoringUntil` is cleared. Search, the wiki, open pages and webhooks are told (section 6).
 
 `assertWritable` checks `restoringSince`. The lock is an advisory lock on the world: writes take it shared in the ledger's transaction, before any record lock, and the restore takes it exclusively. It covers undo, batches, automatic saves and grants too. Reading is never blocked. Comments and notes don't use the ledger and continue to work.
 
-A maintenance job clears `restoringSince` when its restore isn't running any more, so a crash can't leave a world closed.
+`restoringUntil` passes by itself, so a crash can't leave a world closed. The job moves it ahead while it works.
 
 ### Writing the rows
 
@@ -207,15 +211,15 @@ The preview is for admins only, and authors can already read all secrets of the 
 
 All routes require a session and admin rights in the world.
 
-| Route                                                | Result                                               |
-| ---------------------------------------------------- | ---------------------------------------------------- |
-| `GET /projects/:slug/restore/reach`                  | Earliest moment and what sets it                     |
-| `POST /projects/:slug/restores` `{ at \| beforeEntryId }` | Starts a preview                                |
-| `GET /projects/:slug/restores/:id`                   | Status, counts, warnings                             |
-| `GET /projects/:slug/restores/:id/records`           | One list, by heading and kind, paged and searchable  |
-| `PATCH /projects/:slug/restores/:id`                 | Choices for texts                                    |
-| `POST /projects/:slug/restores/:id/apply` `{ seen }` | Confirms the plan with that last `sequence`          |
-| `DELETE /projects/:slug/restores/:id`                | Cancels                                              |
+| Route                                                     | Result                                              |
+| --------------------------------------------------------- | --------------------------------------------------- |
+| `GET /projects/:slug/restore/reach`                       | Earliest moment and what sets it                    |
+| `POST /projects/:slug/restores` `{ at \| beforeEntryId }` | Starts a preview                                    |
+| `GET /projects/:slug/restores/:id`                        | Status, counts, warnings                            |
+| `GET /projects/:slug/restores/:id/records`                | One list, by heading and kind, paged and searchable |
+| `PATCH /projects/:slug/restores/:id`                      | Choices for texts                                   |
+| `POST /projects/:slug/restores/:id/apply` `{ seen }`      | Confirms the plan with that last `sequence`         |
+| `DELETE /projects/:slug/restores/:id`                     | Cancels                                             |
 
 A world can start 10 previews and 5 restores a day. A read-only world can't be restored.
 
@@ -223,21 +227,21 @@ A world can start 10 previews and 5 restores a day. A read-only world can't be r
 
 Packages 1 and 2 ship at least one release before the rest. History starts to be complete when they do, so the sooner they ship, the further back the first restores can go.
 
-| WP  | Work                                                                                                                                         | After   |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| 1   | Complete history: `replacedRows`, `rowsVersion`, `historyCompleteFrom`; backfill scripts raise it; the coverage test below                   | 0.17.0  |
-| 2   | Shared world lock in every ledger transaction, `restoringSince` in `assertWritable`, `restoreId` and its counting rule in retention          | 1       |
-| 3   | Planner: reach, state at a moment, sittings, stored plan, the checks of section 2. No user interface                                         | 1       |
-| 4   | Sharing and exposure rules over a whole plan, extracted from `planUnsharing` and `exposedPassages`                                           | 3       |
-| 5   | Preview routes and page, earliest moment on the History page. Can ship alone, without the confirm button                                     | 3, 4    |
-| 6   | Apply job, history entries, undo of a restore, co-editing notices; load measurements and final limits                                        | 2, 4, 5 |
-| 7   | Webhook event, digest line, export check, guide, changelog and roadmap                                                                       | 6       |
+| WP  | Work                                                                                                                                | After   |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| 1   | Complete history: `replacedRows`, `rowsVersion`, `historyCompleteFrom`; backfill scripts raise it; the coverage test below          | 0.17.0  |
+| 2   | Shared world lock in every ledger transaction, `restoringUntil` in `assertWritable`, `restoreId` and its counting rule in retention | 1       |
+| 3   | Planner: reach, state at a moment, sittings, stored plan, the checks of section 2. No user interface                                | 1       |
+| 4   | Sharing and exposure rules over a whole plan, extracted from `planUnsharing` and `exposedPassages`                                  | 3       |
+| 5   | Preview routes and page, earliest moment on the History page. Can ship alone, without the confirm button                            | 3, 4    |
+| 6   | Apply job, history entries, undo of a restore, co-editing notices; load measurements and final limits                               | 2, 4, 5 |
+| 7   | Webhook event, digest line, export check, guide, changelog and roadmap                                                              | 6       |
 
 Every schema change is a new table or a nullable column. No enum of an existing table gets a new value, because the running release couldn't read it.
 
 ### Tests
 
-- **Coverage (WP1).** In the test database only, triggers on every recorded table note each changed row and its transaction. After each ledger spec, every noted row must be held by an entry of the same transaction. This finds writes that no entry covers, and a new table fails the test until it is recorded.
+- **Coverage (WP1).** In the test database only, triggers on every recorded table note each changed row and its transaction. After every test of the suite, taking back the entries of each transaction must give the rows as they were before it, and a request that changed a row must have written an entry. A new table fails a test until it is recorded, or listed as not recorded with the reason.
 - **Round trip (WP3).** A seeded random series of creates, edits, renames, deletes, event deletions, batches and undos, with a dump of the recorded tables after each operation. The state worked out for each moment must equal its dump. This includes moments between a change and its undo, and before an earlier restore.
 - **Reach.** A pruned world, a kept old sitting, an entry without `rowsVersion`, and a backfill each move the earliest moment to the documented place.
 - **Secrets.** For each rule of section 5, what a player, a member with a grant and a signed-out reader can read before and after. No secret word may become readable that the preview didn't list.
@@ -247,14 +251,14 @@ Every schema change is a new table or a nullable column. No enum of an existing 
 
 ### Risks
 
-| Risk                                                                | Handling                                                                                                             |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| An entry misses a row, and the world is restored partly wrong       | Coverage and round-trip tests; the runtime checks of section 2; the preview ships before the confirm button          |
-| A restore shows a secret                                            | Current secrecy wins; the author confirms each exposed passage; tests per reader                                     |
-| The transaction takes too long and blocks authors                   | Everything is prepared before the lock; 120 s limit; rollback; limits set from measurements                          |
-| A large restore fills the disk with history and dead rows           | 500 MB limit, one restore at a time, plan rows deleted at the end                                                    |
-| The world lock slows ordinary writes                                | Shared advisory locks don't wait for each other; measured in WP2                                                     |
-| An older release writes during a deploy without taking the lock     | The lock ships a release earlier; after a rollback below that release, restores must be off (`WORLD_RESTORE_ENABLED`) |
+| Risk                                                            | Handling                                                                                                              |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| An entry misses a row, and the world is restored partly wrong   | Coverage and round-trip tests; the runtime checks of section 2; the preview ships before the confirm button           |
+| A restore shows a secret                                        | Current secrecy wins; the author confirms each exposed passage; tests per reader                                      |
+| The transaction takes too long and blocks authors               | Everything is prepared before the lock; 120 s limit; rollback; limits set from measurements                           |
+| A large restore fills the disk with history and dead rows       | 500 MB limit, one restore at a time, plan rows deleted at the end                                                     |
+| The world lock slows ordinary writes                            | Shared advisory locks don't wait for each other; measured in WP2                                                      |
+| An older release writes during a deploy without taking the lock | The lock ships a release earlier; after a rollback below that release, restores must be off (`WORLD_RESTORE_ENABLED`) |
 
 ## Rejected
 
