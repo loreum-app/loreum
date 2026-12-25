@@ -22,6 +22,7 @@ import {
   COPY_TIMES,
   countUnsavedTexts,
   forgetCopies,
+  hasEditorFor,
   keepCopy,
   leftCopies,
 } from "./kept-copies";
@@ -349,6 +350,22 @@ describe("a copy from an earlier visit", () => {
     await vi.waitFor(async () => expect(await copiedWords()).toEqual([]));
   });
 
+  it("stays until the server has saved its words, also when it has them already", async () => {
+    await leaveCopy("first");
+    server.stored = (await leftCopies("dana"))[0]!.state;
+    server.savesFail = true;
+
+    const text = await open();
+    expect(shown(text)).toContain("From yesterday.");
+    // The browser's database works in order, so a deletion would be done.
+    await leaveCopy("first", "ravi");
+    await leaveCopy("first", "ravi");
+    expect(await copiedWords()).toHaveLength(1);
+
+    server.save();
+    await vi.waitFor(async () => expect(await copiedWords()).toEqual([]));
+  });
+
   it("is only offered to copy when the text was started again since", async () => {
     await leaveCopy("before");
 
@@ -508,6 +525,41 @@ describe("a text that can't go on", () => {
       setAside: [],
     });
     await vi.waitFor(async () => expect(await copiedWords("dana")).toEqual([]));
+  });
+});
+
+describe("words that can't be written into the text", () => {
+  it("are kept in the browser when their editor closes before saying so", async () => {
+    const text = openSharedText(TIDES, "dana");
+    const leave = text.view();
+    await until(text, ({ connection }) => connection === "open");
+    text.setUnwritten({ write: () => "> > too deep" });
+
+    text.closeWords();
+    leave();
+
+    await vi.waitFor(async () =>
+      expect((await leftCopies("dana")).map(({ words }) => words)).toEqual([
+        "> > too deep",
+      ]),
+    );
+    const again = await open();
+    expect(setAside(again)).toEqual([
+      { words: "> > too deep", reason: "earlier", kept: true },
+    ]);
+  });
+});
+
+describe("the copies of a text that can't be opened", () => {
+  it("are left for the page to offer", async () => {
+    server.ticketError = server.project = apiError(404);
+    const text = openSharedText(TIDES, "dana");
+    views.push(text.view());
+    expect(hasEditorFor(TIDES)).toBe(true);
+
+    await until(text, ({ ending }) => ending !== null);
+
+    expect(hasEditorFor(TIDES)).toBe(false);
   });
 });
 

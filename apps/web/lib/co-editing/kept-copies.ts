@@ -41,6 +41,11 @@ export interface KeptCopy {
   epoch: string | null;
   /** The document as a Yjs update. */
   state: Uint8Array;
+  /**
+   * The whole text as its author typed it, when it couldn't be written into
+   * the document, as with Markdown that is too complex.
+   */
+  words?: string;
   /** When the copy was made, in milliseconds. */
   at: number;
 }
@@ -169,6 +174,33 @@ export async function leftCopies(userId: string): Promise<KeptCopy[]> {
   return copies
     .filter(({ editor }) => !open.has(editor))
     .sort((a, b) => a.at - b.at);
+}
+
+// ── Texts whose copies an editor deals with ──
+
+const dealtWith: TextPlace[] = [];
+
+export function isSameText(a: TextPlace, b: TextPlace): boolean {
+  return a.model === b.model && a.id === b.id && a.field === b.field;
+}
+
+/**
+ * Says that an editor on this page saves or shows the text's copies, until the
+ * returned function is called. Nothing else on the page offers them then.
+ */
+export function dealWithCopiesOf(place: TextPlace): () => void {
+  dealtWith.push(place);
+  tellListeners();
+  return () => {
+    const at = dealtWith.indexOf(place);
+    if (at === -1) return;
+    dealtWith.splice(at, 1);
+    tellListeners();
+  };
+}
+
+export function hasEditorFor(place: TextPlace): boolean {
+  return dealtWith.some((other) => isSameText(other, place));
 }
 
 // ── Editors that are open ──

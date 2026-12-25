@@ -33,6 +33,9 @@ export function useSharedText(
     text.getState,
   );
 
+  // It closed before this page showed it, as the last editor left it.
+  if (state.closed) setText(openSharedText(place, userId));
+
   // Whoever reads the page after another account signed in must not see them.
   if (state.ending === "other-account" && carried.length > 0) setCarried([]);
 
