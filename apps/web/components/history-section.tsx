@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, ApiError, onWorldWrite } from "@/lib/api";
+import { api, ApiError, onWorldWrite, send } from "@/lib/api";
 import { isKnowledgePath } from "@/lib/knowledge";
 import { Button } from "@loreum/ui/button";
 import { WorkspaceSection } from "@/components/workspace/section";
@@ -91,7 +91,7 @@ export function HistorySection({
     setUndoing(true);
     setUndoError(null);
     try {
-      await api(`/projects/${projectSlug}/history/${previewEntry.id}/undo`, {
+      await send(`/projects/${projectSlug}/history/${previewEntry.id}/undo`, {
         method: "POST",
       });
       setPreviewEntry(null);

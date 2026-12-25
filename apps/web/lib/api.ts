@@ -44,6 +44,14 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 /**
+ * Like `api`, for a caller that doesn't need the answer. Once the API says
+ * that the request succeeded, an answer that can't be read is no failure.
+ */
+export async function send(path: string, options?: RequestInit): Promise<void> {
+  await request(path, options);
+}
+
+/**
  * Like `api`, and also returns the history entry the write recorded, from the
  * Loreum-History-Entry header, so the change can be undone with
  * POST /projects/:slug/history/:id/undo. Null when the API names none.

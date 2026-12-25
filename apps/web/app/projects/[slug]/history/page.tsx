@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouteParams } from "@/lib/use-route-params";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, send } from "@/lib/api";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -99,7 +99,7 @@ export default function HistoryPage() {
     setUndoing(entryId);
     setUndoError(null);
     try {
-      await api(`/projects/${params.slug}/history/${entryId}/undo`, {
+      await send(`/projects/${params.slug}/history/${entryId}/undo`, {
         method: "POST",
       });
       setPreviewEntry(null);
