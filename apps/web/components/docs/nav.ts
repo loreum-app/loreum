@@ -80,6 +80,12 @@ export const docSections: DocSection[] = [
           "Invite players and readers, keep secrets, and leave comments and notes.",
       },
       {
+        title: "Writing together",
+        href: "/docs/writing-together",
+        summary:
+          "One text for you and your co-authors at the same time, saved while you write.",
+      },
+      {
         title: "Public wiki",
         href: "/docs/public-wiki",
         summary: "Private, public, and unlisted worlds and what readers see.",

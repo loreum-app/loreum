@@ -68,7 +68,8 @@ export default function MembersDocsPage() {
           </>,
           <>
             <b>Other GMs</b>, who arrive with the Team plan, edit everything in
-            the world and see everything hidden from players. Any GM can mark
+            the world, <DocLink href="/docs/writing-together">together</DocLink>{" "}
+            with you, and see everything hidden from players. Any GM can mark
             records secret or clear the mark, change the story cutoff and the
             calendar, view the world as one of its players, and add session
             notes to the world.
@@ -362,9 +363,9 @@ export default function MembersDocsPage() {
         the text without it and without a sign that something is missing.
       </P>
       <P>
-        Save the text first, then choose who knows the section with the button
-        on the section itself. Changes there save as you make them. What you
-        copy, cut, or drag out of a section stays secret in a new section, which
+        Once the text is saved, choose who knows the section with the button on
+        the section itself. Changes there save as you make them. What you copy,
+        cut, or drag out of a section stays secret in a new section, which
         nobody knows until you share it. To let everyone read a section, put the
         cursor in it and choose <Ui>Make ordinary text</Ui>.
       </P>

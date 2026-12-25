@@ -63,8 +63,9 @@ export default function ChangeHistoryDocsPage() {
             world, newest first, and can be filtered by kind of record.
           </>,
           <>
-            Entity, lore, and scene pages have a <Ui>Change History</Ui> card
-            with the changes to that one record.
+            Entity and lore pages have a <Ui>Change history</Ui> card with the
+            changes to that one record. A scene&apos;s page opens the same list
+            with <Ui>History</Ui> at the top.
           </>,
         ]}
       />

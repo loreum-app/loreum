@@ -138,14 +138,12 @@ export default function StoryboardDocsPage() {
         character, place, or event, as in any other text field.
       </P>
       <P>
-        Saving is explicit: use Save or Ctrl+S (Cmd+S on a Mac). Moving to the
-        previous or next scene saves first. Each save is one entry in the change
-        history, so you can undo back to an earlier version of the scene. Until
-        you save, your browser keeps a copy of the unsaved text, and the page
-        offers to restore it if you come back after closing the tab. If the
-        scene&apos;s text changed somewhere else since you opened it, such as in
-        another tab or through MCP, the save is refused rather than overwriting
-        that change.
+        The text saves by itself while you write, and the line under it says
+        when it is saved. Your co-authors can write in the same scene at the
+        same time, and changes from another tab or an AI client appear in the
+        text as they are made. History at the top of the scene lists its earlier
+        versions, and Restore brings one back. See{" "}
+        <DocLink href="/docs/writing-together">Writing together</DocLink>.
       </P>
       <P>
         Word counts are computed from the prose on every save and add up per
