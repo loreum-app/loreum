@@ -163,8 +163,8 @@ function Progress({
   note: string;
   progress?: WorldImport["progress"];
 }) {
-  // Until the first step is done, the bar only shows that work goes on.
-  const isMeasured = total > 0 && done > 0;
+  // With one step or an unknown number, the bar only shows that work goes on.
+  const isMeasured = total > 1;
   return (
     <div role="status" className="mt-10 space-y-3">
       <p className="text-sm font-medium">
