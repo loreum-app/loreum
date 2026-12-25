@@ -18,7 +18,8 @@ import {
  * author read is compared with fixtures/plain-year-world.json, recorded from
  * the code before calendars could have months. Don't record it again to make
  * a change pass: a difference means that existing worlds show their dates,
- * names, ages, or hidden records differently.
+ * names, ages, or hidden records differently. One value was corrected by hand:
+ * since 0.16.4 a player isn't told that a relationship ends after the cutoff.
  */
 
 type Reads = Record<string, unknown>;

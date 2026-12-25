@@ -2836,17 +2836,10 @@
               "dateValue": null,
               "needsEvent": false
             },
-            "end": {
-              "eventId": null,
-              "eventName": null,
-              "eventDate": null,
-              "date": "1200 AR",
-              "dateValue": 1200,
-              "needsEvent": false
-            },
+            "end": null,
             "period": {
               "start": 1182,
-              "end": 1200
+              "end": null
             },
             "sourceAge": {
               "kind": "character",
@@ -3071,17 +3064,10 @@
             "dateValue": null,
             "needsEvent": false
           },
-          "end": {
-            "eventId": null,
-            "eventName": null,
-            "eventDate": null,
-            "date": "1200 AR",
-            "dateValue": 1200,
-            "needsEvent": false
-          },
+          "end": null,
           "period": {
             "start": 1182,
-            "end": 1200
+            "end": null
           },
           "sourceAge": {
             "kind": "character",
