@@ -1,4 +1,5 @@
 export * from "./api";
+export * from "./errors";
 export * from "./auth";
 export * from "./billing";
 export * from "./projects";

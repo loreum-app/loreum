@@ -106,9 +106,19 @@ type SceneEntries = { [Field in Row["add" | "remove"]]?: string[] } & {
   [Field in Row["sets"][number][0]]?: string[] | string | null;
 };
 
+/** Whether an update does nothing but add and remove entries. */
+export function onlyChangesEntries(dto: object): boolean {
+  const changes = CHANGES_AND_SETS.flatMap(({ add, remove }) => [add, remove]);
+  return Object.entries(dto).every(
+    ([field, value]) =>
+      value === undefined || changes.some((change) => change === field),
+  );
+}
+
 /**
  * Refuses an update that sets a list and also changes some of it, or that
- * adds and removes the same entry.
+ * adds and removes the same entry. An empty list of changes counts as left
+ * out, as MCP clients send one for each field they don't use.
  */
 export function assertSetsOrChanges(dto: SceneEntries): void {
   for (const { add, remove, sets } of CHANGES_AND_SETS) {
@@ -117,7 +127,7 @@ export function assertSetsOrChanges(dto: SceneEntries): void {
       [remove, "removes from it"],
     ] as const) {
       const set = sets.find(([field]) => dto[field] !== undefined);
-      if (dto[change] !== undefined && set) {
+      if (dto[change]?.length && set) {
         throw new BadRequestException(
           `Send either ${set[0]} (${set[1]}) or ${change} (${effect}), not both.`,
         );

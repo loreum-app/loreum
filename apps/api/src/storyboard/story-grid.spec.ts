@@ -388,6 +388,59 @@ describe("Story grid (integration)", () => {
       expect(await slugs()).toEqual(START);
     });
 
+    it("records nothing when the scene already is as asked", async () => {
+      const entries = () =>
+        prisma.ledgerEntry.count({ where: { targetId: sceneId } });
+      const before = await entries();
+
+      const responses = [
+        await change({
+          addCharacterSlugs: ["mara", "ivo"],
+          addLocationSlugs: ["harbor"],
+          addPlotlineSlugs: ["heist"],
+        }).expect(200),
+        await change({
+          removeCharacterSlugs: ["sel"],
+          removeLocationSlugs: ["cellar"],
+          removePlotlineSlugs: ["storm"],
+        }).expect(200),
+      ];
+
+      expect(
+        responses.map(({ headers }) => headers["loreum-history-entry"]),
+      ).toEqual([undefined, undefined]);
+      expect(await entries()).toBe(before);
+      expect(await slugs()).toEqual(START);
+    });
+
+    it("records a change of the cast alone", async () => {
+      const added = await change({ addCharacterSlugs: ["sel"] }).expect(200);
+
+      await world.undo(added).expect(200);
+
+      expect(await slugs()).toEqual(START);
+    });
+
+    it("takes empty lists of changes beside a whole list as left out", async () => {
+      await change({
+        characterSlugs: ["sel"],
+        addCharacterSlugs: [],
+        removeCharacterSlugs: [],
+        locationSlug: "harbor",
+        addLocationSlugs: [],
+        removeLocationSlugs: [],
+        plotlineSlugs: ["storm"],
+        addPlotlineSlugs: [],
+        removePlotlineSlugs: [],
+      }).expect(200);
+
+      expect(await slugs()).toMatchObject({
+        others: ["sel"],
+        location: "harbor",
+        plotlines: ["storm"],
+      });
+    });
+
     it("keeps both changes when two authors change one scene at once", async () => {
       const responses = await Promise.all([
         change({ addPlotlineSlugs: ["storm"] }),

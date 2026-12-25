@@ -180,6 +180,16 @@ describe("the columns of a story grid", () => {
     ).toEqual(expected);
   });
 
+  it("have the name and address a record has now, not those it was remembered with", () => {
+    const { columns } = buildStoryGrid(GRID, "characters", [
+      { id: "ada", name: "Before", slug: "before" },
+    ]);
+
+    expect(column(columns, "ada")).toMatchObject(
+      GRID.characters.find(({ id }) => id === "ada")!,
+    );
+  });
+
   it("are found by a part of their name, whatever its accents and case", () => {
     const { columns } = buildStoryGrid(
       { ...GRID, places: [{ id: "gate", name: "Château", slug: "gate" }] },

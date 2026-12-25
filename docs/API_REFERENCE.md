@@ -86,14 +86,14 @@ An error body has `statusCode` and `message`. Refusals a client may need to act 
 
 ### Prisma Exception Mapping
 
-| Prisma Code         | HTTP Status               | Meaning                                                                                                      |
-| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| P2002               | 409 Conflict              | Unique constraint violation                                                                                  |
-| P2025               | 404 Not Found             | Record not found                                                                                             |
-| P2003               | 400 Bad Request           | Foreign key constraint failure                                                                               |
-| P2018               | 400 Bad Request           | Required relation not found                                                                                  |
-| P2034, lock timeout | 409 Conflict              | Deadlock with concurrent work, or a lock wait over `DATABASE_LOCK_TIMEOUT_MS`; the message says to try again |
-| Other               | 500 Internal Server Error | Unexpected database error                                                                                    |
+| Prisma Code         | HTTP Status               | Meaning                                                                                                                                                                          |
+| ------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P2002               | 409 Conflict              | Unique constraint violation                                                                                                                                                      |
+| P2025               | 404 Not Found             | Record not found                                                                                                                                                                 |
+| P2003               | 400 Bad Request           | Foreign key constraint failure                                                                                                                                                   |
+| P2018               | 400 Bad Request           | Required relation not found                                                                                                                                                      |
+| P2034, lock timeout | 409 Conflict              | Deadlock with concurrent work, or a lock wait over `DATABASE_LOCK_TIMEOUT_MS`; nothing was saved, and the body has `"code": "WORLD_BUSY"`, so the same request can be sent again |
+| Other               | 500 Internal Server Error | Unexpected database error                                                                                                                                                        |
 
 ### Validation
 
@@ -1578,7 +1578,7 @@ A scene can take place in several locations, advance several plotlines, and have
 
 Same fields, all optional. Nullable fields accept `null` to clear.
 
-`addCharacterSlugs`, `addPlotlineSlugs`, and `addLocationSlugs` add to a scene's lists, and `removeCharacterSlugs`, `removePlotlineSlugs`, and `removeLocationSlugs` take from them, so an edit made meanwhile is kept. An added plotline or location goes last, and removing the main one makes the next one the main one. Sending one with the field that replaces the same list is a 400. The MCP `update_scenes` changes take the same fields. The `Loreum-History-Entry` header names the change, for undo.
+`addCharacterSlugs`, `addPlotlineSlugs`, and `addLocationSlugs` add to a scene's lists, and `removeCharacterSlugs`, `removePlotlineSlugs`, and `removeLocationSlugs` take from them, so an edit made meanwhile is kept. An added plotline or location goes last, and removing the main one makes the next one the main one. Sending one with the field that replaces the same list is a 400, except an empty one, which counts as left out. A request that only adds what the scene has, or removes what it does not, records no history. The MCP `update_scenes` changes take the same fields. The `Loreum-History-Entry` header names the change, for undo.
 
 ##### `DELETE /projects/:projectSlug/storyboard/scenes/:id` - Built
 

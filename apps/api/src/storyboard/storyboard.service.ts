@@ -5,6 +5,7 @@ import {
   assertSetsOrChanges,
   changedList,
   dropFromOthers,
+  onlyChangesEntries,
   promoteAfterDelete,
   promoteOtherMains,
   sceneListsInclude,
@@ -1477,6 +1478,7 @@ export class StoryboardService {
     audit?: AuditContext,
   ) {
     assertSetsOrChanges(dto);
+    const entriesOnly = onlyChangesEntries(dto);
     const { updated, historyEntryId } = await this.auditLedger.transact(
       audit,
       async (tx, ledger) => {
@@ -1533,7 +1535,9 @@ export class StoryboardService {
         }
 
         const lists = await this.sceneListIds(tx, projectId, dto);
-        await tx.scene.update({ where: { id }, data });
+        if (!entriesOnly) {
+          await tx.scene.update({ where: { id }, data });
+        }
         await dropFromOthers(tx, id, {
           locationId: data.locationId as string | null | undefined,
           plotlineId: data.plotlineId as string | null | undefined,
@@ -1545,7 +1549,12 @@ export class StoryboardService {
           await writeScenePlotlines(tx, projectId, id, lists.plotlineIds);
         }
         if (lists.povIds) await writeScenePovs(tx, projectId, id, lists.povIds);
-        await this.changeSceneLists(tx, projectId, id, dto);
+        let entriesChanged = await this.changeSceneLists(
+          tx,
+          projectId,
+          id,
+          dto,
+        );
         // Clearing the main location or plotline makes the next one the main.
         if (data.locationId === null || data.plotlineId === null) {
           await promoteOtherMains(tx, [id]);
@@ -1603,7 +1612,7 @@ export class StoryboardService {
             dto.addCharacterSlugs,
             "addCharacterSlugs",
           );
-          await tx.sceneCharacter.createMany({
+          const added = await tx.sceneCharacter.createMany({
             data: addedIds.map((entityId) => ({
               projectId,
               sceneId: id,
@@ -1612,6 +1621,7 @@ export class StoryboardService {
             })),
             skipDuplicates: true,
           });
+          entriesChanged ||= added.count > 0;
         }
         if (dto.removeCharacterSlugs?.length) {
           const removedIds = await resolveEntitySlugs(
@@ -1620,18 +1630,29 @@ export class StoryboardService {
             dto.removeCharacterSlugs,
             "removeCharacterSlugs",
           );
-          await tx.sceneCharacter.deleteMany({
+          const removed = await tx.sceneCharacter.deleteMany({
             where: { sceneId: id, entityId: { in: removedIds } },
           });
+          entriesChanged ||= removed.count > 0;
         }
 
-        await ledger.record({
-          projectId,
-          operation: "UPDATE",
-          model: "Scene",
-          targetId: id,
-          before,
-        });
+        // Adding what the scene has, or removing what it doesn't, is no
+        // change to undo.
+        if (!entriesOnly || entriesChanged) {
+          if (entriesOnly) {
+            await tx.scene.update({
+              where: { id },
+              data: { updatedAt: new Date() },
+            });
+          }
+          await ledger.record({
+            projectId,
+            operation: "UPDATE",
+            model: "Scene",
+            targetId: id,
+            before,
+          });
+        }
 
         // Read last, so the response reflects the character rows written above.
         const scene = await tx.scene.findUniqueOrThrow({
@@ -1676,7 +1697,7 @@ export class StoryboardService {
     projectId: string,
     id: string,
     dto: UpdateSceneDto,
-  ) {
+  ): Promise<boolean> {
     const locations = await this.sceneListChange(
       dto,
       ["addLocationSlugs", "removeLocationSlugs"],
@@ -1688,7 +1709,8 @@ export class StoryboardService {
       ["addPlotlineSlugs", "removePlotlineSlugs"],
       (slug, field) => this.plotlineIdBySlug(tx, projectId, slug, field),
     );
-    if (!locations && !plotlines) return;
+    if (!locations && !plotlines) return false;
+    let changed = false;
     const scene = await tx.scene.findUniqueOrThrow({
       where: { id },
       select: {
@@ -1705,6 +1727,7 @@ export class StoryboardService {
       ];
       const next = changedList("addLocationSlugs", current, locations);
       if (next) await writeSceneLocations(tx, projectId, id, next);
+      changed ||= next !== null;
     }
     if (plotlines) {
       const current = [
@@ -1713,7 +1736,9 @@ export class StoryboardService {
       ];
       const next = changedList("addPlotlineSlugs", current, plotlines);
       if (next) await writeScenePlotlines(tx, projectId, id, next);
+      changed ||= next !== null;
     }
+    return changed;
   }
 
   /** The ids a pair of add and remove fields names, or null without either. */

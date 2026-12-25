@@ -10,6 +10,7 @@ import {
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
 import { Request, Response } from "express";
+import { WORLD_BUSY } from "@loreum/types";
 import { isRetryableConflict, WORLD_BUSY_MESSAGE } from "../database-conflicts";
 import { reportServerError } from "./error-reporting.filter";
 
@@ -56,6 +57,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       );
       response.status(HttpStatus.CONFLICT).json({
         statusCode: HttpStatus.CONFLICT,
+        code: WORLD_BUSY,
         message: WORLD_BUSY_MESSAGE,
       });
       return;

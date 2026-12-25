@@ -3,8 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StoryGrid } from "@loreum/types";
 import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
+import { isRefusal } from "@/lib/refusal";
 import { failureMessage, undoHistoryEntry } from "@/lib/quests/api";
-import { changeBody, withChange, type GridChange } from "@/lib/story-grid";
+import {
+  changeBody,
+  withChange,
+  type GridChange,
+  type GridRecord,
+} from "@/lib/story-grid";
 import {
   dropLatestDone,
   dropLatestUndone,
@@ -13,6 +19,13 @@ import {
   recordChange,
   type UndoStacks,
 } from "@/lib/undo-stacks";
+
+interface EntityRow extends GridRecord {
+  type: string;
+  item?: { itemType: { slug: string } | null } | null;
+}
+
+const NO_RECORDS: ReadonlyMap<string, GridRecord> = new Map();
 
 type SavedChange = GridChange & { historyEntryId: string };
 
@@ -36,10 +49,44 @@ export function useStoryGrid(projectSlug: string, workSlug: string) {
   const stacks = useRef<UndoStacks<SavedChange>>({ done: [], undone: [] });
   const queue = useRef<Promise<void>>(Promise.resolve());
 
-  const read = useCallback(
-    () => api<StoryGrid>(`${base}/works/${workSlug}/grid`),
-    [base, workSlug],
-  );
+  // Each record as it was last read, since a co-author can rename one while
+  // it is remembered here as a column or in a change to redo.
+  const latest = useRef(NO_RECORDS);
+  const [records, setRecords] = useState(NO_RECORDS);
+  const learn = useCallback((read: readonly GridRecord[]) => {
+    latest.current = new Map([
+      ...latest.current,
+      ...read.map((record): [string, GridRecord] => [
+        record.id,
+        { ...latest.current.get(record.id), ...record },
+      ]),
+    ]);
+    setRecords(latest.current);
+  }, []);
+
+  const read = useCallback(async () => {
+    const grid = await api<StoryGrid>(`${base}/works/${workSlug}/grid`);
+    learn([...grid.characters, ...grid.plotlines, ...grid.places]);
+    return grid;
+  }, [base, workSlug, learn]);
+  /** The characters and places that no scene has, which the grid leaves out. */
+  const readEntities = useCallback(async () => {
+    try {
+      const rows = await api<EntityRow[]>(`/projects/${projectSlug}/entities`);
+      learn(
+        rows.map(({ id, name, slug, type, item }) => ({
+          id,
+          name,
+          slug,
+          type,
+          itemTypeSlug: item?.itemType?.slug ?? null,
+        })),
+      );
+    } catch {
+      // Without them, a scene's own form adds what no scene has yet.
+    }
+  }, [projectSlug, learn]);
+  useEffect(() => void readEntities(), [readEntities]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let stale = false;
@@ -83,7 +130,17 @@ export function useStoryGrid(projectSlug: string, workSlug: string) {
     }
   };
 
-  const save = async (change: GridChange) => {
+  /** Reads again after a change failed, also names no scene has. */
+  const recover = async (error: unknown) => {
+    await Promise.all([
+      readAgain(),
+      ...(isRefusal(error) ? [readEntities()] : []),
+    ]);
+  };
+
+  const save = async (made: GridChange) => {
+    const { column } = made;
+    const change = { ...made, column: latest.current.get(column.id) ?? column };
     const { historyEntryId } = await apiWithHistoryEntry(
       `${base}/scenes/${change.sceneId}`,
       { method: "PATCH", body: JSON.stringify(changeBody(change)) },
@@ -103,7 +160,7 @@ export function useStoryGrid(projectSlug: string, workSlug: string) {
         }
       } catch (error) {
         setProblem(failureMessage(error, "save that change"));
-        await readAgain();
+        await recover(error);
       } finally {
         setPending((changes) => changes.filter((other) => other !== made));
       }
@@ -113,16 +170,14 @@ export function useStoryGrid(projectSlug: string, workSlug: string) {
   const undo = () => {
     setProblem(null);
     enqueue(async () => {
-      const latest = stacks.current.done.at(-1);
-      if (!latest) return;
+      const undone = stacks.current.done.at(-1);
+      if (!undone) return;
       try {
-        await undoHistoryEntry(projectSlug, latest.historyEntryId);
+        await undoHistoryEntry(projectSlug, undone.historyEntryId);
         setStacks(markUndone(stacks.current));
       } catch (error) {
-        // A refused undo stays refused; without an answer it can be retried.
-        if (error instanceof ApiError && error.status < 500) {
-          setStacks(dropLatestDone(stacks.current));
-        }
+        // A refused undo stays refused; any other can be tried again.
+        if (isRefusal(error)) setStacks(dropLatestDone(stacks.current));
         setProblem(failureMessage(error, "undo that change"));
       }
       await readAgain();
@@ -132,21 +187,19 @@ export function useStoryGrid(projectSlug: string, workSlug: string) {
   const redo = () => {
     setProblem(null);
     enqueue(async () => {
-      const latest = stacks.current.undone.at(-1);
-      if (!latest) return;
+      const redone = stacks.current.undone.at(-1);
+      if (!redone) return;
       try {
-        const historyEntryId = await save(latest);
+        const historyEntryId = await save(redone);
         setStacks(
           historyEntryId
-            ? markRedone(stacks.current, { ...latest, historyEntryId })
+            ? markRedone(stacks.current, { ...redone, historyEntryId })
             : dropLatestUndone(stacks.current),
         );
       } catch (error) {
-        if (error instanceof ApiError && error.status < 500) {
-          setStacks(dropLatestUndone(stacks.current));
-        }
+        if (isRefusal(error)) setStacks(dropLatestUndone(stacks.current));
         setProblem(failureMessage(error, "redo that change"));
-        await readAgain();
+        await recover(error);
       }
     });
   };
@@ -157,6 +210,8 @@ export function useStoryGrid(projectSlug: string, workSlug: string) {
   );
   return {
     grid,
+    /** Each record as it was last read, by id. */
+    records,
     failure,
     problem,
     retry: () => {

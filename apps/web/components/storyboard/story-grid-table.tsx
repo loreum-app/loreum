@@ -179,7 +179,8 @@ export function StoryGridTable({
       PageDown: () => select(activeRow + page, activeColumn),
       Home: () => select(far ? -1 : activeRow, -1),
       End: () => select(far ? lastRow : activeRow, lastColumn),
-      " ": () => onToggle(active),
+      // Held down, it repeats, which would add and remove in turn.
+      " ": () => !event.repeat && onToggle(active),
       Enter: () => onOpen(active),
     };
     const move = moves[event.key];

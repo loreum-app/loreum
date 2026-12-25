@@ -82,7 +82,10 @@ export const LONG_ABSENCE = 10;
 export function buildStoryGrid(
   grid: StoryGrid,
   axis: GridAxis,
-  /** Records to show as columns although no row has them. */
+  /**
+   * Records to show as columns although no row has them. Of one that a row
+   * has, the grid's own version counts, as it may have been renamed since.
+   */
   extra: readonly GridRecord[] = [],
 ): { rows: GridRow[]; columns: GridColumn[]; total: number } {
   const rows: GridRow[] = [];
@@ -135,7 +138,7 @@ export function buildStoryGrid(
     );
   }
   const records = new Map<string, GridRecord>(
-    [...grid[axis], ...extra].map((record) => [record.id, record]),
+    [...extra, ...grid[axis]].map((record) => [record.id, record]),
   );
   const columns = [...records.values()].map((record) =>
     columnOf(record, appearances.get(record.id) ?? [], index),

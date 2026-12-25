@@ -290,6 +290,165 @@ describe("the story grid", () => {
       expect(cell("Tobin, Rain: In the scene")).toBeVisible();
     });
 
+    describe("when an undo or redo isn't answered with success", () => {
+      const REFUSED = new ApiError(409, null, "Someone changed this since.");
+      const lasting = [
+        ["the author has to sign in again", new ApiError(401, null, "No")],
+        ["the request took too long", new ApiError(408, null, "No")],
+        ["there were too many requests", new ApiError(429, null, "No")],
+        [
+          "another change to the world was in progress",
+          new ApiError(409, { code: "WORLD_BUSY" }, "No"),
+        ],
+        ["the API failed", new ApiError(500, null, "No")],
+      ] as const;
+      const addTobin = async () => {
+        await show();
+        fireEvent.click(cell("Tobin, Rain: Not there"));
+        fireEvent.click(button("Add Tobin"));
+        await screen.findByText("Saves automatically");
+      };
+      const answerUndo = (error?: ApiError) =>
+        vi.mocked(api).mockImplementation((path) => {
+          if (path.endsWith("/undo") && error) return Promise.reject(error);
+          return Promise.resolve(path.endsWith("/grid") ? GRID : []);
+        });
+      const undo = async () => {
+        fireEvent.click(button("Undo"));
+        await screen.findByText("Saves automatically");
+      };
+
+      it.each(lasting)("can undo again when %s", async (_case, error) => {
+        await addTobin();
+        answerUndo(error);
+        await undo();
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          "Couldn't undo that change.",
+        );
+        expect(button("Undo")).toBeEnabled();
+      });
+
+      it.each(lasting)("can redo again when %s", async (_case, error) => {
+        await addTobin();
+        answerUndo();
+        await undo();
+        await waitFor(() => expect(button("Redo")).toBeEnabled());
+        vi.mocked(apiWithHistoryEntry).mockRejectedValue(error);
+        fireEvent.click(button("Redo"));
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          "Couldn't redo that change.",
+        );
+        await screen.findByText("Saves automatically");
+        expect(button("Redo")).toBeEnabled();
+      });
+
+      it("forgets an undo that the history refuses", async () => {
+        await addTobin();
+        answerUndo(REFUSED);
+        await undo();
+
+        await waitFor(() => expect(button("Undo")).toBeDisabled());
+      });
+    });
+
+    it("toggles once while Space is held", async () => {
+      await show();
+      press(["End", { ctrlKey: true }], " ", [" ", { repeat: true }]);
+
+      expect(selected()).toBe("Tobin, Dawn: In the scene");
+      await waitFor(() => expect(saved()).toHaveLength(1));
+    });
+
+    describe("after a co-author renamed the character", () => {
+      const renamed = { id: "tobin", name: "Tobias", slug: "tobias" };
+      const without = {
+        ...GRID,
+        characters: GRID.characters.filter(({ id }) => id !== "tobin"),
+        parts: GRID.parts.map((part) => ({
+          ...part,
+          scenes: part.scenes.map((row) => ({
+            ...row,
+            characters: row.characters.filter(({ id }) => id !== "tobin"),
+          })),
+        })),
+      };
+      const withRenamed = {
+        ...GRID,
+        characters: GRID.characters.map((c) =>
+          c.id === "tobin" ? { ...c, ...renamed } : c,
+        ),
+      };
+      const answer = (grid: StoryGrid) =>
+        vi
+          .mocked(api)
+          .mockImplementation((path) =>
+            Promise.resolve(
+              path.endsWith("/grid")
+                ? grid
+                : path.endsWith("/entities")
+                  ? [{ ...renamed, type: "CHARACTER" }]
+                  : {},
+            ),
+          );
+      /** Leaves the page with Tobin remembered as a column. */
+      const removeTobin = async () => {
+        const { slug } = await show();
+        fireEvent.click(cell("Tobin, Lamps: In the scene, Steals the lamp"));
+        fireEvent.click(button("Remove Tobin"));
+        await waitFor(() => expect(saved()).toHaveLength(1));
+        cleanup();
+        return slug;
+      };
+
+      it.each([
+        ["still has a scene", withRenamed, "Tobias, 1"],
+        ["has no scenes left", without, "Tobias, 0"],
+      ])(
+        "sends the new address when the column %s",
+        async (_case, grid, heading) => {
+          const slug = await removeTobin();
+          answer(grid);
+          await show(false, slug);
+          await waitFor(() => expect(headings()).toContain(heading));
+
+          fireEvent.click(cell("Tobias, Rain: Not there"));
+          fireEvent.click(button("Add Tobias"));
+
+          await waitFor(() =>
+            expect(saved().at(-1)).toEqual([
+              "/projects/reach/storyboard/scenes/s2",
+              { addCharacterSlugs: ["tobias"] },
+            ]),
+          );
+        },
+      );
+
+      it("sends the new address after the old one was refused", async () => {
+        await show();
+        fireEvent.click(cell("Tobin, Lamps: In the scene, Steals the lamp"));
+        fireEvent.click(button("Remove Tobin"));
+        await screen.findByText("Saves automatically");
+        answer(without);
+        vi.mocked(apiWithHistoryEntry).mockRejectedValueOnce(
+          new ApiError(400, null, "Unknown entity slug"),
+        );
+        fireEvent.click(button("Add Tobin"));
+
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Add Tobias" }),
+        );
+
+        await waitFor(() =>
+          expect(saved().at(-1)).toEqual([
+            "/projects/reach/storyboard/scenes/s1",
+            { addCharacterSlugs: ["tobias"] },
+          ]),
+        );
+      });
+    });
+
     it("takes a change back and says why when it isn't saved", async () => {
       vi.mocked(apiWithHistoryEntry).mockRejectedValue(
         new ApiError(404, null, "Scene not found"),

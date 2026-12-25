@@ -27,10 +27,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { WORLD_BUSY } from "@loreum/types";
 import { Prisma, type LedgerEntry } from "../../generated/prisma/client";
 import type { WorldViewer } from "../world-access/world-viewer";
 import {
@@ -403,9 +405,12 @@ export class AuditLedgerService {
         if (!(err instanceof RenameLockBusy)) throw err;
         const left = deadline - Date.now();
         if (left <= 0) {
-          throw new ConflictException(
-            "another change to this world is in progress, so these changes couldn't start; try again in a moment",
-          );
+          throw new ConflictException({
+            statusCode: HttpStatus.CONFLICT,
+            code: WORLD_BUSY,
+            message:
+              "another change to this world is in progress, so these changes couldn't start; try again in a moment",
+          });
         }
         // Exponential with jitter, so batches queued together spread out.
         const pause = Math.min(BATCH_LOCK_RETRY_MAX_MS, 50 * 2 ** attempt);

@@ -57,6 +57,7 @@ describe("PrismaExceptionFilter", () => {
     status: 409,
     body: {
       statusCode: 409,
+      code: "WORLD_BUSY",
       message:
         "Another change to this world is in progress. Try again in a moment.",
     },

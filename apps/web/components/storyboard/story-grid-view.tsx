@@ -32,7 +32,6 @@ import {
   type GridPlace,
 } from "@/components/storyboard/story-grid-table";
 import { useStoryGrid } from "@/components/storyboard/use-story-grid";
-import { api } from "@/lib/api";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { questHref } from "@/lib/quests/api";
@@ -166,9 +165,15 @@ function LoadedGrid({
 
   const { axis, find, show, sort, partId, status, collapsed, active } = choices;
   const extra = choices.extra[axis];
+  const { records } = editor;
   const built = useMemo(
-    () => buildStoryGrid(grid, axis, extra),
-    [grid, axis, extra],
+    () =>
+      buildStoryGrid(
+        grid,
+        axis,
+        extra.map((record) => records.get(record.id) ?? record),
+      ),
+    [grid, axis, extra, records],
   );
   const columns = useMemo(
     () => shownColumns(built.columns, { find, show, sort }),
@@ -398,9 +403,8 @@ function LoadedGrid({
         />
         {!readOnly && axis !== "plotlines" && (
           <AddColumn
-            key={axis}
-            projectSlug={projectSlug}
             axis={axis}
+            records={records}
             shown={built.columns}
             onAdd={(record) => {
               addColumn(record);
@@ -519,42 +523,23 @@ function Choice<Value extends string>({
   );
 }
 
-interface EntityRow {
-  id: string;
-  name: string;
-  slug: string;
-  type: string;
-  item?: { itemType: { slug: string } | null } | null;
-}
-
 /** Adds a column for a character or place that no scene has yet. */
 function AddColumn({
-  projectSlug,
   axis,
+  records,
   shown,
   onAdd,
 }: {
-  projectSlug: string;
   axis: "characters" | "places";
+  records: ReadonlyMap<string, GridRecord>;
   shown: readonly GridColumn[];
   onAdd: (record: GridRecord) => void;
 }) {
-  const [entities, setEntities] = useState<EntityRow[]>([]);
-  useEffect(() => {
-    let stale = false;
-    // The list is a convenience: without it, a scene's own form adds them.
-    api<EntityRow[]>(`/projects/${projectSlug}/entities`)
-      .then((rows) => !stale && setEntities(rows))
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [projectSlug]);
   const types = axis === "places" ? ["LOCATION"] : ["CHARACTER", "ITEM"];
   const known = new Set(shown.map(({ id }) => id));
-  const others = entities.filter(
-    ({ id, type }) => types.includes(type) && !known.has(id),
-  );
+  const others = [...records.values()]
+    .filter(({ id, type }) => type && types.includes(type) && !known.has(id))
+    .sort((a, b) => a.name.localeCompare(b.name));
   if (others.length === 0) return null;
   const label = axis === "places" ? "Add a place" : "Add a character";
   return (
@@ -562,15 +547,8 @@ function AddColumn({
       options={others.map(({ id, name }) => ({ value: id, label: name }))}
       value=""
       onValueChange={(id) => {
-        const entity = others.find((other) => other.id === id);
-        if (!entity) return;
-        onAdd({
-          id: entity.id,
-          name: entity.name,
-          slug: entity.slug,
-          type: entity.type,
-          itemTypeSlug: entity.item?.itemType?.slug ?? null,
-        });
+        const record = records.get(id);
+        if (record) onAdd(record);
       }}
       placeholder={label}
       className="col-span-2 w-full sm:w-48"
