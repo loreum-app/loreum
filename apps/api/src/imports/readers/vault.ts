@@ -9,7 +9,12 @@ import {
   type ProposedRecord,
 } from "../proposal";
 import { withoutComments } from "../text/hidden-parts";
-import { markOfName, markOfProperty, markOfTitle } from "../text/hiding-words";
+import {
+  isOnlyMark,
+  markOfName,
+  markOfProperty,
+  markOfTitle,
+} from "../text/hiding-words";
 import type { FileTree, TreeFile } from "./file-tree";
 import {
   extensionOf,
@@ -186,7 +191,7 @@ function recordOf(
   let summary = "";
   let kind: ImportKind | null = null;
   const names: string[] = [];
-  let tags: string[] = [];
+  const tags: string[] = [];
   const pictures: number[] = [];
   const secrets: string[] = [];
   const fields: ProposedRecord["fields"] = [];
@@ -235,7 +240,9 @@ function recordOf(
     else if (OTHER_NAMES.test(word)) {
       for (const value of values) names.push(withoutLinks(value));
     } else if (TAGS.test(word)) {
-      tags = tags.concat(values.flatMap((tag) => tag.split(/[,\s]+/)));
+      for (const value of values) {
+        for (const tag of value.split(/[,\s]+/)) tags.push(tag);
+      }
     } else if (kind === null && KIND.test(word)) {
       kind = kindNamed(withoutLinks(values[0]!));
     } else if (!summary && SUMMARY.test(word)) {
@@ -330,7 +337,7 @@ function recordOf(
     notes,
     secrets: secrets.join("\n\n"),
     otherNames: otherNamesOf(safe, names),
-    tags: cleanTags.filter((tag) => markOfName(tag) !== "hidden"),
+    tags: cleanTags.filter((tag) => !isOnlyMark(tag)),
     fields,
     category: folder.split("/").at(-1) || null,
     pictures,

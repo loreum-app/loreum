@@ -1,5 +1,5 @@
 import { HiddenParts, withoutHiddenWords } from "../text/hidden-parts";
-import { markOfHeading } from "../text/hiding-words";
+import { isOnlyMark, markOfHeading } from "../text/hiding-words";
 import { htmlToMarkdown, keepCode } from "../text/html-to-markdown";
 import { tidyLines } from "../text/lines";
 import { isMark } from "../proposal";
@@ -39,7 +39,11 @@ export function noteText(
   const unclear = new Set<string>();
   const hides = (what: string, words: string): boolean => {
     const mark = markOfHeading(words);
-    if (mark === "unclear") unclear.add(`The ${what} "${words.slice(0, 80)}"`);
+    // A box's kind, such as "spoiler", can't be the name of something.
+    const isClear = what === "box" && isOnlyMark(words);
+    if (mark === "unclear" && !isClear) {
+      unclear.add(`The ${what} "${words.slice(0, 80)}"`);
+    }
     return mark !== null;
   };
   const code = keepCode(source);
@@ -257,11 +261,10 @@ function callouts(
       ...(title ? [`**${title}**`, ""] : []),
       ...(start && inner.length === 1 ? [] : body),
     ];
-    out.push(
-      ...kept.map((line, index) =>
-        `${indent}${index ? " ".repeat((bullet ?? "").length) : (bullet ?? "")}> ${line}`.trimEnd(),
-      ),
-    );
+    for (const [index, line] of kept.entries()) {
+      const before = index ? " ".repeat((bullet ?? "").length) : (bullet ?? "");
+      out.push(`${indent}${before}> ${line}`.trimEnd());
+    }
   }
   return out.join("\n");
 }

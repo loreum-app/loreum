@@ -309,7 +309,7 @@ function writeFrame(frame: Frame, parent: Frame, options: HtmlOptions): void {
     const words = [shown.text, ...shown.rows.flat()].filter(Boolean).join(" ");
     const written = options.comment(words);
     if (parent.name === "tr" && (frame.name === "td" || frame.name === "th")) {
-      parent.rows[0] = [...(parent.rows[0] ?? []), written];
+      addCell(parent, written);
     } else parent.text += written;
     return;
   }
@@ -374,7 +374,7 @@ function writeFrame(frame: Frame, parent: Frame, options: HtmlOptions): void {
     case "td":
     case "th":
       if (parent.name !== "tr") parent.text += `${text}\n\n`;
-      else parent.rows[0] = [...(parent.rows[0] ?? []), cellText(text)];
+      else addCell(parent, cellText(text));
       return;
     case "tr":
       if (parent.name !== "table") parent.text += frame.rows.flat().join(" ");
@@ -391,6 +391,12 @@ function writeFrame(frame: Frame, parent: Frame, options: HtmlOptions): void {
         parent.text += `\n\n${"#".repeat(Number(name[1]))} ${oneLine(text)}\n\n`;
       }
   }
+}
+
+/** Adds to the one row that a <tr> collects. */
+function addCell(row: Frame, cell: string): void {
+  row.rows[0] ??= [];
+  row.rows[0].push(cell);
 }
 
 const cellText = (text: string) => oneLine(text).replace(/(?<!\\)\|/g, "\\|");
@@ -426,11 +432,12 @@ function wrapped(text: string, mark: string): string {
 function tableText(rows: readonly string[][]): string {
   if (!rows.length) return "";
   const width = rows.reduce((most, { length }) => Math.max(most, length), 0);
-  const line = (cells: readonly string[]) =>
-    `| ${Array.from({ length: width }, (_, n) => cells[n] ?? "").join(" | ")} |`;
+  const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
   const [first, ...rest] = rows;
+  // Only the first row is filled up. Markdown reads a shorter one as it is, and
+  // one wide row would otherwise make every other row as long.
   return [
-    line(first!),
+    line(Array.from({ length: width }, (_, n) => first![n] ?? "")),
     line(Array<string>(width).fill("---")),
     ...rest.map(line),
   ].join("\n");

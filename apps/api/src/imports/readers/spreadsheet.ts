@@ -15,6 +15,7 @@ import {
   withoutHiddenWords,
 } from "../text/hidden-parts";
 import {
+  isOnlyMark,
   isStateProperty,
   markOfName,
   markOfProperty,
@@ -286,9 +287,7 @@ function recordsOf(
         secrets: texts.texts.secrets,
         sections: texts.sections,
         otherNames: otherNamesOf(name, draft.otherNames),
-        tags: [...new Set(draft.tags)].filter(
-          (tag) => markOfName(tag) !== "hidden",
-        ),
+        tags: [...new Set(draft.tags)].filter((tag) => !isOnlyMark(tag)),
         fields: draft.fields,
         category: draft.category,
       }),

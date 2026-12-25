@@ -10,7 +10,12 @@ import {
 } from "../proposal";
 import { bbcodeToMarkdown } from "../text/bbcode";
 import { HiddenParts } from "../text/hidden-parts";
-import { markOfName, markOfProperty, markOfTitle } from "../text/hiding-words";
+import {
+  isOnlyMark,
+  markOfName,
+  markOfProperty,
+  markOfTitle,
+} from "../text/hiding-words";
 import { safeAddress } from "../text/html-to-markdown";
 import { oneLine } from "../text/lines";
 import type { FileTree } from "./file-tree";
@@ -316,16 +321,18 @@ class WorldAnvilReader {
     const text = [open(textOf(json.content) || textOf(json.vignette))];
     const secrets: string[] = [];
     const backstory: string[] = [];
-    let otherNames: string[] = [];
+    const otherNames: string[] = [];
     const fields: ProposedRecord["fields"] = [];
     for (const [property, value] of this.properties(json)) {
       const what = word(property);
       if (AUTHOR_ONLY.has(what)) secrets.push(closed(value));
       else if (markOfName(labelOf(property)) !== null) {
         secrets.push(`**${labelOf(property)}**\n\n${closed(value)}`);
-      } else if (OTHER_NAMES.has(what))
-        otherNames = otherNames.concat(openOnly(value).split(/[,;\n]/));
-      else if (BACKSTORY.has(what) && kind !== "ARTICLE") {
+      } else if (OTHER_NAMES.has(what)) {
+        for (const other of openOnly(value).split(/[,;\n]/)) {
+          otherNames.push(other);
+        }
+      } else if (BACKSTORY.has(what) && kind !== "ARTICLE") {
         backstory.push(open(value));
       } else if (PAGE_PARTS.has(what)) text.push(open(value));
       else {
@@ -400,7 +407,7 @@ class WorldAnvilReader {
       secrets: secrets.filter(Boolean).join("\n\n"),
       sections,
       otherNames: otherNamesOf(name, otherNames),
-      tags: tags.filter((tag) => markOfName(tag) !== "hidden"),
+      tags: tags.filter((tag) => !isOnlyMark(tag)),
       fields,
       category,
       parent:

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isOnlyMark,
   markOfHeading,
   markOfName,
   markOfProperty,
@@ -64,39 +65,55 @@ describe("markOfName", () => {
   it.each([
     "Keeper notes",
     "Keeper's secrets",
-    "Referee",
     "Referee only",
-    "OOC",
     "Not for players",
     "What the players don't know",
     "Spielleiternotizen",
     "SL-Notizen",
     "Meisterinformationen",
     "Nur für den Spielleiter",
-    "Geheimnisse",
-    "Entwürfe",
+    "Geheime Notizen",
     "Notes du MJ",
     "Notes pour le meneur",
-    "Brouillons",
-    "Caché",
     "Notas del máster",
     "Solo para el DJ",
-    "Secretos",
-    "Borradores",
     "Note del master",
     "Appunti per il narratore",
-    "Bozze",
     "Notas do mestre",
     "Apenas para o mestre",
-    "Rascunhos",
   ])("reads %s as hidden", (name) => {
     expect(markOfName(name)).toBe("hidden");
+  });
+
+  it.each([
+    "Referee",
+    "Storyteller",
+    "GM",
+    "OOC",
+    "Draft",
+    "status/draft",
+    "02 Secrets",
+    "Entwurf",
+    "Entwürfe",
+    "Geheimnisse",
+    "Brouillons",
+    "Caché",
+    "Cachés",
+    "Privés",
+    "Secretos",
+    "Borradores",
+    "Bozze",
+    "Rascunhos",
+  ])("reads %s as unclear, and as only a mark", (name) => {
+    expect(markOfName(name)).toBe("unclear");
+    expect(isOnlyMark(name)).toBe(true);
   });
 
   it.each(["MJ", "Secret societies", "Geheimbünde", "Sociedades secretas"])(
     "reads %s as unclear",
     (name) => {
       expect(markOfName(name)).toBe("unclear");
+      expect(isOnlyMark(name)).toBe(false);
     },
   );
 
@@ -104,6 +121,8 @@ describe("markOfName", () => {
     "Keeper",
     "Jedi Master",
     "Cache",
+    "Caches",
+    "Privates",
     "Notes",
     "Players",
     "Master plan",
@@ -127,7 +146,10 @@ describe("markOfTitle", () => {
     ["The hatch – Spoiler", "hidden"],
     ["GM: The hatch", "hidden"],
     ["Die Luke (Entwurf)", "hidden"],
-    ["Secrets", "hidden"],
+    ["Secrets", "unclear"],
+    ["Referee", "unclear"],
+    ["Entwurf", "unclear"],
+    ["Privates", null],
     ["MJ - The hatch", "unclear"],
     ["hatch_secret", "unclear"],
     ["gm-the-hatch", "unclear"],

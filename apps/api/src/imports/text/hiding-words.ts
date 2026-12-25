@@ -14,11 +14,11 @@ const GM_IN_PHRASES =
   "(?:keeper|referee|storyteller|master|meister|narrateur|narrador|narratore|mestre|dj)s?";
 const PLAYERS = "(?:the )?(?:players?|pcs?|party)";
 
-/** Written without accents, as `plain` does. */
+/** Written without accents, as `plain` does. Without the German "privates", an English word too. */
 const HIDING = [
   "secrets?|hidden|private|confidential|drafts?|wip|work in progress|unpublished|unrevealed|spoilers?",
-  "geheim(?:e[nrs]?|nis(?:se)?)?|versteckt(?:e[nrs]?)?|verborgen(?:e[nrs]?)?|privat(?:e[nrs]?)?|vertraulich|entwurfe?|(?:un|nicht )veroffentlicht(?:e[nrs]?)?",
-  "secretes?|cache(?:e|es|s)|privee?s?|brouillons?|confidentiel(?:le)?s?|non publiee?s?",
+  "geheim(?:e[nrs]?|nis(?:se)?)?|versteckt(?:e[nrs]?)?|verborgen(?:e[nrs]?)?|privat(?:e[nr]?)?|vertraulich|entwurfe?|(?:un|nicht )veroffentlicht(?:e[nrs]?)?",
+  "secretes?|cachees?|privee?s?|brouillons?|confidentiel(?:le)?s?|non publiee?s?",
   "secret[oa]s?|ocult[oa]s?|escondid[oa]s?|privad[oa]s?|borrador(?:es)?|confidencia(?:l|les|is)|(?:no|nao) publicad[oa]s?",
   "segret[oiae]|nascost[oiae]|privat[oiae]|riservat[oiae]|bozz[ae]|non pubblicat[oiae]",
   "segredos?|rascunhos?",
@@ -34,7 +34,7 @@ const plain = (words: string) =>
     .toLowerCase()
     .normalize("NFC")
     // Without its accent it would be the English word.
-    .replace(/caché(?!\p{L})/gu, "cachee")
+    .replace(/caché(?=s?(?!\p{L}))/gu, "cachee")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replaceAll("’", "'")
@@ -108,17 +108,37 @@ const MAY_BE_HIDDEN_NAME = new RegExp(
 /** Also the initials of a character. */
 const MAY_BE_GM = /^(?:sl|mj)$/;
 
-/**
- * What a heading, tag, folder, or kind of callout says about what it holds, or
- * null when it isn't about hiding. "status/draft" is read by its parts.
- */
-export function markOfName(name: string): Exclude<Mark, "open"> | null {
-  const parts = name
+/** Nothing but one hiding word, which can also be the name of something. */
+const HIDING_WORD = new RegExp(
+  `^(?:(?:the )?${GM}|${HIDING}|storyteller|referee|ooc|out of character)$`,
+);
+
+const isHidingName = (words: string) =>
+  HIDDEN_NAME.test(words) && !MAY_BE_GM.test(words);
+
+/** "status/draft" is read by its parts. */
+const partsOfName = (name: string) =>
+  name
     .split("/")
     // Without the number that puts a folder in its place.
     .map((part) => plain(part).replace(/^[\d ]+(?=\p{L})/u, ""));
-  if (parts.some((part) => HIDDEN_NAME.test(part) && !MAY_BE_GM.test(part))) {
-    return "hidden";
+
+/** Whether a tag or category is only a mark, which readers mustn't see either. */
+export const isOnlyMark = (name: string) =>
+  partsOfName(name).some(isHidingName);
+
+/**
+ * What a heading, tag, folder, or kind of callout says about what it holds, or
+ * null when it isn't about hiding. One hiding word is "unclear": "Referee" can
+ * be the notes of the person who runs the game, or a character.
+ */
+export function markOfName(name: string): Exclude<Mark, "open"> | null {
+  const parts = partsOfName(name);
+  const hiding = parts.filter(isHidingName);
+  if (hiding.length) {
+    return hiding.every((part) => HIDING_WORD.test(part))
+      ? "unclear"
+      : "hidden";
   }
   return parts.some(
     (part) => MAY_BE_GM.test(part) || MAY_BE_HIDDEN_NAME.test(part),
@@ -138,21 +158,21 @@ export function markOfHeading(words: string): Exclude<Mark, "open"> | null {
 /**
  * What the name of a file or record says about it: "The hatch (draft)" or
  * "GM - The hatch". A secret in the middle of a name, such as "The Secret
- * Door", says nothing.
+ * Door", says nothing. A name that is only one hiding word is "unclear".
  */
 export function markOfTitle(title: string): Exclude<Mark, "open"> | null {
+  if (HIDING_WORD.test(plain(title)) && isHidingName(plain(title))) {
+    return "unclear";
+  }
   const inBrackets = /[([{]([^()[\]{}]{1,60})[)\]}]/g;
   const parts = [
     ...[...title.matchAll(inBrackets)].map((match) => match[1]!),
     ...title.replace(inBrackets, " - ").split(/ [-–—|]+ |: |[.|]|__+/),
   ].filter((part) => part.trim());
-  const marks = parts.map((part) =>
-    MAY_BE_GM.test(plain(part)) || HIDDEN_NAME.test(plain(part))
-      ? markOfName(part)
-      : null,
-  );
-  if (marks.includes("hidden")) return "hidden";
-  if (parts.length > 1 && marks.includes("unclear")) return "unclear";
+  if (parts.some((part) => isHidingName(plain(part)))) return "hidden";
+  if (parts.length > 1 && parts.some((part) => MAY_BE_GM.test(plain(part)))) {
+    return "unclear";
+  }
   // "hatch_secret" and "gm-hatch".
   const ends = /^([^\s_-]+)[_-].*[_-]([^\s_-]+)$|^([^\s_-]+)[_-]([^\s_-]+)$/
     .exec(title.trim())

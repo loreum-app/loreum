@@ -279,6 +279,47 @@ describe("readVault", () => {
     ]);
   });
 
+  it("hides what is named by one hiding word, and lists it", async () => {
+    const { records, warnings } = await read({
+      "Referee.md": "x",
+      "Entwurf/Dock.md": "x",
+      "Tam.md": "---\ntags: [draft, crew]\n---\nx",
+      "Ana.md": "Open.\n\n## Secrets\n\nA spy.\n\n> [!spoiler]\n> She lies.",
+      "Caches.md": "x",
+    });
+    expect(
+      records.map(({ name, secret, tags, category }) => ({
+        name,
+        secret,
+        tags,
+        category,
+      })),
+    ).toEqual([
+      { name: "Referee", secret: true, tags: [], category: null },
+      { name: "Dock", secret: true, tags: [], category: null },
+      { name: "Tam", secret: true, tags: ["crew"], category: null },
+      { name: "Ana", secret: false, tags: [], category: null },
+      { name: "Caches", secret: false, tags: [], category: null },
+    ]);
+    expect(
+      warnings.map(({ message }) => message.split(" may mean")[0]),
+    ).toEqual([
+      'The name "Referee"',
+      'The folder "Entwurf"',
+      'The tag "draft"',
+      'The heading "Secrets"',
+    ]);
+  });
+
+  it("names a note that is too long because of a quotation with hundreds of thousands of lines", async () => {
+    const { warnings } = await read({
+      "Dock.md": `> [!note]\n${">\n".repeat(300_000)}> Wet.`,
+    });
+    expect(warnings.map(({ message }) => message)).toEqual([
+      expect.stringContaining("Dock is too long to import"),
+    ]);
+  }, 30_000);
+
   it("hides a note whose HTML is nested too deep, and says so", async () => {
     const { records, warnings } = await read({
       "Dock.md": `${"<div>".repeat(100)}<spoiler>Mira did it.`,

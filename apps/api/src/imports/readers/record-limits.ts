@@ -3,7 +3,7 @@ import {
   type ProposedPicture,
   type ProposedRecord,
 } from "../proposal";
-import { markOfName } from "../text/hiding-words";
+import { isOnlyMark } from "../text/hiding-words";
 import { tidyLines } from "../text/lines";
 import { PATH_MAX, type FileProposal, type Warnings } from "./input";
 
@@ -104,7 +104,7 @@ function withoutLinksTo(
  * hidden the record already, and everyone can see a world's categories.
  */
 function categoryOf({ category }: ProposedRecord): string | null {
-  if (!category || markOfName(category) === "hidden") return null;
+  if (!category || isOnlyMark(category)) return null;
   return category.slice(0, CATEGORY_MAX);
 }
 

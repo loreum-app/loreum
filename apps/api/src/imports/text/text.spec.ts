@@ -111,6 +111,12 @@ describe("htmlToMarkdown", () => {
     );
   });
 
+  it("fills up the first row of a table to its widest one", () => {
+    expect(
+      clean("<table><tr><td>Mara<tr><td>Tam<td>Cook<tr><td>Ana</table>"),
+    ).toBe("| Mara |  |\n| --- | --- |\n| Tam | Cook |\n| Ana |");
+  });
+
   it("hides one cell of a table, and keeps the others", () => {
     expect(
       clean(
@@ -145,6 +151,15 @@ describe("htmlToMarkdown", () => {
       `${"<b>".repeat(300_000)}${"</b>".repeat(300_000)}`,
     ],
     ["nested unknown elements", "<x>".repeat(600_000)],
+    ["cells in one row", `<table><tr>${"<td>a".repeat(400_000)}</table>`],
+    [
+      "hidden cells in one row",
+      `<table><tr>${"<td hidden>a".repeat(170_000)}</table>`,
+    ],
+    [
+      "rows under a wide one",
+      `<table><tr>${"<td>a".repeat(200_000)}${"<tr><td>b".repeat(100_000)}</table>`,
+    ],
     ["line breaks in one line", "a<br>".repeat(300_000)],
     ["forms that never end", "<div><form></div>".repeat(100_000)],
   ])("reads megabytes of %s in little time", (_what, html) => {

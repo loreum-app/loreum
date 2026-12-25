@@ -60,7 +60,7 @@ A value that doesn't fit its field, and a field past a limit, is added to the re
 - Comments, spoilers, secret callouts, HTML that its attributes hide, and headings such as "Secrets" or "GM notes" become secret sections.
 - Text whose HTML is nested too deep to read becomes a secret section as it was typed, because it could show what an element hides.
 - No list of words is complete. The author can therefore import everything hidden, and when the world is public or open by link, the review says beside the save button how many records everyone will be able to read.
-- A mark that may mean hidden and can't be understood, such as `visibility: friends`, hides too, and the review lists it.
+- A mark that may mean hidden and can't be understood, such as `visibility: friends`, hides too, and the review lists it. So does a record, folder, tag, or heading whose whole name is one hiding word, such as "Referee" or "Draft", because that can also be the name of something.
 - A column of notes or comments goes to the record's Secrets, because the public wiki shows Notes. The author can choose Notes instead.
 - A Spoiler column with words in it hides the record and keeps the words in its Secrets.
 - A category that is only a mark, such as a `GM` folder, isn't created, because everyone can see a world's categories.
