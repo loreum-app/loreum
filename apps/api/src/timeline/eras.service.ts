@@ -31,7 +31,10 @@ import {
   type StatusCalendar,
 } from "./era-calendar";
 import { requiredDate } from "./requested-date";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+} from "../entities/entity-statuses";
 
 @Injectable()
 export class ErasService {
@@ -44,7 +47,7 @@ export class ErasService {
   async create(projectId: string, dto: CreateEraDto, audit?: AuditContext) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const slug = await generateUniqueSlug(tx, "era", dto.name, projectId);
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       const bounds = eraBounds(dto, null, calendar);
 
       const created = await tx.era.create({
@@ -128,7 +131,7 @@ export class ErasService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Era", era.id, "update");
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       await assertAsExpected(dto.expected, async () =>
         withShownBounds(
           await tx.era.findUniqueOrThrow({
@@ -221,7 +224,7 @@ export class ErasService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       assertShiftUnit(calendar, dto);
 
       const era = await this.findBySlug(projectId, slug, tx);

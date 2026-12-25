@@ -7,6 +7,7 @@ import type {
 } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { lockCalendar } from "../timeline/calendar-lock";
 import {
   calendarSelect,
   dateMoment,
@@ -78,6 +79,18 @@ export async function loadStatusCalendar(
     select: calendarSelect,
   });
   return statusCalendarOf(project);
+}
+
+/**
+ * The world's calendar for a write that places dates with it. The calendar
+ * stays as it is until the transaction ends (see lockCalendar).
+ */
+export async function calendarForWrite(
+  tx: Tx,
+  projectId: string,
+): Promise<StatusCalendar> {
+  await lockCalendar(tx, projectId, "shared");
+  return loadStatusCalendar(tx, projectId);
 }
 
 /** The columns of a status change that say when it takes effect. */
@@ -299,7 +312,7 @@ export async function prepareStatuses(
       `An entity can have at most ${MAX_ENTITY_STATUSES} status changes.`,
     );
   }
-  const calendar = await loadStatusCalendar(db, projectId);
+  const calendar = await calendarForWrite(db, projectId);
 
   const [stored, used] = await Promise.all([
     entityId

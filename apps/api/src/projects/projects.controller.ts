@@ -21,7 +21,8 @@ import { User } from "../auth/decorators/user.decorator";
 import { ReadRoute } from "../auth/decorators/read-route.decorator";
 import { SessionOnly } from "../auth/decorators/session-only.decorator";
 import { AuthUser } from "../auth/types/jwt.types";
-import { ProjectsService } from "./projects.service";
+import type { CalendarReview } from "@loreum/types";
+import { ProjectsService, type TimelineConfigInput } from "./projects.service";
 import { ProjectExportService } from "./project-export.service";
 import { AbuseMonitor } from "../observability/abuse-monitor";
 import { MetricsService } from "../observability/metrics.service";
@@ -173,6 +174,8 @@ export class ProjectsController {
       timelineZeroSide: project.timelineZeroSide,
       publicUntilDate: project.publicUntilDate,
       publicUntilValue: project.publicUntilValue,
+      publicUntilWritten: project.publicUntilWritten,
+      timelineCalendar: project.timelineCalendar,
       mapRangeStart: project.mapRangeStart,
       mapRangeEnd: project.mapRangeEnd,
     };
@@ -185,25 +188,28 @@ export class ProjectsController {
   async saveTimelineConfig(
     @User() user: AuthUser,
     @Viewer() viewer: WorldViewer,
-    @Body()
-    config: {
-      timelineMode?: string;
-      timelineStart?: number;
-      timelineEnd?: number;
-      timelineLabelPrefix?: string;
-      timelineLabelSuffix?: string;
-      timelineBeforeZeroPrefix?: string;
-      timelineBeforeZeroSuffix?: string;
-      timelineZeroSide?: string;
-      publicUntil?: { date?: string | null; dateValue?: number | null } | null;
-      mapRange?: { start: number; end: number } | null;
-    },
+    @Body() config: TimelineConfigInput,
   ) {
     return this.projectsService.saveTimelineConfig(
       viewer,
       config,
       auditContextFromUser(user),
     );
+  }
+
+  @WorldAccess("author")
+  @UseGuards(WorldAccessGuard)
+  @Post(":slug/timeline-config/calendar-preview")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "What saving these timeline settings would do to the world's dates and to what readers see. Nothing is saved",
+  })
+  previewCalendar(
+    @Viewer() viewer: WorldViewer,
+    @Body() config: TimelineConfigInput,
+  ): Promise<CalendarReview> {
+    return this.projectsService.previewCalendar(viewer, config);
   }
 
   @WorldAccess("read")

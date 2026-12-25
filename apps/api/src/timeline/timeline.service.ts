@@ -38,7 +38,10 @@ import {
   type StatusCalendar,
 } from "./era-calendar";
 import { requestedEventDate, type RequestedDate } from "./requested-date";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+} from "../entities/entity-statuses";
 import { withNamesAndAges } from "../entities/entity-moments";
 import { eventDeletionImpact } from "./event-deletion-impact";
 import { assertJourneyTravelers } from "./journey-travelers";
@@ -263,7 +266,7 @@ export class TimelineService {
           })
         )._max.sortOrder ?? 0) + 1;
 
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       const row = await tx.timelineEvent.create({
         data: {
           projectId,
@@ -452,7 +455,7 @@ export class TimelineService {
         writer: Visibility.all(),
       });
       Object.assign(data, texts);
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       Object.assign(data, eventDates(dto, event, calendar));
       if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
       if (dto.periodStart !== undefined) data.periodStart = dto.periodStart;

@@ -8,7 +8,7 @@ import {
 } from "@loreum/types";
 import { Prisma, type KnowledgeAudience } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import { calendarForWrite } from "../entities/entity-statuses";
 import type { StatusCalendar } from "../timeline/era-calendar";
 import { displayName } from "../members/member-abilities";
 import {
@@ -108,7 +108,7 @@ export async function writeKnowledge(
   let changed = deleted.length > 0;
   if (!set.length) return changed;
 
-  const calendar = await loadStatusCalendar(tx, projectId);
+  const calendar = await calendarForWrite(tx, projectId);
   const events = await loadBoundEvents(
     tx,
     projectId,

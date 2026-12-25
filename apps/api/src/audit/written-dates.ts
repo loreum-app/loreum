@@ -3,6 +3,9 @@ import {
   readWritten,
   STANDARD_CALENDAR,
   writtenLabel,
+  writtenText,
+  type WorldCalendar,
+  type WrittenDate,
 } from "@loreum/references";
 import {
   eraBoundMoment,
@@ -62,25 +65,41 @@ export const WRITTEN_DATES: Partial<Record<Table, readonly DateColumns[]>> = {
   knowledgeGrant: [dated("fromDate")],
 };
 
-/** The rows with a change to each written date, which `change` returns. */
-function withWrittenDates(
+/** The rows with a change to each date, which `change` returns. */
+function withDates(
   rows: TableRows,
-  change: (row: Row, columns: DateColumns, written: string) => Row,
+  change: (row: Row, columns: DateColumns) => Row,
 ): TableRows {
   const out: TableRows = { ...rows };
   for (const [name, dates] of Object.entries(WRITTEN_DATES)) {
     const table = name as Table;
     out[table] = rows[table]?.map((row) =>
-      dates.reduce((changed, columns) => {
-        const written = row[columns.written];
-        return typeof written === "string"
-          ? { ...changed, ...change(row, columns, written) }
-          : changed;
-      }, row),
+      dates.reduce(
+        (changed, columns) => ({ ...changed, ...change(row, columns) }),
+        row,
+      ),
     );
     if (!out[table]) delete out[table];
   }
   return out;
+}
+
+/** The rows with a change to each written date, which `change` returns. */
+function withWrittenDates(
+  rows: TableRows,
+  change: (row: Row, columns: DateColumns, written: string) => Row,
+): TableRows {
+  return withDates(rows, (row, columns) => {
+    const written = row[columns.written];
+    return typeof written === "string" ? change(row, columns, written) : {};
+  });
+}
+
+/** Whether these rows can hold a date that fitDates places. */
+export function holdDates(rows: TableRows): boolean {
+  return Object.keys(WRITTEN_DATES).some(
+    (table) => (rows[table as Table]?.length ?? 0) > 0,
+  );
 }
 
 /** Every written date in these rows. */
@@ -123,14 +142,26 @@ export function withCountingDates(
  * Rows from the history as today's calendar places them. The calendar can
  * have changed since they were recorded, for example by a day added to a
  * month, and a written date then has another number. One that names a month
- * the calendar no longer has keeps the number it had.
+ * the calendar no longer has keeps the number it had. The world can also have
+ * switched between the standard calendar and one of its own. A date written in
+ * the other one is then the same day in this one: an own calendar starts as a
+ * copy of the standard one, with its months called "m1" to "m12".
  */
 export function fitDates(rows: TableRows, calendar: StatusCalendar): TableRows {
-  const { months } = calendar;
-  if (!months) return rows;
-  return withWrittenDates(rows, (_row, { date, value, written }, text) => {
-    const read = readWritten(months, text);
-    if (!read) return { [written]: null };
+  const { mode, months } = calendar;
+  if (mode === "custom" && !months) return rows;
+  return withDates(rows, (row, columns) => {
+    const { date, value, written } = columns;
+    const text = row[written];
+    let read: WrittenDate | null;
+    if (typeof text === "string") {
+      if (!months && readIso(text)) return {};
+      read = readWritten(months ?? STANDARD_CALENDAR, text);
+      if (!read) return { [written]: null };
+    } else {
+      read = months && isoDateIn(row, columns, months);
+      if (!read) return {};
+    }
     if (date === null) {
       const bound = eraBoundOf(read, calendar);
       return { [value]: bound.position, [written]: bound.written };
@@ -142,6 +173,21 @@ export function fitDates(rows: TableRows, calendar: StatusCalendar): TableRows {
       [written]: stored.dateWritten,
     };
   });
+}
+
+/** A date without a number that a standard calendar wrote, in the months of the world. */
+function isoDateIn(
+  row: Row,
+  { date, value }: DateColumns,
+  months: WorldCalendar,
+): WrittenDate | null {
+  const text = date === null ? null : row[date];
+  if (typeof text !== "string" || row[value] != null) return null;
+  const day = readIso(text);
+  // A year or a month alone is the label of an event without a place.
+  return day?.precision === "day"
+    ? readWritten(months, writtenText(day))
+    : null;
 }
 
 /**

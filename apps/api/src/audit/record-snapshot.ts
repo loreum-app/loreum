@@ -23,9 +23,11 @@ import {
   statusCalendarOf,
   type EventDates,
 } from "../timeline/era-calendar";
+import type { RewrittenDate } from "../timeline/calendar-dates";
 import {
   DATE_LABELS,
   fitDates,
+  holdDates,
   withCountingDates,
   withoutUnneededDates,
   writtenDateLabel,
@@ -2714,7 +2716,7 @@ async function rowsToRestore(
   rows: TableRows,
 ): Promise<TableRows> {
   const linked = await reconcileEventLinks(tx, projectId, rows);
-  if (!writtenDatesIn(linked).size) return linked;
+  if (!holdDates(linked)) return linked;
   const project = await tx.project.findUniqueOrThrow({
     where: { id: projectId },
     select: calendarSelect,
@@ -3626,6 +3628,11 @@ export async function deleteCreated(
  */
 export interface StoredRestore extends RecordSnapshot {
   fromView?: Partial<Record<Table, string[]>>;
+  /**
+   * Of a change to the world's calendar: the dates it changed for good. Older
+   * releases ignore them.
+   */
+  calendarDates?: RewrittenDate[];
   /**
    * What a delete took from quests and conversations. Kept apart from
    * `cascade` and `pointers` because 0.13, which can run on this database

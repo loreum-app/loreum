@@ -8,7 +8,10 @@ import type {
 import type { EntityType } from "../../generated/prisma/client";
 import { lockRecord, type Tx } from "../audit/record-snapshot";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+} from "../entities/entity-statuses";
 import type { StatusCalendar, StoredDate } from "../timeline/era-calendar";
 import {
   assertPeriodOrder,
@@ -248,9 +251,10 @@ export async function prepareBounds(
   input: BoundsInput,
   stored: StoredRelationshipBounds | null,
 ): Promise<RelationshipBoundData> {
-  const [calendar, eventsById] = await Promise.all([
-    loadStatusCalendar(db, projectId),
-    loadBoundEvents(db, projectId, [input.start, input.end]),
+  const calendar = await calendarForWrite(db, projectId);
+  const eventsById = await loadBoundEvents(db, projectId, [
+    input.start,
+    input.end,
   ]);
   const subject = `the relationship "${subjectLabel}"`;
 
@@ -373,8 +377,9 @@ export async function lockMembershipPair(
 /**
  * The first membership, by id, of the same character and organization whose
  * period certainly overlaps `period`, or null. Touching ends don't overlap,
- * nor do ends written too inexactly to tell, and a stored end that can't be placed counts as open. `exceptId` is the
- * membership being written. The caller holds the pair's lock.
+ * nor do ends written too inexactly to tell, and a stored end that can't be
+ * placed counts as open. `exceptId` is the membership being written. The
+ * caller holds the pair's lock.
  */
 export async function findOverlappingMembership(
   db: Tx,

@@ -1,0 +1,295 @@
+import { Prisma } from "../../generated/prisma/client";
+import { endsBeforeStart } from "@loreum/references";
+import type { Table, Tx } from "../audit/record-snapshot";
+import { WRITTEN_DATES, type DateColumns } from "../audit/written-dates";
+import { entityNamesInclude, periodOf } from "../entities/entity-names";
+import {
+  relationshipCoreSelect,
+  relationshipPeriod,
+} from "../relationships/relationship-view";
+import {
+  changedBound,
+  changedDate,
+  comesBack,
+  type CalendarChange,
+} from "./calendar-change";
+import type { StatusCalendar, StoredDate } from "./era-calendar";
+
+/*
+ * Every stored date of a world, placed again when its calendar changes. The
+ * records themselves don't change, so they get no history entries: the change
+ * of the world's calendar holds what its undo needs.
+ */
+
+type Row = Record<string, unknown>;
+
+/** A date that changing the calendar back wouldn't give again. */
+export interface RewrittenDate {
+  table: Table;
+  id: string;
+  /** The column of the date's text, which tells a row's dates apart. */
+  column: string;
+  /** The text the change left. An undo leaves a date alone once it differs. */
+  now: string | null;
+  /** The date as it was. */
+  was: StoredDate;
+}
+
+/** A date that lost or changed a part, in words, for the author. */
+export interface DateRewrite {
+  table: Table;
+  id: string;
+  column: string;
+  before: string;
+  after: string;
+}
+
+export interface PlacedDates {
+  rewritten: DateRewrite[];
+  /** For the history entry of the change. */
+  forUndo: RewrittenDate[];
+}
+
+const TABLE_NAMES: Partial<Record<Table, string>> = {
+  project: "projects",
+  era: "eras",
+  timelineEvent: "timeline_events",
+  entityName: "entity_names",
+  relationship: "relationships",
+  entityStatus: "entity_statuses",
+  mapRegionShape: "map_region_shapes",
+  knowledgeGrant: "knowledge_grants",
+};
+
+/** The rows of a table that belong to a world. */
+function rowsOf(table: Table, projectId: string): object {
+  if (table === "project") return { id: projectId };
+  return table === "entityName" || table === "entityStatus"
+    ? { entity: { projectId } }
+    : { projectId };
+}
+
+const ROWS_PER_UPDATE = 500;
+
+/**
+ * Places a world's dates in another calendar. With `putBack`, from the change
+ * that an undo reverses, dates that still are as that change left them become
+ * what they were.
+ */
+export async function placeDatesAgain(
+  tx: Tx,
+  projectId: string,
+  change: CalendarChange,
+  putBack: readonly RewrittenDate[] = [],
+): Promise<PlacedDates> {
+  const former = new Map(putBack.map((date) => [keyOf(date), date]));
+  const placed: PlacedDates = { rewritten: [], forUndo: [] };
+  for (const [name, dates] of Object.entries(WRITTEN_DATES)) {
+    const table = name as Table;
+    const rows = await datedRows(tx, table, projectId, dates, change.from);
+    for (const columns of dates) {
+      const updates: (StoredDate & { id: string })[] = [];
+      for (const row of rows) {
+        const id = String(row.id);
+        const place = { table, id, column: columns.written };
+        const stored = storedDateIn(row, columns);
+        const kept = former.get(keyOf(place));
+        const changed =
+          kept && kept.now === stored.dateWritten
+            ? { stored: kept.was, rewritten: null }
+            : changedColumns(stored, columns, change);
+        if (!changed) continue;
+        if (changed.rewritten) {
+          placed.rewritten.push({ ...place, ...changed.rewritten });
+        }
+        const after = changed.stored;
+        // The world's own dates are in the history entry already.
+        if (
+          table !== "project" &&
+          !isReversible(stored, after, columns, change)
+        ) {
+          placed.forUndo.push({
+            ...place,
+            now: after.dateWritten,
+            was: stored,
+          });
+        }
+        if (!sameDate(stored, after)) updates.push({ id, ...after });
+      }
+      await updateDates(tx, table, columns, updates);
+    }
+  }
+  return placed;
+}
+
+const keyOf = ({
+  table,
+  id,
+  column,
+}: Pick<RewrittenDate, "table" | "id" | "column">) =>
+  `${table}:${id}:${column}`;
+
+const sameDate = (a: StoredDate, b: StoredDate) =>
+  a.date === b.date &&
+  a.dateValue === b.dateValue &&
+  a.dateWritten === b.dateWritten;
+
+function changedColumns(
+  stored: StoredDate,
+  { date }: DateColumns,
+  change: CalendarChange,
+) {
+  if (date !== null) return changedDate(stored, change);
+  const bound = changedBound(
+    { position: stored.dateValue!, written: stored.dateWritten },
+    change,
+  );
+  return (
+    bound && {
+      rewritten: bound.rewritten,
+      stored: {
+        date: null,
+        dateValue: bound.stored.position,
+        dateWritten: bound.stored.written,
+      },
+    }
+  );
+}
+
+function isReversible(
+  before: StoredDate,
+  after: StoredDate,
+  columns: DateColumns,
+  change: CalendarChange,
+): boolean {
+  if (columns.date !== null) return comesBack(before, after, change);
+  const back = { from: change.to, to: change.from, moves: new Map() };
+  const bound = changedColumns(after, columns, back);
+  return bound !== null && sameDate(bound.stored, before);
+}
+
+function storedDateIn(row: Row, columns: DateColumns): StoredDate {
+  return {
+    date:
+      columns.date === null ? null : ((row[columns.date] as string) ?? null),
+    dateValue: (row[columns.value] as number | null) ?? null,
+    dateWritten: (row[columns.written] as string | null) ?? null,
+  };
+}
+
+/** The rows that can hold a written date, or any date in a standard calendar. */
+async function datedRows(
+  tx: Tx,
+  table: Table,
+  projectId: string,
+  dates: readonly DateColumns[],
+  from: StatusCalendar,
+): Promise<Row[]> {
+  const columns = dates.flatMap(({ date, value, written }) => [
+    ...(date === null ? [] : [date]),
+    value,
+    written,
+  ]);
+  const holdsDate = dates.map(({ date, written }) =>
+    from.mode === "standard" && date !== null
+      ? { [date]: { not: null } }
+      : { [written]: { not: null } },
+  );
+  const rows = (
+    tx as unknown as Record<
+      string,
+      { findMany: (args: object) => Promise<Row[]> }
+    >
+  )[table]!;
+  return rows.findMany({
+    where: {
+      ...rowsOf(table, projectId),
+      // Every event has a date, and Prisma refuses to ask whether it is null.
+      ...(!(table === "timelineEvent" && from.mode === "standard") && {
+        OR: holdsDate,
+      }),
+    },
+    select: Object.fromEntries(["id", ...columns].map((name) => [name, true])),
+    orderBy: { id: "asc" },
+  });
+}
+
+async function updateDates(
+  tx: Tx,
+  table: Table,
+  { date, value, written }: DateColumns,
+  updates: readonly (StoredDate & { id: string })[],
+): Promise<void> {
+  const column = (name: string) => Prisma.raw(`"${name}"`);
+  for (let at = 0; at < updates.length; at += ROWS_PER_UPDATE) {
+    const batch = JSON.stringify(updates.slice(at, at + ROWS_PER_UPDATE));
+    await tx.$executeRaw`
+      UPDATE ${column(TABLE_NAMES[table]!)} AS stored
+      SET ${date === null ? Prisma.empty : Prisma.sql`${column(date)} = placed."date",`}
+        ${column(value)} = placed."dateValue",
+        ${column(written)} = placed."dateWritten"
+      FROM jsonb_to_recordset(${batch}::jsonb) AS placed(
+        "id" text, "date" text, "dateValue" double precision, "dateWritten" text
+      )
+      WHERE stored."id" = placed."id"`;
+  }
+}
+
+/** A period in a world, by its table and id. */
+export interface PeriodRef {
+  table: "entityName" | "relationship" | "era";
+  id: string;
+}
+
+/** The periods that certainly end before they start in a calendar. */
+export async function endsBeforeStarts(
+  tx: Tx,
+  projectId: string,
+  calendar: StatusCalendar,
+): Promise<PeriodRef[]> {
+  const bounded = (side: "start" | "end") => ({
+    OR: [`${side}EventId`, `${side}Date`, `${side}DateValue`].map((column) => ({
+      [column]: { not: null },
+    })),
+  });
+  const hasBothEnds = { AND: [bounded("start"), bounded("end")] };
+  const [names, relationships, eras] = await Promise.all([
+    tx.entityName.findMany({
+      where: { entity: { projectId }, ...hasBothEnds },
+      include: entityNamesInclude.include,
+      orderBy: { id: "asc" },
+    }),
+    tx.relationship.findMany({
+      where: { projectId, ...hasBothEnds },
+      select: relationshipCoreSelect,
+      orderBy: { id: "asc" },
+    }),
+    tx.era.findMany({
+      where: { projectId },
+      select: { id: true, startDate: true, endDate: true },
+      orderBy: { id: "asc" },
+    }),
+  ]);
+  const found: PeriodRef[] = [];
+  const check = (
+    table: PeriodRef["table"],
+    id: string,
+    period: ReturnType<typeof periodOf>,
+  ) => {
+    if (
+      period?.start &&
+      period.end &&
+      endsBeforeStart(period.start, period.end)
+    ) {
+      found.push({ table, id });
+    }
+  };
+  for (const row of names) check("entityName", row.id, periodOf(row, calendar));
+  for (const row of relationships) {
+    check("relationship", row.id, relationshipPeriod(row, calendar));
+  }
+  for (const era of eras) {
+    if (era.endDate < era.startDate) found.push({ table: "era", id: era.id });
+  }
+  return found;
+}

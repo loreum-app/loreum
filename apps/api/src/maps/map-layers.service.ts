@@ -19,7 +19,7 @@ import type { AuditContext } from "../audit/audit.types";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import type { Tx } from "../audit/record-snapshot";
 import { AppConfig } from "../config/app.config";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import { calendarForWrite } from "../entities/entity-statuses";
 import { PrismaService } from "../prisma/prisma.service";
 import { contentsOf, layersOf, regionsOf } from "./map-contents";
 import { saveRegionShapes } from "./map-region-shapes";
@@ -188,7 +188,7 @@ export class MapLayersService {
           "Nothing was saved, because a region in this save is no longer on this map. Reload the map and try again.",
         );
       }
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       for (const input of inputs) {
         const current =
           input.id === undefined ? undefined : stored.get(input.id);

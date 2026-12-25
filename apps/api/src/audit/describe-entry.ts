@@ -98,7 +98,12 @@ type FieldSpec =
       hiddenWith?: string[];
     }
   /** A change fully described by `summary`, with no values worth showing. */
-  | { type: "other"; label: string; summary: string; hiddenWith?: string[] }
+  | {
+      type: "other";
+      label: string;
+      summary: string | ((after: View) => string);
+      hiddenWith?: string[];
+    }
   | { type: "hidden" }
   | { type: "gallery" }
   | { type: "customFields" }
@@ -554,7 +559,15 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       before: "Before zero",
       after: "After zero",
     }),
-    timelineCalendar: other("Calendar", "Changed the months of the calendar"),
+    timelineCalendar: {
+      type: "other",
+      label: "Calendar",
+      summary: ({ timelineDatesShortened: dates }) =>
+        typeof dates === "number"
+          ? `Changed the calendar; ${dates === 1 ? "1 date was" : `${dates} dates were`} changed to fit it`
+          : "Changed the calendar",
+    },
+    timelineDatesShortened: hidden,
     playersNowEvent: ref("Players' present", "event"),
     playersNowDate: short("Players' present", undefined, ["playersNowEventId"]),
     playersNowValue: short("Players' present", undefined, [
@@ -1092,7 +1105,10 @@ function diffField(
             kind: "other",
             field: key,
             label: spec.label,
-            summary: spec.summary,
+            summary:
+              typeof spec.summary === "string"
+                ? spec.summary
+                : spec.summary(after),
           },
         },
       ];

@@ -10,7 +10,11 @@ import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { slugify } from "../common/utils/slug";
 import { otherNameSlug } from "./entity-slugs";
-import { loadStatusCalendar, writeOwnedRows } from "./entity-statuses";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+  writeOwnedRows,
+} from "./entity-statuses";
 import type { StatusCalendar, StoredDate } from "../timeline/era-calendar";
 import {
   isReferenceSafeName,
@@ -246,7 +250,7 @@ export async function prepareNames(
   if (inputs.length > MAX_ENTITY_NAMES) {
     invalid(`An entity can have at most ${MAX_ENTITY_NAMES} other names.`);
   }
-  const calendar = await loadStatusCalendar(db, projectId);
+  const calendar = await calendarForWrite(db, projectId);
   const storedById = new Map(stored.map((row) => [row.id, row]));
   const storedByKey = new Map(
     stored.map((row) => [referenceKey(row.name), row]),

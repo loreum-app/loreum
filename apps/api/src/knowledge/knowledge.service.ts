@@ -17,7 +17,10 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import type { LedgerModel, Tx } from "../audit/record-snapshot";
 import { excerptOf } from "../audit/view-text";
 import { AppConfig } from "../config/app.config";
-import { loadStatusCalendar } from "../entities/entity-statuses";
+import {
+  calendarForWrite,
+  loadStatusCalendar,
+} from "../entities/entity-statuses";
 import type { StatusCalendar } from "../timeline/era-calendar";
 import { displayName } from "../members/member-abilities";
 import { PrismaService } from "../prisma/prisma.service";
@@ -279,7 +282,7 @@ export class KnowledgeService {
         projectId,
         "update",
       );
-      const calendar = await loadStatusCalendar(tx, projectId);
+      const calendar = await calendarForWrite(tx, projectId);
       const events = await loadBoundEvents(tx, projectId, [request]);
       const stored = await tx.project.findUniqueOrThrow({
         where: { id: projectId },

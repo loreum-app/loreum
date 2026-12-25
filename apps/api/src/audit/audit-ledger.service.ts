@@ -1,3 +1,11 @@
+import { calendarSelect, statusCalendarOf } from "../timeline/era-calendar";
+import {
+  endsBeforeStarts,
+  placeDatesAgain,
+  type RewrittenDate,
+} from "../timeline/calendar-dates";
+import { placesDatesAgain } from "../timeline/calendar-change";
+import { lockCalendar } from "../timeline/calendar-lock";
 import { DATE_LABELS } from "./written-dates";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
@@ -160,6 +168,11 @@ export interface LedgerRecordInput {
      */
     contributorUserIds: readonly string[];
   };
+  /**
+   * A change of the world's calendar: the dates it changed for good, which
+   * undoing it puts back, and how many of them its author was told of.
+   */
+  calendarDates?: { forUndo: readonly RewrittenDate[]; shortened: number };
 }
 
 /**
@@ -533,6 +546,7 @@ export class AuditLedgerService {
     // to a read-only world before it commits.
     const assertWritable = async (projectId: string) => {
       if (writableProjects.has(projectId)) return;
+      await lockCalendar(tx, projectId, "shared");
       await this.entitlements.assertProjectWritable(tx, projectId);
       writableProjects.add(projectId);
     };
@@ -656,6 +670,9 @@ export class AuditLedgerService {
             );
     const before = input.before ?? null;
     const [beforeView, afterView] = updateViews(before, after);
+    if (afterView && input.calendarDates?.shortened) {
+      afterView.timelineDatesShortened = input.calendarDates.shortened;
+    }
     const now = new Date();
     const writers = input.sitting
       ? withoutRepeats([
@@ -687,7 +704,13 @@ export class AuditLedgerService {
         targetId: input.targetId,
         beforeData: json(beforeView),
         afterData: json(afterView),
-        restoreData: restoreDataFor(input.operation, before, beforeView, after),
+        restoreData: restoreDataFor(
+          input.operation,
+          before,
+          beforeView,
+          after,
+          input.calendarDates?.forUndo,
+        ),
         reversible,
         actorType: actor.type,
         actorId: actor.id,
@@ -1283,6 +1306,15 @@ export class AuditLedgerService {
         },
       });
       if (!found) throw new NotFoundException("Ledger entry not found");
+      // Undoing a change to the world's settings can change its calendar.
+      const changesWorld = await tx.ledgerEntry.count({
+        where: {
+          projectId,
+          targetModel: "Project",
+          OR: [{ id: entryId }, { operationId: entryId }],
+        },
+      });
+      await lockCalendar(tx, projectId, changesWorld ? "alone" : "shared");
       // Undoing a rename changes names and rewrites text like a rename does,
       // so it queues behind other renames the same way.
       if (found.operationId === entryId) await lockRenames(tx, projectId);
@@ -1920,6 +1952,7 @@ function restoreDataFor(
   before: RecordSnapshot | null,
   beforeView: Record<string, unknown> | null,
   after: RecordSnapshot | null,
+  calendarDates: readonly RewrittenDate[] = [],
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   if (operation === "CREATE" || !before) return Prisma.DbNull;
   if (isOutlineModel(before.model)) {
@@ -1931,11 +1964,15 @@ function restoreDataFor(
   }
   const restore =
     operation === "UPDATE" ? changedRowsOnly(before, after) : before;
-  return compactForStorage(
-    restore,
-    beforeView,
-    operation === "UPDATE" ? after : null,
-  ) as unknown as Prisma.InputJsonValue;
+  const stored: StoredRestore = {
+    ...compactForStorage(
+      restore,
+      beforeView,
+      operation === "UPDATE" ? after : null,
+    ),
+    ...(calendarDates.length && { calendarDates: [...calendarDates] }),
+  };
+  return stored as unknown as Prisma.InputJsonValue;
 }
 
 function json(
@@ -2360,6 +2397,9 @@ async function reverseEntry(
         }
         await restoreUpdated(tx, entry, restore!);
         await recordUndoneRename(tx, entry, current);
+        if (entry.targetModel === "Project") {
+          notices = await restoreCalendarDates(tx, entry, current);
+        }
       }
       break;
     case "DELETE":
@@ -2394,6 +2434,61 @@ async function reverseEntry(
     omit: ENTRY_OMIT,
   });
   return { entry: undone, notices };
+}
+
+/**
+ * Places the world's dates in the calendar an undo brought back. Dates that
+ * the undone change shortened, and that no one changed since, are as before
+ * it. Refuses to leave a period that ends before it starts. The notices say
+ * which dates of the calendar that is gone lost a part.
+ */
+async function restoreCalendarDates(
+  tx: Tx,
+  entry: EntryRow,
+  current: RecordSnapshot | null,
+): Promise<string[]> {
+  const { projectId } = entry;
+  const was = current?.rows.project?.[0];
+  if (!was) return [];
+  const project = await tx.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: calendarSelect,
+  });
+  const from = statusCalendarOf(was as typeof project);
+  const to = statusCalendarOf(project);
+  if (!placesDatesAgain(from, to)) return [];
+
+  const turnedBefore = new Set(
+    (await endsBeforeStarts(tx, projectId, from)).map(({ id }) => id),
+  );
+  const stored = entry.restoreData as unknown as StoredRestore | null;
+  const { rewritten } = await placeDatesAgain(
+    tx,
+    projectId,
+    { from, to, moves: new Map() },
+    stored?.calendarDates,
+  );
+  const turned = (await endsBeforeStarts(tx, projectId, to)).filter(
+    ({ id }) => !turnedBefore.has(id),
+  );
+  if (turned.length) {
+    const [periods, start, them] =
+      turned.length === 1
+        ? ["a period", "it starts", "that period"]
+        : [`${turned.length} periods`, "they start", "those periods"];
+    throw new ConflictException(
+      `This change can't be undone: with the earlier calendar, ${periods} would end before ${start}. Change the dates of ${them} first.`,
+    );
+  }
+  if (!rewritten.length) return [];
+  const items = rewritten
+    .slice(0, 5)
+    .map(({ before, after }) => `"${before}" is now "${after}"`)
+    .join(", ");
+  const more = rewritten.length > 5 ? `, and ${rewritten.length - 5} more` : "";
+  return [
+    `Some dates used days or months that the earlier calendar doesn't have: ${items}${more}.`,
+  ];
 }
 
 /** An entry's restore data, with the fields stored only in its view put back. */
