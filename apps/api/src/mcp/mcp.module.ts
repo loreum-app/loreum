@@ -28,6 +28,7 @@ import {
 import { McpController } from "./mcp.controller";
 import { McpService } from "./mcp.service";
 import { McpAuthGuard, McpCredentials } from "./mcp-auth.guard";
+import { McpSearchLimit } from "./mcp-search-limit";
 import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
 
 @Module({
@@ -57,6 +58,7 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
   controllers: [McpController],
   providers: [
     McpService,
+    McpSearchLimit,
     McpAuthGuard,
     McpCredentials,
     RemoteImageFetcher,

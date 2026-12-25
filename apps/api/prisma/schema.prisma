@@ -906,11 +906,11 @@ model TimelineEvent {
   loreArticles  LoreArticle[]
 
   // Entity names whose period starts or ends at this event
-  nameStarts         EntityName[]   @relation("EntityNameStart")
-  nameEnds           EntityName[]   @relation("EntityNameEnd")
+  nameStarts         EntityName[]     @relation("EntityNameStart")
+  nameEnds           EntityName[]     @relation("EntityNameEnd")
   // Relationships whose period starts or ends at this event
-  relationshipStarts Relationship[] @relation("RelationshipStart")
-  relationshipEnds   Relationship[] @relation("RelationshipEnd")
+  relationshipStarts Relationship[]   @relation("RelationshipStart")
+  relationshipEnds   Relationship[]   @relation("RelationshipEnd")
   // Entity status changes that take effect at this event
   statusChanges      EntityStatus[]
   // Shapes that map regions take on at this event
@@ -1637,9 +1637,9 @@ model MapRegion {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  map    Map       @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
-  layer  MapLayer? @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
-  entity Entity?   @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
+  map    Map              @relation(fields: [projectId, mapId], references: [projectId, id], onDelete: Cascade)
+  layer  MapLayer?        @relation(fields: [mapId, layerId], references: [mapId, id], onDelete: SetNull)
+  entity Entity?          @relation(fields: [projectId, entityId], references: [projectId, id], onDelete: SetNull)
   shapes MapRegionShape[]
 
   /// Target of the composite foreign key that keeps a shape inside its map.
@@ -2851,4 +2851,52 @@ model Comment {
   @@index([projectId, createdAt])
   @@index([parentId])
   @@map("comments")
+}
+
+/// A piece of text the workspace search finds, with what decides who may read
+/// it. One row never holds text that different rules decide about: see
+/// docs/superpowers/specs/2026-12-24-workspace-search.md. Triggers on the
+/// source tables (search_sync, in SQL) write every row in the transaction
+/// that changes the source; the API only reads them. The search's indexes are
+/// partial, one for text and two for names, and are created in SQL, since
+/// Prisma cannot express partial indexes.
+model SearchEntry {
+  /// The table and row the text comes from.
+  source      String
+  partId      String
+  field       String
+  /// Long text is split into overlapping pieces.
+  chunk       Int
+  /// Without a relation: a trigger removes a deleted world's rows, because
+  /// the index a cascade needs would slow searches down.
+  projectId   String
+  kind        String
+  /// The record a result opens.
+  recordId    String
+  /// Other records that hide this text while they are hidden.
+  gates       String[]                @default([])
+  /// The source row's own marker.
+  secret      Boolean                 @default(false)
+  /// Text only authors may read.
+  authorsOnly Boolean                 @default(false)
+  isName      Boolean                 @default(false)
+  /// A name as names are compared: folded, words separated by one space.
+  nameKey     String?
+  text        String
+  /// The words of a text; empty for a name, which nameKey is for.
+  words       Unsupported("tsvector")
+
+  @@id([source, partId, field, chunk])
+  @@map("search_entries")
+}
+
+/// How far the search index has come with the rows a source table had before
+/// the index, or since a rebuild was asked for.
+model SearchFill {
+  source     String    @id
+  /// The last row done, in the order of ids.
+  position   String    @default("")
+  finishedAt DateTime?
+
+  @@map("search_fills")
 }

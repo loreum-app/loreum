@@ -9,6 +9,7 @@ import {
   type KnowledgeChange,
   type KnowledgeGrantInput,
 } from "@loreum/types";
+import type { Prisma } from "../../generated/prisma/client";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { HISTORY_ENTRY_HEADER } from "../audit/history-entry-header";
 import {
@@ -1050,6 +1051,94 @@ describe("Who knows what (integration)", () => {
         await playKael([kaelId]);
 
         expect(await loreStatus(mira)).toBe(200);
+      });
+
+      /**
+       * Undoes a delete and, once the undo has begun to write the record
+       * back, runs `meanwhile`. A record with the same address, which another
+       * transaction adds and never commits, holds the undo at that point.
+       */
+      async function undoWhile(
+        deletedId: string,
+        add: (tx: Prisma.TransactionClient) => Promise<unknown>,
+        meanwhile: () => Promise<unknown>,
+      ) {
+        const { id } = await prisma.ledgerEntry.findFirstOrThrow({
+          where: { projectId, targetId: deletedId, operation: "DELETE" },
+        });
+        const waiting = async () => {
+          const [row] = await prisma.$queryRaw<{ count: bigint }[]>`
+            SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          return Number(row!.count);
+        };
+        let undone!: Promise<unknown>;
+        let changed!: Promise<unknown>;
+        await expect(
+          prisma.$transaction(
+            async (tx) => {
+              await add(tx);
+              undone = undo(id).then((res) => res);
+              await expect.poll(waiting, { timeout: 5_000 }).toBe(1);
+              let done = false;
+              changed = meanwhile().then(() => (done = true));
+              await expect
+                .poll(async () => done || (await waiting()) === 2, {
+                  timeout: 5_000,
+                })
+                .toBe(true);
+              throw new Error("never saved");
+            },
+            { timeout: 20_000 },
+          ),
+        ).rejects.toThrow("never saved");
+        await Promise.all([undone, changed]);
+      }
+
+      it("doesn't bring back a reveal that is undone while the character's deletion is being undone", async () => {
+        const reveal = await setKnowledge("lore", loreId, [toKael()]);
+        await deleteKael();
+
+        await undoWhile(
+          kaelId,
+          (tx) =>
+            tx.entity.create({
+              data: { projectId, type: "ITEM", name: "Kael", slug: "kael" },
+            }),
+          async () => undo(reveal.entryId),
+        );
+
+        expect((await getKnowledge("lore", loreId)).grants).toEqual([]);
+      });
+
+      it("doesn't bring back what a player knew when they are removed while a deletion is being undone", async () => {
+        await setKnowledge("lore", loreId, [
+          toKael(),
+          { audience: "MEMBER", member: { id: tomasId } },
+        ]);
+        await as(owner, "delete", world("/lore/the-betrayal")).expect((res) =>
+          expect(res.status).toBeLessThan(300),
+        );
+
+        await undoWhile(
+          loreId,
+          (tx) =>
+            tx.loreArticle.create({
+              data: {
+                projectId,
+                title: "The Betrayal",
+                slug: "the-betrayal",
+                content: "",
+              },
+            }),
+          async () =>
+            as(owner, "delete", world(`/members/${tomasId}`)).expect(204),
+        );
+
+        const grants = await prisma.knowledgeGrant.findMany({
+          where: { projectId },
+        });
+        expect(grants.map((grant) => grant.audience)).toEqual(["CHARACTER"]);
       });
     });
 

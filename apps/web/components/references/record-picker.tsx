@@ -1,22 +1,11 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  Building2,
-  Clock,
-  MapPin,
-  PackageOpen,
-  ScrollText,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
 import { Input } from "@loreum/ui/input";
 import { cn } from "@/lib/utils";
 import { markdownPlainText } from "@/lib/article-outline";
 import { useOptionalCustomTypes } from "@/lib/custom-types-context";
-import { useOptionalBuiltInTypeColors } from "@/lib/built-in-type-colors-context";
-import type { BuiltInEntityType } from "@loreum/types";
-import { EntityTypeIcon } from "@/components/entity-type-icon";
+import { RecordKindIcon } from "@/components/record-kind-icon";
 import {
   recordTypeOf,
   recordTypes,
@@ -26,43 +15,24 @@ import {
   type SearchHit,
 } from "./record-search";
 
-/**
- * Icons and default colors of the built-in kinds. A color the owner chose for
- * a built-in entity type replaces its default, as in the project sidebar.
- */
-const BUILT_IN_LOOKS: Record<string, { icon: LucideIcon; color: string }> = {
-  character: { icon: Users, color: "var(--chart-1)" },
-  location: { icon: MapPin, color: "var(--chart-2)" },
-  organization: { icon: Building2, color: "var(--chart-3)" },
-  item: { icon: PackageOpen, color: "var(--muted-foreground)" },
-  event: { icon: Clock, color: "var(--chart-4)" },
-  lore: { icon: ScrollText, color: "var(--chart-5)" },
-};
-
-const CHOOSABLE_COLOR_KEYS: Record<string, BuiltInEntityType> = {
-  character: "CHARACTER",
-  location: "LOCATION",
-  organization: "ORGANIZATION",
-};
-
 function TypeIcon({ type }: { type: RecordType }) {
-  const builtInColors = useOptionalBuiltInTypeColors()?.colors;
-  const look = BUILT_IN_LOOKS[type.key];
-  if (look) {
-    const Icon = look.icon;
-    const entityType = CHOOSABLE_COLOR_KEYS[type.key];
-    const chosen = entityType ? builtInColors?.[entityType] : null;
-    return (
-      <Icon
-        aria-hidden
-        className="size-3.5 shrink-0"
-        style={{ color: chosen ?? look.color }}
-      />
-    );
+  switch (type.key) {
+    case "character":
+    case "location":
+    case "organization":
+    case "item":
+    case "lore":
+      return <RecordKindIcon kind={type.key} />;
+    case "event":
+      return <RecordKindIcon kind="timeline" />;
+    default:
+      return (
+        <RecordKindIcon
+          kind="item"
+          itemType={{ icon: type.icon ?? null, color: type.color ?? null }}
+        />
+      );
   }
-  return (
-    <EntityTypeIcon icon={type.icon} color={type.color} className="size-3.5" />
-  );
 }
 
 export interface RecordGroup {

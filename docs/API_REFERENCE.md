@@ -1315,6 +1315,44 @@ In a standard calendar, event dates keep their day of the month, clamped to the 
 
 ---
 
+### Search
+
+#### `GET /projects/:projectSlug/search` - Built
+
+Finds the records of a world by their names and texts, best match first. Members and API keys with read access may call it. Everything the caller may not see is left out before results are ranked, counted, and limited, so players and an author using "view as" get only what that person can open.
+
+| Query Param  | Type   | Notes                                                                                                                                                                                                                                    |
+| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`          | string | Up to 200 chars; the first 8 words count. A record matches when it has all of them; the beginning of a word is enough. Case and accents don't matter. Empty lists records in order                                                       |
+| `types`      | string | Comma-separated kinds: `entity`, `lore`, `quest`, `conversation`, `timeline`, `era`, `scene`, `chapter`, `work`, `plotline`, `plot_point`, `plot_structure`, `map`, `relationship`, `note`, `tag`, `style_guide`. None means all of them |
+| `entityType` | string | Only entities of this built-in type                                                                                                                                                                                                      |
+| `itemType`   | string | Only items of the custom type with this slug, or `none`                                                                                                                                                                                  |
+| `limit`      | int    | 1 to 100, default 25                                                                                                                                                                                                                     |
+| `offset`     | int    | Results to leave out first, for the next page                                                                                                                                                                                            |
+
+```json
+{
+  "query": "ferr",
+  "results": [
+    {
+      "kind": "scene",
+      "id": "cuid",
+      "name": "Fog on the ferry",
+      "detail": "Act one › The crossing",
+      "parentSlug": "act-one",
+      "excerpt": "The ferry bell rang twice.",
+      "marks": { "name": [[11, 15]], "excerpt": [[4, 8]] }
+    }
+  ],
+  "total": 1,
+  "counts": { "scene": 1 }
+}
+```
+
+`counts` covers every kind, whatever the filters. `marks` are start and end offsets of the matched text. `preparing: true` means that records from before the search index are still being added to it. When no name matches, names with small typing mistakes are found. Refusals: 429 when the caller already has 8 searches running or waiting, or is over the [rate limit](#rate-limits-and-fair-use); 503 when a query takes longer than 3 seconds, or when many searches are running and this one waited 5 seconds or got no database connection. Closing the request cancels its search. A client can try again after either.
+
+---
+
 ### Lore Articles
 
 **Prefix:** `/projects/:projectSlug/lore`
@@ -2015,7 +2053,7 @@ Read (all credentials):
 | Tool                                 | Input                                      | Returns                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_project`                        | —                                          | Name, description, timeline settings, content counts                                                                                                                                                                                                                                                                              |
-| `search_project`                     | `query`, `types?`, `limit?`                | Entities, lore, timeline events, scenes, quests, and conversations with excerpts                                                                                                                                                                                                                                                  |
+| `search_project`                     | `query`, `types?`, `limit?`                | Every kind of record in the world, best match first, with excerpts. See [Search](#search)                                                                                                                                                                                                                                         |
 | `list_entities`                      | `type?`, `q?`                              | Entities with type fields, tags, other names, and status changes; `q` matches any name                                                                                                                                                                                                                                            |
 | `get_entity`                         | `entitySlug`                               | Entity hub: other names, status changes, relationships read from its side with periods and its age at each start, events, lore, tags, field values with pools, table rows and their ids, and calculated values, gallery                                                                                                           |
 | `get_entity_field_schema`            | `entityType`                               | A built-in type's `kinds`, `fieldSchema`, and `showSheetOnWiki`                                                                                                                                                                                                                                                                   |
@@ -2068,7 +2106,7 @@ In `maps`, layers are named: `layer` on a pin, route, or region is a layer's nam
 
 How a write or delete call runs:
 
-- **One transaction.** All items run in order in one database transaction, through `AuditLedgerService.batch`. `PrismaService.runInSharedTransaction` makes every query made through the services during the call join it, including reads, so a later item sees what an earlier one wrote, and each service's own transaction runs inside it. An empty list is skipped. A call makes at most 100 changes across all its lists and must finish within two minutes. A call that may rename a record whose references are rewritten (an entity, entity type, event, or quest `name`, or a lore article `title`) takes the world's rename lock first, so renames run one at a time; while another rename holds it, the call waits up to 10 seconds without holding a database connection and is then refused with a message to try again. Other calls take no world-wide lock. Writes that lock the same records in different orders can still deadlock; Postgres rolls one back (40P01, or 40001 for a serialization failure), and the ledger runs that transaction again, up to three times with a short random pause. Every write goes through `AuditLedgerService.transact` or `batch`, so this covers REST, MCP, and undo alike. Only when the attempts run out does the client get the try-again error (409 over REST). A wait that reaches the lock timeout is not run again; the client gets the try-again error at once. A rename doesn't wait for other writes, so a link to the old name that another write adds while the rename runs isn't rewritten. Links resolve by name when they are read, so such a link shows as unresolved, as if the rename had come first, and the write's `references` report lists it.
+- **One transaction.** All items run in order in one database transaction, through `AuditLedgerService.batch`. `PrismaService.runInSharedTransaction` makes every query made through the services during the call join it, including reads, so a later item sees what an earlier one wrote, and each service's own transaction runs inside it. An empty list is skipped. A call makes at most 100 changes across all its lists and must finish within two minutes. A call that may rename a record whose references are rewritten (an entity, entity type, event, or quest `name`, or a lore article `title`) takes the world's rename lock first, so renames run one at a time; while another rename holds it, the call waits up to 10 seconds without holding a database connection and is then refused with a message to try again. Other calls wait only for changes to the same records. A change to more than 200 records, such as a rename that many texts link to, locks the whole world for as long as it runs, so it waits for the edits in flight and later edits wait for it. Writes that lock the same records in different orders can still deadlock; Postgres rolls one back (40P01, or 40001 for a serialization failure), and the ledger runs that transaction again, up to three times with a short random pause. Every write goes through `AuditLedgerService.transact` or `batch`, so this covers REST, MCP, and undo alike. Only when the attempts run out does the client get the try-again error (409 over REST). A wait that reaches the lock timeout is not run again; the client gets the try-again error at once. A rename doesn't wait for other writes, so a link to the old name that another write adds while the rename runs isn't rewritten. Links resolve by name when they are read, so such a link shows as unresolved, as if the rename had come first, and the write's `references` report lists it.
 - **Validation.** The tool checks its own arguments before writing anything. An unknown list, an unknown field in an item or a delete item, or an invalid value is refused, and so is a later reference by the old slug or name to a record that an earlier list in the same call renamed (for lore categories this stops a second category being created). Slugs and ids come from list, search, and get results; tool descriptions tell clients not to guess them.
 - **Failures.** Every refusal has one shape: `{ error: "<where> failed, so nothing was saved: <reason>", failed }`. For one item, `<where>` is `update[1]` and `failed` is `{ list, index }`. For a whole list, such as one with more than 100 items, or for a `world` object, `<where>` is the list's name (`create`, `project`, or `items` for `delete`) and `failed` is `{ list }`. For a problem with the call as a whole, `<where>` is the tool's name and there is no `failed`, as in `timeline failed, so nothing was saved: unknown list "update_event"; known: create_eras, ...`. Validation problems use the same shape, with the field path in the reason: `create[1] failed, so nothing was saved: type: Invalid option: ...`; an unknown field at any depth, such as `names.0: unknown field "nickname"`, is refused too. An empty `world` object is refused with "send at least one field". If an item fails while running, the transaction rolls back.
 - **History cap.** A call that would record more history entries than the world's plan keeps (its changes plus any links its renames rewrite) is refused before anything is saved, since retention would prune it whole and it could never be undone.
@@ -2135,7 +2173,7 @@ Resource: `loreum://project/overview` (same payload as `get_project`).
 
 ### Rate limiting
 
-Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. See Rate limits and fair use.
+Requests with a valid credential are rate limited per credential rather than per IP, so many users behind one hosted assistant's egress range do not throttle each other. Searches have lower limits, counted per person. See Rate limits and fair use.
 
 ---
 
@@ -2147,11 +2185,12 @@ A valid API key or OAuth access token is counted on its own, so many users behin
 | --------------- | ---------- | -------------- | ---------- |
 | Default         | 10         | 50             | 200        |
 | MCP             | 40         | 200            | 1,000      |
+| Search          | 8          | 40             | 150        |
 | Image downloads | 60         | 300            | 1,200      |
 | Project export  | 2          | 5              | 10         |
 | Metrics scrape  | 2          | 10             | 30         |
 
-Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
+Each window starts at a client's first request in it and resets when it ends. If Redis is unavailable, the API allows requests instead of refusing them. The MCP tools `search_project` and `search` are also held to the search limits, with one count per person for all their keys and connections; a refusal there is a tool error. The Stripe webhook (`POST /billing/webhook`) is not limited: its signature authenticates every delivery, and Stripe sends events in bursts.
 
 Scheduled backups of your own projects are fine. A well-behaved job:
 
@@ -2236,7 +2275,6 @@ Features referenced in the MCP tools or product spec that don't have REST endpoi
 
 | Gap                    | Notes                                                                                                                                                                                                                                                   |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full-text search       | `GET /projects/:slug/search` and MCP `search_project` use Prisma `contains` across entities, lore, timeline events, scenes, quests, and conversations. OpenSearch is the long-term backend                                                              |
 | `Scene.styleNotes`     | Field not yet in schema                                                                                                                                                                                                                                 |
 | `Character.voiceNotes` | Field not yet in schema                                                                                                                                                                                                                                 |
 | Pagination             | Two list endpoints page: `GET /projects/:slug/history` takes `limit` (50 by default, at most 200) and `offset` and returns `{ entries, total }`, and `GET /worlds` takes `limit` and `offset` and returns `nextOffset`. Other lists return every record |

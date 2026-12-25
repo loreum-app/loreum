@@ -915,6 +915,16 @@ export class Visibility {
     return this.hidden !== null;
   }
 
+  /**
+   * Whether works, chapters, scenes, plotlines, and plot points are for this
+   * reader at all. Players see none of them (see hiddenFor), so a read that
+   * finds records by other means than their ids checks this too: a record
+   * that was just written isn't among the hidden ids yet.
+   */
+  get readsStoryboard(): boolean {
+    return this.audience !== "player";
+  }
+
   /** Whether the record with this id, of any kind, is hidden. */
   hides(id: string | null | undefined): boolean {
     return !!id && this.hiddenIds.has(id);
@@ -972,11 +982,16 @@ export class Visibility {
     return this.hidden ? this.revealed : true;
   }
 
-  /** Whether the reader sees a name or status change, by its row. */
+  /**
+   * Whether the reader sees a record, name, or status change, by its row. It
+   * checks the row's own marker, read with the row, as well as the hidden ids.
+   */
   shows(row: { id: string; secret: boolean }): boolean {
     if (!this.hidden) return true;
     if (this.hides(row.id)) return false;
-    return !row.secret || this.revealed.has(row.id);
+    return (
+      !row.secret || this.revealed.has(row.id) || this.ownCharacters.has(row.id)
+    );
   }
 
   /**

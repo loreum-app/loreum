@@ -13,11 +13,17 @@
 - When two authors change the same record, both changes are kept, and Loreum asks which to keep where they differ.
 - AI assistants can check that a text hasn't changed before they replace it.
 
+### Features
+
+- Search your whole world with Ctrl+K, or on a search page with filters.
+
 ### Fixes
 
 - A text that is too complex to show with formatting opens as Markdown.
 - Editing a text no longer repeats quote marks around task lists or adds extra line breaks.
 - A line above a nested list with an empty first item no longer turns into a heading.
+- Deleting a type together with its records works for types with many records, and so does undoing it.
+- Renaming a record that a great many texts link to works, and so does undoing it.
 
 ## [0.16.3] - 2026-12-24
 

@@ -58,8 +58,8 @@ import {
   relationshipPeriod,
 } from "../relationships/relationship-view";
 import {
-  findOverlappingMembership,
-  lockMembershipPair,
+  firstOverlapping,
+  lockMembershipPairs,
 } from "../relationships/relationship-writes";
 import {
   DescribableEntry,
@@ -80,32 +80,40 @@ import {
   isRenameableModel,
   isSourceModel,
   reindexSource,
+  reindexSources,
   RenameableModel,
   SourceModel,
 } from "../references/reference-index";
 import {
-  applyRewrite,
+  applyRewrites,
   nameOf,
   planRenameRewrites,
   Rename,
+  SourceRecord,
 } from "../references/reference-rewrite";
 import {
   captureRecord,
+  captureRecords,
   changedRowsOnly,
   compactForStorage,
   deleteCreated,
   existingRecords,
+  differsOnlyInText,
   expandStored,
   isOutlineModel,
   isReversible,
   LedgerModel,
   legacyMembershipSet,
+  captureEntitiesDeletedWith,
   lockRecord,
+  lockRecords,
   lockRenames,
+  mayDifferOnlyInText,
   RecordSnapshot,
-  recordsOfGrants,
+  recordsSharedAgain,
   restoreDeleted,
   restoreOutline,
+  restoreTexts,
   restoreUpdated,
   sameView,
   sectionsReplaced,
@@ -120,6 +128,7 @@ import {
 import { RecordChanges } from "./record-changes";
 import { canHaveSittings, isOpenSitting } from "./sittings";
 import { textsOfVersion } from "./version-texts";
+import { inBatches, inRewriteBatches } from "../prisma/batches";
 import { LINK } from "./view-text";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
@@ -161,6 +170,12 @@ export interface LedgerRecordInput {
   };
 }
 
+/** One of several records that a change updates. */
+export interface LedgerTarget {
+  model: LedgerModel;
+  targetId: string;
+}
+
 /**
  * Bound to one database transaction. Without an audit context (internal
  * calls), capture still locks the record but returns null, and record does
@@ -196,11 +211,41 @@ export interface LedgerWriter {
     },
   ): Promise<RecordSnapshot | null>;
   /**
+   * capture for updates of many records that rename none of them. Locks the
+   * records in the order every write uses (see compareLockOrder) and resolves
+   * to their snapshots in the order given. The number of queries doesn't
+   * depend on how many there are.
+   */
+  captureAll(
+    projectId: string,
+    targets: readonly LedgerTarget[],
+  ): Promise<(RecordSnapshot | null)[]>;
+  /**
+   * For a delete that takes whole other records with it: locks them, and adds
+   * what their delete removes and clears to `before`, the capture of the
+   * record the entry is about. The entry and its undo then cover them all.
+   */
+  captureDeletedWith(
+    before: RecordSnapshot | null,
+    projectId: string,
+    entityIds: readonly string[],
+  ): Promise<void>;
+  /**
    * Appends the entry. Resolves to the id of the group the entry belongs to
    * (its own id when it opens one or is a rename), or undefined when it
    * belongs to none or nothing was recorded.
    */
   record(input: LedgerRecordInput): Promise<string | undefined>;
+  /**
+   * Appends an UPDATE entry for each record, in the order given, all in the
+   * operation when there is one. `before` holds what captureAll returned.
+   */
+  recordAll(input: {
+    projectId: string;
+    targets: readonly LedgerTarget[];
+    before: readonly (RecordSnapshot | null)[];
+    operationId: string | undefined;
+  }): Promise<void>;
   /**
    * The id of the entry this transaction last recorded for a record, so a
    * caller can tell its client which entry to undo. Undefined when nothing
@@ -221,15 +266,10 @@ interface FindOptions {
   offset?: number;
 }
 
-// Snapshots of large records (a work with many scenes) take several queries.
-const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
-// A batch runs up to 100 writes in one transaction.
-const BATCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
-// No transaction that writes ledger entries runs longer than this.
-const LONGEST_TRANSACTION_MS = Math.max(
-  TRANSACTION_OPTIONS.timeout,
-  BATCH_TRANSACTION_OPTIONS.timeout,
-);
+// Nearly every change takes far less. The limit leaves room for a batch of 100
+// writes, a rename of a record that thousands of texts link to, and an undo
+// that brings back a type with thousands of records.
+const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
 
 /** How long a batch waits for a world another batch or rename holds. */
 export const BATCH_LOCK_WAIT_MS = 10_000;
@@ -426,7 +466,7 @@ export class AuditLedgerService {
           hiding = await this.picturesItHides(tx, written);
           reveals = await this.recordsItReveals(tx, written, hiding, audit);
           return done;
-        }, BATCH_TRANSACTION_OPTIONS);
+        }, TRANSACTION_OPTIONS);
         await this.afterCommit(
           touchedProjects,
           madePrivate,
@@ -579,6 +619,23 @@ export class AuditLedgerService {
           dependents: purpose === "delete",
         });
       },
+      captureAll: async (projectId, targets) => {
+        await assertWritable(projectId);
+        const refs = targets.map((target) => ({ projectId, ...target }));
+        await lockRecords(tx, inLockOrder(refs));
+        return audit ? captureRecords(tx, refs) : refs.map(() => null);
+      },
+      captureDeletedWith: async (before, projectId, entityIds) => {
+        await assertWritable(projectId);
+        const refs = entityIds
+          .map((targetId) => ({ targetModel: "Entity", targetId }))
+          .sort(compareLockOrder);
+        await lockRecords(
+          tx,
+          refs.map((ref) => refOf(projectId, ref)),
+        );
+        if (before) await captureEntitiesDeletedWith(tx, before, entityIds);
+      },
       record: async (input) => {
         await assertWritable(input.projectId);
         const rename = await renameOf(tx, input, priorNames);
@@ -624,6 +681,39 @@ export class AuditLedgerService {
         }
         return operationId;
       },
+      recordAll: async ({ projectId, targets, before, operationId }) => {
+        if (!targets.length) return;
+        if (batch && batch.id === undefined) {
+          // The first entry of a batch opens its operation.
+          await ledger.record({
+            ...targets[0]!,
+            projectId,
+            operation: "UPDATE",
+            before: before[0],
+          });
+          return ledger.recordAll({
+            projectId,
+            targets: targets.slice(1),
+            before: before.slice(1),
+            operationId,
+          });
+        }
+        await assertWritable(projectId);
+        if (audit) {
+          const ids = await this.appendUpdates(
+            tx,
+            projectId,
+            targets,
+            before,
+            batch ? batch.id : operationId,
+            audit,
+          );
+          for (const [key, id] of ids) recordedEntries.set(key, id);
+          touchedProjects.add(projectId);
+          if (batch) batch.entries += targets.length;
+        }
+        await reindexAll(tx, projectId, targets);
+      },
       entryIdFor: (model, targetId) =>
         recordedEntries.get(`${model}:${targetId}`),
     };
@@ -653,8 +743,6 @@ export class AuditLedgerService {
               },
               { dependents: false },
             );
-    const before = input.before ?? null;
-    const [beforeView, afterView] = updateViews(before, after);
     const now = new Date();
     const writers = input.sitting
       ? withoutRepeats([
@@ -662,36 +750,18 @@ export class AuditLedgerService {
           ...input.sitting.contributorUserIds,
         ])
       : [];
-    if (input.sitting && before && after) {
+    if (input.sitting && input.before && after) {
       const extended = await extendSitting(tx, input, {
-        before,
+        before: input.before,
         after,
-        beforeView,
-        afterView,
         writers,
         now,
       });
       if (extended) return extended;
     }
-    const reversible =
-      isReversible(input.model, input.operation) &&
-      (input.operation === "CREATE" || before !== null);
-
     const created = await tx.ledgerEntry.create({
       data: {
-        projectId: input.projectId,
-        operationId: input.operationId ?? null,
-        operation: input.operation,
-        targetModel: input.model,
-        targetId: input.targetId,
-        beforeData: json(beforeView),
-        afterData: json(afterView),
-        restoreData: restoreDataFor(input.operation, before, beforeView, after),
-        reversible,
-        actorType: actor.type,
-        actorId: actor.id,
-        actorLabel: actor.label,
-        actorUserId: actorUserId(actor),
+        ...entryData({ ...input, after }, actor),
         ...(input.sitting && {
           createdAt: now,
           sittingOpenedAt: now,
@@ -702,6 +772,56 @@ export class AuditLedgerService {
       select: { id: true },
     });
     return created.id;
+  }
+
+  /**
+   * Writes an UPDATE entry for each record inside the caller's transaction.
+   * Resolves to the entries' ids, keyed "Model:id".
+   */
+  private async appendUpdates(
+    tx: Tx,
+    projectId: string,
+    targets: readonly LedgerTarget[],
+    before: readonly (RecordSnapshot | null)[],
+    operationId: string | undefined,
+    actor: AuditContext,
+  ): Promise<Map<string, string>> {
+    const after = await captureRecords(
+      tx,
+      targets.map((target) => ({ projectId, ...target })),
+    );
+    const data = targets.map((target, index) => {
+      const entry = entryData(
+        {
+          ...target,
+          projectId,
+          operation: "UPDATE",
+          operationId,
+          before: before[index],
+          after: after[index]!,
+        },
+        actor,
+      );
+      if (
+        isRenameableModel(target.model) &&
+        before[index] &&
+        nameIn(entry.beforeData) !== nameIn(entry.afterData)
+      ) {
+        // Only capture and record take the rename lock and rewrite links.
+        throw new Error(`recordAll was given a renamed ${target.model}`);
+      }
+      return entry;
+    });
+    const created = await tx.ledgerEntry.createManyAndReturn({
+      data,
+      select: { id: true, targetModel: true, targetId: true },
+    });
+    return new Map(
+      created.map((entry) => [
+        `${entry.targetModel}:${entry.targetId}`,
+        entry.id,
+      ]),
+    );
   }
 
   /**
@@ -781,7 +901,7 @@ export class AuditLedgerService {
         operationId: { not: null },
         createdAt: {
           lte: new Date(
-            oldestKept.createdAt.getTime() + LONGEST_TRANSACTION_MS,
+            oldestKept.createdAt.getTime() + TRANSACTION_OPTIONS.timeout,
           ),
         },
       },
@@ -1276,7 +1396,6 @@ export class AuditLedgerService {
         select: {
           targetModel: true,
           targetId: true,
-          operation: true,
           operationId: true,
           restoreData: true,
         },
@@ -1296,35 +1415,39 @@ export class AuditLedgerService {
       const members =
         found.operationId === entryId
           ? await tx.ledgerEntry.findMany({
-              where: { projectId, operationId: entryId, id: { not: entryId } },
+              where: {
+                projectId,
+                operationId: entryId,
+                id: { not: entryId },
+              },
               select: {
                 targetModel: true,
                 targetId: true,
-                operation: true,
                 restoreData: true,
               },
             })
           : [];
-      const locked: { targetModel: string; targetId: string }[] = [];
-      for (const member of [found, ...members]) {
-        locked.push(member, ...conversationsOfCards(member));
-        if (member.operation === "DELETE") {
-          const shared = await recordsOfGrants(
-            tx,
-            projectId,
-            member.restoreData,
-          );
-          locked.push(
-            ...shared.map(({ model, targetId }) => ({
-              targetModel: model,
-              targetId,
-            })),
-          );
-        }
-      }
-      for (const ref of locked.sort(compareLockOrder)) {
-        await lockRecord(tx, refOf(projectId, ref));
-      }
+      const locked = [found, ...members].flatMap((ref) => [
+        ref,
+        ...conversationsOfCards(ref),
+      ]);
+      // Whether a grant goes back depends on the history of the record it
+      // is about, so no undo there may run until this one has committed.
+      const shared = await recordsSharedAgain(
+        tx,
+        projectId,
+        [found, ...members].map((ref) => ref.restoreData),
+      );
+      locked.push(
+        ...shared.map(({ model, targetId }) => ({
+          targetModel: model,
+          targetId,
+        })),
+      );
+      await lockRecords(
+        tx,
+        locked.sort(compareLockOrder).map((ref) => refOf(projectId, ref)),
+      );
       // Again under the lock: someone else's automatic save may have joined
       // the entry since the first check.
       if (player) {
@@ -1361,16 +1484,17 @@ export class AuditLedgerService {
 
       // A lone member of an operation counts the operation's later entries
       // too: a batch can change the same record twice.
-      await assertNoLaterChange(
-        tx,
+      const opens = entry.operationId === entry.id;
+      assertNoLaterChange(
         entry,
-        entry.operationId === entry.id ? entry.id : null,
+        await changedSince(tx, [entry], opens ? entry.id : null),
         null,
       );
       const kind = operationKind(entry, group);
+      const changedMembers = await changedSince(tx, group, entry.id);
       for (const member of group) {
         assertUndoable(member);
-        await assertNoLaterChange(tx, member, entry.id, {
+        assertNoLaterChange(member, changedMembers, {
           kind,
           name: describe(member),
         });
@@ -1381,10 +1505,7 @@ export class AuditLedgerService {
       if ([entry, ...group].some((e) => e.targetModel === "Project")) {
         ledger.projectChanged(projectId);
       }
-      const notices: string[] = [];
-      for (const member of group) {
-        notices.push(...(await reverseEntry(tx, member, actor)).notices);
-      }
+      const notices = await reverseEntries(tx, group, actor);
       const undone = await reverseEntry(tx, entry, actor);
       notices.push(...undone.notices);
       return { ...undone.entry, notices: [...new Set(notices)] };
@@ -1409,48 +1530,44 @@ export class AuditLedgerService {
     rename: Rename,
     operationId: string | undefined,
   ): Promise<void> {
-    const before = new Map<string, RecordSnapshot | null>();
-    const lock = async (source: { model: SourceModel; id: string }) => {
-      const key = `${source.model}:${source.id}`;
-      if (before.has(key)) return;
-      before.set(
-        key,
-        await ledger.capture(
-          rename.projectId,
-          source.model,
-          source.id,
-          "update",
-        ),
-      );
-    };
-
     // Locked and updated in the order every multi-record write uses (see
     // compareLockOrder), so writes touching the same records rarely
     // deadlock, and are run again when they do. The records the reference
     // index names are locked first; reading the locked text can then find
     // more, which are locked in a second pass in the same order. Locking
     // them all in one pass would mean planning from text not yet locked.
-    const byId = <R extends { model: string; id: string }>(rows: R[]) =>
-      [...rows].sort((a, b) =>
-        compareLockOrder(
-          { targetModel: a.model, targetId: a.id },
-          { targetModel: b.model, targetId: b.id },
+    const { projectId } = rename;
+    const targetOf = ({ model, id }: SourceRecord) => ({ model, targetId: id });
+    const lock = (sources: readonly SourceRecord[]) =>
+      lockRecords(
+        tx,
+        inLockOrder(
+          sources.map((source) => ({ projectId, ...targetOf(source) })),
         ),
       );
-    for (const source of byId(await this.planReferenceRewrites(tx, rename))) {
-      await lock(source);
-    }
-    const plans = byId(await planRenameRewrites(tx, rename));
-    for (const plan of plans) await lock(plan);
+    await lock(await this.planReferenceRewrites(tx, rename));
+    const plans = await planRenameRewrites(tx, rename);
+    await lock(plans);
 
-    for (const plan of plans) {
-      if (!(await applyRewrite(tx, plan))) continue;
-      await ledger.record({
-        projectId: rename.projectId,
-        operation: "UPDATE",
-        model: plan.model,
-        targetId: plan.id,
-        before: before.get(`${plan.model}:${plan.id}`) ?? null,
+    const ordered = [...plans].sort((a, b) =>
+      compareLockOrder(
+        { targetModel: a.model, targetId: a.id },
+        { targetModel: b.model, targetId: b.id },
+      ),
+    );
+    for (const batch of inRewriteBatches(ordered)) {
+      const snapshots = ledger.enabled
+        ? await captureRecords(
+            tx,
+            batch.map((plan) => ({ projectId, ...targetOf(plan) })),
+          )
+        : [];
+      const before = new Map(batch.map((plan, at) => [plan, snapshots[at]]));
+      const applied = await applyRewrites(tx, batch);
+      await ledger.recordAll({
+        projectId,
+        targets: applied.map(targetOf),
+        before: applied.map((plan) => before.get(plan) ?? null),
         operationId,
       });
     }
@@ -1943,6 +2060,48 @@ function json(
   return value === null ? Prisma.JsonNull : (value as Prisma.InputJsonValue);
 }
 
+/** What an entry stores about a change. */
+function entryData(
+  input: LedgerRecordInput & { after: RecordSnapshot | null },
+  actor: AuditContext,
+) {
+  const { after } = input;
+  const before = input.before ?? null;
+  const [beforeView, afterView] = updateViews(before, after);
+  return {
+    projectId: input.projectId,
+    operationId: input.operationId ?? null,
+    operation: input.operation,
+    targetModel: input.model,
+    targetId: input.targetId,
+    beforeData: json(beforeView),
+    afterData: json(afterView),
+    restoreData: restoreDataFor(input.operation, before, beforeView, after),
+    reversible:
+      isReversible(input.model, input.operation) &&
+      (input.operation === "CREATE" || before !== null),
+    actorType: actor.type,
+    actorId: actor.id,
+    actorLabel: actor.label,
+    actorUserId: actorUserId(actor),
+  };
+}
+
+/** Rebuilds the reference index of those of the records that hold links. */
+async function reindexAll(
+  tx: Tx,
+  projectId: string,
+  targets: readonly LedgerTarget[],
+): Promise<void> {
+  for (const model of new Set(targets.map((target) => target.model))) {
+    if (!isSourceModel(model)) continue;
+    const ids = targets.flatMap((target) =>
+      target.model === model ? [target.targetId] : [],
+    );
+    await reindexSources(tx, projectId, model, ids);
+  }
+}
+
 /** A write renamed the record when its name changed other than by case. */
 async function renameOf(
   tx: Tx,
@@ -2051,8 +2210,6 @@ async function extendSitting(
   save: {
     before: RecordSnapshot;
     after: RecordSnapshot;
-    beforeView: Record<string, unknown> | null;
-    afterView: Record<string, unknown> | null;
     writers: string[];
     now: Date;
   },
@@ -2065,18 +2222,16 @@ async function extendSitting(
     },
     orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
   });
-  if (
-    !newest ||
-    !isOpenSitting(newest, save.now) ||
-    !sameView(newest.afterData, save.beforeView)
-  ) {
+  if (!newest || !isOpenSitting(newest, save.now)) {
     return null;
   }
+  const [beforeView, afterView] = updateViews(save.before, save.after);
+  if (!sameView(newest.afterData, beforeView)) return null;
   const original = stateBefore(restoreOf(newest)!, save.before);
   const { count } = await tx.ledgerEntry.updateMany({
     where: { id: newest.id },
     data: {
-      afterData: json(save.afterView),
+      afterData: json(afterView),
       restoreData: restoreDataFor(
         "UPDATE",
         original,
@@ -2094,6 +2249,12 @@ async function extendSitting(
   // Zero when retention deleted the entry just now.
   return count === 1 ? newest.id : null;
 }
+interface PlaceInHistory {
+  createdAt: Date;
+  sequence: bigint;
+}
+
+type PlacedEntry = EntryRow & PlaceInHistory;
 
 function refOf(
   projectId: string,
@@ -2125,6 +2286,15 @@ export function compareLockOrder(
   );
 }
 
+function inLockOrder<Ref extends LedgerTarget>(refs: readonly Ref[]): Ref[] {
+  return [...refs].sort((a, b) =>
+    compareLockOrder(
+      { targetModel: a.model, targetId: a.targetId },
+      { targetModel: b.model, targetId: b.targetId },
+    ),
+  );
+}
+
 /**
  * The conversations of the cards an undo puts back. An undo locks them as a
  * flowchart change does, so that deleting one at the same time is either
@@ -2148,7 +2318,7 @@ function assertUndoable(entry: EntryRow): void {
     throw new BadRequestException("An undo can't itself be undone.");
   }
   if (entry.undoneByEntryId) {
-    throw new ConflictException("This change has already been undone.");
+    throw new ConflictException(ALREADY_UNDONE);
   }
   if (!entry.reversible) {
     throw new BadRequestException(
@@ -2168,40 +2338,75 @@ function describe(entry: EntryRow): string | null {
 }
 
 /**
- * Refuses the undo when the record changed after this entry, other than by
- * entries of the same operation. Entries written in the same millisecond
- * share a createdAt, so the order is (createdAt, sequence).
+ * The ids of those of the entries whose record changed after them, other than
+ * by entries of the operation. Entries written in the same millisecond share
+ * a createdAt, so the order is (createdAt, sequence).
  */
-async function assertNoLaterChange(
+async function changedSince(
   tx: Tx,
-  entry: EntryRow & { sequence: bigint },
+  entries: readonly PlacedEntry[],
   operationId: string | null,
+): Promise<ReadonlySet<string>> {
+  if (!entries.length) return new Set();
+  const isLater = (a: PlaceInHistory, b: PlaceInHistory) =>
+    a.createdAt.getTime() === b.createdAt.getTime()
+      ? a.sequence > b.sequence
+      : a.createdAt > b.createdAt;
+  const oldest = entries.reduce((a, b) => (isLater(a, b) ? b : a));
+  const keyOf = (entry: { targetModel: string; targetId: string }) =>
+    `${entry.targetModel}:${entry.targetId}`;
+  const newest = new Map<string, PlaceInHistory>();
+  const targetIds = [...new Set(entries.map((entry) => entry.targetId))];
+  for (const ids of inBatches(targetIds)) {
+    const changes = await tx.ledgerEntry.findMany({
+      where: {
+        projectId: oldest.projectId,
+        targetId: { in: ids },
+        operation: { not: "UNDO" },
+        undoneByEntryId: null,
+        AND: [
+          newerThan(oldest),
+          ...(operationId
+            ? [
+                {
+                  OR: [
+                    { operationId: null },
+                    { operationId: { not: operationId } },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+      select: {
+        targetModel: true,
+        targetId: true,
+        createdAt: true,
+        sequence: true,
+      },
+    });
+    for (const change of changes) {
+      const known = newest.get(keyOf(change));
+      if (!known || isLater(change, known)) newest.set(keyOf(change), change);
+    }
+  }
+  return new Set(
+    entries
+      .filter((entry) => {
+        const change = newest.get(keyOf(entry));
+        return change !== undefined && isLater(change, entry);
+      })
+      .map((entry) => entry.id),
+  );
+}
+
+/** Refuses the undo when the entry is one that changedSince found. */
+function assertNoLaterChange(
+  entry: EntryRow,
+  changed: ReadonlySet<string>,
   member: { kind: OperationKind; name: string | null } | null,
-): Promise<void> {
-  const later = await tx.ledgerEntry.findFirst({
-    where: {
-      projectId: entry.projectId,
-      targetModel: entry.targetModel,
-      targetId: entry.targetId,
-      operation: { not: "UNDO" },
-      undoneByEntryId: null,
-      AND: [
-        newerThan(entry),
-        ...(operationId
-          ? [
-              {
-                OR: [
-                  { operationId: null },
-                  { operationId: { not: operationId } },
-                ],
-              },
-            ]
-          : []),
-      ],
-    },
-    select: { id: true },
-  });
-  if (!later) return;
+): void {
+  if (!changed.has(entry.id)) return;
   if (!member) {
     throw new ConflictException(
       "This item was changed after this entry; undo the later change first.",
@@ -2306,14 +2511,143 @@ class PlayerMayNotUndo extends Error {
 }
 
 /**
+ * Reverses the entries in the order given, like reverseEntry does one after
+ * the other. Neighbours that each put back only texts of another record, such
+ * as the links that a rename rewrote, are reversed together. Resolves to what
+ * wasn't restored.
+ */
+async function reverseEntries(
+  tx: Tx,
+  entries: readonly PlacedEntry[],
+  actor: AuditContext,
+): Promise<string[]> {
+  const notices: string[] = [];
+  let next = 0;
+  for (const batch of inRewriteBatches(entries)) {
+    const end = next + batch.length;
+    while (next < end) {
+      const records = new Set<string>();
+      const alike: PlacedEntry[] = [];
+      for (const entry of entries.slice(next, end)) {
+        const key = `${entry.targetModel}:${entry.targetId}`;
+        if (records.has(key) || !mayRestoreTexts(entry)) break;
+        records.add(key);
+        alike.push(entry);
+      }
+      const reversed = await reverseTextChanges(tx, alike, actor);
+      next += reversed;
+      if (reversed < alike.length || alike.length === 0) {
+        const undone = await reverseEntry(tx, entries[next]!, actor);
+        notices.push(...undone.notices);
+        next += 1;
+      }
+    }
+  }
+  return notices;
+}
+
+function mayRestoreTexts(entry: EntryRow): boolean {
+  if (entry.operation !== "UPDATE" || !isSourceModel(entry.targetModel)) {
+    return false;
+  }
+  const restore = restoreOf(entry);
+  return (
+    restore !== null &&
+    mayDifferOnlyInText(
+      restore,
+      entry.afterData as Record<string, unknown> | null,
+    )
+  );
+}
+
+/**
+ * Reverses the first of the entries, each about another record, up to the
+ * first whose record now differs from its earlier state in more than texts.
+ * That one needs the checks of reverseEntry, for example that a place it
+ * names still exists. Resolves to how many were reversed.
+ */
+async function reverseTextChanges(
+  tx: Tx,
+  entries: readonly PlacedEntry[],
+  actor: AuditContext,
+): Promise<number> {
+  if (entries.length < 2) return 0;
+  const { projectId } = entries[0]!;
+  const refs = entries.map((entry) => refOf(projectId, entry));
+  const current = await captureRecords(tx, refs);
+  const earlier = entries.map((entry) => restoreOf(entry)!);
+  const other = current.findIndex(
+    (now, index) => !now || !differsOnlyInText(earlier[index]!, now),
+  );
+  const count = other < 0 ? entries.length : other;
+  if (count === 0) return 0;
+
+  const reversed = refs.slice(0, count);
+  await restoreTexts(tx, earlier.slice(0, count));
+  await reindexAll(tx, projectId, reversed);
+  const restored = await captureRecords(tx, reversed);
+  const undone = await tx.ledgerEntry.createManyAndReturn({
+    data: reversed.map((_, index) => {
+      const [beforeView, afterView] = updateViews(
+        current[index]!,
+        restored[index]!,
+      );
+      return {
+        ...undoData(entries[index]!, actor),
+        beforeData: json(beforeView),
+        afterData: json(afterView),
+        ...replacedSections(current[index]!, restored[index]!),
+      };
+    }),
+    select: { id: true, undoOfEntryId: true },
+  });
+  const claimed = await tx.$executeRaw`
+    UPDATE "ledger_entries" AS entry SET "undoneByEntryId" = undo."id"
+    FROM unnest(
+      ${undone.map((undo) => undo.undoOfEntryId!)}::text[],
+      ${undone.map((undo) => undo.id)}::text[]
+    ) AS undo("of", "id")
+    WHERE entry."id" = undo."of" AND entry."undoneByEntryId" IS NULL`;
+  if (claimed !== count) throw new ConflictException(ALREADY_UNDONE);
+  return count;
+}
+
+const ALREADY_UNDONE = "This change has already been undone.";
+
+/** What an UNDO entry stores besides the record's views. */
+function undoData(entry: EntryRow, actor: AuditContext) {
+  return {
+    projectId: entry.projectId,
+    operation: "UNDO" as const,
+    targetModel: entry.targetModel,
+    targetId: entry.targetId,
+    undoOfEntryId: entry.id,
+    reversible: false,
+    actorType: actor.type,
+    actorId: actor.id,
+    actorLabel: actor.label,
+    actorUserId: actorUserId(actor),
+  };
+}
+
+/** An undo's restore data: the secret sections it replaced, if any. */
+function replacedSections(
+  before: RecordSnapshot | null,
+  after: RecordSnapshot | null,
+) {
+  const replaced = sectionsReplaced(before, after);
+  return (
+    replaced && {
+      restoreData: replaced as unknown as Prisma.InputJsonValue,
+    }
+  );
+}
+
+/**
  * Reverses one entry: appends its UNDO entry, claims it, and restores. The
  * notices say what wasn't restored.
  */
-async function reverseEntry(
-  tx: Tx,
-  entry: EntryRow & { sequence: bigint },
-  actor: AuditContext,
-) {
+async function reverseEntry(tx: Tx, entry: PlacedEntry, actor: AuditContext) {
   const ref = refOf(entry.projectId, entry);
   const current = await captureRecord(tx, ref, {
     dependents: entry.operation === "CREATE",
@@ -2321,18 +2655,9 @@ async function reverseEntry(
 
   const undoEntry = await tx.ledgerEntry.create({
     data: {
-      projectId: entry.projectId,
-      operation: "UNDO",
-      targetModel: entry.targetModel,
-      targetId: entry.targetId,
+      ...undoData(entry, actor),
       beforeData: json(viewOf(current)),
       afterData: Prisma.JsonNull,
-      undoOfEntryId: entry.id,
-      reversible: false,
-      actorType: actor.type,
-      actorId: actor.id,
-      actorLabel: actor.label,
-      actorUserId: actorUserId(actor),
     },
   });
 
@@ -2341,7 +2666,7 @@ async function reverseEntry(
     data: { undoneByEntryId: undoEntry.id },
   });
   if (claimed.count !== 1) {
-    throw new ConflictException("This change has already been undone.");
+    throw new ConflictException(ALREADY_UNDONE);
   }
 
   const restore = restoreOf(entry);
@@ -2380,15 +2705,12 @@ async function reverseEntry(
 
   const restored = await captureRecord(tx, ref, { dependents: false });
   const [beforeView, afterView] = updateViews(current, restored);
-  const replaced = sectionsReplaced(current, restored);
   const undone = await tx.ledgerEntry.update({
     where: { id: undoEntry.id },
     data: {
       beforeData: json(beforeView),
       afterData: json(afterView),
-      ...(replaced && {
-        restoreData: replaced as unknown as Prisma.InputJsonValue,
-      }),
+      ...replacedSections(current, restored),
     },
     omit: ENTRY_OMIT,
   });
@@ -2490,13 +2812,17 @@ async function lockRestoredMemberships(
       pairs.set(`${source}:${target}`, [source, target]);
     }
   }
-  for (const id of [...records].sort()) {
-    await lockRecord(tx, { projectId, model: "Relationship", targetId: id });
-  }
-  for (const key of [...pairs.keys()].sort()) {
-    const [source, target] = pairs.get(key)!;
-    await lockMembershipPair(tx, projectId, source, target);
-  }
+  await lockRecords(
+    tx,
+    [...records]
+      .sort()
+      .map((targetId) => ({ projectId, model: "Relationship", targetId })),
+  );
+  await lockMembershipPairs(
+    tx,
+    projectId,
+    [...pairs.keys()].sort().map((key) => pairs.get(key)!),
+  );
 }
 
 /**
@@ -2512,21 +2838,42 @@ async function assertRestoredMembershipsDontOverlap(
   memberships: Record<string, unknown>[],
 ): Promise<void> {
   if (!memberships.length) return;
+  const { mode } = await loadStatusCalendar(tx, projectId);
+  const all = memberships.map((row) => String(row.id)).sort();
+  for (const ids of inBatches(all)) {
+    await assertMembershipsDontOverlap(tx, projectId, ids, mode);
+  }
+}
+
+async function assertMembershipsDontOverlap(
+  tx: Tx,
+  projectId: string,
+  ids: string[],
+  mode: Awaited<ReturnType<typeof loadStatusCalendar>>["mode"],
+): Promise<void> {
   const restored = await tx.relationship.findMany({
-    where: {
-      id: { in: memberships.map((row) => String(row.id)) },
-      kind: "membership",
-    },
+    where: { id: { in: ids }, kind: "membership" },
     include: relationshipInclude,
     orderBy: { id: "asc" },
   });
-  const { mode } = await loadStatusCalendar(tx, projectId);
-  for (const membership of restored) {
-    const overlapping = await findOverlappingMembership(
-      tx,
+  const pairOf = (row: { sourceEntityId: string; targetEntityId: string }) =>
+    `${row.sourceEntityId}:${row.targetEntityId}`;
+  const ofPair = new Map<string, typeof restored>();
+  for (const membership of await tx.relationship.findMany({
+    where: {
       projectId,
-      membership.sourceEntityId,
-      membership.targetEntityId,
+      kind: "membership",
+      sourceEntityId: { in: restored.map((row) => row.sourceEntityId) },
+      targetEntityId: { in: restored.map((row) => row.targetEntityId) },
+    },
+    include: relationshipInclude,
+  })) {
+    const pair = pairOf(membership);
+    ofPair.set(pair, [...(ofPair.get(pair) ?? []), membership]);
+  }
+  for (const membership of restored) {
+    const overlapping = firstOverlapping(
+      ofPair.get(pairOf(membership)) ?? [],
       relationshipPeriod(membership, mode),
       membership.id,
       mode,
@@ -2621,19 +2968,22 @@ async function reindexRestored(
   projectId: string,
   restore: RecordSnapshot,
 ): Promise<void> {
-  const seen = new Set<string>();
+  const sources = new Map<SourceModel, Set<string>>();
   for (const rows of [restore.rows, restore.cascade]) {
     for (const [table, list] of Object.entries(rows)) {
       const source = SOURCE_TABLES[table as Table];
       if (!source || !list) continue;
       const [model, key] = source;
+      const ids = sources.get(model) ?? new Set();
+      sources.set(model, ids);
       for (const row of list) {
         const id = row[key];
-        if (typeof id !== "string" || seen.has(`${model}:${id}`)) continue;
-        seen.add(`${model}:${id}`);
-        await reindexSource(tx, projectId, model, id);
+        if (typeof id === "string") ids.add(id);
       }
     }
+  }
+  for (const [model, ids] of sources) {
+    if (ids.size) await reindexSources(tx, projectId, model, [...ids]);
   }
 }
 

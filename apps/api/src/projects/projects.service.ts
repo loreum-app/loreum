@@ -41,6 +41,12 @@ import {
   type CalendarLabels,
 } from "../timeline/era-calendar";
 
+/**
+ * Deleting a world removes everything in it. Postgres checks each record's
+ * links one by one, which takes about ten seconds for 20,000 records.
+ */
+const DELETE_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
+
 /** The project columns the timeline-config endpoint reads and writes. */
 export const TIMELINE_CONFIG_SELECT = {
   timelineMode: true,
@@ -424,7 +430,7 @@ export class ProjectsService {
           ],
           imageIds: images.map((image) => image.id),
         };
-      });
+      }, DELETE_TRANSACTION_OPTIONS);
     await this.accessChanges.publish({ projectId: project.id });
     await this.liveCredentials.remove(credentialHashes);
     if (project.visibility !== "PRIVATE") {

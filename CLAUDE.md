@@ -19,7 +19,7 @@ The monorepo holds `apps/api` (NestJS, Prisma on Postgres, BullMQ on Redis, imag
 - **Quests and conversations:** `quests/` stores flowcharts and branching conversations, shows players only what is theirs to see, and moves the old D&D quest records. The play-through that Try it uses is `quest-play.ts` in `packages/references`.
 - **What a reader may see:** `world-access/` works out each viewer's hidden and revealed records in `visibility.ts`, and every read a player can reach goes through it. `knowledge/` stores who knows each secret and since which event. `sections/` stores secret sections apart from the text that holds them; the text keeps only a marker.
 - **Links between records:** `references/` indexes `[[links]]` and rewrites them on rename.
-- **Search:** `search/`, kept current by the search-index queue job.
+- **Search:** `search/` finds records through the `search_entries` table, which database triggers keep current. `readable-hits.ts` applies `Visibility` before anything is ranked or counted. A new kind of record, or a new text field, gets its rows in `search_parts` and a trigger on its table. The search-index queue job only fills and rebuilds the table.
 - **Custom fields:** `entity-field-schemas/` defines the fields for each entity type. A variant of an existing type, such as droids as a kind of character, is modelled with field schemas before it gets new tables.
 - **Slugs:** `common/utils/slug.ts` makes slugs and `common/utils/resolve-slugs.ts` resolves them. `common/utils/project-refs.ts` turns a reference given by slug or id into the stored id and checks it belongs to the project.
 - **MCP server:** `mcp/`, with one write tool per kind of record in `mcp/tools/`. When a record gains a field, update its MCP tool in the same change.

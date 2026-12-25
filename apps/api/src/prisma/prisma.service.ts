@@ -53,16 +53,19 @@ export class PrismaService
 {
   private readonly shared = new AsyncLocalStorage<Tx>();
   private readonly pool: pg.Pool;
+  /** The most connections this process opens. */
+  readonly connectionPoolSize: number;
   private readonly errors: { count: number };
 
   constructor() {
     // The service owns the pool, rather than the adapter, so it can report
     // the pool's counts; onModuleDestroy ends it.
+    // Size it so every API process's pool fits in Postgres's
+    // max_connections. 10 is pg's own default.
+    const poolSize = positiveIntegerFromEnv("DATABASE_POOL_SIZE", 10);
     const pool = createPgPool({
       connectionString: process.env.DATABASE_URL,
-      // Size it so every API process's pool fits in Postgres's
-      // max_connections. 10 is pg's own default.
-      max: positiveIntegerFromEnv("DATABASE_POOL_SIZE", 10),
+      max: poolSize,
       // Every wait for a lock, advisory or row, gives up after this with a
       // lock_not_available error that clients are told to retry. Without it a
       // request queued behind a long batch would hold its pool connection for
@@ -94,6 +97,7 @@ export class PrismaService
       },
     });
     this.pool = pool;
+    this.connectionPoolSize = poolSize;
     this.errors = errors;
 
     // Routes queries to the shared transaction while one is active. Methods

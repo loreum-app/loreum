@@ -189,6 +189,64 @@ describe("Concurrent writes and renames (integration)", () => {
     return { holding, go, done, rolledBack: () => rolledBack };
   }
 
+  it("gives an undo two minutes, in which undoing the same change again is told to try again and other edits are saved", async () => {
+    const type = await rw.run<{ slug: string }>("create_entity_type", {
+      name: "Creatures",
+    });
+    await rw.run("create_entity", {
+      type: "ITEM",
+      name: "Gull",
+      item: { itemTypeId: type.data.slug },
+    });
+    await rw.run("create_entity", { type: "CHARACTER", name: "Ilsa" });
+    await rest("delete", `/entity-types/${type.data.slug}?entities=delete`);
+    const deleted = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { projectId, operation: "DELETE", targetModel: "ItemType" },
+    });
+    // Holds the undo open once it has written everything.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let written!: () => void;
+    const open = new Promise<void>((r) => (written = r));
+    type Ledger = { picturesItHides: (...args: unknown[]) => Promise<unknown> };
+    const internals = ledger as unknown as Ledger;
+    const check = internals.picturesItHides.bind(ledger);
+    vi.spyOn(internals, "picturesItHides").mockImplementationOnce(
+      async (...args) => {
+        written();
+        await released;
+        return check(...args);
+      },
+    );
+    const transaction = vi.spyOn(prisma, "$transaction");
+
+    const undo = rest("post", `/history/${deleted.id}/undo`).then((r) => r);
+    await open;
+    const limits = transaction.mock.calls.map(
+      ([, options]) => (options as { timeout?: number } | undefined)?.timeout,
+    );
+    const edit = await rest("patch", "/entities/ilsa").send({
+      summary: "A pilot",
+    });
+    const rename = await rest("patch", "/entities/ilsa").send({
+      name: "Ilse",
+    });
+    const again = await rest("post", `/history/${deleted.id}/undo`);
+    release();
+
+    expect(limits).toContain(120_000);
+    expect(edit.status).toBe(200);
+    expect(rename.status).toBe(200);
+    expect({ status: again.status, message: again.body.message }).toEqual({
+      status: 409,
+      message: BUSY,
+    });
+    expect((await undo).status).toBe(200);
+    expect(
+      await prisma.entity.count({ where: { projectId, name: "Gull" } }),
+    ).toBe(1);
+  });
+
   describe("deadlocks with a rename are retried until both requests succeed", () => {
     it("a write call updating two entities, against a rename rewriting them in the other order", async () => {
       const ilsa = await rw.run<{ id: string }>("create_entity", {
