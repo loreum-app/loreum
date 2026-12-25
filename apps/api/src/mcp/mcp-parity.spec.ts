@@ -172,6 +172,16 @@ const EXCLUDED_ROUTES: Record<string, string> = {
     "Not a write: it renews download links for a backup of the project export, which MCP clients do not take.",
   "POST me/images": "Account-level: the owner's profile image.",
   "PUT me/profile": "Account-level: the owner's public profile.",
+  "POST me/imports":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "PUT me/imports/:importId/choices":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "POST me/imports/:importId/save":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "POST me/imports/:importId/undo":
+    "Imports files that a person uploads and reviews in the web app; an AI client writes records with the write tools.",
+  "DELETE me/imports/:importId":
+    "Cancels an import and deletes its files; it changes no world.",
   "DELETE auth/sessions/:sessionId": "Account-level: sign-in sessions.",
   "DELETE auth/sessions": "Account-level: sign-in sessions.",
   "POST auth/logout": "Account-level: sign-in sessions.",
