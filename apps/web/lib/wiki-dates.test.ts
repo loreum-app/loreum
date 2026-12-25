@@ -11,6 +11,7 @@ const custom: WikiOverview["calendar"] = {
   zeroSide: "after",
   start: null,
   end: null,
+  timelineCalendar: null,
 };
 
 describe("wikiDateLabel", () => {

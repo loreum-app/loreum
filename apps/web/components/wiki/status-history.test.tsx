@@ -14,6 +14,7 @@ describe("StatusHistory", () => {
             eventId: "birth",
             eventName: "Birth of Anakin",
             eventDate: "41 BBY",
+            eventDateWritten: null,
             needsEvent: false,
           },
           {
@@ -22,6 +23,7 @@ describe("StatusHistory", () => {
             eventId: "endor",
             eventName: "Battle of Endor",
             eventDate: "4 ABY",
+            eventDateWritten: null,
             needsEvent: false,
           },
         ]}
@@ -54,6 +56,7 @@ describe("StatusHistory", () => {
             eventId: null,
             eventName: null,
             eventDate: "19 BBY",
+            eventDateWritten: null,
             needsEvent: true,
           },
         ]}

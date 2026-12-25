@@ -1,3 +1,4 @@
+import { DATE_LABELS } from "./written-dates";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   PURGE_IMAGE_CACHE_EVENT,
@@ -2520,16 +2521,16 @@ async function assertRestoredMembershipsDontOverlap(
     include: relationshipInclude,
     orderBy: { id: "asc" },
   });
-  const { mode } = await loadStatusCalendar(tx, projectId);
+  const calendar = await loadStatusCalendar(tx, projectId);
   for (const membership of restored) {
     const overlapping = await findOverlappingMembership(
       tx,
       projectId,
       membership.sourceEntityId,
       membership.targetEntityId,
-      relationshipPeriod(membership, mode),
+      relationshipPeriod(membership, calendar),
       membership.id,
-      mode,
+      calendar,
     );
     if (overlapping) {
       throw new ConflictException(
@@ -2695,7 +2696,11 @@ async function assertKindsStillDefined(
  * credit, needs admin rights to change and therefore to undo.
  */
 const AUTHOR_PROJECT_FIELD = /^(timeline|publicUntil|mapRange|playersNow)/;
-const BOOKKEEPING_PROJECT_FIELDS = new Set(["updatedAt", "hiddenRecordCount"]);
+const BOOKKEEPING_PROJECT_FIELDS = new Set([
+  "updatedAt",
+  "hiddenRecordCount",
+  DATE_LABELS,
+]);
 
 /**
  * Refuses an undo, by someone without admin rights, that would put back a

@@ -476,6 +476,8 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -528,6 +530,8 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "before",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -587,6 +591,8 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
       mapRangeStart: -40,
       mapRangeEnd: 35,
     });
@@ -605,6 +611,8 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
       mapRangeStart: null,
       mapRangeEnd: null,
     });
@@ -633,6 +641,8 @@ describe("Timeline (integration)", () => {
       timelineZeroSide: "after",
       publicUntilDate: null,
       publicUntilValue: null,
+      publicUntilWritten: null,
+      timelineCalendar: null,
       mapRangeStart: -40,
       mapRangeEnd: 35,
     });

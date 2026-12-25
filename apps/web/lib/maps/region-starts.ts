@@ -23,7 +23,7 @@ type StartEvent = Pick<
   "id" | "name" | "date" | "dateValue" | "endDate" | "endDateValue"
 >;
 
-const NO_DATE = { date: null, dateValue: null };
+const NO_DATE = { date: null, dateValue: null, dateWritten: null };
 
 /** A start at an event or a date, or null when the calendar can't place it. */
 export function placedStart(
@@ -42,12 +42,18 @@ export function placedStart(
         eventId: event.id,
         eventName: event.name,
         eventDate: event.date,
+        eventDateWritten: null,
         ...NO_DATE,
         needsEvent: false,
       },
     };
   }
-  const noEvent = { eventId: null, eventName: null, eventDate: null };
+  const noEvent = {
+    eventId: null,
+    eventName: null,
+    eventDate: null,
+    eventDateWritten: null,
+  };
   if (mode === "custom") {
     const value = input.dateValue;
     if (value == null || !Number.isFinite(value)) return null;
@@ -57,6 +63,7 @@ export function placedStart(
         ...noEvent,
         date: customDateLabel(value, calendar),
         dateValue: value,
+        dateWritten: null,
         needsEvent: false,
       },
     };
@@ -69,6 +76,7 @@ export function placedStart(
       ...noEvent,
       date: formatIsoDate(day),
       dateValue: null,
+      dateWritten: null,
       needsEvent: false,
     },
   };

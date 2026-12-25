@@ -1,7 +1,7 @@
 /** Comparing dates that can be less exact than a day. */
 
 import type { CalendarDay, WorldCalendar, WrittenDate } from "./types";
-import { dayAtPosition } from "./days";
+import { dayAtPosition, roundPosition } from "./days";
 import { positionOfWritten, readWritten, spanOf } from "./written";
 
 /**
@@ -81,7 +81,9 @@ export interface YearCount {
  * Whole years from one moment to a later one, counted by anniversaries. When
  * the dates don't tell whether the last anniversary has passed, the count
  * includes it and is approximate, except between two bare years, where it is
- * their difference. A whole plain number counts as its year.
+ * their difference. Next to a written date a whole plain number counts as its
+ * year. Two plain numbers are only subtracted, so what a world shows of them
+ * stays the same when it gets months.
  */
 export function yearsBetween(
   calendar: WorldCalendar,
@@ -90,9 +92,9 @@ export function yearsBetween(
 ): YearCount {
   const start = daysIn(calendar, from);
   const end = daysIn(calendar, to);
-  // Years too far away to have days.
-  if (!start || !end) {
-    return { years: Math.floor(to.first - from.first), approximate: false };
+  // Null for years too far away to have days.
+  if ((!from.written && !to.written) || !start || !end) {
+    return { years: plainYears(from.first, to.first), approximate: false };
   }
   const most = anniversaries(calendar, start.first, end.last);
   if (start.wholeYear && end.wholeYear) {
@@ -102,6 +104,11 @@ export function yearsBetween(
     years: most,
     approximate: anniversaries(calendar, start.last, end.first) !== most,
   };
+}
+
+/** Whole years between two plain numbers, without floating-point noise. */
+export function plainYears(from: number, to: number): number {
+  return Math.floor(roundPosition(to - from));
 }
 
 function daysIn(

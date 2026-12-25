@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { referenceKey } from "@loreum/references";
+import { lifeLabelKind, referenceKey, type Moment } from "@loreum/references";
 import type {
   EntityStatusChange,
   EntityStatusInput,
@@ -8,14 +8,17 @@ import type {
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import {
-  calendarLabels,
-  customDateLabel,
-  type CalendarLabels,
+  calendarSelect,
+  dateMoment,
+  eventDatesSelect,
   eventExtent,
-  msToEraYear,
-  parseIsoDate,
-  timelineMode,
-  type TimelineMode,
+  eventMoments,
+  shownWritten,
+  startOf,
+  statusCalendarOf,
+  storedDateLabel,
+  type StatusCalendar,
+  type StoredDate,
 } from "../timeline/era-calendar";
 
 /*
@@ -48,14 +51,7 @@ export const DEFAULT_STATUS_LABELS = [
   "Dissolved",
 ] as const;
 
-const eventSelect = {
-  id: true,
-  name: true,
-  date: true,
-  dateValue: true,
-  endDate: true,
-  endDateValue: true,
-} as const;
+const eventSelect = { id: true, name: true, ...eventDatesSelect } as const;
 
 /** Prisma include for an entity's status changes with their events. */
 export const entityStatusesInclude = {
@@ -73,31 +69,6 @@ export type EntityStatusRow = Prisma.EntityStatusGetPayload<{
   include: typeof entityStatusesInclude.include;
 }>;
 
-/** How a world places and writes dates. */
-export interface StatusCalendar {
-  mode: TimelineMode;
-  labels: CalendarLabels;
-}
-
-const calendarSelect = {
-  timelineMode: true,
-  timelineLabelPrefix: true,
-  timelineLabelSuffix: true,
-  timelineBeforeZeroPrefix: true,
-  timelineBeforeZeroSuffix: true,
-  timelineZeroSide: true,
-} as const;
-
-/** A world's calendar from its project row, for callers that already hold it. */
-export function statusCalendarOf(
-  project: Prisma.ProjectGetPayload<{ select: typeof calendarSelect }>,
-): StatusCalendar {
-  return {
-    mode: timelineMode(project.timelineMode),
-    labels: calendarLabels(project),
-  };
-}
-
 export async function loadStatusCalendar(
   db: Tx,
   projectId: string,
@@ -109,35 +80,55 @@ export async function loadStatusCalendar(
   return statusCalendarOf(project);
 }
 
-/**
- * A date as the world writes it: custom-calendar values are labelled with the
- * world's current labels and side of year 0, so a relabelled calendar shows
- * the new labels; standard-calendar dates show as stored.
- */
-export function dateLabel(
-  date: string | null,
-  dateValue: number | null,
-  calendar: StatusCalendar,
-): string | null {
-  if (calendar.mode === "custom" && dateValue !== null) {
-    return customDateLabel(dateValue, calendar.labels);
-  }
-  return date;
+/** The columns of a status change that say when it takes effect. */
+type DatedStatus = Pick<
+  EntityStatusRow,
+  "event" | "date" | "dateValue" | "dateWritten"
+>;
+
+/** The date a change takes effect: its event's, or the one it kept. */
+export function statusDate(row: DatedStatus): StoredDate {
+  const { date, dateValue, dateWritten } = row;
+  return row.event ? startOf(row.event) : { date, dateValue, dateWritten };
 }
 
 /**
- * Where a change takes effect on the timeline: its event's start, or for a
- * change whose event was deleted, the date it kept. Null when neither can be
- * placed in this calendar.
+ * When a change takes effect: at its event's start, or for a change whose
+ * event was deleted, at the date it kept. Null when neither can be placed in
+ * this calendar.
  */
+export function statusMoment(
+  row: DatedStatus,
+  calendar: StatusCalendar,
+): Moment | null {
+  return row.event
+    ? (eventMoments(row.event, calendar)?.start ?? null)
+    : dateMoment(statusDate(row), calendar);
+}
+
+/** The first day a change can take effect on (see statusMoment). */
 export function statusPosition(
-  row: Pick<EntityStatusRow, "event" | "date" | "dateValue">,
-  mode: TimelineMode,
+  row: DatedStatus,
+  calendar: StatusCalendar,
 ): number | null {
-  if (row.event) return eventExtent(row.event, mode)?.start ?? null;
-  if (mode === "custom") return row.dateValue;
-  const ms = row.date === null ? null : parseIsoDate(row.date);
-  return ms === null ? null : msToEraYear(ms);
+  return statusMoment(row, calendar)?.first ?? null;
+}
+
+/**
+ * Changes as lifeForMap reads them. A death counts from the last day it can
+ * have happened on, so that an inexact date doesn't take someone off the map
+ * too early. Changes that can't be placed are left out.
+ */
+export function mapStatuses(
+  rows: readonly (DatedStatus & { status: string })[],
+  calendar: StatusCalendar,
+): { status: string; position: number }[] {
+  return rows.flatMap((row) => {
+    const at = statusMoment(row, calendar);
+    if (!at) return [];
+    const isEnd = lifeLabelKind(row.status) === "end";
+    return [{ status: row.status, position: isEnd ? at.last : at.first }];
+  });
 }
 
 /**
@@ -146,9 +137,12 @@ export function statusPosition(
  * Returns a new array.
  */
 export function inTimelineOrder<
-  R extends Pick<EntityStatusRow, "event" | "date" | "dateValue" | "position">,
->(rows: readonly R[], mode: TimelineMode): R[] {
-  const placed = rows.map((row) => ({ row, at: statusPosition(row, mode) }));
+  R extends DatedStatus & Pick<EntityStatusRow, "position">,
+>(rows: readonly R[], calendar: StatusCalendar): R[] {
+  const placed = rows.map((row) => ({
+    row,
+    at: statusPosition(row, calendar),
+  }));
   placed.sort((a, b) => {
     if (a.at !== b.at) {
       if (a.at === null) return 1;
@@ -171,9 +165,8 @@ function statusView(
     secret: row.secret,
     eventId: event?.id ?? null,
     eventName: event?.name ?? null,
-    eventDate: event
-      ? dateLabel(event.date, event.dateValue, calendar)
-      : dateLabel(row.date, row.dateValue, calendar),
+    eventDate: storedDateLabel(statusDate(row), calendar),
+    eventDateWritten: shownWritten(statusDate(row), calendar),
     needsEvent: event === null,
   };
 }
@@ -183,7 +176,7 @@ export function statusChangeViews(
   rows: readonly EntityStatusRow[],
   calendar: StatusCalendar,
 ): EntityStatusChange[] {
-  return inTimelineOrder(rows, calendar.mode).map((row) =>
+  return inTimelineOrder(rows, calendar).map((row) =>
     statusView(row, calendar),
   );
 }
@@ -198,12 +191,21 @@ export function publicStatusChangeViews(
   calendar: StatusCalendar,
 ): WikiEntityStatusChange[] {
   return statusChangeViews(rows, calendar).map(
-    ({ id, status, eventId, eventName, eventDate, needsEvent }) => ({
+    ({
       id,
       status,
       eventId,
       eventName,
       eventDate,
+      eventDateWritten,
+      needsEvent,
+    }) => ({
+      id,
+      status,
+      eventId,
+      eventName,
+      eventDate,
+      eventDateWritten,
       needsEvent,
     }),
   );
@@ -263,6 +265,7 @@ export interface StatusRowData {
   eventId: string | null;
   date: string | null;
   dateValue: number | null;
+  dateWritten: string | null;
   /** See EntityStatus.detachedEventId; kept only by a change left as it is. */
   detachedEventId: string | null;
 }
@@ -296,7 +299,7 @@ export async function prepareStatuses(
       `An entity can have at most ${MAX_ENTITY_STATUSES} status changes.`,
     );
   }
-  const { mode } = await loadStatusCalendar(db, projectId);
+  const calendar = await loadStatusCalendar(db, projectId);
 
   const [stored, used] = await Promise.all([
     entityId
@@ -308,6 +311,7 @@ export async function prepareStatuses(
             eventId: true,
             date: true,
             dateValue: true,
+            dateWritten: true,
             detachedEventId: true,
           },
         })
@@ -402,6 +406,7 @@ export async function prepareStatuses(
         eventId: existing.eventId,
         date: existing.date,
         dateValue: existing.dateValue,
+        dateWritten: existing.dateWritten,
         detachedEventId: existing.detachedEventId,
       };
     }
@@ -419,6 +424,7 @@ export async function prepareStatuses(
         eventId: null,
         date: existing.date,
         dateValue: existing.dateValue,
+        dateWritten: existing.dateWritten,
         detachedEventId: existing.detachedEventId,
       };
     }
@@ -429,7 +435,7 @@ export async function prepareStatuses(
         `The status "${status}" names an event that is not in this world.`,
       );
     }
-    if (!eventExtent(event, mode)) {
+    if (!eventExtent(event, calendar)) {
       invalid(
         `The status "${status}" is at the event "${event.name}", which has no date on this timeline.`,
       );
@@ -454,6 +460,7 @@ export async function prepareStatuses(
       eventId,
       date: null,
       dateValue: null,
+      dateWritten: null,
       detachedEventId: null,
     };
   });

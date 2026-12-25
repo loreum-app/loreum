@@ -17,10 +17,8 @@ import { AuditLedgerService } from "../audit/audit-ledger.service";
 import type { LedgerModel, Tx } from "../audit/record-snapshot";
 import { excerptOf } from "../audit/view-text";
 import { AppConfig } from "../config/app.config";
-import {
-  loadStatusCalendar,
-  type StatusCalendar,
-} from "../entities/entity-statuses";
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import type { StatusCalendar } from "../timeline/era-calendar";
 import { displayName } from "../members/member-abilities";
 import { PrismaService } from "../prisma/prisma.service";
 import { assertWorldHasQuests } from "../quests/linked-records";
@@ -216,9 +214,9 @@ export class KnowledgeService {
     ]);
     return rows
       .map((row) => {
-        const from = storyMoment(fromOf(row), calendar.mode);
+        const from = storyMoment(fromOf(row), calendar);
         return {
-          position: from ? (from.position ?? Infinity) : -Infinity,
+          position: from ? (from.at?.first ?? Infinity) : -Infinity,
           item: {
             ...knownThing(row),
             from: momentView(fromOf(row), calendar),
@@ -261,12 +259,17 @@ export class KnowledgeService {
    */
   async setPlayersNow(
     projectId: string,
-    request: { eventId?: string | null; date?: string },
+    request: {
+      eventId?: string | null;
+      date?: string;
+      dateWritten?: string;
+    },
     audit?: AuditContext,
   ): Promise<{ playersNow: PlayersNow; historyEntryId: string | null }> {
-    if ((request.eventId === undefined) === (request.date === undefined)) {
+    const sent = [request.eventId, request.date ?? request.dateWritten];
+    if (sent.filter((value) => value !== undefined).length !== 1) {
       throw new BadRequestException(
-        "Send either eventId or date. A null eventId clears the players' present.",
+        "Send either eventId or a date. A null eventId clears the players' present.",
       );
     }
     return this.auditLedger.transact(audit, async (tx, ledger) => {
@@ -278,20 +281,6 @@ export class KnowledgeService {
       );
       const calendar = await loadStatusCalendar(tx, projectId);
       const events = await loadBoundEvents(tx, projectId, [request]);
-      const moment = checkBound(
-        boundInput(request, "The players' present", calendar),
-        "start",
-        "the players' present",
-        calendar.mode,
-        calendar.labels,
-        events,
-      );
-      const playersNow = {
-        playersNowSet: moment !== null,
-        playersNowEventId: moment?.eventId ?? null,
-        playersNowDate: moment?.date ?? null,
-        playersNowValue: moment?.dateValue ?? null,
-      };
       const stored = await tx.project.findUniqueOrThrow({
         where: { id: projectId },
         select: {
@@ -299,8 +288,28 @@ export class KnowledgeService {
           playersNowEventId: true,
           playersNowDate: true,
           playersNowValue: true,
+          playersNowWritten: true,
         },
       });
+      const moment = checkBound(
+        boundInput(request, "The players' present", calendar),
+        "start",
+        "the players' present",
+        calendar,
+        events,
+        {
+          date: stored.playersNowDate,
+          dateValue: stored.playersNowValue,
+          dateWritten: stored.playersNowWritten,
+        },
+      );
+      const playersNow = {
+        playersNowSet: moment !== null,
+        playersNowEventId: moment?.eventId ?? null,
+        playersNowDate: moment?.date ?? null,
+        playersNowValue: moment?.dateValue ?? null,
+        playersNowWritten: moment?.dateWritten ?? null,
+      };
       if (sameColumns(stored, playersNow)) {
         return { playersNow, historyEntryId: null };
       }
@@ -529,7 +538,7 @@ function grantView(
       name: displayName(row.member.user),
     },
     from: momentView(fromOf(row), calendar),
-    active: isActive(storyMoment(fromOf(row), calendar.mode), playersNow),
+    active: isActive(storyMoment(fromOf(row), calendar), playersNow),
     note: row.note,
   };
 }

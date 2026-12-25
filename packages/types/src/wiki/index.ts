@@ -1,3 +1,4 @@
+import type { WorldCalendar } from "@loreum/references";
 import type { EntityType, FieldDefinition } from "../entity-types";
 import type { GalleryImage, ImageCrop } from "../images";
 import type { WorldCredit } from "../profiles";
@@ -85,6 +86,8 @@ export interface WikiOverview {
     beforeZeroSuffix: string | null;
     /** The side whose labels 0 takes when before-zero labels are set. */
     zeroSide: "before" | "after";
+    /** The world's own months, weeks, seasons, and moons; null for none. */
+    timelineCalendar: WorldCalendar | null;
     /**
      * The world's timeline range: era years in standard calendars, the
      * world's own values in custom ones. null when the author hasn't set it.
@@ -210,6 +213,7 @@ export interface WikiEntityArticle extends Omit<
       name: string;
       date: string;
       dateValue: number | null;
+      dateWritten: string | null;
       significance: string;
       era: { name: string; color: string | null } | null;
     };
@@ -277,6 +281,7 @@ export interface WikiLoreArticle {
     date: string;
     /** Custom calendars: the date's value, which the wiki labels. */
     dateValue: number | null;
+    dateWritten: string | null;
   } | null;
   /** The era the article is about. */
   era: { id: string; name: string; slug: string } | null;
@@ -293,8 +298,11 @@ export interface WikiTimelineEvent {
   description: string | null;
   date: string;
   dateValue: number | null;
+  /** The date as written, when it isn't a full date or a plain number. */
+  dateWritten: string | null;
   endDate: string | null;
   endDateValue: number | null;
+  endDateWritten: string | null;
   periodStart: string | null;
   periodEnd: string | null;
   significance: string;
@@ -338,8 +346,10 @@ export interface WikiEra {
   description: string | null;
   color: string | null;
   startDate: number;
+  startWritten: string | null;
   /** Null when the era runs past the wiki's cutoff (see WikiOverview). */
   endDate: number | null;
+  endWritten: string | null;
   sortOrder: number;
   /** Lore articles about the era, by title. */
   loreArticles: WikiTimelineLore[];

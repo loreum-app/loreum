@@ -36,6 +36,8 @@ export interface KnowledgeFrom {
    * position as text in a custom one.
    */
   date: string | null;
+  /** See TimelineEvent.dateWritten. */
+  dateWritten: string | null;
 }
 
 export interface KnowledgeGrant {
@@ -80,7 +82,12 @@ export interface KnowledgeRecipient {
  */
 export interface KnowledgeGrantInput extends KnowledgeRecipient {
   id?: string;
-  from?: { eventId?: string | null; date?: string | null } | null;
+  from?: {
+    eventId?: string | null;
+    /** An ISO date; in a custom calendar, the position or a date as text. */
+    date?: string | null;
+    dateWritten?: string | null;
+  } | null;
   active?: boolean;
   note?: string | null;
 }
@@ -135,11 +142,12 @@ export interface CharacterKnowledgeItem {
 
 /**
  * PATCH /projects/:slug/players-now: an event, a date (ISO in a standard
- * calendar, the position as text in a custom one), or `{ eventId: null }` to
- * clear it.
+ * calendar, the position as text in a custom one), a date in the world's months
+ * (see CreateTimelineEventRequest.dateWritten), or `{ eventId: null }` to clear
+ * it.
  */
 export type SetPlayersNowRequest =
-  { eventId: string | null } | { date: string };
+  { eventId: string | null } | { date: string } | { dateWritten: string };
 
 /** The players' present as a world stores it; only authors receive it. */
 export interface PlayersNow {
@@ -152,6 +160,7 @@ export interface PlayersNow {
   playersNowEventId?: string | null;
   playersNowDate?: string | null;
   playersNowValue?: number | null;
+  playersNowWritten?: string | null;
 }
 
 /**

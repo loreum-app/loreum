@@ -11,15 +11,19 @@ const vader: EntityName = {
     eventId: "fall",
     eventName: "Fall of the Jedi",
     eventDate: "0019-05-01",
+    eventDateWritten: null,
     date: null,
     dateValue: null,
+    dateWritten: null,
   },
   end: {
     eventId: null,
     eventName: null,
     eventDate: null,
+    eventDateWritten: null,
     date: "0023-12-31",
     dateValue: null,
+    dateWritten: null,
   },
 };
 
@@ -47,6 +51,7 @@ beforeEach(() => {
               timelineBeforeZeroPrefix: null,
               timelineBeforeZeroSuffix: null,
               timelineZeroSide: "after",
+              timelineCalendar: null,
             }
           : url.includes("/knowledge/")
             ? { secret: true, grants: [] }
@@ -332,6 +337,7 @@ describe("NamesSection", () => {
                 timelineBeforeZeroPrefix: null,
                 timelineBeforeZeroSuffix: " BBY",
                 timelineZeroSide: "after",
+                timelineCalendar: null,
               }
             : [],
         ),
@@ -344,8 +350,10 @@ describe("NamesSection", () => {
         eventId: null,
         eventName: null,
         eventDate: null,
+        eventDateWritten: null,
         date: "19 BBY",
         dateValue: -19,
+        dateWritten: null,
       },
       end: null,
     };

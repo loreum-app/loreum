@@ -3,24 +3,36 @@ import { slugify } from "../common/utils/slug";
 import type { Tx } from "../audit/record-snapshot";
 import { entityNamesInclude, nameAt, periodOf } from "../entities/entity-names";
 import { loadEntityLives } from "../entities/entity-life";
-import type { Period } from "@loreum/references";
+import {
+  mayBeAfter,
+  pointAt,
+  type Moment,
+  type Period,
+} from "@loreum/references";
 import {
   entityStatusesInclude,
-  statusPosition,
+  statusMoment,
 } from "../entities/entity-statuses";
 import {
   relationshipCoreSelect,
   relationshipPeriod,
 } from "../relationships/relationship-view";
 import {
-  customDateLabel,
-  calendarLabels,
-  eventExtent,
-  msToEraYear,
-  parseIsoDate,
-  timelineMode,
-  type TimelineMode,
+  calendarSelect,
+  dateMoment,
+  eraBoundMoment,
+  eventDatesSelect,
+  eventMoments,
+  shownWritten,
+  statusCalendarOf,
+  storedDateLabel,
+  type StoredDate,
 } from "../timeline/era-calendar";
+import { periodPositions } from "../timeline/period-bounds";
+import {
+  requestedBoundDate,
+  type RequestedDate,
+} from "../timeline/requested-date";
 
 /*
  * The public wiki's story cutoff: an owner can have the wiki show the story
@@ -35,8 +47,10 @@ import {
 
 /** What the cutoff hides in one world, by record id. */
 export interface StoryCutoff {
-  /** The cutoff's timeline position; things after it are hidden. */
+  /** The last day the cutoff includes, as a timeline position. */
   at: number;
+  /** Whether a stored date is, or may be, after the cutoff. */
+  hidesDate: (date: StoredDate) => boolean;
   /** The cutoff as the world writes dates, for display. */
   label: string;
   events: Set<string>;
@@ -98,16 +112,25 @@ export interface WorldCutoff extends Omit<StoryCutoff, "asOf" | "asOfNames"> {
   mainNameLater: ReadonlySet<string>;
 }
 
-interface CutoffColumns {
-  timelineMode: string;
+type CutoffColumns = Parameters<typeof statusCalendarOf>[0] & {
   publicUntilDate: string | null;
   publicUntilValue: number | null;
-  timelineLabelPrefix: string | null;
-  timelineLabelSuffix: string | null;
-  timelineBeforeZeroPrefix: string | null;
-  timelineBeforeZeroSuffix: string | null;
-  timelineZeroSide: string;
-}
+  publicUntilWritten: string | null;
+};
+
+/** The project columns the cutoff is read from. */
+const cutoffSelect = {
+  ...calendarSelect,
+  publicUntilDate: true,
+  publicUntilValue: true,
+  publicUntilWritten: true,
+} as const;
+
+const storedCutoff = (project: CutoffColumns): StoredDate => ({
+  date: project.publicUntilDate,
+  dateValue: project.publicUntilValue,
+  dateWritten: project.publicUntilWritten,
+});
 
 /**
  * The cutoff as readers see it: the ISO date in a standard calendar, or the
@@ -115,42 +138,41 @@ interface CutoffColumns {
  * when the world has no cutoff.
  */
 export function cutoffLabel(project: CutoffColumns): string | null {
-  if (timelineMode(project.timelineMode) === "custom") {
-    return project.publicUntilValue === null
-      ? null
-      : customDateLabel(project.publicUntilValue, calendarLabels(project));
+  const calendar = statusCalendarOf(project);
+  const stored = storedCutoff(project);
+  if (calendar.mode === "custom") {
+    return stored.dateValue === null ? null : storedDateLabel(stored, calendar);
   }
-  return project.publicUntilDate;
+  return shownWritten(stored, calendar) ?? stored.date;
 }
 
+/** Before everything: a cutoff that hides every dated record. */
+const BEFORE_ALL = pointAt(Number.NEGATIVE_INFINITY);
+
 /**
- * The cutoff as a timeline position, or null when none is set. A cutoff the
- * calendar can't place (after a switch between calendars) hides every dated
- * record, so a misread setting never shows more than the owner chose.
+ * When the cutoff is, or null when none is set. A cutoff the calendar can't
+ * place (after a switch between calendars) hides every dated record, so a
+ * misread setting never shows more than the owner chose.
  */
-export function cutoffPosition(project: CutoffColumns): number | null {
-  if (project.publicUntilDate === null && project.publicUntilValue === null) {
-    return null;
-  }
-  if (timelineMode(project.timelineMode) === "custom") {
-    return project.publicUntilValue ?? Number.NEGATIVE_INFINITY;
-  }
-  const ms =
-    project.publicUntilDate === null
-      ? null
-      : parseIsoDate(project.publicUntilDate);
-  return ms === null ? Number.NEGATIVE_INFINITY : msToEraYear(ms);
+export function cutoffMoment(project: CutoffColumns): Moment | null {
+  const stored = storedCutoff(project);
+  if (stored.date === null && stored.dateValue === null) return null;
+  return dateMoment(stored, statusCalendarOf(project)) ?? BEFORE_ALL;
 }
 
 /**
  * Checks a cutoff for the world's calendar and returns the columns to store:
- * an ISO date in a standard calendar, a number (labelled like event dates)
- * in a custom one. Both left out or null clear it.
+ * an ISO date in a standard calendar, a number in a custom one, and what was
+ * written when it is a month, a year, or a day of the world's own calendar.
+ * All left out or null clear it.
  */
 export function prepareCutoff(
   project: CutoffColumns,
-  input: { date?: string | null; dateValue?: number | null },
-): { publicUntilDate: string | null; publicUntilValue: number | null } {
+  input: RequestedDate,
+): Pick<
+  CutoffColumns,
+  "publicUntilDate" | "publicUntilValue" | "publicUntilWritten"
+> {
   // The REST body is not typed by a DTO, so the shapes are checked here.
   if (input.date != null && typeof input.date !== "string") {
     throw new BadRequestException("publicUntil.date must be a string.");
@@ -158,31 +180,37 @@ export function prepareCutoff(
   if (input.dateValue != null && typeof input.dateValue !== "number") {
     throw new BadRequestException("publicUntil.dateValue must be a number.");
   }
-  const date = input.date?.trim() || null;
-  const value = input.dateValue ?? null;
-  if (date === null && value === null) {
-    return { publicUntilDate: null, publicUntilValue: null };
+  if (input.dateWritten != null && typeof input.dateWritten !== "string") {
+    throw new BadRequestException("publicUntil.dateWritten must be a string.");
   }
-  if (timelineMode(project.timelineMode) === "custom") {
-    if (value === null || !Number.isFinite(value)) {
-      throw new BadRequestException(
-        "This world uses a custom calendar, so the cutoff needs a dateValue.",
-      );
-    }
-    // The value alone: its label is built when read (cutoffLabel), so it
-    // follows later changes to the calendar's labels.
-    return { publicUntilDate: null, publicUntilValue: value };
-  }
-  if (date === null || parseIsoDate(date) === null) {
+  const calendar = statusCalendarOf(project);
+  const isStandard = calendar.mode === "standard";
+  // A custom calendar without months takes the number alone.
+  const needsValue =
+    !isStandard &&
+    !input.dateWritten &&
+    input.dateValue == null &&
+    !!input.date?.trim() &&
+    !calendar.months;
+  if (needsValue) {
     throw new BadRequestException(
-      "The cutoff needs an ISO date (YYYY-MM-DD) in this world's calendar.",
+      "This world uses a custom calendar, so the cutoff needs a dateValue.",
     );
   }
-  return { publicUntilDate: date, publicUntilValue: null };
+  const date = requestedBoundDate(
+    isStandard ? { ...input, dateValue: null } : input,
+    storedCutoff(project),
+    calendar,
+    "The cutoff",
+  );
+  return {
+    publicUntilDate: isStandard ? (date?.date ?? null) : null,
+    // Its label is built when read (cutoffLabel), so it follows later changes
+    // to the calendar.
+    publicUntilValue: date?.dateValue ?? null,
+    publicUntilWritten: date?.dateWritten ?? null,
+  };
 }
-
-const after = (position: number | null, at: number) =>
-  position !== null && position > at;
 
 /**
  * What the world's cutoff hides, or null when the world has none. Reads the
@@ -198,35 +226,31 @@ export async function loadStoryCutoff(
 ): Promise<WorldCutoff | null> {
   const project = await db.project.findUniqueOrThrow({
     where: { id: projectId },
-    select: {
-      timelineMode: true,
-      publicUntilDate: true,
-      publicUntilValue: true,
-      timelineLabelPrefix: true,
-      timelineLabelSuffix: true,
-      timelineBeforeZeroPrefix: true,
-      timelineBeforeZeroSuffix: true,
-      timelineZeroSide: true,
-    },
+    select: cutoffSelect,
   });
-  const at = cutoffPosition(project);
-  if (at === null) return null;
-  const mode: TimelineMode = timelineMode(project.timelineMode);
+  const limit = cutoffMoment(project);
+  if (limit === null) return null;
+  const calendar = statusCalendarOf(project);
+  const isAfter = (moment: Moment | null | undefined) =>
+    !!moment && mayBeAfter(moment, limit);
 
   const [events, eras, names, statuses, relationships] = await Promise.all([
     db.timelineEvent.findMany({
       where: { projectId, id: { not: withoutEventId } },
       select: {
         id: true,
-        date: true,
-        dateValue: true,
-        endDate: true,
-        endDateValue: true,
+        ...eventDatesSelect,
       },
     }),
     db.era.findMany({
       where: { projectId },
-      select: { id: true, startDate: true, endDate: true },
+      select: {
+        id: true,
+        startDate: true,
+        startWritten: true,
+        endDate: true,
+        endWritten: true,
+      },
     }),
     db.entityName.findMany({
       where: { entity: { projectId } },
@@ -245,14 +269,21 @@ export async function loadStoryCutoff(
   const datedNames = new Map<string, DatedName[]>();
   const publicPeriods = new Map<string, Period[]>();
   const cutoff: WorldCutoff = {
-    at,
+    at: limit.last,
+    hidesDate: (date) => isAfter(dateMoment(date, calendar)),
     label: cutoffLabel(project) ?? "",
     events: new Set(
       events
-        .filter((e) => after(eventExtent(e, mode)?.start ?? null, at))
+        .filter((e) => isAfter(eventMoments(e, calendar)?.start))
         .map((e) => e.id),
     ),
-    eras: new Set(eras.filter((e) => e.startDate > at).map((e) => e.id)),
+    eras: new Set(
+      eras
+        .filter((e) =>
+          isAfter(eraBoundMoment(e.startDate, e.startWritten, calendar)),
+        )
+        .map((e) => e.id),
+    ),
     lore: new Set(),
     scenes: new Set(),
     plotPoints: new Set(),
@@ -269,27 +300,34 @@ export async function loadStoryCutoff(
     mainNameLater: new Set(),
   };
   for (const event of events) {
-    const extent = eventExtent(event, mode);
-    if (!extent || cutoff.events.has(event.id)) continue;
-    if (extent.end > at) cutoff.openEvents.add(event.id);
+    if (cutoff.events.has(event.id)) continue;
+    if (isAfter(eventMoments(event, calendar)?.end))
+      cutoff.openEvents.add(event.id);
   }
   for (const era of eras) {
-    if (!cutoff.eras.has(era.id) && era.endDate > at) {
+    if (
+      !cutoff.eras.has(era.id) &&
+      isAfter(eraBoundMoment(era.endDate, era.endWritten, calendar))
+    ) {
       cutoff.openEras.add(era.id);
     }
   }
   for (const name of names) {
-    const period = periodOf(name, mode);
+    const period = periodOf(name, calendar);
     if (!period) continue;
+    // An end after the cutoff isn't told, so the name reads as going on. For
+    // when a main name returns, every end counts as it is.
+    const endsLater = isAfter(period.end);
+    const positions = periodPositions(period);
     if (!name.secret) {
       const periods = publicPeriods.get(name.entityId) ?? [];
-      publicPeriods.set(name.entityId, [...periods, period]);
+      publicPeriods.set(name.entityId, [...periods, positions]);
     }
-    if (after(period.start, at)) {
+    if (isAfter(period.start)) {
       cutoff.names.add(name.id);
       continue;
     }
-    if (after(period.end, at)) cutoff.openNames.add(name.id);
+    if (endsLater) cutoff.openNames.add(name.id);
     if (name.secret) continue;
     const list = datedNames.get(name.entityId) ?? [];
     list.push({
@@ -300,30 +338,29 @@ export async function loadStoryCutoff(
       // without one has no address yet, so its slug form stands in: the link
       // leads nowhere rather than to the later name.
       slug: name.slug ?? slugify(name.name),
-      period,
+      period: endsLater ? { ...positions, end: null } : positions,
       startEventId: name.startEventId,
     });
     datedNames.set(name.entityId, list);
   }
   cutoff.mainNameLater = new Set(
     [...publicPeriods]
-      .filter(([, periods]) => !isCoveredFrom(at, periods))
+      .filter(([, periods]) => !isCoveredFrom(limit.last, periods))
       .map(([entityId]) => entityId),
   );
   const lives = await loadEntityLives(db, projectId, "all", {
     includeSecret: false,
   });
   for (const [entityId, life] of lives) {
-    if (after(life.start, at)) cutoff.entities.add(entityId);
+    if (isAfter(life.start)) cutoff.entities.add(entityId);
   }
   for (const status of statuses) {
-    if (after(statusPosition(status, mode), at)) cutoff.statuses.add(status.id);
+    if (isAfter(statusMoment(status, calendar))) cutoff.statuses.add(status.id);
   }
   for (const relationship of relationships) {
-    const period = relationshipPeriod(relationship, mode);
-    if (after(period.start, at)) cutoff.relationships.add(relationship.id);
-    else if (after(period.end, at))
-      cutoff.openRelationships.add(relationship.id);
+    const period = relationshipPeriod(relationship, calendar);
+    if (isAfter(period.start)) cutoff.relationships.add(relationship.id);
+    else if (isAfter(period.end)) cutoff.openRelationships.add(relationship.id);
   }
 
   const hiddenEvents = [...cutoff.events];
@@ -498,6 +535,7 @@ const OPEN_EVENT_FIELDS = [
   "description",
   "date",
   "dateValue",
+  "dateWritten",
   "periodStart",
   "significance",
   "sortOrder",
@@ -516,6 +554,7 @@ const OPEN_ERA_FIELDS = [
   "description",
   "color",
   "startDate",
+  "startWritten",
   "sortOrder",
   "loreArticles",
 ] as const;
@@ -548,6 +587,7 @@ export function openEventEnd<E extends { id: string }>(
     ? openShape(event, OPEN_EVENT_FIELDS, [
         "endDate",
         "endDateValue",
+        "endDateWritten",
         "periodEnd",
       ])
     : event;
@@ -559,7 +599,7 @@ export function openEraEnd<E extends { id: string }>(
   cutoff: StoryCutoff | null,
 ): E {
   return cutoff?.openEras.has(era.id)
-    ? openShape(era, OPEN_ERA_FIELDS, ["endDate"])
+    ? openShape(era, OPEN_ERA_FIELDS, ["endDate", "endWritten"])
     : era;
 }
 
@@ -582,6 +622,7 @@ export function shownRelationships<R extends { id: string }>(
             endEventId: null,
             endDate: null,
             endDateValue: null,
+            endDateWritten: null,
             endDetachedEventId: null,
           }
         : row,

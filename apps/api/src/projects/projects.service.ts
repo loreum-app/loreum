@@ -1,4 +1,3 @@
-import { statusCalendarOf } from "../entities/entity-statuses";
 import { momentView } from "../knowledge/moment-view";
 import { storedPlayersNow } from "../world-access/world-knowledge";
 import { boundEventSelect } from "../timeline/period-bounds";
@@ -37,6 +36,7 @@ import {
   calendarLabels,
   customDateLabel,
   isZeroSide,
+  statusCalendarOf,
   YEAR_ZERO_OFFSET,
   type CalendarLabels,
 } from "../timeline/era-calendar";
@@ -51,8 +51,10 @@ export const TIMELINE_CONFIG_SELECT = {
   timelineBeforeZeroPrefix: true,
   timelineBeforeZeroSuffix: true,
   timelineZeroSide: true,
+  timelineCalendar: true,
   publicUntilDate: true,
   publicUntilValue: true,
+  publicUntilWritten: true,
   mapRangeStart: true,
   mapRangeEnd: true,
 } as const;

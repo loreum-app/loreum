@@ -17,6 +17,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { MAX_ROUTE_WAYPOINTS } from "@loreum/references";
 import type { RecordJourneyRequest } from "@loreum/types";
 import { IsReferenceSafeName } from "../../references/name-rules";
+import { MAX_WRITTEN_DATE } from "../../timeline/requested-date";
 import { MapPointDto } from "./map-route.dto";
 
 /** The most travelers one journey can have. */
@@ -134,13 +135,14 @@ export class RecordJourneyDto implements Omit<RecordJourneyRequest, "to"> {
   @Type(() => JourneyArrivalEventDto)
   arrivalEvent?: JourneyArrivalEventDto;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      "When it leaves: an ISO date in a standard calendar, the date's label in a custom one",
+      "When it leaves: an ISO date in a standard calendar, the date's label in a custom one. Needed unless dateWritten is sent.",
   })
+  @IsOptional()
   @IsString()
   @MinLength(1)
-  date!: string;
+  date?: string;
 
   @ApiPropertyOptional({ description: "When it arrives (standard calendar)" })
   @IsOptional()
@@ -152,10 +154,31 @@ export class RecordJourneyDto implements Omit<RecordJourneyRequest, "to"> {
   @IsNumber({ allowNaN: false, allowInfinity: false })
   dateValue?: number;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description:
+      "When it leaves, as written: a year, a month, or a day of the world's calendar",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  dateWritten?: string | null;
+
   @ApiPropertyOptional({ description: "When it arrives (custom calendar)" })
   @IsOptional()
   @IsNumber({ allowNaN: false, allowInfinity: false })
   endDateValue?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description: "When it arrives, as written",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  endDateWritten?: string | null;
 
   @ApiPropertyOptional({
     nullable: true,

@@ -1,3 +1,4 @@
+import { withDatesInWords } from "./written-dates";
 import { formatFieldValue, isTableRows } from "@loreum/references";
 import {
   partNouns,
@@ -553,6 +554,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
       before: "Before zero",
       after: "After zero",
     }),
+    timelineCalendar: other("Calendar", "Changed the months of the calendar"),
     playersNowEvent: ref("Players' present", "event"),
     playersNowDate: short("Players' present", undefined, ["playersNowEventId"]),
     playersNowValue: short("Players' present", undefined, [
@@ -739,8 +741,8 @@ export function describeEntry(
   entry: DescribableEntry,
   context: DescribeContext,
 ): EntryDescription {
-  const before = asView(entry.beforeData);
-  const after = asView(entry.afterData);
+  const before = withDatesInWords(entry.targetModel, asView(entry.beforeData));
+  const after = withDatesInWords(entry.targetModel, asView(entry.afterData));
   if (entry.targetModel === "BuiltInTypeAppearance") {
     return describeTypeColor(entry.operation, before, after);
   }

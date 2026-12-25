@@ -6,8 +6,10 @@ import {
   IsNumber,
   IsArray,
   IsEnum,
+  MaxLength,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { MAX_WRITTEN_DATE } from "../requested-date";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   SecretSectionDto,
@@ -39,9 +41,14 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   @RecordKnowledge()
   knowledge?: RecordKnowledgeDto;
 
-  @ApiProperty({ example: "TA 3019-03-03" })
+  @ApiPropertyOptional({
+    example: "TA 3019-03-03",
+    description:
+      "An ISO date in a standard calendar, a date in words in a custom one with months, and a label in another custom one. Needed unless dateWritten or dateValue is sent.",
+  })
+  @IsOptional()
   @IsString()
-  date!: string;
+  date?: string;
 
   @ApiPropertyOptional({
     example: 1,
@@ -73,21 +80,42 @@ export class CreateTimelineEventDto implements CreateTimelineEventRequest {
   })
   @IsOptional()
   @IsNumber()
-  dateValue?: number;
+  dateValue?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description:
+      "What was written as the date: a year, a month, or a day of the world's calendar. It decides where the date is on the timeline. null clears it.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  dateWritten?: string | null;
 
   @ApiPropertyOptional({
     description: "End date string (for standard calendar)",
   })
   @IsOptional()
   @IsString()
-  endDate?: string;
+  endDate?: string | null;
 
   @ApiPropertyOptional({
     description: "Numeric end date value (for custom timeline)",
   })
   @IsOptional()
   @IsNumber()
-  endDateValue?: number;
+  endDateValue?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description: "What was written as the end date; see dateWritten",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  endDateWritten?: string | null;
 
   @ApiPropertyOptional({ description: "Era slug to associate with" })
   @IsOptional()

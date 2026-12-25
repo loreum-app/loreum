@@ -2,8 +2,10 @@ import type { EntityAge } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import {
-  eventExtent,
-  timelineMode,
+  calendarSelect,
+  eventMoments,
+  statusCalendarOf,
+  withShownDates,
   type EventDates,
 } from "../timeline/era-calendar";
 import { ageAt, loadEntityLives } from "./entity-life";
@@ -14,7 +16,8 @@ import {
   type EntityNameRow,
 } from "./entity-names";
 import { secretRowsWhere, type SecretsShown } from "./shown-secrets";
-import type { Period } from "@loreum/references";
+import { periodPositions } from "../timeline/period-bounds";
+import type { Moment, Period } from "@loreum/references";
 import type { StoryCutoff } from "../projects/story-cutoff";
 
 /*
@@ -56,7 +59,7 @@ interface MomentEntity {
 async function factsAt(
   db: Tx,
   projectId: string,
-  wanted: { entity: MomentEntity; at: number | null }[],
+  wanted: { entity: MomentEntity; at: Moment | null }[],
   { includeSecret, cutoff }: MomentOptions,
 ): Promise<MomentFacts[]> {
   const entityIds = [...new Set(wanted.map((w) => w.entity.id))];
@@ -64,7 +67,7 @@ async function factsAt(
   const [project, rows, lives] = await Promise.all([
     db.project.findUniqueOrThrow({
       where: { id: projectId },
-      select: { timelineMode: true },
+      select: calendarSelect,
     }),
     db.entityName.findMany({
       where: {
@@ -78,7 +81,7 @@ async function factsAt(
       hiddenStatuses: cutoff?.statuses,
     }),
   ]);
-  const mode = timelineMode(project.timelineMode);
+  const calendar = statusCalendarOf(project);
   const namesByEntity = new Map<
     string,
     { name: string; period: Period | null }[]
@@ -86,15 +89,16 @@ async function factsAt(
   for (const row of rows) {
     if (cutoff?.names.has(row.id)) continue;
     const list = namesByEntity.get(row.entityId) ?? [];
-    list.push({ name: row.name, period: periodOf(row, mode) });
+    const period = periodOf(row, calendar);
+    list.push({ name: row.name, period: period && periodPositions(period) });
     namesByEntity.set(row.entityId, list);
   }
   return wanted.map(({ entity, at }) => {
     const names = namesByEntity.get(entity.id);
-    const applied = at !== null && names ? nameAt(names, at) : null;
+    const applied = at !== null && names ? nameAt(names, at.first) : null;
     return {
       displayName: applied !== null && applied !== entity.name ? applied : null,
-      age: ageAt(lives.get(entity.id), entity.type as EntityType, at, mode),
+      age: ageAt(lives.get(entity.id), entity.type as EntityType, at, calendar),
     };
   });
 }
@@ -123,17 +127,17 @@ export async function withNamesAndAges<
   if (events.length === 0) return [];
   const project = await db.project.findUniqueOrThrow({
     where: { id: projectId },
-    select: { timelineMode: true },
+    select: calendarSelect,
   });
-  const mode = timelineMode(project.timelineMode);
-  const starts = events.map((e) => eventExtent(e, mode)?.start ?? null);
+  const calendar = statusCalendarOf(project);
+  const starts = events.map((e) => eventMoments(e, calendar)?.start ?? null);
   const wanted = events.flatMap((event, i) =>
     event.entities.map((link) => ({ entity: link.entity, at: starts[i]! })),
   );
   const facts = await factsAt(db, projectId, wanted, options);
   let next = 0;
   return events.map((event) => ({
-    ...event,
+    ...withShownDates(event, calendar),
     entities: event.entities.map((link) => ({
       ...link,
       entity: { ...link.entity, ...facts[next++]! },
@@ -172,12 +176,12 @@ export async function withCastNamesAndAges<
   if (scenes.length === 0) return [];
   const project = await db.project.findUniqueOrThrow({
     where: { id: projectId },
-    select: { timelineMode: true },
+    select: calendarSelect,
   });
-  const mode = timelineMode(project.timelineMode);
+  const calendar = statusCalendarOf(project);
   const wanted = scenes.flatMap((scene) => {
     const at = scene.timelineEvent
-      ? (eventExtent(scene.timelineEvent, mode)?.start ?? null)
+      ? (eventMoments(scene.timelineEvent, calendar)?.start ?? null)
       : null;
     return scene.characters.map((c) => ({ entity: c.entity, at }));
   });
@@ -185,6 +189,8 @@ export async function withCastNamesAndAges<
   let next = 0;
   return scenes.map((scene) => ({
     ...scene,
+    timelineEvent:
+      scene.timelineEvent && withShownDates(scene.timelineEvent, calendar),
     characters: scene.characters.map((c) => ({
       ...c,
       entity: { ...c.entity, ...facts[next++]! },

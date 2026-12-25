@@ -10,7 +10,12 @@ import {
 } from "@/lib/knowledge";
 import type { KnowledgeGrant } from "@loreum/types";
 
-const FEAST = { eventId: "feast", label: "The Feast", date: "Year 12" };
+const FEAST = {
+  eventId: "feast",
+  label: "The Feast",
+  date: "Year 12",
+  dateWritten: null,
+};
 
 function knownBy(name: string, from: KnowledgeGrant["from"] = null) {
   const id = name.toLowerCase();

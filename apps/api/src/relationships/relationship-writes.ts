@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
-import { periodsOverlap, type Period } from "@loreum/references";
+import { certainlyOverlap, type Moment } from "@loreum/references";
 import type {
   EntityNameBoundInput,
   RelabelInput,
@@ -8,18 +8,16 @@ import type {
 import type { EntityType } from "../../generated/prisma/client";
 import { lockRecord, type Tx } from "../audit/record-snapshot";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
-import {
-  loadStatusCalendar,
-  type StatusCalendar,
-} from "../entities/entity-statuses";
+import { loadStatusCalendar } from "../entities/entity-statuses";
+import type { StatusCalendar, StoredDate } from "../timeline/era-calendar";
 import {
   assertPeriodOrder,
-  boundPosition,
+  boundMoment,
   checkBound,
-  type CheckedBound,
   keptDetachment,
   loadBoundEvents,
   type BoundSide,
+  type PeriodMoments,
 } from "../timeline/period-bounds";
 import {
   relationshipInclude,
@@ -190,11 +188,13 @@ export type StoredRelationshipBounds = Pick<
   | "startEventId"
   | "startDate"
   | "startDateValue"
+  | "startDateWritten"
   | "startDetachedEventId"
   | "endEvent"
   | "endEventId"
   | "endDate"
   | "endDateValue"
+  | "endDateWritten"
   | "endDetachedEventId"
 >;
 
@@ -203,10 +203,12 @@ export interface RelationshipBoundColumns {
   startEventId: string | null;
   startDate: string | null;
   startDateValue: number | null;
+  startDateWritten: string | null;
   startDetachedEventId: string | null;
   endEventId: string | null;
   endDate: string | null;
   endDateValue: number | null;
+  endDateWritten: string | null;
   endDetachedEventId: string | null;
 }
 
@@ -218,18 +220,17 @@ export interface RelationshipBoundData {
    */
   columns: Partial<RelationshipBoundColumns>;
   /**
-   * Where the period starts and ends on the timeline, null for an open end.
+   * When the period starts and ends, null for an open end.
    * A stored end that can't be placed in the world's calendar counts as open.
    */
-  period: { start: number | null; end: number | null };
+  period: PeriodMoments;
 }
 
-interface PreparedSide {
+interface PreparedSide extends StoredDate {
   eventId: string | null;
-  date: string | null;
-  dateValue: number | null;
   detachedEventId: string | null;
-  position: number | null;
+  /** Null for an open end, and for one that can't be placed. */
+  at: Moment | null;
 }
 
 /**
@@ -258,67 +259,60 @@ export async function prepareBounds(
       eventId: stored[`${side}EventId`],
       date: stored[`${side}Date`],
       dateValue: stored[`${side}DateValue`],
+      dateWritten: stored[`${side}DateWritten`],
     };
     const sent = input[side];
     if (sent === undefined) {
-      const position = stored
-        ? boundPosition(
-            {
-              event: stored[`${side}Event`],
-              date: stored[`${side}Date`],
-              dateValue: stored[`${side}DateValue`],
-              detachedEventId: stored[`${side}DetachedEventId`],
-            },
-            side,
-            calendar.mode,
-          )
-        : null;
+      const detachedEventId = stored?.[`${side}DetachedEventId`] ?? null;
+      const none = {
+        eventId: null,
+        date: null,
+        dateValue: null,
+        dateWritten: null,
+      };
       return {
-        eventId: before?.eventId ?? null,
-        date: before?.date ?? null,
-        dateValue: before?.dateValue ?? null,
-        detachedEventId: stored?.[`${side}DetachedEventId`] ?? null,
-        position: position ?? null,
+        ...(before ?? none),
+        detachedEventId,
+        at:
+          (before &&
+            boundMoment(
+              { event: stored[`${side}Event`], ...before, detachedEventId },
+              side,
+              calendar,
+            )) ??
+          null,
       };
     }
     const checked = checkBound(
       sent,
       side,
       subject,
-      calendar.mode,
-      calendar.labels,
+      calendar,
       eventsById,
+      before,
     );
     const after = {
       eventId: checked?.eventId ?? null,
       date: checked?.date ?? null,
       dateValue: checked?.dateValue ?? null,
+      dateWritten: checked?.dateWritten ?? null,
     };
     return {
       ...after,
       detachedEventId: keptDetachment(
-        calendar.mode,
+        calendar,
         stored && before
           ? { marker: stored[`${side}DetachedEventId`], ...before }
           : undefined,
         after,
       ),
-      position: checked?.position ?? null,
+      at: checked?.at ?? null,
     };
   };
 
   const start = prepareSide("start");
   const end = prepareSide("end");
-  const placed = (side: PreparedSide): CheckedBound | null =>
-    side.position === null
-      ? null
-      : {
-          eventId: side.eventId,
-          date: side.date,
-          dateValue: side.dateValue,
-          position: side.position,
-        };
-  assertPeriodOrder(placed(start), placed(end), subject);
+  assertPeriodOrder(start.at, end.at, subject);
 
   const columnsOf = (side: BoundSide, prepared: PreparedSide) =>
     stored && input[side] === undefined
@@ -327,12 +321,13 @@ export async function prepareBounds(
           [`${side}EventId`]: prepared.eventId,
           [`${side}Date`]: prepared.date,
           [`${side}DateValue`]: prepared.dateValue,
+          [`${side}DateWritten`]: prepared.dateWritten,
           [`${side}DetachedEventId`]: prepared.detachedEventId,
         };
 
   return {
     columns: { ...columnsOf("start", start), ...columnsOf("end", end) },
-    period: { start: start.position, end: end.position },
+    period: { start: start.at, end: end.at },
   };
 }
 
@@ -377,8 +372,8 @@ export async function lockMembershipPair(
 
 /**
  * The first membership, by id, of the same character and organization whose
- * period overlaps `period`, or null. Touching ends don't overlap, and a
- * stored end that can't be placed counts as open. `exceptId` is the
+ * period certainly overlaps `period`, or null. Touching ends don't overlap,
+ * nor do ends written too inexactly to tell, and a stored end that can't be placed counts as open. `exceptId` is the
  * membership being written. The caller holds the pair's lock.
  */
 export async function findOverlappingMembership(
@@ -386,9 +381,9 @@ export async function findOverlappingMembership(
   projectId: string,
   sourceId: string,
   targetId: string,
-  period: Period,
+  period: PeriodMoments,
   exceptId: string | null,
-  mode: StatusCalendar["mode"],
+  calendar: StatusCalendar,
 ): Promise<RelationshipRow | null> {
   const others = await db.relationship.findMany({
     where: {
@@ -404,7 +399,7 @@ export async function findOverlappingMembership(
     others
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .find((other) =>
-        periodsOverlap(period, relationshipPeriod(other, mode)),
+        certainlyOverlap(period, relationshipPeriod(other, calendar)),
       ) ?? null
   );
 }
@@ -427,7 +422,7 @@ export async function assertNoMembershipOverlap(
   projectId: string,
   sourceId: string,
   targetId: string,
-  period: Period,
+  period: PeriodMoments,
   exceptId: string | null,
   names: { character: string; organization: string },
 ): Promise<void> {
@@ -440,7 +435,7 @@ export async function assertNoMembershipOverlap(
     targetId,
     period,
     exceptId,
-    calendar.mode,
+    calendar,
   );
   if (overlapping) {
     throw new ConflictException(

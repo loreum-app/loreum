@@ -11,7 +11,18 @@ export interface CreateTimelineEventRequest {
   sections?: import("../sections").SecretSectionInput[];
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
-  date: string;
+  /** Can be left out when dateWritten is sent. */
+  date?: string;
+  /**
+   * A date less exact than a day, or one in the world's own months: as it is
+   * stored ("1182/m11") or as people type it ("Frostfall 1182"). It decides
+   * over `dateValue` and `date`.
+   */
+  dateWritten?: string | null;
+  dateValue?: number | null;
+  endDate?: string | null;
+  endDateValue?: number | null;
+  endDateWritten?: string | null;
   /** Orders events that start at the same place, and undated events. Defaults to after every existing event. */
   sortOrder?: number;
   periodStart?: string;
@@ -38,6 +49,16 @@ export interface UpdateTimelineEventRequest extends ExpectsValues {
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
   date?: string;
+  /**
+   * A date less exact than a day, or one in the world's own months: as it is
+   * stored ("1182/m11") or as people type it ("Frostfall 1182"). It decides
+   * over `dateValue` and `date`.
+   */
+  dateWritten?: string | null;
+  dateValue?: number | null;
+  endDate?: string | null;
+  endDateValue?: number | null;
+  endDateWritten?: string | null;
   sortOrder?: number;
   periodStart?: string;
   periodEnd?: string;

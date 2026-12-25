@@ -42,6 +42,7 @@ function pointFields(point: BoundDraft): Required<PlayersNow> {
     playersNowEventId: point.kind === "event" ? point.eventId : null,
     playersNowDate: (isDate && point.date) || null,
     playersNowValue: isDate && point.dateValue ? Number(point.dateValue) : null,
+    playersNowWritten: null,
   };
 }
 

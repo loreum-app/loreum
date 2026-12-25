@@ -1,11 +1,16 @@
 import type { KnowledgeFrom } from "@loreum/types";
-import { dateLabel, type StatusCalendar } from "../entities/entity-statuses";
+import {
+  shownWritten,
+  startOf,
+  storedDateLabel,
+  type StatusCalendar,
+  type StoredDate,
+} from "../timeline/era-calendar";
 import type { StoredMoment } from "../world-access/world-knowledge";
 
 /** A date as requests and responses write it: see KnowledgeFrom.date. */
 function dateText(
-  date: string | null,
-  dateValue: number | null,
+  { date, dateValue }: StoredDate,
   calendar: StatusCalendar,
 ): string | null {
   return calendar.mode === "custom" && dateValue !== null
@@ -18,7 +23,7 @@ const LOST_EVENT_LABEL = "a deleted event";
 
 /** A stored moment as the API sends it; null when none was set. */
 export function momentView(
-  { set, event, date, dateValue }: StoredMoment,
+  { set, event, ...kept }: StoredMoment,
   calendar: StatusCalendar,
 ): KnowledgeFrom | null {
   if (!set) return null;
@@ -26,15 +31,22 @@ export function momentView(
     return {
       eventId: event.id,
       label: event.name,
-      date: dateText(event.date, event.dateValue, calendar),
+      date: dateText(startOf(event), calendar),
+      dateWritten: shownWritten(startOf(event), calendar),
     };
   }
-  if (date === null && dateValue === null) {
-    return { eventId: null, label: LOST_EVENT_LABEL, date: null };
+  if (kept.date === null && kept.dateValue === null) {
+    return {
+      eventId: null,
+      label: LOST_EVENT_LABEL,
+      date: null,
+      dateWritten: null,
+    };
   }
   return {
     eventId: null,
-    label: dateLabel(date, dateValue, calendar) ?? String(dateValue),
-    date: dateText(date, dateValue, calendar) ?? String(dateValue),
+    label: storedDateLabel(kept, calendar) ?? String(kept.dateValue),
+    date: dateText(kept, calendar) ?? String(kept.dateValue),
+    dateWritten: shownWritten(kept, calendar),
   };
 }

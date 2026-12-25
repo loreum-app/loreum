@@ -15,15 +15,16 @@ import { PUBLIC_READER, Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   entityStatusesInclude,
-  statusPosition,
+  mapStatuses,
 } from "../entities/entity-statuses";
 import { secretRowsWhere } from "../entities/shown-secrets";
 import { hides, inShownNameOrder, shownName } from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
 import {
+  eventDatesSelect,
   eventExtent,
   sortChronologically,
-  timelineMode,
+  statusCalendarOf,
   zeroSide,
 } from "../timeline/era-calendar";
 import { mapRangeUpTo } from "../galaxy/galaxy.service";
@@ -101,7 +102,7 @@ export class MapViewService {
     reader: Visibility,
   ): Promise<MapView> {
     const projectId = project.id;
-    const mode = timelineMode(project.timelineMode);
+    const calendar = statusCalendarOf(project);
     const cutoff = reader.hidden;
 
     const map = await this.prisma.map.findUnique({
@@ -133,10 +134,7 @@ export class MapViewService {
               select: {
                 id: true,
                 name: true,
-                date: true,
-                dateValue: true,
-                endDate: true,
-                endDateValue: true,
+                ...eventDatesSelect,
                 sortOrder: true,
                 significance: true,
                 eraId: true,
@@ -163,10 +161,7 @@ export class MapViewService {
                 timelineEvent: {
                   select: {
                     id: true,
-                    date: true,
-                    dateValue: true,
-                    endDate: true,
-                    endDateValue: true,
+                    ...eventDatesSelect,
                   },
                 },
                 chapter: {
@@ -215,9 +210,9 @@ export class MapViewService {
     const visits: MapVisitView[] = [];
     const events: MapEvent[] = sortChronologically(
       eventRows.filter((row) => !hides(cutoff, "events", row.id)),
-      mode,
+      calendar,
     ).flatMap((row) => {
-      const extent = eventExtent(row, mode);
+      const extent = eventExtent(row, calendar);
       if (!extent || !shownEntity(row.locationId)) return [];
       // A journey is left out when the cutoff hides the place it leaves from.
       const fromLocationId = row.travelledFromId;
@@ -236,8 +231,8 @@ export class MapViewService {
       }
       // An event running past the cutoff shows as running up to it, and a
       // journey's arrival after the cutoff isn't told (see map-positions).
-      const endsAfterCutoff = cutoff !== null && extent.end > cutoff.at;
-      if (cutoff && endsAfterCutoff) extent.end = cutoff.at;
+      const endsAfterCutoff = !!cutoff?.openEvents.has(row.id);
+      if (cutoff && extent.end > cutoff.at) extent.end = cutoff.at;
       const arrives = endsAfterCutoff ? null : extent.end;
       const entityIds = linkedIds(row.entities);
       visits.push(
@@ -272,7 +267,7 @@ export class MapViewService {
       .flatMap((row) => {
         const event = row.timelineEvent;
         if (!event || hides(cutoff, "events", event.id)) return [];
-        const extent = eventExtent(event, mode);
+        const extent = eventExtent(event, calendar);
         if (!extent || !shownEntity(row.locationId)) return [];
         const entityIds = linkedIds(row.characters);
         visits.push(
@@ -337,12 +332,12 @@ export class MapViewService {
         type: row.type,
         deaths: [
           ...lifeForMap(
-            row.statuses.flatMap((status) => {
-              const position = statusPosition(status, mode);
-              return position === null || hides(cutoff, "statuses", status.id)
-                ? []
-                : [{ status: status.status, position }];
-            }),
+            mapStatuses(
+              row.statuses.filter(
+                (status) => !hides(cutoff, "statuses", status.id),
+              ),
+              calendar,
+            ),
           ).deaths,
         ],
       }),
@@ -398,7 +393,7 @@ export class MapViewService {
     return {
       map: mapSummary(map),
       calendar: {
-        timelineMode: mode,
+        timelineMode: calendar.mode,
         timelineStart: project.timelineStart,
         timelineEnd:
           cutoff && project.timelineEnd !== null
@@ -409,6 +404,7 @@ export class MapViewService {
         timelineBeforeZeroPrefix: project.timelineBeforeZeroPrefix,
         timelineBeforeZeroSuffix: project.timelineBeforeZeroSuffix,
         timelineZeroSide: zeroSide(project.timelineZeroSide),
+        timelineCalendar: calendar.months,
         mapRange: mapRangeUpTo(storedMapRange(project), cutoff?.at ?? null),
       },
       // The public slider stops at the cutoff.

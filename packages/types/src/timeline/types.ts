@@ -15,6 +15,14 @@ export interface TimelineEvent {
   dateValue?: number | null;
   endDate?: string | null;
   endDateValue?: number | null;
+  /**
+   * The date as its author wrote it, when it names a month, a season, a year,
+   * or a day of the world's calendar: "1182/m11/14", "1182/m11", or, in a
+   * standard calendar, "2040-03". Null for plain numbers and full ISO dates.
+   * `date` and `dateValue` then give its first day.
+   */
+  dateWritten?: string | null;
+  endDateWritten?: string | null;
   sortOrder: number;
   periodStart: string | null;
   periodEnd: string | null;
@@ -62,6 +70,9 @@ export interface Era {
   color: string | null;
   startDate: number;
   endDate: number;
+  /** The bounds as their author wrote them; see TimelineEvent.dateWritten. */
+  startWritten?: string | null;
+  endWritten?: string | null;
   sortOrder: number;
   /** Lore articles about the era, by title. */
   loreArticles?: import("../lore").TimelineLoreArticle[];
@@ -91,4 +102,78 @@ export interface TimelineEventStatusChange {
   status: string;
   secret: boolean;
   entity: { id: string; name: string; slug: string; type: EntityType };
+}
+
+/** A part of a calendar review: the first items, and how many there are. */
+export interface CalendarReviewList<T> {
+  total: number;
+  items: T[];
+}
+
+/** Something a calendar review names, such as an event or another name. */
+export interface CalendarReviewRecord {
+  kind:
+    | "cutoff"
+    | "entity"
+    | "era"
+    | "event"
+    | "grant"
+    | "lore"
+    | "name"
+    | "plotPoint"
+    | "playersNow"
+    | "quest"
+    | "region"
+    | "relationship"
+    | "scene"
+    | "section"
+    | "status";
+  id: string;
+  /** In words, such as "Mira, Ward of, Orrin" for a relationship. */
+  label: string;
+}
+
+/**
+ * What a change of a world's months does to its dates and its readers. It
+ * names hidden records, so only authors receive it.
+ */
+export interface CalendarReview {
+  /**
+   * Sent back as `acceptedPreview` to save the change. Null when there is
+   * nothing to accept. It changes with the calendar and with the dates.
+   */
+  digest: string | null;
+  /** Dates that lose their day, month, or season, or move to another month. */
+  dates: CalendarReviewList<{
+    record: CalendarReviewRecord;
+    before: string;
+    after: string;
+  }>;
+  /** Periods that would end before they start; the change is refused. */
+  endsBeforeStart: CalendarReviewList<{ record: CalendarReviewRecord }>;
+  /** Records that readers would start or stop seeing. */
+  readers: CalendarReviewList<{
+    record: CalendarReviewRecord;
+    audience: "public" | "players";
+    change: "shown" | "hidden";
+  }>;
+  /**
+   * Plain numbers, when the world gets its first months: from then on each
+   * counts as a year.
+   */
+  plainDates: CalendarReviewList<{
+    record: CalendarReviewRecord;
+    date: string;
+  }>;
+}
+
+/** What to do with the dates of a month that a change removes. */
+export interface CalendarDateChange {
+  /** The id of the removed month, or of removed days outside months. */
+  from: string;
+  /**
+   * The month its dates move to, by id. A day that the month doesn't have
+   * becomes the month. Null, the default, keeps only their year.
+   */
+  to: string | null;
 }

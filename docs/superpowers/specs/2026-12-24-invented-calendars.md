@@ -47,12 +47,12 @@ A new nullable text column stores what the author wrote. The position is compute
 | --------------------------- | ------------- | ------------- |
 | 14 Frostfall 1182           | `1182/m11/14` | that day      |
 | Frostfall 1182              | `1182/m11`    | its first day |
-| Winter 1182                 | `1182/s4`     | its first day |
+| Winter 1182                 | `1182/s17`    | its first day |
 | 1182                        | `1182`        | `1182`        |
-| Midwinter 1182 (a festival) | `1182/x1/1`   | that day      |
+| Midwinter 1182 (a festival) | `1182/x13/1`  | that day      |
 | March 2040, standard world  | `2040-03`     | 1 March 2040  |
 
-`m11`, `x1`, and `s4` are ids inside the calendar. They are never reused, so renaming or reordering months leaves written dates alone.
+`m11`, `x13`, and `s17` are ids inside the calendar, numbered by one counter (`nextId`). They are never reused, so renaming or reordering months leaves written dates alone.
 
 Columns, all nullable text: `TimelineEvent.dateWritten`, `endDateWritten`; `EntityName` and `Relationship` `startDateWritten`, `endDateWritten`; `EntityStatus.dateWritten`; `Era.startWritten`, `endWritten`; `MapRegionShape.startDateWritten`; `KnowledgeGrant.fromDateWritten`; `Project.publicUntilWritten`, `playersNowWritten`. `dateValue` and `date` stay, and every write fills them.
 
@@ -90,7 +90,8 @@ interface WorldCalendar {
   week: {
     days: string[];
     restarts: "never" | "month" | "year";
-    anchor: { date: string; weekday: number };
+    /** A day whose weekday is known. Null when the week restarts. */
+    anchor: { date: string; weekday: number } | null;
   } | null;
   seasons: {
     id: string;
@@ -154,14 +155,14 @@ The rule: **a date keeps what the author wrote, and its position follows.** Afte
 | Shorten a month                               | Dates on days that no longer exist keep only the month                                                                                                 |
 | Remove a month                                | The author chooses: keep only the year (default), or move the dates to another month, which keeps a day that exists there and otherwise only the month |
 | Remove a season                               | Its dates keep only the year                                                                                                                           |
-| Weekdays, moons                               | None. The anchors are written dates and follow the same rules                                                                                          |
+| Weekdays, moons                               | None. A save is refused while the known day of the week or of a moon no longer exists                                                                  |
 
 **Saving**
 
 1. The editor sends the calendar to a preview route, which returns the dates that lose a day or month, periods that would end before they start, and records that the public wiki or players would start or stop seeing. The route is for authors only, because it names hidden records.
 2. A save that changes any of these is refused with 409 and the same list, unless the request accepts it by sending back the preview's digest. The digest covers the dates and the calendar, so an edit made in between asks again.
 3. Periods that would end before they start are always refused, with their names. The author fixes those first.
-4. In one ledger transaction, the API reads all dated rows, computes the new values, and writes them in batches of 500 with `UPDATE ... FROM unnest(...)`.
+4. In one ledger transaction, the API reads all dated rows, computes the new values, and writes them in batches of 500 with `UPDATE ... FROM jsonb_to_recordset(...)`.
 
 **History.** The save is one entry on the world, such as "Changed the calendar; 12 dates now give only the month". Positions and labels are derived, so they get no entries of their own. The 12 rewritten dates are stored in the entry's restore data with their old and new text. Undo puts back each one that still holds the new text, restores the calendar, and recomputes all positions. Later edits to other records don't block it. One entry per record was rejected: a removed month can touch hundreds of records, and an undo has 30 seconds.
 

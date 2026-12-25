@@ -8,7 +8,12 @@ import { PrismaService } from "../prisma/prisma.service";
 import { PublicWikiService } from "./public-wiki.service";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { withNamesAndAges } from "../entities/entity-moments";
-import { sortChronologically, timelineMode } from "../timeline/era-calendar";
+import {
+  eventDatesSelect,
+  sortChronologically,
+  statusCalendarOf,
+  withShownBounds,
+} from "../timeline/era-calendar";
 import { WorldAccess } from "../world-access/world-access.decorator";
 
 const entityRef = {
@@ -89,10 +94,7 @@ export class PublicWikiController {
         id: true,
         name: true,
         description: true,
-        date: true,
-        dateValue: true,
-        endDate: true,
-        endDateValue: true,
+        ...eventDatesSelect,
         periodStart: true,
         periodEnd: true,
         significance: true,
@@ -132,7 +134,7 @@ export class PublicWikiController {
             (a) => !hides(cutoff, "lore", a.id),
           ),
         })),
-      timelineMode(project.timelineMode),
+      statusCalendarOf(project),
     );
     // Secret names are left out, so one never becomes a display name here,
     // and so are names and statuses after the cutoff.
@@ -163,7 +165,9 @@ export class PublicWikiController {
         description: true,
         color: true,
         startDate: true,
+        startWritten: true,
         endDate: true,
+        endWritten: true,
         sortOrder: true,
         loreArticles: {
           orderBy: { title: "asc" as const },
@@ -171,10 +175,11 @@ export class PublicWikiController {
         },
       },
     });
+    const calendar = statusCalendarOf(project);
     return eras
       .filter((era) => !hides(cutoff, "eras", era.id))
       .map((era) => ({
-        ...openEraEnd(era, cutoff),
+        ...openEraEnd(withShownBounds(era, calendar), cutoff),
         loreArticles: era.loreArticles.filter(
           (a) => !hides(cutoff, "lore", a.id),
         ),

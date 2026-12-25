@@ -442,11 +442,14 @@ export interface RecordJourneyRequest {
    * When it leaves: an ISO date in a standard calendar, the date's label in
    * a custom one (as for a timeline event).
    */
-  date: string;
+  date?: string;
   /** When it arrives, in a standard calendar. */
   endDate?: string;
   dateValue?: number;
+  /** When it leaves, as written (see CreateTimelineEventRequest). */
+  dateWritten?: string | null;
   endDateValue?: number;
+  endDateWritten?: string | null;
 }
 
 export interface RecordJourneyResponse {

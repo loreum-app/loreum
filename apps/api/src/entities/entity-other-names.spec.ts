@@ -16,11 +16,19 @@ interface NameBound {
   eventId: string | null;
   eventName: string | null;
   eventDate: string | null;
+  eventDateWritten: string | null;
   date: string | null;
   dateValue: number | null;
+  dateWritten: string | null;
 }
 
-const noBound = { eventId: null, eventName: null, eventDate: null };
+const noBound = {
+  eventId: null,
+  eventName: null,
+  eventDate: null,
+  eventDateWritten: null,
+  dateWritten: null,
+};
 
 function dateBound(date: string): NameBound {
   return { ...noBound, date, dateValue: null };
@@ -31,8 +39,10 @@ function eventBound(id: string, name: string, eventDate: string): NameBound {
     eventId: id,
     eventName: name,
     eventDate,
+    eventDateWritten: null,
     date: null,
     dateValue: null,
+    dateWritten: null,
   };
 }
 
@@ -805,8 +815,10 @@ describe("Other names for entities (integration)", () => {
           eventId: fallId,
           eventName: "Fall of the Jedi",
           eventDate: "The Fall",
+          eventDateWritten: null,
           date: null,
           dateValue: null,
+          dateWritten: null,
         },
       ]);
     });

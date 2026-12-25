@@ -13,18 +13,35 @@ import {
   YEAR_ZERO_OFFSET,
 } from "./era-calendar";
 
+const standard = { mode: "standard", months: null } as const;
+const custom = { mode: "custom", months: null } as const;
+
 function standardEvent(
   date: string,
   endDate: string | null = null,
 ): EventDates {
-  return { date, endDate, dateValue: null, endDateValue: null };
+  return {
+    date,
+    endDate,
+    dateValue: null,
+    endDateValue: null,
+    dateWritten: null,
+    endDateWritten: null,
+  };
 }
 
 function customEvent(
   dateValue: number | null,
   endDateValue: number | null = null,
 ): EventDates {
-  return { date: "label", endDate: null, dateValue, endDateValue };
+  return {
+    date: "label",
+    endDate: null,
+    dateValue,
+    endDateValue,
+    dateWritten: null,
+    endDateWritten: null,
+  };
 }
 
 describe("parseIsoDate", () => {
@@ -106,13 +123,13 @@ describe("expandEraToContain", () => {
 
   it("leaves an era alone when the event is inside it", () => {
     expect(
-      expandEraToContain(era, standardEvent("2050-06-01"), "standard"),
+      expandEraToContain(era, standardEvent("2050-06-01"), standard),
     ).toBeNull();
   });
 
   it("treats an era's end year as the start of that year", () => {
     expect(
-      expandEraToContain(era, standardEvent("2071-01-01"), "standard"),
+      expandEraToContain(era, standardEvent("2071-01-01"), standard),
     ).toBeNull();
   });
 
@@ -121,14 +138,14 @@ describe("expandEraToContain", () => {
       expandEraToContain(
         era,
         standardEvent("2069-01-01", "2071-03-05"),
-        "standard",
+        standard,
       ),
     ).toEqual({ startDate: 2040, endDate: 2072 });
   });
 
   it("extends the start back to the event's year when an event starts before the era", () => {
     expect(
-      expandEraToContain(era, standardEvent("2038-09-14"), "standard"),
+      expandEraToContain(era, standardEvent("2038-09-14"), standard),
     ).toEqual({ startDate: 2038, endDate: 2071 });
   });
 
@@ -137,14 +154,14 @@ describe("expandEraToContain", () => {
       expandEraToContain(
         era,
         standardEvent("2039-05-01", "2072-05-01"),
-        "standard",
+        standard,
       ),
     ).toEqual({ startDate: 2039, endDate: 2073 });
   });
 
   it("leaves an era alone when a standard-mode event has no ISO date", () => {
     expect(
-      expandEraToContain(era, standardEvent("4 ABY"), "standard"),
+      expandEraToContain(era, standardEvent("4 ABY"), standard),
     ).toBeNull();
   });
 
@@ -153,7 +170,7 @@ describe("expandEraToContain", () => {
       expandEraToContain(
         { startDate: 420, endDate: 610 },
         customEvent(590, 655.5),
-        "custom",
+        custom,
       ),
     ).toEqual({ startDate: 420, endDate: 655.5 });
   });
@@ -163,14 +180,14 @@ describe("expandEraToContain", () => {
       expandEraToContain(
         { startDate: 420, endDate: 610 },
         customEvent(610),
-        "custom",
+        custom,
       ),
     ).toBeNull();
     expect(
       expandEraToContain(
         { startDate: 420, endDate: 610 },
         customEvent(400),
-        "custom",
+        custom,
       ),
     ).toEqual({ startDate: 400, endDate: 610 });
   });
@@ -180,7 +197,7 @@ describe("expandEraToContain", () => {
       expandEraToContain(
         { startDate: 0, endDate: 10 },
         customEvent(null),
-        "custom",
+        custom,
       ),
     ).toBeNull();
   });

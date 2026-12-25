@@ -1,3 +1,4 @@
+import { eventDatesSelect } from "../timeline/era-calendar";
 import { createHash } from "crypto";
 import { withCastNamesAndAges } from "../entities/entity-moments";
 import {
@@ -132,10 +133,7 @@ const sceneEventSelect = {
   select: {
     id: true,
     name: true,
-    date: true,
-    dateValue: true,
-    endDate: true,
-    endDateValue: true,
+    ...eventDatesSelect,
   },
 };
 

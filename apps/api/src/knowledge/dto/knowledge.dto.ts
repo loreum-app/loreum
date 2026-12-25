@@ -22,6 +22,7 @@ import {
   type RecordKnowledgeChange,
 } from "@loreum/types";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import { MAX_WRITTEN_DATE } from "../../timeline/requested-date";
 import { MAX_GRANTS } from "../knowledge-writes";
 
 export const KNOWLEDGE_AUDIENCES = [
@@ -54,6 +55,18 @@ class KnowledgeFromDto {
   @IsString()
   @MaxLength(100)
   date?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    example: "2040-03",
+    description:
+      'A date less exact than a day, or one in the world\'s own months, as written: "2040-03", "Frostfall 1182", or "1182". Decides over the other date fields.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  dateWritten?: string | null;
 }
 
 class KnowledgeRecipientDto implements KnowledgeRecipient {
@@ -177,4 +190,15 @@ export class SetPlayersNowDto {
   @IsNotEmpty()
   @MaxLength(100)
   date?: string;
+
+  @ApiPropertyOptional({
+    example: "2040-03",
+    description:
+      "In place of an event or a date: a date less exact than a day, or one in the world's own months, as written",
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(MAX_WRITTEN_DATE)
+  dateWritten?: string;
 }

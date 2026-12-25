@@ -1,16 +1,21 @@
 import { BadRequestException } from "@nestjs/common";
+import { endsBeforeStart, type Moment, type Period } from "@loreum/references";
 import type { EntityNameBound, EntityNameBoundInput } from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
-import { dateLabel, type StatusCalendar } from "../entities/entity-statuses";
 import {
-  type CalendarLabels,
-  customDateLabel,
-  eventExtent,
-  msToEraYear,
+  dateMoment,
+  eventDatesSelect,
+  eventMoments,
   parseIsoDate,
+  shownWritten,
+  startOf,
+  endOf,
+  storedDateLabel,
   type EventDates,
-  type TimelineMode,
+  type StatusCalendar,
+  type StoredDate,
 } from "./era-calendar";
+import { requestedBoundDate } from "./requested-date";
 
 /*
  * One end of a period: a timeline event of the same world, a date in the
@@ -28,27 +33,34 @@ export interface BoundEvent extends EventDates {
 export const boundEventSelect = {
   id: true,
   name: true,
-  date: true,
-  dateValue: true,
-  endDate: true,
-  endDateValue: true,
+  ...eventDatesSelect,
 } as const;
 
 /** One end of a stored period, as read from its row. */
-export interface StoredBound {
+export interface StoredBound extends StoredDate {
   event: BoundEvent | null;
-  date: string | null;
-  dateValue: number | null;
   /** The event an event delete detached this end from, if it still applies. */
   detachedEventId: string | null;
 }
 
 /** One end of a period that passed checkBound, in the form to store. */
-export interface CheckedBound {
+export interface CheckedBound extends StoredDate {
   eventId: string | null;
-  date: string | null;
-  dateValue: number | null;
-  position: number;
+  at: Moment;
+}
+
+/** Both ends of a period; null for an open one. */
+export interface PeriodMoments {
+  start: Moment | null;
+  end: Moment | null;
+}
+
+/**
+ * A period in positions: from the first day its start can be to the last day
+ * its end can be.
+ */
+export function periodPositions({ start, end }: PeriodMoments): Period {
+  return { start: start?.first ?? null, end: end?.last ?? null };
 }
 
 function invalid(message: string): never {
@@ -65,15 +77,17 @@ export function boundView(
   calendar: StatusCalendar,
 ): EntityNameBound | null {
   if (bound.event) {
+    const own = endOf(bound.event);
+    const date =
+      side === "end" && bound.event.endDate ? own : startOf(bound.event);
     return {
       eventId: bound.event.id,
       eventName: bound.event.name,
-      eventDate:
-        side === "end" && bound.event.endDate
-          ? bound.event.endDate
-          : bound.event.date,
+      eventDate: date.date,
+      eventDateWritten: shownWritten(date, calendar),
       date: null,
       dateValue: null,
+      dateWritten: null,
     };
   }
   if (bound.date === null && bound.dateValue === null) return null;
@@ -81,32 +95,27 @@ export function boundView(
     eventId: null,
     eventName: null,
     eventDate: null,
-    date: dateLabel(bound.date, bound.dateValue, calendar),
+    eventDateWritten: null,
+    date: storedDateLabel(bound, calendar),
     dateValue: bound.dateValue,
+    dateWritten: shownWritten(bound, calendar),
   };
 }
 
 /**
- * The position of one end of a period, null when the end is open, or
- * undefined when it can't be placed in this calendar (a standard-calendar
- * date that is not ISO, or a custom-calendar end without a value). An event
- * end starts a period where the event starts and ends it where the event
- * ends.
+ * When one end of a period is, null when the end is open, or undefined when it
+ * can't be placed in this calendar (a standard-calendar date that is not ISO,
+ * or a custom-calendar end without a value). An event end starts a period
+ * where the event starts and ends it where the event ends.
  */
-export function boundPosition(
+export function boundMoment(
   bound: StoredBound,
   side: BoundSide,
-  mode: TimelineMode,
-): number | null | undefined {
-  if (bound.event) {
-    const extent = eventExtent(bound.event, mode);
-    if (!extent) return undefined;
-    return side === "start" ? extent.start : extent.end;
-  }
+  calendar: Pick<StatusCalendar, "mode" | "months">,
+): Moment | null | undefined {
+  if (bound.event) return eventMoments(bound.event, calendar)?.[side];
   if (bound.date === null && bound.dateValue === null) return null;
-  if (mode === "custom") return bound.dateValue ?? undefined;
-  const ms = bound.date === null ? null : parseIsoDate(bound.date);
-  return ms === null ? undefined : msToEraYear(ms);
+  return dateMoment(bound, calendar) ?? undefined;
 }
 
 /**
@@ -119,26 +128,24 @@ export function checkBound(
   bound: EntityNameBoundInput | null | undefined,
   side: BoundSide,
   subject: string,
-  mode: TimelineMode,
-  labels: CalendarLabels,
+  calendar: StatusCalendar,
   eventsById: Map<string, BoundEvent>,
+  stored: StoredDate | null,
 ): CheckedBound | null {
   if (!bound) return null;
   const which = `The ${side} of ${subject}`;
   const eventId = bound.eventId ?? null;
-  const date =
-    typeof bound.date === "string" ? bound.date.trim() || null : null;
-  const dateValue = bound.dateValue ?? null;
-  if (eventId === null && date === null && dateValue === null) return null;
-  if (eventId !== null && (date !== null || dateValue !== null)) {
+  const date = requestedBoundDate(bound, stored, calendar, which);
+  if (eventId === null && date === null) return null;
+  if (eventId !== null && date !== null) {
     invalid(`${which} is either an event (eventId) or a date, not both.`);
   }
 
   if (eventId !== null) {
     const event = eventsById.get(eventId);
     if (!event) invalid(`${which} names an event that is not in this world.`);
-    const extent = eventExtent(event, mode);
-    if (!extent) {
+    const moments = eventMoments(event, calendar);
+    if (!moments) {
       invalid(
         `${which} is the event "${event.name}", which has no date on this timeline.`,
       );
@@ -147,39 +154,20 @@ export function checkBound(
       eventId,
       date: null,
       dateValue: null,
-      position: side === "start" ? extent.start : extent.end,
+      dateWritten: null,
+      at: moments[side],
     };
   }
-
-  if (mode === "custom") {
-    if (dateValue === null || !Number.isFinite(dateValue)) {
-      invalid(
-        `${which} needs a dateValue, because this world uses a custom calendar.`,
-      );
-    }
-    return {
-      eventId: null,
-      date: date ?? customDateLabel(dateValue, labels),
-      dateValue,
-      position: dateValue,
-    };
-  }
-  const ms = date === null ? null : parseIsoDate(date);
-  if (ms === null) {
-    invalid(
-      `${which} needs an ISO date (YYYY-MM-DD), because this world uses the standard calendar.`,
-    );
-  }
-  return { eventId: null, date, dateValue: null, position: msToEraYear(ms) };
+  return { eventId: null, ...date!, at: dateMoment(date!, calendar)! };
 }
 
 /** Refuses a period that ends before it starts. An open side never does. */
 export function assertPeriodOrder(
-  start: CheckedBound | null,
-  end: CheckedBound | null,
+  start: Moment | null,
+  end: Moment | null,
   subject: string,
 ): void {
-  if (start && end && end.position < start.position) {
+  if (start && end && endsBeforeStart(start, end)) {
     invalid(`The period of ${subject} ends before it starts.`);
   }
 }
@@ -213,7 +201,7 @@ export async function loadBoundEvents(
  * however the date is written.
  */
 export function keptDetachment(
-  mode: TimelineMode,
+  { mode }: Pick<StatusCalendar, "mode">,
   before:
     | {
         marker: string | null;

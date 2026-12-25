@@ -53,8 +53,12 @@ export interface EntityNameBound {
   eventName: string | null;
   /** The event's date (its end date for the end of a period), for display. */
   eventDate: string | null;
+  /** The event's date as its author wrote it; see TimelineEvent.dateWritten. */
+  eventDateWritten: string | null;
   date: string | null;
   dateValue: number | null;
+  /** See TimelineEvent.dateWritten. */
+  dateWritten: string | null;
 }
 
 /** Another name an entity is known by, in the author's order. */
@@ -86,6 +90,8 @@ export interface EntityStatusChange {
    * deleted, the date it had, kept until the change gets a new event.
    */
   eventDate: string | null;
+  /** See TimelineEvent.dateWritten. */
+  eventDateWritten: string | null;
   /** True when the change's event was deleted and it needs a new one. */
   needsEvent: boolean;
 }

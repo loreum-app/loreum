@@ -80,6 +80,7 @@ const AUTHOR_ONLY_KEYS = new Set([
   "playersNowEventId",
   "playersNowDate",
   "playersNowValue",
+  "playersNowWritten",
 ]);
 
 /** Text that is null when empty, so one with only hidden sections is too. */
@@ -103,6 +104,8 @@ const ENTITY_LINK_KEYS = [
 const END_KEYS = [
   "endDate",
   "endDateValue",
+  "endDateWritten",
+  "endWritten",
   "periodEnd",
   "endEvent",
   "endEventId",
@@ -477,6 +480,7 @@ function hiddenFor(
   );
   const hidden: StoryCutoff = {
     at: cutoff?.at ?? Number.POSITIVE_INFINITY,
+    hidesDate: cutoff?.hidesDate ?? (() => false),
     label: cutoff?.label ?? "",
     events,
     eras: union(cutoff?.eras ?? [], secret.eras),

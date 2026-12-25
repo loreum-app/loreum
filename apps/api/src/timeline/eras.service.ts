@@ -23,14 +23,15 @@ import { generateUniqueSlug } from "../common/utils/slug";
 import { timelineEventInclude } from "./timeline.service";
 import { withNamesAndAges } from "../entities/entity-moments";
 import {
-  calendarLabels,
-  EraShiftUnit,
-  roundCustomValue,
-  shiftEraYear,
+  eraBoundOf,
+  eventDatesSelect,
+  shiftEraBound,
   shiftEventDates,
-  TimelineMode,
-  timelineMode,
+  withShownBounds,
+  type StatusCalendar,
 } from "./era-calendar";
+import { requiredDate } from "./requested-date";
+import { loadStatusCalendar } from "../entities/entity-statuses";
 
 @Injectable()
 export class ErasService {
@@ -41,9 +42,10 @@ export class ErasService {
   ) {}
 
   async create(projectId: string, dto: CreateEraDto, audit?: AuditContext) {
-    assertRange(dto.startDate, dto.endDate);
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const slug = await generateUniqueSlug(tx, "era", dto.name, projectId);
+      const calendar = await loadStatusCalendar(tx, projectId);
+      const bounds = eraBounds(dto, null, calendar);
 
       const created = await tx.era.create({
         data: {
@@ -52,8 +54,7 @@ export class ErasService {
           slug,
           description: dto.description,
           color: dto.color,
-          startDate: dto.startDate,
-          endDate: dto.endDate,
+          ...bounds,
           sortOrder: dto.sortOrder ?? 0,
           secret: secretFlag(this.config, dto.secret),
         },
@@ -68,17 +69,21 @@ export class ErasService {
         targetId: created.id,
       });
 
-      return created;
+      return withShownBounds(created, calendar);
     });
   }
 
   /** The eras the reader may see, counting the events they may see. */
   async findAllByProject(projectId: string, reader: Visibility) {
-    return this.prisma.era.findMany({
-      where: { projectId, ...reader.where.era() },
-      orderBy: { sortOrder: "asc" },
-      include: this.listInclude(reader),
-    });
+    const [calendar, eras] = await Promise.all([
+      loadStatusCalendar(this.prisma, projectId),
+      this.prisma.era.findMany({
+        where: { projectId, ...reader.where.era() },
+        orderBy: { sortOrder: "asc" },
+        include: this.listInclude(reader),
+      }),
+    ]);
+    return eras.map((era) => withShownBounds(era, calendar));
   }
 
   private listInclude(reader: Visibility) {
@@ -100,7 +105,13 @@ export class ErasService {
       include: {
         timelineEvents: {
           orderBy: { dateValue: "asc" },
-          select: { id: true, name: true, dateValue: true, date: true },
+          select: {
+            id: true,
+            name: true,
+            date: true,
+            dateValue: true,
+            dateWritten: true,
+          },
         },
       },
     });
@@ -117,13 +128,16 @@ export class ErasService {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const era = await this.findBySlug(projectId, slug, tx);
       const before = await ledger.capture(projectId, "Era", era.id, "update");
-      await assertAsExpected(dto.expected, () =>
-        tx.era.findUniqueOrThrow({
-          where: { id: era.id },
-          include: this.listInclude(Visibility.all()),
-        }),
+      const calendar = await loadStatusCalendar(tx, projectId);
+      await assertAsExpected(dto.expected, async () =>
+        withShownBounds(
+          await tx.era.findUniqueOrThrow({
+            where: { id: era.id },
+            include: this.listInclude(Visibility.all()),
+          }),
+          calendar,
+        ),
       );
-      assertRange(dto.startDate ?? era.startDate, dto.endDate ?? era.endDate);
 
       let newSlug = slug;
       if (dto.name && dto.name !== era.name) {
@@ -138,8 +152,7 @@ export class ErasService {
             description: dto.description,
           }),
           ...(dto.color !== undefined && { color: dto.color }),
-          ...(dto.startDate !== undefined && { startDate: dto.startDate }),
-          ...(dto.endDate !== undefined && { endDate: dto.endDate }),
+          ...eraBounds(dto, era, calendar),
           ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
           ...(dto.secret !== undefined && {
             secret: secretFlag(this.config, dto.secret),
@@ -157,7 +170,7 @@ export class ErasService {
         before,
       });
 
-      return updated;
+      return withShownBounds(updated, calendar);
     });
   }
 
@@ -196,7 +209,8 @@ export class ErasService {
   /**
    * Moves an era and every event in it by the same amount, as one operation:
    * undoing the era's entry moves them all back. Events with no position on
-   * the project's calendar (see shiftEventDates) keep their dates. Returns the
+   * the project's calendar, and events whose dates aren't exact enough for the
+   * unit (see shiftEventDates), keep their dates. Returns the
    * moved era, the events in it, and the era's history entry, which opens the
    * operation (null without an audit context).
    */
@@ -207,19 +221,8 @@ export class ErasService {
     audit?: AuditContext,
   ) {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
-      const project = await tx.project.findUniqueOrThrow({
-        where: { id: projectId },
-        select: {
-          timelineMode: true,
-          timelineLabelPrefix: true,
-          timelineLabelSuffix: true,
-          timelineBeforeZeroPrefix: true,
-          timelineBeforeZeroSuffix: true,
-          timelineZeroSide: true,
-        },
-      });
-      const mode = timelineMode(project.timelineMode);
-      assertShiftUnit(mode, dto);
+      const calendar = await loadStatusCalendar(tx, projectId);
+      assertShiftUnit(calendar, dto);
 
       const era = await this.findBySlug(projectId, slug, tx);
       // Events are locked before their era (see compareLockOrder).
@@ -247,10 +250,7 @@ export class ErasService {
           where: { eraId: era.id },
           select: {
             id: true,
-            date: true,
-            endDate: true,
-            dateValue: true,
-            endDateValue: true,
+            ...eventDatesSelect,
           },
         }),
       ]);
@@ -263,15 +263,27 @@ export class ErasService {
         );
       }
 
-      const shiftBound = (value: number) =>
-        dto.unit === "value"
-          ? roundCustomValue(value + dto.amount)
-          : shiftEraYear(value, dto.amount, dto.unit);
+      const shiftBound = (position: number, written: string | null) => {
+        const moved = shiftEraBound(
+          { position, written },
+          dto.amount,
+          dto.unit,
+          calendar,
+        );
+        if (moved) return moved;
+        throw new BadRequestException(
+          "The era can't move that far: the years there have no months or days.",
+        );
+      };
+      const start = shiftBound(current.startDate, current.startWritten);
+      const end = shiftBound(current.endDate, current.endWritten);
       const moved = await tx.era.update({
         where: { id: era.id },
         data: {
-          startDate: shiftBound(current.startDate),
-          endDate: shiftBound(current.endDate),
+          startDate: start.position,
+          startWritten: start.written,
+          endDate: end.position,
+          endWritten: end.written,
         },
       });
       const operationId = await ledger.record({
@@ -284,12 +296,7 @@ export class ErasService {
       });
 
       for (const event of events) {
-        const dates = shiftEventDates(
-          event,
-          dto.amount,
-          dto.unit,
-          calendarLabels(project),
-        );
+        const dates = shiftEventDates(event, dto.amount, dto.unit, calendar);
         if (!dates) continue;
         await tx.timelineEvent.update({ where: { id: event.id }, data: dates });
         await ledger.record({
@@ -303,7 +310,7 @@ export class ErasService {
       }
 
       return {
-        era: moved,
+        era: withShownBounds(moved, calendar),
         events: await withNamesAndAges(
           tx,
           projectId,
@@ -320,25 +327,72 @@ export class ErasService {
   }
 }
 
-function assertRange(startDate: number, endDate: number): void {
-  if (endDate < startDate) {
-    throw new BadRequestException("An era can't end before it starts.");
-  }
+interface EraBounds {
+  startDate: number;
+  startWritten: string | null;
+  endDate: number;
+  endWritten: string | null;
 }
 
-function assertShiftUnit(mode: TimelineMode, dto: ShiftEraDto): void {
-  const calendarUnits: EraShiftUnit[] = ["year", "month", "day"];
-  if (mode === "custom" && dto.unit !== "value") {
+/**
+ * The bounds of an era after a request. What the author wrote decides where a
+ * bound is; a number alone is a plain one, except the number the bound
+ * already has, which leaves what was written.
+ */
+function eraBounds(
+  sent: { [Side in keyof EraBounds]?: EraBounds[Side] | null },
+  stored: EraBounds | null,
+  calendar: StatusCalendar,
+): EraBounds {
+  const boundOf = (side: "start" | "end") => {
+    const written = sent[`${side}Written`];
+    if (typeof written === "string") {
+      return eraBoundOf(
+        requiredDate(written, calendar, `The era's ${side}`),
+        calendar,
+      );
+    }
+    const position = sent[`${side}Date`] ?? stored?.[`${side}Date`];
+    if (position === undefined) {
+      throw new BadRequestException(
+        `An era needs ${side}Date or ${side}Written.`,
+      );
+    }
+    const isKept =
+      written === undefined && position === stored?.[`${side}Date`];
+    return {
+      position,
+      written: isKept ? stored![`${side}Written`] : null,
+    };
+  };
+  const start = boundOf("start");
+  const end = boundOf("end");
+  if (end.position < start.position) {
+    throw new BadRequestException("An era can't end before it starts.");
+  }
+  return {
+    startDate: start.position,
+    startWritten: start.written,
+    endDate: end.position,
+    endWritten: end.written,
+  };
+}
+
+function assertShiftUnit(
+  { mode, months }: StatusCalendar,
+  { unit, amount }: ShiftEraDto,
+): void {
+  if (mode === "custom" && !months && unit !== "value") {
     throw new BadRequestException(
       'This world uses a custom calendar, so eras move by "value".',
     );
   }
-  if (mode === "standard" && !calendarUnits.includes(dto.unit)) {
+  if (mode === "standard" && unit === "value") {
     throw new BadRequestException(
       'This world uses the standard calendar, so eras move by "year", "month", or "day".',
     );
   }
-  if (dto.unit !== "value" && !Number.isInteger(dto.amount)) {
+  if ((unit !== "value" || months) && !Number.isInteger(amount)) {
     throw new BadRequestException(
       "Move an era by a whole number of years, months, or days.",
     );

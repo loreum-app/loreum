@@ -567,6 +567,7 @@ describe("Who knows what (integration)", () => {
         playersNowEventId: null,
         playersNowDate: null,
         playersNowValue: null,
+        playersNowWritten: null,
       });
     });
 
@@ -603,6 +604,7 @@ describe("Who knows what (integration)", () => {
         eventId: siege,
         label: "Siege",
         date: "1200-01-01",
+        dateWritten: null,
       });
     });
 
@@ -648,6 +650,7 @@ describe("Who knows what (integration)", () => {
       playersNowEventId: null,
       playersNowDate: null,
       playersNowValue: null,
+      playersNowWritten: null,
     };
 
     it.each([
@@ -863,7 +866,12 @@ describe("Who knows what (integration)", () => {
             audience: "ALL_PLAYERS",
             character: null,
             member: null,
-            from: { eventId: feast, label: "Feast", date: "1300-01-01" },
+            from: {
+              eventId: feast,
+              label: "Feast",
+              date: "1300-01-01",
+              dateWritten: null,
+            },
             active: true,
             note: null,
           },
@@ -872,7 +880,12 @@ describe("Who knows what (integration)", () => {
             audience: "CHARACTER",
             character: { id: kaelId, name: "Kael", slug: "kael" },
             member: null,
-            from: { eventId: siege, label: "Siege", date: "1200-01-01" },
+            from: {
+              eventId: siege,
+              label: "Siege",
+              date: "1200-01-01",
+              dateWritten: null,
+            },
             active: true,
             note: "Overheard the duke.",
           },
@@ -1769,7 +1782,12 @@ describe("Who knows what (integration)", () => {
           entityType: "CHARACTER",
           itemTypeSlug: null,
         },
-        from: { eventId: council, label: "Council", date: "1100-01-01" },
+        from: {
+          eventId: council,
+          label: "Council",
+          date: "1100-01-01",
+          dateWritten: null,
+        },
         active: true,
         note: null,
       },
@@ -1784,7 +1802,12 @@ describe("Who knows what (integration)", () => {
           entityType: null,
           itemTypeSlug: null,
         },
-        from: { eventId: feast, label: "Feast", date: "1300-01-01" },
+        from: {
+          eventId: feast,
+          label: "Feast",
+          date: "1300-01-01",
+          dateWritten: null,
+        },
         active: false,
         note: null,
       },

@@ -692,6 +692,10 @@ importers:
         version: 5.0.0(@opentelemetry/api@1.10.0)(@types/node@26.4.1)(@vitest/coverage-v8@5.0.0)(jsdom@30.0.1(@noble/hashes@1.8.0))(vite@8.2.2(@types/node@26.4.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
 
   packages/types:
+    dependencies:
+      "@loreum/references":
+        specifier: workspace:*
+        version: link:../references
     devDependencies:
       "@loreum/typescript-config":
         specifier: workspace:*

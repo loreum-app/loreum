@@ -7,9 +7,11 @@ import {
   IsNumber,
   IsArray,
   IsEnum,
+  MaxLength,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { ExpectedValues } from "../../audit/expected-values";
+import { MAX_WRITTEN_DATE } from "../requested-date";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
 import {
   SecretSectionDto,
@@ -71,17 +73,38 @@ export class UpdateTimelineEventDto implements UpdateTimelineEventRequest {
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()
-  dateValue?: number;
+  dateValue?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description:
+      "What was written as the date: a year, a month, or a day of the world's calendar. It decides where the date is on the timeline. null clears it.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  dateWritten?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  endDate?: string;
+  endDate?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()
-  endDateValue?: number;
+  endDateValue?: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: "1182/m11/14",
+    description: "What was written as the end date; see dateWritten",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_WRITTEN_DATE)
+  endDateWritten?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

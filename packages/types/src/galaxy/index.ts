@@ -1,3 +1,4 @@
+import type { WorldCalendar } from "@loreum/references";
 import type { EntityType } from "../entity-types";
 import type { ImageCrop } from "../images";
 import type {
@@ -16,6 +17,8 @@ export interface GalaxyCalendar {
   timelineBeforeZeroPrefix: string | null;
   timelineBeforeZeroSuffix: string | null;
   timelineZeroSide: "before" | "after";
+  /** The world's own months, weeks, seasons, and moons; null for none. */
+  timelineCalendar: WorldCalendar | null;
   /**
    * The range the time slider opens at, set by the world's owner; null opens
    * it at the whole timeline. A reader's own choice overrides it.

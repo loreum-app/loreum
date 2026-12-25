@@ -10,7 +10,7 @@ import type { MapVisitView } from "@loreum/types";
 import type { Tx } from "../audit/record-snapshot";
 import {
   entityStatusesInclude,
-  statusPosition,
+  mapStatuses,
 } from "../entities/entity-statuses";
 import {
   eventVisits,
@@ -20,9 +20,10 @@ import {
 } from "../maps/visits";
 import {
   type EventDates,
+  eventDatesSelect,
   eventExtent,
   sortChronologically,
-  type TimelineMode,
+  type StatusCalendar,
 } from "./era-calendar";
 
 /** A journey event as written: where it leaves from, when, and who goes. */
@@ -47,7 +48,7 @@ export interface JourneyDeparture {
  */
 export async function assertJourneyTravelers(
   db: Tx,
-  mode: TimelineMode,
+  calendar: StatusCalendar,
   journey: JourneyDeparture,
 ): Promise<void> {
   const { travelerIds } = journey;
@@ -62,12 +63,12 @@ export async function assertJourneyTravelers(
       `"${place.slug}" is a location; travelers are characters and other entities that move.`,
     );
   }
-  const leaving = eventExtent(journey.dates, mode);
+  const leaving = eventExtent(journey.dates, calendar);
   // assertJourney has refused a journey without dates; a standard-calendar
   // date that can't be placed puts the journey nowhere on the map.
   if (!leaving) return;
 
-  const { counted, lives } = await travelerVisits(db, mode, journey);
+  const { counted, lives } = await travelerVisits(db, calendar, journey);
   const departure = departureAt(counted, lives, travelerIds, leaving.start);
   const fromId = journey.travelledFromId;
   const elsewhere =
@@ -131,7 +132,7 @@ export async function assertJourneyTravelers(
  */
 async function travelerVisits(
   db: Tx,
-  mode: TimelineMode,
+  calendar: StatusCalendar,
   journey: JourneyDeparture,
 ): Promise<{
   counted: ReturnType<typeof countVisits>;
@@ -150,10 +151,7 @@ async function travelerVisits(
       orderBy: visitEventOrder,
       select: {
         id: true,
-        date: true,
-        dateValue: true,
-        endDate: true,
-        endDateValue: true,
+        ...eventDatesSelect,
         sortOrder: true,
         locationId: true,
         travelledFromId: true,
@@ -177,12 +175,7 @@ async function travelerVisits(
         id: true,
         locationId: true,
         timelineEvent: {
-          select: {
-            date: true,
-            dateValue: true,
-            endDate: true,
-            endDateValue: true,
-          },
+          select: eventDatesSelect,
         },
         characters: {
           where: linked,
@@ -199,8 +192,8 @@ async function travelerVisits(
   ]);
 
   const visits: MapVisitView[] = [];
-  for (const row of sortChronologically(eventRows, mode)) {
-    const extent = eventExtent(row, mode);
+  for (const row of sortChronologically(eventRows, calendar)) {
+    const extent = eventExtent(row, calendar);
     if (!extent || row.locationId === null) continue;
     visits.push(
       ...eventVisits(
@@ -216,7 +209,8 @@ async function travelerVisits(
     );
   }
   for (const row of sceneRows) {
-    const extent = row.timelineEvent && eventExtent(row.timelineEvent, mode);
+    const extent =
+      row.timelineEvent && eventExtent(row.timelineEvent, calendar);
     if (!extent || row.locationId === null) continue;
     visits.push(
       ...sceneVisits(
@@ -231,11 +225,10 @@ async function travelerVisits(
     travelerIds.map((id) => [
       id,
       lifeForMap(
-        statusRows.flatMap((status) => {
-          if (status.entityId !== id) return [];
-          const position = statusPosition(status, mode);
-          return position === null ? [] : [{ status: status.status, position }];
-        }),
+        mapStatuses(
+          statusRows.filter((status) => status.entityId === id),
+          calendar,
+        ),
       ),
     ]),
   );

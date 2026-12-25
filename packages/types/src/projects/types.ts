@@ -36,6 +36,7 @@ export interface Project {
   playersNowEventId?: string | null;
   playersNowDate?: string | null;
   playersNowValue?: number | null;
+  playersNowWritten?: string | null;
   creditKind: WorldCreditKind;
   creditName: string | null;
   creditUrl: string | null;

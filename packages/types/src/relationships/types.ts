@@ -28,6 +28,11 @@ export interface EntityAge {
   ended: boolean;
   /** When ended: the end's date as the world writes dates, e.g. "4 ABY". Otherwise null. */
   endDate: string | null;
+  /**
+   * Set when a date gives only a year, season, or month, so the last birthday
+   * may not have passed yet.
+   */
+  approximate?: true;
 }
 
 /** Where an entity's existence starts and ends, from its status changes. */

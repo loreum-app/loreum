@@ -55,6 +55,8 @@ export interface EntityNameBoundInput {
   date?: string | null;
   /** The position on a custom calendar; required there. */
   dateValue?: number | null;
+  /** A date in the world's months; see CreateTimelineEventRequest. */
+  dateWritten?: string | null;
 }
 
 export interface EntityNameInput {
