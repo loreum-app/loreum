@@ -18,7 +18,12 @@ import {
   statusPosition,
 } from "../entities/entity-statuses";
 import { secretRowsWhere } from "../entities/shown-secrets";
-import { hides, inShownNameOrder, shownName } from "../projects/story-cutoff";
+import {
+  hides,
+  inShownNameOrder,
+  mapRangeUpTo,
+  shownName,
+} from "../projects/story-cutoff";
 import { storedMapRange } from "../projects/projects.service";
 import {
   eventExtent,
@@ -26,7 +31,6 @@ import {
   timelineMode,
   zeroSide,
 } from "../timeline/era-calendar";
-import { mapRangeUpTo } from "../galaxy/galaxy.service";
 import { mapSummary, mapSummarySelect, MapsService } from "./maps.service";
 import { contentsOf, contentsShownTo, pinsShownTo } from "./map-contents";
 import {

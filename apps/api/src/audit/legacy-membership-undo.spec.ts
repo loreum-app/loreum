@@ -264,6 +264,26 @@ describe("Undoing organization member changes recorded before memberships were r
     ]);
   });
 
+  it("undoing a pre-upgrade removed member of a secret organization shares it with nobody", async () => {
+    await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
+    await legacyRemoveHan();
+    await upgradeHistory();
+    await prisma.entity.update({
+      where: { id: "alliance" },
+      data: { secret: true },
+    });
+    await prisma.knowledgeGrant.create({
+      data: { projectId, entityId: "alliance", audience: "ALL_PLAYERS" },
+    });
+
+    const undone = await call("post", "/history/remove-han/undo").expect(200);
+
+    expect(await prisma.knowledgeGrant.count()).toBe(0);
+    expect(undone.body.notices).toEqual([
+      'The entity "Rebel Alliance" got its earlier words back and is shared with nobody until you share it again.',
+    ]);
+  });
+
   it("refuses to undo a pre-upgrade member change after that membership was edited", async () => {
     await migratedMembership(LEIA_ALLIANCE, "leia", "alliance", "Leader");
     await legacyAddLeia();

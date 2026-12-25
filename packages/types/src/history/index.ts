@@ -99,6 +99,18 @@ export interface HistoryEntry {
   changes: HistoryChange[];
 }
 
+/** POST /projects/:slug/history/:id/undo: the new entry. */
+export interface UndoneEntry extends HistoryEntry {
+  /** One sentence for each thing the undo didn't share with players again. */
+  notices: string[];
+}
+
+/** GET /projects/:slug/history/:id/undo: what undoing the entry would do now. */
+export interface UndoPreview {
+  /** What the undo would stop sharing with players, one sentence each. */
+  notices: string[];
+}
+
 export interface HistoryListResponse {
   entries: HistoryEntry[];
   total: number;

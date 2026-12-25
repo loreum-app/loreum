@@ -379,6 +379,7 @@ note and needs a maintenance window.
   `pnpm --filter api search:rebuild`. Search keeps working meanwhile, and the
   command can be run again after a failure.
 
+- **0.16.4:** No migrations, environment variables, or backfills.
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no
