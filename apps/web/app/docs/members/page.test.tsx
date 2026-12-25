@@ -44,7 +44,7 @@ describe("the members guide", () => {
 
   it("opens the Sharing & safety section, before the public wiki guide", () => {
     expect(neighbours("/docs/members")).toEqual({
-      prev: expect.objectContaining({ href: "/docs/style-guide" }),
+      prev: expect.objectContaining({ href: "/docs/import" }),
       next: expect.objectContaining({ href: "/docs/public-wiki" }),
     });
   });
