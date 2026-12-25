@@ -24,6 +24,8 @@ interface ComboboxProps {
   emptyMessage?: string;
   /** Label of the row that clears the selection. The row shows while a value is set. */
   clearLabel?: string;
+  /** false leaves out the row that clears, where something must be selected. */
+  clearable?: boolean;
   /**
    * Enables a create row at the end of the list. Called with the trimmed
    * search text, which is "" when nothing was typed. The combobox closes; the
@@ -66,6 +68,7 @@ export function Combobox({
   searchPlaceholder = "Search...",
   emptyMessage = "No results found.",
   clearLabel = "Clear selection",
+  clearable = true,
   onCreate,
   createLabel = "New",
   createNeedsQuery = false,
@@ -190,7 +193,7 @@ export function Combobox({
                 autoFocus
               />
             </div>
-            {selected && (
+            {selected && clearable && (
               <div className="border-b p-1">
                 <button
                   type="button"

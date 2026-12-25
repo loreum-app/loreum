@@ -685,6 +685,26 @@ Wherever a response includes an entity's `imageUrl` (entity lists and records, r
 
 ---
 
+### Imports
+
+**Prefix:** `/me/imports`
+
+Signed-in sessions only. Every route is a 404 unless members and secret sections are turned on. An import belongs to the person who uploaded it, and is a 404 to everyone else. The world it goes to needs that person as its owner or an author, which is checked at the upload, in the review, and while saving. The types are in `packages/types/src/imports`.
+
+| Route                         | Effect                                                                                                                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /`                      | Upload `files` (`multipart/form-data`, at most 200 files and 50 MB together) with either `projectSlug` or `worldName`. A job reads them: `state` is `READING`, then `READY` or `FAILED` |
+| `GET /`                       | Your imports, newest first, without their reviews                                                                                                                                       |
+| `GET /:importId`              | The import. While `READY`, `review` has every record, the counts, and the warnings. `result` has what was saved and the history entries                                                 |
+| `GET /:importId/records/:key` | What one record will hold                                                                                                                                                               |
+| `PUT /:importId/choices`      | Replace the choices: kinds, column uses, names, `skip`, `update`, or `another` for a clash, and what is secret. Another way to read the columns sends the import back to `READING`      |
+| `POST /:importId/save`        | Save what the review shows. `state` is `SAVING`, then `DONE`, or `READY` with `error` when saving stopped. 202                                                                          |
+| `DELETE /:importId`           | Cancel, and delete the files. Records that were saved stay in the world. 409 while it is saving                                                                                         |
+
+A person can have three unfinished imports. An unfinished one is deleted after 7 days.
+
+---
+
 ### Entity Types (Custom Item Types)
 
 **Prefix:** `/projects/:projectSlug/entity-types`

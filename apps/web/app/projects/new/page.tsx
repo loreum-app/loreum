@@ -306,7 +306,15 @@ function NewWorldForm({
       </Link>
       <h1 className="mt-4">New world</h1>
       <p className="text-sm text-muted-foreground">
-        Start from a template or a blank world, then give it a name.
+        Start from a template or a blank world, then give it a name. To start
+        from a spreadsheet, Markdown notes, or a World Anvil export,{" "}
+        <Link
+          href="/import"
+          className="underline underline-offset-4 hover:text-foreground"
+        >
+          import your files
+        </Link>
+        .
       </p>
       {showRestored && <RestoredDraftNote className="mt-2" />}
 

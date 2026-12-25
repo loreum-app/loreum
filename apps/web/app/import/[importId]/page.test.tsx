@@ -1,0 +1,297 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ImportRecord, ImportReview, WorldImport } from "@loreum/types";
+import { ApiError, api } from "@/lib/api";
+import ImportDetailPage from "./page";
+
+const router = { push: vi.fn(), replace: vi.fn() };
+const user = { id: "u1" };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useParams: () => ({ importId: "i1" }),
+}));
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user, loading: false }),
+}));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+const mockedApi = vi.mocked(api);
+
+const record = (given: Partial<ImportRecord>): ImportRecord => ({
+  key: "n1",
+  name: "Mara",
+  kind: "CHARACTER",
+  group: "People",
+  place: { file: "People/Mara.md" },
+  secret: false,
+  secretSections: 0,
+  pictures: 0,
+  clash: null,
+  action: "create",
+  saved: false,
+  ...given,
+});
+
+const review = (given: Partial<ImportReview> = {}): ImportReview => ({
+  records: [
+    record({}),
+    record({
+      key: "n2",
+      name: "Tam",
+      clash: "world",
+      action: "skip",
+      place: { file: "People/Tam.md" },
+    }),
+  ],
+  counts: [{ kind: "CHARACTER", create: 1, update: 0 }],
+  skipped: 1,
+  newTypes: [],
+  warnings: [],
+  moreWarnings: 0,
+  pictures: { count: 0, bytes: 0, fit: true },
+  ...given,
+});
+
+const imported = (given: Partial<WorldImport> = {}): WorldImport => ({
+  id: "i1",
+  state: "READY",
+  source: "MARKDOWN",
+  files: [{ name: "vault.zip", byteSize: 100 }],
+  world: { slug: "saltmere", name: "Saltmere" },
+  newWorldName: null,
+  progress: { done: 0, total: 0 },
+  error: null,
+  choices: {},
+  tables: [],
+  review: given.state && given.state !== "READY" ? null : review(),
+  result: null,
+  createdAt: "2026-12-24T00:00:00.000Z",
+  expiresAt: "2026-12-31T00:00:00.000Z",
+  ...given,
+});
+
+/** What the API has; each request answers with it. */
+let stored: WorldImport;
+let sent: { path: string; body: unknown }[];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.scrollTo = vi.fn() as typeof window.scrollTo;
+  vi.useRealTimers();
+  stored = imported();
+  sent = [];
+  mockedApi.mockImplementation(async (path, options) => {
+    if (path.endsWith("/entity-types")) return [{ name: "Ships" }] as never;
+    if (options?.method) {
+      const body = options.body ? JSON.parse(options.body as string) : null;
+      sent.push({ path: `${options.method} ${path}`, body });
+      if (path.endsWith("/choices")) stored = { ...stored, choices: body };
+    }
+    return stored as never;
+  });
+});
+
+describe("the review", () => {
+  it("names what will be saved, and saves only after the button is pressed", async () => {
+    render(<ImportDetailPage />);
+    const counts = await screen.findByRole("table");
+    expect(
+      within(counts).getByRole("row", { name: "Characters 1 0" }),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    stored = imported({ state: "SAVING", progress: { done: 0, total: 1 } });
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 record" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Saving: 0 of 1",
+    );
+    expect(sent.map(({ path }) => path)).toEqual(["POST /me/imports/i1/save"]);
+  });
+
+  it("changes every record that clashes with the world at once", async () => {
+    render(<ImportDetailPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update the ones you have" }),
+    );
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          path: "PUT /me/imports/i1/choices",
+          body: { records: { n2: { action: "update" } } },
+        },
+      ]),
+    );
+  });
+
+  it("keeps the choices made while an earlier one is sent", async () => {
+    render(<ImportDetailPage />);
+    const mara = await screen.findByRole("checkbox", { name: "Hidden: Mara" });
+    fireEvent.click(mara);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hidden: Tam" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual({
+      records: { n1: { secret: true }, n2: { secret: true } },
+    });
+  });
+
+  it("shows why a choice was refused and goes back to what the API has", async () => {
+    render(<ImportDetailPage />);
+    const hide = await screen.findByRole("checkbox", { name: "Hidden: Mara" });
+    mockedApi.mockRejectedValueOnce(new ApiError(400, {}, "Not possible."));
+    fireEvent.click(hide);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not possible.");
+    expect(
+      screen.getByRole("checkbox", { name: "Hidden: Mara" }),
+    ).not.toBeChecked();
+  });
+
+  it("can't be saved while the pictures don't fit, until they are left out", async () => {
+    stored = imported({
+      review: review({ pictures: { count: 2, bytes: 5_000, fit: false } }),
+    });
+    render(<ImportDetailPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("don't fit");
+    expect(
+      screen.getByRole("button", { name: "Save 1 record" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Import the pictures/ }),
+    );
+    await waitFor(() => expect(sent[0]!.body).toEqual({ pictures: false }));
+  });
+
+  it("matches the columns of a spreadsheet only when they are applied", async () => {
+    stored = imported({
+      source: "SPREADSHEET",
+      tables: [
+        {
+          id: "t0",
+          file: "people.csv",
+          sheet: null,
+          rowCount: 1,
+          kind: "CHARACTER",
+          columns: [
+            { index: 0, heading: "Name", samples: ["Mara"], use: "name" },
+            { index: 1, heading: "Plans", samples: ["Flee"], use: "field" },
+          ],
+        },
+      ],
+    });
+    render(<ImportDetailPage />);
+    fireEvent.click(
+      await screen.findByRole("combobox", { name: "Plans goes into" }),
+    );
+    const secrets = await screen.findByRole("option", { name: "Secrets" });
+    fireEvent.pointerDown(secrets);
+    fireEvent.click(secrets);
+    expect(sent).toEqual([]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Read again with these columns",
+      }),
+    );
+    await waitFor(() =>
+      expect(sent[0]!.body).toEqual({
+        tables: { t0: { columns: { "1": "secrets" } } },
+      }),
+    );
+  });
+});
+
+it("looks again while the files are being read", async () => {
+  vi.useFakeTimers();
+  stored = imported({ state: "READING" });
+  render(<ImportDetailPage />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole("status")).toHaveTextContent("Reading the files");
+  stored = imported();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getByText("What will be saved")).toBeInTheDocument();
+});
+
+describe("the result", () => {
+  const result = {
+    created: 150,
+    updated: 0,
+    pictures: 0,
+    parts: [
+      { historyEntryId: "h1", records: 100, undo: "possible" as const },
+      { historyEntryId: "h2", records: 50, undo: "possible" as const },
+    ],
+    warnings: [],
+    moreWarnings: 0,
+  };
+
+  it("undoes the parts of an import from the newest to the oldest", async () => {
+    stored = imported({ state: "DONE", result });
+    render(<ImportDetailPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Undo this import" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(
+      await screen.findByText("The import was undone"),
+    ).toBeInTheDocument();
+    expect(sent.map(({ path }) => path)).toEqual([
+      "POST /projects/saltmere/history/h2/undo",
+      "POST /projects/saltmere/history/h1/undo",
+    ]);
+  });
+
+  it("goes on with the parts that are still there to undo", async () => {
+    stored = imported({
+      state: "DONE",
+      result: {
+        ...result,
+        parts: [result.parts[0]!, { ...result.parts[1]!, undo: "done" }],
+      },
+    });
+    render(<ImportDetailPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Undo this import" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("The import was undone");
+    expect(sent.map(({ path }) => path)).toEqual([
+      "POST /projects/saltmere/history/h1/undo",
+    ]);
+  });
+
+  it("offers no undo when the history doesn't go back that far", async () => {
+    stored = imported({
+      state: "DONE",
+      result: {
+        ...result,
+        parts: result.parts.map((part) => ({ ...part, undo: "expired" })),
+      },
+    });
+    render(<ImportDetailPage />);
+    await screen.findByText("The import is saved");
+    expect(
+      screen.queryByRole("button", { name: "Undo this import" }),
+    ).toBeNull();
+  });
+
+  it("says that a part is saved when saving stopped", async () => {
+    stored = imported({
+      result: { ...result, created: 100, parts: [result.parts[0]!] },
+      error: "Tam (People/Tam.md) couldn't be saved.",
+    });
+    render(<ImportDetailPage />);
+    expect(
+      await screen.findByText("Part of the import is saved"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("couldn't be saved");
+    expect(screen.getByText(/Save again to add the rest/)).toBeInTheDocument();
+  });
+});

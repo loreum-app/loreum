@@ -7,10 +7,11 @@ import { api } from "@/lib/api";
 import type { Project, ProjectVisibility } from "@loreum/types";
 import { VisibilitySelect } from "@/components/visibility-select";
 import { useWorldReadOnly } from "@/lib/project-context";
-import { useMembership } from "@/lib/members";
+import { useMembership, useWorldAccess } from "@/lib/members";
 import { PlayerHome } from "@/components/members/player-home";
 import { BUILT_IN_TYPE_DESCRIPTIONS } from "@/lib/entity-label";
 import {
+  FileUp,
   Users,
   MapPin,
   Building2,
@@ -79,6 +80,7 @@ export default function ProjectPage() {
 function AuthorDashboard() {
   const params = useRouteParams<{ slug: string }>();
   const readOnly = useWorldReadOnly();
+  const { canAuthor } = useWorldAccess();
   const [visibility, setVisibility] = useState<ProjectVisibility>("PRIVATE");
 
   useEffect(() => {
@@ -106,7 +108,16 @@ function AuthorDashboard() {
     <div className="p-4 md:p-6">
       <div className="mb-6 flex items-center justify-between">
         <h1>Dashboard</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {canAuthor && (
+            <Link
+              href={`/import?world=${encodeURIComponent(params.slug)}`}
+              className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <FileUp className="h-3.5 w-3.5" />
+              Import files
+            </Link>
+          )}
           {(visibility === "PUBLIC" || visibility === "UNLISTED") && (
             <Link
               href={`/worlds/${params.slug}`}

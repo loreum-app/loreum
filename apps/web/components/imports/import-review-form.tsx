@@ -1,0 +1,276 @@
+"use client";
+
+import { useEffect, useId, useMemo, useState } from "react";
+import type {
+  ImportKind,
+  ImportReview,
+  ItemTypeWithCount,
+  WorldImport,
+} from "@loreum/types";
+import { Button } from "@loreum/ui/button";
+import { Checkbox } from "@loreum/ui/checkbox";
+import { Label } from "@loreum/ui/label";
+import { api } from "@/lib/api";
+import { formatBytes } from "@/lib/images";
+import { importKindLabel, type useImport } from "@/lib/imports";
+import { ColumnMatching } from "./column-matching";
+import { KindPicker } from "./kind-picker";
+import { RecordReview } from "./record-review";
+import { WarningList } from "./warning-list";
+
+const NO_TYPES: string[] = [];
+
+/** What saving the import would do, and everything the author can change. */
+export function ImportReviewForm({
+  data,
+  review,
+  work,
+}: {
+  data: WorldImport;
+  review: ImportReview;
+  work: ReturnType<typeof useImport>;
+}) {
+  const id = useId();
+  const { choices, choosing, choose } = work;
+  const [saving, setSaving] = useState(false);
+  const worldTypes = useWorldTypes(data.world?.slug ?? null);
+  const types = useMemo(
+    () => [...new Set([...worldTypes, ...review.newTypes])],
+    [worldTypes, review.newTypes],
+  );
+
+  const groups = useMemo(() => groupsOf(review), [review]);
+  const partSaved = review.records.some(({ saved }) => saved);
+  const toSave = review.counts.reduce(
+    (total, { create, update }) => total + create + update,
+    0,
+  );
+  const world = data.world?.name ?? data.newWorldName;
+  const picturesOn = choices.pictures !== false;
+  const hidden = review.records.filter(
+    ({ secret, action }) => secret && action !== "skip",
+  ).length;
+  const secretSections = review.records.reduce(
+    (total, { secretSections, action }) =>
+      total + (action === "skip" ? 0 : secretSections),
+    0,
+  );
+
+  const save = async () => {
+    setSaving(true);
+    await work.save();
+    setSaving(false);
+  };
+
+  return (
+    <>
+      <section aria-labelledby={`${id}-sum`} className="mt-8">
+        <h2 id={`${id}-sum`} className="text-lg">
+          What will be saved
+        </h2>
+        {review.counts.length > 0 ? (
+          <table className="mt-3 w-full max-w-md text-left text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                <th className="py-1 font-medium">Kind</th>
+                <th className="py-1 text-right font-medium">New</th>
+                <th className="py-1 text-right font-medium">Updated</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y border-y">
+              {review.counts.map(({ kind, create, update }) => (
+                <tr key={kind}>
+                  <th className="py-1.5 font-normal">
+                    {importKindLabel(kind, 2)}
+                    {kind.startsWith("TYPE:") &&
+                      review.newTypes.includes(kind.slice(5)) && (
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          a new type
+                        </span>
+                      )}
+                  </th>
+                  <td className="py-1.5 text-right">
+                    {create.toLocaleString("en")}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    {update.toLocaleString("en")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="mt-2 text-sm text-muted-foreground">
+            Every record is left out.
+          </p>
+        )}
+        <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
+          {review.skipped > 0 && (
+            <li>{review.skipped.toLocaleString("en")} left out</li>
+          )}
+          {(hidden > 0 || secretSections > 0) && (
+            <li>
+              {[
+                hidden > 0 &&
+                  `${hidden.toLocaleString("en")} hidden ${hidden === 1 ? "record" : "records"}`,
+                secretSections > 0 &&
+                  `${secretSections.toLocaleString("en")} secret ${secretSections === 1 ? "section" : "sections"}`,
+              ]
+                .filter(Boolean)
+                .join(" and ")}
+              . Only you and your co-authors see them until you share them.
+            </li>
+          )}
+        </ul>
+        {(review.pictures.count > 0 || !picturesOn) && (
+          <div className="mt-4">
+            <Label className="font-normal">
+              <Checkbox
+                checked={picturesOn}
+                disabled={choosing || saving}
+                onCheckedChange={(checked) =>
+                  void choose({ ...choices, pictures: checked === true })
+                }
+              />
+              {picturesOn
+                ? `Import the pictures (${review.pictures.count.toLocaleString("en")}, ${formatBytes(review.pictures.bytes)})`
+                : "Import the pictures"}
+            </Label>
+            {!review.pictures.fit && (
+              <p role="alert" className="mt-1 text-sm text-destructive">
+                These pictures don&apos;t fit in the image storage of the
+                world&apos;s owner. Import without them, or make room first.
+              </p>
+            )}
+          </div>
+        )}
+        <WarningList
+          title="Things to check"
+          warnings={review.warnings}
+          more={review.moreWarnings}
+        />
+      </section>
+
+      {data.tables.length > 0 && !partSaved && (
+        <ColumnMatching
+          tables={data.tables}
+          types={types}
+          disabled={choosing || saving}
+          onApply={(changed) =>
+            void choose({
+              ...choices,
+              tables: Object.fromEntries(
+                data.tables.map(({ id }) => [
+                  id,
+                  {
+                    ...choices.tables?.[id],
+                    ...changed[id],
+                    columns: {
+                      ...choices.tables?.[id]?.columns,
+                      ...changed[id]?.columns,
+                    },
+                  },
+                ]),
+              ),
+            })
+          }
+        />
+      )}
+      {data.tables.length === 0 && groups.length > 0 && (
+        <section aria-labelledby={`${id}-groups`} className="mt-8">
+          <h2 id={`${id}-groups`} className="text-lg">
+            {data.source === "WORLD_ANVIL" ? "Templates" : "Folders"}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Loreum guessed what the records in each one are. A record that you
+            change on its own below keeps its own kind.
+          </p>
+          <ul className="mt-3 divide-y rounded-lg border">
+            {groups.map(({ group, kind, count }, index) => (
+              <li
+                key={group}
+                className="flex flex-wrap items-center gap-3 px-4 py-2"
+              >
+                <Label
+                  htmlFor={`${id}-group-${index}`}
+                  className="min-w-0 flex-1 font-normal break-words"
+                >
+                  {group || "Notes outside any folder"}
+                  <span className="text-muted-foreground">
+                    {count.toLocaleString("en")}
+                  </span>
+                </Label>
+                <KindPicker
+                  id={`${id}-group-${index}`}
+                  value={choices.groups?.[group]?.kind ?? kind}
+                  types={types}
+                  disabled={saving}
+                  onChange={(next) =>
+                    void choose({
+                      ...choices,
+                      groups: { ...choices.groups, [group]: { kind: next } },
+                    })
+                  }
+                  className="w-48"
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <RecordReview
+        importId={data.id}
+        records={review.records}
+        choices={choices}
+        types={types}
+        disabled={saving}
+        onChoose={(next) => void choose(next)}
+      />
+
+      <div className="sticky bottom-0 mt-8 flex flex-wrap items-center gap-3 border-t bg-background py-4">
+        <Button
+          onClick={() => void save()}
+          disabled={saving || choosing || toSave === 0 || !review.pictures.fit}
+        >
+          {saving
+            ? "Starting..."
+            : `Save ${toSave.toLocaleString("en")} ${toSave === 1 ? "record" : "records"}`}
+        </Button>
+        <p className="text-sm text-muted-foreground">
+          Into {world}. Nothing is saved until you press this.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** The groups in the order of the files, with the kind most of each has. */
+function groupsOf({ records }: ImportReview) {
+  const groups = new Map<string, Map<ImportKind, number>>();
+  for (const { group, kind } of records) {
+    const kinds = groups.get(group) ?? new Map<ImportKind, number>();
+    groups.set(group, kinds.set(kind, (kinds.get(kind) ?? 0) + 1));
+  }
+  return [...groups].map(([group, kinds]) => {
+    const byCount = [...kinds].sort((a, b) => b[1] - a[1]);
+    return {
+      group,
+      kind: byCount[0]![0],
+      count: byCount.reduce((total, [, count]) => total + count, 0),
+    };
+  });
+}
+
+/** The names of the custom types that a world has. */
+function useWorldTypes(slug: string | null): string[] {
+  const [names, setNames] = useState(NO_TYPES);
+  useEffect(() => {
+    if (slug === null) return;
+    api<ItemTypeWithCount[]>(`/projects/${slug}/entity-types`)
+      .then((types) => setNames(types.map(({ name }) => name)))
+      // The types can still be named by typing.
+      .catch(() => {});
+  }, [slug]);
+  return names;
+}

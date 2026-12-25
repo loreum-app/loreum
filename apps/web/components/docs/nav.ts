@@ -68,6 +68,12 @@ export const docSections: DocSection[] = [
         href: "/docs/style-guide",
         summary: "Voice, tone, POV, tense, and per-character voice notes.",
       },
+      {
+        title: "Import",
+        href: "/docs/import",
+        summary:
+          "Bring in spreadsheets, Markdown notes, and World Anvil exports.",
+      },
     ],
   },
   {

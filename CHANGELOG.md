@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Import
+
+- You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.

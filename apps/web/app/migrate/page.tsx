@@ -3,7 +3,15 @@ import { cn } from "@/lib/utils";
 import { tileGridClass } from "@/lib/tile-grid";
 import { TileGridFillers } from "@/components/tile-grid-fillers";
 import Link from "next/link";
-import { ArrowRight, FileText, Bot, Globe, FolderOpen } from "lucide-react";
+import {
+  ArrowRight,
+  FileText,
+  Bot,
+  Globe,
+  FolderOpen,
+  Table,
+  type LucideIcon,
+} from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { SignalFrame } from "@/components/signal-panel";
 import { secondaryCta } from "@/components/landing/cta-styles";
@@ -11,12 +19,33 @@ import { DISCORD_INVITE_URL } from "@/lib/community";
 
 export const metadata: Metadata = { title: "Migrate · Loreum" };
 
-const guides = [
+const guides: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  /** The guide; a tool without one is coming soon. */
+  href?: string;
+}[] = [
   {
     icon: Globe,
     title: "From World Anvil",
     description:
-      "Export your World Anvil articles and import them into Loreum, covering characters, locations, organizations, and lore articles.",
+      "Upload the export of your world. Articles become characters, locations, organizations, your own types, and lore articles.",
+    href: "/docs/import#world-anvil",
+  },
+  {
+    icon: FileText,
+    title: "From Obsidian and Markdown",
+    description:
+      "Upload your vault as a .zip file. Folders, properties, tags, aliases, links, and pictures come along.",
+    href: "/docs/import#markdown",
+  },
+  {
+    icon: Table,
+    title: "From a spreadsheet",
+    description:
+      "Upload a .csv or .xlsx file and match its columns to fields. Tables exported from other tools, such as a Notion database, work too.",
+    href: "/docs/import#spreadsheets",
   },
   {
     icon: FolderOpen,
@@ -25,22 +54,17 @@ const guides = [
       "Move your Campfire projects over, including characters, locations, species, and story structure.",
   },
   {
-    icon: FileText,
-    title: "From Notion",
-    description:
-      "Export your Notion databases as CSV or JSON and import them as Loreum entities with their relationships preserved.",
-  },
-  {
     icon: Bot,
     title: "From ChatGPT and other AI chats",
     description:
       "Worldbuilding scattered across AI conversations? Connect an AI to Loreum over MCP and have it file what it finds as structured entities.",
+    href: "/docs/mcp",
   },
   {
     icon: FileText,
-    title: "From Google Docs and text files",
+    title: "From documents and PDFs",
     description:
-      "Bring in your existing documents, PDFs, and Markdown files and break them into structured entities.",
+      "Bring in your existing documents and break them into structured entities.",
   },
 ];
 
@@ -50,7 +74,7 @@ export default function MigratePage() {
       <PageHeader
         eyebrow="Migrate"
         title="Bring your world with you."
-        lede="Already have worldbuilding content somewhere else? Step-by-step import guides are on the way for the tools below."
+        lede="Already have worldbuilding content somewhere else? Upload your files, check what Loreum made of them, and save them into a world."
       />
 
       <ul
@@ -63,14 +87,25 @@ export default function MigratePage() {
           <li key={guide.title} className="flex flex-col bg-card p-6">
             <div className="flex items-start justify-between gap-4">
               <guide.icon aria-hidden className="size-5 text-signal" />
-              <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
-                Coming soon
-              </span>
+              {!guide.href && (
+                <span className="eyebrow rounded-full border px-2 py-0.5 text-muted-foreground">
+                  Coming soon
+                </span>
+              )}
             </div>
             <h2 className="mt-5 text-lg tracking-[-0.02em]">{guide.title}</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
               {guide.description}
             </p>
+            {guide.href && (
+              <Link
+                href={guide.href}
+                className="mt-4 inline-flex items-center gap-1 text-sm font-medium underline-offset-4 hover:underline"
+              >
+                Read the guide<span className="sr-only">: {guide.title}</span>
+                <ArrowRight aria-hidden className="size-4" />
+              </Link>
+            )}
           </li>
         ))}
         <TileGridFillers count={guides.length} />

@@ -328,6 +328,16 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **Unreleased, imports:** One expand-only migration, no environment variables
+  or backfills, and no maintenance window. `20270203000000_imports` adds the
+  `imports` table. Importing is available where `COLLABORATION_ENABLED` and
+  `SECRET_SECTIONS_ENABLED` are on. An upload can be 51 MB, so a reverse proxy
+  in front of `/v1/me/imports` must allow request bodies of that size. The API
+  process holds an upload in memory while it is stored, and reads up to two
+  imports at once in threads that can use 768 MB each, so leave the host room
+  for that. Uploaded files are kept under `imports/` in the image bucket until
+  the import is saved, cancelled, or 7 days old. After a rollback, unfinished
+  imports wait, and their files stay, until this release runs again.
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no

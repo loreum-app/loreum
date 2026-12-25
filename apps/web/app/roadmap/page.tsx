@@ -664,7 +664,7 @@ const phases: RoadmapPhase[] = [
         title: "Import from other tools",
         description:
           "Bring in spreadsheets, Markdown files such as an Obsidian vault, and worlds from World Anvil",
-        status: "planned",
+        status: "done",
       },
       {
         title: "Unlinked names",
