@@ -337,6 +337,22 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+- **0.20.0, invented calendars:** An expand-only migration and no maintenance
+  window. `20270420000000_invented_calendars` adds nullable columns to
+  `projects`, `eras`, `timeline_events`, `entity_names`, `entity_statuses`,
+  `relationships`, `map_region_shapes`, and `knowledge_grants`, without
+  rewriting a table. It gives up after waiting 5 seconds for a lock, and then
+  changes nothing. If it fails with "canceling statement due to lock timeout",
+  run
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270420000000_invented_calendars`
+  and then the migrations again.
+
+  The release before it ignores the columns, so after a rollback it shows a
+  month or a day of an invented calendar as a number, such as 1182.9. A date
+  that is moved there stays a number until an author writes it again. It can't
+  undo a change to a calendar, or to a date that was written as a month, a
+  season, a year, or a day of an invented calendar; 0.20.0 can.
+
 - **0.17.0, shared documents:** Two expand-only migrations and no maintenance
   window. `20270217000000_text_documents` adds the `text_documents` table.
   `20270218000000_removed_sections` adds `removed_sections` and replaces two

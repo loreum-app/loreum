@@ -1,4 +1,5 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
+import { CALENDAR_LIMITS } from "@loreum/references";
 import { z } from "zod";
 import { TimelineService } from "../../timeline/timeline.service";
 import { ErasService } from "../../timeline/eras.service";
@@ -6,7 +7,7 @@ import { CreateTimelineEventDto } from "../../timeline/dto/create-timeline-event
 import { UpdateTimelineEventDto } from "../../timeline/dto/update-timeline-event.dto";
 import { CreateEraDto } from "../../timeline/dto/create-era.dto";
 import { UpdateEraDto } from "../../timeline/dto/update-era.dto";
-import { ZERO_SIDES } from "../../timeline/era-calendar";
+import { storedCalendar, ZERO_SIDES } from "../../timeline/era-calendar";
 import { cutoffLabel } from "../../projects/story-cutoff";
 import {
   ProjectsService,
@@ -24,6 +25,7 @@ import {
   referenceSafeName,
   secretArg,
   sectionsArg,
+  writtenDateArg,
 } from "../tool-utils";
 import { WorldAccessService } from "../../world-access/world-access.service";
 
@@ -66,6 +68,8 @@ const eventFields = {
     .number()
     .optional()
     .describe("End of a spanning event, same rules as dateValue"),
+  dateWritten: writtenDateArg("When the event happens"),
+  endDateWritten: writtenDateArg("The end of a spanning event"),
   sortOrder: z
     .number()
     .int()
@@ -102,6 +106,34 @@ const eventFields = {
 };
 
 const TIMELINE_MODES = ["standard", "custom"] as const;
+
+const CALENDAR_DESCRIPTION =
+  "The calendar of a custom world, as a whole; read the current one from get_project → timeline.calendar and change that. null goes back to plain numbers. " +
+  "{ version: 1, nextId, parts, leap, week, seasons, moons }. " +
+  'parts is the year in order: { id, kind: "month" or "outside" (days outside any month, such as a festival), name, days, inWeek (false for outside days that no weekday falls on) }. ' +
+  "leap: { partId, days, every, except, unless, from } adds days to a part every N years, except every M, unless every K; except and unless can be null. " +
+  'week: null, or { days: [names], restarts: "never", "month", or "year", anchor: { date: "1182/m1/1", weekday: 0 } }, with an anchor only when it never restarts. ' +
+  "seasons: { id, name, start: { partId, day } }. " +
+  'moons: { id, name, color: "#c0c8d8", cycleDays, fullOn: "1182/m1/9" }. ' +
+  'Ids are a letter and a number, "m" for months, "x" for outside days, "s" for seasons, and "o" for moons, all numbered by one counter: a new one takes nextId, which then goes up by one. Ids are never used again, because dates name months by them. ' +
+  'A standard world counts as having January to December as "m1" to "m12" and nextId 13, so keep those ids to keep its dates.';
+
+/** Puts the review of a refused calendar in the message, which is all a client gets. */
+async function withReviewInMessage<T>(save: () => Promise<T>): Promise<T> {
+  try {
+    return await save();
+  } catch (err) {
+    if (err instanceof ConflictException) {
+      const response = err.getResponse();
+      if (typeof response === "object" && "review" in response) {
+        throw new ConflictException(
+          `${err.message} Review: ${JSON.stringify(response.review)}`,
+        );
+      }
+    }
+    throw err;
+  }
+}
 
 export function registerTimelineTools(
   reg: ToolRegistrar,
@@ -192,7 +224,12 @@ export function registerTimelineTools(
       input: z.object({
         ...eventFields,
         name: referenceSafeName("name", 200),
-        date: z.string().min(1).max(100).describe(DATE_DESCRIPTION),
+        date: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe(`${DATE_DESCRIPTION} Required without dateWritten.`),
       }),
     },
     async (input) => {
@@ -259,12 +296,18 @@ export function registerTimelineTools(
           .describe("Hex color for the timeline, e.g. #7c3aed"),
         startDate: z
           .number()
+          .optional()
           .describe(
-            "Where the era begins: a calendar year in standard-calendar worlds, a numeric position in custom-calendar worlds",
+            "Where the era begins: a calendar year in standard-calendar worlds, a numeric position in custom-calendar worlds. Required without startWritten",
           ),
         endDate: z
           .number()
-          .describe("Where the era ends, same scale as startDate"),
+          .optional()
+          .describe(
+            "Where the era ends, same scale as startDate. Required without endWritten",
+          ),
+        startWritten: writtenDateArg("Where the era begins, at its first day,"),
+        endWritten: writtenDateArg("Where the era ends, at its first day,"),
         sortOrder: z.number().int().optional(),
         secret: secretArg,
       }),
@@ -300,6 +343,8 @@ export function registerTimelineTools(
           .number()
           .optional()
           .describe("Where the era ends, same scale as startDate"),
+        startWritten: writtenDateArg("Where the era begins, at its first day,"),
+        endWritten: writtenDateArg("Where the era ends, at its first day,"),
         sortOrder: z.number().int().optional(),
         secret: secretArg,
       }),
@@ -329,7 +374,7 @@ export function registerTimelineTools(
   reg.operation(
     "shift_era",
     {
-      description: `Move an era and every event in it by the same amount, as one change that a single undo reverts. Standard-calendar worlds move by whole years, months, or days (event dates keep their day of the month, clamped to shorter months); custom-calendar worlds move by a number on their own scale. ${DATE_GUIDE_HINT}`,
+      description: `Move an era and every event in it by the same amount, as one change that a single undo reverts. Standard-calendar worlds move by whole years, months, or days (event dates keep their day of the month, clamped to shorter months); custom-calendar worlds move by a number on their own scale, and those with months also by whole years, months, or days. Events whose dates are less exact than the unit keep them. ${DATE_GUIDE_HINT}`,
       input: z.object({
         eraSlug: slugArg("era"),
         amount: z
@@ -340,7 +385,7 @@ export function registerTimelineTools(
         unit: z
           .enum(["year", "month", "day", "value"])
           .describe(
-            '"year", "month", or "day" in standard-calendar worlds; "value" in custom-calendar worlds',
+            '"year", "month", or "day" in worlds with months; "value" in custom-calendar worlds, where 1 is a year when the world has months',
           ),
       }),
     },
@@ -359,7 +404,7 @@ export function registerTimelineTools(
     "update_timeline_config",
     {
       description:
-        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Set beforeZeroPrefix or beforeZeroSuffix to label values below zero by their absolute value instead (suffix " ABY" with beforeZeroSuffix " BBY" shows -19 as "19 BBY" and 4 as "4 ABY"); while both are null, -19 shows as "-19 ABY". zeroSide says which side 0 is labeled on when before-zero labels are set: "after" (the default) shows "0 ABY", and "before" shows "0 BBY". Only the fields you pass change; null clears one. Changing the mode does not convert existing event dates. Returns the settings and the new dateGuide that get_project reports.',
+        'Set the world\'s calendar. mode "standard" uses real-world dates, and start and end are the calendar years the timeline shows. mode "custom" uses a numeric scale of your own, start and end bound it, and labelPrefix and labelSuffix turn a number into a date label (prefix "Year " and suffix " AE" show 35000 as "Year 35000 AE"). Set beforeZeroPrefix or beforeZeroSuffix to label values below zero by their absolute value instead (suffix " ABY" with beforeZeroSuffix " BBY" shows -19 as "19 BBY" and 4 as "4 ABY"); while both are null, -19 shows as "-19 ABY". zeroSide says which side 0 is labeled on when before-zero labels are set: "after" (the default) shows "0 ABY", and "before" shows "0 BBY". Only the fields you pass change; null clears one. Changing the mode alone does not convert existing event dates. calendar gives a custom world months, weekdays, seasons, and moons; existing dates keep what was written, and their positions follow. If that would shorten dates or change what readers see, nothing is saved and the error holds a review: show it to the user, and only when they agree send the same call again with acceptedPreview set to the review\'s digest. Returns the settings and the new dateGuide that get_project reports.',
       input: z.object({
         mode: z.enum(TIMELINE_MODES).optional(),
         start: z
@@ -406,11 +451,31 @@ export function registerTimelineTools(
           .object({
             date: z.string().nullable().optional(),
             dateValue: z.number().nullable().optional(),
+            dateWritten: writtenDateArg("The last day shown"),
           })
           .nullable()
           .optional()
           .describe(
             "The date up to which the public wiki shows the story. The wiki leaves out what is placed after it: timeline events and eras, status changes and other names that start later, relationships that start later, entities whose life starts later, and lore, scenes, and plot points tied to a hidden event, era, or scene. Records without a date are unaffected. date (ISO) in standard-calendar worlds, dateValue in custom ones; null shows everything. The workspace and MCP always see everything.",
+          ),
+        calendar: z
+          .looseObject({})
+          .nullable()
+          .optional()
+          .describe(CALENDAR_DESCRIPTION),
+        dateChanges: z
+          .array(z.object({ from: z.string(), to: z.string().nullable() }))
+          .max(CALENDAR_LIMITS.parts)
+          .optional()
+          .describe(
+            "For months that calendar removes: from is the removed month's id, and to the id of the month its dates move to. A month left out, or with to null, leaves its dates with only their year.",
+          ),
+        acceptedPreview: z
+          .string()
+          .max(100)
+          .optional()
+          .describe(
+            "The digest of the review the user agreed to. Never send it before they saw the review",
           ),
         mapRange: z
           .object({ start: z.number(), end: z.number() })
@@ -431,6 +496,9 @@ export function registerTimelineTools(
       beforeZeroSuffix,
       zeroSide,
       publicUntil,
+      calendar,
+      dateChanges,
+      acceptedPreview,
       mapRange,
     }) => {
       const viewer = await mcpViewer(deps.worldAccess, ctx, "author");
@@ -442,21 +510,26 @@ export function registerTimelineTools(
           `The timeline start (${nextStart}) must be less than its end (${nextEnd}).`,
         );
       }
-      const saved = await deps.projects.saveTimelineConfig(
-        viewer,
-        {
-          timelineMode: mode,
-          timelineStart: start,
-          timelineEnd: end,
-          timelineLabelPrefix: labelPrefix,
-          timelineLabelSuffix: labelSuffix,
-          timelineBeforeZeroPrefix: beforeZeroPrefix,
-          timelineBeforeZeroSuffix: beforeZeroSuffix,
-          timelineZeroSide: zeroSide,
-          publicUntil,
-          mapRange,
-        },
-        auditContextFromMcp(ctx),
+      const saved = await withReviewInMessage(() =>
+        deps.projects.saveTimelineConfig(
+          viewer,
+          {
+            timelineMode: mode,
+            timelineStart: start,
+            timelineEnd: end,
+            timelineLabelPrefix: labelPrefix,
+            timelineLabelSuffix: labelSuffix,
+            timelineBeforeZeroPrefix: beforeZeroPrefix,
+            timelineBeforeZeroSuffix: beforeZeroSuffix,
+            timelineZeroSide: zeroSide,
+            publicUntil,
+            timelineCalendar: calendar,
+            dateChanges,
+            acceptedPreview,
+            mapRange,
+          },
+          auditContextFromMcp(ctx),
+        ),
       );
       return {
         mode: saved.timelineMode,
@@ -468,6 +541,7 @@ export function registerTimelineTools(
         beforeZeroSuffix: saved.timelineBeforeZeroSuffix,
         zeroSide: saved.timelineZeroSide,
         publicUntil: cutoffLabel(saved),
+        calendar: storedCalendar(saved.timelineCalendar),
         mapRange: storedMapRange(saved),
         dateGuide: timelineDateGuide(saved),
       };

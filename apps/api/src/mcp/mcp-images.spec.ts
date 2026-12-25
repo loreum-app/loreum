@@ -17,6 +17,7 @@ import {
   createAuthenticatedUser,
   cleanDatabase,
 } from "../test/helpers";
+import { TEST_CALENDAR } from "../test/invented-calendar";
 import { TestMcpClient } from "../test/mcp-client";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { PrismaService } from "../prisma/prisma.service";
@@ -962,6 +963,73 @@ describe("MCP image and gallery tools (integration)", () => {
       });
     });
 
+    describe("with months of its own", () => {
+      /** First a calendar without months, so that the ids of the months are free. */
+      const useMonths = async () => {
+        await rw.run("update_timeline_config", {
+          mode: "custom",
+          labelSuffix: " AR",
+        });
+        return rw.run("update_timeline_config", { calendar: TEST_CALENDAR });
+      };
+
+      it("tells the assistant how to write dates, and takes a month without a day", async () => {
+        const res = await useMonths();
+
+        expect(res.ok, res.text).toBe(true);
+        expect(res.data).toEqual({
+          mode: "custom",
+          labelSuffix: " AR",
+          zeroSide: "after",
+          calendar: withoutNulls(TEST_CALENDAR),
+          dateGuide:
+            'This world has a calendar of its own. Write dates as text in dateWritten (and endDateWritten for spans), only as exact as they are known: "1 Thaw 1182", "Thaw 1182", "Summer 1182", or "1182". Never make up a day or a month. The year in order: Thaw (40 days), Harvest (30 days), Frostfall (30 days). Seasons, named by the year they begin in: Summer, Winter. Dates are shown as "1 Thaw 1182 AR". In what you read, dateValue is the position in years. Eras: startWritten and endWritten take the same text.',
+        });
+        const project = await ro.run<{ timeline: unknown }>("get_project");
+        expect(project.data.timeline).toEqual(res.data);
+
+        const event = await rw.run("create_timeline_event", {
+          name: "Siege",
+          dateWritten: "Frostfall 1182",
+        });
+        expect(event.data).toMatchObject({
+          date: "Frostfall 1182 AR",
+          dateValue: 1182.7,
+          dateWritten: "1182/m3",
+        });
+      });
+
+      it("answers a change that shortens dates with its review, and saves it once the review is accepted", async () => {
+        await useMonths();
+        await rw.run("create_timeline_event", {
+          name: "Siege",
+          dateWritten: "14 Frostfall 1182",
+        });
+        const calendar = {
+          ...TEST_CALENDAR,
+          parts: TEST_CALENDAR.parts.map((part) =>
+            part.id === "m3" ? { ...part, days: 10 } : part,
+          ),
+        };
+
+        const refused = await rw.run("update_timeline_config", { calendar });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.text).toContain("14 Frostfall 1182 AR");
+        const review = JSON.parse(refused.text.split("Review: ")[1]!);
+        expect(review.dates.items).toMatchObject([
+          { before: "14 Frostfall 1182 AR", after: "Frostfall 1182 AR" },
+        ]);
+
+        const saved = await rw.run("update_timeline_config", {
+          calendar,
+          acceptedPreview: review.digest,
+        });
+        expect(saved.ok, saved.text).toBe(true);
+        expect(saved.data).toMatchObject({ calendar: withoutNulls(calendar) });
+      });
+    });
+
     it("refuses a start that is not before the end, counting the stored end", async () => {
       await rw.run("update_timeline_config", { start: 2000, end: 2100 });
 
@@ -1004,3 +1072,10 @@ describe("MCP image and gallery tools (integration)", () => {
     });
   });
 });
+
+/** A value as tool results give it, which leave out null fields. */
+function withoutNulls<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (_key, field: unknown) => field ?? undefined),
+  ) as T;
+}
