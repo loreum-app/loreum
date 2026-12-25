@@ -719,7 +719,7 @@ const phases: RoadmapPhase[] = [
         title: "Family tree",
         description:
           "Parents, children, and partners drawn as a tree, from the relationships you already have",
-        status: "planned",
+        status: "done",
       },
     ],
   },

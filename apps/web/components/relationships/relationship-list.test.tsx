@@ -45,6 +45,7 @@ function relationship(
     kind: "general",
     targetLabel: null,
     bidirectional: false,
+    family: null,
     description: null,
     metadata: null,
     createdAt: "2026-01-01T00:00:00.000Z",

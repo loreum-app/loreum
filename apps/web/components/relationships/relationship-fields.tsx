@@ -1,18 +1,35 @@
 "use client";
 
 import { useId, useState } from "react";
-import { LABEL_PAIRS, sameLabel, suggestLabels } from "@loreum/references";
+import {
+  familyFromLabels,
+  familyLabels,
+  familyMeaning,
+  hasFamilyWord,
+  LABEL_PAIRS,
+  sameLabel,
+  suggestLabels,
+} from "@loreum/references";
 import type {
   CreateRelationshipRequest,
+  RelationshipFamily,
   RelationshipKind,
   TimelineEvent,
 } from "@loreum/types";
 import { Checkbox } from "@loreum/ui/checkbox";
 import { Combobox, type ComboboxOption } from "@loreum/ui/combobox";
 import { Label } from "@loreum/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@loreum/ui/select";
 import { Switch } from "@loreum/ui/switch";
 import { Textarea } from "@loreum/ui/textarea";
 import type { ChartCalendar } from "@/lib/timeline-chart/calendar";
+import { FAMILY_CHOICES, FAMILY_ITEMS } from "@/lib/family-tree/words";
 import { cn } from "@/lib/utils";
 import type { TimelineMode } from "@/lib/timeline-dates";
 import {
@@ -28,6 +45,8 @@ export interface RelationshipDraft extends KnowledgeDraft {
   label: string;
   targetLabel: string;
   kind: RelationshipKind;
+  /** Null leaves what it means for the family tree to the labels. */
+  family: RelationshipFamily | null;
   description: string;
   start: BoundDraft;
   end: BoundDraft;
@@ -103,6 +122,14 @@ export function canBeMembership(
   return types === "CHARACTER ORGANIZATION";
 }
 
+/** Whether a relationship between the two can be in the family tree. */
+export function canBeFamily(
+  source: Pick<RelationshipParty, "type"> | null,
+  target: Pick<RelationshipParty, "type"> | null,
+): boolean {
+  return source?.type === "CHARACTER" && target?.type === "CHARACTER";
+}
+
 /**
  * Whether the draft has a label on each side, which every relationship the
  * dialogs save needs.
@@ -123,6 +150,7 @@ export function relationshipBody(
   | "label"
   | "targetLabel"
   | "kind"
+  | "family"
   | "description"
   | "start"
   | "end"
@@ -133,6 +161,8 @@ export function relationshipBody(
     label: draft.label.trim(),
     targetLabel: draft.targetLabel.trim(),
     kind: draft.kind,
+    // A draft stored before this field existed lacks it.
+    family: draft.family ?? null,
     description: draft.description.trim() || null,
     start: boundInput(draft.start, mode),
     end: boundInput(draft.end, mode),
@@ -153,6 +183,11 @@ export function relationshipBody(
  * a typed one keeps the author's spelling. The pre-fill is plain text, and it
  * changes only while the other side's label is empty or still holds what the
  * fields wrote there, so a label the author chose there is kept.
+ *
+ * Between two characters, "In the family tree" shows what the source is to the
+ * target there. The built-in labels already say it, so choosing another
+ * meaning changes them when the labels are empty or built in. The choice is
+ * stored only beside labels the author wrote.
  *
  * "Same label both ways" hides the other side's field and writes the label
  * to both sides. It starts checked when the two labels match, and the fields
@@ -262,6 +297,38 @@ export function RelationshipFields({
     });
   };
 
+  const showFamily = canBeFamily(source, target) && draft.kind === "general";
+  const labels = {
+    label: draft.label,
+    // Until the other side has a label, the first one says what it is.
+    targetLabel: draft.targetLabel.trim() === "" ? null : draft.targetLabel,
+  };
+  const meaning = familyMeaning({ ...labels, family: draft.family ?? null });
+  const disagreeing =
+    !draft.family && hasFamilyWord(labels) && familyFromLabels(labels) === null;
+
+  const chooseFamily = (chosen: RelationshipFamily) => {
+    if (chosen === (familyFromLabels(labels) ?? "none") && !disagreeing) {
+      onChange({ family: null });
+      return;
+    }
+    const ownLabels = [draft.label, draft.targetLabel].some(
+      (label) =>
+        label.trim() !== "" && !hasFamilyWord({ label, targetLabel: null }),
+    );
+    const builtIn =
+      chosen === "none" || ownLabels
+        ? null
+        : familyLabels(chosen, sourceGender, targetGender);
+    if (builtIn === null) {
+      onChange({ family: chosen });
+      return;
+    }
+    setTargetWritten(true);
+    setSameBothWays(sameLabel(builtIn.label, builtIn.targetLabel));
+    onChange({ family: null, ...builtIn });
+  };
+
   const between =
     source && target
       ? sameBothWays
@@ -354,6 +421,37 @@ export function RelationshipFields({
               {targetHint}
             </p>
           )}
+        </div>
+      )}
+      {showFamily && source && target && (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-family`}>In the family tree</Label>
+          <Select<RelationshipFamily>
+            items={FAMILY_ITEMS}
+            value={meaning ?? "none"}
+            onValueChange={(value) => value && chooseFamily(value)}
+          >
+            <SelectTrigger
+              id={`${id}-family`}
+              className="w-full"
+              aria-describedby={`${id}-family-hint`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {FAMILY_CHOICES.map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p id={`${id}-family-hint`} className="text-xs text-muted-foreground">
+            {disagreeing
+              ? "The two labels name different kinds of family, so the tree leaves this out until you choose. "
+              : `What ${source.name} is to ${target.name}. `}
+            Everyone who can see this relationship can see this too.
+          </p>
         </div>
       )}
       {showMembership && (

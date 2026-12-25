@@ -10,9 +10,11 @@ import {
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
-import type {
-  RelationshipKind,
-  UpdateRelationshipRequest,
+import {
+  RELATIONSHIP_FAMILIES,
+  type RelationshipFamily,
+  type RelationshipKind,
+  type UpdateRelationshipRequest,
 } from "@loreum/types";
 import { EntityNameBoundDto } from "../../entities/dto/entity-name.dto";
 import {
@@ -42,6 +44,16 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @IsOptional()
   @IsIn(["general", "membership"])
   kind?: RelationshipKind;
+
+  @ApiPropertyOptional({
+    enum: RELATIONSHIP_FAMILIES,
+    nullable: true,
+    description:
+      "What the source is to the target in the family tree, between two characters. Null leaves it to the built-in labels; none keeps the relationship out of the tree.",
+  })
+  @IsOptional()
+  @IsIn(RELATIONSHIP_FAMILIES)
+  family?: RelationshipFamily | null;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()

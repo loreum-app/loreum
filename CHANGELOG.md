@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Features
+
+- A family tree draws a character's parents, children, and partners from the world's relationships.
+- A relationship can say what it means in the family tree, for labels of your own.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.

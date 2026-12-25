@@ -35,9 +35,59 @@ export function suggestedPronouns(
   return null;
 }
 
+/** The kinds of parent, and of child, a family relationship can be. */
+export const PARENT_KINDS = [
+  "birth",
+  "adoptive",
+  "step",
+  "foster",
+  "other",
+] as const;
+export type ParentKind = (typeof PARENT_KINDS)[number];
+
+/**
+ * What the source of a relationship is to its target in a family. The API
+ * stores these values in Relationship.family, along with "none".
+ */
+export type FamilyMeaning =
+  | "parent"
+  | "adoptive_parent"
+  | "step_parent"
+  | "foster_parent"
+  | "other_parent"
+  | "child"
+  | "adoptive_child"
+  | "step_child"
+  | "foster_child"
+  | "other_child"
+  | "partner"
+  | "sibling";
+
+const REVERSED: Record<FamilyMeaning, FamilyMeaning> = {
+  parent: "child",
+  adoptive_parent: "adoptive_child",
+  step_parent: "step_child",
+  foster_parent: "foster_child",
+  other_parent: "other_child",
+  child: "parent",
+  adoptive_child: "adoptive_parent",
+  step_child: "step_parent",
+  foster_child: "foster_parent",
+  other_child: "other_parent",
+  partner: "partner",
+  sibling: "sibling",
+};
+
+/** The same family relationship read from the other side. */
+export function reverseFamily(meaning: FamilyMeaning): FamilyMeaning {
+  return REVERSED[meaning];
+}
+
 export interface LabelPair {
   source: Record<GenderColumn, string>;
   target: Record<GenderColumn, string>;
+  /** What the source is to the target, for a pair that means family. */
+  family?: FamilyMeaning;
 }
 
 function words(male: string, female: string, neutral: string) {
@@ -52,6 +102,7 @@ export const LABEL_PAIRS: readonly LabelPair[] = [
   {
     source: words("Father of", "Mother of", "Parent of"),
     target: words("Son of", "Daughter of", "Child of"),
+    family: "parent",
   },
   {
     source: words("Grandfather of", "Grandmother of", "Grandparent of"),
@@ -64,17 +115,52 @@ export const LABEL_PAIRS: readonly LabelPair[] = [
   {
     source: words("Brother of", "Sister of", "Sibling of"),
     target: words("Brother of", "Sister of", "Sibling of"),
+    family: "sibling",
   },
   {
     source: words("Husband of", "Wife of", "Spouse of"),
     target: words("Husband of", "Wife of", "Spouse of"),
+    family: "partner",
+  },
+  {
+    source: oneWord("Partner of"),
+    target: oneWord("Partner of"),
+    family: "partner",
+  },
+  {
+    source: words(
+      "Adoptive father of",
+      "Adoptive mother of",
+      "Adoptive parent of",
+    ),
+    target: words("Adopted son of", "Adopted daughter of", "Adopted child of"),
+    family: "adoptive_parent",
+  },
+  {
+    source: words("Stepfather of", "Stepmother of", "Stepparent of"),
+    target: words("Stepson of", "Stepdaughter of", "Stepchild of"),
+    family: "step_parent",
+  },
+  {
+    source: words("Foster father of", "Foster mother of", "Foster parent of"),
+    target: words("Foster son of", "Foster daughter of", "Foster child of"),
+    family: "foster_parent",
+  },
+  {
+    source: words("Half-brother of", "Half-sister of", "Half-sibling of"),
+    target: words("Half-brother of", "Half-sister of", "Half-sibling of"),
+    family: "sibling",
   },
   { source: oneWord("Master of"), target: oneWord("Apprentice of") },
   { source: oneWord("Mentor of"), target: oneWord("Mentored by") },
   { source: oneWord("Leader of"), target: oneWord("Led by") },
   { source: oneWord("Ruler of"), target: oneWord("Ruled by") },
   { source: oneWord("Member of"), target: oneWord("Has member") },
-  { source: oneWord("Married to"), target: oneWord("Married to") },
+  {
+    source: oneWord("Married to"),
+    target: oneWord("Married to"),
+    family: "partner",
+  },
 ];
 
 const COLUMNS: readonly GenderColumn[] = ["male", "female", "neutral"];
@@ -82,6 +168,87 @@ const COLUMNS: readonly GenderColumn[] = ["male", "female", "neutral"];
 /** Labels compare ignoring case and surrounding spaces. */
 export function sameLabel(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** What someone with this label is to the other side, or null. */
+function meaningOfLabel(label: string): FamilyMeaning | null {
+  const key = label.trim().toLowerCase();
+  return LABEL_MEANINGS.get(key) ?? null;
+}
+
+const LABEL_MEANINGS: ReadonlyMap<string, FamilyMeaning> = new Map(
+  LABEL_PAIRS.flatMap(({ source, target, family }) =>
+    family === undefined
+      ? []
+      : COLUMNS.flatMap((column): [string, FamilyMeaning][] => [
+          [target[column].toLowerCase(), reverseFamily(family)],
+          [source[column].toLowerCase(), family],
+        ]),
+  ),
+);
+
+/**
+ * What a relationship's labels alone say its source is to its target. Only
+ * the pair table's words mean family, and when both sides have a label they
+ * have to agree: "Father of" with "Adopted son of" gives null.
+ */
+export function familyFromLabels(rel: {
+  label: string;
+  targetLabel: string | null;
+}): FamilyMeaning | null {
+  const source = meaningOfLabel(rel.label);
+  if (source === null || rel.targetLabel === null) return source;
+  const target = meaningOfLabel(rel.targetLabel);
+  return target !== null && reverseFamily(target) === source ? source : null;
+}
+
+/** Whether either label is a family word of the pair table. */
+export function hasFamilyWord(rel: {
+  label: string;
+  targetLabel: string | null;
+}): boolean {
+  return (
+    meaningOfLabel(rel.label) !== null ||
+    (rel.targetLabel !== null && meaningOfLabel(rel.targetLabel) !== null)
+  );
+}
+
+/**
+ * What the source of a relationship is to its target in a family: the
+ * meaning its author chose, or else what its labels say. Null when it isn't
+ * a family relationship.
+ */
+export function familyMeaning(rel: {
+  label: string;
+  targetLabel: string | null;
+  family: FamilyMeaning | "none" | null;
+}): FamilyMeaning | null {
+  if (rel.family === "none") return null;
+  return rel.family ?? familyFromLabels(rel);
+}
+
+/** The built-in labels for a family relationship, by each side's gender. */
+export function familyLabels(
+  meaning: FamilyMeaning,
+  sourceGender: string | null,
+  targetGender: string | null,
+): { label: string; targetLabel: string } | null {
+  for (const pair of LABEL_PAIRS) {
+    if (pair.family === undefined) continue;
+    if (pair.family === meaning) {
+      return {
+        label: pair.source[genderColumn(sourceGender)],
+        targetLabel: pair.target[genderColumn(targetGender)],
+      };
+    }
+    if (reverseFamily(pair.family) === meaning) {
+      return {
+        label: pair.target[genderColumn(sourceGender)],
+        targetLabel: pair.source[genderColumn(targetGender)],
+      };
+    }
+  }
+  return null;
 }
 
 /**

@@ -423,26 +423,27 @@ Defines the attribute schema, display icon, and color for an entity type within 
 
 A labeled, directed connection between two entities, with a label for each side and an optional period. The edges in the knowledge graph.
 
-| Field                  | Type                  | Notes                                                                               |
-| ---------------------- | --------------------- | ----------------------------------------------------------------------------------- |
-| `id`                   | String (cuid)         | PK                                                                                  |
-| `projectId`            | String                | FK -> Project                                                                       |
-| `sourceEntityId`       | String                | FK -> Entity                                                                        |
-| `targetEntityId`       | String                | FK -> Entity                                                                        |
-| `label`                | String                | Read from the source side, e.g. "Father of"                                         |
-| `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
-| `kind`                 | RelationshipKind enum | `general` (default) or `membership`, which runs from a character to an organization |
-| `description`          | String? (Text)        |                                                                                     |
-| `metadata`             | Json?                 | Arbitrary extra data                                                                |
-| `startEventId`         | String?               | FK -> TimelineEvent (SetNull on delete). The period's start, when it is an event    |
-| `startDate`            | String?               | The start as a date: ISO in a standard calendar, a label in a custom one            |
-| `startDateValue`       | Float?                | The start's position in a custom calendar                                           |
-| `startDetachedEventId` | String?               | The event the start lost to a delete, so undoing the delete links it again          |
-| `endEventId`           | String?               | FK -> TimelineEvent (SetNull on delete). The period's end, when it is an event      |
-| `endDate`              | String?               | As `startDate`, for the end                                                         |
-| `endDateValue`         | Float?                | As `startDateValue`, for the end                                                    |
-| `endDetachedEventId`   | String?               | As `startDetachedEventId`, for the end                                              |
-| `createdAt`            | DateTime              |                                                                                     |
+| Field                  | Type                     | Notes                                                                               |
+| ---------------------- | ------------------------ | ----------------------------------------------------------------------------------- |
+| `id`                   | String (cuid)            | PK                                                                                  |
+| `projectId`            | String                   | FK -> Project                                                                       |
+| `sourceEntityId`       | String                   | FK -> Entity                                                                        |
+| `targetEntityId`       | String                   | FK -> Entity                                                                        |
+| `label`                | String                   | Read from the source side, e.g. "Father of"                                         |
+| `targetLabel`          | String?                  | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
+| `kind`                 | RelationshipKind enum    | `general` (default) or `membership`, which runs from a character to an organization |
+| `family`               | RelationshipFamily enum? | What the source is to the target in a family; null leaves it to the built-in labels |
+| `description`          | String? (Text)           |                                                                                     |
+| `metadata`             | Json?                    | Arbitrary extra data                                                                |
+| `startEventId`         | String?                  | FK -> TimelineEvent (SetNull on delete). The period's start, when it is an event    |
+| `startDate`            | String?                  | The start as a date: ISO in a standard calendar, a label in a custom one            |
+| `startDateValue`       | Float?                   | The start's position in a custom calendar                                           |
+| `startDetachedEventId` | String?                  | The event the start lost to a delete, so undoing the delete links it again          |
+| `endEventId`           | String?                  | FK -> TimelineEvent (SetNull on delete). The period's end, when it is an event      |
+| `endDate`              | String?                  | As `startDate`, for the end                                                         |
+| `endDateValue`         | Float?                   | As `startDateValue`, for the end                                                    |
+| `endDetachedEventId`   | String?                  | As `startDetachedEventId`, for the end                                              |
+| `createdAt`            | DateTime                 |                                                                                     |
 
 **Indexes:** `[projectId, sourceEntityId]`, `[projectId, targetEntityId]`, `startEventId`, `endEventId`, `[projectId, kind, sourceEntityId, targetEntityId]`
 

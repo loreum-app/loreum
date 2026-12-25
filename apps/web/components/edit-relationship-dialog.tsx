@@ -55,6 +55,7 @@ function savedDraft(relationship: Relationship): RelationshipDraft {
     label: relationship.label,
     targetLabel: relationship.targetLabel ?? "",
     kind: relationship.kind,
+    family: relationship.family,
     description: relationship.description ?? "",
     start: boundDraft(relationship.start),
     end: boundDraft(relationship.end),

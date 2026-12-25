@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  familyFromLabels,
+  familyLabels,
+  familyMeaning,
   genderColumn,
   labelReadsAsPhrase,
   relabelCandidates,
@@ -53,13 +56,14 @@ describe("suggestedPronouns", () => {
 });
 
 describe("LABEL_PAIRS", () => {
-  it("holds the eleven rows of the pair table", () => {
-    assert.equal(LABEL_PAIRS.length, 11);
+  it("holds the sixteen rows of the pair table", () => {
+    assert.equal(LABEL_PAIRS.length, 16);
     assert.deepEqual(LABEL_PAIRS[0], {
       source: { male: "Father of", female: "Mother of", neutral: "Parent of" },
       target: { male: "Son of", female: "Daughter of", neutral: "Child of" },
+      family: "parent",
     });
-    assert.deepEqual(LABEL_PAIRS[5], {
+    assert.deepEqual(LABEL_PAIRS[10], {
       source: { male: "Master of", female: "Master of", neutral: "Master of" },
       target: {
         male: "Apprentice of",
@@ -285,6 +289,87 @@ describe("labelReadsAsPhrase", () => {
         labelReadsAsPhrase("Leader of"),
       ],
       [false, false, true],
+    );
+  });
+});
+
+describe("familyFromLabels", () => {
+  it("reads what the source is to the target from the built-in words", () => {
+    const pairs: [string, string | null][] = [
+      ["Father of", "Daughter of"],
+      ["Son of", "Mother of"],
+      ["adopted child of", "Adoptive parent of"],
+      ["Stepmother of", "Stepson of"],
+      ["Foster father of", "Foster child of"],
+      ["Husband of", "Wife of"],
+      ["Married to", "Married to"],
+      ["Partner of", "Partner of"],
+      ["Half-sister of", "Half-brother of"],
+      ["Sister of", "Brother of"],
+      ["Mother of", null],
+    ];
+    assert.deepEqual(
+      pairs.map(([label, targetLabel]) =>
+        familyFromLabels({ label, targetLabel }),
+      ),
+      [
+        "parent",
+        "child",
+        "adoptive_child",
+        "step_parent",
+        "foster_parent",
+        "partner",
+        "partner",
+        "partner",
+        "sibling",
+        "sibling",
+        "parent",
+      ],
+    );
+  });
+  it("says nothing for words of its own, other pairs, and sides that disagree", () => {
+    const pairs: [string, string][] = [
+      ["Sworn father of", "Sworn son of"],
+      ["Father of", "Adopted son of"],
+      ["Father of", "Father of"],
+      ["Father of", "Betrayed by"],
+      ["Mentor of", "Mentored by"],
+      ["Grandfather of", "Grandson of"],
+    ];
+    assert.deepEqual(
+      pairs.map(([label, targetLabel]) =>
+        familyFromLabels({ label, targetLabel }),
+      ),
+      [null, null, null, null, null, null],
+    );
+  });
+});
+
+describe("familyMeaning", () => {
+  it("puts the author's choice before the labels", () => {
+    const labels = { label: "Father of", targetLabel: "Son of" };
+    assert.deepEqual(
+      [null, "none" as const, "adoptive_parent" as const].map((family) =>
+        familyMeaning({ ...labels, family }),
+      ),
+      ["parent", null, "adoptive_parent"],
+    );
+  });
+});
+
+describe("familyLabels", () => {
+  it("gives each side the word for its gender, and nothing without a built-in pair", () => {
+    assert.deepEqual(
+      [
+        familyLabels("child", "Male", "Female"),
+        familyLabels("partner", "Male", null),
+        familyLabels("other_parent", null, null),
+      ],
+      [
+        { label: "Son of", targetLabel: "Mother of" },
+        { label: "Husband of", targetLabel: "Spouse of" },
+        null,
+      ],
     );
   });
 });

@@ -8,9 +8,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Network, Plus } from "lucide-react";
+import Link from "next/link";
+import { Network, Plus, Users } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload, Relationship } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
@@ -25,8 +26,10 @@ import {
 import { LoadFailure } from "@/components/load-failure";
 import { RelationshipList } from "@/components/relationships/relationship-list";
 import { api, ApiError } from "@/lib/api";
+import { familyTreePath } from "@/lib/family-tree/graph";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { entityPath } from "@/lib/references";
+import { cn } from "@/lib/utils";
 import { useRouteParams } from "@/lib/use-route-params";
 import { useWorldReadOnly } from "@/lib/project-context";
 
@@ -258,6 +261,16 @@ export default function RelationshipsPage() {
   );
   const toolbar = (
     <>
+      <Link
+        href={familyTreePath(`/projects/${slug}`)}
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "pointer-coarse:h-11",
+        )}
+      >
+        <Users />
+        <span className="max-sm:sr-only">Family tree</span>
+      </Link>
       <GalaxyViewToggle view={view} onChange={writeAddressView} />
       {newRelationship}
     </>

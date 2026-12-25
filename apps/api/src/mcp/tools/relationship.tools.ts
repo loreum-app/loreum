@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RELATIONSHIP_FAMILIES } from "@loreum/types";
 import { RelationshipsService } from "../../relationships/relationships.service";
 import { CreateRelationshipDto } from "../../relationships/dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
@@ -21,6 +22,14 @@ const kindArg = z
     "membership for a character's membership in an organization (source the character, target the organization); general, the default, for everything else",
   );
 
+const familyArg = z
+  .enum(RELATIONSHIP_FAMILIES)
+  .nullable()
+  .optional()
+  .describe(
+    "What the source is to the target in the family tree, between two characters: parent, child, and their adoptive, step, foster, and other kinds (other is for a maker, a clone's original, or a guardian), partner, or sibling. Leave it out when the labels are the usual words ('Father of' and 'Son of', 'Married to'), which are understood without it. Set it when they are other words, 'none' to keep the relationship out of the tree, and null to leave it to the labels again. Everyone who sees the relationship sees this too",
+  );
+
 // Label lengths are checked by the service, which counts the trimmed text and
 // accepts an unchanged stored label longer than the limit.
 const TARGET_LABEL_TEXT =
@@ -39,7 +48,7 @@ export function registerRelationshipTools(
     {
       title: "List relationships",
       description:
-        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
+        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), family (the author's choice of what the source is to the target in the family tree, null when it is left to the labels), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
@@ -73,6 +82,7 @@ export function registerRelationshipTools(
         // as to REST; the deprecated bidirectional can stand in for it.
         targetLabel: z.string().optional().describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
+        family: familyArg,
         description: z.string().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),
@@ -89,12 +99,14 @@ export function registerRelationshipTools(
         secret: secretArg,
       }),
     },
-    async (input) =>
-      relationships.create(
+    async (input) => {
+      const { relationship } = await relationships.create(
         ctx.projectId,
         input as CreateRelationshipDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return relationship;
+    },
   );
 
   reg.operation(
@@ -118,6 +130,7 @@ export function registerRelationshipTools(
           .optional()
           .describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
+        family: familyArg,
         description: z.string().nullable().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),

@@ -2,6 +2,28 @@ import type { EntityNameBound } from "../entities/types";
 
 export type RelationshipKind = "general" | "membership";
 
+/**
+ * What a relationship's source is to its target in the family tree, when an
+ * author chose it. "none" keeps a relationship out of the tree whatever its
+ * labels say.
+ */
+export const RELATIONSHIP_FAMILIES = [
+  "parent",
+  "adoptive_parent",
+  "step_parent",
+  "foster_parent",
+  "other_parent",
+  "child",
+  "adoptive_child",
+  "step_child",
+  "foster_child",
+  "other_child",
+  "partner",
+  "sibling",
+  "none",
+] as const;
+export type RelationshipFamily = (typeof RELATIONSHIP_FAMILIES)[number];
+
 /** One end of a relationship's period, shaped like an other name's. */
 export interface RelationshipBound extends EntityNameBound {
   /** True when the end's event was deleted; the date is the one it kept. */
@@ -63,6 +85,12 @@ export interface RelationshipCore {
    * `targetLabel`.
    */
   bidirectional: boolean;
+  /**
+   * The author's choice of what the source is to the target in the family
+   * tree. Null leaves it to the labels: see familyMeaning in
+   * @loreum/references.
+   */
+  family: RelationshipFamily | null;
   description: string | null;
   /** Null when the relationship is open at the start. */
   start: RelationshipBound | null;

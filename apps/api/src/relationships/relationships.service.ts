@@ -18,6 +18,7 @@ import {
 import { AuditContext } from "../audit/audit.types";
 import { EntitiesService } from "../entities/entities.service";
 import { CreateRelationshipDto } from "./dto/create-relationship.dto";
+import type { SetRelationshipFamiliesDto } from "./dto/set-relationship-families.dto";
 import { UpdateRelationshipDto } from "./dto/update-relationship.dto";
 import {
   loadRelationships,
@@ -26,6 +27,7 @@ import {
   type RelationshipRow,
 } from "./relationship-view";
 import {
+  assertFamilyFits,
   assertKindFits,
   assertNoMembershipOverlap,
   MAX_LABEL_LENGTH,
@@ -45,11 +47,12 @@ export class RelationshipsService {
     private entitiesService: EntitiesService,
   ) {}
 
+  /** Also returns the history entry that undoes it. */
   async create(
     projectId: string,
     dto: CreateRelationshipDto,
     audit?: AuditContext,
-  ) {
+  ): Promise<{ relationship: Relationship; historyEntryId: string | null }> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const source = await this.entitiesService.findBySlug(
         projectId,
@@ -64,6 +67,7 @@ export class RelationshipsService {
 
       const kind = dto.kind ?? "general";
       assertKindFits(kind, source, target);
+      assertFamilyFits(dto.family, kind, source, target);
       const { label, targetLabel } = prepareLabels(dto);
       const bounds = await prepareBounds(tx, projectId, label, dto, null);
       if (kind === "membership") {
@@ -86,6 +90,7 @@ export class RelationshipsService {
           kind,
           label,
           targetLabel,
+          family: dto.family,
           description: dto.description,
           secret: secretFlag(this.config, dto.secret),
           ...(dto.metadata && {
@@ -111,7 +116,10 @@ export class RelationshipsService {
         targetId: created.id,
       });
 
-      return this.workspaceView(tx, projectId, created);
+      return {
+        relationship: await this.workspaceView(tx, projectId, created),
+        historyEntryId: ledger.entryIdFor("Relationship", created.id) ?? null,
+      };
     });
   }
 
@@ -215,6 +223,16 @@ export class RelationshipsService {
         relationship,
       );
       const kind = dto.kind ?? relationship.kind;
+      const family =
+        dto.family === undefined ? relationship.family : dto.family;
+      if (dto.family !== undefined || dto.kind !== undefined) {
+        assertFamilyFits(
+          family,
+          kind,
+          relationship.sourceEntity,
+          relationship.targetEntity,
+        );
+      }
       const membershipChanged =
         dto.kind !== undefined ||
         dto.start !== undefined ||
@@ -243,6 +261,7 @@ export class RelationshipsService {
         ...bounds.columns,
       };
       if (dto.kind !== undefined) data.kind = dto.kind;
+      if (dto.family !== undefined) data.family = dto.family;
       if (dto.description !== undefined) data.description = dto.description;
       if (dto.secret !== undefined) {
         data.secret = secretFlag(this.config, dto.secret);
@@ -274,6 +293,38 @@ export class RelationshipsService {
 
       return this.workspaceView(tx, projectId, updated);
     });
+  }
+
+  /**
+   * Sets what several relationships mean for the family tree, as one entry in
+   * the world's history. Nothing is saved when one of them can't be family.
+   */
+  async setFamilies(
+    projectId: string,
+    changes: SetRelationshipFamiliesDto["changes"],
+    audit: AuditContext,
+  ): Promise<{
+    relationships: Relationship[];
+    historyEntryId: string | null;
+  }> {
+    if (new Set(changes.map(({ id }) => id)).size !== changes.length) {
+      throw new BadRequestException("List each relationship once.");
+    }
+    // In id order, the order undo locks them in.
+    const ordered = [...changes].sort((a, b) => (a.id < b.id ? -1 : 1));
+    const { result, historyEntryId } = await this.auditLedger.batch(
+      projectId,
+      audit,
+      async () => {
+        const updated: Relationship[] = [];
+        for (const { id, family } of ordered) {
+          updated.push(await this.update(projectId, id, { family }, audit));
+        }
+        return updated;
+      },
+      { lockRenames: false },
+    );
+    return { relationships: result, historyEntryId };
   }
 
   async delete(projectId: string, id: string, audit?: AuditContext) {
@@ -330,7 +381,7 @@ export class RelationshipsService {
         `The role is longer than ${MAX_LABEL_LENGTH} characters.`,
       );
     }
-    return this.create(
+    const { relationship } = await this.create(
       projectId,
       {
         sourceEntitySlug: input.characterSlug,
@@ -343,6 +394,7 @@ export class RelationshipsService {
       },
       audit,
     );
+    return relationship;
   }
 
   /**

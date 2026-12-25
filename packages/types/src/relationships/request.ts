@@ -1,6 +1,6 @@
 import type { EntityNameBoundInput } from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
-import type { RelationshipKind } from "./types";
+import type { RelationshipFamily, RelationshipKind } from "./types";
 
 export interface CreateRelationshipRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
@@ -14,6 +14,8 @@ export interface CreateRelationshipRequest {
    */
   targetLabel?: string | null;
   kind?: RelationshipKind;
+  /** Between two characters only. Null leaves it to the labels. */
+  family?: RelationshipFamily | null;
   description?: string | null;
   metadata?: Record<string, any>;
   /** Deprecated: true sets `targetLabel` to `label` when it is not given. */
@@ -34,6 +36,8 @@ export interface UpdateRelationshipRequest {
    */
   targetLabel?: string | null;
   kind?: RelationshipKind;
+  /** Between two characters only. Null leaves it to the labels. */
+  family?: RelationshipFamily | null;
   description?: string | null;
   metadata?: Record<string, any>;
   /** Deprecated: true sets `targetLabel` to `label` when it is not given. */
@@ -43,6 +47,14 @@ export interface UpdateRelationshipRequest {
   /** Who knows it, saved with it; authors only. */
   knowledge?: RecordKnowledgeChange;
 }
+
+/** Sets what several relationships mean for the family tree at once. */
+export interface SetRelationshipFamiliesRequest {
+  changes: { id: string; family: RelationshipFamily | null }[];
+}
+
+/** How many relationships one SetRelationshipFamiliesRequest can change. */
+export const MAX_FAMILY_CHANGES = 100;
 
 export interface RelationshipFilterParams {
   entity?: string;

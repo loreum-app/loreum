@@ -11,6 +11,7 @@ export * from "./tags";
 export * from "./storyboard";
 export * from "./search";
 export * from "./galaxy";
+export * from "./family-tree";
 export * from "./notifications";
 export * from "./style-guide";
 export * from "./references";

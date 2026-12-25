@@ -157,6 +157,7 @@ describe("Relationships (integration)", () => {
       label: "Mentor of",
       targetLabel: "Mentored by",
       bidirectional: false,
+      family: null,
       secret: false,
       description: null,
       metadata: null,

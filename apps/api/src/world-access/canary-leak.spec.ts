@@ -299,6 +299,28 @@ describe("Canary leak test (integration)", () => {
       targetLabel: "Known by",
       description: `${CANARY} obsidian link to a secret entity`,
     });
+    // A family with a visible sibling known by an earlier name, a secret
+    // parent, and a secret parenthood between two visible characters.
+    const family = (source: string, target: string, body: object) =>
+      post("/relationships", {
+        sourceEntitySlug: source,
+        targetEntitySlug: target,
+        ...body,
+      });
+    await family(kael.slug, later.slug, {
+      label: "Brother of",
+      targetLabel: "Brother of",
+    });
+    await family(ally.slug, kael.slug, {
+      label: "Mother of",
+      targetLabel: "Son of",
+    });
+    await family(vela.slug, kael.slug, {
+      label: `${CANARY} raised`,
+      targetLabel: `${CANARY} raised by`,
+      family: "adoptive_parent",
+      secret: true,
+    });
 
     // Timeline: a secret era and event, and an event after the cutoff.
     const era = await prisma.era.create({
@@ -1185,6 +1207,22 @@ describe("Canary leak test (integration)", () => {
     });
   });
 
+  it("draws the family of a player and of the public from what they may see", async () => {
+    const tree = async (session: Session | null, path: string) => {
+      const { body } = await as(session, "get", path).expect(200);
+      return {
+        people: body.people.map((person: { name: string }) => person.name),
+        ties: body.ties.map((tie: { label: string }) => tie.label),
+      };
+    };
+    const seen = { people: ["Early Name", "Kael Storm"], ties: ["Brother of"] };
+
+    expect(await tree(player, `/v1/projects/${slug}/family-tree`)).toEqual(
+      seen,
+    );
+    expect(await tree(null, `/v1/worlds/${slug}/family-tree`)).toEqual(seen);
+  });
+
   it("shows a section revealed to a character to its player alone, however they connect", async () => {
     const page = `/v1/projects/${slug}/entities/vela`;
     const search = `/v1/projects/${slug}/search?q=${SECTION_WORD}`;
@@ -1380,6 +1418,7 @@ describe("Canary leak test (integration)", () => {
 
     expect(laterLinks.body).toEqual([]);
     expect(earlyLinks.body.map((r: { label: string }) => r.label)).toEqual([
+      "Brother of",
       "Trusts",
     ]);
     expect(byElderName.status).toBe(404);

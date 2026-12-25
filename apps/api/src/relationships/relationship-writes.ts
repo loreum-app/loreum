@@ -3,6 +3,7 @@ import { periodsOverlap, type Period } from "@loreum/references";
 import type {
   EntityNameBoundInput,
   RelabelInput,
+  RelationshipFamily,
   RelationshipKind,
 } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
@@ -352,6 +353,25 @@ export function assertKindFits(
   ) {
     throw new BadRequestException(
       "A membership runs from a character to an organization.",
+    );
+  }
+}
+
+/** Refuses a family meaning on a relationship that isn't between characters. */
+export function assertFamilyFits(
+  family: RelationshipFamily | null | undefined,
+  kind: RelationshipKind,
+  source: { type: EntityType },
+  target: { type: EntityType },
+): void {
+  if (!family) return;
+  if (
+    kind !== "general" ||
+    source.type !== "CHARACTER" ||
+    target.type !== "CHARACTER"
+  ) {
+    throw new BadRequestException(
+      "Only a relationship between two characters can be in the family tree.",
     );
   }
 }

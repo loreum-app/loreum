@@ -79,6 +79,7 @@ function relationship(
     kind: "general",
     targetLabel: null,
     bidirectional: false,
+    family: null,
     description: null,
     start: null,
     end: null,

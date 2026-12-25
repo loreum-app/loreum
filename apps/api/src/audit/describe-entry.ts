@@ -188,6 +188,21 @@ const RELATIONSHIP_KIND: Options = {
   general: "General",
   membership: "Membership",
 };
+const RELATIONSHIP_FAMILY: Options = {
+  parent: "Parent",
+  adoptive_parent: "Adoptive parent",
+  step_parent: "Stepparent",
+  foster_parent: "Foster parent",
+  other_parent: "Other parent",
+  child: "Child",
+  adoptive_child: "Adopted child",
+  step_child: "Stepchild",
+  foster_child: "Foster child",
+  other_child: "Other child",
+  partner: "Partner",
+  sibling: "Sibling",
+  none: "Not family",
+};
 const QUEST_STATUS: Options = {
   PLANNED: "Planned",
   ACTIVE: "Active",
@@ -309,6 +324,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     knownBy: KNOWN_BY,
     kind: short("Kind", RELATIONSHIP_KIND),
     targetLabel: short("Label (other side)"),
+    family: short("Family tree", RELATIONSHIP_FAMILY),
     period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.
     bidirectional: { type: "boolean", label: "Two-way" },

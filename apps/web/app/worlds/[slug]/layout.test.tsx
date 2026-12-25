@@ -78,9 +78,9 @@ describe("the wiki's world layout", () => {
     expect(markup).toBe('<div data-article-grid=""><p>article</p></div>');
   });
 
-  // The relationship map fills the page below the wiki header, so it is the
-  // one wiki page outside the article grid's route group.
-  it("puts every wiki page except the relationship map and maps in the article grid", () => {
+  // The relationship map, the family tree, and a map fill the page below the
+  // wiki header, so they are outside the article grid's route group.
+  it("puts every wiki page except the relationship pages and maps in the article grid", () => {
     expect(wikiPageFiles()).toEqual([
       "(article)/entities/[entitySlug]/page.tsx",
       "(article)/entities/page.tsx",
@@ -93,6 +93,7 @@ describe("the wiki's world layout", () => {
       "(article)/storyboard/works/[workSlug]/page.tsx",
       "(article)/timeline/page.tsx",
       "maps/[mapSlug]/page.tsx",
+      "relationships/family/page.tsx",
       "relationships/page.tsx",
     ]);
   });

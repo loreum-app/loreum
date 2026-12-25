@@ -5,6 +5,7 @@ import type {
   WikiOverview,
   WikiRelationship,
 } from "@loreum/types";
+import { isFamilyTie } from "@/lib/family-tree/graph";
 import { wikiGet } from "@/lib/wiki-api";
 import { WikiPageHeader } from "@/components/wiki/parts";
 import { WikiGalaxyView } from "@/components/wiki/wiki-galaxy-view";
@@ -59,6 +60,13 @@ export default async function RelationshipsPage({ params }: Props) {
     <WikiGalaxyView
       payload={payload === "unavailable" ? null : payload}
       worldSlug={slug}
+      hasFamilies={relationships.some((rel) =>
+        isFamilyTie({
+          ...rel,
+          sourceType: rel.sourceEntity.type,
+          targetType: rel.targetEntity.type,
+        }),
+      )}
       list={
         <>
           <WikiPageHeader
