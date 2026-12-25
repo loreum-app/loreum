@@ -422,13 +422,17 @@ export class PublicWikiService {
           builtInLooks.find((look) => look.entityType === type)?.color ?? null,
         count: countFor(type),
       })),
-      ...itemTypes.map((itemType) => ({
-        type: "ITEM" as EntityType,
-        label: itemType.name,
-        itemTypeSlug: itemType.slug,
-        color: itemType.color,
-        count: itemType._count.items,
-      })),
+      // Without the types whose items are all hidden: a type's name could
+      // describe them.
+      ...itemTypes
+        .filter((itemType) => itemType._count.items > 0)
+        .map((itemType) => ({
+          type: "ITEM" as EntityType,
+          label: itemType.name,
+          itemTypeSlug: itemType.slug,
+          color: itemType.color,
+          count: itemType._count.items,
+        })),
       ...(untypedItems > 0
         ? [
             {
@@ -843,11 +847,23 @@ export class PublicWikiService {
       }));
   }
 
-  /** The categories that order a public world's lore index. */
+  /**
+   * The categories that order a public world's lore index: those that hold
+   * an article the wiki shows. The name of another could describe the
+   * articles hidden in it.
+   */
   async listLoreCategories(slug: string) {
     const project = await this.projects.findPublicBySlug(slug);
+    const cutoff = await loadHiddenForReader(
+      this.prisma,
+      project.id,
+      PUBLIC_READER,
+    );
     return this.prisma.loreCategory.findMany({
-      where: { projectId: project.id },
+      where: {
+        projectId: project.id,
+        articles: { some: { id: { notIn: [...(cutoff?.lore ?? [])] } } },
+      },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: { id: true, name: true, sortOrder: true },
     });

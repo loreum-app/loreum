@@ -1,3 +1,4 @@
+import { shownTagWhere } from "../tags/tags.service";
 import { statusCalendarOf } from "../entities/entity-statuses";
 import { momentView } from "../knowledge/moment-view";
 import { storedPlayersNow } from "../world-access/world-knowledge";
@@ -242,7 +243,9 @@ export class ProjectsService {
         ? this.prisma.plotline.count({ where: { projectId } })
         : 0,
       storyboardShown ? this.prisma.work.count({ where: { projectId } }) : 0,
-      this.prisma.tag.count({ where: { projectId } }),
+      this.prisma.tag.count({
+        where: { projectId, ...shownTagWhere(reader) },
+      }),
       this.prisma.quest.count({
         where: { projectId, ...reader.where.quest() },
       }),

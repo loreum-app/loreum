@@ -294,11 +294,14 @@ describe("Canary leak test (integration)", () => {
     await post("/lore", {
       title: "Harbor Tales",
       content: "Sailors whisper of [[Hidden Ally]].",
+      category: "Legends",
     });
+    // In a category that holds no other article.
     const secretLore = await post("/lore", {
       title: "Zqxcanary Lore",
       content: `${CANARY} obsidian lore content`,
       secret: true,
+      category: "Zqxcanary Dossiers",
     });
     const secretBond = await post("/relationships", {
       sourceEntitySlug: kael.slug,
@@ -710,8 +713,19 @@ describe("Canary leak test (integration)", () => {
       summary: `${CANARY} obsidian hideout`,
       secret: true,
     });
+    // On a layer of its own, which is not secret itself.
+    const hideoutLayer = await prisma.mapLayer.create({
+      data: { projectId, mapId: map.id, name: "Zqxcanary Layer", sortOrder: 9 },
+    });
     await prisma.mapPlacement.create({
-      data: { projectId, mapId: map.id, entityId: hideout.id, x: 1, y: 1 },
+      data: {
+        projectId,
+        mapId: map.id,
+        entityId: hideout.id,
+        layerId: hideoutLayer.id,
+        x: 1,
+        y: 1,
+      },
     });
     // And a pin on a place everyone sees, so counts differ by reader.
     const dock = await entity({ type: "LOCATION", name: "Saltmere Dock" });
@@ -727,7 +741,9 @@ describe("Canary leak test (integration)", () => {
       name: "Zqxcanary Smugglers",
       secret: true,
     });
-    const layerId = (layers.body as { id: string }[])[0]!.id;
+    const layerId = (layers.body as { id: string; name: string }[]).find(
+      (layer) => layer.name === "Zqxcanary Smugglers",
+    )!.id;
     const pin = (place: string, body: object) =>
       as(owner, "put", `${world}${onMap}/pins/${place}`)
         .send({ x: 0.3, y: 0.3, ...body })
@@ -787,6 +803,14 @@ describe("Canary leak test (integration)", () => {
         ],
       })
       .expect(200);
+    // A custom type only a secret record has, which no sheet links to.
+    const relics = await post("/entity-types", { name: "Zqxcanary Relics" });
+    await post("/entities", {
+      type: "ITEM",
+      name: "Zqxcanary Crown",
+      secret: true,
+      item: { itemTypeId: relics.body.id },
+    });
     // A tag only a secret record uses.
     await entity({
       name: "Zqxcanary Tagged",
@@ -1586,6 +1610,63 @@ describe("Canary leak test (integration)", () => {
       player: [["harbor-map", 2]],
       public: [["harbor-map", 2]],
     });
+  });
+
+  it("lists for the player and the public only the categories and custom types a record they see uses", async () => {
+    const names = async (session: Session | null, path: string) => {
+      const res = await as(session, "get", path).expect(200);
+      return (res.body as { name: string }[]).map(({ name }) => name);
+    };
+    const overview = await as(null, "get", `/v1/worlds/${slug}`).expect(200);
+    const summary = await as(
+      player,
+      "get",
+      `/v1/projects/${slug}/summary`,
+    ).expect(200);
+
+    expect({
+      ownerCategories: await names(
+        owner,
+        `/v1/projects/${slug}/lore-categories`,
+      ),
+      playerCategories: await names(
+        player,
+        `/v1/projects/${slug}/lore-categories`,
+      ),
+      publicCategories: await names(null, `/v1/worlds/${slug}/lore-categories`),
+      ownerTypes: await names(owner, `/v1/projects/${slug}/entity-types`),
+      // Weapons has only a secret item, and the character sheet's Weapon
+      // field links to it.
+      playerTypes: await names(player, `/v1/projects/${slug}/entity-types`),
+      publicTypes: (
+        overview.body.types as { label: string; itemTypeSlug: string | null }[]
+      )
+        .filter((type) => type.itemTypeSlug !== null)
+        .map((type) => type.label),
+      playerTagCount: summary.body.counts.tags,
+    }).toEqual({
+      ownerCategories: ["Legends", "Zqxcanary Dossiers"],
+      playerCategories: ["Legends"],
+      publicCategories: ["Legends"],
+      ownerTypes: ["Creatures", "Weapons", "Zqxcanary Relics"],
+      playerTypes: ["Creatures", "Weapons"],
+      publicTypes: ["Creatures"],
+      playerTagCount: 0,
+    });
+  });
+
+  it("answers the player for a custom type they don't see as for one that doesn't exist", async () => {
+    const read = async (typeSlug: string) => {
+      const res = await as(
+        player,
+        "get",
+        `/v1/projects/${slug}/entity-types/${typeSlug}`,
+      );
+      return [res.status, res.body.message];
+    };
+
+    expect(await read("zqxcanary-relics")).toEqual(await read("no-such-type"));
+    expect(await read("zqxcanary-relics")).toEqual([404, "Not found"]);
   });
 
   it("shows the player the open part of a shown quest without its secret giver", async () => {
