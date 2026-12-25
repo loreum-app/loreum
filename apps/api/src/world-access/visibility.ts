@@ -627,19 +627,27 @@ function forgetFailed(projectId: string, world: CachedWorld): void {
   if (cachedWorlds.get(projectId) === world) cachedWorlds.delete(projectId);
 }
 
-/** What a reader may not see, from the world's shared copy. */
+/**
+ * What a reader may not see, from the world's shared copy, or with
+ * `uncached` as `db` sees the world now.
+ */
 async function readerHiding(
   db: Tx,
   projectId: string,
   options: LoadReaderOptions,
+  uncached = false,
 ): Promise<ReaderHiding> {
-  const world = await cachedWorld(db, projectId);
+  const world: CachedWorld = uncached
+    ? { hiding: loadWorldHiding(db, projectId), knowledge: null }
+    : await cachedWorld(db, projectId);
   if (options.audience !== "player") {
     return hiddenFor(await world.hiding, options, NOTHING_LIFTED);
   }
   if (!world.knowledge) {
     world.knowledge = loadWorldKnowledge(db, projectId);
-    world.knowledge.catch(() => forgetFailed(projectId, world));
+    if (!uncached) {
+      world.knowledge.catch(() => forgetFailed(projectId, world));
+    }
   }
   const [hiding, knowledge] = await Promise.all([
     world.hiding,
@@ -861,6 +869,8 @@ export class Visibility {
     readonly granted: ReadonlySet<string> = NOTHING_LIFTED,
     /** Reads sections for a loaded player; null for everyone else. */
     private readonly readSections: ReadSections | null = null,
+    /** Loads this reader's visibility again; null unless it was loaded. */
+    private readonly reload: ((db: Tx) => Promise<Visibility>) | null = null,
   ) {
     const all = new Set<string>();
     if (hidden) {
@@ -899,12 +909,14 @@ export class Visibility {
     db: Tx,
     projectId: string,
     options: LoadReaderOptions,
+    { uncached = false }: { uncached?: boolean } = {},
   ): Promise<Visibility> {
     const own = options.ownCharacterIds ?? [];
     const { hidden, revealed, granted } = await readerHiding(
       db,
       projectId,
       options,
+      uncached,
     );
     const records = Visibility.of(options.audience, hidden, own);
     const reader = {
@@ -925,7 +937,21 @@ export class Visibility {
         ? (ids, mentioning, tx = db) =>
             readableSections(tx, reader, ids, mentioning)
         : null,
+      (now) => Visibility.load(now, projectId, options, { uncached: true }),
     );
+  }
+
+  /**
+   * This reader's visibility as `db` sees the world now, read past the
+   * shared cache. The answer to a reader's own write is built and redacted
+   * with it: the visibility loaded before the write still holds what the
+   * write changed, such as a name whose hidden end the reader replaced.
+   * Loaded inside a transaction, it reads sections through that transaction
+   * unless given another, so it is used within it. Authors, who see
+   * everything, get the same visibility back.
+   */
+  refreshed(db: Tx): Promise<Visibility> {
+    return this.reload ? this.reload(db) : Promise.resolve(this);
   }
 
   /** Whether this reader sees less than everything. */

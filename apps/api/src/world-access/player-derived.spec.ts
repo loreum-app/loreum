@@ -1710,6 +1710,104 @@ describe("What players can derive (integration)", () => {
       expect(stored.endDate).toBe("1650-01-01");
     });
 
+    describe.each([
+      {
+        calendar: "standard",
+        world: { publicUntilDate: "1500-01-01" },
+        start: { startDate: "1400-01-01" },
+        hiddenEnd: { endDate: "1650-01-01" },
+        end: { date: "1450-01-01" },
+        saved: "1450-01-01",
+      },
+      {
+        calendar: "custom",
+        world: {
+          timelineMode: "custom",
+          publicUntilDate: null,
+          publicUntilValue: 1500,
+        },
+        start: { startDate: "1400", startDateValue: 1400 },
+        hiddenEnd: { endDate: "1650", endDateValue: 1650 },
+        end: { dateValue: 1450 },
+        saved: 1450,
+      },
+    ])(
+      "the answer to a player's save, in a $calendar calendar",
+      ({ calendar, world: settings, start, hiddenEnd, end, saved }) => {
+        type Named = {
+          name: string;
+          end: { date: string; dateValue: number | null } | null;
+        };
+        /** Each name with where it ends, as the reader is told. */
+        const ends = (names: Named[]) =>
+          names.map((name) => [
+            name.name,
+            name.end &&
+              (calendar === "custom" ? name.end.dateValue : name.end.date),
+          ]);
+        /** Hid, whose end the cutoff hides, and Open, which has no end. */
+        const hidAndOpen = async () => {
+          await prisma.project.update({
+            where: { id: projectId },
+            data: settings,
+          });
+          const name = (name: string, position: number, more: object) =>
+            prisma.entityName.create({
+              data: {
+                entityId: kaelId,
+                name,
+                slug: name.toLowerCase(),
+                position,
+                ...start,
+                ...more,
+              },
+            });
+          const hid = await name("Hid", 0, hiddenEnd);
+          const open = await name("Open", 1, {});
+          return {
+            update: [
+              { id: hid.id, end },
+              { id: open.id, end },
+            ],
+          };
+        };
+        const bothEnded = [
+          ["Hid", saved],
+          ["Open", saved],
+        ];
+
+        it("shows the end they set on a name whose end was hidden as on one without an end", async () => {
+          const namesPatch = await hidAndOpen();
+
+          const answer = await as(player, "patch", world("/entities/kael"))
+            .send({ namesPatch })
+            .expect(200);
+          const read = await as(player, "get", world("/entities/kael")).expect(
+            200,
+          );
+
+          expect(ends(answer.body.names)).toEqual(bothEnded);
+          expect(ends(read.body.names)).toEqual(bothEnded);
+        });
+
+        it("shows the same through MCP", async () => {
+          const namesPatch = await hidAndOpen();
+          const client = await mcp(player);
+
+          const answer = await client.run<{ names: Named[] }>("update_entity", {
+            entitySlug: "kael",
+            namesPatch,
+          });
+          const read = await client.run<{ names: Named[] }>("get_entity", {
+            entitySlug: "kael",
+          });
+
+          expect(ends(answer.data.names)).toEqual(bothEnded);
+          expect(ends(read.data.names)).toEqual(bothEnded);
+        });
+      },
+    );
+
     it("show a player whole years where the cutoff falls inside a year", async () => {
       await prisma.project.update({
         where: { id: projectId },

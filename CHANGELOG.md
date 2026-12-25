@@ -6,6 +6,7 @@
 
 - A player's saves and world settings no longer hint at what the story cutoff hides, and their timeline draws an era that runs past the cutoff up to it.
 - Lore categories, custom types, and map layers that hold only hidden records are left out for players and wiki readers.
+- The answer to a player's save shows their character as the next read does.
 
 ## [0.16.4] - 2026-12-24
 

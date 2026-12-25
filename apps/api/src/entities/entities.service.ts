@@ -1240,7 +1240,8 @@ export class EntitiesService {
           where: { id },
           include: hubInclude,
         }),
-        writer,
+        // As the writer reads the saved rows.
+        await writer.refreshed(tx),
       );
     });
   }
