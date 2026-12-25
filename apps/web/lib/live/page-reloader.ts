@@ -9,6 +9,8 @@ export interface ReloadedPage<T> {
   load: () => Promise<T>;
   /** Shows what was read. Not called when nothing is different. */
   show: (next: T) => void;
+  /** Whether it shows texts that are written together, or their word counts. */
+  showsTexts: boolean;
   /** While true, such as during a drag, the page isn't replaced. */
   hold: boolean;
 }
@@ -55,6 +57,22 @@ export class PageReloader<T> {
     this.due = true;
     this.failures = 0;
     return this.resume();
+  }
+
+  /**
+   * The same when only texts of other records changed, by their ids: a page
+   * that shows none of them isn't read again. While a read is due or running,
+   * what the page will show isn't known yet.
+   */
+  textsChanged(ids: readonly string[]): Promise<void> {
+    const { shown, showsTexts } = this.page();
+    if (!this.due && !this.running) {
+      if (!showsTexts) return Promise.resolve();
+      const loaded = JSON.stringify(shown);
+      if (shown !== null && !ids.some((id) => loaded.includes(`"${id}"`)))
+        return Promise.resolve();
+    }
+    return this.changed();
   }
 
   /** Reads what is due, if anything is. */

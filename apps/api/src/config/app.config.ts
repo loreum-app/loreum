@@ -368,8 +368,9 @@ export class AppConfig {
   }
 
   /**
-   * Prefix of every BullMQ key (BULLMQ_PREFIX). The default is BullMQ's own,
-   * "bull", so existing queues keep their keys. Loreum processes that share a
+   * Prefix of every BullMQ key (BULLMQ_PREFIX), and of the channels on which
+   * API processes talk to each other. The default is BullMQ's own, "bull", so
+   * existing queues keep their keys. Loreum processes that share a
    * Redis server keep separate queues only with different prefixes: a test
    * run or a review API must not run another process's jobs.
    */

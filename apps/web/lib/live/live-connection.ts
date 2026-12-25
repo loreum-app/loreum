@@ -29,8 +29,11 @@ export interface LiveRooms {
 }
 
 export interface LiveListener {
-  /** What the page shows may have changed. */
-  changed: () => void;
+  /**
+   * What the page shows may have changed. With `texts`, only the texts of the
+   * records with these ids did.
+   */
+  changed: (texts?: string[]) => void;
   /** Who has the record open, this tab included; nobody without a connection. */
   people: (people: CollabPerson[]) => void;
 }
@@ -176,7 +179,7 @@ export class LiveConnection {
         onStateless: ({ payload }) => {
           if (!isCurrent()) return;
           const notice = JSON.parse(payload) as CollabNotice;
-          if (notice.type === "changed") this.listener.changed();
+          if (notice.type === "changed") this.listener.changed(notice.texts);
           else if (notice.type === "roster")
             this.listener.people(notice.people);
         },

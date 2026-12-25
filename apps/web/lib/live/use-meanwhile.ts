@@ -2,8 +2,8 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { sameValues } from "@/lib/drafts";
-import { readableText, type SectionedText } from "@/lib/text-sections";
-import { mergeEdits, withValueAt } from "./merge-edits";
+import { readableText } from "@/lib/text-sections";
+import { isSectionedText, mergeEdits, withValueAt } from "./merge-edits";
 
 /** How a form names its values when someone else changed one too. */
 export interface ConflictWords {
@@ -93,10 +93,6 @@ export function useMeanwhile<T>({
   const reset = useCallback(() => setAsking(false), []);
 
   return { conflicts, settle, reset };
-}
-
-function isSectionedText(value: object): value is SectionedText {
-  return "text" in value && "opened" in value && "sections" in value;
 }
 
 /** A value of a form as text. */

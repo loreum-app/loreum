@@ -89,6 +89,19 @@ export class PageViews {
 }
 
 /**
+ * Whether the page shows a text that is written together of one of these
+ * records. Every answer of PageViews.read has the texts of at most the page's
+ * own record: other records come with their names, dates, and summaries, and
+ * none of those is such a text (COLLAB_TEXT_FIELDS).
+ */
+export function showsTextOf(
+  page: Page,
+  records: readonly { model: string; id: string }[],
+): boolean {
+  return records.some(({ model, id }) => model === page.kind && id === page.id);
+}
+
+/**
  * Leaves out what differs without the page showing anything else, because it
  * can come from a part that the player can't see. A record's `updatedAt` moves
  * with every edit, and an empty text reads as null once it holds a hidden

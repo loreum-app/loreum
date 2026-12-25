@@ -99,7 +99,10 @@ export class CollabGateway
     });
     this.bus.subscribeRecords((change) => {
       void this.rooms.refreshRecords(change);
-      this.pages.worldChanged(change.projectId);
+      this.pages.worldChanged(
+        change.projectId,
+        change.textsOnly && change.records,
+      );
     });
     this.bus.onReconnect(() => {
       void this.accessChanged("missed");

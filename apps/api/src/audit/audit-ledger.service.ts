@@ -1496,7 +1496,7 @@ export class AuditLedgerService {
     }
     // After the versions moved, so a listener that reads for a recipient
     // sees what they see now.
-    this.recordChanges.announce(written);
+    this.recordChanges.announce(written, autosavedProjects);
     for (const reveal of reveals) {
       this.events.emit(WORLD_RECORD_REVEALED_EVENT, reveal);
     }

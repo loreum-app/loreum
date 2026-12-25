@@ -348,6 +348,36 @@ describe("Saving a record someone else changed (integration)", () => {
     expect(refused.body).toEqual(refusal("entityTags"));
   });
 
+  it.each([
+    ["timeline event", "entities", "entitySlugs"],
+    ["scene", "characters", "characterSlugs"],
+  ])(
+    "compares the people of a %s whatever order they were read in",
+    async (kind, list, slugs) => {
+      await create("/entities", { type: "CHARACTER", name: "Mira" });
+      const { save, open } = await cases[kind]!.setUp();
+      await as(owner, "patch", save)
+        .send({ [slugs]: ["kael", "mira"] })
+        .expect(200);
+      const people = (await open())[list] as Json[];
+      expect(people).toHaveLength(2);
+      const expected = { [list]: [...people].reverse() };
+
+      const saved = await as(owner, "patch", save).send({
+        [slugs]: ["kael"],
+        expected,
+      });
+      const refused = await as(owner, "patch", save).send({
+        [slugs]: ["mira"],
+        expected,
+      });
+
+      expect(saved.status).toBe(200);
+      expect(refused.body).toEqual(refusal(list));
+      expect((await open())[list]).toHaveLength(1);
+    },
+  );
+
   it("saves a character's gender beside someone else's change of its species", async () => {
     const saveGender = (gender: string, expected: string | null) =>
       as(owner, "patch", "/entities/kael").send({

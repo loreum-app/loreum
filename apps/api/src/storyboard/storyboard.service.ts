@@ -1504,7 +1504,7 @@ export class StoryboardService {
       async (tx, ledger) => {
         const { workId } = await this.findSceneParent(tx, projectId, id);
         const before = await ledger.capture(projectId, "Scene", id, "update");
-        await assertAsExpected(dto.expected, async () => {
+        const sceneNow = async () => {
           const row = await tx.scene.findUniqueOrThrow({
             where: { id },
             include: sceneInclude,
@@ -1516,7 +1516,8 @@ export class StoryboardService {
             { includeSecret: true },
           );
           return shown!;
-        });
+        };
+        await assertAsExpected(dto.expected, sceneNow, ["characters"]);
         if (dto.sequenceNumber !== undefined) {
           await this.lockWorkOutline(tx, projectId, workId);
         }

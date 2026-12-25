@@ -28,9 +28,9 @@ export class LiveConnection {
   }
 }
 
-/** Tells every open page that something changed. */
-export function tellChanged(): void {
-  open.forEach(({ listener }) => listener.changed());
+/** Tells every open page that something changed, or only these records' texts. */
+export function tellChanged(texts?: string[]): void {
+  open.forEach(({ listener }) => listener.changed(texts));
 }
 
 export function showPeople(people: CollabPerson[]): void {

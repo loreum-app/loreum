@@ -11,13 +11,14 @@ import {
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
 import type Redis from "ioredis";
+import { AppConfig } from "../config/app.config";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectsService } from "../projects/projects.service";
 import { SharedRedis } from "../redis/shared-redis";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { type Session, worldMembersFixture } from "../test/world-members";
 import { AuditLedgerService } from "./audit-ledger.service";
-import { RECORDS_CHANGED_CHANNEL, type RecordsChanged } from "./record-changes";
+import { recordsChangedChannel, type RecordsChanged } from "./record-changes";
 
 describe("Messages about changed records (integration)", () => {
   let app: INestApplication;
@@ -36,7 +37,7 @@ describe("Messages about changed records (integration)", () => {
     subscriber = module
       .get(SharedRedis)
       .duplicate({ enableOfflineQueue: true });
-    await subscriber.subscribe(RECORDS_CHANGED_CHANNEL);
+    await subscriber.subscribe(recordsChangedChannel(module.get(AppConfig)));
     subscriber.on("message", (_channel, text) => {
       const message = JSON.parse(text) as RecordsChanged;
       if (message.projectId !== projectId) return;

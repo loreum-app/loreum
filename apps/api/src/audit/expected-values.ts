@@ -69,16 +69,32 @@ function isAsExpected(
   );
 }
 
+/** Whether two lists hold the same values, in any order. */
+function holdTheSame(expected: unknown, stored: unknown): boolean {
+  if (!Array.isArray(expected) || !Array.isArray(stored)) return false;
+  const left: unknown[] = [...stored];
+  return (
+    expected.length === left.length &&
+    expected.every((value) => {
+      const at = left.findIndex((other) => isDeepStrictEqual(value, other));
+      if (at !== -1) left.splice(at, 1);
+      return at !== -1;
+    })
+  );
+}
+
 /**
  * Throws ChangedMeanwhile unless the record still has the values the client
  * was shown. `view` reads the record as its own GET answers this writer, so a
  * refusal tells a player nothing they can't read. Call it after the ledger's
  * capture, which locks the record: no other save can come between this check
- * and the write.
+ * and the write. The lists in `unordered` are read without an order, so theirs
+ * says nothing.
  */
 export async function assertAsExpected(
   expected: Record<string, unknown> | undefined,
   view: () => Promise<object>,
+  unordered: readonly string[] = [],
 ): Promise<void> {
   if (expected === undefined) return;
   const stored = JSON.parse(JSON.stringify(await view())) as Json;
@@ -91,7 +107,11 @@ export async function assertAsExpected(
     );
   }
   const changed = Object.keys(expected).filter(
-    (field) => !isAsExpected(expected[field], stored[field]),
+    (field) =>
+      !isAsExpected(expected[field], stored[field]) &&
+      !(
+        unordered.includes(field) && holdTheSame(expected[field], stored[field])
+      ),
   );
   if (changed.length) throw new ChangedMeanwhile(changed);
 }
