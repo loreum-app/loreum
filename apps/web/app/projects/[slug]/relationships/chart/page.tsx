@@ -10,6 +10,7 @@ import type {
   Entity,
   Relationship,
 } from "@loreum/types";
+import { meaningText } from "@loreum/references";
 import { Button } from "@loreum/ui/button";
 import {
   Select,
@@ -36,7 +37,7 @@ import {
   needCircles,
   relationshipChart,
 } from "@/lib/relationship-chart";
-import { MEANING_LABELS, meaningText } from "@/lib/relationship-meaning";
+import { MEANING_LABELS } from "@/lib/relationship-meaning";
 import { singularTypeName } from "@/lib/type-noun";
 import { useRouteParams } from "@/lib/use-route-params";
 
@@ -126,7 +127,13 @@ export default function RelationshipChartPage() {
       }),
     [world, type, link],
   );
-  const circles = useMemo(() => (chart ? needCircles(chart) : []), [chart]);
+  const circles = useMemo(
+    () =>
+      world && chart
+        ? needCircles(world.entities, world.relationships, chart)
+        : [],
+    [world, chart],
+  );
 
   if (loadError !== null && !world) {
     return <LoadFailure message={loadError} onRetry={reload} />;
@@ -309,8 +316,8 @@ export default function RelationshipChartPage() {
             {!readOnly && (
               <p className="mt-1 max-w-md text-sm text-muted-foreground">
                 {type
-                  ? "Create a few, then draw lines between them."
-                  : "A line says that one record needs another, or is strong against it. Choose a type above to draw between its records, or add a line."}
+                  ? "Create a few, then draw lines between them to make a skill tree or a tech tree."
+                  : "Skill trees and tech trees are drawn here. A line says that one record needs another, or is strong against it. Choose a type above to draw between its records, or add a line."}
               </p>
             )}
           </div>

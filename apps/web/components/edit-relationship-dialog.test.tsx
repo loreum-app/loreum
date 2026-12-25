@@ -171,6 +171,25 @@ describe("EditRelationshipDialog", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("swaps the direction of a line and saves only that", async () => {
+    mockApi(() => Promise.resolve(MENTOR));
+    renderDialog({
+      ...MENTOR,
+      meaning: "needs",
+      label: "Needs",
+      targetLabel: "Needed by",
+    });
+    const chart = () =>
+      screen.getByRole("combobox", { name: "In the chart" }).textContent;
+    expect(chart()).toContain("Mara needs Ilse");
+
+    fireEvent.click(screen.getByRole("button", { name: "Swap direction" }));
+    expect(chart()).toContain("Ilse needs Mara");
+    await save();
+
+    expect(patchBodies()).toEqual([{ swapEnds: true }]);
+  });
+
   it("asks before Escape closes it with an edited label, and closes only on Discard", async () => {
     const { onOpenChange } = renderDialog();
     typeLabel("Label", "Rival of");

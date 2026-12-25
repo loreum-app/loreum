@@ -40,13 +40,18 @@ const OFFER: ReadyMadeTypesResponse = {
       uses: { name: "Spells", slug: "spells" },
     }),
   ],
-  speciesAsText: { characters: 3, names: ["Tidefolk", "Stoneborn"] },
+  speciesAsText: {
+    characters: 3,
+    names: ["Tidefolk", "Stoneborn"],
+    skipped: 0,
+  },
 };
 
 const ADDED: AddReadyMadeTypesResponse = {
   types: [{ key: "species", id: "t1", name: "Species", slug: "species" }],
   linkedCharacters: 3,
   remainingCharacters: 0,
+  skippedCharacters: 0,
   historyEntryId: "entry-1",
 };
 
@@ -122,4 +127,73 @@ it("offers to link the written species once Species is chosen, and undoes it all
     ],
     ["/projects/reach/history/entry-1/undo", null],
   ]);
+});
+
+it("links the rest in further requests and undoes them newest first", async () => {
+  const answers: AddReadyMadeTypesResponse[] = [
+    { ...ADDED, linkedCharacters: 200, remainingCharacters: 230 },
+    {
+      ...ADDED,
+      types: [],
+      linkedCharacters: 200,
+      remainingCharacters: 30,
+      historyEntryId: "entry-2",
+    },
+    {
+      ...ADDED,
+      types: [],
+      linkedCharacters: 30,
+      remainingCharacters: 0,
+      skippedCharacters: 2,
+      historyEntryId: "entry-3",
+    },
+  ];
+  vi.mocked(api).mockImplementation(async (path, options) =>
+    path.endsWith("/undo")
+      ? {}
+      : options?.method === "POST"
+        ? answers.shift()
+        : OFFER,
+  );
+  const { onOpenChange } = await open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Species" }));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: /Make species from what is written/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Link the next 200" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Link the next 30" }),
+  );
+
+  await screen.findByText(
+    /430 characters now link to a species\. 2 characters keep their species as text/,
+  );
+  expect(screen.queryByRole("button", { name: /Link the next/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+  const path = "/projects/reach/ready-made-types";
+  expect(writes()).toEqual([
+    [path, { types: ["species"], linkSpecies: true }],
+    [path, { types: [], linkSpecies: true }],
+    [path, { types: [], linkSpecies: true }],
+    ["/projects/reach/history/entry-3/undo", null],
+    ["/projects/reach/history/entry-2/undo", null],
+    ["/projects/reach/history/entry-1/undo", null],
+  ]);
+});
+
+it("says how many characters keep a species that can't become a record", async () => {
+  vi.mocked(api).mockResolvedValue({
+    ...OFFER,
+    speciesAsText: { characters: 0, names: [], skipped: 1 },
+  });
+  await open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Species" }));
+  expect(
+    screen.getByText(/^1 character keeps its species as text/),
+  ).toBeInTheDocument();
 });

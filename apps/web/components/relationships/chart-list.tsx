@@ -7,11 +7,24 @@ import { entityPath } from "@/lib/references";
 import { chartLayout, type RelationshipChart } from "@/lib/relationship-chart";
 import { MEANING_LABELS } from "@/lib/relationship-meaning";
 
+/** Each record's lines, by the record's id. */
+function linesById(chart: RelationshipChart): Map<string, Relationship[]> {
+  const byId = new Map<string, Relationship[]>();
+  for (const rel of chart.lines) {
+    for (const id of [rel.sourceEntityId, rel.targetEntityId]) {
+      const lines = byId.get(id);
+      if (lines) lines.push(rel);
+      else byId.set(id, [rel]);
+    }
+  }
+  return byId;
+}
+
 /** A record's lines, grouped by what they say of it. */
-function groupsOf(chart: RelationshipChart, id: string) {
+function groupsOf(own: readonly Relationship[], id: string) {
   const { needs, strong_against } = MEANING_LABELS;
   const lines = (meaning: Relationship["meaning"], side: "source" | "target") =>
-    chart.lines
+    own
       .filter((rel) => rel.meaning === meaning && rel[`${side}EntityId`] === id)
       .map((rel) => ({
         rel,
@@ -43,6 +56,7 @@ export function ChartList({
   onOpenLine?: (relationship: Relationship) => void;
 }) {
   const places = chartLayout(chart);
+  const lines = linesById(chart);
   const cards = [...chart.cards].sort((a, b) => {
     const [left, right] = [places.get(a.entity.id)!, places.get(b.entity.id)!];
     return left.x - right.x || left.y - right.y;
@@ -65,7 +79,7 @@ export function ChartList({
             </Link>
             {entity.secret && <SecretBadge />}
           </div>
-          {groupsOf(chart, entity.id).map((group) => (
+          {groupsOf(lines.get(entity.id) ?? [], entity.id).map((group) => (
             <p
               key={group.label}
               className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"

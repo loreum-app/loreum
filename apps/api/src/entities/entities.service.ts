@@ -118,6 +118,7 @@ import {
   resolveEntitySlug,
   uniqueEntitySlug,
 } from "./entity-slugs";
+import { sameText } from "../common/utils/same-text";
 
 const listInclude = {
   character: true,
@@ -568,7 +569,7 @@ export class EntitiesService {
       where: {
         projectId,
         type,
-        name: { equals: name.trim(), mode: "insensitive" },
+        name: sameText(name.trim()),
         ...(excludeEntityId && { id: { not: excludeEntityId } }),
         ...(type === "ITEM" && { item: { is: { itemTypeId } } }),
       },
@@ -688,13 +689,19 @@ export class EntitiesService {
       kind,
       writer,
     );
-    if (rest.species || data.customFields !== undefined) {
+    // Emptying the text of a linked species clears the link, unless the same
+    // request sets one.
+    const clearsSpecies =
+      rest.species !== undefined &&
+      rest.species.trim() === "" &&
+      !speciesLinkOf(fields.customFields);
+    if (rest.species || clearsSpecies || data.customFields !== undefined) {
       Object.assign(
         data,
         await this.speciesData(
           db,
           projectId,
-          rest.species,
+          clearsSpecies ? "" : rest.species || undefined,
           data.customFields ?? currentCustomFields,
         ),
       );
@@ -708,9 +715,9 @@ export class EntitiesService {
 
   /**
    * What a write stores as a character's species while their species field
-   * links to a record: no text (see species-link.ts). Other words than the
-   * record's name are refused. A link to a deleted record is dropped for
-   * them.
+   * links to a record: no text (see species-link.ts). Empty text clears the
+   * link. Other words than the record's name are refused. A link to a deleted
+   * record is dropped for them.
    */
   private async speciesData(
     db: Tx,
@@ -720,16 +727,16 @@ export class EntitiesService {
   ): Promise<{ species?: null; customFields?: Prisma.InputJsonValue }> {
     const link = speciesLinkOf(customFields);
     if (!link || !speciesField(await characterFields(db, projectId))) return {};
-    if (!text) return { species: null };
+    if (text === undefined) return { species: null };
+    const { [SPECIES_FIELD_KEY]: _, ...kept } =
+      customFields as Prisma.JsonObject;
+    const unlinked = { customFields: kept as Prisma.InputJsonObject };
+    if (text === "") return { species: null, ...unlinked };
     const linked = await db.entity.findFirst({
       where: { projectId, id: link },
       select: { name: true },
     });
-    if (!linked) {
-      const { [SPECIES_FIELD_KEY]: _, ...kept } =
-        customFields as Prisma.JsonObject;
-      return { customFields: kept as Prisma.InputJsonObject };
-    }
+    if (!linked) return unlinked;
     if (text.trim().toLowerCase() !== linked.name.trim().toLowerCase()) {
       throw new BadRequestException(
         `This character's species links to "${linked.name}". Change the link in customFields.${SPECIES_FIELD_KEY}, or clear it before writing other words.`,
@@ -1037,7 +1044,7 @@ export class EntitiesService {
     if (filters?.kind === "none") {
       where.kind = null;
     } else if (filters?.kind) {
-      where.kind = { equals: filters.kind, mode: "insensitive" as const };
+      where.kind = sameText(filters.kind);
     }
 
     // "none" lists items that belong to no custom type; without it they would

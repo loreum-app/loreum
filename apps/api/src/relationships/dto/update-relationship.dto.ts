@@ -55,6 +55,15 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @IsIn(RELATIONSHIP_MEANINGS)
   meaning?: RelationshipMeaning | null;
 
+  @ApiPropertyOptional({
+    description:
+      'True makes the source the target and the target the source. The labels, the meaning, and everything else stay as they are, so "Blaze needs Ember" becomes "Ember needs Blaze".',
+  })
+  @IsOptional()
+  @IsBoolean()
+  @KeepAsSent()
+  swapEnds?: boolean;
+
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()
   @IsString()

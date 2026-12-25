@@ -182,6 +182,7 @@ export default function CustomTypePage() {
               </Link>
               <Link
                 href={chartHref(params.slug, itemType.slug)}
+                title="See and draw what needs what, for skill trees and tech trees"
                 className={buttonVariants({ variant: "outline" })}
               >
                 Chart

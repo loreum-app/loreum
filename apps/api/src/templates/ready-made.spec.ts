@@ -160,6 +160,18 @@ describe("Ready-made types (integration)", () => {
     ]);
   });
 
+  it.each(["Race", "People"])(
+    "uses the author's own type %s for species",
+    async (name) => {
+      await world.call("post", "/entity-types", { name }).expect(201);
+      await added(["species"]);
+      expect([
+        (await types()).map((type) => type.name),
+        await linksOf(await characterFields()),
+      ]).toEqual([[name], [`species: ${name}`]]);
+    },
+  );
+
   it("turns species written as text into records, and undo brings the text back", async () => {
     await world.entity("CHARACTER", "Mira", {
       character: { species: "Tidefolk" },
@@ -173,6 +185,7 @@ describe("Ready-made types (integration)", () => {
     expect((await options()).speciesAsText).toEqual({
       characters: 3,
       names: ["Synth", "Tidefolk"],
+      skipped: 0,
     });
 
     const result = await added(["species"], { linkSpecies: true });
@@ -372,6 +385,203 @@ describe("Ready-made types (integration)", () => {
       'This character\'s species links to "Tidefolk". Change the link in customFields.species, or clear it before writing other words.',
     ]);
     expect((await character("mira")).species).toBe("Half tide");
+  });
+
+  it("clears the link when the species is emptied", async () => {
+    await world.entity("CHARACTER", "Mira", {
+      character: { species: "Tidefolk" },
+    });
+    await added(["species"], { linkSpecies: true });
+    await world
+      .call("patch", "/entities/mira", { character: { species: "" } })
+      .expect(200);
+
+    const mira = await character("mira");
+    expect([mira.species, mira.customFields.species ?? null]).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it("links species whose words are names of JavaScript's own object members", async () => {
+    await world.entity("CHARACTER", "Mira", {
+      character: { species: "constructor" },
+    });
+    await world.entity("CHARACTER", "Oren", {
+      character: { species: "toString" },
+    });
+    expect((await options()).speciesAsText.names).toEqual([
+      "constructor",
+      "toString",
+    ]);
+    await added(["species"], { linkSpecies: true });
+    expect([
+      (await character("mira")).species,
+      (await character("oren")).species,
+    ]).toEqual(["constructor", "toString"]);
+  });
+
+  it("tells species apart that differ only where a search pattern has a wildcard", async () => {
+    const type = (await added(["species"])).types[0]!;
+    await world.entity("ITEM", "Half-Elf", { item: { itemTypeId: type.id } });
+    await world.entity("CHARACTER", "Mira", {
+      character: { species: "Half_Elf" },
+    });
+    await world.entity("CHARACTER", "Oren", {
+      character: { species: "Tidefolk" },
+    });
+    const result = await added([], { linkSpecies: true });
+    const records = await prisma.entity.findMany({
+      where: { item: { itemTypeId: type.id } },
+      select: { name: true },
+      orderBy: { name: "asc" },
+    });
+
+    expect(result.linkedCharacters).toBe(2);
+    expect(records.map(({ name }) => name).sort()).toEqual([
+      "Half-Elf",
+      "Half_Elf",
+      "Tidefolk",
+    ]);
+    expect([
+      (await character("mira")).species,
+      (await character("oren")).species,
+    ]).toEqual(["Half_Elf", "Tidefolk"]);
+  });
+
+  it("counts the characters whose species can't become a record", async () => {
+    await world.entity("CHARACTER", "Mira", {
+      character: { species: "Tidefolk" },
+    });
+    await world.entity("CHARACTER", "Oren", {
+      character: { species: "[[Tidefolk]]" },
+    });
+    await world.entity("CHARACTER", "Vesper", {
+      character: { species: "x".repeat(101) },
+    });
+    await world.entity("CHARACTER", "Nox", { character: { species: " " } });
+    const offered = (await options()).speciesAsText;
+    const result = await added(["species"], { linkSpecies: true });
+
+    expect(offered).toEqual({
+      characters: 1,
+      names: ["Tidefolk"],
+      skipped: 2,
+    });
+    expect([
+      result.linkedCharacters,
+      result.remainingCharacters,
+      result.skippedCharacters,
+    ]).toEqual([1, 0, 2]);
+  });
+
+  describe("keeps a linked species that a change would blank", () => {
+    const speciesField = async () =>
+      (await characterFields()).find(({ key }) => key === "species")!;
+    const saveFields = (fieldSchema: FieldDefinition[]) =>
+      world.call("put", "/entity-schemas/CHARACTER", { fieldSchema });
+
+    it("when its field is removed or gets another type", async () => {
+      await world.entity("CHARACTER", "Mira", {
+        character: { species: "Tidefolk" },
+      });
+      await added(["species"], { linkSpecies: true });
+      const { entityTypeId: _, ...field } = await speciesField();
+      const removed = await saveFields([]);
+      const retyped = await saveFields([{ ...field, type: "text" }]);
+
+      expect([removed.status, removed.body.message]).toEqual([
+        400,
+        'The "Species" field can\'t be removed or changed to another type while 1 character links to a species with it. Clear their species first.',
+      ]);
+      expect(retyped.status).toBe(400);
+      expect((await character("mira")).species).toBe("Tidefolk");
+
+      await world
+        .call("patch", "/entities/mira", {
+          character: { customFields: { species: null } },
+        })
+        .expect(200);
+      await saveFields([]).expect(200);
+    });
+
+    it("when undoing would remove its field", async () => {
+      const own = await world
+        .call("post", "/entity-types", { name: "Species" })
+        .expect(201);
+      await world.entity("ITEM", "Tidefolk", {
+        item: { itemTypeId: own.body.id },
+      });
+      await world.entity("CHARACTER", "Mira");
+      const result = await added(["species"]);
+      await world
+        .call("patch", "/entities/mira", {
+          character: { customFields: { species: "tidefolk" } },
+        })
+        .expect(200);
+      const refused = await world.call(
+        "post",
+        `/history/${result.historyEntryId}/undo`,
+      );
+
+      expect([refused.status, refused.body.message]).toEqual([
+        409,
+        'This change can\'t be undone: it would remove the "Species" field, and 1 character links to a species with it. Clear their species first.',
+      ]);
+      expect((await character("mira")).species).toBe("Tidefolk");
+    });
+
+    it("when undoing would delete a species that a later request linked more characters to", async () => {
+      await world.entity("CHARACTER", "Mira", {
+        character: { species: "Tidefolk" },
+      });
+      await added(["species"]);
+      const first = await added([], { linkSpecies: true });
+      await world.entity("CHARACTER", "Oren", {
+        character: { customFields: { species: "tidefolk" } },
+      });
+      const refused = await world.call(
+        "post",
+        `/history/${first.historyEntryId}/undo`,
+      );
+
+      expect([refused.status, refused.body.message]).toEqual([
+        409,
+        'This change can\'t be undone: it would delete "Tidefolk", and 1 character was linked to it later. Undo that link or change their species first.',
+      ]);
+      expect([
+        (await character("mira")).species,
+        (await character("oren")).species,
+      ]).toEqual(["Tidefolk", "Tidefolk"]);
+    });
+
+    it("until later requests are undone, newest first", async () => {
+      await world.entity("CHARACTER", "Mira", {
+        character: { species: "Tidefolk" },
+      });
+      await added(["species"]);
+      const first = await added([], { linkSpecies: true });
+      const type = await typeNamed("Species");
+      await world.entity("CHARACTER", "Oren");
+      // Text written before the world had the field.
+      await prisma.character.updateMany({
+        where: { entity: { projectId: world.projectId, slug: "oren" } },
+        data: { species: "Tidefolk" },
+      });
+      const second = await added([], { linkSpecies: true });
+      expect(second.linkedCharacters).toBe(1);
+      await world
+        .call("post", `/history/${first.historyEntryId}/undo`)
+        .expect(409);
+      await undo(second.historyEntryId);
+      await undo(first.historyEntryId);
+
+      expect([
+        (await character("mira")).species,
+        (await character("oren")).species,
+        await prisma.item.count({ where: { itemTypeId: type.id } }),
+      ]).toEqual(["Tidefolk", "Tidefolk", 0]);
+    });
   });
 
   it("keeps species as text in a world without the species type", async () => {

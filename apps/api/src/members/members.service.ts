@@ -63,6 +63,7 @@ import {
 import { inviteToken } from "./invite-token";
 import { abilitiesOf, displayName } from "./member-abilities";
 import { roleLabel, withArticle } from "./member-labels";
+import { sameText } from "../common/utils/same-text";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -1103,7 +1104,7 @@ export class MembersService {
       where: {
         projectId: project.id,
         status: { not: "REMOVED" },
-        user: { email: { equals: email, mode: "insensitive" } },
+        user: { email: sameText(email) },
       },
       select: { id: true },
     });

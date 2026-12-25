@@ -180,29 +180,50 @@ export function chartLayout(
 }
 
 /**
- * Groups of cards that need each other in a circle, so that nobody could
- * ever get any of them.
+ * Groups of records that need each other in a circle, so that nobody could
+ * ever get any of them: those with a record on the chart. The rest of a
+ * circle can be outside it, so every relationship the reader has is followed.
  */
-export function needCircles(chart: RelationshipChart): Entity[][] {
+export function needCircles(
+  entities: readonly Entity[],
+  relationships: readonly Relationship[],
+  chart: RelationshipChart,
+): Entity[][] {
+  const known = new Set(entities.map((entity) => entity.id));
   const next = new Map<string, Set<string>>();
-  chart.lines
-    .filter((rel) => rel.meaning === "needs")
-    .forEach((rel) => addLine(next, drawnEnds(rel)));
-  const after = new Map(
-    chart.cards.map(({ entity }) => [entity.id, reachable(entity.id, next)]),
+  const previous = new Map<string, Set<string>>();
+  for (const rel of relationships) {
+    if (rel.meaning !== "needs") continue;
+    const { from, to } = drawnEnds(rel);
+    if (!known.has(from) || !known.has(to)) continue;
+    addLine(next, { from, to });
+    addLine(previous, { from: to, to: from });
+  }
+
+  // Records that need nothing, or only such records, are in no circle.
+  // Setting them aside first keeps a large tree without circles quick.
+  const waiting = new Map(
+    [...previous].map(([id, needed]) => [id, needed.size]),
   );
-  const grouped = new Set<string>();
-  return chart.cards.flatMap(({ entity }) => {
-    if (grouped.has(entity.id) || !after.get(entity.id)!.has(entity.id)) {
-      return [];
+  const ready = [...next.keys()].filter((id) => !waiting.has(id));
+  for (let id = ready.pop(); id !== undefined; id = ready.pop()) {
+    for (const other of next.get(id) ?? []) {
+      const left = waiting.get(other)! - 1;
+      waiting.set(other, left);
+      if (left === 0) ready.push(other);
     }
-    const circle = chart.cards
-      .map((card) => card.entity)
-      .filter(
-        (other) =>
-          after.get(entity.id)!.has(other.id) &&
-          after.get(other.id)!.has(entity.id),
-      );
+  }
+  const unresolved = (id: string) => (waiting.get(id) ?? 0) > 0;
+
+  const grouped = new Set<string>();
+  return chart.cards.flatMap(({ entity: { id } }) => {
+    if (!unresolved(id) || grouped.has(id)) return [];
+    const after = reachable(id, next);
+    if (!after.has(id)) return [];
+    const before = reachable(id, previous);
+    const circle = entities
+      .filter((other) => after.has(other.id) && before.has(other.id))
+      .sort((a, b) => a.name.localeCompare(b.name));
     circle.forEach((other) => grouped.add(other.id));
     return [circle];
   });

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
-import { periodsOverlap, type Period } from "@loreum/references";
+import { meaningText, periodsOverlap, type Period } from "@loreum/references";
 import type {
   EntityNameBoundInput,
   RelabelInput,
@@ -380,12 +380,13 @@ export function assertMeaningFits(
 }
 
 /**
- * Serialises membership writes for one character and organization. Every
- * write that adds a membership or changes one's period, kind, or pair takes
- * it, and so does every undo that restores one, so two of them can't both
- * pass the overlap check. Taken after the record locks of the write or undo.
+ * Serialises the writes that compare a relationship with others of the same
+ * source and target. Every write that adds a membership or a meaning, or
+ * changes a membership's period or the kind, meaning, or ends of either,
+ * takes it, and so does every undo that restores one, so two of them can't
+ * both pass the check. Taken after the record locks of the write or undo.
  */
-export async function lockMembershipPair(
+export async function lockRelationshipPair(
   db: Tx,
   projectId: string,
   sourceId: string,
@@ -396,6 +397,66 @@ export async function lockMembershipPair(
     model: "Relationship",
     targetId: `pair:${sourceId}:${targetId}`,
   });
+}
+
+/**
+ * Whether another relationship than `id` says the same of the same two
+ * records. The caller holds the pair's lock.
+ */
+export async function hasMeaning(
+  db: Tx,
+  projectId: string,
+  {
+    id,
+    sourceEntityId,
+    targetEntityId,
+    meaning,
+  }: {
+    /** The relationship being written; null for a new one. */
+    id: string | null;
+    sourceEntityId: string;
+    targetEntityId: string;
+    meaning: RelationshipMeaning;
+  },
+): Promise<boolean> {
+  const same = await db.relationship.findFirst({
+    where: {
+      projectId,
+      sourceEntityId,
+      targetEntityId,
+      meaning,
+      ...(id && { id: { not: id } }),
+    },
+    select: { id: true },
+  });
+  return same !== null;
+}
+
+/**
+ * Refuses a meaning that another relationship of the same source and target
+ * has already. Takes the pair's lock first, so two concurrent writes can't
+ * both pass; call it inside the write's transaction.
+ */
+export async function assertMeaningIsNew(
+  db: Tx,
+  projectId: string,
+  id: string | null,
+  meaning: RelationshipMeaning,
+  source: { id: string; name: string },
+  target: { id: string; name: string },
+): Promise<void> {
+  await lockRelationshipPair(db, projectId, source.id, target.id);
+  const taken = await hasMeaning(db, projectId, {
+    id,
+    sourceEntityId: source.id,
+    targetEntityId: target.id,
+    meaning,
+  });
+  if (taken) {
+    throw new ConflictException(
+      `The world already has a relationship that says ${meaningText(meaning, source.name, target.name)}.`,
+    );
+  }
 }
 
 /**
@@ -454,7 +515,7 @@ export async function assertNoMembershipOverlap(
   exceptId: string | null,
   names: { character: string; organization: string },
 ): Promise<void> {
-  await lockMembershipPair(db, projectId, sourceId, targetId);
+  await lockRelationshipPair(db, projectId, sourceId, targetId);
   const calendar = await loadStatusCalendar(db, projectId);
   const overlapping = await findOverlappingMembership(
     db,

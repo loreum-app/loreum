@@ -22,6 +22,7 @@ import {
   type Relationship,
   type RelationshipMeaning,
 } from "@loreum/types";
+import { meaningText } from "@loreum/references";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,8 +55,14 @@ import {
   type ChartCard,
   type RelationshipChart,
 } from "@/lib/relationship-chart";
-import { meaningText } from "@/lib/relationship-meaning";
 import { cn } from "@/lib/utils";
+
+/**
+ * The most cards the canvas draws all at once. In a larger chart it draws
+ * those in view, so that moving around stays smooth, and the keyboard and
+ * screen readers reach only them. The list has every card and line.
+ */
+const ALL_DRAWN_UP_TO = 500;
 
 type RecordNodeType = Node<
   {
@@ -153,6 +160,7 @@ function Canvas({
     point: ScreenPoint;
   } | null>(null);
 
+  const large = chart.cards.length > ALL_DRAWN_UP_TO;
   const cards = useMemo(
     () => new Map(chart.cards.map((card) => [card.entity.id, card])),
     [chart],
@@ -253,6 +261,7 @@ function Canvas({
         elementsSelectable={!readOnly}
         edgesFocusable={!readOnly}
         deleteKeyCode={null}
+        onlyRenderVisibleElements={large}
         zoomOnDoubleClick={false}
         minZoom={0.1}
         maxZoom={2}
@@ -304,10 +313,24 @@ function Canvas({
         <div role="toolbar" aria-label="View" className={toolbarClass}>
           <ZoomButtons fitLabel="Fit the whole chart" onFit={fit} />
         </div>
-        <ul className="flex gap-4 rounded-xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
-          <LegendLine text="leads to what needs it" />
-          <LegendLine text="is strong against" dashed />
-        </ul>
+        <div className="space-y-1.5 rounded-xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+          <ul className="flex gap-4">
+            <LegendLine text="leads to what needs it" />
+            <LegendLine text="is strong against" dashed />
+          </ul>
+          {!readOnly && (
+            <p>
+              Drag from the dot on a card&apos;s edge to another card to draw a
+              line.
+            </p>
+          )}
+          {large && (
+            <p>
+              Only the cards in view are drawn. The list has all{" "}
+              {chart.cards.length.toLocaleString("en")}.
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

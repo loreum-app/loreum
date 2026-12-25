@@ -129,6 +129,41 @@ describe("RelationshipFields", () => {
     expect(labelValue("Other side's label")).toBe("Son of");
   });
 
+  it("picking Needs or Strong against sets what the chart shows, and another suggestion takes it away", () => {
+    const onDraft = vi.fn();
+    const meaning = () =>
+      (onDraft.mock.lastCall?.[0] as RelationshipDraft).meaning;
+    render(<Fields source={VADER} target={LEIA} onDraft={onDraft} />);
+
+    const seen = ["Needs", "Strong against", "Mentor of"].map((label) => {
+      pickLabel("Label", label);
+      return meaning();
+    });
+
+    expect(seen).toEqual(["needs", "strong_against", null]);
+  });
+
+  it("keeps a meaning the author chose when they write their own label", () => {
+    const onDraft = vi.fn();
+    render(
+      <Fields
+        source={VADER}
+        target={LEIA}
+        initial={{
+          ...EMPTY,
+          meaning: "needs",
+          label: "Needs",
+          targetLabel: "Needed by",
+        }}
+        onDraft={onDraft}
+      />,
+    );
+    pickLabel("Label", "Mentor of");
+    expect((onDraft.mock.lastCall?.[0] as RelationshipDraft).meaning).toBe(
+      "needs",
+    );
+  });
+
   it("a typed label outside the pair table leaves the other side empty", () => {
     render(<Fields source={VADER} target={LEIA} />);
 

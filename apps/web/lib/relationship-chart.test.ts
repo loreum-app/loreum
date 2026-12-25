@@ -181,14 +181,37 @@ describe("placing the cards", () => {
 });
 
 describe("finding requirements that nobody can meet", () => {
-  const circles = (relationships: Relationship[]) =>
+  const entities = [
+    ...["Blaze", "Ember", "Mist", "Spark"].map((name) => record(name)),
+    record("Forge", "technologies"),
+    record("Smelter", "technologies"),
+  ];
+  const circles = (
+    relationships: Relationship[],
+    choice: Parameters<typeof relationshipChart>[2] = EVERYTHING,
+  ) =>
     needCircles(
-      relationshipChart(
-        ["Blaze", "Ember", "Mist", "Spark"].map((name) => record(name)),
-        relationships,
-        EVERYTHING,
-      ),
+      entities,
+      relationships,
+      relationshipChart(entities, relationships, choice),
     ).map((circle) => circle.map((entity) => entity.name));
+
+  it("finds a circle that runs partly outside the chosen type, and none that is all outside", () => {
+    const across = [
+      line("blaze", "needs", "forge"),
+      line("forge", "needs", "smelter"),
+      line("smelter", "needs", "blaze"),
+    ];
+    const elsewhere = [
+      line("forge", "needs", "smelter"),
+      line("smelter", "needs", "forge"),
+    ];
+    const spells = { type: "spells", link: null };
+    expect([circles(across, spells), circles(elsewhere, spells)]).toEqual([
+      [["Blaze", "Forge", "Smelter"]],
+      [],
+    ]);
+  });
 
   it("names the records that need each other and not those that lead there", () => {
     expect(

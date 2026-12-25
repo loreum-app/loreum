@@ -105,6 +105,91 @@ describe("What a relationship means (integration)", () => {
     expect(changed.status).toBe(400);
   });
 
+  it("refuses to say the same thing of the same two records twice", async () => {
+    await link("ember", "spark", { meaning: "needs" }).expect(201);
+    const again = await link("ember", "spark", { meaning: "needs" });
+    const plain = await link("ember", "spark").expect(201);
+    const changed = await world.call(
+      "patch",
+      `/relationships/${plain.body.id}`,
+      { meaning: "needs" },
+    );
+    await link("spark", "ember", { meaning: "needs" }).expect(201);
+    await link("ember", "spark", { meaning: "strong_against" }).expect(201);
+
+    expect([again.status, again.body.message, changed.status]).toEqual([
+      409,
+      "The world already has a relationship that says Ember needs Spark.",
+      409,
+    ]);
+    expect(await list("?meaning=any")).toEqual([
+      "Ember needs Spark",
+      "Ember strong_against Spark",
+      "Spark needs Ember",
+    ]);
+  });
+
+  it("saves one of several identical requests sent at once", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        link("ember", "spark", { meaning: "needs" }),
+      ),
+    );
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      201, 409, 409, 409, 409,
+    ]);
+    expect(await list()).toEqual(["Ember needs Spark"]);
+  });
+
+  it("doesn't undo a delete that would say the same thing twice", async () => {
+    const { body } = await link("ember", "spark", { meaning: "needs" });
+    await world.call("delete", `/relationships/${body.id}`).expect(204);
+    await link("ember", "spark", { meaning: "needs" }).expect(201);
+    const deletion = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetId: body.id, operation: "DELETE" },
+    });
+    const refused = await world.call("post", `/history/${deletion.id}/undo`);
+
+    expect([refused.status, refused.body.message]).toEqual([
+      409,
+      "This change can't be undone: the world already has a relationship that says Ember needs Spark.",
+    ]);
+    expect(await list()).toEqual(["Ember needs Spark"]);
+  });
+
+  it("swaps the direction, and undo swaps it back", async () => {
+    const { body } = await link("ember", "spark", { meaning: "needs" });
+    const swapped = await world
+      .call("patch", `/relationships/${body.id}`, { swapEnds: true })
+      .expect(200);
+    expect(swapped.body).toMatchObject({
+      label: "Needs",
+      targetLabel: "Needed by",
+    });
+    expect(await list()).toEqual(["Spark needs Ember"]);
+
+    const change = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetId: body.id, operation: "UPDATE" },
+    });
+    await world.call("post", `/history/${change.id}/undo`).expect(200);
+    expect(await list()).toEqual(["Ember needs Spark"]);
+  });
+
+  it("refuses to swap a membership or into a direction that is taken", async () => {
+    await world.entity("CHARACTER", "Mira");
+    await world.entity("ORGANIZATION", "Tidewardens");
+    const member = await link("mira", "tidewardens", { kind: "membership" });
+    const { body } = await link("ember", "spark", { meaning: "needs" });
+    await link("spark", "ember", { meaning: "needs" }).expect(201);
+    const swap = async (id: string) =>
+      (await world.call("patch", `/relationships/${id}`, { swapEnds: true }))
+        .status;
+
+    expect([await swap(member.body.id), await swap(body.id)]).toEqual([
+      400, 409,
+    ]);
+  });
+
   it("gives a player no requirement of a secret record", async () => {
     await world.entity("ITEM", "Nightfire", { secret: true });
     await link("ember", "spark", { meaning: "needs" }).expect(201);

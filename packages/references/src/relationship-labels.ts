@@ -79,6 +79,17 @@ export const LABEL_PAIRS: readonly LabelPair[] = [
   { source: oneWord("Strong against"), target: oneWord("Weak against") },
 ];
 
+/** What a relationship's meaning says of two records: "Blaze needs Ember". */
+export function meaningText(
+  meaning: "needs" | "strong_against",
+  source: string,
+  target: string,
+): string {
+  return meaning === "needs"
+    ? `${source} needs ${target}`
+    : `${source} is strong against ${target}`;
+}
+
 const COLUMNS: readonly GenderColumn[] = ["male", "female", "neutral"];
 
 /** Labels compare ignoring case and surrounding spaces. */

@@ -8,14 +8,3 @@ export const MEANING_LABELS: Record<
   needs: { label: "Needs", targetLabel: "Needed by" },
   strong_against: { label: "Strong against", targetLabel: "Weak against" },
 };
-
-/** What a meaning says of two records, such as "Blaze needs Ember". */
-export function meaningText(
-  meaning: RelationshipMeaning,
-  source: string,
-  target: string,
-): string {
-  return meaning === "needs"
-    ? `${source} needs ${target}`
-    : `${source} is strong against ${target}`;
-}

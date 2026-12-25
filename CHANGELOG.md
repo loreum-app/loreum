@@ -10,6 +10,7 @@
 - A character's species can link to a species record.
 - Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
 - The game data export includes what needs what and what is strong against what.
+- Two names that differ only by an underscore or a percent sign no longer count as the same name.
 
 ## [0.16.3] - 2026-12-24
 

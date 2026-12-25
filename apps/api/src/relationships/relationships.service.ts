@@ -32,6 +32,7 @@ import {
 import {
   assertKindFits,
   assertMeaningFits,
+  assertMeaningIsNew,
   assertNoMembershipOverlap,
   MAX_LABEL_LENGTH,
   prepareBounds,
@@ -82,6 +83,16 @@ export class RelationshipsService {
           bounds.period,
           null,
           { character: source.name, organization: target.name },
+        );
+      }
+      if (dto.meaning) {
+        await assertMeaningIsNew(
+          tx,
+          projectId,
+          null,
+          dto.meaning,
+          source,
+          target,
         );
       }
 
@@ -227,41 +238,55 @@ export class RelationshipsService {
         relationship,
       );
       const kind = dto.kind ?? relationship.kind;
+      const { source, target } = dto.swapEnds
+        ? {
+            source: relationship.targetEntity,
+            target: relationship.sourceEntity,
+          }
+        : {
+            source: relationship.sourceEntity,
+            target: relationship.targetEntity,
+          };
       const membershipChanged =
+        dto.swapEnds === true ||
         dto.kind !== undefined ||
         dto.start !== undefined ||
         dto.end !== undefined;
       if (kind === "membership" && membershipChanged) {
-        assertKindFits(
-          kind,
-          relationship.sourceEntity,
-          relationship.targetEntity,
-        );
+        assertKindFits(kind, source, target);
         await assertNoMembershipOverlap(
           tx,
           projectId,
-          relationship.sourceEntityId,
-          relationship.targetEntityId,
+          source.id,
+          target.id,
           bounds.period,
           relationship.id,
-          {
-            character: relationship.sourceEntity.name,
-            organization: relationship.targetEntity.name,
-          },
+          { character: source.name, organization: target.name },
         );
       }
+      const meaning =
+        dto.meaning === undefined ? relationship.meaning : dto.meaning;
       if (dto.meaning !== undefined || dto.kind !== undefined) {
-        assertMeaningFits(
-          dto.meaning === undefined ? relationship.meaning : dto.meaning,
-          kind,
-          relationship.sourceEntityId,
-          relationship.targetEntityId,
+        assertMeaningFits(meaning, kind, source.id, target.id);
+      }
+      if (meaning && (dto.swapEnds || meaning !== relationship.meaning)) {
+        await assertMeaningIsNew(
+          tx,
+          projectId,
+          relationship.id,
+          meaning,
+          source,
+          target,
         );
       }
       const data: Prisma.RelationshipUncheckedUpdateInput = {
         ...labels,
         ...bounds.columns,
       };
+      if (dto.swapEnds) {
+        data.sourceEntityId = source.id;
+        data.targetEntityId = target.id;
+      }
       if (dto.kind !== undefined) data.kind = dto.kind;
       if (dto.meaning !== undefined) data.meaning = dto.meaning;
       if (dto.description !== undefined) data.description = dto.description;

@@ -60,6 +60,8 @@ export interface ReadyMadeTypesResponse {
     characters: number;
     /** The words, each once; at most 20 of them. */
     names: string[];
+    /** Characters whose words can't become a record, and aren't counted above. */
+    skipped: number;
   };
 }
 
@@ -74,8 +76,10 @@ export interface AddReadyMadeTypesResponse {
   /** The world's types for the ones asked for, in the order of the request. */
   types: { key: ReadyMadeType; id: string; name: string; slug: string }[];
   linkedCharacters: number;
-  /** Characters whose species is still text. */
+  /** Characters whose species is still text and can be linked next. */
   remainingCharacters: number;
+  /** Characters whose species stays text, since it can't become a record. */
+  skippedCharacters: number;
   /** Undoes everything the request did. */
   historyEntryId: string | null;
 }

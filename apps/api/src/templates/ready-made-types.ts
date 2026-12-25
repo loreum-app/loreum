@@ -18,7 +18,7 @@ export const READY_MADE: readonly ReadyMadeDefinition[] = [
     description: "The peoples and creatures characters can belong to.",
     icon: "dna",
     color: "#059669",
-    sameAs: ["species", "races", "peoples"],
+    sameAs: ["species", "race", "races", "people", "peoples"],
     characterField: { key: SPECIES_FIELD_KEY, label: "Species" },
     fields: [
       {

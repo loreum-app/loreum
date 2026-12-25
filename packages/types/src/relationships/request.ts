@@ -29,6 +29,8 @@ export interface CreateRelationshipRequest {
 export interface UpdateRelationshipRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
   secret?: boolean;
+  /** True swaps the source and the target, and keeps everything else. */
+  swapEnds?: boolean;
   label?: string;
   /**
    * The label read from the target side. A change to either label must leave

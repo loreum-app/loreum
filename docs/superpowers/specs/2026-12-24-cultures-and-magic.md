@@ -48,11 +48,13 @@ The link fields are ordinary custom fields of characters, with the keys `species
 
 Without the link field, or while the link is empty, the text works as before.
 
-When adding Species, an author can turn the species already written on characters into records. Characters with the same word, ignoring case, get the same record. A record that Loreum makes is secret when the public can't see any character that has it. At most 200 characters are linked at a time.
+When adding Species, an author can turn the species already written on characters into records. Characters with the same word, ignoring case, get the same record. A record that Loreum makes is secret when the public can't see any character that has it. At most 200 characters are linked at a time. The dialog offers to link the next ones, and says how many characters keep their text because it can't name a record.
+
+Nothing may leave a linked character without a species, since it stores no text. The `species` field can't be removed or retyped while characters use it, and an undo that would remove the field or a species that characters were linked to later is refused.
 
 ## What needs what
 
-`relationships.meaning` is null, `needs`, or `strong_against`, and is read from the source to the target. The labels stay the author's own words. A membership can't have a meaning.
+`relationships.meaning` is null, `needs`, or `strong_against`, and is read from the source to the target. The labels stay the author's own words. A membership can't have a meaning, and two relationships with the same source and target can't have the same one.
 
 A relationship was chosen over a table field with links because it shows on both records, joins records of different types, and already has secrets, history, MCP tools, and a place on the wiki.
 

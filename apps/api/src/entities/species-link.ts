@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { SPECIES_FIELD_KEY } from "@loreum/types";
 import type { Prisma } from "../../generated/prisma/client";
 import type { LedgerWriter } from "../audit/audit-ledger.service";
@@ -43,6 +44,93 @@ export async function characterFields(
     select: { fieldSchema: true },
   });
   return readFieldSchema(row?.fieldSchema);
+}
+
+/** How many characters link to each species, by the id they hold. */
+async function countLinked(
+  db: Tx,
+  projectId: string,
+): Promise<Map<string, number>> {
+  const rows = await db.$queryRaw<{ species: string; count: number }[]>`
+    SELECT c."customFields" ->> ${SPECIES_FIELD_KEY} AS "species",
+      count(*)::int AS "count"
+    FROM "characters" c
+    JOIN "entities" e ON e."id" = c."entityId"
+    WHERE e."projectId" = ${projectId}
+      AND c."customFields" ->> ${SPECIES_FIELD_KEY} IS NOT NULL
+    GROUP BY 1`;
+  return new Map(rows.map(({ species, count }) => [species, count]));
+}
+
+const charactersLink = (count: number) =>
+  count === 1 ? "1 character links" : `${count} characters link`;
+
+/**
+ * Why characters' fields can't change from `before` to `after`, or null:
+ * without the link field, a linked character would show no species, since it
+ * stores no text.
+ */
+export async function speciesFieldInUse(
+  db: Tx,
+  projectId: string,
+  before: readonly FieldDefinition[],
+  after: readonly FieldDefinition[],
+): Promise<{ label: string; characters: string } | null> {
+  const field = speciesField(before);
+  if (!field || speciesField(after)) return null;
+  const linked = await countLinked(db, projectId);
+  // A link to a deleted record names nothing, so it is no loss.
+  const records = await db.entity.findMany({
+    where: { projectId, id: { in: [...linked.keys()] } },
+    select: { id: true },
+  });
+  const count = records.reduce((sum, { id }) => sum + linked.get(id)!, 0);
+  return count === 0
+    ? null
+    : { label: field.label, characters: charactersLink(count) };
+}
+
+/**
+ * What an undo needs to know so that it leaves no character without a
+ * species: the character fields before it, and the records it deletes.
+ */
+export interface SpeciesBeforeUndo {
+  fields: readonly FieldDefinition[];
+  deleted: readonly { id: string; name: string }[];
+}
+
+/**
+ * Refuses an undo, once its changes are made, that removed the species field
+ * or a species that characters still link to. Characters that the same undo
+ * gave their earlier species back don't count.
+ */
+export async function assertUndoKeepsSpecies(
+  tx: Tx,
+  projectId: string,
+  { fields, deleted }: SpeciesBeforeUndo,
+): Promise<void> {
+  const linked = deleted.length
+    ? await countLinked(tx, projectId)
+    : new Map<string, number>();
+  for (const { id, name } of deleted) {
+    const count = linked.get(id) ?? 0;
+    if (count > 0) {
+      throw new ConflictException(
+        `This change can't be undone: it would delete "${name}", and ${count === 1 ? "1 character was" : `${count} characters were`} linked to it later. Undo that link or change their species first.`,
+      );
+    }
+  }
+  const inUse = await speciesFieldInUse(
+    tx,
+    projectId,
+    fields,
+    await characterFields(tx, projectId),
+  );
+  if (inUse) {
+    throw new ConflictException(
+      `This change can't be undone: it would remove the "${inUse.label}" field, and ${inUse.characters} to a species with it. Clear their species first.`,
+    );
+  }
 }
 
 /**

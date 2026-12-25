@@ -118,7 +118,7 @@ export function registerRelationshipTools(
   reg.operation(
     "update_relationship",
     {
-      description: `Change the labels, kind, meaning, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. A change to either label must leave both labels set, so on an older relationship whose targetLabel is null, send targetLabel with the new label. ${MEMBERSHIP_OVERLAP_RULE}`,
+      description: `Change the labels, kind, meaning, direction, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. A change to either label must leave both labels set, so on an older relationship whose targetLabel is null, send targetLabel with the new label. ${MEMBERSHIP_OVERLAP_RULE}`,
       input: z.object({
         relationshipId: idArg("relationship"),
         label: z
@@ -137,6 +137,12 @@ export function registerRelationshipTools(
           .describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
         meaning: meaningArg,
+        swapEnds: z
+          .boolean()
+          .optional()
+          .describe(
+            "True makes the source the target and the target the source, and keeps the labels and the meaning, so 'Blaze needs Ember' becomes 'Ember needs Blaze'",
+          ),
         description: z.string().nullable().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),

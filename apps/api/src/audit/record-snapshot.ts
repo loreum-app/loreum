@@ -8,6 +8,7 @@ import { usesFromEarlierWords } from "../story-facts/fact-history";
 import { refreshWords, writeUses } from "../story-facts/fact-uses";
 import type { LedgerWriter } from "./audit-ledger.service";
 import { digestOf, excerptOf, textDigest } from "./view-text";
+import { sameText } from "../common/utils/same-text";
 
 /**
  * Row-level snapshots of the records the audit ledger tracks, and the
@@ -2307,7 +2308,7 @@ async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
     const clash = await tx.loreCategory.findFirst({
       where: {
         projectId: String(category.projectId),
-        name: { equals: String(category.name).trim(), mode: "insensitive" },
+        name: sameText(String(category.name).trim()),
         id: { notIn: restoringCategoryIds },
       },
       select: { name: true },
@@ -2329,7 +2330,7 @@ async function assertNamesAvailable(tx: Tx, toWrite: TableRows): Promise<void> {
       where: {
         projectId: String(entity.projectId),
         type: entity.type as Prisma.EntityWhereInput["type"],
-        name: { equals: String(entity.name).trim(), mode: "insensitive" },
+        name: sameText(String(entity.name).trim()),
         id: { notIn: restoringIds },
         ...(entity.type === "ITEM" && { item: { is: { itemTypeId } } }),
       },

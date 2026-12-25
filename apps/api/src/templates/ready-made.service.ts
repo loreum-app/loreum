@@ -16,8 +16,9 @@ import {
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
 import type { AuditContext } from "../audit/audit.types";
-import { CHARACTER_SPECIES } from "../audit/describe-entry";
+import { speciesName } from "../audit/describe-entry";
 import { lockRecord, type Tx } from "../audit/record-snapshot";
+import { sameText } from "../common/utils/same-text";
 import { AppConfig } from "../config/app.config";
 import { EntitiesService } from "../entities/entities.service";
 import {
@@ -47,6 +48,13 @@ interface SpeciesWord {
   characters: { entityId: string; text: string }[];
 }
 
+/** What the characters of a world have written as their species. */
+interface SpeciesText {
+  words: SpeciesWord[];
+  /** Characters whose text can't become a record. */
+  skipped: number;
+}
+
 /** Adds the ready-made types (see ready-made-types.ts) to a world. */
 @Injectable()
 export class ReadyMadeService {
@@ -62,7 +70,7 @@ export class ReadyMadeService {
   /** What the world can add. For authors: it counts every character. */
   async list(projectId: string): Promise<ReadyMadeTypesResponse> {
     const types = await typesByAge(this.prisma, projectId);
-    const words = await this.speciesWords(this.prisma, projectId);
+    const { words, skipped } = await this.speciesText(this.prisma, projectId);
     const refOf = (type: ItemType | undefined) =>
       type ? { name: type.name, slug: type.slug } : null;
     return {
@@ -82,6 +90,7 @@ export class ReadyMadeService {
       speciesAsText: {
         characters: countOf(words),
         names: words.slice(0, LISTED_SPECIES).map(({ name }) => name),
+        skipped,
       },
     };
   }
@@ -124,13 +133,15 @@ export class ReadyMadeService {
         ? await this.linkSpecies(tx, ledger, projectId, audit)
         : 0;
       const types = await typesByAge(tx, projectId);
+      const left = await this.speciesText(tx, projectId);
       return {
         types: [...new Set(request.types)].map((key) => {
           const { id, name, slug } = typeOf(types, key)!;
           return { key, id, name, slug };
         }),
         linkedCharacters,
-        remainingCharacters: countOf(await this.speciesWords(tx, projectId)),
+        remainingCharacters: countOf(left.words),
+        skippedCharacters: left.skipped,
       };
     });
   }
@@ -253,23 +264,16 @@ export class ReadyMadeService {
         `Characters have no "${SPECIES_FIELD_KEY}" field that links to this world's species, so their species stays text.`,
       );
     }
-    const records = new Map(
-      (
-        await tx.entity.findMany({
-          where: { projectId, item: { is: { itemTypeId: type.id } } },
-          select: { id: true, name: true },
-        })
-      ).map(({ id, name }) => [wordKey(name), id]),
-    );
     const links: { entityId: string; text: string; species: string }[] = [];
-    for (const word of await this.speciesWords(tx, projectId)) {
+    const { words } = await this.speciesText(tx, projectId);
+    for (const word of words) {
       const characters = word.characters.slice(
         0,
         MAX_LINKED_SPECIES - links.length,
       );
       if (!characters.length) break;
-      let species = records.get(wordKey(word.name));
-      if (species === undefined) {
+      let species = await lockedRecord(tx, projectId, type.id, word.name);
+      if (species === null) {
         const created = await this.entities.create(
           projectId,
           {
@@ -300,14 +304,11 @@ export class ReadyMadeService {
   /**
    * The species written as text that can become records, with the characters
    * that have each, by name. There are none when characters have no field for
-   * the link and adding Species wouldn't give them one. Left out are words
-   * that can't name an entity, and characters whose kind doesn't have the
-   * field.
+   * the link and adding Species wouldn't give them one. Characters whose words
+   * can't name an entity, whose kind doesn't have the field, or whose species
+   * would show that they exist are counted as skipped.
    */
-  private async speciesWords(
-    db: Tx,
-    projectId: string,
-  ): Promise<SpeciesWord[]> {
+  private async speciesText(db: Tx, projectId: string): Promise<SpeciesText> {
     const fields = await characterFields(db, projectId);
     const field = speciesField(fields);
     const types = await typesByAge(db, projectId);
@@ -326,7 +327,7 @@ export class ReadyMadeService {
             key === SPECIES_FIELD_KEY ||
             (type !== undefined && entityTypeId === type.id),
         );
-    if (!canLink) return [];
+    if (!canLink) return { words: [], skipped: 0 };
     const characters = await db.character.findMany({
       where: { entity: { projectId }, species: { not: null } },
       select: {
@@ -337,37 +338,73 @@ export class ReadyMadeService {
       },
       orderBy: { entityId: "asc" },
     });
-    if (!characters.length) return [];
+    if (!characters.length) return { words: [], skipped: 0 };
     const reader = await Visibility.load(db, projectId, PUBLIC_READER);
-    const words = new Map<string, SpeciesWord>();
+    const found = new Map<string, SpeciesWord>();
+    let skipped = 0;
     for (const { entityId, species, customFields, entity } of characters) {
       const text = species!.trim();
-      const name = CHARACTER_SPECIES[text] ?? text;
+      if (!text || (field && speciesLinkOf(customFields))) continue;
+      const name = speciesName(text);
       if (
-        !name ||
         name.length > MAX_ENTITY_NAME ||
         !isReferenceSafeName(name) ||
-        (field && speciesLinkOf(customFields)) ||
         (field?.kind !== undefined && field.kind !== entity.kind)
       ) {
+        skipped += 1;
         continue;
       }
-      const word = words.get(wordKey(name)) ?? {
+      const word = found.get(wordKey(name)) ?? {
         name,
         shown: false,
         characters: [],
       };
       word.shown ||= !reader.hides(entityId);
       word.characters.push({ entityId, text: species! });
-      words.set(wordKey(name), word);
+      found.set(wordKey(name), word);
     }
-    return [...words.values()]
-      .filter(({ shown }) => shown || this.config.collaboration.enabled)
-      .sort((a, b) => a.name.localeCompare(b.name));
+    // Without secret records, a species that only hidden characters have
+    // would become public.
+    const all = [...found.values()];
+    const words = all.filter(
+      ({ shown }) => shown || this.config.collaboration.enabled,
+    );
+    return {
+      words: words.sort((a, b) => a.name.localeCompare(b.name)),
+      skipped: skipped + countOf(all) - countOf(words),
+    };
   }
 }
 
 const wordKey = (name: string) => name.trim().toLowerCase();
+
+/**
+ * The record of a custom type with this name, ignoring case, or null. It is
+ * locked, so an undo that would delete it waits and then sees the characters
+ * linked to it.
+ */
+async function lockedRecord(
+  tx: Tx,
+  projectId: string,
+  itemTypeId: string,
+  name: string,
+): Promise<string | null> {
+  const find = () =>
+    tx.entity.findFirst({
+      where: {
+        projectId,
+        type: "ITEM",
+        name: sameText(name),
+        item: { is: { itemTypeId } },
+      },
+      select: { id: true },
+    });
+  const found = await find();
+  if (!found) return null;
+  await lockRecord(tx, { projectId, model: "Entity", targetId: found.id });
+  // An undo that held the lock may have deleted it.
+  return (await find())?.id ?? null;
+}
 
 const countOf = (words: readonly SpeciesWord[]) =>
   words.reduce((sum, { characters }) => sum + characters.length, 0);

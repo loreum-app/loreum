@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { MAX_LINKED_SPECIES } from "@loreum/types";
 import type {
   AddReadyMadeTypesRequest,
   AddReadyMadeTypesResponse,
@@ -27,6 +28,19 @@ const names = new Intl.ListFormat("en", { type: "conjunction" });
 
 const characters = (count: number) =>
   count === 1 ? "1 character" : `${count} characters`;
+
+const skippedText = (count: number) =>
+  `${characters(count)} ${count === 1 ? "keeps its" : "keep their"} species as text, because it can't become a record. Usually the text is longer than 100 characters or contains [[ ]] or |, or the character's kind has no species field.`;
+
+/** What the requests of this dialog have done, added up. */
+interface Outcome {
+  types: AddReadyMadeTypesResponse["types"];
+  linked: number;
+  remaining: number;
+  skipped: number;
+  /** The history entry of each request, oldest first. */
+  entryIds: string[];
+}
 
 /**
  * Adds Species, Cultures, and the other types Loreum has ready. They are
@@ -74,7 +88,7 @@ function AddTypes({
   const [linkSpecies, setLinkSpecies] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<AddReadyMadeTypesResponse | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -92,42 +106,65 @@ function AddTypes({
     picked.includes("species") ||
     offer?.types.some((type) => type.key === "species" && type.added) === true;
   const written = offer?.speciesAsText.characters ?? 0;
+  const skipped = offer?.speciesAsText.skipped ?? 0;
   const links = linkSpecies && hasSpecies && written > 0;
   const canAdd = !saving && (picked.length > 0 || links);
 
-  const add = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!canAdd) return;
-    const body: AddReadyMadeTypesRequest = {
-      types: picked,
-      linkSpecies: links,
-    };
+  const send = async (body: AddReadyMadeTypesRequest, action: string) => {
     setSaving(true);
     setError(null);
     try {
-      setResult(
-        await api<AddReadyMadeTypesResponse>(path, {
-          method: "POST",
-          body: JSON.stringify(body),
-        }),
-      );
+      const result = await api<AddReadyMadeTypesResponse>(path, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setOutcome((before) => ({
+        types: before?.types ?? result.types,
+        linked: (before?.linked ?? 0) + result.linkedCharacters,
+        remaining: result.remainingCharacters,
+        skipped: result.skippedCharacters,
+        entryIds: [
+          ...(before?.entryIds ?? []),
+          ...(result.historyEntryId === null ? [] : [result.historyEntryId]),
+        ],
+      }));
       onChanged();
     } catch (err) {
-      setError(failureMessage(err, "add the types"));
+      setError(failureMessage(err, action));
     } finally {
       setSaving(false);
     }
   };
 
-  const undo = async (historyEntryId: string) => {
+  const add = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (canAdd) {
+      void send({ types: picked, linkSpecies: links }, "add the types");
+    }
+  };
+
+  // Newest first: an earlier request can have made species that a later one
+  // linked more characters to. What is undone is taken off the list, so a
+  // retry goes on from there.
+  const undo = async (entryIds: readonly string[]) => {
     setSaving(true);
     setError(null);
     try {
-      await undoHistoryEntry(projectSlug, historyEntryId);
+      for (const id of [...entryIds].reverse()) {
+        await undoHistoryEntry(projectSlug, id);
+        setOutcome(
+          (current) =>
+            current && {
+              ...current,
+              entryIds: current.entryIds.filter((entryId) => entryId !== id),
+            },
+        );
+      }
       onChanged();
       close();
     } catch (err) {
       setError(failureMessage(err, "undo it"));
+      onChanged();
       setSaving(false);
     }
   };
@@ -138,38 +175,51 @@ function AddTypes({
     </p>
   );
 
-  if (result) {
+  if (outcome) {
+    const { types, linked, remaining, entryIds } = outcome;
     return (
       <>
         <DialogHeader>
           <DialogTitle>
-            {result.types.length > 0
-              ? `Your world has ${names.format(result.types.map((type) => type.name))}`
+            {types.length > 0
+              ? `Your world has ${names.format(types.map((type) => type.name))}`
               : "The species are linked"}
           </DialogTitle>
           <DialogDescription>
-            {result.types.length > 0 &&
+            {types.length > 0 &&
               "You can rename them and change their fields like any other type. "}
-            {result.linkedCharacters > 0 &&
-              `${characters(result.linkedCharacters)} now ${
-                result.linkedCharacters === 1 ? "links" : "link"
+            {linked > 0 &&
+              `${characters(linked)} now ${
+                linked === 1 ? "links" : "link"
               } to a species. `}
             {links &&
-              result.remainingCharacters > 0 &&
-              `${characters(result.remainingCharacters)} still ${
-                result.remainingCharacters === 1 ? "has" : "have"
-              } a species written as text.`}
+              remaining > 0 &&
+              `${characters(remaining)} still ${
+                remaining === 1 ? "has" : "have"
+              } a species written as text. `}
+            {links && outcome.skipped > 0 && skippedText(outcome.skipped)}
           </DialogDescription>
         </DialogHeader>
         {alert}
         <DialogFooter className="mt-4">
-          {result.historyEntryId !== null && (
+          {entryIds.length > 0 && (
             <Button
               variant="outline"
               disabled={saving}
-              onClick={() => void undo(result.historyEntryId!)}
+              onClick={() => void undo(entryIds)}
             >
               Undo
+            </Button>
+          )}
+          {links && remaining > 0 && (
+            <Button
+              variant="outline"
+              disabled={saving}
+              onClick={() =>
+                void send({ types: [], linkSpecies: true }, "link the species")
+              }
+            >
+              Link the next {Math.min(remaining, MAX_LINKED_SPECIES)}
             </Button>
           )}
           <Button onClick={close}>Done</Button>
@@ -214,6 +264,11 @@ function AddTypes({
             checked={linkSpecies}
             onChange={setLinkSpecies}
           />
+        )}
+        {offer && hasSpecies && written === 0 && skipped > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {skippedText(skipped)}
+          </p>
         )}
         {alert}
       </div>
@@ -295,6 +350,7 @@ function SpeciesChoice({
         <p id={`${id}-about`} className="text-xs text-muted-foreground">
           Loreum creates a record for each species and links the characters to
           it: {names.format(offer.names)}.
+          {offer.skipped > 0 && ` ${skippedText(offer.skipped)}`}
         </p>
       </div>
     </div>

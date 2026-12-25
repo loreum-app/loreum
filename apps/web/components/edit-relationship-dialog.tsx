@@ -50,8 +50,15 @@ function relationshipDraftKey(relationship: Relationship): string {
   return draftKey(relationship.projectId, relationship.id, "relationship");
 }
 
-function savedDraft(relationship: Relationship): RelationshipDraft {
+/** The form's values: the shared fields, and whether the ends are swapped. */
+interface EditDraft extends RelationshipDraft {
+  /** Left out while they aren't, as in drafts that an earlier version stored. */
+  swapEnds?: true;
+}
+
+function savedDraft(relationship: Relationship): EditDraft {
   return {
+    swapEnds: undefined,
     label: relationship.label,
     targetLabel: relationship.targetLabel ?? "",
     kind: relationship.kind,
@@ -144,15 +151,19 @@ function RelationshipForm({
   const key = relationshipDraftKey(relationship);
   const saved = savedDraft(relationship);
   const [restored] = useState(() =>
-    restoreDraftOf<RelationshipDraft>(key, () => savedDraft(relationship)),
+    restoreDraftOf<EditDraft>(key, () => savedDraft(relationship)),
   );
-  const [draft, setDraft] = useState<RelationshipDraft>(restored ?? saved);
+  // A draft that an earlier version stored can lack newer fields.
+  const [draft, setDraft] = useState<EditDraft>({ ...saved, ...restored });
   const [submitting, setSubmitting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { events, calendar, mode, loadError } = usePeriodTimeline(projectSlug);
-  const source = useParty(projectSlug, relationship.sourceEntity);
-  const target = useParty(projectSlug, relationship.targetEntity);
+  const [sourceEntity, targetEntity] = draft.swapEnds
+    ? [relationship.targetEntity, relationship.sourceEntity]
+    : [relationship.sourceEntity, relationship.targetEntity];
+  const source = useParty(projectSlug, sourceEntity);
+  const target = useParty(projectSlug, targetEntity);
 
   const dirty = !sameValues(draft, saved);
   useStoredDraft(key, draft, dirty);
@@ -190,7 +201,10 @@ function RelationshipForm({
       return;
     }
 
-    const body = relationshipBody(draft, mode ?? "standard");
+    const body = {
+      ...relationshipBody(draft, mode ?? "standard"),
+      swapEnds: draft.swapEnds,
+    };
     const changes: UpdateRelationshipRequest = {
       ...Object.fromEntries(changedFields.map((field) => [field, body[field]])),
       ...knowledgeToSave(grants),
@@ -237,23 +251,24 @@ function RelationshipForm({
     }
   };
 
-  // PATCH can't swap the ends, and a membership runs from the character.
+  // A membership runs from the character, and swapping would leave the
+  // labels on the wrong sides.
   const membershipUnavailable =
-    relationship.sourceEntity.type === "ORGANIZATION" &&
-    relationship.targetEntity.type === "CHARACTER" &&
+    sourceEntity.type === "ORGANIZATION" &&
+    targetEntity.type === "CHARACTER" &&
     draft.kind !== "membership"
-      ? `A membership runs from the character to the organization. Create it from ${relationship.targetEntity.name}'s side to make it a membership.`
+      ? `A membership runs from the character to the organization. Create it from ${targetEntity.name}'s side to make it a membership.`
       : undefined;
 
   const pair = (
     <span className="inline-flex items-center gap-1.5">
-      {relationship.sourceEntity.name}
+      {sourceEntity.name}
       {relationship.targetLabel !== null ? (
         <ArrowLeftRight className="h-3 w-3" />
       ) : (
         <ArrowRight className="h-3 w-3" />
       )}
-      {relationship.targetEntity.name}
+      {targetEntity.name}
     </span>
   );
 
@@ -317,6 +332,12 @@ function RelationshipForm({
           mode={mode}
           calendar={calendar}
           membershipUnavailable={membershipUnavailable}
+          onSwapEnds={() =>
+            setDraft((d) => ({
+              ...d,
+              swapEnds: d.swapEnds ? undefined : true,
+            }))
+          }
         />
         {showRestored && <RestoredDraftNote />}
         {loadError && (

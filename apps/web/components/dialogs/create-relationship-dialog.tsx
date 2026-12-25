@@ -114,6 +114,13 @@ function swapEnds(form: CreateForm): CreateForm {
   return { ...form, sourceSlug: form.targetSlug, targetSlug: form.sourceSlug };
 }
 
+/** The meaning in a stored draft, whose shape isn't checked yet. */
+function storedMeaning({ draft }: Record<string, unknown>): unknown {
+  return draft && typeof draft === "object" && "meaning" in draft
+    ? draft.meaning
+    : undefined;
+}
+
 /** Whether the form's membership runs from the organization, which the API refuses. */
 function membershipFromOrganization(
   form: CreateForm,
@@ -191,11 +198,13 @@ function CreateRelationshipForm({
       initialMeaning,
     ),
   );
-  // A draft for another pair than the one the dialog opened with is dropped.
+  // A draft for another pair or meaning than the dialog opened with is
+  // dropped.
   const [restored] = useState(() =>
     restoreDraftOf<CreateForm>(storageKey, (stored) =>
       (initialSourceSlug && stored.sourceSlug !== initialSourceSlug) ||
-      (initialTargetSlug && stored.targetSlug !== initialTargetSlug)
+      (initialTargetSlug && stored.targetSlug !== initialTargetSlug) ||
+      (initialMeaning && storedMeaning(stored) !== initialMeaning)
         ? undefined
         : baseline,
     ),
