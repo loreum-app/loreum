@@ -3,7 +3,6 @@ import {
   daysOf,
   dayAtPosition,
   pointAt,
-  positionOfDay,
   positionOfWritten,
   readIso,
   isoText,
