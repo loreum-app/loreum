@@ -691,16 +691,16 @@ const phases: RoadmapPhase[] = [
         status: "planned",
       },
       {
-        title: "Cultures and species modules",
+        title: "Cultures and species",
         description:
-          "Dedicated modules for languages, rituals, value systems, and biological traits",
-        status: "planned",
+          "Ready-made types for species, cultures, and languages, with traits, rituals, and values, that characters link to",
+        status: "done",
       },
       {
-        title: "Discovery and magic systems",
+        title: "Magic systems and tech trees",
         description:
-          "Track technologies, magic schools, spells, and their interactions",
-        status: "planned",
+          "Ready-made types for magic, spells, and technologies, and a chart of what needs what and what is strong against what",
+        status: "done",
       },
     ],
   },

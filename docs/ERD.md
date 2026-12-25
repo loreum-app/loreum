@@ -415,6 +415,8 @@ Defines the attribute schema, display icon, and color for an entity type within 
 ]
 ```
 
+`item_types.readyMade` names the ready-made type (such as `species` or `spell`) that a custom type was added as, and stays after a rename. A project has at most one of each.
+
 **Design rationale:** Generalizes the former `ItemType` to cover all entity types. For built-in types (CHARACTER, LOCATION, ORGANIZATION), it enables custom attributes and custom display colors per project. For ITEM, it continues to define subtypes as before. The schema is validated at the application level - `Entity.attributes` values must match the corresponding EntitySchema's `attributeSchema`.
 
 ---
@@ -432,6 +434,7 @@ A labeled, directed connection between two entities, with a label for each side 
 | `label`                | String                | Read from the source side, e.g. "Father of"                                         |
 | `targetLabel`          | String?               | Read from the target side, e.g. "Son of"; null on older one-label relationships     |
 | `kind`                 | RelationshipKind enum | `general` (default) or `membership`, which runs from a character to an organization |
+| `meaning`              | RelationshipMeaning?  | `needs` or `strong_against`, source to target; null when only the labels say it     |
 | `description`          | String? (Text)        |                                                                                     |
 | `metadata`             | Json?                 | Arbitrary extra data                                                                |
 | `startEventId`         | String?               | FK -> TimelineEvent (SetNull on delete). The period's start, when it is an event    |

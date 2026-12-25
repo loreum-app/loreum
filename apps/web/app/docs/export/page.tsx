@@ -85,6 +85,10 @@ export default function ExportDocsPage() {
             "Records, Fields, and a Sheet table for each type",
             "Characters, places, organizations, creatures, and items, with a column for each field you designed",
           ],
+          [
+            "RecordLinks",
+            "What needs what, such as a skill tree, and what is strong against what",
+          ],
         ]}
       />
       <P>

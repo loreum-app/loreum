@@ -154,6 +154,23 @@ export default function WorldsDocsPage() {
         Fields marked as required are asked for when you create a new entry.
       </P>
 
+      <H3 id="ready-made-types">Ready-made types</H3>
+      <P>
+        Choose <Ui>Add ready-made types</Ui> on the Entities page to add
+        species, cultures, languages, magic systems, spells and abilities, or
+        technologies with their fields already set up. They work like types you
+        made yourself, so you can rename them and change or delete their fields.
+        If your world already has a type with the same name, Loreum uses that
+        type and adds only the links between the types.
+      </P>
+      <P>
+        With species added, a character&apos;s species links to a record of its
+        own instead of being plain text. Loreum can make those records from the
+        species you have already written on your characters. A species that is
+        marked secret stays hidden from players and the public wiki, also on the
+        characters that have it.
+      </P>
+
       <H2 id="custom-fields">Custom fields</H2>
       <P>
         Characters, locations, organizations, and your own types can carry extra

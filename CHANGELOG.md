@@ -6,6 +6,10 @@
 - The new story checker finds lines nobody can reach, conditions that can never be met, and dead ends.
 - You can download quests, conversations, and character and item sheets as game data for a game engine.
 - You can download a world as Markdown files.
+- You can add ready-made types for species, cultures, languages, magic systems, spells, and technologies to any world.
+- A character's species can link to a species record.
+- Relationships can say that one record needs another or is strong against it, and a new chart shows them as a skill tree or tech tree.
+- The game data export includes what needs what and what is strong against what.
 
 ## [0.16.3] - 2026-12-24
 

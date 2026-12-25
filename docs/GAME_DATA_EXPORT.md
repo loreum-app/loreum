@@ -38,6 +38,7 @@ schemas/Sheet_Creatures.schema.json
 | `Outcomes`             | Fact that a step, path, or line changes                                             |
 | `Facts`                | Story fact, also one that nothing uses yet                                          |
 | `Records`              | Character, place, organization, or entry of your own types                          |
+| `RecordLinks`          | Record that needs another one, or is strong against it                              |
 | `Sheet_<Type>`         | Record of that type, with a column for each field                                   |
 | `Sheet_<Type>_<Field>` | Row of a table field on that type's sheet, such as a creature's attacks             |
 | `Fields`               | Column of a sheet in this export that comes from one of your fields, with its label |
@@ -92,6 +93,19 @@ Later exports may add types and operators without a new `version`. When your gam
 
 Read `Type` and `Operator` as names and not as an enum, so an added value still imports.
 
+### Skill trees, tech trees, and strengths
+
+`RecordLinks` holds the relationships you put in the chart.
+
+| `Kind`          | Meaning                                   | Example                              |
+| --------------- | ----------------------------------------- | ------------------------------------ |
+| `Needs`         | A player must have `ToId` to get `FromId` | The spell Blaze needs Ember          |
+| `StrongAgainst` | `FromId` beats `ToId`                     | The school Fire beats the school Ice |
+
+A record with several `Needs` rows needs all of them. Records can need each other in a circle, which nobody can meet. The chart in Loreum names such circles. Later exports may add kinds, so skip a row whose `Kind` your game doesn't know.
+
+The school of a spell, the culture of a character, and other link fields are columns of the sheet, such as `SchoolId`.
+
 ### Sheets
 
 The columns of a sheet come from the fields you designed for the type, named after each field's key: `hit_points` becomes `HitPoints`.
@@ -107,6 +121,7 @@ The columns of a sheet come from the fields you designed for the type, named aft
 | Link to a record or quest                 | `PatronId`                                                                               | Id           |
 | Table                                     | None. Its rows are in `Sheet_<Type>_<Field>`, which name the record in `RecordId`        |              |
 
+- `Species` on `Sheet_Characters` is the name of the character's species. When your characters link to species records, `SpeciesId` holds the record's id.
 - Percentages are fractions: 25% is `0.25`.
 - `Unset` lists the columns a record has no value for, so an empty number can be told from `0`. A calculated value or pool maximum whose formula fails is listed there and in the manifest's `warnings`.
 
@@ -135,6 +150,7 @@ A sheet's name, and with it the start of the names of its table fields' tables, 
 An export with secrets has everything the world's owner can read. Without them, it leaves out:
 
 - records marked secret, with their sheets
+- `RecordLinks` rows of secret records, and those marked secret
 - secret sections of text
 - the descriptions of story facts
 - the secrets, notes, and voice notes of every record, and the notes of quests and conversations
@@ -364,6 +380,25 @@ struct FLoreumRecordsRow : public FTableRowBase
 	FString Notes;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FString VoiceNotes;
+};
+
+USTRUCT(BlueprintType)
+struct FLoreumRecordLinksRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName FromId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName ToId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Kind;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText Label;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText Note;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool Secret = false;
 };
 
 USTRUCT(BlueprintType)
