@@ -1,5 +1,6 @@
 import { FileRefusal } from "../files/refusal";
 import { ZipArchive } from "../files/zip-archive";
+import { knownKind } from "./kinds";
 import { extensionOf, type InputFile } from "./input";
 
 export interface TreeFile {
@@ -48,8 +49,16 @@ export async function openTree(
   };
 }
 
-/** The folder that everything is in, with its "/", which says nothing. */
+/**
+ * The folder that everything is in, with its "/", such as the vault's own.
+ * One that says what its notes are, such as "Characters", is kept unless the
+ * folders in it say so themselves.
+ */
 function sharedRoot(files: readonly TreeFile[]): string {
   const root = /^[^/]+\//.exec(files[0]!.path)?.[0] ?? "";
+  const saysMore = files.some(({ path }) =>
+    path.split("/").slice(1, -1).some(knownKind),
+  );
+  if (knownKind(root) && !saysMore) return "";
   return files.every(({ path }) => path.startsWith(root)) ? root : "";
 }

@@ -1,0 +1,441 @@
+import { describe, expect, it } from "vitest";
+import type { ImportChoices, ImportSource } from "@loreum/types";
+import {
+  linkTo,
+  pictureMark,
+  proposedRecord,
+  type Proposal,
+  type ProposedRecord,
+} from "../proposal";
+import type { SavedRecord } from "./decide";
+import { ImportPlan, type EntityContents } from "./import-plan";
+import { EMPTY_WORLD, type WorldSnapshot } from "./world-snapshot";
+
+type Given = Partial<ProposedRecord> & { name: string };
+
+const proposal = (
+  records: Given[],
+  source: ImportSource = "MARKDOWN",
+): Proposal => ({
+  source,
+  records: records.map((record, index) =>
+    proposedRecord({
+      key: `r${index + 1}`,
+      kind: "CHARACTER",
+      group: "People",
+      place: { file: `${record.name}.md` },
+      ...record,
+    }),
+  ),
+  warnings: [],
+  moreWarnings: 0,
+  tables: [],
+  pictures: [
+    { file: "a.png", byteSize: 100 },
+    { file: "b.png", byteSize: 0 },
+    { file: "c.png", byteSize: 40 },
+  ],
+});
+
+const world = (more: Partial<WorldSnapshot>): WorldSnapshot => ({
+  ...EMPTY_WORLD,
+  ...more,
+});
+const withMara = world({
+  records: [{ slug: "mara", name: "Mara", kind: "CHARACTER" }],
+});
+
+const plan = (
+  records: Given[],
+  {
+    choices = {},
+    into = EMPTY_WORLD,
+    source,
+    saved,
+  }: {
+    choices?: ImportChoices;
+    into?: WorldSnapshot;
+    source?: ImportSource;
+    saved?: Record<string, SavedRecord>;
+  } = {},
+) => new ImportPlan(proposal(records, source), choices, into, saved);
+
+const review = (made: ImportPlan) => made.review(() => true);
+const outcome = (made: ImportPlan) =>
+  review(made).records.map(({ name, clash, action }) => [name, clash, action]);
+const entity = (made: ImportPlan, at = 0) =>
+  made.contentsOf(made.records[at]!, (n) => `image${n}`) as EntityContents;
+
+describe("names that clash", () => {
+  it.each([
+    ["MARKDOWN", "skip"],
+    ["WORLD_ANVIL", "skip"],
+    ["SPREADSHEET", "update"],
+  ] as const)("from %s with the world: %s", (source, action) => {
+    expect(
+      outcome(plan([{ name: "MARA" }], { into: withMara, source })),
+    ).toEqual([["MARA", "world", action]]);
+  });
+
+  it("only clash within a kind", () => {
+    expect(
+      outcome(plan([{ name: "Mara", kind: "LOCATION" }], { into: withMara })),
+    ).toEqual([["Mara", null, "create"]]);
+  });
+
+  it("get the next free number when the author makes another", () => {
+    const made = plan(
+      [{ name: "Mara" }, { name: "Mara" }, { name: "Mara (3)" }],
+      {
+        into: withMara,
+        choices: { records: { r1: { action: "another" } } },
+      },
+    );
+    expect(outcome(made)).toEqual([
+      ["Mara (2)", "world", "another"],
+      ["Mara", "world", "skip"],
+      ["Mara (3)", null, "create"],
+    ]);
+  });
+
+  it("make another when a name repeats in the files", () => {
+    expect(outcome(plan([{ name: "Tam" }, { name: "tam" }]))).toEqual([
+      ["Tam", null, "create"],
+      ["tam (2)", "files", "another"],
+    ]);
+  });
+
+  it("go away when the author gives another name", () => {
+    expect(
+      outcome(
+        plan([{ name: "Mara" }], {
+          into: withMara,
+          choices: { records: { r1: { name: "Mara Voss" } } },
+        }),
+      ),
+    ).toEqual([["Mara Voss", null, "create"]]);
+  });
+
+  it("aren't found in what an earlier part of the import saved", () => {
+    const made = plan([{ name: "Mara" }, { name: "Mara" }], {
+      into: withMara,
+      saved: { r1: { slug: "mara", kind: "CHARACTER", action: "create" } },
+    });
+    expect(review(made).records).toEqual([
+      expect.objectContaining({ name: "Mara", saved: true, clash: null }),
+      expect.objectContaining({
+        name: "Mara (2)",
+        saved: false,
+        clash: "files",
+      }),
+    ]);
+    expect(review(made).counts).toEqual([
+      { kind: "CHARACTER", create: 1, update: 0 },
+    ]);
+  });
+});
+
+describe("kinds", () => {
+  it("follow the author's choice for a record, then for its group", () => {
+    const made = plan([{ name: "Mara" }, { name: "Tern", group: "Ships" }], {
+      choices: {
+        groups: { People: { kind: "ARTICLE" }, Ships: { kind: "TYPE:ship" } },
+        records: { r1: { kind: "LOCATION" } },
+      },
+      into: world({
+        types: [{ id: "t", slug: "ships", name: "Ship", fields: [] }],
+      }),
+    });
+    expect(made.records.map(({ kind }) => kind)).toEqual([
+      "LOCATION",
+      "TYPE:Ship",
+    ]);
+    expect(review(made).newTypes).toEqual([]);
+  });
+
+  it("name the types that saving makes, spelled one way", () => {
+    const made = plan([
+      { name: "Oar", kind: "TYPE:Weapon" },
+      { name: "Gaff", kind: "TYPE:weapon" },
+    ]);
+    expect(review(made).newTypes).toEqual(["Weapon"]);
+    expect(review(made).counts).toEqual([
+      { kind: "TYPE:Weapon", create: 2, update: 0 },
+    ]);
+  });
+});
+
+describe("fields", () => {
+  const field = (label: string, value: string) => ({ label, value });
+
+  it("fill built-in fields, the world's fields, and new ones", () => {
+    const made = plan(
+      [
+        {
+          name: "Mara",
+          fields: [
+            field("Species", "Human"),
+            field("eye colour", "Grey"),
+            field("Height", "172"),
+            field("Wanted", "yes"),
+          ],
+        },
+      ],
+      {
+        into: world({
+          fields: {
+            ...EMPTY_WORLD.fields,
+            CHARACTER: [
+              { key: "eye_colour", label: "Eye colour", type: "text" },
+            ],
+          },
+        }),
+      },
+    );
+    expect(entity(made)).toMatchObject({
+      builtIn: { species: "Human" },
+      custom: { eye_colour: "Grey", height: 172, wanted: true },
+      extra: "",
+    });
+    expect(made.typeChanges).toEqual([
+      {
+        kind: "CHARACTER",
+        slug: null,
+        fields: [
+          { key: "eye_colour", label: "Eye colour", type: "text" },
+          { key: "height", label: "Height", type: "number" },
+          { key: "wanted", label: "Wanted", type: "boolean" },
+        ],
+      },
+    ]);
+  });
+
+  it("keep a value that doesn't fit its field in the text, and say so", () => {
+    const made = plan(
+      [
+        {
+          name: "Mara",
+          text: "A pilot.",
+          fields: [field("Rank", "Third mate")],
+        },
+      ],
+      {
+        into: world({
+          fields: {
+            ...EMPTY_WORLD.fields,
+            CHARACTER: [
+              { key: "rank", label: "Rank", type: "select", options: ["Mate"] },
+            ],
+          },
+        }),
+      },
+    );
+    expect(entity(made)).toMatchObject({
+      description: "A pilot.",
+      extra: "**Rank:** Third mate",
+      custom: {},
+    });
+    expect(review(made).warnings).toEqual([
+      {
+        place: { file: "Mara.md" },
+        message:
+          '"Rank" doesn\'t fit a field of Mara, so it is added to the text.',
+      },
+    ]);
+  });
+
+  it("don't read a number out of text that isn't one", () => {
+    const made = plan([
+      { name: "Mara", fields: [field("Code", "007")] },
+      { name: "Tam", fields: [field("Code", "8")] },
+    ]);
+    expect(entity(made).custom).toEqual({ code: "007" });
+  });
+
+  it("stand beside an article, up to what fits there", () => {
+    const made = plan([
+      {
+        name: "Sea law",
+        kind: "ARTICLE",
+        text: "Old.",
+        fields: [
+          field("Founded", linkTo("r2")),
+          field("Oath", "x".repeat(501)),
+        ],
+      },
+      { name: "Saltmere", kind: "LOCATION" },
+    ]);
+    expect(made.contentsOf(made.records[0]!, () => null)).toMatchObject({
+      content: "Old.",
+      extra: `**Oath:** ${"x".repeat(501)}`,
+      infobox: [{ label: "Founded", value: "[[Saltmere]]" }],
+    });
+  });
+});
+
+describe("links", () => {
+  it("name records as they are saved, with their type when a name is shared", () => {
+    const made = plan(
+      [
+        {
+          name: "Mara",
+          text: `${linkTo("r2", "the port")} ${linkTo("r3")} ${linkTo("r4")} ${linkTo("r5", "her")} [[Somewhere]]`,
+        },
+        { name: "Saltmere", kind: "LOCATION" },
+        { name: "Tern", kind: "TYPE:Ship" },
+        { name: "Tern", kind: "ARTICLE" },
+        { name: "Tam" },
+      ],
+      { choices: { records: { r5: { action: "skip" } } } },
+    );
+    expect(entity(made).description).toBe(
+      "[[Saltmere|the port]] [[Ship:Tern|Tern]] [[Lore:Tern|Tern]] her [[Somewhere]]",
+    );
+  });
+
+  it("point at the world's record when the imported one is skipped", () => {
+    const made = plan([{ name: "Tam", text: linkTo("r2") }, { name: "Mara" }], {
+      into: withMara,
+    });
+    expect(entity(made).description).toBe("[[Mara]]");
+  });
+});
+
+describe("pictures", () => {
+  const record = {
+    name: "Mara",
+    text: `Before\n\n${pictureMark(0, "On deck")}\n\nAfter`,
+    sections: [{ id: "s".repeat(24), body: pictureMark(2, "Asleep") }],
+  };
+
+  it("go to an entity's gallery, and stay inside its secret sections", () => {
+    const contents = entity(plan([record]));
+    expect(contents).toMatchObject({
+      description: "Before\n\nAfter",
+      gallery: [{ picture: 0, caption: "On deck" }],
+      sections: [
+        {
+          id: "s".repeat(24),
+          field: "description",
+          body: "![Asleep](image:image2)",
+        },
+      ],
+    });
+  });
+
+  it("stay in an article's text", () => {
+    const made = plan([{ ...record, kind: "ARTICLE" }]);
+    expect(made.contentsOf(made.records[0]!, () => "i1")).toMatchObject({
+      content: "Before\n\n![On deck](image:i1)\n\nAfter",
+    });
+  });
+
+  it("count for the review when a record that is saved shows them", () => {
+    const made = plan([record, { name: "Tam", pictures: [1] }]);
+    expect(made.review((bytes) => bytes < 100).pictures).toEqual({
+      count: 2,
+      bytes: 140,
+      fit: false,
+    });
+    expect(
+      review(plan([record], { choices: { pictures: false } })).pictures.count,
+    ).toBe(0);
+  });
+});
+
+describe("secrets", () => {
+  it("follow the source until the author chooses", () => {
+    const made = plan([{ name: "Mara", secret: true }, { name: "Tam" }], {
+      choices: { records: { r2: { secret: true } } },
+    });
+    expect(review(made).records.map(({ secret }) => secret)).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it("of an article become a secret section of it", () => {
+    const made = plan([
+      { name: "Sea law", kind: "ARTICLE", text: "Old.", secrets: "Forged." },
+    ]);
+    const contents = made.contentsOf(made.records[0]!, () => null);
+    expect(contents.sections.map(({ body }) => body)).toEqual(["Forged."]);
+    expect(contents).toMatchObject({
+      content: "Old.",
+      extra: `<!-- loreum:section ${contents.sections[0]!.id} -->`,
+    });
+    expect(made.preview("r1")).toMatchObject({
+      text: "Old.",
+      secrets: ["Forged."],
+    });
+  });
+});
+
+it("leaves out a record with more text than one can hold, and says so", () => {
+  const made = plan([
+    {
+      name: "Annals",
+      kind: "ARTICLE",
+      text: "x".repeat(90_000),
+      notes: "y".repeat(20_000),
+    },
+  ]);
+  expect(outcome(made)).toEqual([["Annals", null, "skip"]]);
+  expect(review(made).warnings[0]!.message).toContain("more text than one");
+});
+
+it("puts an article under its parent, and breaks a circle", () => {
+  const article = { kind: "ARTICLE" as const, text: "x" };
+  const made = plan([
+    { ...article, name: "A", parent: "r2" },
+    { ...article, name: "B", parent: null },
+    { ...article, name: "C", parent: "r4" },
+    { ...article, name: "D", parent: "r3" },
+  ]);
+  expect(
+    made.records.map((r) => {
+      const contents = made.contentsOf(r, () => null);
+      return contents.type === "article" ? contents.parent : undefined;
+    }),
+  ).toEqual(["r2", null, null, null]);
+});
+
+it("plans thousands of records in little time", () => {
+  const records = Array.from({ length: 5_000 }, (_, n) => ({
+    name: `Person ${n % 100}`,
+    text: `${linkTo(`r${n || 1}`)} `.repeat(20),
+    fields: [{ label: `Field ${n % 40}`, value: "x" }],
+  }));
+  const started = performance.now();
+  review(plan(records));
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+it("writes tags as the world does, or as the files did first", () => {
+  const made = plan(
+    [
+      { name: "Mara", tags: ["crew", "Pilot", "CREW"] },
+      { name: "Tam", tags: ["pilot"] },
+    ],
+    { into: world({ tags: ["Crew"] }) },
+  );
+  expect(entity(made).tags).toEqual(["Crew", "Pilot"]);
+  expect(entity(made, 1).tags).toEqual(["Pilot"]);
+});
+
+it("shows the fields of a record that is left out once", () => {
+  const made = plan(
+    [
+      {
+        name: "Mara",
+        text: "A pilot.",
+        fields: [{ label: "Ship", value: "The Cormorant" }],
+      },
+    ],
+    { into: withMara },
+  );
+  expect(made.preview("r1")).toMatchObject({
+    text: "A pilot.",
+    fields: [{ label: "Ship", value: "The Cormorant" }],
+  });
+});

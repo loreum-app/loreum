@@ -43,6 +43,7 @@ import { MapsModule } from "./maps/maps.module";
 import { QuestsModule } from "./quests/quests.module";
 import { KnowledgeModule } from "./knowledge/knowledge.module";
 import { WikiRevalidationModule } from "./wiki-revalidation/wiki-revalidation.module";
+import { ImportsModule } from "./imports/imports.module";
 import { AppController } from "./app.controller";
 import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.interceptor";
 
@@ -96,6 +97,7 @@ import { EmailVerifiedInterceptor } from "./auth/guards/email-verified.intercept
     CommentsModule,
     NotesModule,
     NotificationsModule,
+    ImportsModule,
   ],
   controllers: [AppController],
   providers: [

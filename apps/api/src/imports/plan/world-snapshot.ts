@@ -1,0 +1,33 @@
+import type { FieldDefinition, ImportKind } from "@loreum/types";
+
+/** What planning an import needs to know of the world it goes into. */
+export interface WorldSnapshot {
+  usePronouns: boolean;
+  /** The custom fields of the built-in types. */
+  fields: Record<BuiltInKind, FieldDefinition[]>;
+  types: {
+    id: string;
+    slug: string;
+    name: string;
+    fields: FieldDefinition[];
+  }[];
+  records: WorldRecord[];
+  tags: string[];
+}
+
+export type BuiltInKind = "CHARACTER" | "LOCATION" | "ORGANIZATION";
+
+export interface WorldRecord {
+  slug: string;
+  name: string;
+  /** With the type's name as the world writes it; null for an untyped item. */
+  kind: ImportKind | null;
+}
+
+export const EMPTY_WORLD: WorldSnapshot = {
+  usePronouns: false,
+  fields: { CHARACTER: [], LOCATION: [], ORGANIZATION: [] },
+  types: [],
+  records: [],
+  tags: [],
+};

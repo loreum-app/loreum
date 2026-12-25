@@ -1,0 +1,18 @@
+import { InjectQueue } from "@nestjs/bullmq";
+import { Injectable } from "@nestjs/common";
+import { OnEvent } from "@nestjs/event-emitter";
+import type { Queue } from "bullmq";
+import { IMPORT_JOB_EVENT, type ImportJob } from "../../imports/import-events";
+
+/** Queues the next step of an import. */
+@Injectable()
+export class ImportListener {
+  constructor(@InjectQueue("imports") private importsQueue: Queue) {}
+
+  // An import whose job can't be queued would wait forever, so the error goes
+  // back to the request, which then takes its change back.
+  @OnEvent(IMPORT_JOB_EVENT, { suppressErrors: false })
+  async handleImportJob(job: ImportJob): Promise<void> {
+    await this.importsQueue.add(job.name, job);
+  }
+}

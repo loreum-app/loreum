@@ -6,7 +6,7 @@ const TOKEN = /\uE002(\d+)\uE002/g;
 const MAX_SECTIONS = 90;
 
 /** Matches the ids that clients make for sections (CLIENT_ID_PATTERN). */
-function newSectionId(): string {
+export function newSectionId(): string {
   const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
   return [...randomBytes(24)].map((byte) => alphabet[byte % 36]).join("");
 }

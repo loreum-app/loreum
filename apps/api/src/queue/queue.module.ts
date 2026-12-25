@@ -17,6 +17,9 @@ import { FAILED_JOB_RETENTION } from "./retry-ladder";
 import { EdgeCacheListener } from "./listeners/edge-cache.listener";
 import { EdgeCachePurger } from "../images/edge-cache-purger";
 import { QueueWorkerGate } from "./queue-worker-gate";
+import { ImportsModule } from "../imports/imports.module";
+import { ImportProcessor } from "./processors/import.processor";
+import { ImportListener } from "./listeners/import.listener";
 
 @Module({
   imports: [
@@ -47,11 +50,13 @@ import { QueueWorkerGate } from "./queue-worker-gate";
       { name: "notifications" },
       { name: "search-index" },
       { name: "maintenance" },
+      { name: "imports" },
     ),
     // Domain modules will be imported here as they are created
     // so processors can call their service methods
     ImagesModule,
     OAuthModule,
+    ImportsModule,
   ],
   providers: [
     // Processors (retry, dedupe, dispatch to domain services)
@@ -60,11 +65,13 @@ import { QueueWorkerGate } from "./queue-worker-gate";
     WorldDigests,
     SearchIndexProcessor,
     MaintenanceProcessor,
+    ImportProcessor,
     // Listeners (event → job translation)
     NotificationListener,
     WorldDigestListener,
     SearchIndexListener,
     MaintenanceListener,
+    ImportListener,
     QueueMetrics,
     EdgeCacheListener,
     EdgeCachePurger,
@@ -75,6 +82,7 @@ import { QueueWorkerGate } from "./queue-worker-gate";
         NotificationProcessor,
         SearchIndexProcessor,
         MaintenanceProcessor,
+        ImportProcessor,
       ],
       useFactory: (
         config: AppConfig,
@@ -82,6 +90,7 @@ import { QueueWorkerGate } from "./queue-worker-gate";
           NotificationProcessor,
           SearchIndexProcessor,
           MaintenanceProcessor,
+          ImportProcessor,
         ]
       ) => new QueueWorkerGate(config.deploymentSlot, processors),
     },

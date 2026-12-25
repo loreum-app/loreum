@@ -150,6 +150,8 @@ export interface ImportReview {
 export interface ImportPart {
   historyEntryId: string;
   records: number;
+  /** expired: the history doesn't go back that far any more. */
+  undo: "possible" | "done" | "expired";
 }
 
 export interface ImportResult {

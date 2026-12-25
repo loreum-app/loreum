@@ -20,6 +20,6 @@ import { EntityImageUrls } from "./entity-image-urls";
     ImagesService,
     EntityImageUrls,
   ],
-  exports: [ImagesService, EntityImageUrls],
+  exports: [IMAGE_STORAGE, ImagesService, EntityImageUrls],
 })
 export class ImageStorageModule {}

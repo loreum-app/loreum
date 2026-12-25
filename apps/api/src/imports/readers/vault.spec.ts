@@ -262,3 +262,19 @@ describe("readVault", () => {
     ).rejects.toThrow("can hold 2 records");
   });
 });
+
+describe("a vault with one folder at its top", () => {
+  it.each([
+    ["My world", "ARTICLE", ""],
+    ["Characters", "CHARACTER", "Characters"],
+  ])("named %s has %s notes", async (folder, kind, group) => {
+    const { records } = await read({
+      [`${folder}/A.md`]: "a",
+      [`${folder}/B.md`]: "b",
+    });
+    expect(records.map((r) => [r.kind, r.group])).toEqual([
+      [kind, group],
+      [kind, group],
+    ]);
+  });
+});

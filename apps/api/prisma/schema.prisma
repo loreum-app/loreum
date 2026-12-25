@@ -86,6 +86,7 @@ model User {
 
   notificationSettings NotificationSetting[]
   worldVisits          WorldVisit[]
+  imports              WorldImport[]
 
   @@index([email])
   @@index([lastActiveAt])
@@ -412,6 +413,9 @@ model Project {
 
   // Style guide
   styleGuide StyleGuide?
+
+  /// Files being brought into this world.
+  imports WorldImport[]
 
   // Custom field schemas for built-in entity types
   entityFieldSchemas EntityFieldSchema[]
@@ -2756,4 +2760,64 @@ model Comment {
   @@index([projectId, createdAt])
   @@index([parentId])
   @@map("comments")
+}
+
+enum ImportState {
+  /// A job is reading the files.
+  READING
+  /// The author reviews what was found.
+  READY
+  /// A job is saving it.
+  SAVING
+  DONE
+  /// The files couldn't be read.
+  FAILED
+}
+
+/// Files that a person brings into a world, from the upload to the result.
+/// The files, their pictures, and what was read from them are private objects
+/// in storage (importObjectKeys lists them). The row is deleted together with
+/// them, never before, so the user and the world only clear their columns when
+/// they are deleted, and the import sweep does the rest.
+model WorldImport {
+  id            String      @id @default(cuid())
+  userId        String?
+  /// The world it is saved into. Null until a new world is made.
+  projectId     String?
+  /// The name for a new world; null when the import goes into an existing one.
+  newWorldName  String?
+  state         ImportState @default(READING)
+  /// An ImportSource, once the files are read.
+  source        String?
+  /// [{ name, byteSize }], in the order of the stored files.
+  files         Json
+  /// How many pictures are stored.
+  pictureCount  Int         @default(0)
+  /// The author's ImportChoices.
+  choices       Json        @default("{}")
+  /// The ImportTables of a spreadsheet.
+  tables        Json        @default("[]")
+  /// What the author confirmed, by record, while it is being saved.
+  confirmed     Json?
+  /// The records that are saved, by their key in the proposal.
+  saved         Json        @default("{}")
+  /// An ImportResult, from the first saved part.
+  result        Json?
+  progressDone  Int         @default(0)
+  progressTotal Int         @default(0)
+  /// Why the last read or save stopped, in words for the author.
+  error         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// When the sweep deletes it.
+  expiresAt DateTime
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([projectId])
+  @@index([expiresAt])
+  @@map("imports")
 }
