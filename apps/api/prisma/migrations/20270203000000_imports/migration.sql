@@ -8,7 +8,7 @@ BEGIN;
 
 SET LOCAL lock_timeout = '5s';
 
-CREATE TYPE "ImportState" AS ENUM ('READING', 'READY', 'SAVING', 'DONE', 'FAILED');
+CREATE TYPE "ImportState" AS ENUM ('READING', 'READY', 'SAVING', 'DONE', 'UNDOING', 'FAILED');
 
 CREATE TABLE "imports" (
     "id" TEXT NOT NULL,

@@ -26,6 +26,13 @@ export const NO_RESULT: StoredResult = {
   moreWarnings: 0,
 };
 
+/** Records of one part that were undone on their own, without the part. */
+interface UndoneAlone {
+  ids: Set<string>;
+  created: number;
+  updated: number;
+}
+
 /** What is left in the world of the parts that an import saved. */
 @Injectable()
 export class SavedParts {
@@ -46,15 +53,20 @@ export class SavedParts {
       row.saved as unknown as Record<string, SavedRecord>,
     );
     if (!saved.length) return {};
+    const result = row.result as StoredResult | null;
     const undone = new Set(
-      (await this.entriesOf(row.result as StoredResult | null))
+      (await this.entriesOf(result))
         .filter(({ undoneByEntryId }) => undoneByEntryId !== null)
         .map(({ id }) => id),
     );
+    const undoneAlone = await this.undoneAlone(result);
     const inWorld = new Set(world.records.map(({ id }) => id));
     return Object.fromEntries(
       saved.filter(
-        ([, { id, entry }]) => inWorld.has(id) && !undone.has(entry),
+        ([, { id, entry }]) =>
+          inWorld.has(id) &&
+          !undone.has(entry) &&
+          !undoneAlone.get(entry)?.ids.has(id),
       ),
     );
   }
@@ -72,6 +84,7 @@ export class SavedParts {
     const entries = new Map(
       (await this.entriesOf(stored)).map((entry) => [entry.id, entry]),
     );
+    const undoneAlone = await this.undoneAlone(stored);
     const parts = stored.parts.map((part) => {
       const entry = entries.get(part.historyEntryId);
       const undo: ImportPart["undo"] = !entry
@@ -79,7 +92,13 @@ export class SavedParts {
         : entry.undoneByEntryId
           ? "done"
           : "possible";
-      return { ...part, undo };
+      const alone = undoneAlone.get(part.historyEntryId);
+      return {
+        ...part,
+        created: part.created - (alone?.created ?? 0),
+        updated: part.updated - (alone?.updated ?? 0),
+        undo,
+      };
     });
     if (findsBeyond) await this.findOutOfReach(row.projectId, parts);
     const total = (count: "created" | "updated" | "pictures") =>
@@ -101,6 +120,25 @@ export class SavedParts {
   }
 
   /**
+   * The parts that an undo of the import takes back, newest first, because a
+   * part can link to records of the ones before it.
+   */
+  async toUndo(row: WorldImport): Promise<ImportPart[]> {
+    const result = await this.result(row);
+    return (result?.parts ?? [])
+      .filter(({ undo }) => undo === "possible")
+      .reverse();
+  }
+
+  async isUndone(historyEntryId: string): Promise<boolean> {
+    const entry = await this.prisma.ledgerEntry.findUnique({
+      where: { id: historyEntryId },
+      select: { undoneByEntryId: true },
+    });
+    return entry !== null && entry.undoneByEntryId !== null;
+  }
+
+  /**
    * Marks the parts that leave the history while the newer ones are undone.
    * An undo adds as many entries as it takes back.
    */
@@ -109,7 +147,7 @@ export class SavedParts {
     parts: { historyEntryId: string; undo: ImportPart["undo"] }[],
   ): Promise<void> {
     const possible = parts.filter(({ undo }) => undo === "possible").reverse();
-    if (projectId === null || possible.length < 2) return;
+    if (projectId === null || !possible.length) return;
     const { ownerId } = await this.prisma.project.findUniqueOrThrow({
       where: { id: projectId },
       select: { ownerId: true },
@@ -135,6 +173,44 @@ export class SavedParts {
       }
       added += Number(counts!.own);
     }
+  }
+
+  /**
+   * The records whose own entry was undone in the history, by part. The first
+   * entry that a part has for a record is the one that saved it; later ones
+   * add pictures to its gallery.
+   */
+  private async undoneAlone(
+    result: StoredResult | null,
+  ): Promise<Map<string, UndoneAlone>> {
+    const parts = new Map<string, UndoneAlone>();
+    if (!result?.parts.length) return parts;
+    const undone = await this.prisma.$queryRaw<
+      { part: string; targetId: string; operation: string }[]
+    >`
+      SELECT "part", "targetId", "operation"
+      FROM (
+        SELECT DISTINCT ON ("operationId", "targetModel", "targetId")
+               "operationId" AS "part", "targetId",
+               "operation"::text AS "operation", "undoneByEntryId"
+        FROM "ledger_entries"
+        WHERE "operationId" = ANY(${result.parts.map((part) => part.historyEntryId)})
+          AND "targetModel" IN ('Entity', 'LoreArticle')
+          AND "operation" <> 'UNDO'
+        ORDER BY "operationId", "targetModel", "targetId", "sequence"
+      ) AS "saves"
+      WHERE "undoneByEntryId" IS NOT NULL`;
+    for (const { part, targetId, operation } of undone) {
+      const known = parts.get(part) ?? {
+        ids: new Set(),
+        created: 0,
+        updated: 0,
+      };
+      known.ids.add(targetId);
+      known[operation === "CREATE" ? "created" : "updated"] += 1;
+      parts.set(part, known);
+    }
+    return parts;
   }
 
   private async entriesOf(result: StoredResult | null) {

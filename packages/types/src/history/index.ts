@@ -76,6 +76,12 @@ export interface HistoryEntry {
   operationId: string | null;
   /** True on the first entry of an MCP batch; undoing it undoes the batch. */
   batch: boolean;
+  /**
+   * How many records one undo of the entry takes back: several when it opens
+   * an operation that changed several. Null for a player, whom the number
+   * would tell of records that they can't see.
+   */
+  undoes: number | null;
   undoneByEntryId: string | null;
   undoOfEntryId: string | null;
   /** False for entries recorded before undo existed, and for project creation. */

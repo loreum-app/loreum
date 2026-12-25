@@ -3,6 +3,7 @@ import {
   type ProposedPicture,
   type ProposedRecord,
 } from "../proposal";
+import { markOfName } from "../text/hiding-words";
 import { tidyLines } from "../text/lines";
 import { PATH_MAX, type FileProposal, type Warnings } from "./input";
 
@@ -98,6 +99,15 @@ function withoutLinksTo(
   };
 }
 
+/**
+ * Without a category that is only a mark, such as a "GM" folder. The mark has
+ * hidden the record already, and everyone can see a world's categories.
+ */
+function categoryOf({ category }: ProposedRecord): string | null {
+  if (!category || markOfName(category) === "hidden") return null;
+  return category.slice(0, CATEGORY_MAX);
+}
+
 function fitted(
   record: ProposedRecord,
   warn: (message: string) => void,
@@ -139,6 +149,6 @@ function fitted(
       "tags",
     ),
     fields: record.fields.filter((f) => f.label.length <= LABEL_MAX),
-    category: record.category?.slice(0, CATEGORY_MAX) || null,
+    category: categoryOf(record),
   };
 }

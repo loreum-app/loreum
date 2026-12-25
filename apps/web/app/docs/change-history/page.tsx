@@ -72,7 +72,10 @@ export default function ChangeHistoryDocsPage() {
         Choose <Ui>Undo</Ui> on an entry to see the changes it will reverse,
         then confirm. Undoing adds a new entry, such as &ldquo;Undid a change to
         character Brother Ostin&rdquo;, rather than erasing the original, so the
-        record of what happened stays complete.
+        record of what happened stays complete. One action can change several
+        records, such as a rename that also changes the links to the record.
+        Undoing its first entry takes back all of them, and Loreum tells you how
+        many before you confirm.
       </P>
       <Callout title="AI clients and history">
         Every write an AI client makes over{" "}

@@ -62,6 +62,13 @@ export function UndoPreviewDialog({
           <DialogDescription>{consequence(entry)}</DialogDescription>
         </DialogHeader>
 
+        {entry.undoes !== null && entry.undoes > 1 && (
+          <p className="text-sm font-medium">
+            This entry opens an action that changed several records. One undo
+            takes back all {entry.undoes.toLocaleString("en")} of them.
+          </p>
+        )}
+
         {entry.operation === "UPDATE" && entry.changes.length > 0 && (
           <ChangeList changes={entry.changes} />
         )}

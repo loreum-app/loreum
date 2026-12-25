@@ -97,6 +97,8 @@ describe("readSpreadsheets", () => {
     ["Draft", "no", false],
     ["Status", "draft", true],
     ["Visibility", "private", true],
+    ["Known to players", "no", true],
+    ["Entwurf", "ja", true],
   ])("with %s set to %j, is secret: %s", async (heading, value, secret) => {
     const { records } = await read({
       "a.csv": `Name,${heading}\nOne,${value}\nTwo,x`,
@@ -111,6 +113,25 @@ describe("readSpreadsheets", () => {
     expect(records[0]).toMatchObject({ secret: true, text: "", fields: [] });
     expect(records[0]!.secrets).toContain("She dies");
     expect(records[1]).toMatchObject({ secret: false, secrets: "" });
+  });
+
+  it("names the rows that a column with an unclear mark hides, for each sheet", async () => {
+    const { warnings } = await read({
+      "a.csv": `Name,Spoiler\n${Array.from({ length: 7 }, (_, n) => `P${n},Dies`).join("\n")}`,
+      "b.csv": "Name,Spoiler\nTomas,\nMira,She lies",
+    });
+    const hidden =
+      'The column "Spoiler" may mean that readers mustn\'t see something, so it is hidden in';
+    expect(warnings).toEqual([
+      {
+        place: { file: "a.csv" },
+        message: `${hidden} 7 records (rows 2, 3, 4, 5, 6, and 2 more). Open what they may see.`,
+      },
+      {
+        place: { file: "b.csv", row: 3 },
+        message: `${hidden} this record. Open what they may see.`,
+      },
+    ]);
   });
 
   it("imports comments and notes as secrets, unless the author chooses Notes", async () => {
@@ -155,6 +176,21 @@ describe("readSpreadsheets", () => {
     expect(secrets).toContain("Late");
     expect(sections.map((s) => s.body)).toEqual(["a spy"]);
     expect(text).toBe(`**Bold**\n\n<!-- loreum:section ${sections[0]!.id} -->`);
+  });
+
+  it("hides chat spoilers in texts and fields, and a row whose name has a mark", async () => {
+    const { records } = await read({
+      "a.csv":
+        "Name,Description,Ship\nMira,A cook. ||A spy.||,Tern ||stolen||\nTomas (draft),x,",
+    });
+    expect(records[0]).toMatchObject({
+      secret: false,
+      sections: [{ body: "A spy." }],
+      fields: [{ label: "Ship", value: expect.stringMatching(/^Tern\s*$/) }],
+    });
+    expect(records[0]!.text).not.toContain("spy");
+    expect(records[0]!.secrets).toContain("stolen");
+    expect(records[1]!.secret).toBe(true);
   });
 
   it("says so when there is nothing under the headings", async () => {

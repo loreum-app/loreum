@@ -10,6 +10,14 @@ const read = (source: string) =>
   });
 
 describe("bbcodeToMarkdown", () => {
+  it("hides a text whose tags are nested too deep, and loses none of it", () => {
+    const { text, isTooDeep } = read(`[b]One[/b]${"[b]".repeat(70)}two`);
+    expect(text).toMatch(/^\{hidden: [\s\S]*\}$/);
+    expect(isTooDeep).toBe(true);
+    expect(text).toContain("One");
+    expect(text).toContain("two");
+  });
+
   it.each([
     [
       "marks",
@@ -85,6 +93,7 @@ describe("bbcodeToMarkdown", () => {
     expect(read("Before [youtube:abc] after [map:3]")).toEqual({
       text: "Before  after",
       leftOut: ["youtube", "map"],
+      isTooDeep: false,
     });
   });
 

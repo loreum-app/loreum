@@ -84,13 +84,15 @@ const HIDDEN_TOKEN = /\uE001(\d+)\uE001/g;
 
 /**
  * World Anvil's BBCode as Markdown. `leftOut` names the embedded things that
- * were left out. A tag that isn't known stays as it was typed.
+ * were left out. A tag that isn't known stays as it was typed. `isTooDeep`:
+ * a part was hidden, because its tags are nested too deep to read.
  */
 export function bbcodeToMarkdown(
   source: string,
   options: BbcodeOptions,
-): { text: string; leftOut: string[] } {
+): { text: string; leftOut: string[]; isTooDeep: boolean } {
   const leftOut = new Set<string>();
+  let isTooDeep = false;
   /** What is already finished and must not be read again. */
   const finished: string[] = [];
   const keep = (text: string) => {
@@ -151,10 +153,13 @@ export function bbcodeToMarkdown(
         "$1",
       )
       .replace(/([^\n])\n(?!\n)/g, "$1<br>");
-    return htmlToMarkdown(html, {
-      comment: () => "",
+    const converted = htmlToMarkdown(html, {
+      // Only for text that is nested too deep: BBCode has no comments.
+      comment: (words) => keep(options.hide(restore(words))),
       picture: () => "",
-    }).text;
+    });
+    isTooDeep ||= converted.isTooDeep;
+    return converted.text;
   }
 
   function element(match: RegExpMatchArray): string {
@@ -201,7 +206,8 @@ export function bbcodeToMarkdown(
     }
   }
 
-  return { text: restore(convert(text)).trim(), leftOut: [...leftOut] };
+  const markdown = restore(convert(text)).trim();
+  return { text: markdown, leftOut: [...leftOut], isTooDeep };
 }
 
 /** Words that Markdown and HTML would read as something else, as typed. */

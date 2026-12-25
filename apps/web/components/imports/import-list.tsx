@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ImportState, WorldImport } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import { api } from "@/lib/api";
+import { isUndone } from "@/lib/imports";
 import { timeAgo } from "@/lib/relative-time";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 
@@ -13,8 +14,12 @@ const STATES: Record<ImportState, string> = {
   READY: "Waiting for you to check it",
   SAVING: "Saving",
   DONE: "Saved",
+  UNDOING: "Undoing",
   FAILED: "The files couldn't be read",
 };
+
+const stateLabel = (one: WorldImport) =>
+  one.state === "DONE" && isUndone(one) ? "Undone" : STATES[one.state];
 
 export function filesLabel({ files }: WorldImport): string {
   const [first, ...rest] = files.map(({ name }) => name);
@@ -46,11 +51,11 @@ export function ImportList({
                 {filesLabel(one)}
               </Link>
               <p className="text-xs text-muted-foreground">
-                {STATES[one.state]} · {one.world?.name ?? one.newWorldName} ·{" "}
+                {stateLabel(one)} · {one.world?.name ?? one.newWorldName} ·{" "}
                 {timeAgo(one.createdAt)}
               </p>
             </div>
-            {one.state !== "SAVING" && (
+            {one.state !== "SAVING" && one.state !== "UNDOING" && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -81,7 +86,10 @@ export function RemoveImportDialog({
   onClose: () => void;
   onRemoved: (id: string) => void;
 }) {
-  const saved = removing?.result ? removing.result.parts.length > 0 : false;
+  const saved =
+    removing?.result != null &&
+    removing.result.parts.length > 0 &&
+    !isUndone(removing);
   return (
     <ConfirmDeleteDialog
       open={removing !== null}
@@ -90,7 +98,7 @@ export function RemoveImportDialog({
       description={
         saved
           ? "What it saved stays in the world. The import's uploaded files and this list entry are deleted."
-          : "The uploaded files and your choices are deleted. Nothing of it was saved into a world."
+          : "The uploaded files and your choices are deleted. Nothing of it is in a world."
       }
       confirmLabel="Remove"
       onConfirm={async () => {

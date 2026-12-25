@@ -48,12 +48,13 @@ export function ImportReviewForm({
   const world = data.world?.name ?? data.newWorldName;
   const refusal = work.saveError ?? review.refusal;
   const picturesOn = choices.pictures !== false;
-  const hidden = review.records.filter(
-    ({ secret, action }) => secret && action !== "skip",
-  ).length;
-  const secretSections = review.records.reduce(
-    (total, { secretSections, action }) =>
-      total + (action === "skip" ? 0 : secretSections),
+  const allSecret = choices.allSecret === true;
+  const willBeSaved = review.records.filter(
+    ({ action, saved }) => action !== "skip" && !saved,
+  );
+  const hidden = willBeSaved.filter(({ secret }) => secret).length;
+  const secretTexts = willBeSaved.reduce(
+    (total, record) => total + record.secretTexts,
     0,
   );
 
@@ -109,13 +110,13 @@ export function ImportReviewForm({
           {review.skipped > 0 && (
             <li>{review.skipped.toLocaleString("en")} left out</li>
           )}
-          {(hidden > 0 || secretSections > 0) && (
+          {(hidden > 0 || secretTexts > 0) && (
             <li>
               {[
                 hidden > 0 &&
                   `${hidden.toLocaleString("en")} hidden ${hidden === 1 ? "record" : "records"}`,
-                secretSections > 0 &&
-                  `${secretSections.toLocaleString("en")} secret ${secretSections === 1 ? "section" : "sections"}`,
+                secretTexts > 0 &&
+                  `${secretTexts.toLocaleString("en")} secret ${secretTexts === 1 ? "text" : "texts"}`,
               ]
                 .filter(Boolean)
                 .join(" and ")}
@@ -123,6 +124,26 @@ export function ImportReviewForm({
             </li>
           )}
         </ul>
+        <div className="mt-4">
+          <Label className="font-normal">
+            <Checkbox
+              checked={allSecret}
+              disabled={choosing || saving}
+              aria-describedby={`${id}-all-secret`}
+              onCheckedChange={(checked) =>
+                void choose({ ...choices, allSecret: checked === true })
+              }
+            />
+            Import everything hidden
+          </Label>
+          <p
+            id={`${id}-all-secret`}
+            className="mt-1 text-sm text-muted-foreground"
+          >
+            Only you and your co-authors see the records, also the ones that are
+            updated, until you share them.
+          </p>
+        </div>
         {(review.pictures.count > 0 || !picturesOn) && (
           <div className="mt-4">
             <Label className="font-normal">
@@ -246,8 +267,16 @@ export function ImportReviewForm({
             : `Save ${toSave.toLocaleString("en")} ${toSave === 1 ? "record" : "records"}`}
         </Button>
         <p className="text-sm text-muted-foreground">
-          Into {world}. Nothing is saved until you press this.
+          Into {world}.{" "}
+          {partSaved
+            ? "The rest is saved when you press this."
+            : "Nothing is saved until you press this."}
         </p>
+        {review.audience !== "members" && review.open > 0 && (
+          <p className="w-full text-sm font-medium">
+            {`${review.open.toLocaleString("en")} of these records can be read by ${review.audience === "public" ? "everyone, because the world is public" : "everyone who has the world's link"}.`}
+          </p>
+        )}
         {refusal && (
           <p role="alert" className="w-full text-sm text-destructive">
             {refusal}

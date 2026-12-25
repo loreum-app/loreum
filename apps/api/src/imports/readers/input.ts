@@ -32,7 +32,7 @@ export class Warnings {
   /** Marks that may hide something, with where each was found. */
   private readonly unclear = new Map<
     string,
-    { file: string; keys: string[] }
+    { mark: string; file: string; keys: string[]; rows: number[] }
   >();
 
   add(file: string, message: string, row?: number): void {
@@ -47,25 +47,44 @@ export class Warnings {
 
   /**
    * Something was hidden in the record with this key because of a mark, such
-   * as `The tag "secret-society"`, that may not mean it. A mark is listed once.
+   * as `The tag "secret-society"`, that may not mean it. A mark is listed
+   * once, or once for each sheet when the record is a row of one.
    */
-  hidUnclear(mark: string, file: string, key: string): void {
-    const known = this.unclear.get(mark);
-    if (!known) this.unclear.set(mark, { file, keys: [key] });
-    else if (known.keys.at(-1) !== key) known.keys.push(key);
+  hidUnclear(mark: string, file: string, key: string, row?: number): void {
+    const id = row === undefined ? mark : `${mark}\n${file}`;
+    const known = this.unclear.get(id) ?? { mark, file, keys: [], rows: [] };
+    this.unclear.set(id, known);
+    if (known.keys.at(-1) === key) return;
+    known.keys.push(key);
+    if (row !== undefined) known.rows.push(row);
   }
 
   /** The unclear marks first: they need the author's decision. */
   all(): ImportWarning[] {
     const hidden = new Warnings();
-    for (const [mark, { file, keys }] of this.unclear) {
+    for (const { mark, file, keys, rows } of this.unclear.values()) {
+      const isOne = keys.length === 1;
+      const records = isOne
+        ? "this record"
+        : `${keys.length.toLocaleString("en-US")} records${rowsLabel(rows)}`;
       hidden.add(
         file,
-        `${mark} may mean that readers mustn't see something, so it is hidden in ${keys.length === 1 ? "this record" : `${keys.length.toLocaleString("en-US")} records`}. Open what they may see.`,
+        `${mark} may mean that readers mustn't see something, so it is hidden in ${records}. Open what they may see.`,
+        isOne ? rows[0] : undefined,
       );
     }
     return [...hidden.list, ...this.list];
   }
+}
+
+/** The most rows that a warning about several of them names. */
+const ROWS_NAMED = 5;
+
+function rowsLabel(rows: readonly number[]): string {
+  if (!rows.length) return "";
+  const more = rows.length - ROWS_NAMED;
+  const named = rows.slice(0, ROWS_NAMED).join(", ");
+  return ` (rows ${named}${more > 0 ? `, and ${more.toLocaleString("en-US")} more` : ""})`;
 }
 
 export function extensionOf(path: string): string {

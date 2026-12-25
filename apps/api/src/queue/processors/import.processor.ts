@@ -4,8 +4,13 @@ import type { Job } from "bullmq";
 import type { ImportJob } from "../../imports/import-events";
 import { ImportsService } from "../../imports/imports.service";
 
-/** Two at a time: each job can use a core and hundreds of megabytes of memory. */
-const OPTIONS = { concurrency: 2, autorun: false };
+/**
+ * Each job can use a core and hundreds of megabytes of memory. Reading is
+ * quick, so one at a time is enough; a save can take many minutes, so a second
+ * one goes on beside it.
+ */
+const READS = { concurrency: 1, autorun: false };
+const SAVES = { concurrency: 2, autorun: false };
 
 /**
  * Runs the steps of imports. A job that runs again after a crash goes on where
@@ -26,6 +31,9 @@ abstract class ImportJobProcessor extends WorkerHost {
         break;
       case "save-import":
         await this.imports.runSave(job.data.importId);
+        break;
+      case "undo-import":
+        await this.imports.runUndo(job.data.importId);
         break;
       default:
         this.logger.warn(`Unknown import job: ${job.name}`);
@@ -51,7 +59,7 @@ abstract class ImportJobProcessor extends WorkerHost {
 }
 
 /** Reads the files of imports. */
-@Processor("imports", OPTIONS)
+@Processor("imports", READS)
 export class ImportProcessor extends ImportJobProcessor {
   constructor(imports: ImportsService) {
     super(imports);
@@ -59,10 +67,11 @@ export class ImportProcessor extends ImportJobProcessor {
 }
 
 /**
- * Saves confirmed imports, which can take many minutes, in a queue of their
- * own, so that nobody waits for them to have a file read.
+ * Saves confirmed imports and undoes saved ones. Both can take many minutes,
+ * so they have a queue of their own, and nobody waits for them to have a file
+ * read.
  */
-@Processor("import-saves", OPTIONS)
+@Processor("import-saves", SAVES)
 export class ImportSaveProcessor extends ImportJobProcessor {
   constructor(imports: ImportsService) {
     super(imports);

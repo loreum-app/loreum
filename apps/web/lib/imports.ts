@@ -46,7 +46,7 @@ export const COLUMN_USE_LABELS: Record<ImportColumnUse, string> = {
   secrets: "Secrets",
   tags: "Tags",
   category: "Category",
-  secret: "Hidden (yes or no)",
+  secret: "Hides the record",
   field: "A field of its own",
 };
 
@@ -80,7 +80,13 @@ export function withRecordChoices(
 }
 
 export const isBusy = ({ state }: WorldImport) =>
-  state === "READING" || state === "SAVING";
+  state === "READING" || state === "SAVING" || state === "UNDOING";
+
+/** Whether nothing that the import saved is left in the world. */
+export const isUndone = ({ result }: WorldImport) =>
+  result !== null &&
+  result.parts.length > 0 &&
+  result.parts.every(({ undo }) => undo === "done");
 
 export function timeLeftLabel(seconds: number): string {
   if (seconds < 60) return "less than a minute left";
@@ -171,6 +177,11 @@ export function useImport(id: string) {
     [id, reload, show],
   );
 
+  /** Starts taking the import back. Rejects with the API's refusal. */
+  const undo = useCallback(async () => {
+    show(await api<WorldImport>(`/me/imports/${id}/undo`, { method: "POST" }));
+  }, [id, show]);
+
   const save = useCallback(async () => {
     setSaveError(null);
     try {
@@ -196,5 +207,6 @@ export function useImport(id: string) {
     reload,
     choose,
     save,
+    undo,
   };
 }

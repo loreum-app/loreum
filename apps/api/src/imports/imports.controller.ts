@@ -136,6 +136,13 @@ export class ImportsController {
     return this.imports.save(user.id, id);
   }
 
+  @Post(":importId/undo")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: "Take a saved import back out of the world" })
+  undo(@User() user: AuthUser, @Param("importId") id: string) {
+    return this.imports.undo(user.id, id);
+  }
+
   @Delete(":importId")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Cancel an import and delete its files" })

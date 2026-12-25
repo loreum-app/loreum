@@ -1,6 +1,8 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import type { Proposal } from "./proposal";
+import { PlanThread } from "./import-planner";
+import { EMPTY_WORLD } from "./plan/world-snapshot";
 import { readFiles } from "./read-files";
 
 const zip = (files: Record<string, string | Uint8Array>) =>
@@ -16,7 +18,12 @@ const zip = (files: Record<string, string | Uint8Array>) =>
 /** The outcome, and the longest time that this thread couldn't do anything else. */
 async function reading(
   files: Record<string, string | Uint8Array>,
-  options: { workMs?: number; totalMs?: number; storeMs?: number } = {},
+  options: {
+    workMs?: number;
+    totalMs?: number;
+    storeMs?: number;
+    signal?: AbortSignal;
+  } = {},
 ) {
   let longest = 0;
   let last = performance.now();
@@ -33,7 +40,7 @@ async function reading(
           bytes: typeof contents === "string" ? strToU8(contents) : contents,
         })),
         tables: {},
-        maxRecords: 200,
+        maxRecords: 5_000,
       },
       (number, contents) => {
         pictures[number] = contents.byteLength;
@@ -118,6 +125,64 @@ describe("readFiles", () => {
     expect(refused).toMatch(/too large/);
     expect(longest).toBeLessThan(500);
   }, 60_000);
+
+  it("reads and plans as many records and characters as an import can have", async () => {
+    // Letters that take two bytes in memory, with a link and HTML in each note.
+    const words = "Тёмная вода у причала. ".repeat(80);
+    const { proposal } = await reading({
+      "vault.zip": zip(
+        Object.fromEntries(
+          Array.from({ length: 5_000 }, (_, n) => [
+            `Characters/Sailor ${n}.md`,
+            `---\ntags: [crew]\nship: Tern ${n}\n---\n<b>${words}</b> [[Sailor ${(n + 1) % 5_000}]]`,
+          ]),
+        ),
+      ),
+    });
+    expect(proposal!.records).toHaveLength(5_000);
+
+    const plan = new PlanThread();
+    try {
+      await plan.ask("open", {
+        proposal: Buffer.from(JSON.stringify(proposal)),
+        choices: {},
+        world: EMPTY_WORLD,
+        saved: {},
+      });
+      const { review } = await plan.ask("review", 1e9);
+      expect(review.counts).toEqual([
+        { kind: "CHARACTER", create: 5_000, update: 0 },
+      ]);
+      await plan.ask("saving");
+    } finally {
+      await plan.close();
+    }
+  }, 120_000);
+
+  it("reads a small archive of megabytes of nested HTML in little time", async () => {
+    const started = performance.now();
+    const { proposal } = await reading({
+      "bomb.zip": zip({ "a.md": "<b>".repeat(650_000), "b.md": "Open." }),
+    });
+    // Hidden, and then left out or cut like any text that is too long.
+    expect(proposal!.records.map(({ text }) => text)).not.toContainEqual(
+      expect.stringContaining("&lt;b&gt;"),
+    );
+    expect(performance.now() - started).toBeLessThan(15_000);
+  }, 60_000);
+
+  it("ends when the import is cancelled", async () => {
+    const cancelled = new AbortController();
+    setTimeout(
+      () => cancelled.abort(new Error("The import was cancelled")),
+      3_000,
+    );
+    const { refused } = await reading(
+      { "Mara.md": "![[a.png]]", "a.png": "1" },
+      { storeMs: 20_000, signal: cancelled.signal },
+    );
+    expect(refused).toBe("The import was cancelled");
+  }, 15_000);
 
   it("refuses files that take too long to read", async () => {
     const { refused } = await reading({ "Mara.md": "A pilot." }, { workMs: 1 });

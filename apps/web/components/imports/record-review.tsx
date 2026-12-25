@@ -37,8 +37,7 @@ const FILTERS = {
   },
   hidden: {
     label: "Hidden or with secrets",
-    shows: ({ secret, secretSections }: ImportRecord) =>
-      secret || secretSections > 0,
+    shows: ({ secret, secretTexts }: ImportRecord) => secret || secretTexts > 0,
   },
   skipped: {
     label: "Left out",
@@ -188,8 +187,8 @@ export function RecordReview({
                   {[
                     importKindLabel(record.kind),
                     placeLabel(record.place),
-                    record.secretSections > 0 &&
-                      `${record.secretSections} secret ${record.secretSections === 1 ? "section" : "sections"}`,
+                    record.secretTexts > 0 &&
+                      `${record.secretTexts} secret ${record.secretTexts === 1 ? "text" : "texts"}`,
                     record.clash === "files" && "same name twice in the files",
                   ]
                     .filter(Boolean)
@@ -199,7 +198,9 @@ export function RecordReview({
               <Label className="text-xs font-normal">
                 <Checkbox
                   checked={record.secret}
-                  disabled={disabled || record.saved}
+                  disabled={
+                    disabled || record.saved || choices.allSecret === true
+                  }
                   onCheckedChange={(checked) =>
                     change([record.key], { secret: checked === true })
                   }

@@ -1,5 +1,5 @@
-import { HiddenParts } from "../text/hidden-parts";
-import { markOfName } from "../text/hiding-words";
+import { HiddenParts, withoutHiddenWords } from "../text/hidden-parts";
+import { markOfHeading } from "../text/hiding-words";
 import { htmlToMarkdown, keepCode } from "../text/html-to-markdown";
 import { tidyLines } from "../text/lines";
 import { isMark } from "../proposal";
@@ -38,7 +38,7 @@ export function noteText(
   const hidden = new HiddenParts();
   const unclear = new Set<string>();
   const hides = (what: string, words: string): boolean => {
-    const mark = markOfName(words);
+    const mark = markOfHeading(words);
     if (mark === "unclear") unclear.add(`The ${what} "${words.slice(0, 80)}"`);
     return mark !== null;
   };
@@ -80,16 +80,14 @@ export function noteText(
       },
     );
 
-  // Obsidian's own comments.
-  text = text.replace(/%%([\s\S]*?)%%/g, (_comment, words: string) =>
-    hidden.hide(words),
-  );
-  text = callouts(text, hidden, hides);
+  text = withoutHiddenWords(text, (words) => hidden.hide(words));
+  text = callouts(containers(text, hidden, hides), hidden, hides);
 
   const html = htmlToMarkdown(text, {
     comment: (words) => hidden.hide(words),
     picture: links.picture,
   });
+  if (html.isTooDeep) unclear.add(TOO_DEEP);
   const { open, parts } = takeHeadings(
     html.text,
     name,
@@ -165,6 +163,42 @@ function withReferences(text: string): string {
     ...(unused.length ? [""] : []),
     ...unused.map(([key, address]) => `[${key}]: ${address}`),
   ].join("\n");
+}
+
+/** Named in a warning about hidden words. */
+export const TOO_DEEP = "HTML that is nested too deep to read";
+
+/**
+ * Boxes between lines of colons, ":::spoiler" to ":::". The secret ones are
+ * hidden, and one that never ends hides all that follows it.
+ */
+function containers(text: string, hidden: HiddenParts, hides: Hides): string {
+  if (!text.includes(":::")) return text;
+  const out: string[] = [];
+  let secret: string[] | null = null;
+  let depth = 0;
+  for (const line of text.split("\n")) {
+    const said = /^[ \t]*:{3,}(.*)$/.exec(line)?.[1]!.trim();
+    if (!secret) {
+      const [kind = "", ...title] = (said ?? "")
+        .replace(/^[{.]+|\}$/g, "")
+        .split(/[\s{[]+/);
+      const words = title.join(" ").replace(/[\]}]+$/, "");
+      if (said && [hides("box", kind), hides("box", words)].includes(true)) {
+        secret = words ? [`**${words}**`, ""] : [];
+        depth = 1;
+      } else out.push(line);
+      continue;
+    }
+    if (said !== undefined) depth += said ? 1 : -1;
+    if (depth > 0) secret.push(line);
+    else {
+      out.push("", hidden.hide(secret.join("\n")), "");
+      secret = null;
+    }
+  }
+  if (secret) out.push("", hidden.hide(secret.join("\n")));
+  return out.join("\n");
 }
 
 type Hides = (what: string, words: string) => boolean;

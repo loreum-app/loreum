@@ -6,6 +6,14 @@
 
 - You can import spreadsheets, Markdown notes such as an Obsidian vault, and World Anvil exports, and check everything before it is saved.
 
+### Improvements
+
+- Before an undo in the history, Loreum says how many records it takes back.
+
+### Fixes
+
+- Links that look like outlined buttons show their border in the light theme.
+
 ## [0.16.3] - 2026-12-24
 
 Fixes for names and secrets that could show too early, and for line breaks.

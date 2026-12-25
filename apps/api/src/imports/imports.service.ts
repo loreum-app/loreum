@@ -18,7 +18,11 @@ import {
   type ImportTable,
   type WorldImport as WorldImportView,
 } from "@loreum/types";
-import { Prisma, type WorldImport } from "../../generated/prisma/client";
+import {
+  Prisma,
+  type Visibility,
+  type WorldImport,
+} from "../../generated/prisma/client";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PlanLimitsService } from "../billing/plan-limits.service";
@@ -33,7 +37,9 @@ import {
 } from "./import-events";
 import { filesOf, ImportFiles } from "./import-files";
 import { ImportPlanner, type PlanThread } from "./import-planner";
-import { ImportSaver, ImportStopped, SaveTakenOver } from "./import-saver";
+import { ImportStopped, RunTakenOver, type ImportRun } from "./import-run";
+import { ImportSaver } from "./import-saver";
+import { ImportUndoer } from "./import-undoer";
 import { readFiles } from "./read-files";
 import { SavedParts } from "./saved-parts";
 import { deleteOldUploads } from "./upload-folder";
@@ -43,28 +49,77 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a step may run before the sweep takes its import for abandoned. */
 const ABANDONED_MS = DAY_MS;
 /**
- * A save that has written nothing for this long has stalled. A part takes two
- * minutes at most, and its pictures are counted as they are stored.
+ * A save or undo that has written nothing for this long has stalled. A part
+ * takes two minutes at most, and its pictures are counted as they are stored.
  */
 const STALLED_MS = 10 * 60_000;
-/** The same for a save that still waits in the queue. */
+/** The same for one that still waits in the queue. */
 const LOST_MS = 60 * 60_000;
+/** How often a read looks whether its import was cancelled. */
+const CANCELLED_CHECK_MS = 2_000;
 /** Pictures are counted before they are stored, this many at a time. */
 const PICTURE_BLOCK = 100;
 
 const UNEXPECTED =
   "Something went wrong at Loreum, and it was reported to us. Try again in a moment.";
 
-const STALLED =
-  "Saving stopped before it was done. What is saved stays saved; save again to go on.";
+const STALLED = {
+  SAVING:
+    "Saving stopped before it was done. What is saved stays saved; save again to go on.",
+  UNDOING:
+    "Undoing stopped before it was done. What is undone stays undone; undo the import again to go on.",
+};
+
+/** What a save or an undo that ends early goes back to. */
+const STOPPED = {
+  SAVING: { state: "READY", confirmed: Prisma.DbNull, savingRun: null },
+  UNDOING: { state: "DONE", savingRun: null },
+} satisfies Record<
+  ImportRun["state"],
+  Prisma.WorldImportUpdateManyMutationInput
+>;
+
+/** What the job is when it has done everything. */
+const FINISHED = {
+  SAVING: {
+    state: "DONE",
+    choices: {},
+    confirmed: Prisma.DbNull,
+    saved: {},
+    savingRun: null,
+    error: null,
+  },
+  UNDOING: { state: "DONE", savingRun: null, error: null },
+} satisfies Record<
+  ImportRun["state"],
+  Prisma.WorldImportUpdateManyMutationInput
+>;
 
 const WORLD_DELETED =
   "The world of this import was deleted. Start a new import.";
 
 const withWorld = {
-  project: { select: { id: true, slug: true, name: true, ownerId: true } },
+  project: {
+    select: {
+      id: true,
+      slug: true,
+      name: true,
+      ownerId: true,
+      visibility: true,
+    },
+  },
 } satisfies Prisma.WorldImportInclude;
 type ImportRow = Prisma.WorldImportGetPayload<{ include: typeof withWorld }>;
+
+const isRunning = ({ state }: Pick<WorldImport, "state">) =>
+  state === "SAVING" || state === "UNDOING";
+
+/** Who else than its members can read a world. A new one is private. */
+const AUDIENCES = {
+  PUBLIC: "public",
+  UNLISTED: "link",
+  PRIVATE: "members",
+} as const satisfies Record<Visibility, ImportReview["audience"]>;
 
 /** Where an upload goes: a world of the author's, or a new one. */
 export type ImportTarget = { projectSlug: string } | { worldName: string };
@@ -78,8 +133,8 @@ export interface Upload {
 
 /**
  * An author's imports, from the upload to the saved records. An import can be
- * seen and used only by the person who uploaded it. Reading and saving are
- * jobs of the "imports" and "import-saves" queues.
+ * seen and used only by the person who uploaded it. Reading is a job of the
+ * "imports" queue; saving and undoing are jobs of "import-saves".
  */
 @Injectable()
 export class ImportsService {
@@ -96,6 +151,7 @@ export class ImportsService {
     private savedParts: SavedParts,
     private planner: ImportPlanner,
     private saver: ImportSaver,
+    private undoer: ImportUndoer,
     private events: EventEmitter2,
     private clock: Clock,
   ) {}
@@ -106,7 +162,7 @@ export class ImportsService {
     tx: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
     const open = await tx.worldImport.count({
-      where: { userId, state: { notIn: ["DONE", "FAILED"] } },
+      where: { userId, state: { notIn: ["DONE", "UNDOING", "FAILED"] } },
     });
     if (open >= IMPORT_LIMITS.open) {
       throw new ConflictException(
@@ -141,7 +197,7 @@ export class ImportsService {
         : null;
     const now = this.clock.now().getTime();
     const { id } = await this.prisma.$transaction(async (tx) => {
-      await this.lockImportsOf(userId, tx);
+      await this.assertNoneIsRead(userId, tx);
       await this.assertRoomForUpload(userId, tx);
       await this.assertWorldTakes(project?.id ?? null, userId, tx);
       return tx.worldImport.create({
@@ -219,14 +275,22 @@ export class ImportsService {
         "Part of this spreadsheet is saved already, so its columns can't be matched in another way. Start a new import for the rest.",
       );
     }
-    await this.move(id, "READY", {
-      choices: choices as Prisma.InputJsonValue,
-      ...(readAgain && {
-        state: "READING",
-        error: null,
-        // Reading may fail, and then the review goes on with these.
-        readyChoices: before as Prisma.InputJsonValue,
-      }),
+    await this.prisma.$transaction(async (tx) => {
+      if (readAgain) await this.assertNoneIsRead(userId, tx);
+      await this.move(
+        id,
+        "READY",
+        {
+          choices: choices as Prisma.InputJsonValue,
+          ...(readAgain && {
+            state: "READING",
+            error: null,
+            // Reading may fail, and then the review goes on with these.
+            readyChoices: before as Prisma.InputJsonValue,
+          }),
+        },
+        tx,
+      );
     });
     if (readAgain) {
       await this.queueOr("read-import", id, {
@@ -259,16 +323,7 @@ export class ImportsService {
       );
     }
     await this.prisma.$transaction(async (tx) => {
-      await this.lockImportsOf(userId, tx);
-      // So that one person can't keep everyone else's saves waiting.
-      const saving = await tx.worldImport.count({
-        where: { userId, state: "SAVING", id: { not: id } },
-      });
-      if (saving) {
-        throw new ConflictException(
-          "Another import of yours is being saved. Save this one when it is done.",
-        );
-      }
+      await this.assertNoneRuns(userId, tx);
       await this.move(
         id,
         "READY",
@@ -292,6 +347,47 @@ export class ImportsService {
     return this.view(await this.rowOf(userId, id));
   }
 
+  /** Starts taking back everything of a saved import that the history holds. */
+  async undo(userId: string, id: string): Promise<WorldImportView> {
+    await this.freeStalled({ userId });
+    const row = await this.rowOf(userId, id);
+    if (row.state !== "DONE") {
+      throw new ConflictException(
+        "Only an import that is saved can be undone. Load the page again.",
+      );
+    }
+    if (!row.project) {
+      throw new ConflictException("The world of this import was deleted.");
+    }
+    await this.worldAccess.resolveById(row.project.id, { userId }, "author");
+    const parts = await this.savedParts.toUndo(row);
+    if (!parts.length) {
+      throw new ConflictException(
+        "The world's history holds nothing of this import that can be undone.",
+      );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await this.assertNoneRuns(userId, tx);
+      await this.assertWorldTakes(row.project!.id, userId, tx);
+      await this.move(
+        id,
+        "DONE",
+        {
+          state: "UNDOING",
+          error: null,
+          progressDone: 0,
+          progressTotal: parts.length,
+          savingRun: null,
+          savingSince: null,
+          savingFrom: 0,
+        },
+        tx,
+      );
+    });
+    await this.queueOr("undo-import", id, { state: "DONE" });
+    return this.view(await this.rowOf(userId, id));
+  }
+
   /** Deletes the import and its files. What it saved stays in the world. */
   async remove(userId: string, id: string): Promise<void> {
     await this.freeStalled({ userId });
@@ -299,6 +395,11 @@ export class ImportsService {
     if (row.state === "SAVING") {
       throw new ConflictException(
         "This import is being saved. Wait until it is done; you can undo it in the world's history.",
+      );
+    }
+    if (row.state === "UNDOING") {
+      throw new ConflictException(
+        "This import is being undone. Wait until it is done.",
       );
     }
     await this.discard(id);
@@ -311,6 +412,20 @@ export class ImportsService {
     const row = await this.prisma.worldImport.findUnique({ where: { id } });
     if (row?.state !== "READING") return;
     let { pictureCount } = row;
+    // A cancelled import must not keep the reader from the next one.
+    const cancelled = new AbortController();
+    const watch = setInterval(() => {
+      this.prisma.worldImport
+        .count({ where: { id } })
+        .then(
+          (count) =>
+            count || cancelled.abort(new Error("The import was cancelled")),
+        )
+        // The next look finds out, and the read has a time limit.
+        .catch((error: Error) =>
+          this.logger.warn(`Couldn't look up import ${id}: ${error.message}`),
+        );
+    }, CANCELLED_CHECK_MS);
     try {
       const uploads = filesOf(row);
       const files = await Promise.all(
@@ -337,6 +452,7 @@ export class ImportsService {
           }
           await this.files.putPicture(id, picture, Buffer.from(contents));
         },
+        { signal: cancelled.signal },
       );
       await this.files.putProposal(id, proposal);
       await this.move(id, "READING", {
@@ -354,30 +470,50 @@ export class ImportsService {
       }
       if (!(error instanceof FileRefusal)) throw error;
       await this.stopReading(id, error.message);
+    } finally {
+      clearInterval(watch);
     }
   }
 
-  /**
-   * Saves a confirmed import. Runs again safely after a crash, and beside a
-   * run that was taken for dead: only the last one to start can write.
-   */
+  /** Saves a confirmed import. */
   async runSave(id: string): Promise<void> {
+    const saved = await this.run(id, "SAVING", (row, run) =>
+      this.saver.save(row, run),
+    );
+    if (saved) await this.files.deleteAll(saved);
+  }
+
+  /** Takes a saved import back. */
+  async runUndo(id: string): Promise<void> {
+    await this.run(id, "UNDOING", (row, run) => this.undoer.undo(row, run));
+  }
+
+  /**
+   * Does the work of a save or an undo. Runs again safely after a crash, and
+   * beside a run that was taken for dead: only the last one to start can
+   * write. Resolves to the import when this run has finished it.
+   */
+  private async run(
+    id: string,
+    state: ImportRun["state"],
+    work: (row: WorldImport & { userId: string }, run: string) => Promise<void>,
+  ): Promise<WorldImport | null> {
     const savingRun = randomUUID();
-    const mine = { id, state: "SAVING", savingRun } as const;
+    const mine = { id, state, savingRun };
     const { count } = await this.prisma.worldImport.updateMany({
-      where: { id, state: "SAVING", userId: { not: null } },
+      where: { id, state, userId: { not: null } },
       data: { savingRun },
     });
-    if (!count) return;
+    if (!count) return null;
     const row = await this.prisma.worldImport.findUniqueOrThrow({
       where: { id },
     });
     try {
-      await this.saver.save({ ...row, userId: row.userId! }, savingRun);
+      await work({ ...row, userId: row.userId! }, savingRun);
     } catch (error) {
-      if (error instanceof SaveTakenOver) {
-        this.logger.warn(`Import ${id} is saved by another run; this one ends`);
-        return;
+      if (error instanceof RunTakenOver) {
+        this.logger.warn(`Another run works on import ${id}; this one ends`);
+        return null;
       }
       const isRefusal =
         error instanceof ImportStopped ||
@@ -385,35 +521,30 @@ export class ImportsService {
       await this.prisma.worldImport.updateMany({
         where: mine,
         data: isRefusal
-          ? {
-              state: "READY",
-              confirmed: Prisma.DbNull,
-              savingRun: null,
-              error: error.message,
-            }
+          ? { ...STOPPED[state], error: error.message }
           : { savingRun: null },
       });
       if (!isRefusal) throw error;
-      return;
+      return null;
     }
     const done = await this.prisma.worldImport.updateMany({
       where: mine,
-      data: {
-        state: "DONE",
-        choices: {},
-        confirmed: Prisma.DbNull,
-        saved: {},
-        savingRun: null,
-        error: null,
-      },
+      data: FINISHED[state],
     });
-    if (done.count) await this.files.deleteAll(row);
+    return done.count ? row : null;
   }
 
   /** Called when a job has failed its last try. */
   async giveUp({ name, importId }: ImportJob): Promise<void> {
-    if (name === "read-import") await this.stopReading(importId, UNEXPECTED);
-    else await this.stopSaving({ id: importId, savingRun: null }, UNEXPECTED);
+    if (name === "read-import") {
+      await this.stopReading(importId, UNEXPECTED);
+      return;
+    }
+    await this.stopRun(
+      name === "undo-import" ? "UNDOING" : "SAVING",
+      { id: importId, savingRun: null },
+      UNEXPECTED,
+    );
   }
 
   /**
@@ -430,7 +561,7 @@ export class ImportsService {
         OR: [{ expiresAt: { lt: now } }, { userId: null }],
         // Not while a job works on it.
         NOT: {
-          state: { in: ["READING", "SAVING"] },
+          state: { in: ["READING", "SAVING", "UNDOING"] },
           updatedAt: { gt: new Date(now.getTime() - ABANDONED_MS) },
         },
       },
@@ -468,25 +599,21 @@ export class ImportsService {
     await this.files.deleteAll(row);
   }
 
-  private async stopSaving(
+  private async stopRun(
+    state: ImportRun["state"],
     where: Prisma.WorldImportWhereInput,
     error: string,
   ): Promise<void> {
     await this.prisma.worldImport.updateMany({
-      where: { ...where, state: "SAVING" },
-      data: {
-        state: "READY",
-        confirmed: Prisma.DbNull,
-        savingRun: null,
-        error,
-      },
+      where: { ...where, state },
+      data: { ...STOPPED[state], error },
     });
   }
 
   /**
-   * Takes saves that have stopped without a word back to the review. A run
-   * that is alive after all can't write any more, because it isn't the
-   * import's `savingRun`.
+   * Ends saves and undos that have stopped without a word. A run that is
+   * alive after all can't write any more, because it isn't the import's
+   * `savingRun`.
    */
   private async freeStalled(
     of: Pick<Prisma.WorldImportWhereInput, "userId">,
@@ -494,16 +621,58 @@ export class ImportsService {
     const before = (ms: number) => ({
       lt: new Date(this.clock.now().getTime() - ms),
     });
-    await this.stopSaving(
-      {
-        ...of,
-        OR: [
-          { savingRun: { not: null }, updatedAt: before(STALLED_MS) },
-          { updatedAt: before(LOST_MS) },
-        ],
-      },
-      STALLED,
-    );
+    for (const state of ["SAVING", "UNDOING"] as const) {
+      await this.stopRun(
+        state,
+        {
+          ...of,
+          OR: [
+            { savingRun: { not: null }, updatedAt: before(STALLED_MS) },
+            { updatedAt: before(LOST_MS) },
+          ],
+        },
+        STALLED[state],
+      );
+    }
+  }
+
+  /**
+   * Refuses a second save or undo of one person, so that they can't keep
+   * everyone else's waiting. Holds the person's imports until `tx` ends.
+   */
+  private async assertNoneRuns(
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await this.lockImportsOf(userId, tx);
+    const running = await tx.worldImport.findFirst({
+      where: { userId, state: { in: ["SAVING", "UNDOING"] } },
+      select: { state: true },
+    });
+    if (running) {
+      throw new ConflictException(
+        `Another import of yours is being ${running.state === "SAVING" ? "saved" : "undone"}. Wait until it is done.`,
+      );
+    }
+  }
+
+  /**
+   * Refuses to read a second import of one person, so that they can't keep
+   * the reader from everyone else. Holds the person's imports until `tx` ends.
+   */
+  private async assertNoneIsRead(
+    userId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await this.lockImportsOf(userId, tx);
+    const reading = await tx.worldImport.count({
+      where: { userId, state: "READING" },
+    });
+    if (reading) {
+      throw new ConflictException(
+        "Loreum is still reading another import of yours. Wait until it is done, or cancel it.",
+      );
+    }
   }
 
   /** Makes one person's uploads and saves wait for each other to be counted. */
@@ -644,6 +813,7 @@ export class ImportsService {
     );
     return {
       ...review,
+      audience: AUDIENCES[row.project?.visibility ?? "PRIVATE"],
       refusal: await this.refusalOf(row),
       history: {
         entries: historyEntries,
@@ -668,15 +838,15 @@ export class ImportsService {
 
   private progressOf(row: ImportRow): WorldImportView["progress"] {
     const { progressDone: done, progressTotal: total, savingSince } = row;
-    const saved = done - row.savingFrom;
+    const doneNow = done - row.savingFrom;
     const elapsedMs =
       this.clock.now().getTime() - (savingSince?.getTime() ?? 0);
     return {
       done,
       total,
       secondsLeft:
-        row.state === "SAVING" && savingSince && saved > 0
-          ? Math.ceil((elapsedMs / saved / 1000) * (total - done))
+        isRunning(row) && savingSince && doneNow > 0
+          ? Math.ceil((elapsedMs / doneNow / 1000) * (total - done))
           : null,
     };
   }
@@ -709,7 +879,7 @@ export class ImportsService {
         ? await this.withPlan(row, (plan) => this.reviewOf(row, plan))
         : null,
       result: await this.savedParts.result(row, {
-        findsBeyond: !brief && row.state !== "SAVING",
+        findsBeyond: !brief && !isRunning(row),
       }),
       createdAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),

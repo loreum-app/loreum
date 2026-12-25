@@ -89,7 +89,8 @@ export function decide(
         proposed.kind,
     );
     let name = safeName(choice.name ?? "") || proposed.name;
-    const secret = choice.secret ?? proposed.secret;
+    const secret =
+      choices.allSecret === true || (choice.secret ?? proposed.secret);
     const key = clashKey(kind, name);
     const done = saved[proposed.key];
     if (done) {

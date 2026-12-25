@@ -54,6 +54,9 @@ export function parseChoices(input: unknown): ImportChoices {
     ...(sent.pictures !== undefined && {
       pictures: flag(sent.pictures, "pictures"),
     }),
+    ...(sent.allSecret !== undefined && {
+      allSecret: flag(sent.allSecret, "allSecret"),
+    }),
   };
 }
 

@@ -4,9 +4,11 @@ export type ImportSource = "SPREADSHEET" | "MARKDOWN" | "WORLD_ANVIL";
 
 /**
  * READING: a job is reading the files. READY: the author reviews it.
- * SAVING: a job is saving it. DONE: saved. FAILED: the files couldn't be read.
+ * SAVING: a job is saving it. DONE: saved. UNDOING: a job is taking it back,
+ * after which it is DONE again. FAILED: the files couldn't be read.
  */
-export type ImportState = "READING" | "READY" | "SAVING" | "DONE" | "FAILED";
+export type ImportState =
+  "READING" | "READY" | "SAVING" | "DONE" | "UNDOING" | "FAILED";
 
 /**
  * What a record becomes: an entity of a built-in type, a lore article, or an
@@ -107,6 +109,8 @@ export interface ImportChoices {
   records?: Record<string, ImportRecordChoice>;
   /** false leaves every picture out. */
   pictures?: boolean;
+  /** true hides every record, whatever the files or `records` say. */
+  allSecret?: boolean;
 }
 
 export interface ImportRecord {
@@ -118,8 +122,8 @@ export interface ImportRecord {
   place: ImportPlace;
   /** Hidden from players and the public wiki. */
   secret: boolean;
-  /** How many parts of its text become secret sections. */
-  secretSections: number;
+  /** How many secret texts it gets: its secret sections, and its Secrets. */
+  secretTexts: number;
   pictures: number;
   /** What the name clashes with: a record of the world, or one before it in the files. */
   clash: "world" | "files" | null;
@@ -133,6 +137,10 @@ export interface ImportReview {
   /** How many records will be created or updated, by kind. */
   counts: { kind: ImportKind; create: number; update: number }[];
   skipped: number;
+  /** Who can read what is saved open: everyone, everyone with the link, or only members. */
+  audience: "public" | "link" | "members";
+  /** How many of the records to save that audience can read afterwards. */
+  open: number;
   /** Custom types that saving creates. */
   newTypes: string[];
   warnings: ImportWarning[];
@@ -170,7 +178,7 @@ export interface ImportPart {
   undo: "possible" | "done" | "expired" | "beyond";
 }
 
-/** The counts leave out the parts that were undone. */
+/** The counts leave out what was undone, in parts or record by record. */
 export interface ImportResult {
   created: number;
   updated: number;
@@ -189,13 +197,14 @@ export interface WorldImport {
   world: { slug: string; name: string } | null;
   /** The name for a new world, or null when it goes into an existing one. */
   newWorldName: string | null;
+  /** In records while SAVING, and in parts of the result while UNDOING. */
   progress: {
     done: number;
     total: number;
     /** An estimate, once the first part is saved. */
     secondsLeft: number | null;
   };
-  /** Why the last read or save stopped. */
+  /** Why the last read, save, or undo stopped. */
   error: string | null;
   choices: ImportChoices;
   tables: ImportTable[];

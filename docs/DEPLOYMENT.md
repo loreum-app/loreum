@@ -335,12 +335,14 @@ note and needs a maintenance window.
   in front of `/v1/me/imports` must allow request bodies of that size. The API
   writes an upload to `loreum-imports` in the server's temporary folder until
   it is in the image bucket, so that folder needs a few hundred MB free. Files
-  are read and imports are planned in threads of the API process: up to two
-  that can use 768 MB each, and up to four that can use 512 MB each. They
+  are read in one thread of each API process, which can use 512 MB, and
+  planned in up to three, which can use 384 MB each. At worst that is about
+  1.7 GB of heap, and twice as much while two releases run during a deploy. They
   rarely need that much, but leave the host room for it. There are two new
-  queues, `imports` and `import-saves`. Uploaded files are kept under `imports/` in the image bucket until
-  the import is saved, cancelled, or 7 days old. After a rollback, unfinished
-  imports wait, and their files stay, until this release runs again.
+  queues, `imports` and `import-saves`. Uploaded files are kept under
+  `imports/` in the image bucket until the import is saved, cancelled, or 7
+  days old. After a rollback, unfinished imports wait, and their files stay,
+  until this release runs again.
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no

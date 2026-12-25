@@ -9,11 +9,16 @@ import { FileRefusal } from "../files/refusal";
 import type { Sheet, SheetRow } from "../files/sheet";
 import { readWorkbook } from "../files/xlsx";
 import { proposedRecord, withoutMarks, type ProposedRecord } from "../proposal";
-import { HiddenParts, withoutComments } from "../text/hidden-parts";
+import {
+  HiddenParts,
+  withoutComments,
+  withoutHiddenWords,
+} from "../text/hidden-parts";
 import {
   isStateProperty,
   markOfName,
   markOfProperty,
+  markOfTitle,
   type Mark,
 } from "../text/hiding-words";
 import { htmlToMarkdown, keepCode } from "../text/html-to-markdown";
@@ -27,6 +32,7 @@ import {
 import { found } from "./record-limits";
 import { kindNamed, knownKind } from "./kinds";
 import { otherNamesOf, safeName } from "./names";
+import { TOO_DEEP } from "./note-text";
 
 export const SHEET_EXTENSIONS = ["csv", "tsv", "xlsx"];
 
@@ -42,7 +48,7 @@ export async function readSpreadsheets(
 ): Promise<FileProposal & { tables: ImportTable[] }> {
   const warnings = new Warnings();
   const tables: ImportTable[] = [];
-  const records: ProposedRecord[] = [];
+  let records: ProposedRecord[] = [];
   let rowsLeft = maxRecords;
   for (const input of inputs) {
     const sheets =
@@ -56,7 +62,7 @@ export async function readSpreadsheets(
       const id = `t${tables.length + 1}`;
       const table = tableOf(id, input.name, sheet, choices[id] ?? {});
       tables.push(table);
-      records.push(...recordsOf(table, sheet.hidden, rows, warnings));
+      records = records.concat(recordsOf(table, sheet.hidden, rows, warnings));
     }
   }
   if (!tables.length) {
@@ -227,20 +233,25 @@ function recordsOf(
           `The column "${heading}" holds an error in this row, so it was left empty.`,
           row.number,
         ),
-      unclear: (what) => warnings.hidUnclear(what, group, key),
+      unclear: (what) => warnings.hidUnclear(what, group, key, row.number),
     });
-    for (const [what, name] of [
-      ...names.map((name) => ["name", name] as const),
-      ...draft.tags.map((tag) => ["tag", tag] as const),
-      ["category", draft.category ?? ""] as const,
+    const given = draft.names.join(" ");
+    for (const [what, name, mark] of [
+      ...names.map((name) => ["name", name, markOfName(name)] as const),
+      ["name", given.slice(0, 80), markOfTitle(given)] as const,
+      ...draft.tags.map((tag) => ["tag", tag, markOfName(tag)] as const),
+      [
+        "category",
+        draft.category ?? "",
+        markOfName(draft.category ?? ""),
+      ] as const,
     ]) {
-      const mark = markOfName(name);
       if (mark !== null) draft.secret = true;
       if (mark === "unclear") {
-        warnings.hidUnclear(`The ${what} "${name}"`, group, key);
+        warnings.hidUnclear(`The ${what} "${name}"`, group, key, row.number);
       }
     }
-    const name = safeName(draft.names.join(" "));
+    const name = safeName(given);
     if (!name) {
       warnings.add(
         group,
@@ -249,7 +260,7 @@ function recordsOf(
       );
       return [];
     }
-    if (name !== draft.names.join(" ").replace(/\s+/g, " ").trim()) {
+    if (name !== given.replace(/\s+/g, " ").trim()) {
       warnings.add(
         group,
         `Its name was changed to "${name}", because names can't be that long or hold those characters.`,
@@ -257,6 +268,9 @@ function recordsOf(
       );
     }
     const texts = cleanTexts(draft.texts);
+    if (texts.isTooDeep) {
+      warnings.hidUnclear(TOO_DEEP, group, key, row.number);
+    }
     return [
       proposedRecord({
         key,
@@ -361,11 +375,11 @@ function draftOf(
         draft.names.push(value);
         break;
       case "otherNames":
-        draft.otherNames.push(...value.split(/[,;\n]/));
+        draft.otherNames = draft.otherNames.concat(value.split(/[,;\n]/));
         break;
       case "tags":
-        draft.tags.push(
-          ...value
+        draft.tags = draft.tags.concat(
+          value
             .split(/[,;\n]/)
             .map((tag) => tag.trim().replace(/^#/, ""))
             .filter(Boolean),
@@ -399,15 +413,20 @@ function markOfCell(heading: string, value: string): Mark | null {
 /** The texts without HTML. What a comment hides becomes a section of the description. */
 function cleanTexts(texts: Record<TextUse, string>) {
   const sections: ProposedRecord["sections"] = [];
+  let isTooDeep = false;
   const clean = Object.fromEntries(
     Object.entries(texts).map(([use, source]) => {
-      if (!source.includes("<")) return [use, source];
+      if (!/<|\|\||%%/.test(source)) return [use, source];
       const hidden = new HiddenParts();
       const code = keepCode(source);
-      const html = htmlToMarkdown(code.text, {
+      const words = withoutHiddenWords(code.text, (inner) =>
+        hidden.hide(inner),
+      );
+      const html = htmlToMarkdown(words, {
         comment: (words) => hidden.hide(words),
         picture: (_source, caption) => caption,
       });
+      isTooDeep ||= html.isTooDeep;
       const settled = hidden.settle(html.text);
       sections.push(
         ...settled.sections.map(({ id, body }) => ({
@@ -428,7 +447,7 @@ function cleanTexts(texts: Record<TextUse, string>) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { texts: clean, sections };
+  return { texts: clean, sections, isTooDeep };
 }
 
 const marker = (id: string) => `<!-- loreum:section ${id} -->`;

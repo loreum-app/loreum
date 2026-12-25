@@ -59,15 +59,24 @@ export default function ImportDocsPage() {
       <H2 id="secrets">Secrets</H2>
       <P>
         What a file marks as secret is hidden in Loreum from the start. A record
-        is hidden when a property, column, tag, or folder calls it secret,
-        private, hidden, a spoiler, or for the GM (the person who runs a
-        tabletop game), or when it is a draft or unpublished. Text under a
-        heading such as <Ui>Secrets</Ui> or <Ui>GM notes</Ui>, in a comment, or
-        in a spoiler becomes a{" "}
+        is hidden when a property, column, tag, folder, or part of its name
+        calls it secret, private, hidden, a spoiler, or for the GM (the person
+        who runs a tabletop game), or when it is a draft or unpublished. Text
+        under a heading such as <Ui>Secrets</Ui> or <Ui>GM notes</Ui>, in a
+        comment, or in a spoiler becomes a{" "}
         <DocLink href="/docs/members">secret section</DocLink>. When Loreum
         can&apos;t tell, it hides, and the review lists what it hid. You can
         change whether a record is hidden in the review, and share secrets with
         players after the import.
+      </P>
+      <P>
+        Loreum knows the common words for this in English, German, French,
+        Spanish, Italian, and Portuguese. It can miss a mark in another language
+        or one of your own, so look through the records before you save. If you
+        aren&apos;t sure, choose <Ui>Import everything hidden</Ui> in the review
+        and open records in your world later. When the world is public or can be
+        opened by link, the review says beside <Ui>Save</Ui> how many records
+        everyone will be able to read.
       </P>
 
       <H2 id="spreadsheets">Spreadsheets</H2>
@@ -130,12 +139,13 @@ export default function ImportDocsPage() {
         <DocLink href="/docs/change-history">history</DocLink>, and one undo
         takes it back. A large import is saved as several entries of up to 100
         records and pictures. <Ui>Undo this import</Ui> on its page takes them
-        back from the newest to the oldest. If saving stops partway, the page
-        says what is saved already, and saving again adds the rest. How far back
-        you can undo depends on how much history your plan keeps, so the oldest
-        entries of a very large import can be out of reach. The review tells you
-        before you save when that will happen, or when the import pushes older
-        changes out of the history.
+        back from the newest to the oldest, and you can leave the page
+        meanwhile. If saving stops partway, the page says what is saved already,
+        and saving again adds the rest. How far back you can undo depends on how
+        much history your plan keeps, so the oldest entries of a very large
+        import can be out of reach. The review tells you before you save when
+        that will happen, or when the import pushes older changes out of the
+        history.
       </P>
 
       <H2 id="not-included">What isn&apos;t imported</H2>

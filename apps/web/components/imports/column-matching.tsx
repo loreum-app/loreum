@@ -140,6 +140,11 @@ export function ColumnMatching({
                           ))}
                         </SelectContent>
                       </Select>
+                      {chosenUse(column.index) === "secret" && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Words other than yes or no also go into Secrets.
+                        </p>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -10,6 +10,7 @@ import { ProjectsModule } from "../projects/projects.module";
 import { ImportFiles } from "./import-files";
 import { ImportPlanner } from "./import-planner";
 import { ImportSaver } from "./import-saver";
+import { ImportUndoer } from "./import-undoer";
 import { ImportsController } from "./imports.controller";
 import { ImportsService } from "./imports.service";
 import { SavedParts } from "./saved-parts";
@@ -30,6 +31,7 @@ import { WorldSnapshots } from "./world-snapshots";
   providers: [
     ImportsService,
     ImportSaver,
+    ImportUndoer,
     ImportPlanner,
     ImportFiles,
     SavedParts,

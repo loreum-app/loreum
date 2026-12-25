@@ -23,6 +23,7 @@ export interface WorldRecord {
   name: string;
   /** With the type's name as the world writes it; null for an untyped item. */
   kind: ImportKind | null;
+  secret: boolean;
 }
 
 export const EMPTY_WORLD: WorldSnapshot = {

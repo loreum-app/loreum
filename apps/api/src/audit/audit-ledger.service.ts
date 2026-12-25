@@ -790,12 +790,50 @@ export class AuditLedgerService {
     ]);
 
     return {
-      entries: await this.describe(
+      entries: await this.withUndoes(
         projectId,
-        await asSeenBy(entries, options?.player?.visibility),
+        await this.describe(
+          projectId,
+          await asSeenBy(entries, options?.player?.visibility),
+        ),
+        options?.player,
       ),
       total,
     };
+  }
+
+  /**
+   * Adds how many records one undo of each entry takes back. The first entry
+   * of an operation takes back all of it. A player gets null, because the
+   * number would tell them of records that they can't see.
+   */
+  private async withUndoes<
+    T extends { id: string; operationId: string | null },
+  >(
+    projectId: string,
+    entries: T[],
+    player: FindOptions["player"],
+  ): Promise<Array<T & { undoes: number | null }>> {
+    if (player) return entries.map((entry) => ({ ...entry, undoes: null }));
+    const opening = entries
+      .filter(({ id, operationId }) => operationId === id)
+      .map(({ id }) => id);
+    const counts = opening.length
+      ? await this.prisma.$queryRaw<{ operationId: string; records: number }[]>`
+          SELECT "operationId",
+                 count(DISTINCT ("targetModel", "targetId"))::int AS "records"
+          FROM "ledger_entries"
+          WHERE "projectId" = ${projectId}
+            AND "operationId" = ANY(${opening})
+            AND "operation" <> 'UNDO'
+            AND "undoneByEntryId" IS NULL
+          GROUP BY "operationId"`
+      : [];
+    const records = new Map(counts.map((c) => [c.operationId, c.records]));
+    return entries.map((entry) => ({
+      ...entry,
+      undoes: records.get(entry.id) ?? 1,
+    }));
   }
 
   /**
@@ -882,9 +920,13 @@ export class AuditLedgerService {
       omit: { restoreData: true },
     });
     if (!entry) throw new NotFoundException("Ledger entry not found");
-    const [described] = await this.describe(
+    const [described] = await this.withUndoes(
       projectId,
-      await asSeenBy([entry], player?.visibility),
+      await this.describe(
+        projectId,
+        await asSeenBy([entry], player?.visibility),
+      ),
+      player,
     );
     return described!;
   }

@@ -6,8 +6,14 @@ import { useRouter } from "next/navigation";
 import type { WorldImport } from "@loreum/types";
 import { Button, buttonVariants } from "@loreum/ui/button";
 import { useAuth } from "@/lib/auth-context";
-import { IMPORT_SOURCES, timeLeftLabel, useImport } from "@/lib/imports";
+import {
+  IMPORT_SOURCES,
+  isBusy,
+  timeLeftLabel,
+  useImport,
+} from "@/lib/imports";
 import { useRouteParams } from "@/lib/use-route-params";
+import { cn } from "@/lib/utils";
 import {
   filesLabel,
   RemoveImportDialog,
@@ -80,11 +86,13 @@ function ImportSteps({ id }: { id: string }) {
             )}
           </p>
         </div>
-        {data.state !== "SAVING" && data.state !== "DONE" && (
-          <Button variant="outline" onClick={() => setRemoving(data)}>
-            Cancel import
-          </Button>
-        )}
+        {data.state !== "SAVING" &&
+          data.state !== "DONE" &&
+          data.state !== "UNDOING" && (
+            <Button variant="outline" onClick={() => setRemoving(data)}>
+              Cancel import
+            </Button>
+          )}
       </div>
 
       {(error ?? data.error) && (
@@ -104,11 +112,20 @@ function ImportSteps({ id }: { id: string }) {
       )}
       {data.state === "SAVING" && (
         <Progress
-          title="Saving"
-          done={data.progress.done}
-          total={data.progress.total}
-          secondsLeft={data.progress.secondsLeft}
+          title={
+            data.progress.total > 0
+              ? `Saving: ${data.progress.done.toLocaleString("en")} of ${data.progress.total.toLocaleString("en")}`
+              : "Saving"
+          }
+          progress={data.progress}
           note="You can leave this page. Saving goes on without it."
+        />
+      )}
+      {data.state === "UNDOING" && (
+        <Progress
+          title={undoingLabel(data)}
+          progress={data.progress}
+          note="You can leave this page. The undo goes on without it."
         />
       )}
       {data.state === "FAILED" && (
@@ -116,9 +133,9 @@ function ImportSteps({ id }: { id: string }) {
           Choose other files
         </Link>
       )}
-      {data.state !== "SAVING" &&
-        data.result &&
-        data.result.parts.length > 0 && <ImportOutcome data={data} />}
+      {!isBusy(data) && data.result && data.result.parts.length > 0 && (
+        <ImportOutcome data={data} onUndo={work.undo} />
+      )}
       {data.state === "READY" && data.review && (
         <ImportReviewForm data={data} review={data.review} work={work} />
       )}
@@ -132,34 +149,53 @@ function ImportSteps({ id }: { id: string }) {
   );
 }
 
+function undoingLabel({ progress: { done, total } }: WorldImport): string {
+  if (total < 2) return "Undoing the import";
+  return `Undoing part ${Math.min(done + 1, total)} of ${total}`;
+}
+
 function Progress({
   title,
   note,
-  done = 0,
-  total = 0,
-  secondsLeft = null,
+  progress: { done, total, secondsLeft } = NO_PROGRESS,
 }: {
   title: string;
   note: string;
-  done?: number;
-  total?: number;
-  secondsLeft?: number | null;
+  progress?: WorldImport["progress"];
 }) {
+  // Until the first step is done, the bar only shows that work goes on.
+  const isMeasured = total > 0 && done > 0;
   return (
     <div role="status" className="mt-10 space-y-3">
       <p className="text-sm font-medium">
         {title}
-        {total > 0 &&
-          `: ${done.toLocaleString("en")} of ${total.toLocaleString("en")}`}
         {secondsLeft === null ? "..." : `, ${timeLeftLabel(secondsLeft)}`}
       </p>
-      <progress
+      <div
+        role="progressbar"
         aria-label={title}
-        className="h-2 w-full max-w-md"
-        // Without a value the browser shows that work goes on.
-        {...(total > 0 && { value: done, max: total })}
-      />
+        {...(isMeasured && {
+          "aria-valuemin": 0,
+          "aria-valuemax": total,
+          "aria-valuenow": done,
+        })}
+        className="h-2 w-full max-w-md overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn(
+            "h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none",
+            !isMeasured && "animate-pulse opacity-60",
+          )}
+          style={{ width: isMeasured ? `${(done / total) * 100}%` : "100%" }}
+        />
+      </div>
       <p className="text-sm text-muted-foreground">{note}</p>
     </div>
   );
 }
+
+const NO_PROGRESS: WorldImport["progress"] = {
+  done: 0,
+  total: 0,
+  secondsLeft: null,
+};

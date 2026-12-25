@@ -11,16 +11,51 @@ export function newSectionId(): string {
   return [...randomBytes(24)].map((byte) => alphabet[byte % 36]).join("");
 }
 
-/** The words without comments, whose words `hide` gets: %% %% as in Obsidian, and HTML's. */
-export function withoutComments(
-  words: string,
-  hide: (hidden: string) => string,
-): string {
-  return words
-    .replace(/%%([\s\S]*?)%%/g, (_comment, hidden: string) => hide(hidden))
-    .replace(/<!--([\s\S]*?)(?:-->|$)/g, (_comment, hidden: string) =>
+type Hide = (hidden: string) => string;
+
+/** The words without what chat programs hide: ||spoiler|| and >!spoiler!<. */
+function withoutSpoilers(words: string, hide: Hide): string {
+  // Two lines can also stand between two cells of a table.
+  const parts = words.includes("||")
+    ? words
+        .split(/(^[ \t]*\|(?!\|).*$)/m)
+        .map((part, index) =>
+          part.replace(
+            index % 2
+              ? /(?<![|\\])\|\|(?=[^|\s])((?:[^|]|\|(?!\|))*?[^|\\\s])\|\|(?!\|)/g
+              : /(?<![|\\])\|\|(?!\|)((?:(?!\n[ \t]*\n)[\s\S])*?[^|\\])\|\|(?!\|)/g,
+            (_spoiler, hidden: string) => hide(hidden),
+          ),
+        )
+    : [words];
+  const text = parts.join("");
+  let open = "";
+  let from = 0;
+  for (;;) {
+    const start = text.indexOf(">!", from);
+    const end = start === -1 ? -1 : text.indexOf("!<", start + 2);
+    if (end === -1) return open + text.slice(from);
+    open += text.slice(from, start) + hide(text.slice(start + 2, end));
+    from = end + 2;
+  }
+}
+
+/** The words without Obsidian's comments, %%like this%%, and spoilers. */
+export function withoutHiddenWords(words: string, hide: Hide): string {
+  return withoutSpoilers(
+    words.replace(/%%([\s\S]*?)%%/g, (_comment, hidden: string) =>
       hide(hidden),
-    );
+    ),
+    hide,
+  );
+}
+
+/** The words without anything that hides them inside a line, HTML's comments too. */
+export function withoutComments(words: string, hide: Hide): string {
+  return withoutHiddenWords(words, hide).replace(
+    /<!--([\s\S]*?)(?:-->|$)/g,
+    (_comment, hidden: string) => hide(hidden),
+  );
 }
 
 /** The parts of one record's text that its source hides from readers. */

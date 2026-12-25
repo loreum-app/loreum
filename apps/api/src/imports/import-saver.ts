@@ -31,6 +31,7 @@ import { Visibility } from "../world-access/visibility";
 import { WorldAccessService } from "../world-access/world-access.service";
 import { ImportFiles } from "./import-files";
 import { ImportPlanner, type PlanThread } from "./import-planner";
+import { ImportStopped, keepRun } from "./import-run";
 import type { SavedRecord } from "./plan/decide";
 import {
   joined,
@@ -53,12 +54,6 @@ const BUILT_IN_COLUMNS = {
   LOCATION: "location",
   ORGANIZATION: "organization",
 } as const;
-
-/** Stops the save with a reason that the author can do something about. */
-export class ImportStopped extends Error {}
-
-/** This run may not write any more: it stalled, and another one goes on. */
-export class SaveTakenOver extends Error {}
 
 /**
  * Writes a confirmed import into its world with the services that ordinary
@@ -156,21 +151,13 @@ export class ImportSaver {
     return this.worldAccess.resolveById(projectId, { userId }, "author");
   }
 
-  /**
-   * Writes to the import's row while this run is the one that saves it. Inside
-   * a part's transaction it takes the part back when another run has taken
-   * over, so that no record is saved twice.
-   */
-  private async keep(
-    id: string,
+  /** See keepRun. In a part's transaction it keeps records from being saved twice. */
+  private keep(
+    importId: string,
     run: string,
     data: Prisma.WorldImportUncheckedUpdateManyInput,
   ): Promise<void> {
-    const { count } = await this.prisma.worldImport.updateMany({
-      where: { id, state: "SAVING", savingRun: run },
-      data,
-    });
-    if (!count) throw new SaveTakenOver();
+    return keepRun(this.prisma, { importId, state: "SAVING", run }, data);
   }
 
   /**

@@ -13,6 +13,8 @@ export interface CleanText {
   text: string;
   /** The names of the elements that were left out with what they held. */
   leftOut: string[];
+  /** All of it was hidden, because its elements are nested too deep to read. */
+  isTooDeep: boolean;
 }
 
 /** Left out with everything in them. */
@@ -110,11 +112,19 @@ const FRAMED = new Set([
   "tr",
   "ul",
 ]);
-/** Elements nested deeper than this are read as plain ones. */
-const MAX_DEPTH = 40;
+/** How deep elements that Loreum reads can be nested. Pages nest them 20 to 30 deep. */
+const MAX_DEPTH = 60;
+/**
+ * How many elements of any name can be open at once. An author can type many
+ * things like <name>, which never end. The parser's time grows with the
+ * square of this.
+ */
+const MAX_OPEN = 2_000;
 
 interface Frame {
   name: string;
+  /** Readers don't see what it holds, such as an element with class="spoiler". */
+  hides: boolean;
   attributes: Record<string, string>;
   text: string;
   /** Of a list: how many items it had. Of a table: its rows. */
@@ -124,8 +134,13 @@ interface Frame {
   title: string;
 }
 
-const newFrame = (name: string, attributes: Record<string, string> = {}) => ({
+const newFrame = (
+  name: string,
+  attributes: Record<string, string> = {},
+  hides = false,
+): Frame => ({
   name,
+  hides,
   attributes,
   text: "",
   items: 0,
@@ -133,44 +148,103 @@ const newFrame = (name: string, attributes: Record<string, string> = {}) => ({
   title: "",
 });
 
+const HIDING_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden/i;
+
+/** Whether an element's own attributes hide it: <div hidden>, class="spoiler", style="display:none". */
+const isHiding = (attributes: Record<string, string>) =>
+  "hidden" in attributes ||
+  HIDING_STYLE.test(attributes.style ?? "") ||
+  (attributes.class ?? "").split(/\s+/).some((name) => markOfName(name));
+
+/** Counts the open elements, and stops at the first that is too deep. */
+function isNestedTooDeep(html: string): boolean {
+  const tooDeep = new Error("Nested too deep");
+  let open = 0;
+  let known = 0;
+  const isKnown = (name: string) =>
+    LEFT_OUT.has(name) ||
+    BLOCKS.has(name) ||
+    PLAIN.has(name) ||
+    FRAMED.has(name);
+  // The parser closes every element that it opens, also those that never end.
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        open += 1;
+        if (isKnown(name)) known += 1;
+        if (known > MAX_DEPTH || open > MAX_OPEN) throw tooDeep;
+      },
+      onclosetag(name) {
+        open -= 1;
+        if (isKnown(name)) known -= 1;
+      },
+    },
+    { decodeEntities: false, lowerCaseTags: true },
+  );
+  try {
+    parser.write(html);
+    parser.end();
+    return false;
+  } catch (error) {
+    if (error === tooDeep) return true;
+    throw error;
+  }
+}
+
 /**
  * Markdown without HTML: the elements that Markdown has become Markdown,
  * scripts and frames are left out, and of anything else the words are kept.
  * Nothing that a source names is fetched. Code must be taken out first
- * (keepCode).
+ * (keepCode). A text that is nested too deep is hidden as it is typed: read as
+ * plain words, it could show what one of its elements hides.
  */
 export function htmlToMarkdown(open: string, options: HtmlOptions): CleanText {
-  if (!open.includes("<")) return { text: open, leftOut: [] };
+  if (!open.includes("<")) {
+    return { text: open, leftOut: [], isTooDeep: false };
+  }
+  if (isNestedTooDeep(open)) {
+    return {
+      text: options.comment(literal(open)),
+      leftOut: [],
+      isTooDeep: true,
+    };
+  }
   const leftOut = new Set<string>();
   const stack: Frame[] = [newFrame("")];
+  /** The open elements, each with its frame if it has one. */
+  const elements: (Frame | null)[] = [];
   const top = () => stack.at(-1)!;
   const write = (text: string) => {
     top().text += text;
   };
   /** Where the outermost left-out element started, while in one. */
-  let skipping: { name: string; depth: number; from: number } | null = null;
-
-  const closeFrame = () => {
-    const frame = stack.pop()!;
-    if (stack.length) writeFrame(frame, top(), options);
-    else stack.push(frame);
+  let skipping: { depth: number; from: number } | null = null;
+  let hasEnded = false;
+  /** Whether the line that an element is in is a row of a Markdown table. */
+  let line = lineAt(open, 0);
+  const isInRow = (at: number) => {
+    while (line.end < at) line = lineAt(open, line.end + 1);
+    return line.isRow;
   };
 
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        if (skipping) {
-          if (name === skipping.name) skipping.depth += 1;
-          return;
-        }
-        if (LEFT_OUT.has(name)) {
-          skipping = { name, depth: 1, from: parser.startIndex };
+        const isRead = !skipping && !LEFT_OUT.has(name);
+        const hides = isRead && isHiding(attributes);
+        const frame =
+          hides || (isRead && FRAMED.has(name))
+            ? newFrame(name, attributes, hides)
+            : null;
+        elements.push(frame);
+        if (skipping) return;
+        if (!isRead) {
+          skipping = { depth: elements.length, from: parser.startIndex };
           return;
         }
         if (name === "br") {
           // A line break would end the row of a Markdown table.
-          const line = open.lastIndexOf("\n", parser.startIndex) + 1;
-          write(/^[ \t]*\|/.test(open.slice(line, line + 40)) ? " " : "\\\n");
+          write(isInRow(parser.startIndex) ? " " : "\\\n");
         } else if (name === "hr") {
           write("\n\n---\n\n");
         } else if (name === "img") {
@@ -178,28 +252,26 @@ export function htmlToMarkdown(open: string, options: HtmlOptions): CleanText {
           write(options.picture(source, oneLine(attributes.alt ?? "")));
         } else if (BLOCKS.has(name)) {
           write("\n\n");
-        } else if (FRAMED.has(name)) {
-          if (stack.length <= MAX_DEPTH) stack.push(newFrame(name, attributes));
-        } else if (!PLAIN.has(name)) {
+        } else if (!FRAMED.has(name) && !PLAIN.has(name)) {
           // Something like <name> that an author typed.
           write(literal(open.slice(parser.startIndex, parser.endIndex + 1)));
         }
+        if (frame) stack.push(frame);
       },
       onclosetag(name, implied) {
+        const frame = elements.pop();
         if (skipping) {
-          if (name !== skipping.name || --skipping.depth > 0) return;
+          if (elements.length >= skipping.depth) return;
           if (implied) {
             // It never ended, so what follows it is still the author's text.
-            write(literal(open.slice(skipping.from)));
+            const end = hasEnded ? undefined : parser.startIndex;
+            write(literal(open.slice(skipping.from, end)));
           } else leftOut.add(name);
           skipping = null;
           return;
         }
+        if (frame) writeFrame(stack.pop()!, top(), options);
         if (BLOCKS.has(name)) write("\n\n");
-        else if (FRAMED.has(name) && stack.some((f) => f.name === name)) {
-          while (top().name !== name) closeFrame();
-          closeFrame();
-        }
       },
       ontext(text) {
         if (!skipping) write(text);
@@ -211,16 +283,36 @@ export function htmlToMarkdown(open: string, options: HtmlOptions): CleanText {
     { decodeEntities: false, lowerCaseTags: true },
   );
   parser.write(open);
+  hasEnded = true;
   parser.end();
-  while (stack.length > 1) closeFrame();
 
   const text = top()
     // A line break at the end of a paragraph does nothing.
     .text.replace(/(?:\\\n)+[ \t]*(?=\n|$)/g, "\n");
-  return { text: tidyLines(text), leftOut: [...leftOut] };
+  return { text: tidyLines(text), leftOut: [...leftOut], isTooDeep: false };
+}
+
+/** Where the line that starts at `from` ends, and whether it is a row of a table. */
+function lineAt(text: string, from: number) {
+  const next = text.indexOf("\n", from);
+  return {
+    end: next === -1 ? text.length : next,
+    isRow: /^[ \t]*\|/.test(text.slice(from, from + 40)),
+  };
 }
 
 function writeFrame(frame: Frame, parent: Frame, options: HtmlOptions): void {
+  if (frame.hides) {
+    // Written first, so that the words keep their form, such as a table's.
+    const shown = newFrame(parent.name);
+    writeFrame({ ...frame, hides: false }, shown, options);
+    const words = [shown.text, ...shown.rows.flat()].filter(Boolean).join(" ");
+    const written = options.comment(words);
+    if (parent.name === "tr" && (frame.name === "td" || frame.name === "th")) {
+      parent.rows[0] = [...(parent.rows[0] ?? []), written];
+    } else parent.text += written;
+    return;
+  }
   const { name, attributes, text } = frame;
   const mark = EMPHASIS[name];
   if (mark) {
@@ -292,8 +384,10 @@ function writeFrame(frame: Frame, parent: Frame, options: HtmlOptions): void {
       parent.text += `\n\n${text.trim()}\n\n${tableText(frame.rows)}\n\n`;
       return;
     default:
-      // h1 to h6
-      if (oneLine(text)) {
+      if (!/^h[1-6]$/.test(name)) {
+        // Such as a <div> or <span> that hides what it holds.
+        parent.text += text;
+      } else if (oneLine(text)) {
         parent.text += `\n\n${"#".repeat(Number(name[1]))} ${oneLine(text)}\n\n`;
       }
   }
@@ -331,7 +425,7 @@ function wrapped(text: string, mark: string): string {
 
 function tableText(rows: readonly string[][]): string {
   if (!rows.length) return "";
-  const width = Math.max(...rows.map((row) => row.length));
+  const width = rows.reduce((most, { length }) => Math.max(most, length), 0);
   const line = (cells: readonly string[]) =>
     `| ${Array.from({ length: width }, (_, n) => cells[n] ?? "").join(" | ")} |`;
   const [first, ...rest] = rows;

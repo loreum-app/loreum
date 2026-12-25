@@ -34,7 +34,7 @@ const record = (given: Partial<ImportRecord>): ImportRecord => ({
   group: "People",
   place: { file: "People/Mara.md" },
   secret: false,
-  secretSections: 0,
+  secretTexts: 0,
   pictures: 0,
   clash: null,
   action: "create",
@@ -55,6 +55,8 @@ const review = (given: Partial<ImportReview> = {}): ImportReview => ({
   ],
   counts: [{ kind: "CHARACTER", create: 1, update: 0 }],
   skipped: 1,
+  audience: "members",
+  open: 1,
   newTypes: [],
   warnings: [],
   moreWarnings: 0,
@@ -126,6 +128,32 @@ describe("the review", () => {
       "Saving: 0 of 1",
     );
     expect(sent.map(({ path }) => path)).toEqual(["POST /me/imports/i1/save"]);
+  });
+
+  it("says beside the button how many records everyone will read, only for a world they can open", async () => {
+    const { unmount } = render(<ImportDetailPage />);
+    await screen.findByRole("button", { name: "Save 1 record" });
+    expect(screen.queryByText(/can be read by everyone/)).toBeNull();
+    unmount();
+    stored = imported({ review: review({ audience: "public", open: 1_200 }) });
+    render(<ImportDetailPage />);
+    const save = await screen.findByRole("button", { name: "Save 1 record" });
+    expect(save.parentElement).toHaveTextContent(
+      "1,200 of these records can be read by everyone, because the world is public.",
+    );
+  });
+
+  it("imports everything hidden with one switch, which then decides for each record", async () => {
+    render(<ImportDetailPage />);
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Import everything hidden" }),
+    );
+    await waitFor(() => expect(sent[0]!.body).toEqual({ allSecret: true }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "Hidden: Mara" }),
+      ).toHaveAttribute("aria-disabled", "true"),
+    );
   });
 
   it("changes every record that clashes with the world at once", async () => {
@@ -310,39 +338,77 @@ describe("the result", () => {
     moreWarnings: 0,
   };
 
-  it("undoes the parts of an import from the newest to the oldest", async () => {
-    stored = imported({ state: "DONE", result });
-    render(<ImportDetailPage />);
+  const undoImport = async () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Undo this import" }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-    expect(
-      await screen.findByText("The import was undone"),
-    ).toBeInTheDocument();
-    expect(sent.map(({ path }) => path)).toEqual([
-      "POST /projects/saltmere/history/h2/undo",
-      "POST /projects/saltmere/history/h1/undo",
-    ]);
-  });
+  };
 
-  it("goes on with the parts that are still there to undo", async () => {
+  it("shows which part is being undone, and that the import is undone", async () => {
+    stored = imported({ state: "DONE", result });
+    render(<ImportDetailPage />);
+    await screen.findByRole("button", { name: "Undo this import" });
+    stored = imported({
+      state: "UNDOING",
+      result,
+      progress: { done: 1, total: 3, secondsLeft: 40 },
+    });
+    await undoImport();
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Undoing part 2 of 3, less than a minute left",
+    );
+    expect(screen.getByText(/You can leave this page/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "1",
+    );
+    expect(sent.map(({ path }) => path)).toEqual(["POST /me/imports/i1/undo"]);
+
     stored = imported({
       state: "DONE",
+      result: {
+        ...result,
+        created: 0,
+        parts: result.parts.map((part) => ({ ...part, undo: "done" })),
+      },
+    });
+    expect(
+      await screen.findByText("The import was undone", {}, { timeout: 4_000 }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Undo this import" }),
+    ).toBeNull();
+  });
+
+  it("says in the dialog why an undo can't start", async () => {
+    stored = imported({ state: "DONE", result });
+    render(<ImportDetailPage />);
+    await screen.findByRole("button", { name: "Undo this import" });
+    mockedApi.mockRejectedValueOnce(new ApiError(409, {}, "One at a time."));
+    await undoImport();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "One at a time.",
+    );
+  });
+
+  it("offers the rest after an undo that stopped partway, and says why", async () => {
+    stored = imported({
+      state: "DONE",
+      error: "Tam was changed. Loreum undid 1 of 2 parts of this import.",
       result: {
         ...result,
         parts: [result.parts[0]!, { ...result.parts[1]!, undo: "done" }],
       },
     });
     render(<ImportDetailPage />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Undo this import" }),
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Loreum undid 1 of 2 parts",
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-    await screen.findByText("The import was undone");
-    expect(sent.map(({ path }) => path)).toEqual([
-      "POST /projects/saltmere/history/h1/undo",
-    ]);
+    expect(
+      screen.getByRole("button", { name: "Undo this import" }),
+    ).toBeInTheDocument();
   });
 
   it("says before an undo how many records it can't reach", async () => {
@@ -362,7 +428,7 @@ describe("the result", () => {
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]!.path).toBe("POST /projects/saltmere/history/h2/undo");
+    expect(sent[0]!.path).toBe("POST /me/imports/i1/undo");
     expect(screen.queryByText("The import was undone")).toBeNull();
   });
 
@@ -379,6 +445,26 @@ describe("the result", () => {
     expect(
       screen.queryByRole("button", { name: "Undo this import" }),
     ).toBeNull();
+  });
+
+  it("counts only what is still to be saved after saving stopped", async () => {
+    stored = imported({
+      review: review({
+        records: [
+          record({ secret: true, secretTexts: 2, saved: true }),
+          record({ key: "n2", name: "Tam", secret: true, secretTexts: 1 }),
+        ],
+      }),
+      result: { ...result, created: 1, parts: [result.parts[0]!] },
+    });
+    render(<ImportDetailPage />);
+    expect(
+      await screen.findByText(/^1 hidden record and 1 secret text\./),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/The rest is saved when you press this/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is saved until/)).toBeNull();
   });
 
   it("says that a part is saved when saving stopped", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HiddenParts } from "./hidden-parts";
+import { HiddenParts, withoutHiddenWords } from "./hidden-parts";
 import { htmlToMarkdown, keepCode } from "./html-to-markdown";
 
 const clean = (html: string) => {
@@ -93,11 +93,98 @@ describe("htmlToMarkdown", () => {
     );
   });
 
-  it("reads deeply nested elements in little time", () => {
+  it.each([
+    ["the hidden attribute", "<div hidden>x</div>"],
+    ["a class", '<span class="note spoiler">x</span>'],
+    ["a class for the GM", '<p class="gm-only">x</p>'],
+    ["a style", '<b style="color:red; display: none">x</b>'],
+    ["an element in it with the same name", "<div hidden><div>x</div></div>"],
+  ])("hides what an element holds that is hidden by %s", (_what, html) => {
+    const text = clean(`a ${html} b`) as string;
+    expect(text).toMatch(/\{hidden:(?:\*\*)?x(?:\*\*)?\}/);
+    expect(text.replace(/\{[^}]*\}/g, "")).not.toContain("x");
+  });
+
+  it("hides all words of a hidden element, also after an element inside it ends", () => {
+    expect(clean("<div hidden><div>one</div>two</div>three")).toBe(
+      "{hidden:one\n\ntwo}\n\nthree",
+    );
+  });
+
+  it("hides one cell of a table, and keeps the others", () => {
+    expect(
+      clean(
+        "<table><tr><td>Mara</td><td class='secret'>A spy</td></tr></table>",
+      ),
+    ).toBe("| Mara | {hidden:A spy} |\n| --- | --- |");
+  });
+
+  it("keeps the words after a form that never ends once", () => {
+    expect(clean("<div>a<form>b</div>c")).toBe("a&lt;form&gt;b\n\nc");
+  });
+
+  it("hides a text that is nested too deep to read, as it was typed", () => {
+    const { text, isTooDeep } = htmlToMarkdown(`a${"<b>".repeat(70)}x`, {
+      comment: (words) => `{${words}}`,
+      picture: () => "",
+    });
+    expect(isTooDeep).toBe(true);
+    expect(text).toBe(`{a${"&lt;b&gt;".repeat(70)}x}`);
+  });
+
+  it("reads text with many things like <name> that never end", () => {
+    expect(clean("<captain> ".repeat(500))).toBe(
+      "&lt;captain&gt; ".repeat(500).trim(),
+    );
+  });
+
+  it.each([
+    ["nested elements", "<b>".repeat(600_000)],
+    [
+      "nested elements that end",
+      `${"<b>".repeat(300_000)}${"</b>".repeat(300_000)}`,
+    ],
+    ["nested unknown elements", "<x>".repeat(600_000)],
+    ["line breaks in one line", "a<br>".repeat(300_000)],
+    ["forms that never end", "<div><form></div>".repeat(100_000)],
+  ])("reads megabytes of %s in little time", (_what, html) => {
     const started = performance.now();
-    clean("<blockquote>".repeat(20_000) + "x");
-    clean("<b><i>".repeat(20_000) + "x");
-    expect(performance.now() - started).toBeLessThan(3_000);
+    clean(html);
+    expect(performance.now() - started).toBeLessThan(4_000);
+  });
+});
+
+describe("withoutHiddenWords", () => {
+  const shown = (words: string) =>
+    withoutHiddenWords(words, (hidden) => `{${hidden}}`);
+
+  it.each([
+    ["a %%b%% c", "a {b} c"],
+    ["a ||b c|| d", "a {b c} d"],
+    ["a ||b\nc|| d", "a {b\nc} d"],
+    ["a ||b | c|| d", "a {b | c} d"],
+    ["a >!b!< c", "a {b} c"],
+    ["| Ana | ||a spy|| |", "| Ana | {a spy} |"],
+  ])("takes the hidden words out of %j", (words, text) => {
+    expect(shown(words)).toBe(text);
+  });
+
+  it.each([
+    "| a || b || c |",
+    "a || b",
+    "a || b\n\nc || d",
+    "a \\||b\\|| c",
+    "a >! b",
+  ])("keeps %j", (words) => {
+    expect(shown(words)).toBe(words);
+  });
+
+  it("reads megabytes of signs in little time", () => {
+    const started = performance.now();
+    for (const sign of [">!", "||", "||a", "|||", "| ||", "||\n", "%%"]) {
+      shown(sign.repeat(500_000));
+    }
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });
 

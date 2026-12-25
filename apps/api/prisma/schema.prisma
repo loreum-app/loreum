@@ -2770,6 +2770,8 @@ enum ImportState {
   /// A job is saving it.
   SAVING
   DONE
+  /// A job is taking back what was saved. Afterwards it is DONE again.
+  UNDOING
   /// The files couldn't be read.
   FAILED
 }
@@ -2805,14 +2807,15 @@ model WorldImport {
   saved         Json        @default("{}")
   /// A StoredResult, from the first saved part.
   result        Json?
+  /// Records while it is being saved, and parts while it is being undone.
   progressDone  Int         @default(0)
   progressTotal Int         @default(0)
-  /// The run of the save job that may write. A later run takes it over.
+  /// The run of the save or undo job that may write. A later run takes it over.
   savingRun     String?
-  /// When that run started, and how many records were saved before it.
+  /// When that run started, and how much was done before it.
   savingSince   DateTime?
   savingFrom    Int         @default(0)
-  /// Why the last read or save stopped, in words for the author.
+  /// Why the last read, save, or undo stopped, in words for the author.
   error         String?
 
   createdAt DateTime @default(now())

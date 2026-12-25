@@ -27,6 +27,7 @@ function shapeEntry(entry: DescribedEntry) {
     },
     operationId: entry.operationId,
     batch: entry.batch,
+    undoes: entry.undoes,
     reversible: entry.reversible,
     undoneByEntryId: entry.undoneByEntryId,
     undoOfEntryId: entry.undoOfEntryId,
@@ -55,7 +56,7 @@ export function registerHistoryTools(
     {
       title: "List change history",
       description:
-        "Recent changes to this world, newest first, from people in the web app and from AI connections alike: when (at), who (actor), what (operation, record, summary, and the field changes). Filter to one record with targetModel and targetId (e.g. Entity and an entity's id). Entries one action wrote share an operationId (one write tool call, a rename and the links it rewrote, or an era move); the entry whose id equals its operationId opens the action, and undo_change on it undoes the whole action. batch: true marks the entry that opens a write tool call. undoneByEntryId is set once an entry has been undone. Page with offset; total counts every matching entry.",
+        "Recent changes to this world, newest first, from people in the web app and from AI connections alike: when (at), who (actor), what (operation, record, summary, and the field changes). Filter to one record with targetModel and targetId (e.g. Entity and an entity's id). Entries one action wrote share an operationId (one write tool call, a rename and the links it rewrote, or an era move); the entry whose id equals its operationId opens the action, and undo_change on it undoes the whole action. undoes is the number of records that one undo of the entry takes back, null for a player. batch: true marks the entry that opens a write tool call. undoneByEntryId is set once an entry has been undone. Page with offset; total counts every matching entry.",
       access: "read",
       input: z.object({
         targetModel: z

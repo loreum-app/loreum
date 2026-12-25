@@ -9,7 +9,7 @@ import {
   type ProposedRecord,
 } from "../proposal";
 import { withoutComments } from "../text/hidden-parts";
-import { markOfName, markOfProperty } from "../text/hiding-words";
+import { markOfName, markOfProperty, markOfTitle } from "../text/hiding-words";
 import type { FileTree, TreeFile } from "./file-tree";
 import {
   extensionOf,
@@ -186,7 +186,7 @@ function recordOf(
   let summary = "";
   let kind: ImportKind | null = null;
   const names: string[] = [];
-  const tags: string[] = [];
+  let tags: string[] = [];
   const pictures: number[] = [];
   const secrets: string[] = [];
   const fields: ProposedRecord["fields"] = [];
@@ -233,9 +233,9 @@ function recordOf(
     if (!values.length) continue;
     if (NAME.test(word)) name = withoutLinks(values.join(" "));
     else if (OTHER_NAMES.test(word)) {
-      names.push(...values.map(withoutLinks));
+      for (const value of values) names.push(withoutLinks(value));
     } else if (TAGS.test(word)) {
-      tags.push(...values.flatMap((tag) => tag.split(/[,\s]+/)));
+      tags = tags.concat(values.flatMap((tag) => tag.split(/[,\s]+/)));
     } else if (kind === null && KIND.test(word)) {
       kind = kindNamed(withoutLinks(values[0]!));
     } else if (!summary && SUMMARY.test(word)) {
@@ -292,10 +292,10 @@ function recordOf(
     );
   }
   for (const mark of read.unclear) warnings.hidUnclear(mark, file.path, key);
-  tags.push(...read.tags);
   const cleanTags = [
     ...new Map(
       tags
+        .concat(read.tags)
         .map((tag) => tag.replace(/^#/, "").trim())
         .filter(Boolean)
         .map((tag) => [tag.toLowerCase(), tag] as const),
@@ -307,6 +307,11 @@ function recordOf(
   const [backstory = "", notes = ""] = read.parts;
   for (const tag of cleanTags) {
     if (hides(`The tag "${tag}"`, markOfName(tag))) hidden = true;
+  }
+  for (const words of new Set([title, name])) {
+    if (hides(`The name "${words.slice(0, 80)}"`, markOfTitle(words))) {
+      hidden = true;
+    }
   }
   for (const part of folder.split("/")) {
     if (hides(`The folder "${part}"`, markOfName(part))) hidden = true;

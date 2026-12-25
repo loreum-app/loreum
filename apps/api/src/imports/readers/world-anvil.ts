@@ -10,7 +10,7 @@ import {
 } from "../proposal";
 import { bbcodeToMarkdown } from "../text/bbcode";
 import { HiddenParts } from "../text/hidden-parts";
-import { markOfName, markOfProperty } from "../text/hiding-words";
+import { markOfName, markOfProperty, markOfTitle } from "../text/hiding-words";
 import { safeAddress } from "../text/html-to-markdown";
 import { oneLine } from "../text/lines";
 import type { FileTree } from "./file-tree";
@@ -23,6 +23,7 @@ import {
 } from "./input";
 import { found } from "./record-limits";
 import { nameKey, otherNamesOf, safeName } from "./names";
+import { TOO_DEEP } from "./note-text";
 import { PictureShelf } from "./picture-shelf";
 
 /*
@@ -294,6 +295,7 @@ class WorldAnvilReader {
         hide,
       });
       for (const embed of converted.leftOut) leftOut.add(embed);
+      if (converted.isTooDeep) this.warnings.hidUnclear(TOO_DEEP, file, key);
       return converted.text;
     };
     const open = (source: string) =>
@@ -314,7 +316,7 @@ class WorldAnvilReader {
     const text = [open(textOf(json.content) || textOf(json.vignette))];
     const secrets: string[] = [];
     const backstory: string[] = [];
-    const otherNames: string[] = [];
+    let otherNames: string[] = [];
     const fields: ProposedRecord["fields"] = [];
     for (const [property, value] of this.properties(json)) {
       const what = word(property);
@@ -322,7 +324,7 @@ class WorldAnvilReader {
       else if (markOfName(labelOf(property)) !== null) {
         secrets.push(`**${labelOf(property)}**\n\n${closed(value)}`);
       } else if (OTHER_NAMES.has(what))
-        otherNames.push(...openOnly(value).split(/[,;\n]/));
+        otherNames = otherNames.concat(openOnly(value).split(/[,;\n]/));
       else if (BACKSTORY.has(what) && kind !== "ARTICLE") {
         backstory.push(open(value));
       } else if (PAGE_PARTS.has(what)) text.push(open(value));
@@ -340,7 +342,7 @@ class WorldAnvilReader {
       }
     }
 
-    text.push(...hiddenElsewhere.map((words) => hidden.hide(words)));
+    for (const words of hiddenElsewhere) text.push(hidden.hide(words));
     // The article's secrets that its text doesn't show follow the text.
     for (const id of [
       ...listOf(json.secrets).map((secret) => {
@@ -391,7 +393,7 @@ class WorldAnvilReader {
       name,
       group: groupOf(json, template),
       place: { file },
-      secret: this.isSecret(file, key, json, tags, category),
+      secret: this.isSecret(file, key, json, title, tags, category),
       summary,
       text: whole,
       backstory: past,
@@ -501,6 +503,7 @@ class WorldAnvilReader {
     file: string,
     key: string,
     json: Json,
+    title: string,
     tags: readonly string[],
     category: string | null,
   ): boolean {
@@ -510,6 +513,7 @@ class WorldAnvilReader {
     };
     const isMarked = [
       ...tags.map((tag) => hides(`The tag "${tag}"`, markOfName(tag))),
+      hides(`The name "${title.slice(0, 80)}"`, markOfTitle(title)),
       category !== null &&
         hides(`The category "${category}"`, markOfName(category)),
       // World Anvil shows an article in progress to everyone.

@@ -116,6 +116,22 @@ it("shows why an upload was refused and keeps the form", async () => {
   ).toBeEnabled();
 });
 
+it("lists an import whose parts were all undone as undone", async () => {
+  const one = (id: string, undo: "possible" | "done") => ({
+    id,
+    state: "DONE",
+    files: [{ name: `${id}.csv`, byteSize: 1 }],
+    world: { slug: "saltmere", name: "Saltmere" },
+    result: { parts: [{ historyEntryId: id, records: 1, undo }] },
+    createdAt: new Date().toISOString(),
+  });
+  answers["/me/imports"] = [one("kept", "possible"), one("gone", "done")];
+  render(<ImportPage />);
+  await screen.findByText("Your imports");
+  expect(screen.getByText(/^Saved · Saltmere/)).toBeInTheDocument();
+  expect(screen.getByText(/^Undone · Saltmere/)).toBeInTheDocument();
+});
+
 describe("without access", () => {
   it("says that importing is off", async () => {
     answers["/me/imports"] = new ApiError(404, {}, "Not found");

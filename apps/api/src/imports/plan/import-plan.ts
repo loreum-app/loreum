@@ -78,7 +78,7 @@ export interface ArticleContents {
 export type RecordContents = EntityContents | ArticleContents;
 
 /** The review without what only the world's plan and history can tell. */
-export type PlanReview = Omit<ImportReview, "refusal" | "history">;
+export type PlanReview = Omit<ImportReview, "refusal" | "history" | "audience">;
 
 /** A new type, or fields that a type gets, before its records are saved. */
 export interface TypeChange {
@@ -404,9 +404,7 @@ export class ImportPlan {
         group: proposed.group,
         place: proposed.place,
         secret: record.secret,
-        secretSections:
-          proposed.sections.length +
-          (record.kind === "ARTICLE" && proposed.secrets ? 1 : 0),
+        secretTexts: proposed.sections.length + (proposed.secrets ? 1 : 0),
         pictures: picturesOf({ proposed }).size,
         clash: record.clash,
         action: record.action,
@@ -414,6 +412,8 @@ export class ImportPlan {
       })),
       counts: [...counts.values()].sort((a, b) => a.kind.localeCompare(b.kind)),
       skipped,
+      open: this.records.filter((r) => isToSave(r) && !this.staysSecret(r))
+        .length,
       newTypes: this.typeChanges
         .filter(({ kind, slug }) => slug === null && kind.startsWith("TYPE:"))
         .map(({ kind }) => kind.slice(5)),
@@ -421,6 +421,18 @@ export class ImportPlan {
       moreWarnings: this.proposal.moreWarnings + this.moreWarnings,
       pictures: { count: pictures.size, bytes, fit: bytes <= freeBytes },
     };
+  }
+
+  /** Whether the record is hidden once it is saved. An update never opens one. */
+  private staysSecret({ secret, action, existing, kind }: PlannedRecord) {
+    if (secret || action !== "update") return secret;
+    const isArticle = kind === "ARTICLE";
+    return this.world.records.some(
+      (one) =>
+        one.slug === existing &&
+        (one.kind === "ARTICLE") === isArticle &&
+        one.secret,
+    );
   }
 
   /** What an author looks at before saving, with pictures as their captions. */

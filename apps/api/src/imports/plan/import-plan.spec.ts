@@ -42,7 +42,15 @@ const world = (more: Partial<WorldSnapshot>): WorldSnapshot => ({
   ...more,
 });
 const withMara = world({
-  records: [{ id: "mara1", slug: "mara", name: "Mara", kind: "CHARACTER" }],
+  records: [
+    {
+      id: "mara1",
+      slug: "mara",
+      name: "Mara",
+      kind: "CHARACTER",
+      secret: false,
+    },
+  ],
 });
 
 const plan = (
@@ -166,6 +174,7 @@ describe("a record that an earlier part saved", () => {
               slug: "mara-2",
               name: "Mara (2)",
               kind: "CHARACTER",
+              secret: false,
             },
           ],
         }),
@@ -419,6 +428,51 @@ describe("secrets", () => {
     expect(review(made).records.map(({ secret }) => secret)).toEqual([
       true,
       true,
+    ]);
+  });
+
+  it("cover every record when the author imports everything hidden", () => {
+    const made = plan([{ name: "Mara" }, { name: "Tam" }], {
+      choices: { allSecret: true, records: { r1: { secret: false } } },
+    });
+    expect(review(made)).toMatchObject({
+      open: 0,
+      records: [{ secret: true }, { secret: true }],
+    });
+  });
+
+  it("are left out of the records that readers of the world will see", () => {
+    const hidden = { id: "m", slug: "mara", name: "Mara" };
+    const made = plan(
+      [
+        { name: "Mara" },
+        { name: "Tam" },
+        { name: "Ana", secret: true },
+        { name: "Bo" },
+        { name: "Cy" },
+      ],
+      {
+        into: world({
+          records: [{ ...hidden, kind: "CHARACTER", secret: true }],
+        }),
+        choices: {
+          records: { r1: { action: "update" }, r5: { action: "skip" } },
+        },
+      },
+    );
+    // Tam and Bo: an update never opens Mara.
+    expect(review(made).open).toBe(2);
+  });
+
+  it("are counted for the review, whichever field they go to", () => {
+    const sections = [{ id: "a".repeat(24), body: "A spy." }];
+    const made = plan([
+      { name: "Mara", secrets: "Lies.", sections },
+      { name: "Sea law", kind: "ARTICLE", secrets: "Forged." },
+      { name: "Tam" },
+    ]);
+    expect(review(made).records.map(({ secretTexts }) => secretTexts)).toEqual([
+      2, 1, 0,
     ]);
   });
 

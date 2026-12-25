@@ -7,11 +7,11 @@ import {
 import type { PlanAnswer, PlanCalls, PlanInput } from "./plan-thread-worker";
 import { ranOutOfMemory, startThread } from "./worker-thread";
 
-const MAX_HEAP_MB = 512;
+const MAX_HEAP_MB = 384;
 /** How long one question to a plan may take. */
 const LIMIT_MS = 20_000;
 /** How many threads answer requests. A save has one of its own. */
-const MAX_THREADS = 2;
+const MAX_THREADS = 1;
 /** How long a thread waits for more work before it ends. */
 const IDLE_MS = 60_000;
 
@@ -103,7 +103,7 @@ export class ImportPlanner implements OnModuleDestroy {
 
   /**
    * Answers a person's request with a plan. Their requests wait for each
-   * other, so that nobody can keep every thread busy.
+   * other, so that nobody waits behind more than one of them.
    */
   async answer<T>(
     userId: string,

@@ -26,7 +26,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { cleanDatabase, createTestApp } from "../test/helpers";
 import { InMemoryImageStorage } from "../test/in-memory-image-storage";
 import { worldMembersFixture, type Session } from "../test/world-members";
-import { ImportStopped } from "./import-saver";
+import { ImportStopped } from "./import-run";
 import { ImportsService } from "./imports.service";
 import { PART_SIZE } from "./plan/import-plan";
 import { UPLOAD_FOLDER } from "./upload-folder";
@@ -101,7 +101,7 @@ describe("Imports (integration)", () => {
         const { body } = await people
           .as(by, "get", `/v1/me/imports/${id}`)
           .expect(200);
-        const busy: ImportState[] = ["READING", "SAVING"];
+        const busy: ImportState[] = ["READING", "SAVING", "UNDOING"];
         if (busy.includes(body.state)) throw new Error(body.state);
         return body;
       },
@@ -449,6 +449,222 @@ describe("Imports (integration)", () => {
     });
   }, 90_000);
 
+  it("saves an updated record again whose own change was undone in the history", async () => {
+    for (const name of ["Mara", "Tam"]) {
+      await people
+        .as(owner, "post", "/v1/projects/saltmere/entities")
+        .send({ type: "CHARACTER", name, summary: "Before." })
+        .expect(201);
+    }
+    // The part of 100 that is saved updates both; the second part fails.
+    const read = await start({
+      "people.csv": `Name,Summary\nMara,After.\nTam,After.\n${Array.from({ length: PART_SIZE }, (_, n) => `P${n},x`).join("\n")}`,
+    });
+    beforeBatch(2, () => Promise.reject(new ImportStopped("Not now.")));
+    const stopped = await save(read.id);
+    expect(stopped.result).toMatchObject({
+      created: PART_SIZE - 2,
+      updated: 2,
+    });
+    const tam = await prisma.entity.findFirstOrThrow({
+      where: { projectId, name: "Tam" },
+    });
+    const change = await prisma.ledgerEntry.findFirstOrThrow({
+      where: { targetId: tam.id, operation: "UPDATE" },
+    });
+    expect(change.operationId).not.toBe(change.id);
+
+    await undo(change.id).expect(200);
+    const after = await settled(read.id);
+
+    expect(after.result).toMatchObject({ created: PART_SIZE - 2, updated: 1 });
+    const savedOf = (name: string) =>
+      after.review!.records.find((record) => record.name === name);
+    expect(savedOf("Mara")).toMatchObject({ saved: true });
+    expect(savedOf("Tam")).toMatchObject({ saved: false, action: "update" });
+    vi.restoreAllMocks();
+    expect((await save(read.id)).state).toBe("DONE");
+    expect((await entity("tam")).summary).toBe("After.");
+  }, 90_000);
+
+  describe("undoing an import", () => {
+    const undoImport = (id: string, by = owner) =>
+      people.as(by, "post", `/v1/me/imports/${id}/undo`);
+
+    /** Runs `meanwhile` before the ledger's undo with this number, from 1. */
+    function beforeUndo(number: number, meanwhile: () => Promise<unknown>) {
+      const ledger = module.get(AuditLedgerService);
+      const undoEntry = ledger.undo.bind(ledger);
+      let calls = 0;
+      vi.spyOn(ledger, "undo").mockImplementation(async (...given) => {
+        calls += 1;
+        if (calls === number) await meanwhile();
+        return undoEntry(...given);
+      });
+    }
+
+    it("takes back every part in a job, the newest first", async () => {
+      const read = await start(twoParts);
+      await save(read.id);
+      const atSecond: unknown[] = [];
+      beforeUndo(2, async () => {
+        const { body } = await people.as(
+          owner,
+          "get",
+          `/v1/me/imports/${read.id}`,
+        );
+        atSecond.push(body.state, body.progress, await countPeople());
+      });
+
+      const { body } = await undoImport(read.id).expect(202);
+
+      expect(body).toMatchObject({
+        state: "UNDOING",
+        progress: { done: 0, total: 2 },
+      });
+      const undone = await settled(read.id);
+      expect(atSecond).toEqual([
+        "UNDOING",
+        { done: 1, total: 2, secondsLeft: expect.any(Number) },
+        PART_SIZE,
+      ]);
+      expect(undone).toMatchObject({
+        state: "DONE",
+        error: null,
+        result: { created: 0, parts: [{ undo: "done" }, { undo: "done" }] },
+      });
+      expect(await countPeople()).toBe(0);
+      await undoImport(read.id).expect(409);
+    }, 90_000);
+
+    it("says how far it came when a record was changed since, and goes on later", async () => {
+      const read = await start(twoParts);
+      await save(read.id);
+      const { body: edit } = await people
+        .as(owner, "patch", "/v1/projects/saltmere/entities/p5")
+        .send({ summary: "Mine." })
+        .expect(200);
+      expect(edit.summary).toBe("Mine.");
+
+      await undoImport(read.id).expect(202);
+      const stopped = await settled(read.id);
+
+      expect(stopped).toMatchObject({
+        state: "DONE",
+        result: { parts: [{ undo: "possible" }, { undo: "done" }] },
+      });
+      expect(stopped.error).toMatch(
+        /P5.*Loreum undid 1 of 2 parts of this import, the newest first\./,
+      );
+      expect(await countPeople()).toBe(PART_SIZE);
+
+      const change = await prisma.ledgerEntry.findFirstOrThrow({
+        where: { projectId, operation: "UPDATE", operationId: null },
+      });
+      await undo(change.id).expect(200);
+      await undoImport(read.id).expect(202);
+      expect((await settled(read.id)).error).toBeNull();
+      expect(await countPeople()).toBe(0);
+    }, 90_000);
+
+    it("goes on when the author undoes the same part in the history", async () => {
+      const read = await start(twoParts);
+      const done = await save(read.id);
+      const ledger = module.get(AuditLedgerService);
+      const undoEntry = ledger.undo.bind(ledger);
+      const spy = vi.spyOn(ledger, "undo");
+      spy.mockImplementationOnce(async (...given) => {
+        await undoEntry(...given);
+        return undoEntry(...given);
+      });
+
+      await undoImport(done.id).expect(202);
+
+      expect(await settled(read.id)).toMatchObject({
+        error: null,
+        result: { parts: [{ undo: "done" }, { undo: "done" }] },
+      });
+    }, 90_000);
+
+    it("ends when its author loses their place in the world", async () => {
+      const author = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+      const { body } = await upload(
+        twoParts,
+        { projectSlug: "saltmere" },
+        author,
+      ).expect(201);
+      await settled(body.id, author);
+      await people
+        .as(author, "post", `/v1/me/imports/${body.id}/save`)
+        .expect(202);
+      await settled(body.id, author);
+      const lose = () =>
+        prisma.worldMember.update({
+          where: { id: author.memberId },
+          data: { status: "REMOVED" },
+        });
+      // After the first part, before access is checked for the second.
+      const ledger = module.get(AuditLedgerService);
+      const undoEntry = ledger.undo.bind(ledger);
+      vi.spyOn(ledger, "undo").mockImplementation(async (...given) => {
+        const entry = await undoEntry(...given);
+        await lose();
+        return entry;
+      });
+
+      await undoImport(body.id, author).expect(202);
+
+      const ended = await vi.waitFor(
+        async () => {
+          const row = await prisma.worldImport.findUniqueOrThrow({
+            where: { id: body.id },
+          });
+          expect(row.state).toBe("DONE");
+          return row;
+        },
+        { timeout: 20_000, interval: 100 },
+      );
+      expect(ended.error).toContain("Loreum undid 1 of 2 parts");
+      expect(await countPeople()).toBe(PART_SIZE);
+      await undoImport(body.id, author).expect(404);
+    }, 90_000);
+
+    it("can't be started by someone else, before the save is done, or beside another", async () => {
+      const files = { "a.csv": "Name\nMara" };
+      const read = await start(files);
+      await undoImport(read.id).expect(409);
+      await save(read.id);
+      const other = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
+      await undoImport(read.id, other).expect(404);
+      const running = await start(files);
+      await prisma.worldImport.update({
+        where: { id: running.id },
+        data: { state: "UNDOING", savingRun: "r1" },
+      });
+      await undoImport(read.id).expect(409);
+      await people
+        .as(owner, "delete", `/v1/me/imports/${running.id}`)
+        .expect(409);
+    }, 60_000);
+
+    it("can be started again after it stalled", async () => {
+      const read = await start({ "a.csv": "Name\nMara" });
+      await save(read.id);
+      await prisma.$executeRaw`
+        UPDATE "imports" SET "state" = 'UNDOING', "savingRun" = 'r1',
+          "updatedAt" = now() at time zone 'utc' - interval '11 minutes'
+        WHERE "id" = ${read.id}`;
+
+      const stalled = await settled(read.id);
+
+      expect(stalled.state).toBe("DONE");
+      expect(stalled.error).toMatch(/^Undoing stopped before it was done\./);
+      await undoImport(read.id).expect(202);
+      expect((await settled(read.id)).error).toBeNull();
+      expect(await countPeople()).toBe(0);
+    }, 60_000);
+  });
+
   it("stops at the next part when its author loses their place in the world", async () => {
     const author = await people.join(owner, "saltmere", "AUTHOR", "Anselm");
     const { body } = await upload(
@@ -739,6 +955,53 @@ describe("Imports (integration)", () => {
     await upload(files, { projectSlug: "saltmere" }).expect(409);
     await people.as(owner, "delete", `/v1/me/imports/${first.id}`).expect(204);
     await upload(files, { projectSlug: "saltmere" }).expect(201);
+  }, 40_000);
+
+  it("reads one import of a person at a time, until they cancel it", async () => {
+    const files = { "a.csv": "Name\nMara" };
+    const into = { projectSlug: "saltmere" };
+    const first = await start(files);
+    const second = await start(files);
+    await prisma.worldImport.update({
+      where: { id: first.id },
+      data: { state: "READING" },
+    });
+
+    const refused = await upload(files, into).expect(409);
+    expect(refused.body.message).toContain("still reading another import");
+    const tables = { t1: { columns: { 0: "name" } } };
+    await choose(second.id, { tables }).expect(409);
+    await choose(second.id, { pictures: false }).expect(200);
+
+    await people.as(owner, "delete", `/v1/me/imports/${first.id}`).expect(204);
+    await upload(files, into).expect(201);
+  }, 40_000);
+
+  it("says how many records everyone can read once they are saved, unless all are hidden", async () => {
+    const read = await start({ "a.csv": "Name,Secret\nMara,\nTam,\nAna,yes" });
+    expect(read.review).toMatchObject({ audience: "members", open: 2 });
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { visibility: "PUBLIC" },
+    });
+    expect((await settled(read.id)).review).toMatchObject({
+      audience: "public",
+      open: 2,
+    });
+
+    const { body } = await choose(read.id, { allSecret: true }).expect(200);
+    expect(body.review).toMatchObject({ audience: "public", open: 0 });
+    await save(read.id);
+
+    const saved = await prisma.entity.findMany({
+      where: { projectId },
+      select: { secret: true },
+    });
+    expect(saved).toEqual([
+      { secret: true },
+      { secret: true },
+      { secret: true },
+    ]);
   }, 40_000);
 
   it("refuses an upload without files, or without one world to go to", async () => {

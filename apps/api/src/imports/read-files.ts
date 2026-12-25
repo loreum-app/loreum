@@ -26,9 +26,9 @@ export type ReadAnswer =
   | { result: ReadResult }
   | { refused: string };
 
-const MAX_HEAP_MB = 768;
+const MAX_HEAP_MB = 512;
 /** How long the reader may work, without the time that storing pictures takes. */
-const WORK_MS = 120_000;
+const WORK_MS = 60_000;
 /** How long a read may take in all. */
 const TOTAL_MS = 10 * 60_000;
 
@@ -38,7 +38,7 @@ const TOO_LARGE = "These files are too large to read. Import them in parts.";
  * Reads an author's files in a thread of its own. The queue's jobs run in the
  * API's process, so reading here would stop every other request for as long as
  * a file made to do harm can take. Throws a FileRefusal for files that can't
- * be used, or that take too much time or memory.
+ * be used, or that take too much time or memory. `signal` ends the thread.
  */
 export async function readFiles(
   job: ReadJob,
@@ -46,8 +46,10 @@ export async function readFiles(
   {
     workMs = WORK_MS,
     totalMs = TOTAL_MS,
-  }: { workMs?: number; totalMs?: number } = {},
+    signal,
+  }: { workMs?: number; totalMs?: number; signal?: AbortSignal } = {},
 ): Promise<ReadResult> {
+  signal?.throwIfAborted();
   const worker = startThread("read-files-worker", {
     heapMb: MAX_HEAP_MB,
     workerData: job,
@@ -59,6 +61,7 @@ export async function readFiles(
     return await new Promise<ReadResult>((resolve, reject) => {
       const giveUp = () => reject(new FileRefusal(TOO_LARGE));
       total = setTimeout(giveUp, totalMs);
+      signal?.addEventListener("abort", () => reject(signal.reason));
       let left = workMs;
       let since = 0;
       const work = () => {

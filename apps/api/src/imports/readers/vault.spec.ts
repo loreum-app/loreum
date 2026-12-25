@@ -210,6 +210,9 @@ describe("readVault", () => {
     ["---\ntags: [spoiler]\n---\nx", "Notes", true],
     ["x #status/draft", "Notes", true],
     ["x", "Spoilers", true],
+    ["---\nhidden_from_players: true\n---\nx", "Notes", true],
+    ["---\nveröffentlicht: nein\n---\nx", "Notes", true],
+    ["x", "Brouillons", true],
     ["x", "Notes", false],
   ])("reads %j in %s as secret: %s", async (text, folder, secret) => {
     const { records } = await read({ [`${folder}/One.md`]: text, "Z.md": "" });
@@ -225,6 +228,17 @@ describe("readVault", () => {
     ["a Spoilers heading", "## Spoilers\nMira did it."],
     ["an underlined Spoilers heading", "Spoilers\n---\nMira did it."],
     ["a bold line as a heading", "**GM only**\n\nMira did it."],
+    ["a Keeper heading", "## Keeper\nMira did it."],
+    ["an OOC heading", "## OOC\nMira did it."],
+    ["a heading in another language", "## Notas del máster\nMira did it."],
+    ["a chat spoiler", "||Mira did it.||"],
+    ["a hidden element", "<div hidden>\n\nMira did it.\n\n</div>"],
+    ["a fenced spoiler", ":::spoiler The end\nMira did it.\n:::"],
+    [
+      "a fenced spoiler with a box in it",
+      "::: {.spoiler}\n:::note\nx\n:::\nMira did it.\n:::",
+    ],
+    ["a fenced spoiler that never ends", ":::spoiler\nMira did it."],
     [
       "a folded spoiler",
       "<details><summary>Spoiler</summary>Mira did it.</details>",
@@ -236,6 +250,71 @@ describe("readVault", () => {
     expect(text).toContain("Open.");
     expect(text).not.toContain("Mira");
     expect(sections.map(({ body }) => body).join()).toContain("Mira did it.");
+  });
+
+  it("keeps a fenced box that isn't secret, and what follows a secret one", async () => {
+    const { records } = await read({
+      "Dock.md": ":::note\nWet.\n:::\n\n:::spoiler\nMira.\n:::\n\nOpen.",
+    });
+    expect(shown(records[0]!)).toBe(":::note\nWet.\n:::\n\n{Mira.}\n\nOpen.");
+  });
+
+  it("reads a mark in the name of a file, and not a secret in the middle of one", async () => {
+    const { records, warnings } = await read({
+      "The hatch (draft).md": "x",
+      "GM - Plans.md": "x",
+      "MJ - Plans.md": "x",
+      "The Secret Door.md": "x",
+    });
+    expect(
+      Object.fromEntries(records.map(({ name, secret }) => [name, secret])),
+    ).toEqual({
+      "The hatch (draft)": true,
+      "GM - Plans": true,
+      "MJ - Plans": true,
+      "The Secret Door": false,
+    });
+    expect(warnings.map(({ message }) => message)).toEqual([
+      expect.stringContaining('The name "MJ - Plans"'),
+    ]);
+  });
+
+  it("hides a note whose HTML is nested too deep, and says so", async () => {
+    const { records, warnings } = await read({
+      "Dock.md": `${"<div>".repeat(100)}<spoiler>Mira did it.`,
+    });
+    expect(records[0]!.text).not.toContain("Mira");
+    expect(records[0]!.sections[0]!.body).toContain("Mira did it.");
+    expect(warnings[0]!.message).toMatch(/^HTML that is nested too deep/);
+  });
+
+  it("reads lists of hundreds of thousands of tags and names", async () => {
+    const list = Array.from({ length: 200_000 }, (_, n) => `t${n}`).join(", ");
+    const { records } = await read({
+      "Mara.md": `---\ntags: [${list}]\n---\nx`,
+      "Tam.md": `---\naliases: [${list}]\n---\nx`,
+    });
+    expect(records[0]!.tags.slice(0, 2)).toEqual(["t0", "t1"]);
+    expect(records[1]!.otherNames.slice(0, 2)).toEqual(["t0", "t1"]);
+  }, 60_000);
+
+  it("makes no category of a folder whose name is only a mark, because everyone sees categories", async () => {
+    const { records } = await read({
+      "GM/Plot.md": "x",
+      "GM only/Twist.md": "x",
+      "GM/Factions/Gulls.md": "x",
+      "Secret societies/Order.md": "x",
+    });
+    expect(
+      records.map(({ name, secret, category }) => [name, secret, category]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["Plot", true, null],
+        ["Twist", true, null],
+        ["Gulls", true, "Factions"],
+        ["Order", true, "Secret societies"],
+      ]),
+    );
   });
 
   it("hides what may be meant to be hidden, and lists it for the author", async () => {
