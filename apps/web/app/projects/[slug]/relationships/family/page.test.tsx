@@ -39,12 +39,20 @@ const CLEO = {
 };
 const ADA = { ...CLEO, id: "ada", slug: "ada", name: "Ada" };
 
+/** What the relationship is saved with, besides its two characters. */
+let savedAs: object;
 let family: FamilyTreePayload;
 let requests: { path: string; method: string; body: unknown }[];
 
 beforeEach(() => {
   readOnly.value = false;
   requests = [];
+  savedAs = {
+    kind: "general",
+    label: "Mother of",
+    targetLabel: "Daughter of",
+    family: null,
+  };
   family = familyOf([]);
   localStorage.clear();
   window.history.replaceState(
@@ -73,11 +81,15 @@ beforeEach(() => {
         return undefined;
       }
       family = familyOf(["Ada parent Cleo"]);
-      return { id: "rel-1", sourceEntity: ADA, targetEntity: CLEO };
+      return { id: "rel-1", ...savedAs, sourceEntity: ADA, targetEntity: CLEO };
     }
     if (path.endsWith("/family-tree")) return family;
     if (path.endsWith("/entities")) return [ADA, CLEO];
-    if (path.endsWith("/entities/cleo")) return CLEO;
+    if (/\/entities\/(old-)?cleo$/.test(path)) return CLEO;
+    if (path.endsWith("/entities/broken")) {
+      throw new ApiError(500, {}, "Try later.");
+    }
+    if (path.endsWith("/relationships")) return [];
     if (path.endsWith("/timeline-config")) return { timelineMode: "standard" };
     if (path.endsWith("/timeline")) return [];
     throw new ApiError(404, {}, `Not found: ${path}`);
@@ -91,6 +103,23 @@ async function open(query = "") {
   });
 }
 
+/** Adds Ada as a parent of Cleo, from Cleo's panel, which is open. */
+async function addAda() {
+  fireEvent.click(screen.getByRole("button", { name: "Add a parent of Cleo" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Add a parent of Cleo",
+  });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parent" }));
+  });
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Ada" }));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  });
+}
+
 describe("the workspace's family tree", () => {
   it("starts a family for a character without one, and undoes it", async () => {
     await open("&person=cleo");
@@ -98,24 +127,7 @@ describe("the workspace's family tree", () => {
       await screen.findByRole("heading", { name: "Family of Cleo", level: 1 }),
     ).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open the family of Cleo" }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Add a parent of Cleo" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Add a parent of Cleo",
-    });
-    await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Parent" }));
-    });
-    await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "Ada" }));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    });
+    await addAda();
 
     expect(requests).toEqual([
       {
@@ -150,6 +162,61 @@ describe("the workspace's family tree", () => {
     expect(
       screen.queryByText("Added Ada to the family of Cleo."),
     ).not.toBeInTheDocument();
+  });
+
+  it("doesn't say someone joined a family when the saved relationship isn't one", async () => {
+    savedAs = {
+      kind: "general",
+      label: "Rival of",
+      targetLabel: "Rival of",
+      family: null,
+    };
+    await open("&person=cleo");
+    await screen.findByRole("heading", { name: "Family of Cleo", level: 1 });
+    await addAda();
+
+    expect(
+      screen.getByText(
+        "Added a relationship between Ada and Cleo. It isn't in the family tree, because it isn't set to mean family.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Added Ada to the family of Cleo."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("follows a former address, and says when a character can't load", async () => {
+    family = familyOf(["Ada parent Cleo", "Gale parent Hugo"]);
+    await open("&person=old-cleo");
+    expect(
+      await screen.findByRole("heading", { name: "Family of Cleo", level: 1 }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      window.history.replaceState(null, "", "?view=list&person=broken");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "That character's family couldn't load. Try later.",
+    );
+  });
+
+  it("says how many labels are left out, at the button and without a family", async () => {
+    family = { ...familyOf([]), unsettledLabels: 2 };
+    await open();
+    expect(
+      await screen.findByRole("button", {
+        name: "Your own labels 2 left out of the tree",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "2 labels between characters are left out, because Loreum doesn't know whether they mean family.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Say what they mean" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Your own labels" }),
+    ).toBeInTheDocument();
   });
 
   it("offers nothing to change in a world the reader can't edit", async () => {

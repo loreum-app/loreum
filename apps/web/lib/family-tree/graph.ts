@@ -21,9 +21,15 @@ export interface FamilyGraph {
   sorted: readonly FamilyPerson[];
   parentsOf: ReadonlyMap<string, readonly ParentLink[]>;
   partnersOf: ReadonlyMap<string, readonly Partnership[]>;
+  childrenOf: ReadonlyMap<string, readonly string[]>;
   /** People with a sibling relationship, without those who share a parent. */
   siblingsOf: ReadonlyMap<string, readonly string[]>;
-  siblingTies: readonly FamilyTie[];
+  /** Each person's sibling relationships, by the other person. */
+  siblingTies: ReadonlyMap<string, ReadonlyMap<string, FamilyTie>>;
+  /** How many siblings each person has, through a parent or a relationship. */
+  siblingCounts: ReadonlyMap<string, number>;
+  /** Where each person comes when people are listed from the oldest. */
+  birthOrder: ReadonlyMap<string, number>;
   /** The families each person is a parent in, and a child in. */
   familiesAsParent: ReadonlyMap<string, readonly Family[]>;
   familiesAsChild: ReadonlyMap<string, readonly Family[]>;
@@ -93,12 +99,16 @@ export function byBirth(a: FamilyPerson, b: FamilyPerson): number {
 
 export function buildFamilyGraph(payload: FamilyTreePayload): FamilyGraph {
   const people = new Map(payload.people.map((person) => [person.id, person]));
-  const sortIds = (ids: Iterable<string>) =>
-    [...ids].sort((a, b) => byBirth(people.get(a)!, people.get(b)!));
+  const birthOrder = new Map(
+    [...payload.people].sort(byBirth).map(({ id }, index) => [id, index]),
+  );
+  const compareIds = (a: string, b: string) =>
+    birthOrder.get(a)! - birthOrder.get(b)!;
+  const sortIds = (ids: Iterable<string>) => [...ids].sort(compareIds);
 
   const parentLinks = new Map<string, Map<string, ParentLink>>();
   const partnerTies = new Map<string, Map<string, FamilyTie[]>>();
-  const siblingTies: FamilyTie[] = [];
+  const siblingTies = new Map<string, Map<string, FamilyTie>>();
   for (const tie of payload.ties) {
     const { sourceEntityId: source, targetEntityId: target, family } = tie;
     // Someone who is their own relative can't be drawn as a line; their page
@@ -116,7 +126,13 @@ export function buildFamilyGraph(payload: FamilyTreePayload): FamilyGraph {
         push(partners, other, tie);
       }
     } else if (family === "sibling") {
-      siblingTies.push(tie);
+      for (const [one, other] of [
+        [source, target],
+        [target, source],
+      ] as const) {
+        const ties = siblingTies.get(one) ?? new Map<string, FamilyTie>();
+        siblingTies.set(one, ties.set(other, tie));
+      }
     } else {
       const { kind, sourceIsParent } = KIND_OF[family];
       const [parentId, childId] = sourceIsParent
@@ -139,7 +155,7 @@ export function buildFamilyGraph(payload: FamilyTreePayload): FamilyGraph {
       [...links.values()].sort(
         (a, b) =>
           KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) ||
-          byBirth(people.get(a.parentId)!, people.get(b.parentId)!),
+          compareIds(a.parentId, b.parentId),
       ),
     );
   }
@@ -159,7 +175,7 @@ export function buildFamilyGraph(payload: FamilyTreePayload): FamilyGraph {
           const [first, second] = [started(a.ties), started(b.ties)];
           return first !== second
             ? first - second
-            : byBirth(people.get(a.partnerId)!, people.get(b.partnerId)!);
+            : compareIds(a.partnerId, b.partnerId);
         }),
     );
   }
@@ -192,23 +208,56 @@ export function buildFamilyGraph(payload: FamilyTreePayload): FamilyGraph {
     }
   }
 
+  const childrenOf = new Map<string, string[]>();
+  // In birth order, so each list of children is too.
+  for (const childId of sortIds(parentLinks.keys())) {
+    for (const parentId of parentLinks.get(childId)!.keys()) {
+      push(childrenOf, parentId, childId);
+    }
+  }
   const siblingsOf = new Map<string, string[]>();
-  const shareParent = (a: string, b: string) => {
-    const links = parentLinks.get(b);
-    return [...(parentLinks.get(a)?.keys() ?? [])].some((id) => links?.has(id));
-  };
-  for (const { sourceEntityId: a, targetEntityId: b } of siblingTies) {
-    if (shareParent(a, b) || siblingsOf.get(a)?.includes(b)) continue;
-    push(siblingsOf, a, b);
-    push(siblingsOf, b, a);
+  for (const [id, ties] of siblingTies) {
+    const parents = [...(parentLinks.get(id)?.keys() ?? [])];
+    const others = sortIds(ties.keys()).filter((other) => {
+      const links = parentLinks.get(other);
+      return !parents.some((parentId) => links?.has(parentId));
+    });
+    if (others.length > 0) siblingsOf.set(id, others);
+  }
+  const siblingCounts = new Map<string, number>();
+  // People with the same parents have the same siblings through them, so
+  // those are counted once for each set of parents.
+  const bySameParents = new Map<string, string[]>();
+  for (const [childId, links] of parentLinks) {
+    push(bySameParents, [...links.keys()].sort().join(" "), childId);
+  }
+  for (const children of bySameParents.values()) {
+    const parents = [...parentLinks.get(children[0]!)!.keys()].sort(
+      (a, b) => childrenOf.get(b)!.length - childrenOf.get(a)!.length,
+    );
+    const count = parents.reduce((sum, parentId, index) => {
+      const ofParent = childrenOf.get(parentId)!;
+      if (index === 0) return ofParent.length;
+      const counted = parents.slice(0, index);
+      return (
+        sum +
+        ofParent.filter((id) => {
+          const links = parentLinks.get(id)!;
+          return !counted.some((other) => links.has(other));
+        }).length
+      );
+    }, 0);
+    // All but the person themselves.
+    for (const id of children) siblingCounts.set(id, count - 1);
+  }
+  for (const [id, others] of siblingsOf) {
+    siblingCounts.set(id, (siblingCounts.get(id) ?? 0) + others.length);
   }
   const all: Family[] = [...families].map(
     ([key, { parents, children }]): Family => ({
       id: key,
       parents,
-      children: children.sort((a, b) =>
-        byBirth(people.get(a.id)!, people.get(b.id)!),
-      ),
+      children: children.sort((a, b) => compareIds(a.id, b.id)),
     }),
   );
   const grouped = new Set<string>();
@@ -225,28 +274,34 @@ export function buildFamilyGraph(payload: FamilyTreePayload): FamilyGraph {
   }
 
   const familiesAsParent = new Map<string, Family[]>();
-  const familiesAsChild = new Map<string, Family[]>();
+  const placesAsChild = new Map<string, { family: Family; order: number }[]>();
   for (const family of all) {
     for (const id of family.parents) push(familiesAsParent, id, family);
-    for (const { id } of family.children) push(familiesAsChild, id, family);
+    for (const { id, kind } of family.children) {
+      const order =
+        family.parents.length === 0
+          ? KIND_ORDER.length
+          : KIND_ORDER.indexOf(kind);
+      push(placesAsChild, id, { family, order });
+    }
   }
-  const kindIn = (family: Family, childId: string) =>
-    family.parents.length === 0
-      ? KIND_ORDER.length
-      : KIND_ORDER.indexOf(
-          family.children.find((child) => child.id === childId)!.kind,
-        );
-  for (const [childId, list] of familiesAsChild) {
-    list.sort((a, b) => kindIn(a, childId) - kindIn(b, childId));
-  }
+  const familiesAsChild = new Map(
+    [...placesAsChild].map(([id, places]) => [
+      id,
+      places.sort((a, b) => a.order - b.order).map(({ family }) => family),
+    ]),
+  );
 
   return {
     people,
     sorted: payload.people,
     parentsOf,
     partnersOf,
+    childrenOf,
     siblingsOf,
     siblingTies,
+    siblingCounts,
+    birthOrder,
     familiesAsParent,
     familiesAsChild,
   };
@@ -278,13 +333,9 @@ export function reachable(
   return found;
 }
 
-export function childrenOf(graph: FamilyGraph, id: string): string[] {
-  const families = graph.familiesAsParent.get(id) ?? [];
-  return [
-    ...new Set(
-      families.flatMap((family) => family.children.map((child) => child.id)),
-    ),
-  ].sort((a, b) => byBirth(graph.people.get(a)!, graph.people.get(b)!));
+/** Someone's children, from the oldest. */
+export function childrenOf(graph: FamilyGraph, id: string): readonly string[] {
+  return graph.childrenOf.get(id) ?? [];
 }
 
 /** How two people who share a parent, or are recorded as siblings, relate. */
@@ -299,47 +350,77 @@ export interface SiblingLink {
   tie: FamilyTie | null;
 }
 
-export function siblingLinks(graph: FamilyGraph, id: string): SiblingLink[] {
+/** Someone's siblings from the oldest, or only the first `limit` of them. */
+export function siblingLinks(
+  graph: FamilyGraph,
+  id: string,
+  limit = Infinity,
+): SiblingLink[] {
   const own = graph.parentsOf.get(id) ?? [];
-  const ties = new Map(
-    graph.siblingTies.flatMap((tie): [string, FamilyTie][] =>
-      tie.sourceEntityId === id
-        ? [[tie.targetEntityId, tie]]
-        : tie.targetEntityId === id
-          ? [[tie.sourceEntityId, tie]]
-          : [],
-    ),
-  );
-  const found = new Map<string, SiblingLink>();
-  for (const { parentId, kind } of own) {
-    for (const family of graph.familiesAsParent.get(parentId) ?? []) {
-      for (const child of family.children) {
-        if (child.id === id) continue;
-        const through = [kind, child.kind].find((one) => one !== "birth");
-        const known = found.get(child.id);
-        // Sharing a birth parent counts before sharing any other.
-        if (known && (through !== undefined || known.kind === "sibling")) {
-          continue;
-        }
-        found.set(child.id, {
-          id: child.id,
-          kind:
-            through ??
-            (areHalfSiblings(own, graph.parentsOf.get(child.id) ?? [])
-              ? "half"
-              : "sibling"),
-          tie: ties.get(child.id) ?? null,
-        });
+  const ties = graph.siblingTies.get(id);
+  const links: SiblingLink[] = [];
+  const lists = [
+    ...own.map(({ parentId }) => childrenOf(graph, parentId)),
+    graph.siblingsOf.get(id) ?? [],
+  ];
+  for (const other of inBirthOrder(graph, lists)) {
+    if (other === id) continue;
+    if (links.length >= limit) break;
+    links.push({
+      id: other,
+      kind: siblingKind(own, graph.parentsOf.get(other) ?? []),
+      tie: ties?.get(other) ?? null,
+    });
+  }
+  return links;
+}
+
+/**
+ * Everyone in some lists that are each in birth order, once and in that
+ * order. It reads only as far as its caller does: a list for each of
+ * thousands of siblings would otherwise go through all of them every time.
+ */
+function* inBirthOrder(
+  graph: FamilyGraph,
+  lists: readonly (readonly string[])[],
+): Generator<string> {
+  const at = lists.map(() => 0);
+  for (;;) {
+    let next: string | null = null;
+    for (const [index, list] of lists.entries()) {
+      const id = list[at[index]!];
+      if (id === undefined) continue;
+      if (
+        next === null ||
+        graph.birthOrder.get(id)! < graph.birthOrder.get(next)!
+      ) {
+        next = id;
       }
     }
+    if (next === null) return;
+    for (const [index, list] of lists.entries()) {
+      if (list[at[index]!] === next) at[index]! += 1;
+    }
+    yield next;
   }
-  for (const [other, tie] of ties) {
-    if (!found.has(other))
-      found.set(other, { id: other, kind: "sibling", tie });
+}
+
+function siblingKind(
+  own: readonly ParentLink[],
+  other: readonly ParentLink[],
+): SiblingLink["kind"] {
+  let kind: SiblingLink["kind"] | null = null;
+  for (const link of own) {
+    const shared = other.find(({ parentId }) => parentId === link.parentId);
+    if (!shared) continue;
+    const through = link.kind === "birth" ? shared.kind : link.kind;
+    // Sharing a birth parent counts before sharing any other.
+    if (through === "birth") {
+      return areHalfSiblings(own, other) ? "half" : "sibling";
+    }
+    kind ??= through;
   }
-  return [...found.values()].sort((a, b) =>
-    byBirth(graph.people.get(a.id)!, graph.people.get(b.id)!),
-  );
+  return kind ?? "sibling";
 }
 
 function areHalfSiblings(
@@ -370,15 +451,79 @@ export function relativesOf(graph: FamilyGraph, id: string): Set<string> {
  * descendants, and the first by name of those.
  */
 export function defaultPerson(graph: FamilyGraph): string | null {
-  let best: { id: string; count: number } | null = null;
-  // Someone without parents has at least as many descendants as anyone below
-  // them, except in a loop, where everyone has a parent.
-  const founders = graph.sorted.filter(({ id }) => !graph.parentsOf.has(id));
-  for (const { id } of founders.length > 0 ? founders : graph.sorted) {
-    const count = reachable([id], (one) => childrenOf(graph, one)).size;
-    if (best === null || count > best.count) best = { id, count };
+  const counts = descendantCounts(graph);
+  let best: string | null = null;
+  for (const { id } of graph.sorted) {
+    if (best === null || counts.get(id)! > counts.get(best)!) best = id;
   }
-  return best?.id ?? null;
+  return best;
+}
+
+/**
+ * How many descendants each person has. Everyone is visited once, after
+ * their children, and combines their children's sets, so someone descended
+ * from a person in two ways counts once. The sets are bits, one for each
+ * person, because in a deep family they would hold millions of ids.
+ *
+ * In a loop, where people are their own ancestors, whoever is reached second
+ * counts only the part of it below them.
+ */
+function descendantCounts(graph: FamilyGraph): Map<string, number> {
+  const counts = new Map<string, number>();
+  const words = Math.ceil(graph.birthOrder.size / 32);
+  const below = new Map<string, Uint32Array>();
+  const finish = (id: string) => {
+    const children = childrenOf(graph, id);
+    if (children.length === 0) {
+      counts.set(id, 0);
+      return;
+    }
+    const bits = new Uint32Array(words);
+    for (const child of children) {
+      const place = graph.birthOrder.get(child)!;
+      bits[place >>> 5]! |= 1 << (place & 31);
+      below.get(child)?.forEach((word, index) => {
+        bits[index]! |= word;
+      });
+    }
+    below.set(id, bits);
+    counts.set(
+      id,
+      bits.reduce((sum, word) => sum + bitCount(word), 0),
+    );
+  };
+
+  // A stack instead of recursion, which a long line of descent would
+  // overflow. Founders come first, so a loop below them is entered from there.
+  const visited = new Set<string>();
+  const founders = graph.sorted.filter(({ id }) => !graph.parentsOf.has(id));
+  for (const { id: start } of [...founders, ...graph.sorted]) {
+    if (visited.has(start)) continue;
+    visited.add(start);
+    const stack = [{ id: start, next: 0 }];
+    while (stack.length > 0) {
+      const top = stack.at(-1)!;
+      const child = childrenOf(graph, top.id)[top.next];
+      if (child === undefined) {
+        finish(top.id);
+        stack.pop();
+      } else {
+        top.next += 1;
+        if (!visited.has(child)) {
+          visited.add(child);
+          stack.push({ id: child, next: 0 });
+        }
+      }
+    }
+  }
+  return counts;
+}
+
+/** How many bits of a 32-bit number are set. */
+function bitCount(word: number): number {
+  let bits = word - ((word >>> 1) & 0x55555555);
+  bits = (bits & 0x33333333) + ((bits >>> 2) & 0x33333333);
+  return Math.imul((bits + (bits >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 
 /** Whether a relationship is in the family tree, as the API decides it. */

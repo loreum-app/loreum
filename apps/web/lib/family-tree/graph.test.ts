@@ -97,6 +97,79 @@ describe("siblingLinks", () => {
   });
 });
 
+/** `count` people whose names sort in the order of their numbers. */
+const crowd = (count: number, prefix = "P") =>
+  Array.from(
+    { length: count },
+    (_, index) => `${prefix}${String(index).padStart(5, "0")}`,
+  );
+
+describe("a family of thousands", () => {
+  it("lists each child's first siblings without going through the others", () => {
+    const children = crowd(4999);
+    const graph = graphOf(
+      ...children.flatMap((child): TieLine[] => [
+        `Ada parent ${child}`,
+        `Bram parent ${child}`,
+      ]),
+    );
+    const ids = children.map((child) => child.toLowerCase());
+
+    // Going through all of them for each child takes far longer than a test
+    // may run.
+    expect(
+      ids.map((id) => siblingLinks(graph, id, 2).map((link) => link.id)),
+    ).toEqual(
+      ids.map((id) => ids.filter((_, i) => i < 3 && ids[i] !== id).slice(0, 2)),
+    );
+    expect(new Set(ids.map((id) => graph.siblingCounts.get(id)))).toEqual(
+      new Set([4998]),
+    );
+  });
+
+  it("finds who has the most descendants in a long line with many founders", () => {
+    // Each generation marries someone without recorded parents.
+    const line = crowd(2500, "L");
+    const spouses = crowd(2500, "S");
+    const graph = graphOf(
+      ...line
+        .slice(1)
+        .flatMap((child, index): TieLine[] => [
+          `${line[index]!} parent ${child}`,
+          `${spouses[index]!} parent ${child}`,
+        ]),
+    );
+    expect(defaultPerson(graph)).toBe("l00000");
+  });
+});
+
+describe("siblingCounts", () => {
+  it("counts a sibling through two parents, or a parent and a relationship, once", () => {
+    const graph = graphOf(
+      "Ada parent Cleo",
+      "Bram parent Cleo",
+      "Ada parent Dov",
+      "Bram parent Dov",
+      "Bram parent Edda",
+      "Cleo sibling Dov",
+      "Cleo sibling Finn",
+    );
+    expect(
+      ["cleo", "dov", "edda", "finn", "ada"].map((id) => [
+        id,
+        graph.siblingCounts.get(id) ?? 0,
+        siblingLinks(graph, id).length,
+      ]),
+    ).toEqual([
+      ["cleo", 3, 3],
+      ["dov", 2, 2],
+      ["edda", 2, 2],
+      ["finn", 1, 1],
+      ["ada", 0, 0],
+    ]);
+  });
+});
+
 describe("relativesOf", () => {
   it("reaches everyone connected through a loop, and no one else", () => {
     const graph = graphOf(
@@ -120,6 +193,22 @@ describe("defaultPerson", () => {
         graphOf("Ada parent Bram", "Cleo parent Dov", "Dov parent Edda"),
       ),
     ).toBe("cleo");
+  });
+  it("counts someone descended from a person in two ways once", () => {
+    expect(
+      defaultPerson(
+        graphOf(
+          "Ada parent Bram",
+          "Ada parent Cleo",
+          "Bram parent Dov",
+          "Cleo parent Dov",
+          "Edda parent Finn",
+          "Edda parent Gale",
+          "Edda parent Hugo",
+          "Edda parent Iris",
+        ),
+      ),
+    ).toBe("edda");
   });
   it("is null without a family, and someone when everyone is in a loop", () => {
     expect(defaultPerson(graphOf())).toBeNull();

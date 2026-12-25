@@ -27,6 +27,7 @@ import {
   labelValue,
   typeLabel,
 } from "@/components/relationships/label-field-actions";
+import type { CreateRelationshipRequest } from "@loreum/types";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { CreateApiKeyDialog } from "./create-api-key-dialog";
@@ -863,6 +864,40 @@ describe("creating a relationship", () => {
           secret: false,
         },
       ]);
+    });
+
+    const addLeiaAsParent = async () => {
+      mockFamilyApi();
+      renderRelative("parent");
+      await screen.findByRole("dialog", { name: "Add a parent of Luke" });
+      fireEvent.click(screen.getByRole("button", { name: "Parent" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Leia" }));
+    };
+    const saved = () =>
+      (postBodies() as CreateRelationshipRequest[]).map(
+        ({ label, targetLabel, family }) => [label, targetLabel, family],
+      );
+
+    it("stores the meaning asked for when the author's own labels don't say it", async () => {
+      await addLeiaAsParent();
+      typeLabel("Label", "Sire of");
+      typeLabel("Other side's label", "Get of");
+      expect(
+        screen.getByRole("combobox", { name: "In the family tree" }),
+      ).toHaveTextContent("Parent");
+      await create();
+
+      expect(saved()).toEqual([["Sire of", "Get of", "parent"]]);
+    });
+
+    it("leaves the meaning to labels that say what the relative is", async () => {
+      await addLeiaAsParent();
+      typeLabel("Label", "Sire of");
+      typeLabel("Other side's label", "Adopted son of");
+      typeLabel("Label", "Adoptive mother of");
+      await create();
+
+      expect(saved()).toEqual([["Adoptive mother of", "Adopted son of", null]]);
     });
 
     it("chooses a character created from the list, without saving the relationship yet", async () => {

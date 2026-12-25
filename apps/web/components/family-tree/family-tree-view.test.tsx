@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { familyOf, type TieLine } from "@/lib/family-tree/test-family";
 import { FamilyTreeView } from "./family-tree-view";
+import type { FamilyPerson } from "@loreum/types";
 import type { FamilyEditing } from "./person-panel";
 
 let wide = true;
@@ -37,6 +38,7 @@ const LINES: TieLine[] = [
 async function show(
   lines: TieLine[] = LINES,
   editing?: FamilyEditing,
+  findPerson: (slug: string) => Promise<FamilyPerson | null> = async () => null,
 ): Promise<void> {
   await act(async () => {
     render(
@@ -44,6 +46,7 @@ async function show(
         payload={familyOf(lines)}
         pathname="/worlds/reach/relationships/family"
         personHref={({ slug }) => `/worlds/reach/entities/${slug}`}
+        findPerson={findPerson}
         editing={editing}
         empty={<p>No families are recorded yet.</p>}
       />,
@@ -163,6 +166,47 @@ describe("the family tree", () => {
     );
   });
 
+  it("follows an address from before a rename to the same person", async () => {
+    window.history.replaceState(null, "", "?person=old-name&view=list");
+    const cleo = familyOf(LINES).people.find(({ id }) => id === "cleo")!;
+    await show(LINES, undefined, async () => cleo);
+
+    expect(
+      screen.getByRole("heading", { name: "Family of Cleo", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows no other family while it looks an address up, and says when it can't", async () => {
+    window.history.replaceState(null, "", "?person=old-name&view=list");
+    const cleo = familyOf(LINES).people.find(({ id }) => id === "cleo")!;
+    let fail = (_: Error) => {};
+    const findPerson = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+      )
+      .mockResolvedValueOnce(cleo);
+    await show(LINES, undefined, findPerson);
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryAllByRole("listitem")).toEqual([]);
+
+    await act(async () => fail(new Error("The server is away.")));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "That character's family couldn't load. The server is away.",
+    );
+    expect(screen.queryAllByRole("listitem")).toEqual([]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    });
+    expect(
+      screen.getByRole("heading", { name: "Family of Cleo", level: 1 }),
+    ).toBeInTheDocument();
+  });
+
   it("lets authors add each kind of relative", async () => {
     const onAdd = vi.fn();
     await show(LINES, { onAdd, onEdit: vi.fn() });
@@ -195,6 +239,31 @@ describe("the family list", () => {
       "EdricParents:DovChildren:Finn",
       "FinnParents:Edric",
     ]);
+  });
+
+  it("shortens a long list of relatives, and opens the rest", async () => {
+    wide = false;
+    const names = Array.from(
+      { length: 20 },
+      (_, index) => `Kid${String(index).padStart(2, "0")}`,
+    );
+    await show(names.map((name): TieLine => `Ada parent ${name}`));
+    const entry = document.getElementById("family-kid05")!;
+    expect(entry).toHaveTextContent(
+      "Siblings:Kid00,Kid01,Kid02,Kid03,Kid04,Kid06,Kid07,Kid08,Kid09,Kid10,Kid11,Kid12,and 7 more siblings of Kid05",
+    );
+    fireEvent.click(
+      within(entry).getByRole("button", {
+        name: "and 7 more siblings of Kid05",
+      }),
+    );
+    expect(
+      within(
+        within(
+          screen.getByRole("complementary", { name: "Family of Kid05" }),
+        ).getByRole("region", { name: "Siblings" }),
+      ).getAllByRole("listitem"),
+    ).toHaveLength(19);
   });
 
   it("leads to the other families of the world", async () => {

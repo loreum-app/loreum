@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Relationship, RelationshipFamily } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
@@ -21,7 +21,16 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { setFamilies } from "@/lib/family-tree/api";
 import { type LabelGroup, labelGroups } from "@/lib/family-tree/label-groups";
-import { countOf, FAMILY_CHOICES, FAMILY_ITEMS } from "@/lib/family-tree/words";
+import { countOf, FAMILY_ITEMS } from "@/lib/family-tree/words";
+
+/** The choice that stores no meaning, as the list needs a value for it. */
+const BY_LABELS = "by_labels";
+type Choice = RelationshipFamily | typeof BY_LABELS;
+const ITEMS: Record<Choice, string> = {
+  [BY_LABELS]: "Leave it to the labels",
+  ...FAMILY_ITEMS,
+};
+const CHOICES = Object.entries(ITEMS) as [Choice, string][];
 
 /**
  * Lets an author say which of their own labels mean family, for every
@@ -36,7 +45,10 @@ export function LabelMeaningsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectSlug: string;
-  /** The history entries to undo the change with, the latest last. */
+  /**
+   * Called after each attempt that saved something, with every history entry
+   * since the dialog opened, the latest last.
+   */
   onSaved: (historyEntryIds: string[]) => void;
 }) {
   return (
@@ -64,9 +76,15 @@ function Meanings({
   close: () => void;
 }) {
   const [groups, setGroups] = useState<LabelGroup[] | null>(null);
-  const [chosen, setChosen] = useState<ReadonlyMap<string, RelationshipFamily>>(
-    new Map(),
-  );
+  const [chosen, setChosen] = useState<
+    ReadonlyMap<string, RelationshipFamily | null>
+  >(new Map());
+  // What is stored now, by relationship. A save that failed halfway changed
+  // some, and the next one sends only what still differs.
+  const [stored, setStored] = useState<
+    ReadonlyMap<string, RelationshipFamily | null>
+  >(new Map());
+  const entryIds = useRef<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,7 +92,9 @@ function Meanings({
     let stale = false;
     api<Relationship[]>(`/projects/${projectSlug}/relationships`).then(
       (relationships) => {
-        if (!stale) setGroups(labelGroups(relationships));
+        if (stale) return;
+        setGroups(labelGroups(relationships));
+        setStored(new Map(relationships.map(({ id, family }) => [id, family])));
       },
       (err: unknown) => {
         if (stale) return;
@@ -90,24 +110,34 @@ function Meanings({
     };
   }, [projectSlug]);
 
-  const changed = (groups ?? []).filter((group) => chosen.has(group.key));
+  const choiceOf = (group: LabelGroup) => {
+    const choice = chosen.get(group.key);
+    return choice === undefined ? group.family : choice;
+  };
+  const changes = (groups ?? []).flatMap((group) => {
+    const family = choiceOf(group);
+    return group.relationships.flatMap(({ id }) =>
+      stored.get(id) === family ? [] : [{ id, family }],
+    );
+  });
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (saving || changed.length === 0) return;
+    if (saving || changes.length === 0) return;
     setSaving(true);
     setError(null);
-    const saved: string[] = [];
+    const before = entryIds.current.length;
     try {
-      await setFamilies(
-        projectSlug,
-        changed.flatMap(({ key, relationships }) =>
-          relationships.map(({ id }) => ({ id, family: chosen.get(key)! })),
-        ),
-        (entryId) => {
-          if (entryId !== null) saved.push(entryId);
-        },
-      );
+      await setFamilies(projectSlug, changes, (saved, entryId) => {
+        if (entryId !== null) entryIds.current.push(entryId);
+        setStored(
+          (current) =>
+            new Map([
+              ...current,
+              ...saved.map(({ id, family }) => [id, family] as const),
+            ]),
+        );
+      });
       close();
     } catch (err) {
       setError(
@@ -115,7 +145,7 @@ function Meanings({
       );
       setSaving(false);
     }
-    if (saved.length > 0) onSaved(saved);
+    if (entryIds.current.length > before) onSaved([...entryIds.current]);
   };
 
   return (
@@ -146,18 +176,11 @@ function Meanings({
               <Group
                 key={group.key}
                 group={group}
-                value={chosen.get(group.key) ?? group.meaning}
-                onChange={(meaning) =>
-                  setChosen((current) => {
-                    const next = new Map(current);
-                    // An unclear label can be settled as "Not family".
-                    if (meaning === group.meaning && !group.unclear) {
-                      next.delete(group.key);
-                    } else {
-                      next.set(group.key, meaning);
-                    }
-                    return next;
-                  })
+                value={choiceOf(group)}
+                onChange={(family) =>
+                  setChosen((current) =>
+                    new Map(current).set(group.key, family),
+                  )
                 }
               />
             ))}
@@ -170,7 +193,7 @@ function Meanings({
         </p>
       )}
       <DialogFooter className="mt-4">
-        <Button type="submit" disabled={saving || changed.length === 0}>
+        <Button type="submit" disabled={saving || changes.length === 0}>
           {saving ? "Saving..." : "Save"}
         </Button>
       </DialogFooter>
@@ -184,10 +207,10 @@ function Group({
   onChange,
 }: {
   group: LabelGroup;
-  value: RelationshipFamily;
-  onChange: (meaning: RelationshipFamily) => void;
+  value: RelationshipFamily | null;
+  onChange: (family: RelationshipFamily | null) => void;
 }) {
-  const { label, targetLabel, relationships, unclear } = group;
+  const { label, targetLabel, relationships, unclear, unsettled } = group;
   const example = relationships[0]!;
   const words = targetLabel === null ? label : `${label} / ${targetLabel}`;
   return (
@@ -197,16 +220,19 @@ function Group({
         <p className="text-xs text-muted-foreground">
           {countOf(relationships.length, "relationship")}
           {unclear && ", and the two labels name different kinds of family"}
+          {unsettled && !unclear && ", left out of the tree"}
         </p>
       </div>
       <div className="flex shrink-0 flex-col gap-1 sm:w-60">
         <p className="text-xs text-muted-foreground">
           {example.sourceEntity.name} is to {example.targetEntity.name}:
         </p>
-        <Select<RelationshipFamily>
-          items={FAMILY_ITEMS}
-          value={value}
-          onValueChange={(next) => next && onChange(next)}
+        <Select<Choice>
+          items={ITEMS}
+          value={value ?? BY_LABELS}
+          onValueChange={(next) =>
+            next && onChange(next === BY_LABELS ? null : next)
+          }
         >
           <SelectTrigger
             aria-label={`What ${words} means`}
@@ -215,7 +241,7 @@ function Group({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {FAMILY_CHOICES.map(([meaning, word]) => (
+            {CHOICES.map(([meaning, word]) => (
               <SelectItem key={meaning} value={meaning}>
                 {word}
               </SelectItem>

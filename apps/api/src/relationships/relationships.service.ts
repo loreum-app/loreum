@@ -297,7 +297,8 @@ export class RelationshipsService {
 
   /**
    * Sets what several relationships mean for the family tree, as one entry in
-   * the world's history. Nothing is saved when one of them can't be family.
+   * the world's history. Nothing is saved when one of them can't be family,
+   * and a relationship that means this already is left out of the entry.
    */
   async setFamilies(
     projectId: string,
@@ -318,7 +319,18 @@ export class RelationshipsService {
       async () => {
         const updated: Relationship[] = [];
         for (const { id, family } of ordered) {
-          updated.push(await this.update(projectId, id, { family }, audit));
+          const unchanged = await this.auditLedger.transact(
+            audit,
+            async (tx) => {
+              const row = await this.findRowById(projectId, id, tx);
+              return row.family === family
+                ? this.workspaceView(tx, projectId, row)
+                : null;
+            },
+          );
+          updated.push(
+            unchanged ?? (await this.update(projectId, id, { family }, audit)),
+          );
         }
         return updated;
       },

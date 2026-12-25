@@ -290,9 +290,10 @@ export default function RelationshipsDocsPage() {
         own, choose what it means under <Ui>In the family tree</Ui> when you
         create or edit the relationship. <Ui>Your own labels</Ui> on the family
         tree page lists the labels Loreum doesn&apos;t know, so you can give one
-        a meaning everywhere it is used. A relationship without a meaning is
-        left out of the tree. Everyone who can see a relationship can see its
-        meaning.
+        a meaning everywhere it is used. The number on that button counts the
+        labels left out until you do. <Ui>Leave it to the labels</Ui> takes your
+        choice back. A relationship without a meaning is left out of the tree.
+        Everyone who can see a relationship can see its meaning.
       </P>
       <List
         items={[

@@ -1,20 +1,8 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tags, Users } from "lucide-react";
-import type {
-  Entity,
-  FamilyPerson,
-  FamilyTreePayload,
-  Relationship,
-} from "@loreum/types";
+import type { FamilyTreePayload, Relationship } from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   CreateRelationshipDialog,
@@ -26,12 +14,9 @@ import { LabelMeaningsDialog } from "@/components/family-tree/label-meanings-dia
 import type { FamilyEditing } from "@/components/family-tree/person-panel";
 import { LoadFailure } from "@/components/load-failure";
 import { api, ApiError } from "@/lib/api";
-import {
-  parseFamilyAddress,
-  readFamilyQuery,
-  subscribeToFamilyQuery,
-} from "@/lib/family-tree/address";
-import { undoEntries } from "@/lib/family-tree/api";
+import { loadPerson, undoEntries } from "@/lib/family-tree/api";
+import { isFamilyTie } from "@/lib/family-tree/graph";
+import { countOf } from "@/lib/family-tree/words";
 import { useWorldReadOnly } from "@/lib/project-context";
 import { entityPath } from "@/lib/references";
 import { useRouteParams } from "@/lib/use-route-params";
@@ -51,20 +36,16 @@ function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Someone without a family yet, for a tree that starts with them alone. */
-function alone(entity: Entity): FamilyPerson | null {
-  if (entity.type !== "CHARACTER") return null;
-  return {
-    id: entity.id,
-    slug: entity.slug,
-    name: entity.name,
-    imageUrl: entity.imageUrl,
-    imageCrop: entity.imageCrop,
-    gender: entity.character?.gender ?? null,
-    born: null,
-    died: null,
-    bornAt: null,
-  };
+/** What adding a relative did, from the relationship as it was saved. */
+function addedText(saved: Relationship): string {
+  const { sourceEntity: source, targetEntity: target } = saved;
+  return isFamilyTie({
+    ...saved,
+    sourceType: source.type,
+    targetType: target.type,
+  })
+    ? `Added ${source.name} to the family of ${target.name}.`
+    : `Added a relationship between ${source.name} and ${target.name}. It isn't in the family tree, because it isn't set to mean family.`;
 }
 
 /**
@@ -81,7 +62,6 @@ export default function FamilyTreePage() {
   const [adding, setAdding] = useState<RelativeRequest | null>(null);
   const [editing, setEditing] = useState<Relationship | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
-  const [newcomer, setNewcomer] = useState<FamilyPerson | null>(null);
 
   // Only the newest request may set the tree.
   const latest = useRef(0);
@@ -107,40 +87,9 @@ export default function FamilyTreePage() {
     void reload();
   }, [reload]);
 
-  // A character's page leads here before they have a family.
-  const query = useSyncExternalStore(
-    subscribeToFamilyQuery,
-    readFamilyQuery,
-    () => "",
-  );
-  const asked = parseFamilyAddress(query).person;
-  const payload = load.status === "ready" ? load.payload : null;
-  const missing =
-    asked !== null &&
-    payload !== null &&
-    payload.people.every((person) => person.slug !== asked)
-      ? asked
-      : null;
-  useEffect(() => {
-    if (missing === null) return;
-    let stale = false;
-    api<Entity>(`/projects/${slug}/entities/${encodeURIComponent(missing)}`)
-      .then((entity) => {
-        if (!stale) setNewcomer(alone(entity));
-      })
-      .catch(() => {
-        // The view says that no family is recorded for them.
-      });
-    return () => {
-      stale = true;
-    };
-  }, [slug, missing]);
-  const shown = useMemo(
-    () =>
-      payload && missing !== null && newcomer?.slug === missing
-        ? { ...payload, people: [...payload.people, newcomer] }
-        : payload,
-    [payload, missing, newcomer],
+  const findPerson = useCallback(
+    (person: string) => loadPerson(`/projects/${slug}`, person),
+    [slug],
   );
 
   const familyEditing = useMemo<FamilyEditing>(
@@ -185,10 +134,10 @@ export default function FamilyTreePage() {
       <p className="py-24 text-center text-muted-foreground">Loading...</p>
     );
   }
-  if (load.status === "failed" || shown === null) {
+  if (load.status === "failed") {
     return (
       <LoadFailure
-        message={`The family tree couldn't load. ${load.status === "failed" ? load.message : ""}`}
+        message={`The family tree couldn't load. ${load.message}`}
         onRetry={() => {
           setLoad({ status: "loading" });
           void reload();
@@ -197,10 +146,13 @@ export default function FamilyTreePage() {
     );
   }
 
+  const { payload } = load;
+  const unsettled = payload.unsettledLabels ?? 0;
   return (
     <>
       <FamilyTreeView
-        payload={shown}
+        payload={payload}
+        findPerson={findPerson}
         pathname={`/projects/${slug}/relationships/family`}
         personHref={(person) =>
           entityPath(slug, "CHARACTER", null, person.slug)
@@ -214,7 +166,13 @@ export default function FamilyTreePage() {
               onClick={() => setLabelsOpen(true)}
             >
               <Tags />
-              <span className="max-sm:sr-only">Your own labels</span>
+              <span className="max-sm:sr-only">Your own labels</span>{" "}
+              {unsettled > 0 && (
+                <span className="text-muted-foreground">
+                  {unsettled}{" "}
+                  <span className="sr-only">left out of the tree</span>
+                </span>
+              )}
             </Button>
           )
         }
@@ -262,6 +220,23 @@ export default function FamilyTreePage() {
                 ? "The tree shows characters who are related as parents, children, partners, or siblings."
                 : "Relate two characters as parent, child, partner, or sibling, and they show up here. A character's page has a link that starts a tree with them."}
             </p>
+            {!readOnly && unsettled > 0 && (
+              <>
+                <p className="mt-4 max-w-md text-sm text-muted-foreground">
+                  {countOf(unsettled, "label")} between characters{" "}
+                  {unsettled === 1 ? "is" : "are"} left out, because Loreum
+                  doesn&apos;t know whether{" "}
+                  {unsettled === 1 ? "it means" : "they mean"} family.
+                </p>
+                <Button
+                  variant="outline"
+                  className="mt-4 pointer-coarse:h-11"
+                  onClick={() => setLabelsOpen(true)}
+                >
+                  Say what {unsettled === 1 ? "it means" : "they mean"}
+                </Button>
+              </>
+            )}
           </div>
         }
       />
@@ -278,7 +253,7 @@ export default function FamilyTreePage() {
             historyEntryId === null
               ? null
               : {
-                  text: `Added ${relationship.sourceEntity.name} to the family of ${relationship.targetEntity.name}.`,
+                  text: addedText(relationship),
                   entryIds: [historyEntryId],
                 },
           );

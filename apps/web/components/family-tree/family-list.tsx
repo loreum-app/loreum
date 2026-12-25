@@ -14,6 +14,9 @@ import type { FamilyGraph } from "@/lib/family-tree/graph";
 import { countOf } from "@/lib/family-tree/words";
 import { cn } from "@/lib/utils";
 
+/** How many of each kind of relative an entry names. */
+const NAMED = 12;
+
 const entryId = (person: FamilyPerson) => `family-${person.slug}`;
 
 /**
@@ -127,7 +130,7 @@ function Entry({
   personHref: (person: FamilyPerson) => string;
   onSelect: (id: string, opener: HTMLElement) => void;
 }) {
-  const groups = relativeGroups(graph, person.id).filter(
+  const groups = relativeGroups(graph, person.id, NAMED).filter(
     ({ rows }) => rows.length > 0,
   );
   const details = [lifeText(person), childNote(graph, person.id)].filter(
@@ -169,7 +172,7 @@ function Entry({
           )}
         </p>
         <dl className="mt-1 space-y-0.5 text-[13px]">
-          {groups.map(({ title, rows }) => (
+          {groups.map(({ title, rows, total }) => (
             <div key={title} className="flex flex-wrap gap-x-1.5">
               <dt className="text-muted-foreground">{title}:</dt>
               {rows.map(({ id, note, secret }, index) => {
@@ -194,10 +197,26 @@ function Entry({
                         className="ml-1 inline size-3 text-muted-foreground"
                       />
                     )}
-                    {index < rows.length - 1 && ","}
+                    {index < total - 1 && ","}
                   </dd>
                 );
               })}
+              {total > rows.length && (
+                <dd>
+                  <button
+                    type="button"
+                    className="underline decoration-border underline-offset-2 hover:decoration-signal"
+                    onClick={(event) =>
+                      onSelect(person.id, event.currentTarget)
+                    }
+                  >
+                    and {(total - rows.length).toLocaleString("en")} more{" "}
+                    <span className="sr-only">
+                      {title.toLowerCase()} of {person.name}
+                    </span>
+                  </button>
+                </dd>
+              )}
             </div>
           ))}
         </dl>

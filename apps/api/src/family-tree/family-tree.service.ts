@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { familyMeaning, lifeLabelKind } from "@loreum/references";
+import {
+  familyMeaning,
+  familyUnsettled,
+  labelsKey,
+  lifeLabelKind,
+} from "@loreum/references";
 import type { FamilyPerson, FamilyTie, FamilyTreePayload } from "@loreum/types";
 import type { Project } from "../../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -61,7 +66,7 @@ export class FamilyTreeService {
     const calendar = statusCalendarOf(project);
     const { hidden } = reader;
     // One snapshot, so every tie's two people are in the answer.
-    const { ties, rows } = await this.prisma.$transaction(
+    const { ties, rows, unsettledLabels } = await this.prisma.$transaction(
       async (tx) => {
         const relationships = await tx.relationship.findMany({
           where: {
@@ -121,7 +126,12 @@ export class FamilyTreeService {
             },
           },
         });
-        return { ties: family, rows: people };
+        const unsettled = new Set(shown.filter(familyUnsettled).map(labelsKey));
+        return {
+          ties: family,
+          rows: people,
+          unsettledLabels: unsettled.size,
+        };
       },
       { isolationLevel: "RepeatableRead" },
     );
@@ -142,6 +152,8 @@ export class FamilyTreeService {
         (a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1),
       ),
       ties,
+      // It counts labels of relationships that aren't in the tree.
+      ...(!reader.restricted && { unsettledLabels }),
     };
   }
 }

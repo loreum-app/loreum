@@ -5,6 +5,7 @@ import {
   familyFromLabels,
   familyLabels,
   type FamilyMeaning,
+  familyMeaning,
 } from "@loreum/references";
 import { api, ApiError, apiWithHistoryEntry } from "@/lib/api";
 import {
@@ -146,6 +147,30 @@ function withGenderedLabels(
     meaning &&
     familyLabels(meaning, genderOf(form.sourceSlug), genderOf(form.targetSlug));
   return labels ? { ...form, draft: { ...form.draft, ...labels } } : form;
+}
+
+/**
+ * A relative's draft with labels the author changed. While the labels say
+ * what the relative is, nothing is stored beside them. With the author's own
+ * words, the meaning asked for is stored, unless they made it "Not family".
+ */
+function withMeaningKept(
+  before: RelationshipDraft,
+  after: RelationshipDraft,
+  requested: RelativeRequest["meaning"],
+): RelationshipDraft {
+  const labelsOf = ({ label, targetLabel }: RelationshipDraft) => ({
+    label,
+    targetLabel: targetLabel.trim() === "" ? null : targetLabel,
+  });
+  if (familyFromLabels(labelsOf(after)) !== null) {
+    return { ...after, family: null };
+  }
+  const meaning = familyMeaning({ ...labelsOf(before), family: before.family });
+  return {
+    ...after,
+    family: before.family ?? (meaning === null ? null : requested),
+  };
 }
 
 /** Whether the form's membership runs from the organization, which the API refuses. */
@@ -299,7 +324,17 @@ function CreateRelationshipForm({
 
   const changeDraft = (patch: Partial<RelationshipDraft>) =>
     setForm((current) => {
-      const next = { ...current, draft: { ...current.draft, ...patch } };
+      const changed = { ...current.draft, ...patch };
+      const keepsMeaning =
+        relative !== undefined &&
+        patch.family === undefined &&
+        (patch.label !== undefined || patch.targetLabel !== undefined);
+      const next = {
+        ...current,
+        draft: keepsMeaning
+          ? withMeaningKept(current.draft, changed, relative.meaning)
+          : changed,
+      };
       if (
         patch.kind !== "membership" ||
         !membershipFromOrganization(next, (slug) => entityBySlug(slug)?.type)

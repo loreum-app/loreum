@@ -48,22 +48,49 @@ describe("labelGroups", () => {
       between("sire of ", "Scion of"),
       between("Father of", "Adopted son of"),
       between("Maker of", "Made by", { family: "other_parent" }),
+      between("Mentor of", "Mentored by"),
       between("Member of", "Has member", { kind: "membership" }),
       between("Owns", "Owned by", {
         targetEntity: { id: "x", name: "X", slug: "x", type: "ORGANIZATION" },
       }),
     ]);
     expect(
-      groups.map(({ label, meaning, unclear, relationships }) => ({
+      groups.map(({ label, family, unsettled, unclear, relationships }) => ({
         label,
-        meaning,
+        family,
+        unsettled,
         unclear,
         count: relationships.length,
       })),
     ).toEqual([
-      { label: "Father of", meaning: "none", unclear: true, count: 1 },
-      { label: "Sire of", meaning: "none", unclear: false, count: 2 },
-      { label: "Maker of", meaning: "other_parent", unclear: false, count: 1 },
+      {
+        label: "Father of",
+        family: null,
+        unsettled: true,
+        unclear: true,
+        count: 1,
+      },
+      {
+        label: "Sire of",
+        family: null,
+        unsettled: true,
+        unclear: false,
+        count: 2,
+      },
+      {
+        label: "Maker of",
+        family: "other_parent",
+        unsettled: false,
+        unclear: false,
+        count: 1,
+      },
+      {
+        label: "Mentor of",
+        family: null,
+        unsettled: false,
+        unclear: false,
+        count: 1,
+      },
     ]);
   });
 });

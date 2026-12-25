@@ -44,4 +44,9 @@ export interface FamilyTreePayload {
   /** By name. Each has at least one of the ties. */
   people: FamilyPerson[];
   ties: FamilyTie[];
+  /**
+   * How many of the world's label pairs between characters are left out
+   * until an author says whether they mean family. Only authors receive it.
+   */
+  unsettledLabels?: number;
 }

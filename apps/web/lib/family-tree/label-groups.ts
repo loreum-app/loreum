@@ -1,17 +1,20 @@
 import {
   familyFromLabels,
-  familyMeaning,
+  familyUnsettled,
   hasFamilyWord,
+  labelsKey,
 } from "@loreum/references";
 import type { Relationship, RelationshipFamily } from "@loreum/types";
 
-/** Relationships between characters that share both labels and a meaning. */
+/** Relationships between characters that share both labels and a choice. */
 export interface LabelGroup {
   key: string;
   label: string;
   targetLabel: string | null;
-  /** What it means in the family tree now. */
-  meaning: RelationshipFamily;
+  /** The meaning an author chose. Null leaves it to the labels. */
+  family: RelationshipFamily | null;
+  /** The tree leaves it out until an author says what it means. */
+  unsettled: boolean;
   /** The labels are family words that disagree, so the tree leaves it out. */
   unclear: boolean;
   relationships: Relationship[];
@@ -36,16 +39,13 @@ export function labelGroups(
     ) {
       continue;
     }
-    const key = JSON.stringify([
-      label.trim().toLowerCase(),
-      targetLabel?.trim().toLowerCase() ?? null,
-      family,
-    ]);
+    const key = `${family} ${labelsKey(rel)}`;
     const group = groups.get(key) ?? {
       key,
       label,
       targetLabel,
-      meaning: familyMeaning(rel) ?? "none",
+      family,
+      unsettled: familyUnsettled(rel),
       unclear: family === null && hasFamilyWord(rel),
       relationships: [],
     };

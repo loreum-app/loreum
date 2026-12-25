@@ -227,6 +227,44 @@ export function familyMeaning(rel: {
   return rel.family ?? familyFromLabels(rel);
 }
 
+/** Every word of the pair table that doesn't mean family. */
+const OTHER_WORDS: ReadonlySet<string> = new Set(
+  LABEL_PAIRS.flatMap(({ source, target, family }) =>
+    family === undefined
+      ? COLUMNS.flatMap((column) => [
+          source[column].toLowerCase(),
+          target[column].toLowerCase(),
+        ])
+      : [],
+  ),
+);
+
+/**
+ * Whether only an author can say if a relationship is family: they haven't,
+ * and its labels are their own words or family words that disagree.
+ */
+export function familyUnsettled(rel: {
+  label: string;
+  targetLabel: string | null;
+  family: FamilyMeaning | "none" | null;
+}): boolean {
+  if (rel.family !== null || familyFromLabels(rel) !== null) return false;
+  return [rel.label, rel.targetLabel].some(
+    (label) => label !== null && !OTHER_WORDS.has(label.trim().toLowerCase()),
+  );
+}
+
+/** The same for two relationships whose labels compare as the same. */
+export function labelsKey(rel: {
+  label: string;
+  targetLabel: string | null;
+}): string {
+  return JSON.stringify([
+    rel.label.trim().toLowerCase(),
+    rel.targetLabel?.trim().toLowerCase() ?? null,
+  ]);
+}
+
 /** The built-in labels for a family relationship, by each side's gender. */
 export function familyLabels(
   meaning: FamilyMeaning,

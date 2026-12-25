@@ -318,7 +318,7 @@ describe("Family tree (integration)", () => {
 
     const entry = added.headers["loreum-history-entry"] as string;
     await write("post", `/history/${entry}/undo`, {}).expect(200);
-    expect(await treeOf(owner)).toEqual({ people: [], ties: [] });
+    expect(lines(await treeOf(owner))).toEqual([]);
   });
 
   it("sets several meanings as one change that one undo reverses", async () => {
@@ -340,7 +340,51 @@ describe("Family tree (integration)", () => {
 
     const entry = saved.headers["loreum-history-entry"] as string;
     await write("post", `/history/${entry}/undo`, {}).expect(200);
-    expect(await treeOf(owner)).toEqual({ people: [], ties: [] });
+    expect(lines(await treeOf(owner))).toEqual([]);
+  });
+
+  it("writes history only for the relationships whose meaning changes", async () => {
+    for (const name of ["Ada", "Bram", "Cleo"]) await person(name);
+    const first = await relate("ada", "Sired", "bram", "Get of");
+    const second = await relate("ada", "Sired", "cleo", "Get of");
+    const set = (ids: string[]) =>
+      write("patch", "/relationships/family", {
+        changes: ids.map((id) => ({ id, family: "parent" })),
+      }).expect(200);
+    const entries = () =>
+      prisma.ledgerEntry.count({
+        where: { projectId, targetModel: "Relationship", operation: "UPDATE" },
+      });
+
+    await set([first.id]);
+    const again = await set([first.id]);
+    expect(again.headers["loreum-history-entry"]).toBeUndefined();
+    expect((again.body as Relationship[]).map((rel) => rel.family)).toEqual([
+      "parent",
+    ]);
+    expect(await entries()).toBe(1);
+
+    // Undoing the second change leaves the first one's.
+    const both = await set([first.id, second.id]);
+    expect(await entries()).toBe(2);
+    const entry = both.headers["loreum-history-entry"] as string;
+    await write("post", `/history/${entry}/undo`, {}).expect(200);
+    expect(lines(await treeOf(owner))).toEqual(["Ada parent Bram"]);
+  });
+
+  it("tells only authors how many labels wait for a meaning", async () => {
+    for (const name of ["Ada", "Bram", "Cleo"]) await person(name);
+    await relate("ada", "Mother of", "bram", "Son of");
+    await relate("ada", "Mentor of", "bram", "Mentored by");
+    await relate("ada", "Sired", "cleo", "Get of");
+    await relate("bram", "sired ", "cleo", "Get of");
+    await relate("bram", "Father of", "cleo", "Adopted son of");
+    await relate("ada", "Rival of", "cleo", "Rival of", { family: "none" });
+
+    expect((await treeOf(owner)).unsettledLabels).toBe(2);
+    for (const reader of [player, null]) {
+      expect(await treeOf(reader)).not.toHaveProperty("unsettledLabels");
+    }
   });
 
   it("saves none of several meanings when one can't be set", async () => {
@@ -352,7 +396,7 @@ describe("Family tree (integration)", () => {
     await write("patch", "/relationships/family", {
       changes: [kin, other].map(({ id }) => ({ id, family: "parent" })),
     }).expect(400);
-    expect(await treeOf(owner)).toEqual({ people: [], ties: [] });
+    expect(lines(await treeOf(owner))).toEqual([]);
   });
 
   it("keeps players from setting a meaning", async () => {

@@ -328,6 +328,11 @@ are manual. Migrations follow expand, migrate, contract (see "Database
 migrations" in CLAUDE.md); a release whose migrations can't says so in its
 note and needs a maintenance window.
 
+A release can't undo a change that a newer release recorded in a table the
+newer one added a column to. While the older release is live after a rollback,
+such an undo fails and changes nothing. It works again once the newer release
+is live.
+
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no

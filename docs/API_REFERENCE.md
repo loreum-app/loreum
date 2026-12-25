@@ -913,6 +913,7 @@ Every write is recorded in the world's history, and undo restores the labels, ki
 
 - `ties` are the relationships with a family meaning: `id`, `sourceEntityId`, `targetEntityId`, `family` (the stored value, or the meaning of the labels), `label`, `targetLabel`, `start`, `end`, and `period`.
 - `people` are the characters those ties connect, by name: `id`, `slug`, `name`, `imageUrl`, `imageCrop`, `gender`, `born`, `died`, and `bornAt`, the birth's position on the timeline.
+- `unsettledLabels`, for authors only, counts the label pairs between characters that are left out until an author chooses a `family` for them: the author's own labels, and family labels that disagree.
 - `secret` is present for authors only. For anyone else the answer is that of a world in which the hidden records don't exist.
 
 #### `GET /projects/:projectSlug/galaxy` - Built

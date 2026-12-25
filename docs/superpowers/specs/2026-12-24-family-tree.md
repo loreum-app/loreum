@@ -19,7 +19,7 @@ Relationship labels are free text, so a label alone can't say that someone is a 
 - New built-in pairs: adoptive, step, and foster parents, half-siblings, and "Partner of".
 - `other_parent` covers a maker, a clone's original, or a guardian.
 - Only relationships between two characters are family. "Parent of" between two companies is not.
-- An author sets the meaning in the relationship dialog, or for every relationship with the same labels at once on the family tree page, which lists the labels the tree leaves out. Nothing is inferred from a label Loreum doesn't know.
+- An author sets the meaning in the relationship dialog, or for every relationship with the same labels at once on the family tree page, which lists the labels the tree leaves out. The button that opens the list counts them for authors, and an author can take a choice back. Nothing is inferred from a label Loreum doesn't know.
 
 Rejected: a table of relationship types per world. It would need its own history, export, and secrecy rules to answer the same question.
 

@@ -4,6 +4,7 @@ import {
   familyFromLabels,
   familyLabels,
   familyMeaning,
+  familyUnsettled,
   genderColumn,
   labelReadsAsPhrase,
   relabelCandidates,
@@ -353,6 +354,28 @@ describe("familyMeaning", () => {
         familyMeaning({ ...labels, family }),
       ),
       ["parent", null, "adoptive_parent"],
+    );
+  });
+});
+
+describe("familyUnsettled", () => {
+  it("waits for an author only when the labels are their own or disagree", () => {
+    const unsettled = (
+      label: string,
+      targetLabel: string | null,
+      family: "none" | null = null,
+    ) => familyUnsettled({ label, targetLabel, family });
+    assert.deepEqual(
+      [
+        unsettled("Sire of", "Get of"),
+        unsettled("Father of", "Adopted son of"),
+        unsettled("Mentor of", "Taught by"),
+        unsettled("Father of", "Son of"),
+        unsettled(" mentor of", "Mentored by"),
+        unsettled("Mentor of", null),
+        unsettled("Sire of", "Get of", "none"),
+      ],
+      [true, true, true, false, false, false, false],
     );
   });
 });

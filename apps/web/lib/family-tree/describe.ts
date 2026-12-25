@@ -71,7 +71,9 @@ export interface RelativeRow {
 
 export interface RelativeGroup {
   title: "Parents" | "Partners" | "Children" | "Siblings";
+  /** The first of them, up to the limit asked for. */
   rows: RelativeRow[];
+  total: number;
 }
 
 function periodText(start: string | null, end: string | null): string | null {
@@ -85,21 +87,29 @@ const boundText = (
   bound: { date: string | null; eventDate: string | null } | null,
 ) => bound?.date ?? bound?.eventDate ?? null;
 
-/** A person's close relatives, in the order the panel and the list show. */
+/**
+ * A person's close relatives, in the order the panel and the list show, or
+ * only the first `limit` of each group.
+ */
 export function relativeGroups(
   graph: FamilyGraph,
   id: string,
+  limit = Infinity,
 ): RelativeGroup[] {
-  const parents = (graph.parentsOf.get(id) ?? []).map(
-    ({ parentId, kind, tie }): RelativeRow => ({
+  const parentLinks = graph.parentsOf.get(id) ?? [];
+  const partnerships = graph.partnersOf.get(id) ?? [];
+  const childIds = childrenOf(graph, id);
+  const parents = parentLinks
+    .slice(0, limit)
+    .map(({ parentId, kind, tie }): RelativeRow => ({
       id: parentId,
       note: PARENT_WORDS[kind],
       tieIds: [tie.id],
       secret: tie.secret === true,
-    }),
-  );
-  const partners = (graph.partnersOf.get(id) ?? []).map(
-    ({ partnerId, ended, ties }): RelativeRow => {
+    }));
+  const partners = partnerships
+    .slice(0, limit)
+    .map(({ partnerId, ended, ties }): RelativeRow => {
       const periods = ties.flatMap(
         (tie) => periodText(boundText(tie.start), boundText(tie.end)) ?? [],
       );
@@ -109,9 +119,8 @@ export function relativeGroups(
         tieIds: ties.map((tie) => tie.id),
         secret: ties.every((tie) => tie.secret === true),
       };
-    },
-  );
-  const children = childrenOf(graph, id).map((childId): RelativeRow => {
+    });
+  const children = childIds.slice(0, limit).map((childId): RelativeRow => {
     const link = graph.parentsOf
       .get(childId)!
       .find(({ parentId }) => parentId === id)!;
@@ -122,7 +131,7 @@ export function relativeGroups(
       secret: link.tie.secret === true,
     };
   });
-  const siblings = siblingLinks(graph, id).map(
+  const siblings = siblingLinks(graph, id, limit).map(
     ({ id: siblingId, kind, tie }): RelativeRow => ({
       id: siblingId,
       note: SIBLING_WORDS[kind],
@@ -131,10 +140,14 @@ export function relativeGroups(
     }),
   );
   return [
-    { title: "Parents", rows: parents },
-    { title: "Partners", rows: partners },
-    { title: "Children", rows: children },
-    { title: "Siblings", rows: siblings },
+    { title: "Parents", rows: parents, total: parentLinks.length },
+    { title: "Partners", rows: partners, total: partnerships.length },
+    { title: "Children", rows: children, total: childIds.length },
+    {
+      title: "Siblings",
+      rows: siblings,
+      total: graph.siblingCounts.get(id) ?? 0,
+    },
   ];
 }
 

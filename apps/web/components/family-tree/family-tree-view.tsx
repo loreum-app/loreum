@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,6 +14,7 @@ import { List, Network } from "lucide-react";
 import type { FamilyPerson, FamilyTreePayload } from "@loreum/types";
 import { Combobox } from "@loreum/ui/combobox";
 import { ToggleGroup, ToggleGroupItem } from "@loreum/ui/toggle-group";
+import { LoadFailure } from "@/components/load-failure";
 import { FamilyList } from "@/components/family-tree/family-list";
 import {
   type FamilyEditing,
@@ -48,6 +50,12 @@ const subscribeToWidth = (onChange: () => void) => {
 };
 const readWidth = () => window.matchMedia(WIDE).matches;
 
+/** Who an address leads to when nobody in the tree has its slug. */
+type Lookup = { slug: string } & (
+  | { status: "found"; person: FamilyPerson | null }
+  | { status: "failed"; message: string }
+);
+
 /**
  * The family tree of a world, as a drawing or in words. The page around it
  * says who reads it; everything here comes from the payload that reader got.
@@ -58,6 +66,7 @@ const readWidth = () => window.matchMedia(WIDE).matches;
 export function FamilyTreeView({
   payload,
   personHref,
+  findPerson,
   pathname,
   editing,
   toolbar,
@@ -66,6 +75,11 @@ export function FamilyTreeView({
 }: {
   payload: FamilyTreePayload;
   personHref: (person: FamilyPerson) => string;
+  /**
+   * The character a slug leads to, such as one they had before a rename, or
+   * null when the reader has none there. Keep it the same between renders.
+   */
+  findPerson: (slug: string) => Promise<FamilyPerson | null>;
   /** The address of this page, without its query. */
   pathname: string;
   editing?: FamilyEditing;
@@ -74,7 +88,6 @@ export function FamilyTreeView({
   /** Shown when nobody has a family. */
   empty: ReactNode;
 }) {
-  const graph = useMemo(() => buildFamilyGraph(payload), [payload]);
   const query = useSyncExternalStore(
     subscribeToFamilyQuery,
     readFamilyQuery,
@@ -83,13 +96,57 @@ export function FamilyTreeView({
   const wide = useSyncExternalStore(subscribeToWidth, readWidth, () => false);
   const address = parseFamilyAddress(query);
   const view: FamilyView = address.view ?? (wide ? "tree" : "list");
-  const asked = graph.sorted.find(({ slug }) => slug === address.person);
-  const fallback = useMemo(() => defaultPerson(graph), [graph]);
-  const focus = asked?.id ?? fallback;
 
-  const [chosen, setChosen] = useState<string | null>(null);
+  const known = payload.people.find(({ slug }) => slug === address.person);
+  const unknownSlug = known ? null : address.person;
+  // Undefined until something is selected or closed.
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const [lookup, setLookup] = useState<Lookup | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (unknownSlug === null) return;
+    let stale = false;
+    findPerson(unknownSlug).then(
+      (person) => {
+        if (stale) return;
+        setLookup({ slug: unknownSlug, status: "found", person });
+        setChosen(undefined);
+      },
+      (error: unknown) => {
+        if (stale) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setLookup({ slug: unknownSlug, status: "failed", message });
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [unknownSlug, findPerson, attempt]);
+  // Null while it loads. Another family would be a wrong answer until then.
+  const answer =
+    unknownSlug !== null && lookup?.slug === unknownSlug ? lookup : null;
+  const found = answer?.status === "found" ? answer.person : null;
+  const asked =
+    known ?? (found && payload.people.find(({ id }) => id === found.id));
+  // Authors start a family from someone who has none yet.
+  const newcomer = editing && found && !asked ? found : null;
+
+  const graph = useMemo(
+    () =>
+      buildFamilyGraph(
+        newcomer
+          ? { ...payload, people: [...payload.people, newcomer] }
+          : payload,
+      ),
+    [payload, newcomer],
+  );
+  const fallback = useMemo(() => defaultPerson(graph), [graph]);
+  const waiting = unknownSlug !== null && answer?.status !== "found";
+  const focus = waiting ? null : ((asked ?? newcomer)?.id ?? fallback);
+
+  const opened = chosen === undefined ? (newcomer?.id ?? null) : chosen;
   // A change elsewhere can take the person out of the tree.
-  const selected = chosen !== null && graph.people.has(chosen) ? chosen : null;
+  const selected = opened !== null && graph.people.has(opened) ? opened : null;
   const opener = useRef<HTMLElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
@@ -165,13 +222,25 @@ export function FamilyTreeView({
         {toolbar}
       </div>
       {notice}
-      {address.person !== null && !asked && focus !== null && (
+      {answer?.status === "found" && !asked && !newcomer && focus !== null && (
         <p role="status" className="border-b px-4 py-2 text-sm">
           No family is recorded for that character. This is the family of{" "}
           {graph.people.get(focus)!.name}.
         </p>
       )}
-      {focus === null ? (
+      {waiting ? (
+        answer === null ? (
+          <p className="py-24 text-center text-muted-foreground">Loading...</p>
+        ) : (
+          <LoadFailure
+            message={`That character's family couldn't load. ${answer.message}`}
+            onRetry={() => {
+              setLookup(null);
+              setAttempt((count) => count + 1);
+            }}
+          />
+        )
+      ) : focus === null ? (
         <div className="min-h-0 flex-1 overflow-y-auto">{empty}</div>
       ) : (
         <div className="relative flex min-h-0 flex-1">

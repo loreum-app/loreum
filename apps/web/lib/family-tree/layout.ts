@@ -784,7 +784,7 @@ export function initialBranches(
 ): OpenBranches {
   const parents = (id: string) =>
     (graph.parentsOf.get(id) ?? []).map((link) => link.parentId);
-  const within = (next: (id: string) => string[]) => {
+  const within = (next: (id: string) => readonly string[]) => {
     const found = new Set([focus]);
     let generation = [focus];
     for (let depth = 1; depth < FIRST_GENERATIONS; depth += 1) {

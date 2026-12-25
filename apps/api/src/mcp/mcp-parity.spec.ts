@@ -58,6 +58,7 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
   "PATCH projects/:slug": "world.project",
   "POST projects/:projectSlug/relationships": "relationships.create",
   "PATCH projects/:projectSlug/relationships/:id": "relationships.update",
+  "PATCH projects/:projectSlug/relationships/family": "relationships.update",
   "DELETE projects/:projectSlug/relationships/:id": "delete.relationship",
   "POST projects/:projectSlug/storyboard/plotlines": "story.create_plotlines",
   "PATCH projects/:projectSlug/storyboard/plotlines/:slug":
