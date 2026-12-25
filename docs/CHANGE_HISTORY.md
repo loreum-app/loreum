@@ -126,6 +126,8 @@ All of this runs in one transaction and is logged as a `REVERT_EVENT` whose reco
 
 ### Point in time
 
+[Restore a world to an earlier moment](superpowers/specs/2026-12-24-world-restore.md) replaces this section and the point-in-time routes, page and verification steps below.
+
 Undo every `WRITE` and `REVERT_*` event after T, newest first, as one `REVERT_TO_TIME` event. Because every write is logged, each field can simply take its value as of T, so no field-level conflicts arise. The name conflicts above cannot arise either, since the whole world returns to a state that existed.
 
 **Preview.** Compute the net effect per row (created after T → removed, deleted after T → restored, otherwise → fields changed) and summarise it by entity. Nothing is written until the person confirms.
