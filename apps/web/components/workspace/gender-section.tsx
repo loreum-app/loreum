@@ -24,7 +24,12 @@ import { Label } from "@loreum/ui/label";
 import { SignalPanel } from "@/components/signal-panel";
 import { SuggestedValuePicker } from "@/components/fields/suggested-value-picker";
 import { ApiError } from "@/lib/api";
-import { isChangedMeanwhile } from "@/lib/live/live-page";
+import { sameValues } from "@/lib/drafts";
+import {
+  changedMeanwhile,
+  isChangedMeanwhile,
+  useIsLive,
+} from "@/lib/live/live-page";
 import { wordsOf } from "@/lib/live/use-meanwhile";
 import { SectionEditButton, SectionForm, useSectionEdit } from "./section-edit";
 
@@ -158,6 +163,8 @@ function staleListMessage(
 /** The confirmation open over the form, and the save that waits on it. */
 interface Confirmation {
   draft: GenderDraft;
+  /** The stored values that the draft was merged with. */
+  over: GenderDraft;
   /** The stored gender the rows were built from. */
   fromGender: string | null;
   rows: RelabelRow[];
@@ -208,12 +215,14 @@ export function GenderSection({
     ...(relabels.length > 0 && { relabels, relabelsFromGender: fromGender }),
   });
 
+  const live = useIsLive();
+  const stored: GenderDraft = {
+    gender: entity.character?.gender ?? "",
+    pronouns: entity.character?.pronouns ?? "",
+  };
   const section = useSectionEdit<GenderDraft>({
     draftKey,
-    initial: {
-      gender: entity.character?.gender ?? "",
-      pronouns: entity.character?.pronouns ?? "",
-    },
+    initial: stored,
     meanwhile: wordsOf({ gender: "Gender", pronouns: "Pronouns" }),
     onSave: async (draft) => {
       const newGender = draft.gender.trim() || null;
@@ -228,6 +237,7 @@ export function GenderSection({
       return new Promise<false | void>((resolve, reject) => {
         setConfirmation({
           draft,
+          over: stored,
           fromGender: entity.character?.gender ?? null,
           rows,
           checked: new Set(rows.map((row) => row.key)),
@@ -257,7 +267,15 @@ export function GenderSection({
 
   const confirm = async () => {
     if (!confirmation || confirmation.submitting) return;
-    const { draft, fromGender, rows, checked, settle, refuse } = confirmation;
+    const { draft, over, fromGender, rows, checked, settle, refuse } =
+      confirmation;
+    // The page went on loading behind the dialog. The save would count as made
+    // over what it shows now, so the form merges with that first.
+    if (live && !sameValues(over, stored)) {
+      refuse(changedMeanwhile());
+      setConfirmation(null);
+      return;
+    }
     setConfirmation({ ...confirmation, submitting: true, error: null });
     const relabels = rows
       .filter((row) => checked.has(row.key))

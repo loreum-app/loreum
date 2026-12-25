@@ -45,6 +45,15 @@ function isRows(value: unknown): value is Row[] {
   );
 }
 
+export function isSectionedText(value: unknown): value is SectionedText {
+  return (
+    isObject(value) &&
+    "text" in value &&
+    "opened" in value &&
+    "sections" in value
+  );
+}
+
 /**
  * Whether two values are the same to the person. A text with secret sections
  * also carries what its form opened with, and how many people each section is
@@ -56,8 +65,8 @@ function same(a: unknown, b: unknown): boolean {
 
 function edited(value: unknown): unknown {
   if (!isObject(value)) return value;
-  if ("text" in value && "opened" in value && "sections" in value) {
-    const { text, sections } = value as unknown as SectionedText;
+  if (isSectionedText(value)) {
+    const { text, sections } = value;
     return { text, sections: sections?.map(({ id, body }) => ({ id, body })) };
   }
   return Object.fromEntries(
@@ -93,7 +102,8 @@ function mergeWords(o: string[], m: string[], s: string[]): string[] | null {
  * - Fields merge each on their own, and so do the keys of an object that is
  *   named in `keyed`, such as custom field values. Any other object is one
  *   value: half of one person's amount and half of another's would be a
- *   value that nobody chose.
+ *   value that nobody chose. So is a text with its secret sections, whose
+ *   places are marked in the text.
  * - A list of rows with a `rowId` merges row by row.
  * - A list of words, such as tags, takes what each person added and removed.
  *   It conflicts only when both put its words in another order.
@@ -114,7 +124,9 @@ export function mergeEdits<T>(
   ): { merged: unknown; base: unknown } => {
     if (same(m, o) || same(m, s)) return { merged: s, base: s };
     if (same(s, o)) return { merged: m, base: s };
-    const byKey = path.length === 0 || keyed.includes(path.join("."));
+    const byKey =
+      (path.length === 0 && !isSectionedText(o)) ||
+      keyed.includes(path.join("."));
     if (byKey && isObject(o) && isObject(m) && isObject(s))
       return mergeKeys(path, o, m, s);
     if (isRows(o) && isRows(m) && isRows(s)) return mergeRows(path, o, m, s);

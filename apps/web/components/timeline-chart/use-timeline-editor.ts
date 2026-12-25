@@ -280,6 +280,10 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             resolve();
           } catch (err) {
             pending.current.delete(eventId);
+            // The page shows the change as saved, and the reload can fail too.
+            // A form would then find nothing left to save.
+            const unchanged = stored.current.get(eventId);
+            if (unchanged) latest.current.onSaved(unchanged);
             // A form merges with what the page shows, so that comes first.
             await latest.current.onReload();
             reject(err);

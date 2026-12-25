@@ -189,11 +189,18 @@ export default function WriteScenePage() {
     setBaseHash(loaded.contentHash);
   }, []);
 
+  // What the page asked about a scene can arrive when it shows another one.
+  const openScene = useRef(params.sceneId);
+  useEffect(() => {
+    openScene.current = params.sceneId;
+  }, [params.sceneId]);
+
   const live = useLivePage({
     ...(scene && { record: { model: "Scene" as const, id: scene.id } }),
     shown: scene?.id === params.sceneId ? scene : null,
     load: loadScene,
     show: (loaded) => {
+      if (loaded.id !== openScene.current) return;
       setScene(loaded);
       // Typed text stays, and its save is refused: it was typed over the
       // text the scene had before.
@@ -283,6 +290,8 @@ export default function WriteScenePage() {
         method: "PATCH",
         body: JSON.stringify({ content: sent, baseContentHash: baseHash }),
       });
+      clearDraft(scene.id);
+      if (scene.id !== openScene.current) return true;
       setSavedText(sent);
       setBaseHash(updated.contentHash);
       setScene((prev) =>
@@ -297,9 +306,9 @@ export default function WriteScenePage() {
       );
       setSaveState({ kind: "idle" });
       setRecovered(null);
-      clearDraft(scene.id);
       return true;
     } catch (err) {
+      if (scene.id !== openScene.current) return false;
       setSaveState({
         kind: "error",
         message:
@@ -329,6 +338,7 @@ export default function WriteScenePage() {
   /** Loads what a save of the text written together may have changed. */
   const reloadText = useCallback(async () => {
     const loaded = await loadScene();
+    if (loaded.id !== openScene.current) return;
     showText(loaded);
     setScene((prev) =>
       prev?.id === loaded.id

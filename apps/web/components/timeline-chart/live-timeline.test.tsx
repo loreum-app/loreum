@@ -65,6 +65,8 @@ const project = {
 
 /** The event as the server has it, or null once it is deleted. */
 let stored: TimelineEvent | null;
+/** False while no request reaches the server. */
+let reachable = true;
 
 function sent() {
   return vi
@@ -75,7 +77,9 @@ function sent() {
 /** The chart over what the server has, with a button that loads it again. */
 function Timeline() {
   const [events, setEvents] = useState(stored ? [stored] : []);
-  const reload = async () => setEvents(stored ? [stored] : []);
+  const reload = async () => {
+    if (reachable) setEvents(stored ? [stored] : []);
+  };
   const editing = useTimelineEditor({
     projectId: "project-1",
     projectSlug: "reach",
@@ -153,6 +157,7 @@ beforeAll(() => {
 beforeEach(() => {
   window.localStorage.clear();
   stored = FOUNDING;
+  reachable = true;
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation((async (path: string) =>
     path.includes("/history?") ? { entries: [], total: 0 } : []) as typeof api);
@@ -161,6 +166,7 @@ beforeEach(() => {
     _path: string,
     init: RequestInit,
   ) => {
+    if (!reachable) throw new TypeError("Failed to fetch");
     const { expected, ...change } = JSON.parse(String(init.body)) as Record<
       string,
       unknown
@@ -192,6 +198,19 @@ describe("an event's card while a co-author changes the event", () => {
       name: "Saltmere founded",
       significance: "critical",
     });
+  });
+
+  it("sends the name again on the next Save after a connection failed", async () => {
+    renderTimeline();
+    await rename("Saltmere founded");
+    reachable = false;
+    await click("Save");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save");
+    reachable = true;
+
+    await click("Save");
+
+    expect(stored?.name).toBe("Saltmere founded");
   });
 
   it("asks which name to keep when both changed it", async () => {
