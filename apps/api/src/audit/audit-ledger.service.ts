@@ -1648,10 +1648,11 @@ export class AuditLedgerService {
           })
         ).entities.size;
         if (hidden !== project.hiddenRecordCount) {
-          await tx.project.update({
-            where: { id: projectId },
-            data: { hiddenRecordCount: hidden },
-          });
+          // In SQL, since a Prisma update would also set updatedAt. Saving
+          // a record doesn't change the project's updatedAt, and a change
+          // only when the record is hidden would tell a player, who reads
+          // updatedAt, that a save hid or revealed something.
+          await tx.$executeRaw`UPDATE projects SET "hiddenRecordCount" = ${hidden} WHERE id = ${projectId}`;
         }
       });
     } catch (err) {

@@ -1484,7 +1484,21 @@ describe("What players can derive (integration)", () => {
       ]);
     });
 
-    it("answer a start at an event past the cutoff as one at an event that doesn't exist", async () => {
+    const notesForAuthors = () =>
+      prisma.memberNote.findMany({
+        where: { projectId },
+        orderBy: { createdAt: "asc" },
+        select: { audience: true, authorUserId: true, title: true, body: true },
+      });
+    const playerName = async () => {
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: player.userId },
+        select: { name: true, username: true },
+      });
+      return user.name || user.username;
+    };
+
+    it("answer a start at an event past the cutoff as one at an event that doesn't exist, and tell the authors why", async () => {
       const { id } = await captain();
       const hidden = await prisma.timelineEvent.create({
         data: {
@@ -1501,7 +1515,10 @@ describe("What players can derive (integration)", () => {
         return [res.status, res.body.message];
       };
 
-      const refused = [400, "Choose a different name."];
+      const refused = [
+        400,
+        "That start or end can't be used for the name's period. Choose another date or event.",
+      ];
       expect(await startAt(hidden.id)).toEqual(refused);
       expect(await startAt("no-such-event")).toEqual(refused);
       const stored = await prisma.entityName.findUniqueOrThrow({
@@ -1511,14 +1528,98 @@ describe("What players can derive (integration)", () => {
         null,
         "1400-01-01",
       ]);
+      const note = {
+        audience: "GM",
+        authorUserId: null,
+        title: "Refused name period",
+        body: `${await playerName()} tried to change when an other name of Kael starts or ends. The date or event can't be used for that period, so Loreum refused it.`,
+      };
+      expect(await notesForAuthors()).toEqual([note, note]);
+    });
+
+    it("treat an end at an event that runs past the cutoff as one at an event without an end", async () => {
+      const [siege, feast] = await Promise.all([
+        prisma.timelineEvent.create({
+          data: {
+            projectId,
+            name: "Siege",
+            date: "1450-01-01",
+            endDate: "1650-01-01",
+            sortOrder: 1,
+          },
+        }),
+        prisma.timelineEvent.create({
+          data: { projectId, name: "Feast", date: "1450-01-01", sortOrder: 2 },
+        }),
+      ]);
+      const add = async (name: string, start: string, eventId: string) => {
+        const res = await as(player, "patch", world("/entities/kael")).send({
+          namesPatch: {
+            add: [{ name, start: { date: start }, end: { eventId } }],
+          },
+        });
+        return [res.status, res.body.message];
+      };
+
+      const refused = [
+        400,
+        "That start or end can't be used for the name's period. Choose another date or event.",
+      ];
+      expect(await add("Warden", "1470-01-01", siege.id)).toEqual(refused);
+      expect(await add("Warden", "1470-01-01", feast.id)).toEqual(refused);
+      expect(await add("Warden", "1400-01-01", siege.id)).toEqual([
+        200,
+        undefined,
+      ]);
+      expect(await add("Marshal", "1400-01-01", feast.id)).toEqual([
+        200,
+        undefined,
+      ]);
+      const kael = await as(player, "get", world("/entities/kael")).expect(200);
+      const endsOn1450 = {
+        eventId: null,
+        eventName: null,
+        eventDate: null,
+        date: "1450-01-01",
+        dateValue: null,
+      };
+      expect(
+        kael.body.names.map((name: { name: string; end: unknown }) => [
+          name.name,
+          name.end,
+        ]),
+      ).toEqual([
+        ["Warden", endsOn1450],
+        ["Marshal", endsOn1450],
+      ]);
+    });
+
+    it("keep a name linked to the event it ends at when a player sends the name back", async () => {
+      const feast = await prisma.timelineEvent.create({
+        data: { projectId, name: "Feast", date: "1450-01-01", sortOrder: 1 },
+      });
+      const { id } = await prisma.entityName.create({
+        data: {
+          entityId: kaelId,
+          name: "Steward",
+          slug: "steward",
+          position: 0,
+          endEventId: feast.id,
+        },
+      });
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({ names: [{ id, name: "Steward", end: { eventId: feast.id } }] })
+        .expect(200);
+
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      expect([stored.endEventId, stored.endDate]).toEqual([feast.id, null]);
     });
 
     it("tell the world's authors when a player's end for a name replaces one past the cutoff", async () => {
       const { id } = await captain();
-      const playerUser = await prisma.user.findUniqueOrThrow({
-        where: { id: player.userId },
-        select: { name: true, username: true },
-      });
 
       await as(player, "patch", world("/entities/kael"))
         .send({ namesPatch: { update: [{ id, end: { date: "1450-06-01" } }] } })
@@ -1527,19 +1628,86 @@ describe("What players can derive (integration)", () => {
       const stored = await prisma.entityName.findUniqueOrThrow({
         where: { id },
       });
-      const notes = await prisma.memberNote.findMany({
-        where: { projectId },
-        select: { audience: true, authorUserId: true, title: true, body: true },
-      });
       expect(stored.endDate).toBe("1450-06-01");
-      expect(notes).toEqual([
+      expect(await notesForAuthors()).toEqual([
         {
           audience: "GM",
           authorUserId: null,
-          title: "Name end replaced",
-          body: `${playerUser.name || playerUser.username} set a new end for other names of Kael: “Captain” (ended 1650-01-01). Each had an end after the story cutoff, which players can't see, and the new end replaced it. Set the end again if the old one should stand.`,
+          title: "Name end lost",
+          body: `${await playerName()} saved the other names of Kael, and the save took away these ends after the story cutoff, which players can't see: “Captain” ended 1650-01-01 (end replaced). Set each again if it should stand.`,
         },
       ]);
+    });
+
+    it("tell the world's authors when a player removes a name that ends past the cutoff", async () => {
+      const { id } = await captain();
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({ namesPatch: { remove: [id] } })
+        .expect(200);
+
+      expect(await notesForAuthors()).toEqual([
+        {
+          audience: "GM",
+          authorUserId: null,
+          title: "Name end lost",
+          body: `${await playerName()} saved the other names of Kael, and the save took away these ends after the story cutoff, which players can't see: “Captain” ended 1650-01-01 (name removed). Set each again if it should stand.`,
+        },
+      ]);
+    });
+
+    it("tell the world's authors when a player's list of names without ids drops an end past the cutoff", async () => {
+      await captain();
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({
+          names: [{ name: "Captain", start: { date: "1400-01-01" } }],
+        })
+        .expect(200);
+
+      const stored = await prisma.entityName.findMany({
+        where: { entityId: kaelId },
+        select: { name: true, startDate: true, endDate: true },
+      });
+      expect(stored).toEqual([
+        { name: "Captain", startDate: "1400-01-01", endDate: null },
+      ]);
+      expect(await notesForAuthors()).toEqual([
+        {
+          audience: "GM",
+          authorUserId: null,
+          title: "Name end lost",
+          body: `${await playerName()} saved the other names of Kael, and the save took away these ends after the story cutoff, which players can't see: “Captain” ended 1650-01-01 (end removed). Set each again if it should stand.`,
+        },
+      ]);
+    });
+
+    it("don't save a player's new end for a name when the note about the end it replaces can't be written", async () => {
+      const { id } = await captain();
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION refuse_member_note() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'notes are refused'; END $$ LANGUAGE plpgsql`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE TRIGGER refuse_member_note BEFORE INSERT ON member_notes FOR EACH ROW EXECUTE FUNCTION refuse_member_note()`,
+      );
+
+      try {
+        await as(player, "patch", world("/entities/kael"))
+          .send({
+            namesPatch: { update: [{ id, end: { date: "1450-06-01" } }] },
+          })
+          .expect(500);
+      } finally {
+        await prisma.$executeRawUnsafe(
+          `DROP TRIGGER refuse_member_note ON member_notes`,
+        );
+        await prisma.$executeRawUnsafe(`DROP FUNCTION refuse_member_note()`);
+      }
+
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(stored.endDate).toBe("1650-01-01");
     });
 
     it("show a player whole years where the cutoff falls inside a year", async () => {
@@ -1578,11 +1746,14 @@ describe("What players can derive (integration)", () => {
         const res = await as(session, "get", world("/timeline/eras")).expect(
           200,
         );
-        return res.body.map((era: { endDate: unknown }) => era.endDate);
+        return res.body.map((era: { endDate: unknown; ongoing?: unknown }) => [
+          era.endDate,
+          era.ongoing,
+        ]);
       };
 
-      expect(await eraEnds(player)).toEqual([1500]);
-      expect(await eraEnds(owner)).toEqual([1700]);
+      expect(await eraEnds(player)).toEqual([[1500, true]]);
+      expect(await eraEnds(owner)).toEqual([[1700, undefined]]);
     });
   });
 
@@ -1626,6 +1797,26 @@ describe("What players can derive (integration)", () => {
         "visibility",
       ]);
       expect(asOwner.body).toHaveProperty("hiddenRecordCount");
+    });
+
+    it("keep the same last-changed time when an author adds a secret record", async () => {
+      const read = () =>
+        prisma.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { updatedAt: true, hiddenRecordCount: true },
+        });
+      const before = await read();
+
+      await as(owner, "post", world("/entities"))
+        .send({ type: "CHARACTER", name: "Vessa", secret: true })
+        .expect(201);
+
+      const asPlayer = await as(player, "get", world("")).expect(200);
+      expect(await read()).toEqual({
+        updatedAt: before.updatedAt,
+        hiddenRecordCount: before.hiddenRecordCount + 1,
+      });
+      expect(asPlayer.body.updatedAt).toBe(before.updatedAt.toISOString());
     });
   });
 

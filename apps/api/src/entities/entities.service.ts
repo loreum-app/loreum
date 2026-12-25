@@ -15,7 +15,10 @@ import {
 import { EntityType, Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
-import { assertTextsAsShown } from "../world-access/player-edits";
+import {
+  assertTextsAsShown,
+  noteHiddenEndsLost,
+} from "../world-access/player-edits";
 import { secretFlag } from "../world-access/record-secrets";
 import {
   writeKnowledge,
@@ -26,7 +29,7 @@ import {
   AuditLedgerService,
   type LedgerWriter,
 } from "../audit/audit-ledger.service";
-import { AuditContext } from "../audit/audit.types";
+import { actorUserId, AuditContext } from "../audit/audit.types";
 import { Tx } from "../audit/record-snapshot";
 import { resolveTagNames } from "../tags/tag-names";
 import {
@@ -1229,6 +1232,7 @@ export class EntitiesService {
         slug,
         dto,
         writer,
+        audit,
       );
       return this.hubView(
         tx,
@@ -1292,6 +1296,7 @@ export class EntitiesService {
             slug,
             changes,
             Visibility.all(),
+            audit,
           );
           const oldGender = previous.character?.gender ?? null;
           // Checked first: a list built from another gender would otherwise
@@ -1343,6 +1348,7 @@ export class EntitiesService {
     slug: string,
     changes: EntityChanges,
     writer: Visibility,
+    audit: AuditContext | undefined,
   ) {
     const dto = await this.withItemTypeId(tx, projectId, changes);
     const { id } = await this.findBySlug(projectId, slug, tx);
@@ -1481,7 +1487,15 @@ export class EntitiesService {
         name: entity.name,
       });
     }
-    if (names !== undefined) await writeNames(tx, entity.id, names);
+    if (names !== undefined) {
+      await writeNames(tx, entity.id, names);
+      await noteHiddenEndsLost(tx, writer, {
+        projectId,
+        character: entity,
+        before: entity.names,
+        playerUserId: audit ? actorUserId(audit) : null,
+      });
+    }
     if (statuses !== undefined) {
       await writeStatuses(tx, entity.id, statuses);
     }

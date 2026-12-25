@@ -176,7 +176,7 @@ export function registerTimelineTools(
     {
       title: "List eras",
       description:
-        "Named periods of the world's history (e.g. 'Age of Kings') with their numeric start/end positions.",
+        "Named periods of the world's history (e.g. 'Age of Kings') with their numeric start/end positions. An era with ongoing: true hasn't ended: its endDate is only as far as the story is shown to you.",
       access: "read",
       input: z.object({}),
     },

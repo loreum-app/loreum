@@ -1305,8 +1305,10 @@ export class Visibility {
       }
       // An era's end is a position the workspace draws its band to, so one
       // that runs past the cutoff ends where the reader's timeline does.
+      // `ongoing` tells a client that the era hasn't ended there.
       if (hidden.openEras.has(id) && typeof node.endDate === "number") {
         out.endDate = reachUpTo(hidden);
+        out.ongoing = true;
       }
       // The API's shape of a name or relationship. The events and eras of
       // maps have an `end` too, which already stops at the cutoff.
