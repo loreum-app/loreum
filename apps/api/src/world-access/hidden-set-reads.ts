@@ -84,6 +84,7 @@ export const HIDDEN_SET_READS = {
     "id",
     "kind",
     "label",
+    "meaning",
     "projectId",
     "secret",
     "sourceEntity",

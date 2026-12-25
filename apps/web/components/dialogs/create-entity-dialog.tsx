@@ -12,7 +12,7 @@ import type {
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
 import { useCustomTypes } from "@/lib/custom-types-context";
-import { useSpeciesLinkField } from "@/lib/species";
+import { useSpeciesLinkField } from "@/lib/use-species-link-field";
 import { singularTypeName } from "@/lib/type-noun";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { EMPTY_SECTIONED_TEXT, sectionsToCreate } from "@/lib/text-sections";

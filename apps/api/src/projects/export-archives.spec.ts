@@ -390,7 +390,6 @@ describe("Markdown and game data exports (integration)", () => {
         ["Outcomes", 4],
         ["Facts", 5],
         ["Records", 3],
-        ["RecordLinks", 0],
         ["Sheet_Characters", 2],
         ["Sheet_Creatures", 1],
         ["Sheet_Creatures_Attacks", 1],

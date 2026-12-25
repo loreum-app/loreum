@@ -50,6 +50,7 @@ import {
   optionLabel,
 } from "@/lib/entity-options";
 import { decodeRouteParams } from "@/lib/route-params";
+import { showsSpeciesText } from "@/lib/species";
 import { namePeriod } from "@/lib/entity-names";
 import type { TimelineConfig } from "@/lib/timeline-dates";
 
@@ -215,10 +216,13 @@ export default async function EntityArticlePage({ params }: Props) {
   // The API sends null while the world doesn't use pronouns.
   push("Pronouns", entity.character?.pronouns);
   push("Role", optionLabel(CHARACTER_ROLE_OPTIONS, entity.character?.role));
-  push(
-    "Species",
-    optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
-  );
+  // A linked species is a row of the custom fields.
+  if (showsSpeciesText(entity.fieldSchema, entity.character)) {
+    push(
+      "Species",
+      optionLabel(CHARACTER_SPECIES_OPTIONS, entity.character?.species),
+    );
+  }
   push("Age", entity.character?.age);
   if (entity.statuses.length > 0) {
     builtIn.push({
