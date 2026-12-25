@@ -1308,11 +1308,6 @@ async function captureDependents(
 }
 
 /**
- * Serialises writes and undos on one record for the rest of the transaction.
- * Without it, an undo can pass its "changed since?" check while an edit is in
- * flight and then overwrite that edit once it commits.
- */
-/**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
  * rewrite each other's references queue instead of deadlocking. The wait is
@@ -1339,9 +1334,26 @@ function renameLockKey(projectId: string): string {
   return `rename:${projectId}`;
 }
 
+/**
+ * Serialises writes and undos on one record for the rest of the transaction.
+ * Without it, an undo can pass its "changed since?" check while an edit is in
+ * flight and then overwrite that edit once it commits.
+ *
+ * It takes a shared lock on the record's world first, which other writes in
+ * the world share. A change to very many records can then hold the world alone
+ * instead of locking each record: it waits for the writes in flight, and later
+ * ones wait for it. Two releases serve writes during a deploy, so this one
+ * takes the shared lock before any release holds a world alone.
+ */
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
-  const key = `${ref.model}:${ref.projectId}:${ref.targetId}`;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  const world = `world:${ref.projectId}`;
+  const record = `${ref.model}:${ref.projectId}:${ref.targetId}`;
+  await tx.$executeRaw`
+    SELECT CASE WHEN at = 1
+      THEN pg_advisory_xact_lock_shared(hashtext(key))
+      ELSE pg_advisory_xact_lock(hashtext(key))
+    END
+    FROM unnest(${[world, record]}::text[]) WITH ORDINALITY AS named (key, at)`;
 }
 
 // ── Labels ────────────────────────────────────────────────────────────────
