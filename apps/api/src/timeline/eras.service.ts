@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { inRewriteBatches } from "../prisma/batches";
+import { updateRows } from "../prisma/update-rows";
 import { secretFlag } from "../world-access/record-secrets";
 import { writeKnowledge } from "../knowledge/knowledge-writes";
 import { AppConfig } from "../config/app.config";
@@ -13,7 +15,7 @@ import {
   AuditLedgerService,
   compareLockOrder,
 } from "../audit/audit-ledger.service";
-import { lockRecord, RecordSnapshot, Tx } from "../audit/record-snapshot";
+import { lockRecords, Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEraDto } from "./dto/create-era.dto";
 import { UpdateEraDto } from "./dto/update-era.dto";
@@ -156,18 +158,21 @@ export class ErasService {
       // The delete clears these events' era, so lock them first, before the
       // era (see compareLockOrder). An event that joins the era meanwhile
       // waits on the era's lock and then finds the era gone.
-      for (const event of [...era.timelineEvents].sort((a, b) =>
-        compareLockOrder(
-          { targetModel: "TimelineEvent", targetId: a.id },
-          { targetModel: "TimelineEvent", targetId: b.id },
-        ),
-      )) {
-        await lockRecord(tx, {
-          projectId,
-          model: "TimelineEvent",
-          targetId: event.id,
-        });
-      }
+      await lockRecords(
+        tx,
+        era.timelineEvents
+          .map((event) => ({
+            projectId,
+            model: "TimelineEvent" as const,
+            targetId: event.id,
+          }))
+          .sort((a, b) =>
+            compareLockOrder(
+              { targetModel: a.model, targetId: a.targetId },
+              { targetModel: b.model, targetId: b.targetId },
+            ),
+          ),
+      );
       const before = await ledger.capture(projectId, "Era", era.id, "delete");
 
       await tx.era.delete({ where: { id: era.id } });
@@ -211,23 +216,16 @@ export class ErasService {
       assertShiftUnit(mode, dto);
 
       const era = await this.findBySlug(projectId, slug, tx);
-      // Events are locked before their era (see compareLockOrder).
-      const eventsBefore = new Map<string, RecordSnapshot | null>();
-      const eventIds = era.timelineEvents
-        .map((e) => ({ targetModel: "TimelineEvent", targetId: e.id }))
-        .sort(compareLockOrder)
-        .map((ref) => ref.targetId);
-      for (const id of eventIds) {
-        eventsBefore.set(
-          id,
-          await ledger.capture(projectId, "TimelineEvent", id, "update"),
-        );
-      }
-      const eraBefore = await ledger.capture(
-        projectId,
-        "Era",
-        era.id,
-        "update",
+      const targets = era.timelineEvents.map((event) => ({
+        model: "TimelineEvent" as const,
+        targetId: event.id,
+      }));
+      const [eraBefore, ...snapshots] = await ledger.captureAll(projectId, [
+        { model: "Era", targetId: era.id },
+        ...targets,
+      ]);
+      const eventsBefore = new Map(
+        targets.map(({ targetId }, index) => [targetId, snapshots[index]!]),
       );
 
       const [current, events] = await Promise.all([
@@ -272,21 +270,28 @@ export class ErasService {
         opensOperation: true,
       });
 
-      for (const event of events) {
+      const moves = events.flatMap(({ id, ...event }) => {
         const dates = shiftEventDates(
           event,
           dto.amount,
           dto.unit,
           calendarLabels(project),
         );
-        if (!dates) continue;
-        await tx.timelineEvent.update({ where: { id: event.id }, data: dates });
-        await ledger.record({
+        return dates ? [{ key: id, values: { ...dates } }] : [];
+      });
+      await updateRows(
+        tx,
+        { table: "timeline_events", keyColumn: "id", hasUpdatedAt: false },
+        moves,
+      );
+      for (const batch of inRewriteBatches(moves)) {
+        await ledger.recordAll({
           projectId,
-          operation: "UPDATE",
-          model: "TimelineEvent",
-          targetId: event.id,
-          before: eventsBefore.get(event.id),
+          targets: batch.map(({ key }) => ({
+            model: "TimelineEvent",
+            targetId: key,
+          })),
+          before: batch.map(({ key }) => eventsBefore.get(key) ?? null),
           operationId,
         });
       }

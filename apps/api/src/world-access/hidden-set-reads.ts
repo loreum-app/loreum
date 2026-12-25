@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
+import { inBatches } from "../prisma/batches";
 
 /**
  * Every model and field that what the public may not see is computed from
@@ -144,20 +145,24 @@ function delegate(db: Tx, model: string) {
 }
 
 /**
- * The rows of read models that belong to a record: its own row, and rows
- * of models that point to it with a "<model>Id" field (an entity's other
+ * The rows of read models that belong to records of one model: their own
+ * rows, and rows of models that point to them with a "<model>Id" field (an entity's other
  * names and status changes), each with only the fields the hidden set
  * reads. Derived from HIDDEN_SET_READS, so a new read is compared too.
  */
-async function readRowsOf(db: Tx, model: string, id: string): Promise<string> {
+async function readRowsOf(
+  db: Tx,
+  model: string,
+  ids: string[],
+): Promise<string> {
   const reads: [string, object][] = [];
   if (model in HIDDEN_SET_READS) {
-    reads.push([model, { id }]);
+    reads.push([model, { id: { in: ids } }]);
   }
   const foreignKey = `${model[0]!.toLowerCase()}${model.slice(1)}Id`;
   for (const other of Object.keys(HIDDEN_SET_READS) as ReadModel[]) {
     if (other !== model && readStoredFields(other).includes(foreignKey)) {
-      reads.push([other, { [foreignKey]: id }]);
+      reads.push([other, { [foreignKey]: { in: ids } }]);
     }
   }
   const rows = await Promise.all(
@@ -194,16 +199,24 @@ export async function changesWhatIsHidden(
     operation: string;
   }[],
 ): Promise<boolean> {
-  for (const entry of entries) {
-    if (entry.operation !== "UPDATE") {
-      if (entry.targetModel in HIDDEN_SET_READS) return true;
+  const updated = new Map<string, Set<string>>();
+  for (const { operation, targetModel, targetId } of entries) {
+    if (operation !== "UPDATE") {
+      if (targetModel in HIDDEN_SET_READS) return true;
       continue;
     }
-    const [before, after] = await Promise.all([
-      readRowsOf(committed, entry.targetModel, entry.targetId),
-      readRowsOf(tx, entry.targetModel, entry.targetId),
-    ]);
-    if (before !== after) return true;
+    const ids = updated.get(targetModel);
+    if (ids) ids.add(targetId);
+    else updated.set(targetModel, new Set([targetId]));
+  }
+  for (const [model, all] of updated) {
+    for (const ids of inBatches([...all])) {
+      const [before, after] = await Promise.all([
+        readRowsOf(committed, model, ids),
+        readRowsOf(tx, model, ids),
+      ]);
+      if (before !== after) return true;
+    }
   }
   return false;
 }

@@ -23,7 +23,7 @@ import {
 } from "../audit/audit-ledger.service";
 import type { AuditContext } from "../audit/audit.types";
 import {
-  lockRecord,
+  lockRecords,
   type RecordSnapshot,
   type Tx,
 } from "../audit/record-snapshot";
@@ -38,16 +38,16 @@ import {
 import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import { EntityTypesService } from "../entity-types/entity-types.service";
 import { withoutMarkers } from "../sections/section-text";
+import { inRewriteBatches } from "../prisma/batches";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   interpret,
   loadPrefixes,
   parentheticalAlias,
-  readSourceTexts,
   resolveTargets,
-  writeSourceTexts,
   type SourceModel,
 } from "../references/reference-index";
+import { rewriteSources } from "../references/reference-rewrite";
 import { Visibility } from "../world-access/visibility";
 import { QUEST_FIELD_LIMITS } from "./field-limits";
 import { assertWorldHasQuests } from "./linked-records";
@@ -253,18 +253,21 @@ export class QuestImportService {
               { targetModel: b.model, targetId: b.id },
             ),
           );
-        for (const record of waiting) {
-          const { model, id } = record;
-          if (changing.has(keyOf(record))) {
-            before.set(
-              keyOf(record),
-              await ledger.capture(projectId, model, id, "update"),
-            );
-          } else {
-            await lockRecord(tx, { projectId, model, targetId: id });
-          }
-          locked.add(keyOf(record));
-        }
+        await lockRecords(
+          tx,
+          waiting.map((record) => ({ projectId, ...targetOf(record) })),
+        );
+        const updating = waiting.filter((record) =>
+          changing.has(keyOf(record)),
+        );
+        const snapshots = await ledger.captureAll(
+          projectId,
+          updating.map(targetOf),
+        );
+        updating.forEach((record, index) => {
+          before.set(keyOf(record), snapshots[index]!);
+        });
+        for (const record of waiting) locked.add(keyOf(record));
         // No record can be given the old type from here on: that writes a
         // foreign key to this row.
         await tx.$queryRaw`SELECT 1 FROM "item_types" WHERE "id" = ${plan.type.id} FOR UPDATE`;
@@ -272,7 +275,7 @@ export class QuestImportService {
       };
       let plan = await planned();
       while (await lock(plan)) plan = await planned();
-      const updated = (record: LedgerTarget) =>
+      const updated = (record: MovedTarget) =>
         ledger.record({
           projectId,
           operation: "UPDATE",
@@ -295,10 +298,19 @@ export class QuestImportService {
         );
         await updated(owner);
       }
-      for (const record of plan.changed) {
-        await rewriteLinks(tx, record, plan.targets);
-        await rewriteValues(tx, record, plan.type.id, quests);
-        await updated(record);
+      for (const batch of inRewriteBatches(plan.changed)) {
+        await rewriteSources(tx, batch, (_record, _field, text) =>
+          rewriteText(text, plan.targets),
+        );
+        for (const record of batch) {
+          await rewriteValues(tx, record, plan.type.id, quests);
+        }
+        await ledger.recordAll({
+          projectId,
+          targets: batch.map(targetOf),
+          before: batch.map((record) => before.get(keyOf(record)) ?? null),
+          operationId: undefined,
+        });
       }
       await this.entityTypes.delete(
         projectId,
@@ -311,12 +323,13 @@ export class QuestImportService {
   }
 }
 
-interface LedgerTarget {
+interface MovedTarget {
   model: SourceModel | FieldOwner["model"];
   id: string;
 }
 
-const keyOf = ({ model, id }: LedgerTarget) => `${model}:${id}`;
+const keyOf = ({ model, id }: MovedTarget) => `${model}:${id}`;
+const targetOf = ({ model, id }: MovedTarget) => ({ model, targetId: id });
 
 function report(
   plan: ImportPlan,
@@ -895,20 +908,4 @@ function rewriteText(
       ? `${rewrite.target}|${rewrite.label}`
       : rewrite.target;
   });
-}
-
-async function rewriteLinks(
-  db: Tx,
-  record: ChangedRecord,
-  targets: ReadonlyMap<string, LinkRewrite>,
-): Promise<void> {
-  const texts = (await readSourceTexts(db, record.model, record.id)) ?? [];
-  const changed: Record<string, string> = {};
-  for (const { field, text } of texts) {
-    const next = rewriteText(text, targets);
-    if (next !== text) changed[field] = next;
-  }
-  if (Object.keys(changed).length) {
-    await writeSourceTexts(db, record.model, record.id, changed);
-  }
 }

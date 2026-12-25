@@ -9,6 +9,7 @@
 ### Fixes
 
 - Deleting a type together with its records works for types with many records, and so does undoing it.
+- Renaming a record that a great many texts link to works, and so does undoing it.
 
 ## [0.16.3] - 2026-12-24
 

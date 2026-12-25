@@ -317,6 +317,13 @@ export async function typeWithRecords(
         characterId: creature(n),
         loreArticleId: "anarticle",
       },
+      {
+        id: `knowsnext${n}`,
+        projectId,
+        audience: "CHARACTER" as const,
+        characterId: creature(n),
+        entityId: creature(numbers[(Number(n) + 1) % count]!),
+      },
     ]).flat(),
   });
   return { id: type.id, slug: type.slug };

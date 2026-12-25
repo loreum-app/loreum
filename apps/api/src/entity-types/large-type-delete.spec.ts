@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import pg from "pg";
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
 import type { TestingModule } from "@nestjs/testing";
@@ -10,6 +9,8 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
+import { queriesOfWrite } from "../test/count-queries";
+import { storedRows } from "../test/stored-rows";
 import { typeWithRecords } from "../test/type-with-records";
 
 describe("Deleting a type together with its records (integration)", () => {
@@ -78,34 +79,9 @@ describe("Deleting a type together with its records (integration)", () => {
     };
   }
 
-  /**
-   * The rows of every table of the world but the history, without what a restored row gets
-   * anew: when it was saved, and the ids in the index of links.
-   */
-  async function storedRows(): Promise<Record<string, string[]>> {
-    const tables = await prisma.$queryRaw<{ name: string }[]>`
-      SELECT tablename AS name FROM pg_tables
-      WHERE schemaname = 'public'
-        AND tablename NOT IN ('_prisma_migrations', 'ledger_entries',
-          'notifications', 'users', 'sessions')
-      ORDER BY 1`;
-    const stored: Record<string, string[]> = {};
-    for (const { name } of tables) {
-      const anew =
-        name === "content_references" ? "{id,createdAt}" : "{updatedAt}";
-      const rows = await prisma.$queryRawUnsafe<{ row: string }[]>(
-        `SELECT (to_jsonb(t) - $1::text[])::text AS row FROM "${name}" t
-         ORDER BY 1`,
-        anew,
-      );
-      if (rows.length) stored[name] = rows.map(({ row }) => row);
-    }
-    return stored;
-  }
-
   it("records one history entry, and its undo brings back every row and link", async () => {
     const { projectId, recordIds, deleteType, undo } = await world(4);
-    const before = await storedRows();
+    const before = await storedRows(prisma);
 
     await deleteType();
 
@@ -126,7 +102,7 @@ describe("Deleting a type together with its records (integration)", () => {
 
     await undo();
 
-    expect(await storedRows()).toEqual(before);
+    expect(await storedRows(prisma)).toEqual(before);
   });
 
   it("sends as many queries for forty records as for four, and so does its undo", async () => {
@@ -146,33 +122,3 @@ describe("Deleting a type together with its records (integration)", () => {
     });
   });
 });
-
-/** How many queries the transaction that writes a history entry sends. */
-async function queriesOfWrite(write: () => Promise<unknown>): Promise<number> {
-  const send = pg.Client.prototype.query;
-  const open = new Map<pg.Client, string[]>();
-  let found: string[] = [];
-  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
-    const [query] = args as [string | { text: string }];
-    const text = typeof query === "string" ? query : query.text;
-    if (/^BEGIN/i.test(text)) open.set(this, []);
-    open.get(this)?.push(text);
-    if (/^COMMIT/i.test(text)) {
-      const sent = open.get(this) ?? [];
-      if (
-        sent.some((sql) => /^INSERT INTO "public"."ledger_entries"/.test(sql))
-      ) {
-        found = sent;
-      }
-      open.delete(this);
-    }
-    return Reflect.apply(send, this, args) as unknown;
-  } as typeof send;
-  try {
-    await write();
-  } finally {
-    pg.Client.prototype.query = send;
-  }
-  expect(found.length).toBeGreaterThan(0);
-  return found.length;
-}

@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { inBatches } from "../prisma/batches";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
@@ -206,11 +207,12 @@ export class EntityTypesService {
       sceneAppearances,
       tagLinks,
     ] = await Promise.all([
+      // Prisma splits one long list over several queries, but not two.
       this.prisma.relationship.count({
         where: {
           OR: [
-            { sourceEntityId: { in: entityIds } },
-            { targetEntityId: { in: entityIds } },
+            { sourceEntity: { item: { itemTypeId: itemType.id } } },
+            { targetEntity: { item: { itemTypeId: itemType.id } } },
           ],
         },
       }),
@@ -312,7 +314,9 @@ export class EntityTypesService {
           before.pointers = before.pointers.filter((p) => p.table !== "item");
         }
         await ledger.captureDeletedWith(before, projectId, entityIds);
-        await tx.entity.deleteMany({ where: { id: { in: entityIds } } });
+        for (const ids of inBatches(entityIds)) {
+          await tx.entity.deleteMany({ where: { id: { in: ids } } });
+        }
       }
 
       await tx.itemType.delete({ where: { id: itemType.id } });
