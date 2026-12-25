@@ -48,7 +48,7 @@ The link fields are ordinary custom fields of characters, with the keys `species
 
 Without the link field, or while the link is empty, the text works as before.
 
-When adding Species, an author can turn the species already written on characters into records. Characters with the same word, ignoring case, get the same record. A record that Loreum makes is secret when the public can't see any character that has it. At most 500 characters are linked at a time.
+When adding Species, an author can turn the species already written on characters into records. Characters with the same word, ignoring case, get the same record. A record that Loreum makes is secret when the public can't see any character that has it. At most 200 characters are linked at a time.
 
 ## What needs what
 

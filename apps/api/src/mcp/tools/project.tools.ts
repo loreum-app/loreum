@@ -232,7 +232,7 @@ export function registerProjectWriteTools(
     "add_ready_made_types",
     {
       description:
-        "Add ready-made types (see get_ready_made_types) with their fields and the links between them. Species and cultures also give characters a link field. A type the world has already is left as it is. linkSpecies turns the species written as text on characters into species records and links them, up to 500 characters at a time; remainingCharacters says how many are left. To say what needs what between their entities, such as a spell that needs another, use relationships with a meaning.",
+        "Add ready-made types (see get_ready_made_types) with their fields and the links between them. Species and cultures also give characters a link field. A type the world has already is left as it is. linkSpecies turns the species written as text on characters into species records and links them, up to 200 characters at a time; remainingCharacters says how many are left. To say what needs what between their entities, such as a spell that needs another, use relationships with a meaning.",
       input: z.object({
         types: z.array(z.enum(READY_MADE_TYPES)).describe("The types to add"),
         linkSpecies: z.boolean().optional(),

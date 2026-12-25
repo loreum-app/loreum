@@ -796,7 +796,7 @@ For the owner and Authors/GMs. `types` has each type's `key`, `name`, `descripti
 | `types`       | string[] | yes      | The keys to add. One that the world has is left as it is                                 |
 | `linkSpecies` | boolean  | no       | Makes a species record from each species written as text, and links the characters to it |
 
-Adding `species` or `culture` also gives characters a link field with that key. A link between two ready-made types is added once the world has both. `linkSpecies` needs the world to have `species`, and links up to 500 characters in one request. A species that the public wiki shows on no character becomes a secret record.
+Adding `species` or `culture` also gives characters a link field with that key. A link between two ready-made types is added once the world has both. `linkSpecies` needs the world to have `species`, and links up to 200 characters in one request. A species that the public wiki shows on no character becomes a secret record.
 
 **Response:** 201 with `types` (`key`, `id`, `name`, and `slug` of each one asked for), `linkedCharacters`, `remainingCharacters`, and `historyEntryId`, whose undo reverses the whole request.
 

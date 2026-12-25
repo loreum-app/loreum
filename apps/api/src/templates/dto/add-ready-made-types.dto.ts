@@ -26,7 +26,7 @@ export class AddReadyMadeTypesDto implements AddReadyMadeTypesRequest {
 
   @ApiPropertyOptional({
     description:
-      "Turns the species written on characters into records and links them, for up to 500 characters at a time. The world needs the species type, or gets it with this request.",
+      "Turns the species written on characters into records and links them, for up to 200 characters at a time. The world needs the species type, or gets it with this request.",
   })
   @IsOptional()
   @IsBoolean()

@@ -18,7 +18,7 @@ export type ReadyMadeType = (typeof READY_MADE_TYPES)[number];
 export const SPECIES_FIELD_KEY = "species";
 
 /** How many characters one request can link to species records. */
-export const MAX_LINKED_SPECIES = 500;
+export const MAX_LINKED_SPECIES = 200;
 
 /** A field as a ready-made type defines it; links can name another one. */
 export type ReadyMadeField = Omit<TemplateField, "refersTo"> & {
