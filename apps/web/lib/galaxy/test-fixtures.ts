@@ -144,6 +144,7 @@ function relationship(
 ): GalaxyRelationship {
   return {
     secret: false,
+    meaning: null,
     bidirectional: false,
     description: null,
     sourceAge: null,

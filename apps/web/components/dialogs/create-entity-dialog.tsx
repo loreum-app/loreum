@@ -12,6 +12,8 @@ import type {
 import { FieldInput } from "@/components/fields/field-input";
 import { useEntityOptions } from "@/components/fields/use-entity-options";
 import { useCustomTypes } from "@/lib/custom-types-context";
+import { useSpeciesLinkField } from "@/lib/species";
+import { singularTypeName } from "@/lib/type-noun";
 import { useDialogCloseGuard } from "@/lib/unsaved-changes";
 import { EMPTY_SECTIONED_TEXT, sectionsToCreate } from "@/lib/text-sections";
 import {
@@ -105,7 +107,7 @@ export function CreateEntityDialog({
   // "New starship" for a Starships type, matching its list page's button.
   const noun =
     type === "ITEM" && customType
-      ? customType.name.toLowerCase().replace(/s$/, "")
+      ? singularTypeName(customType.name)
       : defaultType
         ? (ENTITY_TYPES.find(
             (t) => t.value === defaultType,
@@ -114,9 +116,16 @@ export function CreateEntityDialog({
   const typeFields =
     type === "ITEM" && itemTypeId ? orderFieldsBySection(itemFieldSchema) : [];
   const [itemValues, setItemValues] = useState<FieldValues>({});
+  // A world with ready-made species links a character to a record.
+  const speciesField = useSpeciesLinkField(
+    projectSlug,
+    open && type === "CHARACTER",
+  );
+  const [speciesId, setSpeciesId] = useState<unknown>(null);
+  const linkFields = speciesField ? [speciesField] : NO_FIELDS;
   const { entities: entityOptions } = useEntityOptions(
     projectSlug,
-    open ? typeFields : NO_FIELDS,
+    !open ? NO_FIELDS : type === "CHARACTER" ? linkFields : typeFields,
   );
   const requiredFields = typeFields.filter((f) => f.required);
   const optionalFields = typeFields.filter((f) => !f.required);
@@ -148,6 +157,7 @@ export function CreateEntityDialog({
     setName(initialName ?? "");
     setSummary("");
     setCharSpecies("");
+    setSpeciesId(null);
     setCharAge("");
     setCharRole("");
     setLocRegion("");
@@ -181,6 +191,7 @@ export function CreateEntityDialog({
       orgTerritory,
       orgIdeology,
     ].some((value) => value !== "") ||
+    !isEmptyFieldValue(speciesId) ||
     Object.values(itemValues).some((value) => !isEmptyFieldValue(value));
   const guardedOpenChange = useDialogCloseGuard(
     open,
@@ -218,7 +229,11 @@ export function CreateEntityDialog({
 
     if (type === "CHARACTER") {
       body.character = {
-        species: charSpecies || undefined,
+        ...(speciesField
+          ? !isEmptyFieldValue(speciesId) && {
+              customFields: { [speciesField.key]: speciesId },
+            }
+          : { species: charSpecies || undefined }),
         age: charAge.trim() || undefined,
         role: charRole || undefined,
       };
@@ -401,15 +416,27 @@ export function CreateEntityDialog({
             {type === "CHARACTER" && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
-                  <Label htmlFor="new-entity-species">Species</Label>
-                  <SuggestedValuePicker
-                    id="new-entity-species"
-                    label="Species"
-                    options={CHARACTER_SPECIES_OPTIONS}
-                    value={charSpecies}
-                    onValueChange={setCharSpecies}
-                    placeholder="Species"
-                  />
+                  {speciesField ? (
+                    <FieldInput
+                      field={speciesField}
+                      value={speciesId}
+                      entities={entityOptions}
+                      idPrefix="new-entity"
+                      onChange={setSpeciesId}
+                    />
+                  ) : (
+                    <>
+                      <Label htmlFor="new-entity-species">Species</Label>
+                      <SuggestedValuePicker
+                        id="new-entity-species"
+                        label="Species"
+                        options={CHARACTER_SPECIES_OPTIONS}
+                        value={charSpecies}
+                        onValueChange={setCharSpecies}
+                        placeholder="Species"
+                      />
+                    </>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <Label>Age</Label>

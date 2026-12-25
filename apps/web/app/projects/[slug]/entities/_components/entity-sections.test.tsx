@@ -500,6 +500,7 @@ function hubRelationship(
     secret: false,
     projectId: "project-1",
     kind: "general",
+    meaning: null,
     targetLabel: null,
     bidirectional: false,
     description: null,

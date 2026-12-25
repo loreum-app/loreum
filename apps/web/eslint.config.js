@@ -6,7 +6,7 @@ const layoutMessage =
   "d3-force-3d loads only inside lib/galaxy/force-layout.ts, which the layout worker runs and the map imports on demand.";
 
 const flowMessage =
-  "@xyflow/react loads only inside components/quests/canvas, through the quest editor's dynamic import.";
+  "@xyflow/react loads only inside components/quests/canvas and components/relationships/chart, through a dynamic import.";
 
 /** @type {import("eslint").Linter.Config[]} */
 export default [
@@ -60,7 +60,7 @@ export default [
     },
   },
   {
-    files: ["components/quests/canvas/**"],
+    files: ["components/quests/canvas/**", "components/relationships/chart/**"],
     rules: {
       "no-restricted-imports": [
         "error",

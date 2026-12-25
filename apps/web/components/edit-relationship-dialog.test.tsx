@@ -33,6 +33,7 @@ const MENTOR: Relationship = {
   sourceEntityId: "e-1",
   targetEntityId: "e-2",
   kind: "general",
+  meaning: null,
   label: "Mentor",
   targetLabel: null,
   description: null,

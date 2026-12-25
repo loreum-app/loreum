@@ -8,7 +8,7 @@ import {
   type EdgeProps,
 } from "@xyflow/react";
 
-export type PathEdgeType = Edge<{ open: boolean }, "path">;
+export type PathEdgeType = Edge<{ open: boolean; dashed?: boolean }, "path">;
 
 const ARROW = 7;
 
@@ -38,7 +38,11 @@ export const PathEdge = memo(function PathEdge({
       <BaseEdge
         path={path}
         interactionWidth={20}
-        style={{ stroke: color, strokeWidth: highlighted ? 2 : 1.5 }}
+        style={{
+          stroke: color,
+          strokeWidth: highlighted ? 2 : 1.5,
+          strokeDasharray: data?.dashed ? "6 5" : undefined,
+        }}
       />
       <path
         d={`M ${targetX - ARROW} ${targetY - 4} L ${targetX} ${targetY} L ${targetX - ARROW} ${targetY + 4} Z`}

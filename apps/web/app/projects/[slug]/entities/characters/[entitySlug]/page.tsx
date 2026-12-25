@@ -13,6 +13,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { clearRecordDrafts } from "@/lib/drafts";
 import type { FieldValues } from "@/lib/field-values";
+import { showsSpeciesText } from "@/lib/species";
 import {
   FactsPanel,
   RelationshipsSection,
@@ -35,6 +36,7 @@ import { NamesSection } from "@/components/workspace/names-section";
 import { StatusSection } from "@/components/workspace/status-section";
 import { GenderSection } from "@/components/workspace/gender-section";
 import { sectionDraftKey } from "@/components/workspace/section-edit";
+import { SPECIES_FIELD_KEY } from "@loreum/types";
 import type {
   SecretSection,
   EntityName,
@@ -331,7 +333,14 @@ export default function CharacterDetailPage() {
                 />
                 <FactsPanel
                   label="Dossier"
-                  fields={CHARACTER_FIELDS}
+                  fields={CHARACTER_FIELDS.filter(
+                    (field) =>
+                      field.key !== SPECIES_FIELD_KEY ||
+                      showsSpeciesText(
+                        customFieldParts.schema,
+                        entity.character,
+                      ),
+                  )}
                   values={{
                     species: entity.character?.species,
                     age: entity.character?.age,

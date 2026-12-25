@@ -50,6 +50,7 @@ function relationship(
   return {
     secret: false,
     kind: "general",
+    meaning: null,
     targetLabel: null,
     bidirectional: false,
     description: null,

@@ -31,6 +31,7 @@ const labelMap: Record<string, string> = {
   quests: "Quests",
   "story-facts": "Story facts",
   "story-checker": "Story checker",
+  chart: "Chart",
   tags: "Tags",
 };
 

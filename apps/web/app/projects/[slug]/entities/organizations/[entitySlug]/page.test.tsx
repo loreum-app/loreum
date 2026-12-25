@@ -78,6 +78,7 @@ function membership(
     sourceEntityId: member.id,
     targetEntityId: "alliance",
     kind: "membership",
+    meaning: null,
     label: "Member of",
     targetLabel: "Has member",
     bidirectional: false,

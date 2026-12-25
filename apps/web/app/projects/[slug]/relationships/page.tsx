@@ -8,9 +8,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Network, Plus } from "lucide-react";
+import Link from "next/link";
+import { Network, Plus, Workflow } from "lucide-react";
 import type { GalaxyEntity, GalaxyPayload, Relationship } from "@loreum/types";
-import { Button } from "@loreum/ui/button";
+import { Button, buttonVariants } from "@loreum/ui/button";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { CreateRelationshipDialog } from "@/components/dialogs/create-relationship-dialog";
 import { EditRelationshipDialog } from "@/components/edit-relationship-dialog";
@@ -27,7 +28,9 @@ import { RelationshipList } from "@/components/relationships/relationship-list";
 import { api, ApiError } from "@/lib/api";
 import type { GalaxyView as GalaxyViewName } from "@/lib/galaxy/url-state";
 import { entityPath } from "@/lib/references";
+import { chartHref } from "@/lib/relationship-chart";
 import { useRouteParams } from "@/lib/use-route-params";
+import { cn } from "@/lib/utils";
 import { useWorldReadOnly } from "@/lib/project-context";
 
 interface World {
@@ -256,9 +259,22 @@ export default function RelationshipsPage() {
       <span className="max-sm:sr-only">New relationship</span>
     </Button>
   );
+  const chartLink = (
+    <Link
+      href={chartHref(slug)}
+      className={cn(
+        buttonVariants({ variant: "outline" }),
+        "pointer-coarse:h-11",
+      )}
+    >
+      <Workflow />
+      <span className="max-sm:sr-only">Chart</span>
+    </Link>
+  );
   const toolbar = (
     <>
       <GalaxyViewToggle view={view} onChange={writeAddressView} />
+      {chartLink}
       {newRelationship}
     </>
   );
