@@ -9,6 +9,11 @@ import type { Tx } from "../audit/record-snapshot";
 import { targetsByKeys } from "../references/reference-index";
 import { SECTION_FIELDS } from "../sections/section-text";
 import { pickTexts, readerTexts } from "../sections/section-writes";
+import {
+  msToEraYear,
+  parseIsoDate,
+  timelineMode,
+} from "../timeline/era-calendar";
 import type { Visibility } from "./visibility";
 import { readerUserId, type WorldViewer } from "./world-viewer";
 
@@ -134,7 +139,14 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   // hides when they end. Sent back like that, they keep the stored end.
   const readsAsOpen = visibility.hidden?.openNames;
   const endOf = (id: string, end: unknown) =>
-    end === null && readsAsOpen?.has(id) ? undefined : end;
+    end !== undefined && isOpenBound(end) && readsAsOpen?.has(id)
+      ? undefined
+      : end;
+  const mode = timelineMode(viewer.project.timelineMode);
+  const assertPeriodShown = (name: { start?: unknown; end?: unknown }) => {
+    assertBoundShown(name.start, visibility, mode);
+    assertBoundShown(name.end, visibility, mode);
+  };
   const seen = new Set(
     stored.filter((row) => visibility.shows(row)).map((row) => row.id),
   );
@@ -151,10 +163,14 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
 
   if (dto.namesPatch !== undefined) {
     const patch = dto.namesPatch as NamesPatchInput;
-    for (const name of patch.add ?? []) assertNoAuthorFields(name);
+    for (const name of patch.add ?? []) {
+      assertNoAuthorFields(name);
+      assertPeriodShown(name);
+    }
     for (const change of patch.update ?? []) {
       assertSeen(change.id);
       assertNoAuthorFields(change);
+      assertPeriodShown(change);
     }
     for (const id of patch.remove ?? []) assertSeen(id);
     const update = patch.update?.map((change) => ({
@@ -169,6 +185,7 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   for (const name of names) {
     assertNoAuthorFields(name);
     if (name.id !== undefined) assertSeen(name.id);
+    assertPeriodShown(name);
   }
   const kept = new Set(names.flatMap((name) => (name.id ? [name.id] : [])));
   const patch: NamesPatchInput = {
@@ -191,6 +208,85 @@ export async function playerEntityUpdate<T extends Record<string, unknown>>(
   };
   const { names: _replaced, ...rest } = dto;
   return { ...rest, namesPatch: patch } as unknown as T;
+}
+
+/** One end of a period as a player sends it (EntityNameBoundInput's shape). */
+interface BoundInput {
+  eventId?: unknown;
+  date?: unknown;
+  dateValue?: unknown;
+}
+
+/** Whether a bound a request sent leaves that end of the period open. */
+function isOpenBound(bound: unknown): boolean {
+  if (bound === null || typeof bound !== "object") return bound === null;
+  const { eventId, date, dateValue } = bound as BoundInput;
+  return (
+    eventId == null &&
+    dateValue == null &&
+    (typeof date !== "string" || date.trim() === "")
+  );
+}
+
+/**
+ * Throws unless a player may set this end of a name's period: at an event
+ * they see, or on a date up to the story cutoff. A name they see starts by
+ * the cutoff, and an end the cutoff hides from them is after it, so no date
+ * they may set is checked against a hidden end, and whether a save is
+ * accepted never depends on one. An event they don't see is refused like one
+ * that doesn't exist. A date the calendar can't place is left for the write
+ * to refuse.
+ */
+function assertBoundShown(
+  bound: unknown,
+  visibility: Visibility,
+  mode: "standard" | "custom",
+): void {
+  const cutoff = visibility.hidden;
+  if (!cutoff || bound === null || typeof bound !== "object") return;
+  const { eventId, date, dateValue } = bound as BoundInput;
+  if (typeof eventId === "string") {
+    if (visibility.hides(eventId)) throw new PlayerNameRefused();
+    return;
+  }
+  const ms = typeof date === "string" ? parseIsoDate(date) : null;
+  const position =
+    mode === "custom"
+      ? typeof dateValue === "number"
+        ? dateValue
+        : null
+      : ms === null
+        ? null
+        : msToEraYear(ms);
+  if (position !== null && position > cutoff.at) {
+    throw new BadRequestException(
+      "A name's period can't start or end after the date this world's story is shown up to. Choose an earlier date.",
+    );
+  }
+}
+
+/**
+ * The ids of the names, among `open`, that a player's change gives an end.
+ * `open` holds the names whose stored end the story cutoff hides from them
+ * (StoryCutoff.openNames), so the end they send replaces one they can't see.
+ */
+export function hiddenEndsReplaced(
+  changes: Record<string, unknown>,
+  open: ReadonlySet<string>,
+): string[] {
+  const patch = changes.namesPatch as NamesPatchInput | undefined;
+  const sent: Partial<NameInput>[] = [
+    ...((changes.names as NameInput[] | undefined) ?? []),
+    ...(patch?.update ?? []),
+  ];
+  return sent.flatMap(({ id, end }) =>
+    typeof id === "string" &&
+    open.has(id) &&
+    end !== undefined &&
+    !isOpenBound(end)
+      ? [id]
+      : [],
+  );
 }
 
 /** The texts of a character that `shownTexts` may name. */

@@ -6,6 +6,7 @@ import { resolveEntitySlug } from "../entities/entity-slugs";
 import { secretRowsWhere, type SecretsShown } from "../entities/shown-secrets";
 import {
   calendarUpTo,
+  reachUpTo,
   loadStoryCutoff,
   namesAsOf,
   type CalendarReach,
@@ -101,7 +102,10 @@ const ENTITY_LINK_KEYS = [
   "character",
 ] as const;
 
-/** Stored end fields left open on a record that runs past the story cutoff. */
+/**
+ * Stored end fields left open on a record that runs past the story cutoff.
+ * An era's numeric `endDate` is the exception (see walk).
+ */
 const END_KEYS = [
   "endDate",
   "endDateValue",
@@ -490,6 +494,7 @@ function hiddenFor(
   );
   const hidden: StoryCutoff = {
     at: cutoff?.at ?? Number.POSITIVE_INFINITY,
+    mode: cutoff?.mode ?? "standard",
     label: cutoff?.label ?? "",
     events,
     eras: union(cutoff?.eras ?? [], secret.eras),
@@ -1297,6 +1302,11 @@ export class Visibility {
         hidden.openNames.has(id)
       ) {
         for (const key of END_KEYS) if (key in out) out[key] = null;
+      }
+      // An era's end is a position the workspace draws its band to, so one
+      // that runs past the cutoff ends where the reader's timeline does.
+      if (hidden.openEras.has(id) && typeof node.endDate === "number") {
+        out.endDate = reachUpTo(hidden);
       }
       // The API's shape of a name or relationship. The events and eras of
       // maps have an `end` too, which already stops at the cutoff.

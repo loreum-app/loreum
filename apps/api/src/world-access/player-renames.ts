@@ -6,6 +6,7 @@ import { RedisThrottlerStorage } from "../throttle/redis-throttler-storage";
 import { shownName } from "../projects/story-cutoff";
 import {
   assertOwnCharacter,
+  hiddenEndsReplaced,
   namesGiven,
   namesTheCharacter,
   PlayerNameRefused,
@@ -79,8 +80,13 @@ export class PlayerRenames {
     ) {
       throw new PlayerNameRefused();
     }
+    const replaced = await this.hiddenEnds(viewer, entityId, changes);
     try {
-      return await run();
+      const result = await run();
+      if (replaced.length) {
+        await this.tellAuthorsOfEnds(viewer, characterSlug, replaced);
+      }
+      return result;
     } catch (error) {
       if (error instanceof PlayerNameRefused) {
         await this.tellAuthors(viewer, characterSlug, changes);
@@ -123,6 +129,73 @@ export class PlayerRenames {
         .map(referenceKey)
         .filter((key) => !seen.has(key)),
     ).size;
+  }
+
+  /**
+   * The character's names whose stored end the story cutoff hides from the
+   * player and which the change gives a new end, as stored before it.
+   */
+  private async hiddenEnds(
+    viewer: WorldViewer,
+    entityId: string,
+    changes: Record<string, unknown>,
+  ) {
+    const open = (await viewer.visibility()).hidden?.openNames;
+    const ids = open ? hiddenEndsReplaced(changes, open) : [];
+    if (!ids.length) return [];
+    return this.prisma.entityName.findMany({
+      where: { entityId, id: { in: ids } },
+      orderBy: { position: "asc" },
+      select: {
+        name: true,
+        endDate: true,
+        endDateValue: true,
+        endEvent: { select: { name: true } },
+      },
+    });
+  }
+
+  /**
+   * A note only the world's owner and Authors/GMs read, written after a
+   * player's save replaced ends they couldn't see. The save is accepted like
+   * one to a name without an end, so its answer tells the player nothing,
+   * and the note keeps the replaced ends for the authors to put back.
+   */
+  private async tellAuthorsOfEnds(
+    viewer: WorldViewer,
+    characterSlug: string,
+    replaced: Awaited<ReturnType<PlayerRenames["hiddenEnds"]>>,
+  ) {
+    const [player, character] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: viewer.principal.userId },
+        select: { name: true, username: true },
+      }),
+      this.prisma.entity.findUnique({
+        where: {
+          projectId_slug: { projectId: viewer.project.id, slug: characterSlug },
+        },
+        select: { name: true },
+      }),
+    ]);
+    const who = player?.name || player?.username || "A player";
+    const ends = replaced
+      .map(
+        (row) =>
+          `“${row.name}” (ended ${row.endEvent?.name ?? row.endDate ?? row.endDateValue})`,
+      )
+      .join(", ");
+    await this.prisma.memberNote.create({
+      data: {
+        projectId: viewer.project.id,
+        authorUserId: null,
+        audience: "GM",
+        title: "Name end replaced",
+        body:
+          `${who} set a new end for other names of ${character?.name ?? characterSlug}: ${ends}. ` +
+          "Each had an end after the story cutoff, which players can't see, and the new end replaced it. Set the end again if the old one should stand.",
+      },
+    });
   }
 
   /**

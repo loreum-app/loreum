@@ -1432,6 +1432,201 @@ describe("What players can derive (integration)", () => {
         ]);
       },
     );
+
+    /** Kael's other name Captain, from 1400 to 1650, which is past the cutoff. */
+    const captain = () =>
+      prisma.entityName.create({
+        data: {
+          entityId: kaelId,
+          name: "Captain",
+          slug: "captain",
+          position: 0,
+          startDate: "1400-01-01",
+          endDate: "1650-01-01",
+        },
+      });
+
+    it("are kept when a player sends the end they read as open as an empty bound", async () => {
+      const { id } = await captain();
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({ namesPatch: { update: [{ id, end: {} }] } })
+        .expect(200);
+
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(stored.endDate).toBe("1650-01-01");
+    });
+
+    it("answer a player's start for a name the same on either side of its hidden end", async () => {
+      const { id } = await captain();
+      const startAt = async (date: string) => {
+        const res = await as(player, "patch", world("/entities/kael")).send({
+          namesPatch: { update: [{ id, start: { date } }] },
+        });
+        return [res.status, res.body.message];
+      };
+
+      const refused = [
+        400,
+        "A name's period can't start or end after the date this world's story is shown up to. Choose an earlier date.",
+      ];
+      expect(await startAt("1600-01-01")).toEqual(refused);
+      expect(await startAt("1700-01-01")).toEqual(refused);
+      expect(await startAt("1450-01-01")).toEqual([200, undefined]);
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      expect([stored.startDate, stored.endDate]).toEqual([
+        "1450-01-01",
+        "1650-01-01",
+      ]);
+    });
+
+    it("answer a start at an event past the cutoff as one at an event that doesn't exist", async () => {
+      const { id } = await captain();
+      const hidden = await prisma.timelineEvent.create({
+        data: {
+          projectId,
+          name: "Mutiny",
+          date: "1600-01-01",
+          sortOrder: 1,
+        },
+      });
+      const startAt = async (eventId: string) => {
+        const res = await as(player, "patch", world("/entities/kael")).send({
+          namesPatch: { update: [{ id, start: { eventId } }] },
+        });
+        return [res.status, res.body.message];
+      };
+
+      const refused = [400, "Choose a different name."];
+      expect(await startAt(hidden.id)).toEqual(refused);
+      expect(await startAt("no-such-event")).toEqual(refused);
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      expect([stored.startEventId, stored.startDate]).toEqual([
+        null,
+        "1400-01-01",
+      ]);
+    });
+
+    it("tell the world's authors when a player's end for a name replaces one past the cutoff", async () => {
+      const { id } = await captain();
+      const playerUser = await prisma.user.findUniqueOrThrow({
+        where: { id: player.userId },
+        select: { name: true, username: true },
+      });
+
+      await as(player, "patch", world("/entities/kael"))
+        .send({ namesPatch: { update: [{ id, end: { date: "1450-06-01" } }] } })
+        .expect(200);
+
+      const stored = await prisma.entityName.findUniqueOrThrow({
+        where: { id },
+      });
+      const notes = await prisma.memberNote.findMany({
+        where: { projectId },
+        select: { audience: true, authorUserId: true, title: true, body: true },
+      });
+      expect(stored.endDate).toBe("1450-06-01");
+      expect(notes).toEqual([
+        {
+          audience: "GM",
+          authorUserId: null,
+          title: "Name end replaced",
+          body: `${playerUser.name || playerUser.username} set a new end for other names of Kael: “Captain” (ended 1650-01-01). Each had an end after the story cutoff, which players can't see, and the new end replaced it. Set the end again if the old one should stand.`,
+        },
+      ]);
+    });
+
+    it("show a player whole years where the cutoff falls inside a year", async () => {
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { publicUntilDate: "1500-06-15" },
+      });
+
+      const [config, summary] = await Promise.all([
+        as(player, "get", world("/timeline-config")).expect(200),
+        as(player, "get", world("/summary")).expect(200),
+      ]);
+
+      expect([
+        config.body.timelineEnd,
+        summary.body.timeline.end,
+        summary.body.timeline.dateGuide,
+      ]).toEqual([
+        1501,
+        1501,
+        "Standard (real-world) calendar. Timeline events: set date (and endDate for spans) to an ISO date, YYYY-MM-DD; leave dateValue and endDateValue unset. Eras: startDate and endDate are calendar years, e.g. 2071. Configured year range: 1000–1501.",
+      ]);
+    });
+
+    it("end an era that runs past the cutoff at the cutoff for a player, and where it ends for authors", async () => {
+      await prisma.era.create({
+        data: {
+          projectId,
+          name: "Long Reign",
+          slug: "long-reign",
+          startDate: 1400,
+          endDate: 1700,
+        },
+      });
+      const eraEnds = async (session: Session) => {
+        const res = await as(session, "get", world("/timeline/eras")).expect(
+          200,
+        );
+        return res.body.map((era: { endDate: unknown }) => era.endDate);
+      };
+
+      expect(await eraEnds(player)).toEqual([1500]);
+      expect(await eraEnds(owner)).toEqual([1700]);
+    });
+  });
+
+  describe("the world's settings", () => {
+    it("reach a player as the listed fields only, without the count of hidden records", async () => {
+      const [asPlayer, asOwner] = await Promise.all([
+        as(player, "get", world("")).expect(200),
+        as(owner, "get", world("")).expect(200),
+      ]);
+
+      expect(Object.keys(asPlayer.body).sort()).toEqual([
+        "createdAt",
+        "creditKind",
+        "creditName",
+        "creditUrl",
+        "description",
+        "grandfathered",
+        "id",
+        "kind",
+        "mapRangeEnd",
+        "mapRangeStart",
+        "name",
+        "ownerId",
+        "playersSeeNpcSheets",
+        "playersSeePartySheets",
+        "publicUntilDate",
+        "publicUntilValue",
+        "readOnlySince",
+        "slug",
+        "theme",
+        "timelineBeforeZeroPrefix",
+        "timelineBeforeZeroSuffix",
+        "timelineEnd",
+        "timelineLabelPrefix",
+        "timelineLabelSuffix",
+        "timelineMode",
+        "timelineStart",
+        "timelineZeroSide",
+        "updatedAt",
+        "usePronouns",
+        "visibility",
+      ]);
+      expect(asOwner.body).toHaveProperty("hiddenRecordCount");
+    });
   });
 
   describe("order", () => {
