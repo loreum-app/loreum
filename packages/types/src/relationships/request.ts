@@ -1,6 +1,6 @@
 import type { EntityNameBoundInput } from "../entities/request";
 import type { RecordKnowledgeChange } from "../knowledge";
-import type { RelationshipKind } from "./types";
+import type { RelationshipKind, RelationshipMeaning } from "./types";
 
 export interface CreateRelationshipRequest {
   /** Hide it from players and the public wiki. Defaults to false. */
@@ -14,6 +14,8 @@ export interface CreateRelationshipRequest {
    */
   targetLabel?: string | null;
   kind?: RelationshipKind;
+  /** What the source needs or is strong against; not for a membership. */
+  meaning?: RelationshipMeaning | null;
   description?: string | null;
   metadata?: Record<string, any>;
   /** Deprecated: true sets `targetLabel` to `label` when it is not given. */
@@ -34,6 +36,8 @@ export interface UpdateRelationshipRequest {
    */
   targetLabel?: string | null;
   kind?: RelationshipKind;
+  /** What the source needs or is strong against; not for a membership. */
+  meaning?: RelationshipMeaning | null;
   description?: string | null;
   metadata?: Record<string, any>;
   /** Deprecated: true sets `targetLabel` to `label` when it is not given. */
@@ -48,4 +52,6 @@ export interface RelationshipFilterParams {
   entity?: string;
   source?: string;
   target?: string;
+  /** Only those with this meaning, or with "any". */
+  meaning?: RelationshipMeaning | "any";
 }

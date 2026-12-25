@@ -199,7 +199,7 @@ interface FindOptions {
 
 // Snapshots of large records (a work with many scenes) take several queries.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
-// A batch runs up to 100 writes in one transaction.
+// A batch runs up to 100 writes in one transaction, and its undo as many.
 const BATCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
 // No transaction that writes ledger entries runs longer than this.
 const LONGEST_TRANSACTION_MS = Math.max(
@@ -275,10 +275,12 @@ export class AuditLedgerService {
    * Values it generates, such as ids, are simply generated again. A lock
    * wait that reaches lock_timeout is not run again: the client is told to
    * try again at once, so the timeout still caps how long a request waits.
+   * `options` can give work of a batch's size a batch's time.
    */
   async transact<T>(
     audit: AuditContext | undefined,
     work: (tx: Tx, ledger: LedgerWriter) => Promise<T>,
+    options: typeof TRANSACTION_OPTIONS = TRANSACTION_OPTIONS,
   ): Promise<T> {
     const batch = this.batches.getStore();
     if (batch) return work(batch.tx, batch.ledger);
@@ -301,7 +303,7 @@ export class AuditLedgerService {
         hiding = await this.picturesItHides(tx, written);
         reveals = await this.recordsItReveals(tx, written, hiding, audit);
         return done;
-      }, TRANSACTION_OPTIONS);
+      }, options);
       await this.afterCommit(
         touchedProjects,
         madePrivate,
@@ -1140,7 +1142,11 @@ export class AuditLedgerService {
     const projectId = viewer.project.id;
     const entryId = await this.entryToUndo(projectId, requestedId);
     const retained = await this.retainedFilter(projectId);
-    return this.transact(actor, async (tx, ledger) => {
+    const requested = await this.prisma.ledgerEntry.findFirst({
+      where: { id: entryId, projectId },
+      select: { batch: true },
+    });
+    const undo = async (tx: Tx, ledger: LedgerWriter) => {
       // An undo writes its entries directly, not through the ledger writer.
       await this.entitlements.assertProjectWritable(tx, projectId);
       const found = await tx.ledgerEntry.findFirst({
@@ -1249,7 +1255,12 @@ export class AuditLedgerService {
         await reverseEntry(tx, ledger, member, actor);
       }
       return reverseEntry(tx, ledger, entry, actor);
-    });
+    };
+    return this.transact(
+      actor,
+      undo,
+      requested?.batch ? BATCH_TRANSACTION_OPTIONS : TRANSACTION_OPTIONS,
+    );
   }
 
   /** Which records a rename's reference rewrites touch, and how. */

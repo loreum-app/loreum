@@ -6,6 +6,7 @@ import {
   readFieldSchema,
   type FieldDefinition,
 } from "../../entity-field-schemas/field-schema";
+import { speciesLinkOf, withSpeciesNames } from "../../entities/species-link";
 import { loadLinkedRecords } from "../../entity-field-schemas/linked-records";
 import { conversationOutlines } from "../../quests/conversation-outlines";
 import { loadPrefixes } from "../../references/reference-index";
@@ -19,6 +20,7 @@ import {
   GAME_DATA_VERSION,
   namesByAge,
   RECORDS,
+  RECORD_LINKS,
   tableSchema,
   type GameRow,
   type GameTable,
@@ -40,6 +42,7 @@ import {
   type StoryRows,
 } from "./game-data-story";
 import { loadFieldNames } from "./field-export-names";
+import { recordLinkRows } from "./record-links";
 import { pages } from "./pages";
 import { exportedText, plainLinks } from "./plain-text";
 import type { ZipFile, ZipStream } from "./zip-stream";
@@ -212,6 +215,8 @@ export async function writeGameData(
         table,
         recordRows(tx, projectId, { types, secrets, prefixes }),
       );
+    } else if (table === RECORD_LINKS) {
+      await writeTable(table, recordLinkRows(tx, projectId, story));
     } else if (table !== FIELDS) {
       await writeTable(table, storyRows(tx, projectId, table, facts, story));
     }
@@ -487,7 +492,13 @@ async function* sheetRows(
       },
       Visibility.all(),
     );
-    yield batch.flatMap((row) => {
+    const withSpecies = await withSpeciesNames(
+      tx,
+      project.id,
+      batch,
+      Visibility.all(),
+    );
+    yield withSpecies.flatMap((row) => {
       const fields = fieldsForKind(type.schema, row.kind);
       const stored = values.get(row.id)!;
       const record: SheetRecord = {
@@ -521,8 +532,9 @@ function ownValues(
   isLeftOut: (id: string) => boolean,
 ): Record<string, string> {
   if (character) {
+    const species = speciesLinkOf(character.customFields);
     return {
-      Species: character.species ?? "",
+      Species: species && isLeftOut(species) ? "" : (character.species ?? ""),
       Age: character.age ?? "",
       Role: character.role ?? "",
       Gender: character.gender ?? "",

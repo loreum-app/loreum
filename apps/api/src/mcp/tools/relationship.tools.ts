@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RELATIONSHIP_MEANINGS } from "@loreum/types";
 import { RelationshipsService } from "../../relationships/relationships.service";
 import { CreateRelationshipDto } from "../../relationships/dto/create-relationship.dto";
 import { UpdateRelationshipDto } from "../../relationships/dto/update-relationship.dto";
@@ -21,6 +22,14 @@ const kindArg = z
     "membership for a character's membership in an organization (source the character, target the organization); general, the default, for everything else",
   );
 
+const meaningArg = z
+  .enum(RELATIONSHIP_MEANINGS)
+  .nullable()
+  .optional()
+  .describe(
+    "Puts the relationship in the chart of what needs what, and in the game data export: needs when the source needs the target first (a spell needs a simpler spell, a technology needs another), strong_against when the source beats the target. The labels stay your own, such as 'Needs' and 'Needed by'. Not for a membership; null removes it",
+  );
+
 // Label lengths are checked by the service, which counts the trimmed text and
 // accepts an unchanged stored label longer than the limit.
 const TARGET_LABEL_TEXT =
@@ -39,18 +48,24 @@ export function registerRelationshipTools(
     {
       title: "List relationships",
       description:
-        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
+        "Relationships between entities (the knowledge graph edges), optionally only those touching one entity. Each has a label read from the source side ('Parent of'), a targetLabel read from the target side ('Child of'; null on older relationships that were saved with only the source's label), a kind (general, or membership for a character in an organization), an optional meaning (needs, or strong_against, from the source to the target), an optional description, and a period: start and end as an event or a date, null when open, with period giving both as timeline positions. bidirectional is deprecated and true when both labels match.",
       access: "read",
       input: z.object({
         entitySlug: slugArg("entity")
           .optional()
           .describe("Only relationships involving this entity"),
+        meaning: z
+          .enum(["any", ...RELATIONSHIP_MEANINGS])
+          .optional()
+          .describe(
+            "Only relationships with this meaning, such as needs for a skill or technology tree; any for all that have one",
+          ),
       }),
     },
-    async ({ entitySlug }) =>
+    async ({ entitySlug, meaning }) =>
       relationships.findAllByProject(
         ctx.projectId,
-        { entity: entitySlug },
+        { entity: entitySlug, meaning },
         await reg.visibility(),
       ),
   );
@@ -73,6 +88,7 @@ export function registerRelationshipTools(
         // as to REST; the deprecated bidirectional can stand in for it.
         targetLabel: z.string().optional().describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
+        meaning: meaningArg,
         description: z.string().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),
@@ -89,18 +105,20 @@ export function registerRelationshipTools(
         secret: secretArg,
       }),
     },
-    async (input) =>
-      relationships.create(
+    async (input) => {
+      const { relationship } = await relationships.create(
         ctx.projectId,
         input as CreateRelationshipDto,
         auditContextFromMcp(ctx),
-      ),
+      );
+      return relationship;
+    },
   );
 
   reg.operation(
     "update_relationship",
     {
-      description: `Change the labels, kind, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. A change to either label must leave both labels set, so on an older relationship whose targetLabel is null, send targetLabel with the new label. ${MEMBERSHIP_OVERLAP_RULE}`,
+      description: `Change the labels, kind, meaning, period, description, or metadata of an existing relationship. Fields you leave out keep their values; null for start or end opens that end. A change to either label must leave both labels set, so on an older relationship whose targetLabel is null, send targetLabel with the new label. ${MEMBERSHIP_OVERLAP_RULE}`,
       input: z.object({
         relationshipId: idArg("relationship"),
         label: z
@@ -118,6 +136,7 @@ export function registerRelationshipTools(
           .optional()
           .describe(TARGET_LABEL_TEXT),
         kind: kindArg.optional(),
+        meaning: meaningArg,
         description: z.string().nullable().optional(),
         start: periodBound("start", RELATIONSHIP_PERIOD),
         end: periodBound("end", RELATIONSHIP_PERIOD),

@@ -1,3 +1,5 @@
+import type { ReadyMadeType } from "../templates/ready-made";
+
 export type FieldType =
   | "text"
   | "textarea"
@@ -235,6 +237,8 @@ export interface ItemType {
    * speak in conversations, give quests, and appear on a quest's cards.
    */
   actsAsCharacter: boolean;
+  /** Which ready-made type it is, also after a rename; null for your own. */
+  readyMade: ReadyMadeType | null;
   createdAt: string;
   updatedAt: string;
 }

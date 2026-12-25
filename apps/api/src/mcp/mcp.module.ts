@@ -9,6 +9,7 @@ import { EntityTypesModule } from "../entity-types/entity-types.module";
 import { StoryboardModule } from "../storyboard/storyboard.module";
 import { RelationshipsModule } from "../relationships/relationships.module";
 import { LoreModule } from "../lore/lore.module";
+import { TemplatesModule } from "../templates/templates.module";
 import { TimelineModule } from "../timeline/timeline.module";
 import { TagsModule } from "../tags/tags.module";
 import { SearchModule } from "../search/search.module";
@@ -38,6 +39,7 @@ import { McpAccessLogMiddleware } from "./mcp-access-log.middleware";
     EntityFieldSchemasModule,
     BuiltInTypesModule,
     EntityTypesModule,
+    TemplatesModule,
     StoryboardModule,
     RelationshipsModule,
     LoreModule,

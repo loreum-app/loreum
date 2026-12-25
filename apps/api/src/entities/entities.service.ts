@@ -8,6 +8,7 @@ import {
 import { promoteAfterDelete } from "../storyboard/scene-lists";
 import {
   QUEST_REF_TARGET,
+  SPECIES_FIELD_KEY,
   type EntityLife,
   type FormerSlug,
   type RelabelInput,
@@ -105,6 +106,12 @@ import {
   withStatusViews,
   writeStatuses,
 } from "./entity-statuses";
+import {
+  characterFields,
+  speciesField,
+  speciesLinkOf,
+  withSpeciesNames,
+} from "./species-link";
 import {
   ownerFormerSlugs,
   recordFormerSlug,
@@ -483,11 +490,19 @@ export class EntitiesService {
     const formerSlugs = visibility.restricted
       ? []
       : await ownerFormerSlugs(db, entity);
-    const [shown] = await withSectionsFor(visibility, db, "Entity", [entity]);
+    const [withSections] = await withSectionsFor(visibility, db, "Entity", [
+      entity,
+    ]);
+    const [shown] = await withSpeciesNames(
+      db,
+      entity.projectId,
+      [withSheetSeen(withSections!, sheet)],
+      visibility,
+    );
     return this.withGalleryView(
       withPronounsView(
         {
-          ...withSheetSeen(toHub(shown!, calendar, lives, formerSlugs), sheet),
+          ...toHub(shown!, calendar, lives, formerSlugs),
           calculated: sheet.whole
             ? calculatedValues(sheet.fields, sheet.values, { links })
             : {},
@@ -725,7 +740,7 @@ export class EntitiesService {
       );
     }
     const { gender, pronouns, ...rest } = fields;
-    const data = await this.extensionData(
+    const data: Record<string, unknown> = await this.extensionData(
       db,
       projectId,
       "character",
@@ -734,11 +749,54 @@ export class EntitiesService {
       kind,
       writer,
     );
+    if (rest.species || data.customFields !== undefined) {
+      Object.assign(
+        data,
+        await this.speciesData(
+          db,
+          projectId,
+          rest.species,
+          data.customFields ?? currentCustomFields,
+        ),
+      );
+    }
     return {
       ...data,
       ...(gender !== undefined && { gender: gender?.trim() || null }),
       ...(pronouns !== undefined && { pronouns: pronouns?.trim() || null }),
     };
+  }
+
+  /**
+   * What a write stores as a character's species while their species field
+   * links to a record: no text (see species-link.ts). Other words than the
+   * record's name are refused. A link to a deleted record is dropped for
+   * them.
+   */
+  private async speciesData(
+    db: Tx,
+    projectId: string,
+    text: string | undefined,
+    customFields: unknown,
+  ): Promise<{ species?: null; customFields?: Prisma.InputJsonValue }> {
+    const link = speciesLinkOf(customFields);
+    if (!link || !speciesField(await characterFields(db, projectId))) return {};
+    if (!text) return { species: null };
+    const linked = await db.entity.findFirst({
+      where: { projectId, id: link },
+      select: { name: true },
+    });
+    if (!linked) {
+      const { [SPECIES_FIELD_KEY]: _, ...kept } =
+        customFields as Prisma.JsonObject;
+      return { customFields: kept as Prisma.InputJsonObject };
+    }
+    if (text.trim().toLowerCase() !== linked.name.trim().toLowerCase()) {
+      throw new BadRequestException(
+        `This character's species links to "${linked.name}". Change the link in customFields.${SPECIES_FIELD_KEY}, or clear it before writing other words.`,
+      );
+    }
+    return { species: null };
   }
 
   /**
@@ -997,12 +1055,17 @@ export class EntitiesService {
       });
 
       const calendar = await loadStatusCalendar(tx, projectId);
-      const [created] = await withAuthorSections(tx, "Entity", [
-        await tx.entity.findUniqueOrThrow({
-          where: { id: entity.id },
-          include: listInclude,
-        }),
-      ]);
+      const [created] = await withSpeciesNames(
+        tx,
+        projectId,
+        await withAuthorSections(tx, "Entity", [
+          await tx.entity.findUniqueOrThrow({
+            where: { id: entity.id },
+            include: listInclude,
+          }),
+        ]),
+        Visibility.all(),
+      );
       return this.imageUrls.resolve(
         withPronounsView(
           withStatusViews(withNameViews(created!, calendar), calendar),
@@ -1075,22 +1138,29 @@ export class EntitiesService {
     ]);
     const builtIn = new Map(builtInSchemas.map((row) => [row.entityType, row]));
     const shown = inShownNameOrder(visibility.hidden, rows);
+    const withSections = await withSectionsFor(
+      visibility,
+      this.prisma,
+      "Entity",
+      shown,
+    );
+    const withSpecies = await withSpeciesNames(
+      this.prisma,
+      projectId,
+      withSections.map((row) =>
+        withSheetSeen(
+          row,
+          fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
+        ),
+      ),
+      visibility,
+    );
     return this.imageUrls.resolve(
-      (await withSectionsFor(visibility, this.prisma, "Entity", shown)).map(
-        (row) =>
-          withPronounsView(
-            withStatusViews(
-              withNameViews(
-                withSheetSeen(
-                  row,
-                  fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
-                ),
-                calendar,
-              ),
-              calendar,
-            ),
-            usePronouns,
-          ),
+      withSpecies.map((row) =>
+        withPronounsView(
+          withStatusViews(withNameViews(row, calendar), calendar),
+          usePronouns,
+        ),
       ),
     );
   }

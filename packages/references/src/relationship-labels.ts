@@ -75,6 +75,8 @@ export const LABEL_PAIRS: readonly LabelPair[] = [
   { source: oneWord("Ruler of"), target: oneWord("Ruled by") },
   { source: oneWord("Member of"), target: oneWord("Has member") },
   { source: oneWord("Married to"), target: oneWord("Married to") },
+  { source: oneWord("Needs"), target: oneWord("Needed by") },
+  { source: oneWord("Strong against"), target: oneWord("Weak against") },
 ];
 
 const COLUMNS: readonly GenderColumn[] = ["male", "female", "neutral"];

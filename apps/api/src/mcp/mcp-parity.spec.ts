@@ -128,6 +128,7 @@ const MCP_TOOL_FOR_ROUTE: Record<string, string> = {
     "conversations.edit_lines",
   "DELETE projects/:projectSlug/conversations/:conversationSlug":
     "delete.conversation",
+  "POST projects/:projectSlug/ready-made-types": "entity_types.add_ready_made",
   "POST projects/:projectSlug/story-facts": "story_facts.create",
   "PATCH projects/:projectSlug/story-facts/:factId": "story_facts.update",
   "POST projects/:projectSlug/story-facts/:factId/merge": "story_facts.merge",

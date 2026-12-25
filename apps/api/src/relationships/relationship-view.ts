@@ -1,6 +1,11 @@
 import { sameLabel, type Period } from "@loreum/references";
 import type { Visibility } from "../world-access/visibility";
-import type { EntityLife, Relationship, RelationshipCore } from "@loreum/types";
+import type {
+  EntityLife,
+  Relationship,
+  RelationshipCore,
+  RelationshipMeaning,
+} from "@loreum/types";
 import type { EntityType, Prisma } from "../../generated/prisma/client";
 import type { Tx } from "../audit/record-snapshot";
 import { ageAt, loadEntityLives } from "../entities/entity-life";
@@ -39,6 +44,7 @@ export type RelationshipRow = Prisma.RelationshipGetPayload<{
 export const relationshipCoreSelect = {
   id: true,
   kind: true,
+  meaning: true,
   label: true,
   targetLabel: true,
   description: true,
@@ -145,6 +151,7 @@ export function relationshipCore(
   return {
     id: row.id,
     kind: row.kind,
+    meaning: row.meaning,
     label: row.label,
     targetLabel: row.targetLabel,
     bidirectional: isTwoWay(row.label, row.targetLabel),
@@ -217,10 +224,19 @@ export async function relationshipViews(
 export async function loadRelationships(
   db: Tx,
   projectId: string,
-  options: { reader: Visibility; entity?: string; id?: string },
+  options: {
+    reader: Visibility;
+    entity?: string;
+    id?: string;
+    /** Only those with this meaning, or with any. */
+    meaning?: RelationshipMeaning | "any";
+  },
 ): Promise<Relationship[]> {
   const where: Prisma.RelationshipWhereInput = { projectId };
   if (options.id) where.id = options.id;
+  if (options.meaning) {
+    where.meaning = options.meaning === "any" ? { not: null } : options.meaning;
+  }
   if (options.entity) {
     where.OR = [
       { sourceEntity: { slug: options.entity } },

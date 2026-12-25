@@ -4,6 +4,7 @@ import type {
   EntityNameBoundInput,
   RelabelInput,
   RelationshipKind,
+  RelationshipMeaning,
 } from "@loreum/types";
 import type { EntityType } from "../../generated/prisma/client";
 import { lockRecord, type Tx } from "../audit/record-snapshot";
@@ -352,6 +353,28 @@ export function assertKindFits(
   ) {
     throw new BadRequestException(
       "A membership runs from a character to an organization.",
+    );
+  }
+}
+
+/** Refuses a meaning on a membership, and one of an entity with itself. */
+export function assertMeaningFits(
+  meaning: RelationshipMeaning | null | undefined,
+  kind: RelationshipKind,
+  sourceId: string,
+  targetId: string,
+): void {
+  if (!meaning) return;
+  if (kind === "membership") {
+    throw new BadRequestException(
+      "A membership can't also say what needs what. Make a second relationship for that.",
+    );
+  }
+  if (sourceId === targetId) {
+    throw new BadRequestException(
+      meaning === "needs"
+        ? "An entity can't need itself."
+        : "An entity can't be strong against itself.",
     );
   }
 }

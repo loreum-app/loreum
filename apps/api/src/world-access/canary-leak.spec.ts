@@ -283,6 +283,7 @@ describe("Canary leak test (integration)", () => {
       targetEntitySlug: vela.slug,
       label: "Bound to",
       targetLabel: "Bound to",
+      meaning: "needs",
       description: `${CANARY} obsidian secret bond`,
       secret: true,
     });
@@ -297,6 +298,7 @@ describe("Canary leak test (integration)", () => {
       targetEntitySlug: secretOne.slug,
       label: "Knows",
       targetLabel: "Known by",
+      meaning: "strong_against",
       description: `${CANARY} obsidian link to a secret entity`,
     });
 
@@ -476,6 +478,17 @@ describe("Canary leak test (integration)", () => {
     });
     await as(owner, "patch", `${world}/entities/vela`)
       .send({ character: { customFields: { weapon: "zqxcanary-blade" } } })
+      .expect(200);
+    // A visible character whose species is a secret record.
+    const readyMade = await post("/ready-made-types", { types: ["species"] });
+    await post("/entities", {
+      type: "ITEM",
+      name: "Zqxcanary Kin",
+      secret: true,
+      item: { itemTypeId: readyMade.body.types[0].id },
+    });
+    await as(owner, "patch", `${world}/entities/kael`)
+      .send({ character: { customFields: { species: "zqxcanary-kin" } } })
       .expect(200);
     // A visible record whose type hides its sheet from the wiki: its sheet
     // value is the canary.

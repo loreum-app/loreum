@@ -28,6 +28,7 @@ import {
   readFieldSchema,
   linkedIds,
 } from "../entity-field-schemas/field-schema";
+import { withSpeciesNames } from "../entities/species-link";
 import { sheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { cropOf, galleryInclude } from "../images/gallery-view";
@@ -83,7 +84,7 @@ const entityListSelect = {
   ...entityRef,
   updatedAt: true,
   kind: true,
-  character: { select: { species: true, role: true } },
+  character: { select: { species: true, role: true, customFields: true } },
   location: { select: { region: true, condition: true } },
   organization: { select: { territory: true } },
   item: {
@@ -507,17 +508,28 @@ export class PublicWikiService {
       orderBy: { name: "asc" },
       select: entityListSelect,
     });
-    const cutoff = await loadHiddenForReader(
+    const reader = await Visibility.load(
       this.prisma,
       project.id,
       PUBLIC_READER,
+    );
+    const cutoff = reader.hidden!;
+    const withSpecies = await withSpeciesNames(
+      this.prisma,
+      project.id,
+      entities,
+      reader,
     );
     // In the order of the names entities go by at the cutoff.
     return this.imageUrls.resolve(
       showAsOf(
         cutoff,
-        entities.map((entity) => ({
+        withSpecies.map(({ character, ...entity }) => ({
           ...entity,
+          character: character && {
+            species: character.species,
+            role: character.role,
+          },
           names: entity.names
             .filter((n) => !hides(cutoff, "names", n.id))
             .map(({ name }) => ({ name })),
@@ -635,6 +647,19 @@ export class PublicWikiService {
       shown.plotPointEntities.map(({ plotPoint }) => plotPoint.plotline.slug),
       cutoff,
     );
+    const [withSpecies] = await withSpeciesNames(
+      this.prisma,
+      project.id,
+      [
+        {
+          character: entity.character && {
+            ...entity.character,
+            customFields: fieldValues as Prisma.JsonObject,
+          },
+        },
+      ],
+      reader,
+    );
     const calendar = await loadStatusCalendar(this.prisma, project.id);
     const lives = await loadEntityLives(
       this.prisma,
@@ -702,6 +727,7 @@ export class PublicWikiService {
       })),
       character: entity.character && {
         ...entity.character,
+        species: withSpecies!.character!.species,
         pronouns: visiblePronouns(
           project.usePronouns,
           entity.character.pronouns,

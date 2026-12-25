@@ -121,7 +121,7 @@ const ORGANIZATION_STATUS: Options = {
   underground: "Underground",
   emerging: "Emerging",
 };
-const CHARACTER_SPECIES: Options = {
+export const CHARACTER_SPECIES: Options = {
   human: "Human",
   synth: "Synth",
   ai: "AI",
@@ -183,6 +183,10 @@ const CREDIT_KIND: Options = {
   NONE: "Anonymous",
   PROFILE: "Your public profile",
   CUSTOM: "Custom name",
+};
+const RELATIONSHIP_MEANING: Options = {
+  needs: "Needs",
+  strong_against: "Strong against",
 };
 const RELATIONSHIP_KIND: Options = {
   general: "General",
@@ -313,6 +317,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     secret,
     knownBy: KNOWN_BY,
     kind: short("Kind", RELATIONSHIP_KIND),
+    meaning: short("In the chart", RELATIONSHIP_MEANING),
     targetLabel: short("Label (other side)"),
     period: short("Period"),
     // Views recorded before 0.9.0 still carry the old flag.
@@ -438,6 +443,7 @@ const FIELDS: Record<string, Record<string, FieldSpec>> = {
     fieldSchema: { type: "fieldSchema" },
     showSheetOnWiki: sheetOnWiki,
     actsAsCharacter,
+    readyMade: hidden,
   },
   Tag: { name: short("Name"), color: short("Color") },
   Map: {

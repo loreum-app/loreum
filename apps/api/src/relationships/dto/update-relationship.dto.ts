@@ -10,8 +10,10 @@ import {
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { KeepAsSent } from "../../common/validation/keep-as-sent";
+import { RELATIONSHIP_MEANINGS } from "@loreum/types";
 import type {
   RelationshipKind,
+  RelationshipMeaning,
   UpdateRelationshipRequest,
 } from "@loreum/types";
 import { EntityNameBoundDto } from "../../entities/dto/entity-name.dto";
@@ -42,6 +44,16 @@ export class UpdateRelationshipDto implements UpdateRelationshipRequest {
   @IsOptional()
   @IsIn(["general", "membership"])
   kind?: RelationshipKind;
+
+  @ApiPropertyOptional({
+    enum: RELATIONSHIP_MEANINGS,
+    nullable: true,
+    description:
+      "What the source needs, or is strong against, for the chart and the game data export. Not for a membership.",
+  })
+  @IsOptional()
+  @IsIn(RELATIONSHIP_MEANINGS)
+  meaning?: RelationshipMeaning | null;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()

@@ -390,6 +390,7 @@ describe("Markdown and game data exports (integration)", () => {
         ["Outcomes", 4],
         ["Facts", 5],
         ["Records", 3],
+        ["RecordLinks", 0],
         ["Sheet_Characters", 2],
         ["Sheet_Creatures", 1],
         ["Sheet_Creatures_Attacks", 1],
@@ -636,6 +637,64 @@ describe("Markdown and game data exports (integration)", () => {
           message: "The stored value isn't a number.",
         },
       ]);
+    });
+
+    it("writes what needs what, and what is strong against what, without the secret ones when asked", async () => {
+      const links = [
+        ["mira", "needs", "eel", false],
+        ["eel", "strong_against", "mira", true],
+        ["mira", "needs", "drowned-king", false],
+        ["eel", null, "mira", false],
+      ] as const;
+      for (const [source, meaning, target, secret] of links) {
+        await prisma.relationship.create({
+          data: {
+            projectId,
+            sourceEntityId: ids[source]!,
+            targetEntityId: ids[target]!,
+            label: `${source} to ${target}`,
+            description: "At dusk.",
+            meaning,
+            secret,
+          },
+        });
+      }
+      const rows = async (path: string) =>
+        table(await files(path), "RecordLinks")
+          .map(({ Name, ...columns }) => {
+            expect(Name).not.toBe("");
+            return columns;
+          })
+          .sort((a, b) => String(a.Label).localeCompare(String(b.Label)));
+      const eelNeeded = {
+        FromId: ids.mira,
+        ToId: ids.eel,
+        Kind: "Needs",
+        Label: "mira to eel",
+        Note: "At dusk.",
+        Secret: false,
+      };
+
+      expect(await rows("game-data")).toEqual([
+        {
+          FromId: ids.eel,
+          ToId: ids.mira,
+          Kind: "StrongAgainst",
+          Label: "eel to mira",
+          Note: "At dusk.",
+          Secret: true,
+        },
+        {
+          FromId: ids.mira,
+          ToId: ids["drowned-king"],
+          Kind: "Needs",
+          Label: "mira to drowned-king",
+          Note: "At dusk.",
+          Secret: false,
+        },
+        eelNeeded,
+      ]);
+      expect(await rows("game-data?secrets=omit")).toEqual([eelNeeded]);
     });
 
     it("keeps every id when records are renamed", async () => {

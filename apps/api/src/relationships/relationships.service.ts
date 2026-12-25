@@ -3,7 +3,11 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { EntityNameBoundInput, Relationship } from "@loreum/types";
+import type {
+  EntityNameBoundInput,
+  Relationship,
+  RelationshipMeaning,
+} from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
 import { Visibility } from "../world-access/visibility";
 import { PrismaService } from "../prisma/prisma.service";
@@ -27,6 +31,7 @@ import {
 } from "./relationship-view";
 import {
   assertKindFits,
+  assertMeaningFits,
   assertNoMembershipOverlap,
   MAX_LABEL_LENGTH,
   prepareBounds,
@@ -45,11 +50,12 @@ export class RelationshipsService {
     private entitiesService: EntitiesService,
   ) {}
 
+  /** Also returns the history entry that undoes it. */
   async create(
     projectId: string,
     dto: CreateRelationshipDto,
     audit?: AuditContext,
-  ) {
+  ): Promise<{ relationship: Relationship; historyEntryId: string | null }> {
     return this.auditLedger.transact(audit, async (tx, ledger) => {
       const source = await this.entitiesService.findBySlug(
         projectId,
@@ -64,6 +70,7 @@ export class RelationshipsService {
 
       const kind = dto.kind ?? "general";
       assertKindFits(kind, source, target);
+      assertMeaningFits(dto.meaning, kind, source.id, target.id);
       const { label, targetLabel } = prepareLabels(dto);
       const bounds = await prepareBounds(tx, projectId, label, dto, null);
       if (kind === "membership") {
@@ -84,6 +91,7 @@ export class RelationshipsService {
           sourceEntityId: source.id,
           targetEntityId: target.id,
           kind,
+          meaning: dto.meaning,
           label,
           targetLabel,
           description: dto.description,
@@ -111,7 +119,10 @@ export class RelationshipsService {
         targetId: created.id,
       });
 
-      return this.workspaceView(tx, projectId, created);
+      return {
+        relationship: await this.workspaceView(tx, projectId, created),
+        historyEntryId: ledger.entryIdFor("Relationship", created.id) ?? null,
+      };
     });
   }
 
@@ -139,7 +150,7 @@ export class RelationshipsService {
    */
   async findAllByProject(
     projectId: string,
-    filters: { entity?: string },
+    filters: { entity?: string; meaning?: RelationshipMeaning | "any" },
     visibility: Visibility,
   ) {
     // The entity filter reaches an entity the way every other read does
@@ -155,6 +166,7 @@ export class RelationshipsService {
     }
     const rows = await loadRelationships(this.prisma, projectId, {
       entity,
+      meaning: filters.meaning,
       reader: visibility,
     });
     return rows.filter((row) => !visibility.hides(row.id));
@@ -238,11 +250,20 @@ export class RelationshipsService {
           },
         );
       }
+      if (dto.meaning !== undefined || dto.kind !== undefined) {
+        assertMeaningFits(
+          dto.meaning === undefined ? relationship.meaning : dto.meaning,
+          kind,
+          relationship.sourceEntityId,
+          relationship.targetEntityId,
+        );
+      }
       const data: Prisma.RelationshipUncheckedUpdateInput = {
         ...labels,
         ...bounds.columns,
       };
       if (dto.kind !== undefined) data.kind = dto.kind;
+      if (dto.meaning !== undefined) data.meaning = dto.meaning;
       if (dto.description !== undefined) data.description = dto.description;
       if (dto.secret !== undefined) {
         data.secret = secretFlag(this.config, dto.secret);
@@ -330,7 +351,7 @@ export class RelationshipsService {
         `The role is longer than ${MAX_LABEL_LENGTH} characters.`,
       );
     }
-    return this.create(
+    const { relationship } = await this.create(
       projectId,
       {
         sourceEntitySlug: input.characterSlug,
@@ -343,6 +364,7 @@ export class RelationshipsService {
       },
       audit,
     );
+    return relationship;
   }
 
   /**
