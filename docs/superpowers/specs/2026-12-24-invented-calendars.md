@@ -59,8 +59,7 @@ Columns, all nullable text: `TimelineEvent.dateWritten`, `endDateWritten`; `Enti
 **Reading rule.** One function reads a date from its columns:
 
 1. `dateWritten`, if its position equals `dateValue` (in a standard world, if its first day equals `date`).
-2. Otherwise a whole `dateValue` is that year.
-3. Otherwise the date is the number, shown as today, such as "1182.5".
+2. Otherwise the date is a **plain number**, such as 1182 or 1182.5. It is shown and compared as it is today, also after the author adds months.
 
 The comparison in rule 1 matters because an older release can change `dateValue` without knowing about `dateWritten`. The older text then stops counting, and no date shows a day the author moved it away from.
 
@@ -108,7 +107,7 @@ interface WorldCalendar {
 }
 ```
 
-It is JSON on the project because it is always read and saved whole, belongs to exactly one world, and gets history and undo from the Project ledger model. This replaces the planned `CalendarSystem` table in `docs/ERD.md`. If a world later has several timelines, the column moves to the timeline together with the other `timeline*` settings.
+It is JSON on the project because it is always read and saved whole, belongs to exactly one world, and gets history and undo from the Project ledger model. This replaces the planned `CalendarSystem` table in `docs/ERD.md`. If a world later has several timelines, the column moves to the timeline together with the other `timeline*` settings. A world has one calendar. A second one could later be shown from the same positions and day counts, so nothing is stored for it now.
 
 The arithmetic, the text parser, the labels, and `checkCalendar` (validation, used by the API and by the editor) go in `refs/calendar/`. Both apps already import that package, and ages and map positions are there. The real-world calendar is written there as a constant of the same type, which gives standard worlds month and year dates and the month view.
 
@@ -116,13 +115,13 @@ The arithmetic, the text parser, the labels, and `checkCalendar` (validation, us
 
 ## 2. Existing worlds
 
-| World                                       | After the update                                                         | Converted                                            |
-| ------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Custom, counts in years                     | Unchanged until the author adds months. Then 1182 reads as the year 1182 | Nothing                                              |
-| Custom, with eras or before-zero labels     | Same. Eras keep their numbers, and "19 BBY" stays the year -19           | Nothing                                              |
-| Custom, decimals such as 1182.5             | Still shown as 1182.5, in the same place                                 | Nothing. The app doesn't guess a day                 |
-| Custom, counts something else, such as days | Unchanged. Adding months would read "Day 412" as the year 412            | Nothing. The review shows sample dates before saving |
-| Standard                                    | Unchanged. Dates can also be a month or a year                           | Only if the author switches                          |
+| World                                       | After the update                                                    | Converted                                            |
+| ------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------- |
+| Custom, counts in years                     | Unchanged until the author adds months. 1182 is still shown as 1182 | Nothing                                              |
+| Custom, with eras or before-zero labels     | Same. Eras keep their numbers, and "19 BBY" stays the year -19      | Nothing                                              |
+| Custom, decimals such as 1182.5             | Still shown as 1182.5, in the same place                            | Nothing. The app doesn't guess a day                 |
+| Custom, counts something else, such as days | Unchanged. Adding months would read "Day 412" as the year 412       | Nothing. The review shows sample dates before saving |
+| Standard                                    | Unchanged. Dates can also be a month or a year                      | Only if the author switches                          |
 
 **From standard to invented.** Today a switch leaves the dates unreadable. In 0.20, "Make this calendar my own" first saves an exact copy of the real calendar with ids `m1` to `m12` and gives every ISO date its written form, for example `2040/m3/5`. Positions are the same. The author then renames and edits from there. The switch loses nothing, so undo computes the ISO dates back. Dates that aren't ISO keep their text and stay without a position.
 
@@ -174,19 +173,27 @@ The label always comes from the written date: "1182", "Frostfall 1182", "Winter 
 
 A partial date has a **first day**, which is its stored position, and a **last day**, which is computed. For an exact day, a plain number, and a world without months, both are the position, so existing worlds behave as they do now.
 
-| Question                                   | Rule                                                                                                       |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Order on the timeline                      | First day, then `sortOrder`                                                                                |
-| Does a period contain a moment?            | From its start's first day to its end's last day. The later start wins, as today                           |
-| Does a period end before it starts?        | Only if the end's last day is before the start's first day                                                 |
-| Do two memberships overlap?                | Only if they must: each start's last day is before the other's end's first day                             |
-| Is a record after the story cutoff?        | Yes if its last day is after the cutoff's last day. "1182" is hidden while the cutoff is 14 Frostfall 1182 |
-| Is a grant active at the players' present? | Only when its last day is not after the present's last day                                                 |
-| Era bounds                                 | The first day. An era that ends at 1200 ends as 1200 begins, as today                                      |
+| Question                                   | Rule                                                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Order on the timeline                      | First day, then `sortOrder`                                                                                          |
+| Does a period contain a moment?            | From its start's first day to its end's last day. The later start wins, as today                                     |
+| Does a period end before it starts?        | Only if the end's last day is before the start's first day                                                           |
+| Do two memberships overlap?                | Only if they must: each start's last day is before the other's end's first day                                       |
+| Is a record after the story cutoff?        | Yes if its last day is after the cutoff's last day. A written "1182" is hidden while the cutoff is 14 Frostfall 1182 |
+| Is a grant active at the players' present? | Only when its last day is not after the present's last day                                                           |
+| Era bounds                                 | The first day. An era that ends at 1200 ends as 1200 begins, as today                                                |
 
-The cutoff and grant rules hide a record that may be later, so an imprecise date reveals nothing early. A cutoff of "1182" includes the whole year. For a decimal date in that year this would show something new, so the preview in section 3 lists it when months are first added.
+The cutoff and grant rules hide a record that may be later, so an imprecise date reveals nothing early. A written cutoff of "1182" includes the whole year.
 
-**Ages** compare year, month, and day. If one date is less exact than the other and the birthday can't be placed, the age is written "about 18". Two plain years give 18, as today. `AgeValue` gains `approximate`.
+**Plain numbers never become uncertain.** The hiding rule applies only between two written dates. If the record or the cutoff is a plain number, the positions are compared as they are today: the record is hidden when its number is greater. This has three effects:
+
+- A world without months shows its players and its public wiki exactly what it shows now. None of its dates are written dates.
+- Adding months hides nothing and reveals nothing, because it writes no dates. An event at the plain number 1182 stays visible, and so does one at 1182 after the author sets the cutoff to 14 Frostfall 1182.
+- A date becomes a written date when an author sets it with the new date field, or a client sends `dateWritten`. Renaming the event or editing its text leaves a plain number plain.
+
+The same holds for grants and the players' present.
+
+**Ages** compare year, month, and day. If one date is less exact than the other and the birthday can't be placed, the age is written "about 18". Two plain years give 18, as today, and a plain whole number counts as a year here. `AgeValue` gains `approximate`.
 
 **Moving dates.** A drag, an era move, or a shift never uses a unit smaller than the date has. "Frostfall 1182" moves by months or years and stays a month.
 
@@ -335,7 +342,8 @@ An unreadable date is refused with 400 and names the world's months. Rule 2 lets
 ## Verification
 
 - WP1's round trips cover calendars with leap rules, outside days, and years on both sides of zero.
-- A world with plain years gives byte-identical API responses before and after WP2, apart from the new null fields.
+- A world without an invented calendar shows exactly what it shows now. One test builds a world of plain years, decimals, eras, before-zero years, periods, a cutoff, and grants, and compares what the public, a player, and an author read with results recorded from the code before WP2. The only accepted difference is the new null fields.
+- The same world after months are added shows the public and the players the same records.
 - For each kind of date: save month-only, read it from REST, MCP, the wiki, and an export, and find no day in any of them.
 - For the cutoff and grants: a partial date that may be later stays hidden from the public and from players.
 - Undo of a record's change made before a calendar edit, undo of the calendar edit, and undo of a standard-to-invented switch.
