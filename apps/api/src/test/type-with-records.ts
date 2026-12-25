@@ -328,3 +328,18 @@ export async function typeWithRecords(
   });
   return { id: type.id, slug: type.slug };
 }
+
+/**
+ * What storedRows gives once the delete of the type is undone: every row,
+ * except who knew the secret sections, which come back shared with nobody.
+ */
+export function rowsBroughtBack(
+  before: Record<string, string[]>,
+): Record<string, string[]> {
+  return {
+    ...before,
+    knowledge_grants: before.knowledge_grants!.filter(
+      (row) => !row.includes('"id": "toldpart'),
+    ),
+  };
+}

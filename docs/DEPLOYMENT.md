@@ -379,6 +379,14 @@ note and needs a maintenance window.
   `pnpm --filter api search:rebuild`. Search keeps working meanwhile, and the
   command can be run again after a failure.
 
+- **Unreleased, large changes:** No migrations. Deleting a type with many
+  records, renaming a record that many texts link to, and undoing either now
+  locks the whole world, and only 0.17.0 and later wait for that lock. When
+  you upgrade from a release before 0.17.0, a save on the old slot can be
+  overwritten by such a change on the new one. Upgrade to 0.17.0 first, or put
+  this release in place in a maintenance window, with the old slot stopped
+  before the new one takes requests.
+
 - **0.16.4:** No migrations, environment variables, or backfills.
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.

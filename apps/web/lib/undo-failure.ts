@@ -19,9 +19,10 @@ function refusedByApi(error: unknown): error is ApiError {
 /**
  * What to tell the user about an undo that didn't succeed. Cloudflare ends a
  * request after 100 seconds, and the browser then sees a failed connection,
- * while the API goes on with the undo.
+ * while the API goes on with the undo. `refusal` comes before the API's reason
+ * where the page doesn't say otherwise what was refused.
  */
-export function undoFailureText(error: unknown): string {
-  if (refusedByApi(error)) return error.message;
+export function undoFailureText(error: unknown, refusal = ""): string {
+  if (refusedByApi(error)) return `${refusal}${error.message}`;
   return "No answer came back, so the change may or may not be undone. A very large undo can take a few minutes and goes on without this page. Wait a little, then reload to check.";
 }

@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { partNouns, type WorkFormat } from "@loreum/types";
 import { Prisma } from "../../generated/prisma/client";
-import { originalSqlState } from "../common/database-conflicts";
+import { originalSqlState, WorldBusy } from "../common/database-conflicts";
 import { slugify } from "../common/utils/slug";
 import { PLAIN_PROJECT_SETTINGS } from "../projects/plain-settings";
 import { batchSizes, inBatches } from "../prisma/batches";
@@ -1500,34 +1500,20 @@ async function captureDependents(
 /**
  * Serialises renames within a project. A write that may rename a record, and
  * an undo of a rename, take it before locking any record, so two renames that
- * rewrite each other's references queue instead of deadlocking. The wait is
- * bounded by the connection's lock_timeout (see PrismaService).
+ * rewrite each other's references queue instead of deadlocking. Throws
+ * WorldBusy, without waiting, while another transaction holds it.
  */
 export async function lockRenames(tx: Tx, projectId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${renameLockKey(projectId)}))`;
-}
-
-/**
- * Takes the project's rename lock (see lockRenames) only if it is free right
- * now, without waiting. Resolves to whether it was taken.
- */
-export async function tryLockRenames(
-  tx: Tx,
-  projectId: string,
-): Promise<boolean> {
   const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(hashtext(${renameLockKey(projectId)})) AS locked`;
-  return row?.locked === true;
-}
-
-function renameLockKey(projectId: string): string {
-  return `rename:${projectId}`;
+    SELECT pg_try_advisory_xact_lock(hashtext(${`rename:${projectId}`})) AS locked`;
+  if (!row?.locked) throw new WorldBusy();
 }
 
 /**
  * Serialises writes and undos on one record for the rest of the transaction.
  * Without it, an undo can pass its "changed since?" check while an edit is in
- * flight and then overwrite that edit once it commits.
+ * flight and then overwrite that edit once it commits. Throws WorldBusy while
+ * another transaction holds the whole world (see lockRecords).
  */
 export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
   await lockRecords(tx, [ref]);
@@ -1537,9 +1523,11 @@ export async function lockRecord(tx: Tx, ref: RecordRef): Promise<void> {
  * Locks several records of one world like lockRecord, one after the other as
  * listed, or the whole world when there are more than batchSizes.lock. Every
  * lock on a record comes with a shared lock on its world, so a change that
- * holds the world waits for the changes to single records in flight, and
- * later ones wait for it. Call it once for all of a change's records: a call
- * for each batch would add up to more locks than one call takes.
+ * holds the world waits for the changes to single records in flight. Later
+ * ones can't lock anything until it is done: this throws WorldBusy, and
+ * whenWorldIsFree runs them again, so they hold no database connection in the
+ * meantime. Call it once for all of a change's records: a call for each batch
+ * would add up to more locks than one call takes.
  */
 export async function lockRecords(
   tx: Tx,
@@ -1547,22 +1535,38 @@ export async function lockRecords(
 ): Promise<void> {
   if (!refs.length) return;
   const { projectId } = refs[0]!;
-  const world = `world:${projectId}`;
   const keys = [
     ...new Set(
       refs.map(({ model, targetId }) => `${model}:${projectId}:${targetId}`),
     ),
   ];
   if (keys.length > batchSizes.lock) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${world}))`;
+    await lockWorld(tx, projectId);
     return;
   }
-  await tx.$executeRaw`
-    SELECT CASE WHEN at = 1
-      THEN pg_advisory_xact_lock_shared(hashtext(key))
-      ELSE pg_advisory_xact_lock(hashtext(key))
-    END
-    FROM unnest(${[world, ...keys]}::text[]) WITH ORDINALITY AS named (key, at)`;
+  const [row] = await tx.$queryRaw<{ free: boolean }[]>`
+    WITH world AS MATERIALIZED (
+      SELECT pg_try_advisory_xact_lock_shared(hashtext(${worldKey(projectId)})) AS free
+    )
+    SELECT free,
+      CASE WHEN free THEN pg_advisory_xact_lock(hashtext(key))::text END
+    FROM world, unnest(${keys}::text[]) WITH ORDINALITY AS named (key, at)`;
+  if (!row?.free) throw new WorldBusy();
+}
+
+/**
+ * Keeps every other change out of a world until the transaction ends, once
+ * the ones in flight are done. A change that locks records in several steps,
+ * and knows from the start that there are more than batchSizes.lock, calls it
+ * first. Two that each lock some records and then the world would wait for
+ * each other, and one would be rolled back.
+ */
+export async function lockWorld(tx: Tx, projectId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${worldKey(projectId)}))`;
+}
+
+function worldKey(projectId: string): string {
+  return `world:${projectId}`;
 }
 
 // ── Labels ────────────────────────────────────────────────────────────────
@@ -3173,16 +3177,19 @@ async function grantsStillGiven(
     if (!about.has(key)) about.set(key, { ref, grants: [] });
     about.get(key)!.grants.push(grant);
   }
+  const broughtBack = await broughtBackSince(
+    tx,
+    deletion,
+    [...records.keys()].map(grantKey),
+  );
+  const changed = await changedSinceDelete(tx, deletion, [...records.values()]);
   const notices: string[] = [];
-  for (const [, { ref, grants }] of [...about].sort(([a], [b]) =>
+  for (const [key, { ref, grants }] of [...about].sort(([a], [b]) =>
     a < b ? -1 : 1,
   )) {
-    const changes = await changesSince(tx, deletion, ref);
-    const broughtBack = await broughtBackSince(
-      tx,
-      deletion,
-      grants.map(grantKey),
-    );
+    const changes = changed.has(key)
+      ? await changesSince(tx, deletion, ref)
+      : [];
     for (const grant of grants) {
       const reason = whyNotGiven(
         deletion,
@@ -3221,6 +3228,43 @@ interface ChangeSince {
   };
 }
 
+/** Which of the records have history since a delete, as "Model:id". */
+async function changedSinceDelete(
+  tx: Tx,
+  deletion: LedgerPlace,
+  refs: readonly RecordRef[],
+): Promise<Set<string>> {
+  const models = [...new Set(refs.map(({ model }) => model))];
+  const targetIds = [...new Set(refs.map(({ targetId }) => targetId))];
+  const changed = new Set<string>();
+  for (const ids of inBatches(targetIds)) {
+    const changes = await tx.ledgerEntry.findMany({
+      where: {
+        projectId: deletion.projectId,
+        targetModel: { in: models },
+        targetId: { in: ids },
+        OR: laterThan(deletion),
+      },
+      distinct: ["targetModel", "targetId"],
+      select: { targetModel: true, targetId: true },
+    });
+    for (const { targetModel, targetId } of changes) {
+      changed.add(`${targetModel}:${targetId}`);
+    }
+  }
+  return changed;
+}
+
+function laterThan({
+  createdAt,
+  sequence,
+}: LedgerPlace): Prisma.LedgerEntryWhereInput[] {
+  return [
+    { createdAt: { gt: createdAt } },
+    { createdAt, sequence: { gt: sequence } },
+  ];
+}
+
 /** A record's history since a delete, oldest first. */
 async function changesSince(
   tx: Tx,
@@ -3232,13 +3276,7 @@ async function changesSince(
       projectId: ref.projectId,
       targetModel: ref.model,
       targetId: ref.targetId,
-      OR: [
-        { createdAt: { gt: deletion.createdAt } },
-        {
-          createdAt: deletion.createdAt,
-          sequence: { gt: deletion.sequence },
-        },
-      ],
+      OR: laterThan(deletion),
     },
     orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
     select: {
@@ -3368,12 +3406,13 @@ export async function stopSharing(
     const column = key.slice(0, at);
     ids.set(column, [...(ids.get(column) ?? []), key.slice(at + 1)]);
   }
-  await tx.knowledgeGrant.deleteMany({
-    where: {
-      projectId,
-      OR: [...ids].map(([column, values]) => ({ [column]: { in: values } })),
-    },
-  });
+  for (const [column, values] of ids) {
+    for (const batch of inBatches(values)) {
+      await tx.knowledgeGrant.deleteMany({
+        where: { projectId, [column]: { in: batch } },
+      });
+    }
+  }
 }
 
 /**

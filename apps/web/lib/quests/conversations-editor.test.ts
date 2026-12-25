@@ -842,8 +842,8 @@ describe("undo and redo", () => {
       Promise.reject(new TypeError("Failed to fetch"));
     editor.undo();
     await editor.idle();
-    expect(editor.getSnapshot().notice?.message).toBe(
-      "Couldn't undo that change. Check your connection and try again.",
+    expect(editor.getSnapshot().notice?.message).toContain(
+      "may or may not be undone",
     );
     server.storage.undo = undo;
     editor.undo();
@@ -862,7 +862,7 @@ describe("undo and redo", () => {
     const { editor, server } = setup();
     editor.change({ lines: [{ id: "go", text: "One" }] });
     server.storage.undo = () =>
-      Promise.reject(new ApiError(409, null, "It changed since."));
+      Promise.reject(new ApiError(409, {}, "It changed since."));
     editor.undo();
     await editor.idle();
     expect(editor.getSnapshot().notice).toMatchObject({

@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Quest } from "@loreum/types";
 import { clearRecordDrafts, draftKey } from "@/lib/drafts";
+import { undoHistoryEntry } from "@/lib/history";
 import {
   changeFlow,
   deleteQuest,
   findAgain,
   getQuest,
   listQuests,
-  undoHistoryEntry,
   updateQuest,
 } from "@/lib/quests/api";
 import {

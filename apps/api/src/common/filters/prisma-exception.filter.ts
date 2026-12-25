@@ -10,7 +10,11 @@ import {
   PrismaClientValidationError,
 } from "../../../generated/prisma/internal/prismaNamespace";
 import { Request, Response } from "express";
-import { isRetryableConflict, WORLD_BUSY_MESSAGE } from "../database-conflicts";
+import {
+  isRetryableConflict,
+  WORLD_BUSY_MESSAGE,
+  WorldBusy,
+} from "../database-conflicts";
 import { reportServerError } from "./error-reporting.filter";
 
 /**
@@ -19,16 +23,32 @@ import { reportServerError } from "./error-reporting.filter";
  *
  * Prisma error codes: https://www.prisma.io/docs/orm/reference/error-reference
  */
-@Catch(PrismaClientKnownRequestError, PrismaClientValidationError)
+@Catch(PrismaClientKnownRequestError, PrismaClientValidationError, WorldBusy)
 export class PrismaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(PrismaExceptionFilter.name);
 
   catch(
-    exception: PrismaClientKnownRequestError | PrismaClientValidationError,
+    exception:
+      PrismaClientKnownRequestError | PrismaClientValidationError | WorldBusy,
     host: ArgumentsHost,
   ) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+
+    // A busy world, a lock timeout, or a deadlock with concurrent work; the
+    // request can be sent again as it is.
+    if (exception instanceof WorldBusy || isRetryableConflict(exception)) {
+      const code =
+        exception instanceof PrismaClientKnownRequestError
+          ? exception.code
+          : "world busy";
+      this.logger.warn(`Request gave way to a concurrent change [${code}]`);
+      response.status(HttpStatus.CONFLICT).json({
+        statusCode: HttpStatus.CONFLICT,
+        message: WORLD_BUSY_MESSAGE,
+      });
+      return;
+    }
 
     if (exception instanceof PrismaClientKnownRequestError) {
       return this.handleKnownError(exception, response, ctx.getRequest());
@@ -48,19 +68,6 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     response: Response,
     request: Request,
   ) {
-    // A lock timeout or deadlock with concurrent work; the request can be
-    // sent again as it is.
-    if (isRetryableConflict(exception)) {
-      this.logger.warn(
-        `Request rolled back by a concurrent change [${exception.code}]`,
-      );
-      response.status(HttpStatus.CONFLICT).json({
-        statusCode: HttpStatus.CONFLICT,
-        message: WORLD_BUSY_MESSAGE,
-      });
-      return;
-    }
-
     switch (exception.code) {
       // Unique constraint violation
       case "P2002": {

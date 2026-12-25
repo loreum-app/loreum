@@ -47,6 +47,7 @@ import { useMediaQuery } from "@/components/timeline-chart/browser-hooks";
 import { useBreadcrumbLabel } from "@/lib/breadcrumb-labels";
 import { clearRecordDrafts, draftKey } from "@/lib/drafts";
 import { playedAtTable } from "@/lib/members";
+import { undoHistoryEntry } from "@/lib/history";
 import { useProject, useWorldReadOnly } from "@/lib/project-context";
 import { findAgain, listConversations } from "@/lib/quests/api";
 import type { QueueNotice } from "@/lib/quests/change-queue";
@@ -56,7 +57,6 @@ import {
   fetchConversation,
   questHref,
   saveConversation,
-  undoHistoryEntry,
 } from "@/lib/quests/conversations-api";
 import {
   isLineChange,

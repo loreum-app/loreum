@@ -4,11 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { inBatches } from "../prisma/batches";
+import { batchSizes, inBatches } from "../prisma/batches";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
 import { AuditLedgerService } from "../audit/audit-ledger.service";
-import type { Tx } from "../audit/record-snapshot";
+import { lockWorld, type Tx } from "../audit/record-snapshot";
 import { AuditContext } from "../audit/audit.types";
 import { CreateEntityTypeDto } from "./dto/create-entity-type.dto";
 import { UpdateEntityTypeDto } from "./dto/update-entity-type.dto";
@@ -257,13 +257,16 @@ export class EntityTypesService {
         Visibility.all(),
         tx,
       );
+      const count = itemType._count.items;
+      if (disposition?.entities === "delete" && count > batchSizes.lock) {
+        await lockWorld(tx, projectId);
+      }
       const before = await ledger.capture(
         projectId,
         "ItemType",
         itemType.id,
         "delete",
       );
-      const count = itemType._count.items;
       const mode = count === 0 ? undefined : disposition?.entities;
 
       if (count > 0 && !mode) {

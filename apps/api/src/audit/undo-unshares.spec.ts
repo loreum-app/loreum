@@ -1026,6 +1026,40 @@ describe("Undo and who can read something secret (integration)", () => {
     ).toContain("Who knows this");
   });
 
+  it("records it in the entry of each text that the undo of a batch puts back", async () => {
+    const names = ["crown", "harbour", "lantern", "winter"];
+    for (const name of names) {
+      await save("post", "/lore", {
+        title: name,
+        content: marker(name),
+        sections: [{ id: id(name), field: "content", body: OLDER }],
+      });
+      await share({ set: [toAllPlayers] }, name);
+    }
+    const { historyEntryId } = await tool<{ historyEntryId: string }>("lore", {
+      update_articles: names.map((name) => ({
+        articleSlug: name,
+        sections: [{ id: id(name), field: "content", body: NEWER }],
+      })),
+    });
+
+    await undo(historyEntryId);
+
+    expect(await grants()).toBe(0);
+    const undone = await prisma.ledgerEntry.findMany({
+      where: { projectId, operation: "UNDO" },
+      select: { beforeData: true, afterData: true },
+    });
+    const knownBy = (view: unknown) =>
+      (view as { knownBy?: string[] }).knownBy ?? null;
+    expect(
+      undone.map(({ beforeData, afterData }) => [
+        knownBy(beforeData),
+        knownBy(afterData),
+      ]),
+    ).toEqual(names.map(() => [["of a secret section to all players"], null]));
+  });
+
   describe("an older change undone afterwards", () => {
     it("doesn't bring back who knew the section, and says so", async () => {
       await share({ set: [toAllPlayers] });

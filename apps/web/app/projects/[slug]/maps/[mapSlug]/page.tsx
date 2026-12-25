@@ -18,6 +18,7 @@ import { MapFormDialog } from "@/components/maps/map-form-dialog";
 import { MapViewer, type MapEditing } from "@/components/maps/map-viewer";
 import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { undoHistoryEntry } from "@/lib/history";
+import { undoFailureText } from "@/lib/undo-failure";
 import { audienceLabel } from "@/lib/members";
 import {
   useOffersSecretMapLayers,
@@ -149,7 +150,7 @@ export default function MapPage() {
       const notices = await undoHistoryEntry(slug, entryId);
       setNotice(["Undone.", ...notices].join(" "));
     } catch (error) {
-      setNotice(`Couldn't undo that change. ${failureMessage(error)}`);
+      setNotice(undoFailureText(error, "Couldn't undo that change. "));
     } finally {
       // A refused undo can't succeed later, so it is dropped either way.
       setUndoStack((stack) => stack.slice(0, -1));

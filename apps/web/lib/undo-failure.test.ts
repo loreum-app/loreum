@@ -11,6 +11,17 @@ describe("What the history says about an undo that didn't succeed", () => {
     expect(undoFailureText(refused)).toBe("This change was already undone");
   });
 
+  it("says what was refused where the page doesn't", () => {
+    const refused = new ApiError(409, {}, "The map changed since.");
+
+    expect(undoFailureText(refused, "Couldn't undo that change. ")).toBe(
+      "Couldn't undo that change. The map changed since.",
+    );
+    expect(
+      undoFailureText(new TypeError("Failed"), "Couldn't undo that change. "),
+    ).not.toContain("Couldn't");
+  });
+
   it("doesn't call an undo failed when the connection ended before the answer", () => {
     expect(undoFailureText(new TypeError("Failed to fetch"))).toEqual(UNKNOWN);
   });

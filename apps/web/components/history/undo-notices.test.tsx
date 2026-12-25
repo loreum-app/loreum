@@ -14,10 +14,14 @@ import { api, ApiError } from "@/lib/api";
 vi.mock("next/navigation", () => ({
   useParams: () => ({ slug: "saltmere" }),
 }));
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const request = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api: request,
+    send: request,
+  };
+});
 
 const UNDO = "/projects/saltmere/history/entry1/undo";
 const BEFORE =

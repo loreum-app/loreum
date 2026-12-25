@@ -6,6 +6,7 @@ import {
   recordChange,
   type UndoStacks,
 } from "@/lib/undo-stacks";
+import { undoFailureText } from "@/lib/undo-failure";
 import { failureMessage } from "./api";
 import {
   createdBy,
@@ -500,7 +501,10 @@ export function createChangeQueue<Saved extends QueuedRecord, Change>({
           } catch (error) {
             // The changes before a refused one can't be undone either.
             if (isRefusal(error)) stacks = { ...stacks, done: [] };
-            notify(failureMessage(error, "undo that change"), "error");
+            notify(
+              undoFailureText(error, "Couldn't undo that change. "),
+              "error",
+            );
             await recover();
           }
         }

@@ -1,6 +1,7 @@
 import { countWords } from "@loreum/references";
 import { PrismaClient } from "../../generated/prisma/client";
 import { lockRecord } from "../audit/record-snapshot";
+import { whenWorldIsFree } from "../common/database-conflicts";
 
 const BATCH = 200;
 
@@ -26,28 +27,32 @@ export async function backfillWordCounts(
       },
     });
     if (!batch.length) break;
-    await prisma.$transaction(async (tx) => {
-      for (const scene of batch) {
-        // The same lock as live scene writes, so an edit that lands during
-        // the backfill is counted from its own text.
-        await lockRecord(tx, {
-          projectId: scene.chapter.work.projectId,
-          model: "Scene",
-          targetId: scene.id,
-        });
-        const current = await tx.scene.findUnique({
-          where: { id: scene.id },
-          select: { content: true, wordCount: true },
-        });
-        if (!current) continue;
-        const wordCount = countWords(current.content);
-        if (wordCount === current.wordCount) continue;
-        // Raw SQL leaves updatedAt alone, so a recount doesn't look like an
-        // edit to the scene.
-        await tx.$executeRaw`UPDATE "scenes" SET "wordCount" = ${wordCount} WHERE "id" = ${scene.id}`;
-        corrected++;
-      }
-    });
+    const recount = () =>
+      prisma.$transaction(async (tx) => {
+        let changed = 0;
+        for (const scene of batch) {
+          // The same lock as live scene writes, so an edit that lands during
+          // the backfill is counted from its own text.
+          await lockRecord(tx, {
+            projectId: scene.chapter.work.projectId,
+            model: "Scene",
+            targetId: scene.id,
+          });
+          const current = await tx.scene.findUnique({
+            where: { id: scene.id },
+            select: { content: true, wordCount: true },
+          });
+          if (!current) continue;
+          const wordCount = countWords(current.content);
+          if (wordCount === current.wordCount) continue;
+          // Raw SQL leaves updatedAt alone, so a recount doesn't look like an
+          // edit to the scene.
+          await tx.$executeRaw`UPDATE "scenes" SET "wordCount" = ${wordCount} WHERE "id" = ${scene.id}`;
+          changed++;
+        }
+        return changed;
+      });
+    corrected += await whenWorldIsFree(recount, Infinity);
     after = batch[batch.length - 1]!.id;
   }
   return corrected;

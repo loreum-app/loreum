@@ -11,7 +11,7 @@ import {
 } from "../test/helpers";
 import { queriesOfWrite } from "../test/count-queries";
 import { storedRows } from "../test/stored-rows";
-import { typeWithRecords } from "../test/type-with-records";
+import { rowsBroughtBack, typeWithRecords } from "../test/type-with-records";
 
 describe("Deleting a type together with its records (integration)", () => {
   let app: INestApplication;
@@ -102,7 +102,7 @@ describe("Deleting a type together with its records (integration)", () => {
 
     await undo();
 
-    expect(await storedRows(prisma)).toEqual(before);
+    expect(await storedRows(prisma)).toEqual(rowsBroughtBack(before));
   });
 
   it("sends as many queries for forty records as for four, and so does its undo", async () => {

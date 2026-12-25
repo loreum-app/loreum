@@ -12,11 +12,15 @@ import {
 import { EventCard, type CardEditState } from "./event-card";
 import { useTimelineEditor, type EventUpdate } from "./use-timeline-editor";
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  api: vi.fn(),
-  apiWithHistoryEntry: vi.fn(),
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const request = vi.fn();
+  return {
+    ...(await importOriginal<typeof import("@/lib/api")>()),
+    api: request,
+    send: request,
+    apiWithHistoryEntry: vi.fn(),
+  };
+});
 
 /** Years counted from zero, labelled "Year 120". */
 const CALENDAR: ChartCalendar = {
