@@ -162,12 +162,15 @@ describe("readWorldAnvil", () => {
   it.each(["constructor", "__proto__"])(
     "reads a property and a kind named %s like any other",
     async (name) => {
-      const { records } = await read({
+      const { records, warnings } = await read({
         "a.json": `{"id":"p-1","title":"Mara","entityClass":"Person","state":"public","${name}":"Bob"}`,
         "b.json": person({ id: "p-2", title: "Tam", entityClass: name }),
       });
       const mara = records.find((record) => record.name === "Mara")!;
       expect(JSON.stringify([mara.fields, mara.text])).toContain("Bob");
+      // A template that Loreum doesn't know is left out, and the author is told.
+      expect(records).toHaveLength(1);
+      expect(warnings.map(({ place }) => place)).toEqual([{ file: name }]);
     },
   );
 
