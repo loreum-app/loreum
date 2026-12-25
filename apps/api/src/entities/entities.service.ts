@@ -33,7 +33,6 @@ import { resolveTagNames } from "../tags/tag-names";
 import {
   DescribedField,
   describeFields,
-  fieldsForKind,
   FieldDefinition,
   linkedIds,
   mapLinkValues,
@@ -44,7 +43,8 @@ import {
 import { assertLinkCellTypes } from "../entity-field-schemas/link-cell-types";
 import { loadLinkedRecords } from "../entity-field-schemas/linked-records";
 import {
-  sheetSeenBy,
+  type EntityFieldsSource,
+  entitySheetSeenBy,
   type SheetSeen,
 } from "../entity-field-schemas/wiki-sheet";
 import { CreateEntityDto } from "./dto/create-entity.dto";
@@ -297,26 +297,6 @@ function relabelsWithoutGenderChange() {
 
 type ExtensionKey = "character" | "location" | "organization";
 
-/** The parts of an entity its field values are read from. */
-interface EntityFieldsSource {
-  id: string;
-  type: EntityType;
-  kind: string | null;
-  character: { customFields: unknown } | null;
-  location: { customFields: unknown } | null;
-  organization: { customFields: unknown } | null;
-  item: {
-    fields: unknown;
-    itemType: { fieldSchema: unknown; showSheetOnWiki: boolean } | null;
-  } | null;
-}
-
-/** A built-in type's schema row, as fieldsFrom reads it. */
-interface BuiltInSchemaRow {
-  fieldSchema: unknown;
-  showSheetOnWiki: boolean;
-}
-
 /** An entity row as the workspace returns it, with its stored field values. */
 interface EntityWithSheet {
   character: { customFields: Prisma.JsonValue } | null;
@@ -326,47 +306,6 @@ interface EntityWithSheet {
     fields: Prisma.JsonValue;
     itemType: { fieldSchema: Prisma.JsonValue } | null;
   } | null;
-}
-
-/**
- * The part of an entity's sheet `reader` sees (see sheetSeenBy), from its
- * stored values and, for a built-in type, the type's schema row (null when
- * the world never saved one, or for an item).
- */
-function fieldsFrom(
-  entity: EntityFieldsSource,
-  builtIn: BuiltInSchemaRow | null,
-  reader: Visibility,
-): SheetSeen {
-  let schema: FieldDefinition[];
-  let stored: unknown;
-  let sheetShown: boolean;
-  if (entity.type === "ITEM") {
-    schema = readFieldSchema(entity.item?.itemType?.fieldSchema);
-    stored = entity.item?.fields;
-    sheetShown = entity.item?.itemType?.showSheetOnWiki ?? true;
-  } else {
-    schema = fieldsForKind(readFieldSchema(builtIn?.fieldSchema), entity.kind);
-    stored = (entity.character ?? entity.location ?? entity.organization)
-      ?.customFields;
-    sheetShown = builtIn?.showSheetOnWiki ?? true;
-  }
-  let values =
-    stored && typeof stored === "object" && !Array.isArray(stored)
-      ? (stored as Record<string, unknown>)
-      : {};
-  if (entity.type !== "ITEM") {
-    // Values kept from another kind stay stored but aren't returned.
-    const full = readFieldSchema(builtIn?.fieldSchema);
-    const kindKeys = new Set(schema.map((f) => f.key));
-    const otherKind = new Set(
-      full.filter((f) => !kindKeys.has(f.key)).map((f) => f.key),
-    );
-    values = Object.fromEntries(
-      Object.entries(values).filter(([key]) => !otherKind.has(key)),
-    );
-  }
-  return sheetSeenBy({ fields: schema, values }, reader, entity, sheetShown);
 }
 
 /** The entries of a stored JSON object whose keys are in `keys`. */
@@ -1150,7 +1089,7 @@ export class EntitiesService {
       withSections.map((row) =>
         withSheetSeen(
           row,
-          fieldsFrom(row, builtIn.get(row.type) ?? null, visibility),
+          entitySheetSeenBy(row, builtIn.get(row.type) ?? null, visibility),
         ),
       ),
       visibility,
@@ -1248,7 +1187,7 @@ export class EntitiesService {
             },
             select: { fieldSchema: true, showSheetOnWiki: true },
           });
-    return fieldsFrom(entity, builtIn, reader);
+    return entitySheetSeenBy(entity, builtIn, reader);
   }
 
   /**

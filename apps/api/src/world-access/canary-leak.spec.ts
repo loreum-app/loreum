@@ -4,6 +4,7 @@ import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import { DiscoveryService } from "@nestjs/core";
 import { TestingModule } from "@nestjs/testing";
 import request from "supertest";
+import type { FieldDefinition } from "@loreum/types";
 import { ApiKeysService } from "../api-keys/api-keys.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -489,6 +490,16 @@ describe("Canary leak test (integration)", () => {
     });
     await as(owner, "patch", `${world}/entities/kael`)
       .send({ character: { customFields: { species: "zqxcanary-kin" } } })
+      .expect(200);
+    // A character whose species everyone may see, until its field is hidden.
+    await post("/entities", {
+      type: "ITEM",
+      name: "Marshfolk",
+      item: { itemTypeId: readyMade.body.types[0].id },
+    });
+    await entity({ name: "Orlan", summary: "A ferry pilot." });
+    await as(owner, "patch", `${world}/entities/orlan`)
+      .send({ character: { customFields: { species: "marshfolk" } } })
       .expect(200);
     // A visible record whose type hides its sheet from the wiki: its sheet
     // value is the canary.
@@ -1493,6 +1504,60 @@ describe("Canary leak test (integration)", () => {
       giver: null,
       reward: "A lamp",
     });
+  });
+
+  it("names a species in lists only where the character's page does, and never a secret one", async () => {
+    const schemaPath = `/v1/projects/${slug}/entity-schemas/CHARACTER`;
+    const saved = (await as(owner, "get", schemaPath).expect(200))
+      .body as FieldDefinition[];
+    const readers: [string, Session | null, string][] = [
+      ["public", null, `/v1/worlds/${slug}/entities`],
+      ["player", player, `/v1/projects/${slug}/entities`],
+    ];
+    const seen = async () => {
+      const found: string[] = [];
+      for (const [who, session, path] of readers) {
+        const list = (await as(session, "get", path).expect(200)).body as {
+          slug: string;
+          character: { species: string | null } | null;
+        }[];
+        for (const name of ["kael", "orlan"]) {
+          const page = await as(session, "get", `${path}/${name}`).expect(200);
+          const row = list.find((entity) => entity.slug === name)!;
+          found.push(
+            `${who} ${name}: ${row.character!.species}, ${page.body.character.species}`,
+          );
+        }
+      }
+      return found;
+    };
+
+    expect(await seen()).toEqual([
+      "public kael: null, null",
+      "public orlan: Marshfolk, Marshfolk",
+      "player kael: null, null",
+      "player orlan: Marshfolk, Marshfolk",
+    ]);
+    await as(owner, "put", schemaPath)
+      .send({
+        fieldSchema: saved.map((field) =>
+          field.key === "species" ? { ...field, placement: "sheet" } : field,
+        ),
+        showSheetOnWiki: false,
+      })
+      .expect(200);
+    try {
+      expect(await seen()).toEqual([
+        "public kael: null, null",
+        "public orlan: null, null",
+        "player kael: null, null",
+        "player orlan: null, null",
+      ]);
+    } finally {
+      await as(owner, "put", schemaPath)
+        .send({ fieldSchema: saved, showSheetOnWiki: true })
+        .expect(200);
+    }
   });
 
   it("doesn't pass a secret linked record's values to the player's calculated sheet", async () => {

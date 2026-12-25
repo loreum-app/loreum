@@ -269,6 +269,89 @@ describe("Ready-made types (integration)", () => {
     expect((await character("mira")).species).toBe("Tidefolk");
   });
 
+  describe("names a character's species in lists only where their page does", () => {
+    let player: Awaited<ReturnType<QuestWorld["join"]>>;
+
+    beforeEach(async () => {
+      await world.call("patch", "", { visibility: "PUBLIC" }).expect(200);
+      await world.entity("CHARACTER", "Mira", {
+        character: { species: "Tidefolk" },
+      });
+      await added(["species"], { linkSpecies: true });
+      player = await world.join("PLAYER", "pia");
+    });
+
+    const speciesIn = (body: { character: { species: string | null } }) =>
+      body.character.species;
+    const inList = (body: { slug: string }[]) =>
+      speciesIn(
+        body.find(({ slug }) => slug === "mira") as unknown as Parameters<
+          typeof speciesIn
+        >[0],
+      );
+    /** What the public wiki and a player read in the list and on the page. */
+    const reads = async () => {
+      const wiki = `/v1/worlds/${world.slug}/entities`;
+      const [list, article, playerList, playerPage] = await Promise.all([
+        request(app.getHttpServer()).get(wiki).expect(200),
+        request(app.getHttpServer()).get(`${wiki}/mira`).expect(200),
+        world.as(player, "get", "/entities").expect(200),
+        world.as(player, "get", "/entities/mira").expect(200),
+      ]);
+      return {
+        list: inList(list.body),
+        article: speciesIn(article.body),
+        playerList: inList(playerList.body),
+        playerPage: speciesIn(playerPage.body),
+      };
+    };
+    const everywhere = (species: string | null) => ({
+      list: species,
+      article: species,
+      playerList: species,
+      playerPage: species,
+    });
+    const changeSpeciesField = async (change: object, type: object = {}) => {
+      const fieldSchema = (await characterFields()).map((field) =>
+        field.key === "species" ? { ...field, ...change } : field,
+      );
+      await world
+        .call("put", "/entity-schemas/CHARACTER", { fieldSchema, ...type })
+        .expect(200);
+    };
+
+    it("when the sheet that has it is kept off the wiki", async () => {
+      expect(await reads()).toEqual(everywhere("Tidefolk"));
+      await changeSpeciesField(
+        { placement: "sheet" },
+        { showSheetOnWiki: false },
+      );
+      expect(await reads()).toEqual(everywhere(null));
+      expect((await character("mira")).species).toBe("Tidefolk");
+    });
+
+    it("when the field belongs to another kind of character", async () => {
+      await changeSpeciesField({ kind: "Droid" }, { kinds: ["Droid"] });
+      expect(await reads()).toEqual(everywhere(null));
+    });
+
+    it("by the name the species has at the story cutoff", async () => {
+      await world
+        .call("patch", "/entities/tidefolk", {
+          name: "Drowned",
+          names: [
+            { name: "Tidefolk", start: null, end: { date: "1350-01-01" } },
+          ],
+        })
+        .expect(200);
+      await prisma.project.update({
+        where: { id: world.projectId },
+        data: { publicUntilDate: "1300-01-01" },
+      });
+      expect(await reads()).toEqual(everywhere("Tidefolk"));
+    });
+  });
+
   it("refuses other words for a linked species until the link is cleared", async () => {
     await world.entity("CHARACTER", "Mira", {
       character: { species: "Tidefolk" },

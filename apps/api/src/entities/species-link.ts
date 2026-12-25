@@ -6,6 +6,7 @@ import {
   readFieldSchema,
   type FieldDefinition,
 } from "../entity-field-schemas/field-schema";
+import { entitySheetSeenBy } from "../entity-field-schemas/wiki-sheet";
 import { shownName } from "../projects/story-cutoff";
 import type { Visibility } from "../world-access/visibility";
 
@@ -95,6 +96,8 @@ export async function linkSpeciesText(
 }
 
 type WithSpecies = {
+  id: string;
+  kind: string | null;
   character: {
     species: string | null;
     customFields: Prisma.JsonValue;
@@ -104,7 +107,8 @@ type WithSpecies = {
 /**
  * The rows with each linked species' name in `character.species`, as
  * `reader` sees it: null for a record hidden from them, and the name it goes
- * by at the story cutoff. `rows` hold only the sheet values the reader sees.
+ * by at the story cutoff. A link the reader doesn't see on the character's
+ * sheet (see entitySheetSeenBy) gives no name either.
  */
 export async function withSpeciesNames<T extends WithSpecies>(
   db: Tx,
@@ -112,16 +116,31 @@ export async function withSpeciesNames<T extends WithSpecies>(
   rows: readonly T[],
   reader: Visibility,
 ): Promise<T[]> {
-  const links = new Set(
-    rows.flatMap((row) => speciesLinkOf(row.character?.customFields) ?? []),
-  );
-  if (!links.size || !speciesField(await characterFields(db, projectId))) {
+  if (!rows.some((row) => speciesLinkOf(row.character?.customFields))) {
     return [...rows];
+  }
+  const characterType = await db.entityFieldSchema.findUnique({
+    where: { projectId_entityType: { projectId, entityType: "CHARACTER" } },
+    select: { fieldSchema: true, showSheetOnWiki: true },
+  });
+  if (!speciesField(readFieldSchema(characterType?.fieldSchema))) {
+    return [...rows];
+  }
+  const links = new Map<string, string>();
+  for (const { id, kind, character } of rows) {
+    if (!character) continue;
+    const { fields, values } = entitySheetSeenBy(
+      { id, type: "CHARACTER", kind, character },
+      characterType,
+      reader,
+    );
+    const link = speciesField(fields) && speciesLinkOf(values);
+    if (link) links.set(id, link);
   }
   const names = new Map(
     (
       await db.entity.findMany({
-        where: { projectId, id: { in: [...links] } },
+        where: { projectId, id: { in: [...new Set(links.values())] } },
         select: { id: true, name: true },
       })
     ).map((entity) => [
@@ -130,7 +149,7 @@ export async function withSpeciesNames<T extends WithSpecies>(
     ]),
   );
   return rows.map((row) => {
-    const link = speciesLinkOf(row.character?.customFields);
+    const link = links.get(row.id);
     if (!row.character || !link) return row;
     return {
       ...row,
