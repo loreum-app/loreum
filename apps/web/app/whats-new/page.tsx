@@ -7,6 +7,19 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.17.0",
+    date: "December 2026",
+    title: "Writing together",
+    highlights: [
+      "Write in the same text at the same time as your co-authors, and see each other's names and cursors",
+      "Texts save by themselves while you write, and say when they are saved",
+      "Go on writing when the connection drops, and your changes are saved when you reconnect",
+      "Restore an earlier version of a scene from the history on its page",
+      "Open pages show what others save without a reload, for players too",
+      "When two authors change the same field, Loreum asks which version to keep",
+    ],
+  },
+  {
     version: "0.16.4",
     date: "December 2026",
     title: "Secrets stay hidden after an undo",

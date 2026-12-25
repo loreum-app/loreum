@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
+Authors can write in the same text at the same time, and texts save by themselves.
+
 ### Writing together
 
 - Authors of a world can write in the same text at the same time, and see each other's names and cursors.
