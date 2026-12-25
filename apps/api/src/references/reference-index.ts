@@ -87,23 +87,40 @@ export async function readSourceTexts(
   model: SourceModel,
   id: string,
 ): Promise<SourceText[] | null> {
-  const texts = await readFieldTexts(db, model, id);
-  if (!texts || !isSectionModel(model)) return texts;
+  return (await readTextsOfSources(db, model, [id])).get(id) ?? null;
+}
+
+/** The texts of each of the source records that exists (see readSourceTexts). */
+export async function readTextsOfSources(
+  db: Db,
+  model: SourceModel,
+  ids: string[],
+): Promise<Map<string, SourceText[]>> {
+  const texts = await readFieldTexts(db, model, ids);
+  if (!isSectionModel(model)) return texts;
+  const column = SECTION_SOURCE[model];
   const sections = await db.textSection.findMany({
-    where: { [SECTION_SOURCE[model]]: id },
-    select: { id: true, field: true, body: true },
+    where: { [column]: { in: ids } },
+    select: {
+      id: true,
+      field: true,
+      body: true,
+      entityId: true,
+      loreArticleId: true,
+      timelineEventId: true,
+    },
     orderBy: { id: "asc" },
   });
-  return [
-    ...texts,
-    ...sections.map((section) => ({
+  for (const section of sections) {
+    texts.get(section[column]!)?.push({
       field: `${SECTION_FIELD}${section.field}.${section.id}`,
       text: section.body,
       // Who reads it is decided per section; see ReferencesService.backlinks.
       isPrivate: true,
       sectionId: section.id,
-    })),
-  ];
+    });
+  }
+  return texts;
 }
 
 const SECTION_FIELD = "section.";
@@ -113,29 +130,27 @@ export function shownReferenceField(field: string): string {
   return field.startsWith(SECTION_FIELD) ? field.split(".")[1]! : field;
 }
 
-/** The text fields of a source record, without its secret sections. */
+/** The text fields of source records, without their secret sections. */
 async function readFieldTexts(
   db: Db,
   model: SourceModel,
-  id: string,
-): Promise<SourceText[] | null> {
-  const fields = (
-    row: Record<string, string | null | undefined> | null,
-    names: string[],
-  ): SourceText[] | null =>
-    row
-      ? names.map((field) => ({
-          field,
-          text: row[field] ?? "",
-          isPrivate: !isPublicReferenceField(model, field),
-        }))
-      : null;
+  ids: string[],
+): Promise<Map<string, SourceText[]>> {
+  const where = { id: { in: ids } };
+  const fields = <Field extends string>(
+    rows: ({ id: string } & Record<Field, string | null>)[],
+    names: readonly Field[],
+  ) =>
+    new Map(
+      rows.map((row) => [row.id, names.map((n) => textOf(model, n, row[n]))]),
+    );
 
   switch (model) {
     case "Entity": {
-      const row = await db.entity.findUnique({
-        where: { id },
+      const rows = await db.entity.findMany({
+        where,
         select: {
+          id: true,
           summary: true,
           description: true,
           backstory: true,
@@ -144,81 +159,94 @@ async function readFieldTexts(
           character: { select: { voiceNotes: true } },
         },
       });
-      if (!row) return null;
-      const { character, ...own } = row;
-      return fields({ ...own, voiceNotes: character?.voiceNotes ?? null }, [
-        "summary",
-        "description",
-        "backstory",
-        "notes",
-        "secrets",
-        "voiceNotes",
-      ]);
+      return fields(
+        rows.map(({ character, ...own }) => ({
+          ...own,
+          voiceNotes: character?.voiceNotes ?? null,
+        })),
+        [
+          "summary",
+          "description",
+          "backstory",
+          "notes",
+          "secrets",
+          "voiceNotes",
+        ],
+      );
     }
     case "LoreArticle": {
-      const row = await db.loreArticle.findUnique({
-        where: { id },
-        select: { content: true, infobox: true },
+      const rows = await db.loreArticle.findMany({
+        where,
+        select: { id: true, content: true, infobox: true },
       });
-      if (!row) return null;
-      // Each infobox value is its own field, "infobox.<index>".
-      const values = Object.fromEntries(
-        infoboxOf(row.infobox).map((fact, index) => [
-          `infobox.${index}`,
-          fact.value,
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          [
+            textOf(model, "content", row.content),
+            // Each infobox value is its own field, "infobox.<index>".
+            ...infoboxOf(row.infobox).map((fact, index) =>
+              textOf(model, `infobox.${index}`, fact.value),
+            ),
+          ],
         ]),
       );
-      return fields({ content: row.content, ...values }, [
-        "content",
-        ...Object.keys(values),
-      ]);
     }
     case "TimelineEvent":
       return fields(
-        await db.timelineEvent.findUnique({
-          where: { id },
-          select: { description: true },
+        await db.timelineEvent.findMany({
+          where,
+          select: { id: true, description: true },
         }),
         ["description"],
       );
     case "Plotline":
       return fields(
-        await db.plotline.findUnique({
-          where: { id },
-          select: { description: true, thematicStatement: true },
+        await db.plotline.findMany({
+          where,
+          select: { id: true, description: true, thematicStatement: true },
         }),
         ["description", "thematicStatement"],
       );
     case "PlotPoint":
       return fields(
-        await db.plotPoint.findUnique({
-          where: { id },
-          select: { description: true },
+        await db.plotPoint.findMany({
+          where,
+          select: { id: true, description: true },
         }),
         ["description"],
       );
     case "Work":
       return fields(
-        await db.work.findUnique({ where: { id }, select: { synopsis: true } }),
+        await db.work.findMany({
+          where,
+          select: { id: true, synopsis: true },
+        }),
         ["synopsis"],
       );
     case "Chapter":
       return fields(
-        await db.chapter.findUnique({ where: { id }, select: { notes: true } }),
+        await db.chapter.findMany({ where, select: { id: true, notes: true } }),
         ["notes"],
       );
     case "Scene":
       return fields(
-        await db.scene.findUnique({
-          where: { id },
-          select: { description: true, content: true, styleNotes: true },
+        await db.scene.findMany({
+          where,
+          select: {
+            id: true,
+            description: true,
+            content: true,
+            styleNotes: true,
+          },
         }),
         ["description", "content", "styleNotes"],
       );
     case "Quest": {
-      const row = await db.quest.findUnique({
-        where: { id },
+      const rows = await db.quest.findMany({
+        where,
         select: {
+          id: true,
           summary: true,
           notes: true,
           shownToPlayers: true,
@@ -228,41 +256,62 @@ async function readFieldTexts(
           },
         },
       });
-      if (!row) return null;
-      return [
-        {
-          field: "summary",
-          text: row.summary ?? "",
-          isPrivate: !row.shownToPlayers,
-        },
-        { field: "notes", text: row.notes ?? "", isPrivate: true },
-        // Each card's description is its own field, "card.<id>".
-        ...row.nodes.map((node) => ({
-          field: `${CARD_FIELD}${node.id}`,
-          text: node.description ?? "",
-          isPrivate: true,
-        })),
-      ];
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          [
+            {
+              field: "summary",
+              text: row.summary ?? "",
+              isPrivate: !row.shownToPlayers,
+            },
+            { field: "notes", text: row.notes ?? "", isPrivate: true },
+            // Each card's description is its own field, "card.<id>".
+            ...row.nodes.map((node) => ({
+              field: `${CARD_FIELD}${node.id}`,
+              text: node.description ?? "",
+              isPrivate: true,
+            })),
+          ],
+        ]),
+      );
     }
     case "Conversation": {
-      const row = await db.conversation.findUnique({
-        where: { id },
+      const rows = await db.conversation.findMany({
+        where,
         select: {
+          id: true,
           notes: true,
           lines: { select: { id: true, text: true }, orderBy: { id: "asc" } },
         },
       });
-      if (!row) return null;
-      return [
-        { field: "notes", text: row.notes ?? "", isPrivate: true },
-        ...row.lines.map((line) => ({
-          field: `${LINE_FIELD}${line.id}`,
-          text: line.text,
-          isPrivate: true,
-        })),
-      ];
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          [
+            { field: "notes", text: row.notes ?? "", isPrivate: true },
+            ...row.lines.map((line) => ({
+              field: `${LINE_FIELD}${line.id}`,
+              text: line.text,
+              isPrivate: true,
+            })),
+          ],
+        ]),
+      );
     }
   }
+}
+
+function textOf(
+  model: SourceModel,
+  field: string,
+  text: string | null,
+): SourceText {
+  return {
+    field,
+    text: text ?? "",
+    isPrivate: !isPublicReferenceField(model, field),
+  };
 }
 
 const CARD_FIELD = "card.";
@@ -423,28 +472,37 @@ export async function reindexSource(
   model: SourceModel,
   id: string,
 ): Promise<void> {
-  await db.contentReference.deleteMany({
-    where: { sourceModel: model, sourceId: id },
-  });
-  const texts = await readSourceTexts(db, model, id);
-  if (!texts) return;
+  await reindexSources(db, projectId, model, [id]);
+}
 
+/** Does the same for several records of one kind (see reindexSource). */
+export async function reindexSources(
+  db: Db,
+  projectId: string,
+  model: SourceModel,
+  ids: string[],
+): Promise<void> {
+  await db.contentReference.deleteMany({
+    where: { sourceModel: model, sourceId: { in: ids } },
+  });
   const data: Prisma.ContentReferenceCreateManyInput[] = [];
-  for (const { field, text, isPrivate, sectionId } of texts) {
-    for (const ref of parseReferences(text)) {
-      data.push({
-        projectId,
-        sourceModel: model,
-        sourceId: id,
-        [SOURCE_FK[model]]: id,
-        field,
-        position: ref.start,
-        target: ref.target,
-        label: ref.label,
-        ...keysOf(ref.target),
-        isPrivate,
-        sectionId,
-      });
+  for (const [id, texts] of await readTextsOfSources(db, model, ids)) {
+    for (const { field, text, isPrivate, sectionId } of texts) {
+      for (const ref of parseReferences(text)) {
+        data.push({
+          projectId,
+          sourceModel: model,
+          sourceId: id,
+          [SOURCE_FK[model]]: id,
+          field,
+          position: ref.start,
+          target: ref.target,
+          label: ref.label,
+          ...keysOf(ref.target),
+          isPrivate,
+          sectionId,
+        });
+      }
     }
   }
   if (data.length) await db.contentReference.createMany({ data });
@@ -677,7 +735,7 @@ async function targetsMatching(
   return byKey;
 }
 
-function entityTarget(e: EntityTargetRow): TargetInfo {
+export function entityTarget(e: EntityTargetRow): TargetInfo {
   return {
     model: "Entity",
     id: e.id,
@@ -695,7 +753,7 @@ function entityTarget(e: EntityTargetRow): TargetInfo {
   };
 }
 
-function loreTarget(a: {
+export function loreTarget(a: {
   id: string;
   title: string;
   slug: string;
@@ -715,7 +773,7 @@ function loreTarget(a: {
   };
 }
 
-function eventTarget(ev: {
+export function eventTarget(ev: {
   id: string;
   name: string;
   description: string | null;
@@ -742,7 +800,7 @@ interface QuestTargetRow {
   summary: string | null;
 }
 
-function questTarget(quest: QuestTargetRow): TargetInfo {
+export function questTarget(quest: QuestTargetRow): TargetInfo {
   return {
     model: "Quest",
     id: quest.id,

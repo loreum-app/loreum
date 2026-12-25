@@ -400,6 +400,9 @@ model Project {
   maps           Map[]
   images         Image[]
 
+  /// Places the authors don't want linked; see UnlinkedNameDismissal.
+  unlinkedNameDismissals UnlinkedNameDismissal[]
+
   /// Slugs entities had before a rename, so their old addresses still resolve.
   entityFormerSlugs EntityFormerSlug[]
 
@@ -1213,6 +1216,26 @@ model Plotline {
   /// Target of the composite foreign keys that keep links inside one world.
   @@unique([projectId, id])
   @@map("plotlines")
+}
+
+/// A place where a record's name is written and no link is wanted, or a name
+/// that is never to be offered for the record. targetId has no foreign key: it
+/// is an entity, lore article, event, or quest, and a deleted one that an undo
+/// brings back keeps its rows.
+model UnlinkedNameDismissal {
+  projectId   String
+  targetModel String
+  targetId    String
+  /// A hash of the place (its text's address and the words around it), or of
+  /// the name. The words themselves are never stored.
+  hash        String
+
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, targetModel, targetId, hash])
+  @@map("unlinked_name_dismissals")
 }
 
 /// A structure the writer made, which a plotline can start from. Plotlines

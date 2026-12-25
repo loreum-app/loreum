@@ -28,6 +28,8 @@ export const THROTTLE_TIERS = {
   images: tier(60, 300, 1_200),
   /** Project export: reads every table of a project. */
   export: tier(2, 5, 10),
+  /** Names without a link: reads every text of a world. */
+  unlinkedNames: tier(4, 15, 40),
   /**
    * OAuth dynamic client registration: open to anyone and writes a row, so
    * it gets less than the default. Hosted clients such as claude.ai register

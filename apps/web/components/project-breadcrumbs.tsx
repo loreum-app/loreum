@@ -30,6 +30,7 @@ const labelMap: Record<string, string> = {
   "new-plotline": "New plotline",
   quests: "Quests",
   tags: "Tags",
+  unlinked: "Unlinked names",
 };
 
 /** A readable label from a URL segment, for pages that register no name. */

@@ -133,6 +133,7 @@ describe("ProjectSidebar", () => {
       "Lore",
       "Storyboard",
       "History",
+      "Unlinked names",
       "Style Guide",
       "Settings",
       "Notes",

@@ -61,6 +61,7 @@ import {
   X,
   Settings,
   History,
+  Link2Off,
   BookOpen,
   MoreHorizontal,
   PackageOpen,
@@ -474,6 +475,20 @@ export function ProjectSidebar({
             </SidebarMenuItem>
             {!playerView && (
               <>
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={isActive("unlinked")}
+                    render={
+                      <Link
+                        href={`${basePath}/unlinked`}
+                        onClick={handleNavClick}
+                      />
+                    }
+                  >
+                    <Link2Off className="h-4 w-4" />
+                    Unlinked names
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     isActive={isActive("style-guide")}

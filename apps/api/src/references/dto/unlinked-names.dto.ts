@@ -1,0 +1,136 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import type {
+  DismissUnlinkedNameRequest,
+  LinkUnlinkedNamesRequest,
+  ReferenceTargetModel,
+  UnlinkedRecordRef,
+} from "@loreum/types";
+import { Type } from "class-transformer";
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from "class-validator";
+import { TARGET_MODELS } from "../references.service";
+
+class TargetRefDto implements UnlinkedRecordRef {
+  @ApiProperty({ enum: TARGET_MODELS })
+  @IsIn(TARGET_MODELS)
+  model!: ReferenceTargetModel;
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(64)
+  id!: string;
+}
+
+class SourceRefDto {
+  @ApiProperty({ example: "LoreArticle" })
+  @IsString()
+  @MaxLength(50)
+  model!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(64)
+  id!: string;
+}
+
+class ChosenPlaceDto {
+  @ApiProperty({ description: "A place's id, from GET .../unlinked/places" })
+  @IsString()
+  @MaxLength(200)
+  id!: string;
+
+  @ApiProperty({ type: TargetRefDto, description: "The record it names" })
+  @ValidateNested()
+  @Type(() => TargetRefDto)
+  target!: TargetRefDto;
+}
+
+class AllPlacesDto {
+  @ApiPropertyOptional({ type: TargetRefDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => TargetRefDto)
+  target?: TargetRefDto;
+
+  @ApiPropertyOptional({ type: SourceRefDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SourceRefDto)
+  source?: SourceRefDto;
+
+  @ApiPropertyOptional({
+    description: "A name several records have, which means the target here",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  sharedName?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Link one place in each text that has no link to the record yet",
+  })
+  @IsOptional()
+  @IsBoolean()
+  firstInEachText?: boolean;
+}
+
+export class LinkUnlinkedNamesDto implements LinkUnlinkedNamesRequest {
+  @ApiPropertyOptional({ type: [ChosenPlaceDto], maxItems: 100 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ChosenPlaceDto)
+  places?: ChosenPlaceDto[];
+
+  @ApiPropertyOptional({
+    description:
+      "Must be true to link a place that carries a warning about what readers can't see",
+  })
+  @IsOptional()
+  @IsBoolean()
+  warningsSeen?: boolean;
+
+  @ApiPropertyOptional({ type: AllPlacesDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AllPlacesDto)
+  all?: AllPlacesDto;
+}
+
+export class DismissUnlinkedNameDto implements DismissUnlinkedNameRequest {
+  @ApiProperty({ type: [TargetRefDto], maxItems: 20 })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => TargetRefDto)
+  targets!: TargetRefDto[];
+
+  @ApiPropertyOptional({ description: "A place's id" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  place?: string;
+
+  @ApiPropertyOptional({ description: "A name to stop offering anywhere" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  name?: string;
+
+  @ApiProperty({ description: "False takes an earlier dismissal back" })
+  @IsBoolean()
+  dismissed!: boolean;
+}

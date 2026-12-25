@@ -12,14 +12,14 @@ Complete data model for the Loreum platform. Models are grouped into six domains
 
 Six model groups and their cross-group connections:
 
-| Group                | Models                                                                                                                                            | Purpose                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                      | Identity, authentication, billing                           |
-| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                              | The core world objects and how they connect                 |
-| **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
-| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                             | Narrative planning and story structure                      |
-| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                     | Teams, history, review, audit                               |
-| **Platform**         | Notification                                                                                                                                      | System events and alerts                                    |
+| Group                | Models                                                                                                                                                                   | Purpose                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| **Auth & Users**     | User, Account, Session, UserProfile, UserPreferences, Subscription*, ApiKey*                                                                                             | Identity, authentication, billing                           |
+| **World & Entities** | Project, Entity, Character, Location, Organization, Item, EntitySchema, Relationship, Tag, EntityTag                                                                     | The core world objects and how they connect                 |
+| **Content**          | LoreArticle, LoreArticleEntity, LoreArticleTag, UnlinkedNameDismissal, StyleGuide, TimelineEvent, TimelineEventEntity, Era, Timeline*, CalendarSystem*, Map, MediaFile\* | Wiki articles, style guide, temporal structure, maps, media |
+| **Storyboard**       | Plotline, PlotPoint, PlotStructure, Work, Chapter, Scene, SceneEntity                                                                                                    | Narrative planning and story structure                      |
+| **Collaboration**    | ProjectMember*, EntityVersion*, Comment*, PendingSuggestion*, ActivityEvent\*                                                                                            | Teams, history, review, audit                               |
+| **Platform**         | Notification                                                                                                                                                             | System events and alerts                                    |
 
 _\* = Planned model (not yet in schema)_
 
@@ -899,6 +899,22 @@ A world's own list of beats for new plotlines to start from. Plotlines copy the 
 | `updatedAt`   | DateTime      |                                                           |
 
 **Unique:** `[projectId, name]`
+
+---
+
+### UnlinkedNameDismissal `unlinked_name_dismissals` - Built
+
+A place where a record's name is written and the authors want no link, or a name they never want offered for the record. It is in neither the history nor the project export.
+
+| Field         | Type     | Notes                                                                                             |
+| ------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `projectId`   | String   | FK -> Project                                                                                     |
+| `targetModel` | String   | `Entity`, `LoreArticle`, `TimelineEvent`, or `Quest`                                              |
+| `targetId`    | String   | No foreign key, so the rows of a deleted record count again when an undo brings the record back   |
+| `hash`        | String   | Of the place (its text's address and the words around it) or of the name; the words aren't stored |
+| `createdAt`   | DateTime |                                                                                                   |
+
+**Primary key:** `[projectId, targetModel, targetId, hash]`
 
 ---
 
