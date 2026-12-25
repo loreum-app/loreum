@@ -153,7 +153,10 @@ describe("Spreadsheet files", () => {
     }
 
     /** Reads a file, and says how long nothing else could run meanwhile. */
-    async function reading(file: Uint8Array) {
+    async function reading(
+      file: Uint8Array,
+      options: Partial<ReadOptions> = {},
+    ) {
       let longest = 0;
       let last = performance.now();
       const tick = () => {
@@ -162,7 +165,10 @@ describe("Spreadsheet files", () => {
         last = now;
       };
       const timer = setInterval(tick, 5);
-      const outcome = await readXlsx(file, { maxRows: 20_000 }).then(
+      const outcome = await readXlsx(file, {
+        maxRows: 20_000,
+        ...options,
+      }).then(
         (rows) => `${rows.length} rows`,
         (error: Error) => error.message,
       );
@@ -215,6 +221,36 @@ describe("Spreadsheet files", () => {
       30_000,
     );
 
+    const titled = (...titles: string[]) =>
+      `<row>${titles.map((title) => `<c t="inlineStr"><is><t>${title}</t></is></c>`).join("")}</row>`;
+    const numbers = (columns: number) =>
+      `<row>${"<c><v>1</v></c>".repeat(columns)}</row>`.repeat(20_000);
+
+    it("doesn't hold up the API with columns that nobody asked for", async () => {
+      const file = workbook(titled("Id") + numbers(60));
+
+      const { outcome, longest } = await reading(file, { columns: [/^Id$/] });
+
+      expect(outcome).toBe("20001 rows");
+      expect(longest).toBeLessThan(500);
+    }, 30_000);
+
+    it("doesn't hold up the API with a wanted title in every column", async () => {
+      const file = workbook(titled(...Array(60).fill("Id")) + numbers(60));
+
+      const { outcome, longest } = await reading(file, { columns: [/^Id$/] });
+
+      expect(outcome).toBe("20001 rows");
+      expect(longest).toBeLessThan(500);
+    }, 30_000);
+
+    it("is refused with more number cells than the limit", async () => {
+      const { outcome, longest } = await reading(workbook(numbers(60)));
+
+      expect(outcome).toBe(TOO_LARGE);
+      expect(longest).toBeLessThan(500);
+    }, 30_000);
+
     it("is refused when two parts have the same name", async () => {
       const file = Buffer.from(
         workbook("", { "xl/worksheets/sheet2.xml": "<worksheet/>" }),
@@ -241,7 +277,9 @@ describe("Spreadsheet files", () => {
       const bomb = zipSync({ "xl/workbook.xml": new Uint8Array(200 * MB) });
       const file = await writeXlsx("Lines", columns, [["a", "b"]]);
 
-      const outcomes = await Promise.all([bomb, bomb, bomb, file].map(reading));
+      const outcomes = await Promise.all(
+        [bomb, bomb, bomb, file].map((each) => reading(each)),
+      );
 
       expect(outcomes.map(({ outcome }) => outcome)).toEqual([
         TOO_LARGE,
@@ -360,6 +398,37 @@ describe("Spreadsheet files", () => {
         [1, { text: "Id" }],
       ]);
     });
+  });
+
+  it("give only the wanted columns below the titles", async () => {
+    const file = await writeXlsx(
+      "Lines",
+      ["Notes", "Id", "Text"].map((title) => ({ title, width: 10 })),
+      [
+        ["mine", "a1", "Hello"],
+        ["only a note", "", ""],
+      ],
+    );
+
+    expect(
+      await readXlsx(file, { maxRows: 10, columns: [/^Id$/, /^Text$/] }),
+    ).toEqual([
+      {
+        number: 1,
+        cells: new Map([
+          [0, { text: "Notes" }],
+          [1, { text: "Id" }],
+          [2, { text: "Text" }],
+        ]),
+      },
+      {
+        number: 2,
+        cells: new Map([
+          [1, { text: "a1" }],
+          [2, { text: "Hello" }],
+        ]),
+      },
+    ]);
   });
 
   it("are refused when they have more rows than the limit", async () => {

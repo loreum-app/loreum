@@ -48,7 +48,10 @@ import {
   ScriptSheetQueryDto,
 } from "./dto/script-sheet.dto";
 import { languageCode } from "./languages";
-import { SHEET_VERSION_HEADER } from "./sheet-version-header";
+import {
+  SHEET_TEXTS_HEADER,
+  SHEET_VERSION_HEADER,
+} from "./sheet-version-header";
 import type { ReadFor } from "./read-xlsx";
 import { ScriptSheetsService } from "./script-sheets.service";
 
@@ -122,7 +125,7 @@ export class ScriptSheetsController {
   ): Promise<void> {
     const { rows, secrets, ...options } = query;
     const { id, slug } = viewer.project;
-    const { file, version } = await this.sheets.sheet(id, {
+    const { file, version, textsVersion } = await this.sheets.sheet(id, {
       ...options,
       changesOnly: rows === "changes",
       secrets: secrets !== "omit",
@@ -134,6 +137,7 @@ export class ScriptSheetsController {
     res.setHeader("Content-Disposition", attachment(slug, suffix, "xlsx"));
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader(SHEET_VERSION_HEADER, version);
+    res.setHeader(SHEET_TEXTS_HEADER, textsVersion);
     res.end(file);
   }
 

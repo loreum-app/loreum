@@ -60,9 +60,9 @@ The migration only adds tables. The previous release never reads them, and its u
 ## Changes
 
 - A text is **new** when it was never marked, **changed** when it differs from what was marked, and **removed** when it was marked and is gone. For recording, a change of the speaker or of the direction counts as well.
-- A line that another speaker got is **removed** in the first speaker's script. The stored row holds one speaker, so once the new speaker's lines are marked, the first speaker's script no longer lists it.
+- A line that another speaker got is **removed** in the first speaker's script. The stored row holds one speaker, so once the new speaker's lines are marked, the first speaker's script no longer lists it. When the first speaker's lines are marked before that, the row stays without a speaker, so the new speaker's script still shows the older line.
 - A mark covers what the filters show. The page sends the version of the set it showed, and the API refuses the mark when the set has changed since.
-- A downloaded file comes with the version of the set it was made from, which the browser remembers. When the set has changed since the download, the page says so before a mark and offers a new download, so an edit that isn't in the sheet is only marked when the author chooses it.
+- A downloaded file comes with the version of the set it was made from, which the browser remembers. For a file with every text, only the texts are compared, so a mark of a part of the set doesn't matter. When the set has changed since the download, the page says so before a mark and offers a new download, so an edit that isn't in the sheet is only marked when the author chooses it.
 - Mark a set when its sheet is sent. Edits made after that show in the next sheet.
 
 ## Translations coming back

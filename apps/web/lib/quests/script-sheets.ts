@@ -23,7 +23,7 @@ export function getScriptSheetSummary(
   return api(`${sheetsPath(projectSlug)}?${queryOf(options)}`);
 }
 
-/** Saves the file, and remembers which version of the set it holds. */
+/** Saves the file, and remembers what it holds. */
 export async function downloadScriptSheet(
   projectSlug: string,
   options: ScriptSheetOptions & { changesOnly: boolean; secrets: boolean },
@@ -41,37 +41,55 @@ export async function downloadScriptSheet(
     `${sheetsPath(projectSlug)}/file?${query}`,
     `${projectSlug}-${kind}.xlsx`,
   );
-  const version = headers.get("Loreum-Sheet-Version");
-  if (version) remember(downloadKey(projectSlug, filter), version);
+  const held = changesOnly
+    ? { version: headers.get("Loreum-Sheet-Version") }
+    : { textsVersion: headers.get("Loreum-Sheet-Texts") };
+  remember(downloadKey(projectSlug, filter), JSON.stringify(held));
 }
 
 // The last download of each set, for the marks that follow it, often days
 // later. When storage is turned off, it holds until the page is left.
 const downloads = new Map<string, string>();
 
-const downloadKey = (projectSlug: string, options: ScriptSheetOptions) =>
-  `loreum.sheet-download.${projectSlug}?${queryOf(options)}`;
+/** The same for the same filters, in whatever order they were chosen. */
+function downloadKey(projectSlug: string, options: ScriptSheetOptions) {
+  const filters = new URLSearchParams(queryOf(options));
+  filters.sort();
+  return `loreum.sheet-download.${projectSlug}?${filters}`;
+}
 
-function remember(key: string, version: string) {
-  downloads.set(key, version);
+function remember(key: string, held: string) {
+  downloads.set(key, held);
   try {
-    window.localStorage.setItem(key, version);
+    window.localStorage.setItem(key, held);
   } catch {
     // The map has it.
   }
 }
 
-/** The version of the set in the last file downloaded here, if any. */
-export function downloadedVersion(
+/**
+ * Whether the last file of the set downloaded here is still good to mark. One
+ * with every text is, until a text changes. One with only the changes since
+ * the last mark also depends on what was marked: when a mark is undone, it
+ * misses the texts that count as changed again.
+ */
+export function downloadState(
   projectSlug: string,
   options: ScriptSheetOptions,
-): string | null {
+  { version, textsVersion }: ScriptSheetSummary,
+): "none" | "current" | "older" {
   const key = downloadKey(projectSlug, options);
+  let held = downloads.get(key);
   try {
-    return window.localStorage.getItem(key) ?? downloads.get(key) ?? null;
+    held = window.localStorage.getItem(key) ?? held;
   } catch {
-    return downloads.get(key) ?? null;
+    // The map has it.
   }
+  if (!held) return "none";
+  return held === JSON.stringify({ textsVersion }) ||
+    held === JSON.stringify({ version })
+    ? "current"
+    : "older";
 }
 
 function forgetDownload(projectSlug: string, options: ScriptSheetOptions) {
@@ -92,7 +110,7 @@ export async function markScriptSheet(
     `${sheetsPath(projectSlug)}/marks`,
     { method: "POST", body: JSON.stringify({ ...options, version }) },
   );
-  // The mark is part of the version, so the download no longer compares.
+  // The next mark is for another sheet.
   forgetDownload(projectSlug, options);
   return saved;
 }

@@ -33,7 +33,7 @@ import { useMembership } from "@/lib/members";
 import { failureMessage } from "@/lib/quests/api";
 import { counted } from "@/lib/quests/list";
 import {
-  downloadedVersion,
+  downloadState,
   downloadScriptSheet,
   forgetScriptSheets,
   getScriptSheetSummary,
@@ -221,7 +221,6 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
     reload();
   };
 
-  const downloaded = downloadedVersion(projectSlug, options);
   const nothingToMark =
     !counts || counts.added + counts.changed + counts.removed === 0;
   const rows = counts
@@ -420,13 +419,7 @@ function Sheets({ projectSlug }: { projectSlug: string }) {
         <MarkDialog
           translating={translating}
           counts={counts}
-          download={
-            downloaded === null
-              ? "none"
-              : downloaded === summary.version
-                ? "current"
-                : "older"
-          }
+          download={downloadState(projectSlug, options, summary)}
           onDownload={() => {
             setAsking(null);
             void download();

@@ -27,6 +27,11 @@ export interface ReadOptions {
    * SHEETS_SEARCHED sheets has them all, the first sheet is read.
    */
   titles?: readonly string[];
+  /**
+   * Which columns are wanted, by their title. Below the titles, only the
+   * first column that matches each is read. Without any, all of them are.
+   */
+  columns?: readonly RegExp[];
 }
 
 /** The file can't be read. The message says why, for the person who sent it. */
@@ -36,9 +41,11 @@ export class WorkbookRefused extends Error {}
 const MAX_UNPACKED_BYTES = 100 * 1024 * 1024;
 /**
  * The most text that is read from the cells of a workbook, in UTF-16 units,
- * over all the sheets that are looked at.
+ * over all the sheets that are looked at. A cell counts as CELL_CHARACTERS
+ * more, for the memory it takes whatever it holds.
  */
 const MAX_CHARACTERS = 40_000_000;
+const CELL_CHARACTERS = 50;
 /** How many sheets are searched for the wanted titles. */
 export const SHEETS_SEARCHED = 20;
 /** Columns past this are ignored. */
@@ -55,7 +62,7 @@ const refused = (message: string) => new WorkbookRefused(message);
 /** The rows that hold anything, of the wanted sheet. */
 export function readSheet(
   file: Uint8Array,
-  { maxRows, titles = [] }: ReadOptions,
+  { maxRows, titles = [], columns }: ReadOptions,
 ): SheetRow[] {
   const archive = openArchive(file);
   const paths = sheetPaths(archive);
@@ -64,7 +71,12 @@ export function readSheet(
   const read = (path: string, firstOnly: boolean) => {
     const sheet = archive.read(path);
     if (!sheet) throw refused(NOT_A_WORKBOOK);
-    return sheetRows(sheet, shared, { maxRows, budget, firstOnly });
+    return sheetRows(sheet, shared, {
+      maxRows,
+      columns,
+      budget,
+      firstOnly,
+    });
   };
   const isWanted = (path: string) => {
     const [first] = read(path, true);
@@ -270,11 +282,17 @@ function sheetRows(
   shared: readonly string[],
   {
     maxRows,
+    columns,
     budget,
     firstOnly,
-  }: { maxRows: number; budget: { characters: number }; firstOnly: boolean },
+  }: Pick<ReadOptions, "maxRows" | "columns"> & {
+    budget: { characters: number };
+    firstOnly: boolean;
+  },
 ): SheetRow[] {
   const rows: SheetRow[] = [];
+  /** The columns read below the titles, once those are known; null for all. */
+  let wanted: ReadonlySet<number> | null = null;
   let number = 0;
   let cells = new Map<number, Cell>();
   let column = -1;
@@ -322,10 +340,11 @@ function sheetRows(
           phonetic = false;
           break;
         case "c": {
-          if (column >= MAX_COLUMNS) break;
+          if (column >= MAX_COLUMNS || wanted?.has(column) === false) break;
           const cell = cellOf({ type, value, formula }, shared);
           if (!cell) break;
           // Cells can share one long text, so a small file can hold many.
+          budget.characters -= CELL_CHARACTERS;
           if ("text" in cell) budget.characters -= cell.text.length;
           if (budget.characters < 0) throw refused(TOO_LARGE);
           cells.set(column, cell);
@@ -340,10 +359,27 @@ function sheetRows(
             );
           }
           rows.push({ number, cells });
+          // The rest of what was parsed with the first row isn't needed.
+          if (firstOnly) wanted = new Set();
+          else if (columns && !wanted) wanted = columnsTitled(cells, columns);
       }
     },
   });
   return rows;
+}
+
+/** The first column whose title matches each pattern. */
+function columnsTitled(
+  titles: SheetRow["cells"],
+  patterns: readonly RegExp[],
+): Set<number> {
+  const found = patterns.flatMap((pattern) => {
+    const match = [...titles].find(
+      ([, cell]) => "text" in cell && pattern.test(cell.text.trim()),
+    );
+    return match ? [match[0]] : [];
+  });
+  return new Set(found);
 }
 
 function cellOf(

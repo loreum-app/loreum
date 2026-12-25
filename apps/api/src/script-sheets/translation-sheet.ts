@@ -14,6 +14,8 @@ export interface SheetTranslation {
   translation: string;
 }
 
+const ID_HEADING = /^Id$/;
+const ORIGINAL_HEADING = /^Original$/;
 const TRANSLATION_HEADING = /^Translation \(([^()]+)\)$/;
 
 const PROBLEM: Record<Extract<Cell, { problem: string }>["problem"], string> = {
@@ -41,6 +43,7 @@ export async function readTranslationSheet(
     {
       maxRows: SCRIPT_SHEET_LIMITS.rows,
       titles: ["Id", "Original"],
+      columns: [ID_HEADING, ORIGINAL_HEADING, TRANSLATION_HEADING],
     },
     reader,
   );
@@ -87,8 +90,8 @@ function columnsOf(heading: SheetRow | undefined) {
     ([column, cell]) =>
       [column, "text" in cell ? cell.text.trim() : ""] as const,
   );
-  const find = (matches: (title: string) => boolean, name: string) => {
-    const [first, second] = titles.filter(([, title]) => matches(title));
+  const find = (heading: RegExp, name: string) => {
+    const [first, second] = titles.filter(([, title]) => heading.test(title));
     if (!first) {
       throw new BadRequestException(
         `The first row has no column called ${name}. Upload the translation sheet you downloaded, with its first row unchanged.`,
@@ -101,10 +104,10 @@ function columnsOf(heading: SheetRow | undefined) {
     }
     return first;
   };
-  const [id] = find((title) => title === "Id", "Id");
-  const [original] = find((title) => title === "Original", "Original");
+  const [id] = find(ID_HEADING, "Id");
+  const [original] = find(ORIGINAL_HEADING, "Original");
   const [translation, title] = find(
-    (title) => TRANSLATION_HEADING.test(title),
+    TRANSLATION_HEADING,
     "Translation with its language, such as Translation (fr)",
   );
   const code = TRANSLATION_HEADING.exec(title)![1]!;

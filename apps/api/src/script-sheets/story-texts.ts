@@ -52,7 +52,13 @@ export interface StoryTexts {
   /** In the order they are read, each with its row. */
   texts: (StoryText & { stored: StoredText | null })[];
   /** Rows whose text is gone, or for a speaker's script, said by another. */
-  removed: StoredText[];
+  removed: RemovedText[];
+}
+
+export interface RemovedText {
+  stored: StoredText;
+  /** Someone else says the line now, and their script still needs the row. */
+  isSaidByAnother: boolean;
 }
 
 export interface Speaker {
@@ -185,6 +191,8 @@ export async function* readStoryTexts(
     !language && !covers(row) && row.stored !== null && covers(row.stored);
   const covers = (row: { speakerKey: string }) =>
     speaker === undefined || row.speakerKey === speaker;
+  const goneFrom = (rows: readonly StoredText[]) =>
+    rows.filter(covers).map((stored) => ({ stored, isSaidByAnother: false }));
   const used = new Set(
     quest === undefined
       ? []
@@ -244,8 +252,11 @@ export async function* readStoryTexts(
         trackId: track?.id ?? null,
         texts: current.filter(covers),
         removed: [
-          ...current.filter(wentToAnother).map((text) => text.stored!),
-          ...[...stored.values()].filter(covers),
+          ...current.filter(wentToAnother).map((text) => ({
+            stored: text.stored!,
+            isSaidByAnother: true,
+          })),
+          ...goneFrom([...stored.values()]),
         ],
       };
     }
@@ -265,7 +276,7 @@ export async function* readStoryTexts(
       },
       trackId: id,
       texts: [],
-      removed: texts.filter(covers),
+      removed: goneFrom(texts),
     };
   }
 }

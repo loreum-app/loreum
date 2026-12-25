@@ -442,11 +442,58 @@ describe("Voice scripts and translation sheets (integration)", () => {
         only(await sheet({ rows: "changes" }), "Id", "Change", "Speaker"),
       ).toEqual([[THANKS, "Changed speaker", "Narrator"]]);
 
-      await mark({ speaker: mara.id });
+      const marked = await mark({ speaker: mara.id });
+      expect(marked.body).toEqual({ saved: 1 });
       expect(await sheet({ speaker: mara.id, rows: "changes" })).toEqual([]);
-      expect(
-        only(await sheet({ rows: "changes" }), "Id", "Change", "Speaker"),
-      ).toEqual([[THANKS, "New", "Narrator"]]);
+
+      await world.undo(marked).expect(200);
+      expect(await sheet({ speaker: mara.id, rows: "changes" })).toEqual(
+        removed,
+      );
+    });
+
+    it.each([
+      ["the new speaker's script", { speaker: "narrator" }],
+      ["the whole script", {}],
+    ])(
+      "still shows a line that changed speaker, with its older text, in %s after the first speaker's is marked",
+      async (_case, filter) => {
+        await mark();
+        await changeLines("at-the-gate", {
+          lines: [{ id: THANKS, speakerId: null, text: "Thanks." }],
+        });
+
+        await mark({ speaker: mara.id });
+
+        expect(
+          only(
+            await sheet({ ...filter, rows: "changes" }),
+            "Id",
+            "Change",
+            "Line",
+            "Older line",
+          ),
+        ).toEqual([[THANKS, "Changed text, speaker", "Thanks.", "Thank you."]]);
+        await mark(filter);
+        expect(await sheet({ ...filter, rows: "changes" })).toEqual([]);
+        expect((await summary()).counts).toMatchObject({
+          added: 0,
+          changed: 0,
+          removed: 0,
+        });
+      },
+    );
+
+    it("names the texts apart from their marks, for a file that holds them all", async () => {
+      const file = await download("/script-sheets/file").expect(200);
+      const texts = file.headers["loreum-sheet-texts"];
+      expect(texts).toBe((await summary()).textsVersion);
+
+      await mark({ speaker: mara.id });
+      expect((await summary()).textsVersion).toBe(texts);
+
+      await reword(HALT, "Stop.");
+      expect((await summary()).textsVersion).not.toBe(texts);
     });
 
     it("keeps the translation of a line that another speaker got", async () => {

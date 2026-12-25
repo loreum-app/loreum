@@ -35,6 +35,7 @@ const SUMMARY: ScriptSheetSummary = {
     outOfDate: 1,
   },
   version: "v1",
+  textsVersion: "t1",
 };
 
 const none = { count: 0, rows: [] };
@@ -81,13 +82,18 @@ const REVIEW: TranslationReview = {
   version: "r1",
 };
 
-/** A download whose file holds this version of the texts. */
-const fileOf = (version: string) => () =>
-  Promise.resolve(new Headers({ "Loreum-Sheet-Version": version }));
+/** A download whose file holds these versions of the set and of its texts. */
+const fileOf = (version: string, texts: string) => () =>
+  Promise.resolve(
+    new Headers({
+      "Loreum-Sheet-Version": version,
+      "Loreum-Sheet-Texts": texts,
+    }),
+  );
 
 beforeEach(() => {
   vi.mocked(api).mockReset().mockResolvedValue(SUMMARY);
-  vi.mocked(downloadFile).mockReset().mockImplementation(fileOf("v1"));
+  vi.mocked(downloadFile).mockReset().mockImplementation(fileOf("v1", "t1"));
   window.localStorage.clear();
 });
 
@@ -184,6 +190,9 @@ describe("the voice and translation page", () => {
       await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
     };
     const CHANGED = /^Something changed after you downloaded this script\./;
+    /** The summary after a line changed, and after a mark of some lines. */
+    const REWORDED = { ...SUMMARY, version: "v2", textsVersion: "t2" };
+    const MARKED = { ...SUMMARY, version: "v2" };
     const NOT_HERE = /^You haven't downloaded this script in this browser\./;
 
     it("marks the downloaded sheet without a question when nothing changed", async () => {
@@ -197,15 +206,58 @@ describe("the voice and translation page", () => {
       ).toBeEnabled();
     });
 
+    it("doesn't ask when only a mark changed since a whole script was downloaded", async () => {
+      await downloadSheet();
+      vi.mocked(api).mockResolvedValue(MARKED);
+      const dialog = await openMark();
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+
+      expect(dialog.queryByText(CHANGED)).toBeNull();
+      expect(
+        dialog.getByRole("button", { name: "Mark as recorded" }),
+      ).toBeEnabled();
+    });
+
+    it("asks when a mark changed since a script of only the changes was downloaded", async () => {
+      await show();
+      await screen.findByText("12 lines");
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: "Only what is new, changed, or removed",
+        }),
+      );
+      fireEvent.click(button("Download spreadsheet"));
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+      vi.mocked(api).mockResolvedValue(MARKED);
+
+      expect(await (await openMark()).findByText(CHANGED)).toBeVisible();
+    });
+
+    it("knows the download again when the same filters are chosen in another order", async () => {
+      await show();
+      await choose("Speaker", "Mara Voss");
+      await choose("Quest", "Lamp oil");
+      await waitFor(() => expect(button("Download spreadsheet")).toBeEnabled());
+      fireEvent.click(button("Download spreadsheet"));
+      await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+      cleanup();
+      await show();
+      await choose("Quest", "Lamp oil");
+      await choose("Speaker", "Mara Voss");
+      await waitFor(() => expect(button("Mark as recorded")).toBeEnabled());
+
+      expect((await openMark()).queryByText(NOT_HERE)).toBeNull();
+    });
+
     it("offers a new download when a line changed since, also after the page was left", async () => {
       await downloadSheet();
       cleanup();
-      vi.mocked(api).mockResolvedValue({ ...SUMMARY, version: "v2" });
+      vi.mocked(api).mockResolvedValue(REWORDED);
       await show();
       const dialog = await openMark();
       expect(await dialog.findByText(CHANGED)).toBeVisible();
 
-      vi.mocked(downloadFile).mockImplementation(fileOf("v2"));
+      vi.mocked(downloadFile).mockImplementation(fileOf("v2", "t2"));
       fireEvent.click(dialog.getByRole("button", { name: "Download again" }));
 
       await waitFor(() => expect(downloadFile).toHaveBeenCalledTimes(2));
@@ -216,11 +268,7 @@ describe("the voice and translation page", () => {
     it("marks the lines as they are now when the author chooses that", async () => {
       await downloadSheet();
       vi.mocked(api).mockImplementation((path) =>
-        Promise.resolve(
-          path.endsWith("/marks")
-            ? { saved: 4 }
-            : { ...SUMMARY, version: "v2" },
-        ),
+        Promise.resolve(path.endsWith("/marks") ? { saved: 4 } : REWORDED),
       );
       const dialog = await openMark();
       fireEvent.click(
@@ -241,7 +289,7 @@ describe("the voice and translation page", () => {
       vi.mocked(api).mockImplementation((path) =>
         path.endsWith("/marks")
           ? Promise.reject(new ApiError(409, null, "The story changed."))
-          : Promise.resolve({ ...SUMMARY, version: "v2" }),
+          : Promise.resolve(REWORDED),
       );
       fireEvent.click(dialog.getByRole("button", { name: "Mark as recorded" }));
 

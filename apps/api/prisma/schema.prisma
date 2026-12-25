@@ -1956,7 +1956,8 @@ model ScriptText {
   /// step, or path with its column, such as "<id>_Summary".
   textId         String
   /// Who says it: a record's id, "narrator", "player", or empty for a text
-  /// nobody says.
+  /// nobody says. Also empty when the line went to another speaker and only
+  /// the first one's script was marked since.
   speakerKey     String    @default("")
   /// The speaker's name when it was last sent.
   speaker        String    @default("")

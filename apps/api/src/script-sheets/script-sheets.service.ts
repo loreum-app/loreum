@@ -3,7 +3,7 @@ import {
   ConflictException,
   Injectable,
 } from "@nestjs/common";
-import { createHash, type Hash } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   NARRATOR,
   PLAYER,
@@ -90,12 +90,12 @@ export class ScriptSheetsService {
         translated: 0,
         outOfDate: 0,
       };
-      const version = createHash("sha256");
+      const version = new SetVersion();
       for await (const part of readStoryTexts(tx, projectId, {
         ...options,
         sources,
       })) {
-        addToVersion(version, part);
+        version.add(part);
         counts.texts += part.texts.length;
         counts.removed += part.removed.length;
         for (const { stored, ...text } of part.texts) {
@@ -122,19 +122,19 @@ export class ScriptSheetsService {
         languages: tracks.flatMap(({ language }) => language || []),
         hasRecorded: tracks.some(({ language }) => language === ""),
         counts,
-        version: version.digest("hex"),
+        ...version.digest(),
       };
     });
   }
 
   /**
    * The .xlsx file of a voice script, or of a translation sheet, and the
-   * version of the set it was made from, for marking just that.
+   * versions of the set it was made from, for marking just that.
    */
   async sheet(
     projectId: string,
     options: ScriptSheetOptions & { changesOnly: boolean; secrets: boolean },
-  ): Promise<{ file: Buffer; version: string }> {
+  ): Promise<{ file: Buffer; version: string; textsVersion: string }> {
     const { language, changesOnly, secrets } = options;
     const recording = language === undefined;
     return this.snapshot(async (tx) => {
@@ -160,12 +160,12 @@ export class ScriptSheetsService {
         nameOf: (key) => nameOf(key) || "Someone",
       });
 
-      const version = createHash("sha256");
+      const version = new SetVersion();
       const rowsOf = async function* () {
         let count = 0;
         let characters = 0;
         for await (const part of parts) {
-          addToVersion(version, part);
+          version.add(part);
           for (const line of sheetLines(part, {
             recording,
             secrets,
@@ -197,13 +197,14 @@ export class ScriptSheetsService {
         columns,
         rowsOf(),
       );
-      return { file, version: version.digest("hex") };
+      return { file, ...version.digest() };
     });
   }
 
   /**
    * Marks the texts the options cover as recorded, or as sent to translators.
-   * Texts that are gone are forgotten, with their translations.
+   * Texts that are gone are forgotten, with their translations. A line that
+   * someone else says now keeps its older text for their script.
    */
   async mark(
     projectId: string,
@@ -219,7 +220,7 @@ export class ScriptSheetsService {
         const speakers = await loadSpeakers(tx, projectId);
         const nameOf: NameOf = (key) => speakers.get(key)?.name ?? "";
         const sentAt = new Date();
-        const seen = createHash("sha256");
+        const seen = new SetVersion();
         let saved = 0;
         const snapshots = new Map<string, RecordSnapshot | null>();
         const parts = readStoryTexts(tx, projectId, {
@@ -228,16 +229,25 @@ export class ScriptSheetsService {
           beforeTracks: (ids) => lockTracks(ledger, projectId, ids, snapshots),
         });
         for await (const part of parts) {
-          addToVersion(seen, part);
-          const writes = part.texts
-            .filter(({ stored, ...text }) =>
-              changeOf(text, stored, { recording }),
-            )
-            .map((text): TextRow => ({
-              ...text.stored,
-              ...sentAs(text, nameOf, sentAt),
-            }));
-          const removed = part.removed.map(({ textId }) => textId);
+          seen.add(part);
+          const writes = [
+            ...part.texts
+              .filter(({ stored, ...text }) =>
+                changeOf(text, stored, { recording }),
+              )
+              .map((text): TextRow => ({
+                ...text.stored,
+                ...sentAs(text, nameOf, sentAt),
+              })),
+            // With nobody as its speaker, the row is no longer listed for the
+            // first one, and the line still counts as changed for the new one.
+            ...part.removed
+              .filter(({ isSaidByAnother }) => isSaidByAnother)
+              .map(({ stored }): TextRow => ({ ...stored, speakerKey: "" })),
+          ];
+          const removed = part.removed
+            .filter(({ isSaidByAnother }) => !isSaidByAnother)
+            .map(({ stored }) => stored.textId);
           saved += writes.length + removed.length;
           await saveTrack(tx, ledger, {
             projectId,
@@ -249,7 +259,7 @@ export class ScriptSheetsService {
           });
         }
         // Compared last, so that what was marked is exactly what was read.
-        if (seen.digest("hex") !== version) {
+        if (seen.digest().version !== version) {
           throw new ConflictException(CHANGED_SINCE);
         }
         return saved;
@@ -513,22 +523,45 @@ export class ScriptSheetsService {
 const sameText = (a: string, b: string) =>
   a.replace(/\r\n?/g, "\n").trim() === b.replace(/\r\n?/g, "\n").trim();
 
-function addToVersion(hash: Hash, { source, texts, removed }: StoryTexts) {
-  const marked = (row: StoredText | null) =>
-    row && [row.textId, row.sentText, row.speakerKey, row.direction];
-  hash.update(
-    JSON.stringify([
-      source.id,
-      texts.map(({ id, text, speakerKey, direction, stored }) => [
-        id,
-        text,
-        speakerKey,
-        direction,
-        marked(stored),
+/** Names a set of texts, with what was marked of them and without. */
+class SetVersion {
+  private readonly texts = createHash("sha256");
+  private readonly marks = createHash("sha256");
+
+  add({ source, texts, removed }: StoryTexts) {
+    const marked = (row: StoredText | null) =>
+      row && [row.textId, row.sentText, row.speakerKey, row.direction];
+    // Whether a source without texts is listed can depend on its marks.
+    if (texts.length) {
+      this.texts.update(
+        JSON.stringify([
+          source.id,
+          texts.map(({ id, text, speakerKey, direction }) => [
+            id,
+            text,
+            speakerKey,
+            direction,
+          ]),
+        ]),
+      );
+    }
+    this.marks.update(
+      JSON.stringify([
+        source.id,
+        texts.map(({ stored }) => marked(stored)),
+        removed.map(({ stored }) => marked(stored)),
       ]),
-      removed.map(marked),
-    ]),
-  );
+    );
+  }
+
+  /** Call once, after everything was added. */
+  digest(): { version: string; textsVersion: string } {
+    const textsVersion = this.texts.digest("hex");
+    return {
+      version: this.marks.update(textsVersion).digest("hex"),
+      textsVersion,
+    };
+  }
 }
 
 const sentAs = (text: StoryText, nameOf: NameOf, sentAt: Date): TextRow => ({
@@ -678,7 +711,7 @@ function* sheetLines(
       formerSpeaker: "",
     };
   }
-  for (const stored of part.removed) {
+  for (const { stored } of part.removed) {
     yield {
       id: stored.textId,
       change: "Removed",

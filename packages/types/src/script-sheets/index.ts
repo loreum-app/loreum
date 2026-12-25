@@ -48,6 +48,8 @@ export interface ScriptSheetSummary {
   };
   /** Names what was counted, for a mark of the same set. */
   version: string;
+  /** Names the texts alone, whatever was marked of them. */
+  textsVersion: string;
 }
 
 export interface MarkScriptSheetRequest extends ScriptSheetOptions {
