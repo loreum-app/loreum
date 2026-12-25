@@ -8,6 +8,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
@@ -26,13 +27,17 @@ import { Throttle } from "@nestjs/throttler";
 import { auditContextFromUser } from "../audit/audit.types";
 import { User } from "../auth/decorators/user.decorator";
 import type { AuthUser } from "../auth/types/jwt.types";
-import { THROTTLE_TIERS } from "../throttle/throttle-tiers";
+import type { Response } from "express";
+import { untilClientLeaves } from "../common/utils/until-client-leaves";
+import { THROTTLE_TIERS, tierByRequest } from "../throttle/throttle-tiers";
 import {
   DismissUnlinkedNameDto,
   LinkUnlinkedNamesDto,
+  MAX_LINKED_RECORDS,
 } from "./dto/unlinked-names.dto";
 import { isSourceModel } from "./reference-index";
 import { UnlinkedNamesService, type PlacesOf } from "./unlinked-names.service";
+import type { Source } from "./unlinked-names";
 
 function targetModelOf(value: string | undefined): TargetModel {
   if (!value || !isTargetModel(value)) {
@@ -51,6 +56,26 @@ function requiredId(value: string | undefined): string {
 function targetsOf(value: string | string[] | undefined): string[] {
   if (value === undefined) return [];
   return Array.isArray(value) ? value : [value];
+}
+
+/** Records given as "LoreArticle:<id>". */
+function sourcesOf(value: string | string[] | undefined): Source[] | undefined {
+  if (value === undefined) return undefined;
+  const written = targetsOf(value);
+  if (written.length > MAX_LINKED_RECORDS) {
+    throw new BadRequestException(
+      `Name at most ${MAX_LINKED_RECORDS} records in source.`,
+    );
+  }
+  return written.map((record) => {
+    const [model, id, ...rest] = record.split(":");
+    if (!model || !isSourceModel(model) || !id || rest.length) {
+      throw new BadRequestException(
+        'source must name a record with texts, as in "LoreArticle:<id>".',
+      );
+    }
+    return { model, id };
+  });
 }
 
 @ApiTags("References")
@@ -119,54 +144,75 @@ export class UnlinkedNamesController {
   constructor(private unlinked: UnlinkedNamesService) {}
 
   @WorldAccess("read-all")
+  @Throttle(THROTTLE_TIERS.unlinkedNamesOfWorld)
   @Get()
   @ApiOperation({
     summary:
       "Records whose names are written without a link, most places first",
   })
-  summary(@Viewer() { project }: WorldViewer) {
-    return this.unlinked.summary(project.id);
+  summary(
+    @User() user: AuthUser,
+    @Viewer() { project }: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.unlinked.summary(project.id, {
+      userId: user.id,
+      signal: untilClientLeaves(res),
+    });
   }
 
   @WorldAccess("read-all")
+  @Throttle(
+    tierByRequest(({ query }) =>
+      query.source === undefined
+        ? THROTTLE_TIERS.unlinkedNamesOfWorld
+        : THROTTLE_TIERS.unlinkedNames,
+    ),
+  )
   @Get("places")
   @ApiOperation({
     summary:
-      "The places that name one record, or the names in one record's texts, without a link",
+      "The places that name one record, or the names in some records' texts, without a link",
   })
   places(
+    @User() user: AuthUser,
     @Viewer() { project }: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
     @Query("targetModel") targetModel?: string,
     @Query("targetId") targetId?: string,
-    @Query("sourceModel") sourceModel?: string,
-    @Query("sourceId") sourceId?: string,
+    @Query("source") source?: string | string[],
     @Query("sharedName") sharedName?: string,
     @Query("dismissed") dismissed?: string,
   ) {
-    const of: PlacesOf = { sharedName: sharedName || undefined };
+    const of: PlacesOf = {
+      sharedName: sharedName || undefined,
+      sources: sourcesOf(source),
+    };
     if (targetModel || targetId) {
       of.target = {
         model: targetModelOf(targetModel),
         id: requiredId(targetId),
       };
     }
-    if (sourceModel || sourceId) {
-      if (!sourceModel || !isSourceModel(sourceModel) || !sourceId) {
-        throw new BadRequestException(
-          "sourceModel and sourceId must name a record with texts.",
-        );
-      }
-      of.source = { model: sourceModel, id: sourceId };
-    }
-    if (!of.target && !of.source) {
+    if (!of.target && !of.sources) {
       throw new BadRequestException("Say which record to look for or in.");
     }
-    return this.unlinked.places(project.id, of, {
-      dismissed: dismissed === "true",
-    });
+    return this.unlinked.places(
+      project.id,
+      of,
+      { dismissed: dismissed === "true" },
+      { userId: user.id, signal: untilClientLeaves(res) },
+    );
   }
 
   @WorldAccess("author")
+  @Throttle(
+    tierByRequest(({ body }: { body?: { all?: { sources?: unknown } } }) =>
+      body?.all && !body.all.sources
+        ? THROTTLE_TIERS.unlinkedNamesOfWorld
+        : THROTTLE_TIERS.unlinkedNames,
+    ),
+  )
   @Post("link")
   @HttpCode(200)
   @ApiOperation({
@@ -175,9 +221,13 @@ export class UnlinkedNamesController {
   link(
     @User() user: AuthUser,
     @Viewer() { project }: WorldViewer,
+    @Res({ passthrough: true }) res: Response,
     @Body() dto: LinkUnlinkedNamesDto,
   ) {
-    return this.unlinked.link(project.id, dto, auditContextFromUser(user));
+    return this.unlinked.link(project.id, dto, auditContextFromUser(user), {
+      userId: user.id,
+      signal: untilClientLeaves(res),
+    });
   }
 
   @WorldAccess("author")

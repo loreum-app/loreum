@@ -183,6 +183,17 @@ test("skips code, links, images, addresses, HTML, headings, and references", () 
     "### The death of Ilsa ###",
     "Ilsa\n====",
     "Ilsa again\n---",
+    "\\[[Character:Ilsa]]",
+    "\\[[Bram|about Ilsa]]",
+    "[the [old] Ilsa](https://example.com)",
+    "[the\nlost Ilsa](https://example.com)",
+    "[seen by Ilsa](https://example.com\n'at dawn')",
+    "[![Ilsa](image:abc) and Ilsa](https://example.com)",
+    "It is so.[^Ilsa]",
+    "    Ilsa",
+    "Then:\n\n\tIlsa\n\n    Ilsa",
+    "- one\n\n      Ilsa",
+    "## Steps\n    Ilsa",
   ]) {
     assert.deepEqual(places(text, "Ilsa"), [], text);
   }
@@ -196,6 +207,19 @@ test("finds names around what it skips", () => {
     ),
     Array(4).fill("Ilsa -> Ilsa"),
   );
+});
+
+test("finds names in what only looks like code or a link", () => {
+  for (const text of [
+    "It goes on\n    Ilsa",
+    "- one\n\n    Ilsa",
+    "10. ten\n\n    Ilsa",
+    "- one\n    - Ilsa",
+    "[^1]: Ilsa",
+    "[one\n\nIlsa](x)",
+  ]) {
+    assert.deepEqual(places(text, "Ilsa"), ["Ilsa -> Ilsa"], text);
+  }
 });
 
 test("matches names in scripts without spaces inside a run of text", () => {
@@ -236,27 +260,84 @@ test("matches a name with punctuation of its own", () => {
   );
 });
 
-test("reads long hostile text in linear time", () => {
-  const finder = new NameFinder(names("Ilsa Vane", "a a a a b"));
+const milliseconds = (work: () => void) => {
   const started = performance.now();
-  for (const part of [
-    "[",
-    "<!--",
-    "<a",
-    "a ",
-    "](",
-    "a@",
-    "`",
-    "#",
-    "\n",
-    "Ilsa ",
-    "http://",
-    "[a]",
-    " \t",
-  ]) {
-    finder.find("Ilsa Vane " + part.repeat(100_000) + " Ilsa Vane");
-  }
-  assert.ok(performance.now() - started < 5_000);
+  work();
+  return performance.now() - started;
+};
+
+test("reads long hostile text in linear time", () => {
+  const finder = new NameFinder(names("Ilsa Vane", "a a a a b", "한솔"));
+  const taken = milliseconds(() => {
+    for (const part of [
+      "[",
+      "[a",
+      "[a](",
+      "\\[[a",
+      "[^",
+      "<!--",
+      "<a",
+      "a ",
+      "](",
+      "a@",
+      "`",
+      "#",
+      "\n",
+      "\n    a\n",
+      "- a\n",
+      "Ilsa ",
+      "http://",
+      "[a]",
+      " \t",
+      "한",
+      "é",
+    ]) {
+      finder.find("Ilsa Vane " + part.repeat(100_000) + " Ilsa Vane");
+    }
+  });
+  assert.ok(taken < 5_000, `${taken} ms`);
+});
+
+test("reads a text as fast with thousands of names that start alike", () => {
+  const order = (n: number) =>
+    new NameFinder(
+      names(
+        ...Array.from({ length: n }, (_, i) => `The Order of Light ${i}`),
+        ...Array.from(
+          { length: n },
+          (_, i) => `東${String.fromCharCode(0x4e00 + i)}京`,
+        ),
+      ),
+    );
+  const text = "The Order of Light 東東 ".repeat(5_000);
+  const finder = order(5_000);
+  assert.deepEqual(finder.find(`${text} The Order of Light 4999`).length, 1);
+  const taken = milliseconds(() => finder.find(text));
+  assert.ok(taken < 1_000, `${taken} ms`);
+});
+
+test("keeps one list of names for all places of a name that many records have", () => {
+  const guards = Array.from({ length: 1_000 }, (_, i) => ({
+    id: `${i}`,
+    name: "Guard",
+    thing: false,
+  }));
+  const found = new NameFinder(guards).find("Guard walks. ".repeat(7_600));
+  assert.equal(found.length, 7_600);
+  assert.deepEqual(found[0]!.names, guards);
+  assert.equal(new Set(found.map((place) => place.names)).size, 1);
+});
+
+test("pauses while it reads a long text and while it adds many names", () => {
+  const pauses = (work: Generator) => {
+    let count = 0;
+    while (!work.next().done) count++;
+    return count;
+  };
+  const finder = new NameFinder<SearchedName>();
+  const many = Array.from({ length: 20_000 }, (_, i) => `Ilsa ${i}`);
+  assert.ok(pauses(finder.add(names(...many))) >= 9);
+  assert.ok(pauses(finder.search("Ilsa went ".repeat(10_000))) >= 9);
 });
 
 test("shows the sentence of a place as it reads", () => {

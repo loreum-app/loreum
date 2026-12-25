@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { UnlinkedNamePlace, UnlinkedNamePlaces } from "@loreum/types";
+import type {
+  LinkUnlinkedNamesResult,
+  UnlinkedNamePlace,
+  UnlinkedNamePlaces,
+} from "@loreum/types";
 import { api } from "@/lib/api";
 import { UnlinkedPlaceList } from "./place-list";
 
@@ -31,6 +35,7 @@ const candidate = {
   target: kael,
   name: "Kael",
   link: "[[Kael]]",
+  noLink: null,
   warning: null,
   dismissed: null,
 };
@@ -51,7 +56,9 @@ const place = (over: Partial<UnlinkedNamePlace>): UnlinkedNamePlace => ({
   words: "Kael",
   after: " slept.",
   sure: true,
+  alike: 1,
   candidates: [candidate],
+  moreCandidates: 0,
   ...over,
 });
 
@@ -65,10 +72,31 @@ const answerWith = (
     total: places.length,
     records: 1,
     linkable: places.length,
+    linkableFirsts: 1,
     dismissed: 0,
+    byRecord: [
+      {
+        model: "LoreArticle",
+        id: "forge",
+        total: places.length,
+        linkable: places.length,
+        linkableFirsts: 1,
+        dismissed: 0,
+      },
+    ],
     ...over,
   };
 };
+
+const forge = { model: "LoreArticle", id: "forge" };
+let linkResult: Partial<LinkUnlinkedNamesResult>[];
+
+const searches = () =>
+  vi
+    .mocked(api)
+    .mock.calls.filter(([, options]) => !options?.method)
+    .map(([path]) => path.replace("/projects/reach/references/unlinked", ""));
+const WHOLE_WORLD = "/places?targetModel=Entity&targetId=kael";
 
 const sent = (method: string) =>
   vi
@@ -95,10 +123,19 @@ const click = (name: string | RegExp) =>
 
 beforeEach(() => {
   readOnly.value = false;
+  linkResult = [];
   vi.mocked(api).mockReset();
   vi.mocked(api).mockImplementation(async (path, options) =>
     path.endsWith("/link") && options?.method === "POST"
-      ? { linked: 1, gone: 0, remaining: 0, historyEntryId: "entry-1" }
+      ? {
+          linked: 1,
+          gone: 0,
+          remaining: 0,
+          left: [],
+          changed: [forge],
+          historyEntryId: "entry-1",
+          ...linkResult.shift(),
+        }
       : answer,
   );
 });
@@ -125,7 +162,17 @@ describe("Names without a link", () => {
       ],
     ]);
     expect(onChanged).toHaveBeenCalledTimes(1);
+    // Only the record that changed is read again.
+    await waitFor(() =>
+      expect(searches()).toEqual([
+        WHOLE_WORLD,
+        `${WHOLE_WORLD}&source=LoreArticle%3Aforge`,
+      ]),
+    );
 
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled(),
+    );
     click("Undo");
     await waitFor(() =>
       expect(sent("POST").at(-1)).toEqual([
@@ -196,6 +243,7 @@ describe("Names without a link", () => {
 
     click("Not this one");
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
+    await waitFor(() => expect(searches()).toHaveLength(2));
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: 'Never "Kael"' }),
@@ -209,6 +257,144 @@ describe("Names without a link", () => {
       { targets, place: "place-1", dismissed: true },
       { targets, name: "Kael", dismissed: true },
     ]);
+  });
+
+  it("says what the text will have, how many places a no covers, and why there is no link", async () => {
+    answerWith([
+      place({ alike: 3 }),
+      place({
+        id: "place-2",
+        candidates: [
+          {
+            ...candidate,
+            link: null,
+            noLink: "hidden",
+            warning: { hidden: "name", readers: ["public"] },
+          },
+        ],
+      }),
+    ]);
+    show();
+
+    expect(await screen.findByText("[[Kael]]")).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: "Not these 3, which read the same",
+      }),
+    ).toBeEnabled();
+    expect(
+      screen.getByText(
+        "People who can read this text can't see every name of Kael, and a link would tell them who is meant.",
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Link" })[1]).toBeDisabled();
+  });
+
+  it("links all in steps, shows how far it is, and undoes every step", async () => {
+    answerWith([place({})], { total: 30, linkable: 30, linkableFirsts: 25 });
+    const left = Array.from({ length: 25 }, (_, i) => ({
+      model: "Scene",
+      id: `scene-${i}`,
+    }));
+    linkResult = [
+      { linked: 5, remaining: 25, left, historyEntryId: "entry-1" },
+      { linked: 20, historyEntryId: "entry-2" },
+      { linked: 5, historyEntryId: "entry-3" },
+    ];
+    show();
+    expect(
+      await screen.findByRole("button", {
+        name: "Link the first 25 in each text",
+      }),
+    ).toBeEnabled();
+
+    const working = vi.mocked(api).getMockImplementation()!;
+    let goOn = () => {};
+    const paused = new Promise<void>((resolve) => (goOn = resolve));
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (String(options?.body).includes("sources")) await paused;
+      return working(path, options);
+    });
+
+    click("Link all 30");
+
+    expect(await screen.findByText("Linked 5 of 30 places...")).toBeVisible();
+    goOn();
+    expect(await screen.findByText("Linked 30 places.")).toBeVisible();
+    const all = { target: { model: "Entity", id: "kael" } };
+    expect(sent("POST").map(([, body]) => body)).toEqual([
+      { all },
+      { all: { ...all, sources: left.slice(0, 20) } },
+      { all: { ...all, sources: left.slice(20) } },
+    ]);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled(),
+    );
+    click("Undo");
+    expect(await screen.findByText("The links were taken back.")).toBeVisible();
+    expect(
+      sent("POST")
+        .slice(3)
+        .map(([path]) => path),
+    ).toEqual([3, 2, 1].map((n) => `/projects/reach/history/entry-${n}/undo`));
+  });
+
+  it("keeps the undo of earlier links, and of those before a failure", async () => {
+    answerWith([place({}), place({ id: "place-2" })]);
+    linkResult = [{ historyEntryId: "entry-1" }];
+    show();
+    await screen.findAllByText("Kael", { selector: "mark" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Link" })[0]!);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled(),
+    );
+    linkResult = [
+      {
+        historyEntryId: "entry-2",
+        remaining: 1,
+        left: [{ model: "Scene", id: "scene" }],
+      },
+    ];
+    const working = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (String(options?.body).includes("sources")) {
+        throw new Error("The connection was lost.");
+      }
+      return working(path, options);
+    });
+
+    click(/^Link all/);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't add the links.",
+    );
+    await waitFor(() => {
+      const undos = screen.getAllByRole("button", { name: "Undo" });
+      expect(undos).toHaveLength(2);
+      for (const undo of undos) expect(undo).toBeEnabled();
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Undo" })[1]!);
+    await waitFor(() =>
+      expect(sent("POST").at(-1)![0]).toBe(
+        "/projects/reach/history/entry-1/undo",
+      ),
+    );
+  });
+
+  it("keeps the old list in view but out of use until a new one is there", async () => {
+    answerWith([place({})], { dismissed: 2 });
+    show();
+    await screen.findByText("Kael", { selector: "mark" });
+    vi.mocked(api).mockReturnValue(new Promise(() => {}));
+
+    click("Show 2 places you said no to");
+
+    expect(await screen.findByText("Searching the texts...")).toBeVisible();
+    expect(screen.getByText("Kael", { selector: "mark" })).toBeVisible();
+    for (const button of screen.getAllByRole("button")) {
+      expect(button).toBeDisabled();
+    }
   });
 
   it("shows places without any way to change them in a read-only world", async () => {

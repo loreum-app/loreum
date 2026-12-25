@@ -24,9 +24,11 @@ import { AppConfig } from "../config/app.config";
 import { EntityImageUrls } from "../images/entity-image-urls";
 import { PrismaService } from "../prisma/prisma.service";
 import { Visibility } from "../world-access/visibility";
-import type {
-  DismissUnlinkedNameDto,
-  LinkUnlinkedNamesDto,
+import { EntitlementsService } from "../billing/entitlements.service";
+import {
+  MAX_LINKED_RECORDS,
+  type DismissUnlinkedNameDto,
+  type LinkUnlinkedNamesDto,
 } from "./dto/unlinked-names.dto";
 import {
   isSourceModel,
@@ -38,7 +40,7 @@ import {
   writeSourceTexts,
 } from "./reference-index";
 import { ReferencesService } from "./references.service";
-import { ScanTurns } from "./scan-turns";
+import { ScanTurns, Slices } from "./scan-turns";
 import {
   nameHash,
   placeAddress,
@@ -55,29 +57,34 @@ type Db = Prisma.TransactionClient;
 
 /** Records read from the database at a time. */
 const PAGE = 100;
-/** How long a scan may keep other requests waiting, about. */
-const SLICE_MS = 15;
 /** Places in one response, and records with places. */
 const MAX_PLACES = 100;
 const MAX_GROUPS = 500;
-/**
- * Records that one action changes, so that it and its undo stay well within
- * the time a transaction has.
- */
-export const MAX_LINKED_RECORDS = 100;
+/** Records for one name that a place offers, besides the one asked about. */
+export const MAX_CANDIDATES = 50;
+/** Records that an answer names for the next requests to link in. */
+const MAX_LEFT = 1_000;
+
+/** Who asks, and whether they still wait for the answer. */
+export interface Asker {
+  userId: string;
+  signal?: AbortSignal;
+}
 
 /** Which places are asked for; both narrow the world. */
 export interface PlacesOf {
   target?: UnlinkedRecordRef;
-  source?: Source;
+  sources?: Source[];
   /** Only places that several records may be meant by, with this name. */
   sharedName?: string;
 }
 
 /** A place, with what the authors and the readers have to do with it. */
-interface JudgedPlace extends Place {
+interface JudgedPlace extends Omit<Place, "candidates"> {
   source: Source;
   candidates: JudgedCandidate[];
+  /** Candidates that were left out, which no author said no to. */
+  moreCandidates: number;
 }
 
 interface JudgedCandidate extends Candidate {
@@ -85,19 +92,55 @@ interface JudgedCandidate extends Candidate {
   dismissed: "place" | "name" | null;
 }
 
-/** What "link all" takes when one record is meant. */
-const isLinkable = (place: JudgedPlace, candidate: JudgedCandidate) =>
-  place.sure && !!candidate.link && !candidate.warning;
-
 const openCandidates = (place: JudgedPlace) =>
   place.candidates.filter(({ dismissed }) => !dismissed);
 
+/** Whether an author has to choose which record is meant. */
+const isShared = (place: JudgedPlace) =>
+  openCandidates(place).length + place.moreCandidates > 1;
+
 /** The names by which a place belongs to a group of records that share one. */
 const hasSharedName = (place: JudgedPlace, name: string) =>
-  openCandidates(place).length > 1 &&
+  isShared(place) &&
   openCandidates(place).some(
-    (candidate) => referenceKey(candidate.name) === referenceKey(name),
+    ({ found }) => referenceKey(found.name) === referenceKey(name),
   );
+
+/** The record that "link all" links a place to, if it takes the place. */
+function sureCandidate(
+  place: JudgedPlace,
+  of: PlacesOf,
+): JudgedCandidate | null {
+  if (!place.sure || (!of.sharedName && isShared(place))) return null;
+  const [candidate, ...others] = asked(place, of, false);
+  return candidate &&
+    !others.length &&
+    candidate.link &&
+    !candidate.warning &&
+    !candidate.found.secret
+    ? candidate
+    : null;
+}
+
+/** What "link all" links in one record, or only the first in each text. */
+function sureLinks(
+  places: JudgedPlace[],
+  names: WorldNames,
+  of: PlacesOf,
+  firstInEachText: boolean,
+): PickedLink[] {
+  const texts = new Set<SourceText>();
+  return places.flatMap((place) => {
+    const candidate = sureCandidate(place, of);
+    if (!candidate) return [];
+    if (firstInEachText) {
+      if (texts.has(place.text)) return [];
+      texts.add(place.text);
+      if (names.isLinkedIn(place.text.text, candidate.target)) return [];
+    }
+    return [{ place, candidate }];
+  });
+}
 
 /**
  * Names that are written without a link, for a world's authors. See
@@ -113,9 +156,13 @@ export class UnlinkedNamesService {
     private readonly ledger: AuditLedgerService,
     private readonly references: ReferencesService,
     private readonly imageUrls: EntityImageUrls,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
-  async summary(projectId: string): Promise<UnlinkedNamesSummary> {
+  async summary(
+    projectId: string,
+    asker: Asker,
+  ): Promise<UnlinkedNamesSummary> {
     interface Group {
       places: number;
       linkable: number;
@@ -136,25 +183,23 @@ export class UnlinkedNamesService {
         linkable: 0,
         records: new Set(),
         candidates: new Map(),
-        name: candidates[0]!.name,
+        name: candidates[0]!.found.name,
       };
       group.places++;
-      if (candidates.length === 1 && isLinkable(place, candidates[0]!)) {
-        group.linkable++;
-      }
+      if (sureCandidate(place, {})) group.linkable++;
       group.records.add(recordKey(place.source));
       for (const { target } of candidates) {
         group.candidates.set(recordKey(target), target);
       }
       groups.set(key, group);
     };
-    await this.scan(projectId, {}, (places) => {
+    await this.scan(projectId, {}, asker, (places) => {
       for (const place of places) {
         const open = openCandidates(place);
-        if (open.length === 1) {
+        if (isShared(place)) {
+          count(shared, referenceKey(open[0]!.found.name), place, open);
+        } else if (open.length) {
           count(named, recordKey(open[0]!.target), place, open);
-        } else if (open.length > 1) {
-          count(shared, referenceKey(open[0]!.name), place, open);
         }
       }
     });
@@ -189,35 +234,42 @@ export class UnlinkedNamesService {
     projectId: string,
     of: PlacesOf,
     options: { dismissed: boolean },
+    asker: Asker,
   ): Promise<UnlinkedNamePlaces> {
     const found: JudgedPlace[] = [];
-    const records = new Set<string>();
-    let total = 0;
-    let linkable = 0;
-    let dismissed = 0;
-    await this.scan(projectId, of, (places) => {
-      for (const place of places) {
-        const refused = asked(place, of, true);
-        if (refused.length) dismissed++;
-        const open = asked(place, of, false);
-        if (
-          open.length === 1 &&
-          (of.sharedName || openCandidates(place).length === 1) &&
-          isLinkable(place, open[0]!)
-        ) {
-          linkable++;
-        }
-        if (!(options.dismissed ? refused : open).length) continue;
-        total++;
-        records.add(recordKey(place.source));
-        if (found.length < MAX_PLACES) {
-          found.push({
-            ...place,
-            candidates: place.candidates.filter(
-              (candidate) => !!candidate.dismissed === options.dismissed,
-            ),
-          });
-        }
+    const byRecord: UnlinkedNamePlaces["byRecord"] = [];
+    const all = { total: 0, linkable: 0, linkableFirsts: 0, dismissed: 0 };
+    let records = 0;
+    await this.scan(projectId, of, asker, (places, names) => {
+      const isAsked = (dismissed: boolean) => (place: JudgedPlace) =>
+        asked(place, of, dismissed).length > 0;
+      const refused = places.filter(isAsked(true));
+      const listed = options.dismissed
+        ? refused
+        : places.filter(isAsked(false));
+      const counts = {
+        total: listed.length,
+        linkable: sureLinks(places, names, of, false).length,
+        linkableFirsts: sureLinks(places, names, of, true).length,
+        dismissed: refused.length,
+      };
+      all.total += counts.total;
+      all.linkable += counts.linkable;
+      all.linkableFirsts += counts.linkableFirsts;
+      all.dismissed += counts.dismissed;
+      if (listed.length) records++;
+      const shown = listed.slice(0, MAX_PLACES - found.length);
+      // A record that was asked for is counted even when it has none left.
+      if (shown.length || of.sources) {
+        byRecord.push({ ...places[0]!.source, ...counts });
+      }
+      for (const place of shown) {
+        found.push({
+          ...place,
+          candidates: place.candidates.filter(
+            (candidate) => !!candidate.dismissed === options.dismissed,
+          ),
+        });
       }
     });
     const sources = await this.references.loadSources(
@@ -238,17 +290,21 @@ export class UnlinkedNamesService {
             inSection: place.text.sectionId !== undefined,
             ...sentenceOf(place),
             sure: place.sure,
-            candidates: place.candidates.map(({ link, ...candidate }) => ({
-              ...candidate,
-              link: link?.text ?? null,
-            })),
+            alike: place.alike,
+            candidates: place.candidates.map(
+              ({ link, found, ...candidate }) => ({
+                ...candidate,
+                name: found.name,
+                link: link?.text ?? null,
+              }),
+            ),
+            moreCandidates: options.dismissed ? 0 : place.moreCandidates,
           },
         ];
       }),
-      total,
-      records: records.size,
-      linkable,
-      dismissed,
+      records,
+      ...all,
+      byRecord,
     });
   }
 
@@ -261,19 +317,22 @@ export class UnlinkedNamesService {
     projectId: string,
     request: LinkUnlinkedNamesDto,
     audit: AuditContext,
+    asker: Asker,
   ): Promise<LinkUnlinkedNamesResult> {
     const { places: chosen, all } = request;
     if (!chosen === !all) {
       throw new BadRequestException("Send either places or all.");
     }
     const plan = all
-      ? await this.planAll(projectId, all)
+      ? await this.planAll(projectId, all, asker)
       : planChosen(chosen!, request.warningsSeen === true);
     if (!plan.sources.length) {
       return {
         linked: 0,
         gone: chosen?.length ?? 0,
         remaining: 0,
+        left: [],
+        changed: [],
         historyEntryId: null,
       };
     }
@@ -285,20 +344,31 @@ export class UnlinkedNamesService {
         // Under the rename lock, so no link is written with a name that a
         // rename has just replaced.
         const world = await this.ledger.transact(audit, (tx) =>
-          this.loadWorld(tx, projectId, readers),
+          this.loadWorld(tx, projectId, readers, new Slices()),
         );
         let linked = 0;
+        const changed: Source[] = [];
         for (const source of plan.sources) {
-          linked += await this.linkIn(projectId, source, world, plan, audit);
+          const links = await this.linkIn(
+            projectId,
+            source,
+            world,
+            plan,
+            audit,
+          );
+          linked += links;
+          if (links) changed.push(source);
         }
-        return linked;
+        return { linked, changed };
       },
       { lockRenames: true },
     );
     return {
-      linked: result,
-      gone: chosen ? chosen.length - result : 0,
+      linked: result.linked,
+      gone: chosen ? chosen.length - result.linked : 0,
       remaining: plan.remaining,
+      left: plan.left,
+      changed: result.changed,
       historyEntryId,
     };
   }
@@ -310,6 +380,7 @@ export class UnlinkedNamesService {
     if (!place === !name) {
       throw new BadRequestException("Send either a place or a name.");
     }
+    await this.entitlements.assertProjectWritable(this.prisma, projectId);
     const address = place ? placeAddress(place) : null;
     if (place && !address) throw new BadRequestException("Unknown place.");
     const hash = address?.hash ?? nameHash(name!);
@@ -325,66 +396,79 @@ export class UnlinkedNamesService {
       });
       return;
     }
-    const names = await WorldNames.load(this.prisma, projectId, {
-      includeQuests: this.config.quests.enabled,
-    });
-    if (!targets.every((target) => names.target(target))) {
-      throw new NotFoundException("Record not found");
-    }
+    await this.assertInWorld(projectId, targets);
     await this.prisma.unlinkedNameDismissal.createMany({
       data: rows,
       skipDuplicates: true,
     });
   }
 
+  private async assertInWorld(
+    projectId: string,
+    targets: UnlinkedRecordRef[],
+  ): Promise<void> {
+    for (const model of new Set(targets.map((target) => target.model))) {
+      const ids = new Set(
+        targets.filter((target) => target.model === model).map(({ id }) => id),
+      );
+      const found =
+        model === "Quest" && !this.config.quests.enabled
+          ? []
+          : await idsOf(this.prisma, model, {
+              projectId,
+              id: { in: [...ids] },
+            });
+      if (found.length < ids.size) {
+        throw new NotFoundException("Record not found");
+      }
+    }
+  }
+
   /** The records that hold places of a kind, up to what one action changes. */
   private async planAll(
     projectId: string,
     all: NonNullable<LinkUnlinkedNamesDto["all"]>,
+    asker: Asker,
   ): Promise<LinkPlan> {
-    const { target, source, sharedName, firstInEachText } = all;
-    if (!target && !source) {
+    const { target, sources, sharedName, firstInEachText } = all;
+    if (!target && !sources) {
       throw new BadRequestException(
-        "Say which record to link, or in which record's texts.",
+        "Say which record to link, or in which records' texts.",
       );
     }
     if (sharedName && !target) {
       throw new BadRequestException("Say which record the shared name means.");
     }
-    if (source && !isSourceModel(source.model)) {
+    if (sources && !sources.every(isSource)) {
       throw new BadRequestException("Unknown kind of record.");
     }
-    const of: PlacesOf = { target, source: source as Source, sharedName };
-    const pick: LinkPlan["pick"] = (places, world) => {
-      const texts = new Set<SourceText>();
-      return places.flatMap((place) => {
-        const [candidate] = asked(place, of, false);
-        if (!candidate || !isLinkable(place, candidate)) return [];
-        if (!sharedName && openCandidates(place).length > 1) return [];
-        if (firstInEachText) {
-          if (texts.has(place.text)) return [];
-          texts.add(place.text);
-          if (world.isLinkedIn(place.text.text, candidate.target)) return [];
-        }
-        return [{ place, candidate }];
-      });
+    const of: PlacesOf = { target, sources: sources as Source[], sharedName };
+    const plan: LinkPlan = {
+      sources: [],
+      remaining: 0,
+      left: [],
+      wanted: () => target,
+      pick: (places, names) =>
+        sureLinks(places, names, of, firstInEachText === true),
     };
-    const sources: Source[] = [];
-    let remaining = 0;
-    await this.scan(projectId, of, (places, names) => {
-      const picked = pick(places, names).length;
+    await this.scan(projectId, of, asker, (places, names) => {
+      const picked = plan.pick(places, names).length;
       if (!picked) return;
-      if (sources.length < MAX_LINKED_RECORDS) sources.push(places[0]!.source);
-      else remaining += picked;
+      const { source } = places[0]!;
+      if (plan.sources.length < MAX_LINKED_RECORDS) plan.sources.push(source);
+      else {
+        plan.remaining += picked;
+        if (plan.left.length < MAX_LEFT) plan.left.push(source);
+      }
     });
-    return { sources: inLockOrder(sources), remaining, pick };
+    return { ...plan, sources: inLockOrder(plan.sources) };
   }
 
   /** Links the planned places of one record, and answers how many. */
   private linkIn(
     projectId: string,
     source: Source,
-    { names, judge }: World,
+    { names, judge, slices }: World,
     plan: LinkPlan,
     audit: AuditContext,
   ): Promise<number> {
@@ -394,9 +478,8 @@ export class UnlinkedNamesService {
       // Deleted meanwhile, or a record of another world.
       if (!before) return 0;
       const texts = (await readTextsOfSources(tx, model, [id])).get(id) ?? [];
-      const places = judge(
-        source,
-        names.identify(source, names.find(source, texts)),
+      const places = await slices.run(
+        judge(source, await slices.run(names.find(source, texts)), plan.wanted),
       );
       const picked = plan.pick(places, names);
       if (!picked.length) return 0;
@@ -429,53 +512,66 @@ export class UnlinkedNamesService {
   private scan(
     projectId: string,
     of: PlacesOf,
+    { userId, signal }: Asker,
     visit: (places: JudgedPlace[], names: WorldNames) => void,
   ): Promise<void> {
-    return this.turns.run(async () => {
+    const turn = {
+      person: userId,
+      world: projectId,
+      wholeWorld: !of.sources,
+      signal,
+    };
+    return this.turns.run(turn, async () => {
+      const slices = new Slices(signal);
       const { names, judge } = await this.loadWorld(
         this.prisma,
         projectId,
         await this.loadReaders(projectId),
+        slices,
       );
       if (of.target && !names.target(of.target)) {
         throw new NotFoundException("Record not found");
       }
       const wanted = of.target ? names.finderOf(of.target) : null;
-      let sliceStart = Date.now();
-      for await (const [source, texts] of this.texts(projectId, of.source)) {
-        if (
-          !wanted ||
-          texts.some(({ text }) => text && wanted.find(text).length)
-        ) {
-          const found = names.find(source, texts);
-          if (found.length) {
-            visit(judge(source, names.identify(source, found)), names);
+      const isNamedIn = async (texts: SourceText[]) => {
+        if (!wanted) return true;
+        for (const { text } of texts) {
+          if (text && (await slices.run(wanted.search(text))).length) {
+            return true;
           }
         }
-        if (Date.now() - sliceStart > SLICE_MS) {
-          await new Promise(setImmediate);
-          sliceStart = Date.now();
+        return false;
+      };
+      for await (const [source, texts] of this.texts(projectId, of.sources)) {
+        if (!(await isNamedIn(texts))) continue;
+        const places = await slices.run(names.find(source, texts));
+        if (places.length) {
+          const judged = judge(source, places, () => of.target);
+          visit(await slices.run(judged), names);
         }
       }
     });
   }
 
-  /** The texts of every record of a world, or of the one given. */
+  /** The texts of every record of a world, or of those given. */
   private async *texts(
     projectId: string,
-    only?: Source,
+    only?: Source[],
   ): AsyncGenerator<[Source, SourceText[]]> {
     const models = SOURCE_MODELS.filter(
       (model) =>
-        (!only || only.model === model) &&
+        (!only || only.some((source) => source.model === model)) &&
         (this.config.quests.enabled ||
           (model !== "Quest" && model !== "Conversation")),
     );
     for (const model of models) {
+      const given = only
+        ?.filter((source) => source.model === model)
+        .map(({ id }) => id);
       for (let after = ""; ;) {
-        const ids = await idsAfter(this.prisma, model, {
+        const ids = await idsOf(this.prisma, model, {
           projectId,
-          id: only ? only.id : { gt: after },
+          id: { gt: after, in: given },
         });
         if (!ids.length) break;
         for (const [id, texts] of await readTextsOfSources(
@@ -485,7 +581,7 @@ export class UnlinkedNamesService {
         )) {
           yield [{ model, id }, texts];
         }
-        if (only || ids.length < PAGE) break;
+        if (ids.length < PAGE) break;
         after = ids.at(-1)!;
       }
     }
@@ -496,35 +592,64 @@ export class UnlinkedNamesService {
     db: Db,
     projectId: string,
     readers: WorldReaders,
+    slices: Slices,
   ): Promise<World> {
     const [names, rows] = await Promise.all([
-      WorldNames.load(db, projectId, {
+      WorldNames.load(db, projectId, slices, {
         includeQuests: this.config.quests.enabled,
       }),
       db.unlinkedNameDismissal.findMany({ where: { projectId } }),
     ]);
-    const refused = new Set(
-      rows.map((row) => `${row.targetModel}:${row.targetId}:${row.hash}`),
-    );
-    const dismissedBy = (place: Place, { target, name }: Candidate) => {
+    /** The records that were refused, by the hash of the place or the name. */
+    const refused = new Map<string, Set<string>>();
+    for (const { targetModel, targetId, hash } of rows) {
+      const records = refused.get(hash) ?? new Set();
+      const record = recordKey({ model: targetModel, id: targetId });
+      refused.set(hash, records.add(record));
+    }
+    const refusedNames = new Map<Candidate["found"], Set<string> | undefined>();
+    const refusal = (place: Place, { found }: Candidate) => {
       if (!refused.size) return null;
-      const key = recordKey(target);
-      if (refused.has(`${key}:${nameHash(name)}`)) return "name";
-      return refused.has(`${key}:${place.hash}`) ? "place" : null;
+      if (!refusedNames.has(found)) {
+        refusedNames.set(found, refused.get(nameHash(found.name)));
+      }
+      if (refusedNames.get(found)?.has(found.id)) return "name";
+      return refused.get(place.hash)?.has(found.id) ? "place" : null;
     };
-    return {
-      names,
-      judge: (source, places) =>
-        places.map((place) => ({
-          ...place,
-          source,
-          candidates: place.candidates.map((candidate) => ({
+    const judgePlace = (
+      source: Source,
+      place: Place,
+      wanted: string | null,
+    ): JudgedPlace => {
+      const candidates: JudgedCandidate[] = [];
+      const listed = { open: 0, dismissed: 0 };
+      let moreCandidates = 0;
+      for (const candidate of place.candidates) {
+        const dismissed = refusal(place, candidate);
+        const kind = dismissed ? "dismissed" : "open";
+        if (candidate.found.id === wanted || listed[kind] < MAX_CANDIDATES) {
+          listed[kind]++;
+          candidates.push({
             ...candidate,
-            warning: readers.warningFor(source, place.text, candidate),
-            dismissed: dismissedBy(place, candidate),
-          })),
-        })),
+            ...readers.judge(source, place.text, candidate),
+            dismissed,
+          });
+        } else if (!dismissed) moreCandidates++;
+      }
+      return { ...place, source, candidates, moreCandidates };
     };
+    const judge: World["judge"] = function* (source, places, wantedAt) {
+      const judged: JudgedPlace[] = [];
+      for (const place of places) {
+        const wanted = wantedAt(place);
+        judged.push(
+          judgePlace(source, place, wanted ? recordKey(wanted) : null),
+        );
+        if (judged.length % 50 === 0) yield;
+      }
+      return judged;
+    };
+    return { names, slices, judge };
   }
 
   private async loadReaders(projectId: string): Promise<WorldReaders> {
@@ -568,19 +693,33 @@ export class UnlinkedNamesService {
 
 interface World {
   names: WorldNames;
-  judge: (source: Source, places: Place[]) => JudgedPlace[];
+  slices: Slices;
+  /** `wanted` names the record that a place must offer, if it may mean it. */
+  judge: (
+    source: Source,
+    places: Place[],
+    wanted: (place: Place) => UnlinkedRecordRef | undefined,
+  ) => Generator<void, JudgedPlace[]>;
+}
+
+interface PickedLink {
+  place: JudgedPlace;
+  candidate: JudgedCandidate;
 }
 
 interface LinkPlan {
   /** In the order they are locked in. */
   sources: Source[];
+  /** The places left for other requests, and the first records they are in. */
   remaining: number;
+  left: Source[];
+  wanted: (place: Place) => UnlinkedRecordRef | undefined;
   /** The places of one record to link, and the record each one names. */
-  pick: (
-    places: JudgedPlace[],
-    names: WorldNames,
-  ) => { place: JudgedPlace; candidate: JudgedCandidate }[];
+  pick: (places: JudgedPlace[], names: WorldNames) => PickedLink[];
 }
+
+const isSource = (source: { model: string; id: string }): source is Source =>
+  isSourceModel(source.model);
 
 /** The candidates of a place that a question is about. */
 function asked(
@@ -609,9 +748,16 @@ function planChosen(
     }
     sources.set(recordKey(address.source), address.source);
   }
+  if (sources.size > MAX_LINKED_RECORDS) {
+    throw new BadRequestException(
+      `Choose places in at most ${MAX_LINKED_RECORDS} records at a time.`,
+    );
+  }
   return {
     sources: inLockOrder([...sources.values()]),
     remaining: 0,
+    left: [],
+    wanted: ({ id }) => targets.get(id),
     pick: (places) =>
       places.flatMap((place) => {
         const target = targets.get(place.id);
@@ -639,10 +785,11 @@ const inLockOrder = (sources: Source[]) =>
     ),
   );
 
-async function idsAfter(
+/** The ids of a model's records, in order, up to a page of them. */
+async function idsOf(
   db: Db,
   model: SourceModel,
-  where: { projectId: string; id: string | { gt: string } },
+  where: { projectId: string; id: { gt?: string; in?: string[] } },
 ): Promise<string[]> {
   const table = {
     Entity: db.entity,

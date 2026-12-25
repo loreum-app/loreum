@@ -19,6 +19,12 @@ import {
 } from "class-validator";
 import { TARGET_MODELS } from "../references.service";
 
+/**
+ * Records that one action changes, so that it and its undo hold the world's
+ * locks for a few seconds at most.
+ */
+export const MAX_LINKED_RECORDS = 20;
+
 class TargetRefDto implements UnlinkedRecordRef {
   @ApiProperty({ enum: TARGET_MODELS })
   @IsIn(TARGET_MODELS)
@@ -61,11 +67,18 @@ class AllPlacesDto {
   @Type(() => TargetRefDto)
   target?: TargetRefDto;
 
-  @ApiPropertyOptional({ type: SourceRefDto })
+  @ApiPropertyOptional({
+    type: [SourceRefDto],
+    maxItems: MAX_LINKED_RECORDS,
+    description: "Only in these records' texts",
+  })
   @IsOptional()
-  @ValidateNested()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_LINKED_RECORDS)
+  @ValidateNested({ each: true })
   @Type(() => SourceRefDto)
-  source?: SourceRefDto;
+  sources?: SourceRefDto[];
 
   @ApiPropertyOptional({
     description: "A name several records have, which means the target here",
@@ -85,7 +98,11 @@ class AllPlacesDto {
 }
 
 export class LinkUnlinkedNamesDto implements LinkUnlinkedNamesRequest {
-  @ApiPropertyOptional({ type: [ChosenPlaceDto], maxItems: 100 })
+  @ApiPropertyOptional({
+    type: [ChosenPlaceDto],
+    maxItems: 100,
+    description: `Places in the texts of at most ${MAX_LINKED_RECORDS} records`,
+  })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)

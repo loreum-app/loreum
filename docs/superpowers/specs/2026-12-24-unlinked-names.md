@@ -34,8 +34,9 @@ and reads the text once.
 - **Scripts without spaces.** Han, kana, Thai, Lao, Khmer, and Burmese names
   match inside a run of text. A katakana name must be the whole katakana word. A
   Korean name may be followed by a particle.
-- **Skipped:** code, links and images, addresses, HTML and section markers,
-  headings, existing `[[links]]`, escaped text, a name that a line break splits,
+- **Skipped:** code, indented code too, links with all of their text, images,
+  addresses, HTML and section markers, headings, footnote labels, existing
+  `[[links]]`, escaped text, a name that a line break splits,
   and a record's own texts for its own names.
 
 A place is **sure** or **less sure**. Less sure are:
@@ -60,7 +61,8 @@ text that its words don't already say: `[[Ilsa Vane]]`, or
 records have the name, the author chooses one, and the link gets a type prefix
 (`[[Location:Saltmere|Saltmere]]`). When a prefix doesn't tell them apart,
 another name that only this record has is used. When there is none, the place
-says so and can't be linked.
+says so and can't be linked. Every link is read back with `parseReferences`
+before it is offered, because a name such as "[REDACTED]" breaks it.
 
 A place is known by its text, its sentence, and the words. The server finds the
 places again in the locked text and links the ones that are still there; it
@@ -69,8 +71,10 @@ reports how many were not. Nothing is written by a position the browser sent.
 `AuditLedgerService.batch` records everything as one operation, one entry for
 each record changed, and undoing the first entry undoes all. The texts are
 written with `writeSourceTexts`, like a rename's rewrites. One action changes at
-most 100 records, which keeps it and its undo within a transaction's time; for
-more, the page offers the rest.
+most 20 records, so it and its undo hold the world's locks for a few seconds. An
+answer names the records that are left, and the page links in those without
+another search of the world. It shows how far it is, and takes all the steps
+back with one undo.
 
 "Link all" takes the sure places alone. "First in each text" links one place in
 each text that has no link to the record yet.
@@ -85,11 +89,17 @@ shared section, a revealed record, the secrets of a player's character) counts
 as readable. "Link all" leaves these places out, and the server refuses to link
 one unless the request says that the author saw the warning.
 
+A secret name that is found is never part of "link all". Where others can read
+the text, it also gets no link by another name: `[[Corin|Wraith]]` would say
+whose secret name "Wraith" is, even when another record is openly called that.
+
 ## "Not this one"
 
 `unlinked_name_dismissals` keeps, for a record, a hash of the text's address,
 the sentence, and the words, never the words themselves. A place comes back when
-its sentence changes. "Ignore this name" keeps a row without a text and hides
+its sentence changes. Places that read the same, such as the lines of a list,
+have the same hash, because linking one would renumber the others; the button
+says how many a no covers. "Ignore this name" keeps a row without a text and hides
 every place of that name for that record. Both can be taken back.
 
 They are not in the world's history: they change no record, and an entry for
@@ -102,26 +112,39 @@ This feature writes through the ledger and nowhere else, so linking needs no
 code of its own. Words that are typed but not saved yet are not in the text that
 is searched. A place whose sentence is being edited is reported as changed.
 
+## Joining fix/large-rename
+
+There, `captureAll` and `recordAll` lock, read, and record many records in a
+few queries, and a change may take 120 seconds. At the join, `linkIn` becomes
+one step for all records of a request: `captureAll`, one `readTextsOfSources`
+for each model, the texts written with `update-rows.ts`, and `recordAll`. Then
+`MAX_LINKED_RECORDS` and the page's `RECORDS_AT_ONCE` can go up together. The
+undo needs no change.
+
 ## Speed
 
-The search reads the texts when it is asked, with no index of its own.
+The search reads the texts when it is asked, with no index of its own. Measured
+on the test server while it ran other tests, in worlds of invented names whose
+texts have 300 to 3,700 characters:
 
-Measured through the API on a desktop PC, with Postgres in Docker and another
-request sent every 120 ms meanwhile:
+| Request                                             | 3,000 records | 20,000 records |
+| --------------------------------------------------- | ------------- | -------------- |
+| The whole world, or one record's names in all of it | 4 s           | 27 s           |
+| One record's texts                                  | 0.3 s         | 1.1 s          |
+| Linking 20 records                                  | 1.6 s         | 3.5 s          |
+| Undoing that                                        | 1.1 s         | 1.0 s          |
+| Longest time without answering others               | 0.2 s         | 0.2 s          |
 
-| World                         | Whole world | One record | One text | Link 100 records | Undo it |
-| ----------------------------- | ----------- | ---------- | -------- | ---------------- | ------- |
-| 3,000 records, 6 MB of text   | 2 to 4 s    | 2 to 4 s   | 0.2 s    | 10 s             | 7 s     |
-| 20,000 records, 40 MB of text | 11 to 16 s  | 12 to 15 s | 0.6 s    | 28 s             | 11 s    |
-
-The other request waited half a second at most. The longest case took 30 s to
-link and 17 s to undo while the PC was busy with other work; an undo has 30 s.
-In the 40 MB, finding the names takes 3 s and the rest is reading the texts. The
-time to link and to undo is the ledger's work for each record, as in a rename.
-
-A scan hands the process back every 15 ms, two run at once in a process, and the
-routes take 40 requests a minute from one person. A record's page searches when
-the author asks.
+- **One text can't hold up the process.** The names are in a tree by their
+  words, so a text is read once however many names start alike, and the places
+  of a name that many records have share one list. The search and the building of
+  the tree pause every 15 ms.
+- **One person can't hold up the others.** Two searches of whole worlds run at
+  once in a process, one for each person and each world. Searches of a few
+  records have two turns of their own. A search ends when its client leaves.
+- **The page searches the world once.** After a change it reads only the changed
+  records again and puts their counts in. A record's page searches when the
+  author asks.
 
 ## Rejected
 

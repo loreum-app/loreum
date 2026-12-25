@@ -10,6 +10,7 @@ import {
 } from "@loreum/references";
 import type {
   ReferenceTarget,
+  UnlinkedNameCandidate,
   UnlinkedNameReader,
   UnlinkedNameWarning,
 } from "@loreum/types";
@@ -31,6 +32,7 @@ import {
   type SourceText,
 } from "./reference-index";
 import { ownPrefix } from "./reference-rewrite";
+import type { Slices } from "./scan-turns";
 
 type Db = Prisma.TransactionClient;
 
@@ -52,8 +54,10 @@ interface RecordName extends SearchedName {
 /** One record that a place may name, and the link that would say so. */
 export interface Candidate {
   target: ReferenceTarget;
-  name: string;
+  /** The name that is written there. */
+  found: RecordName;
   link: { text: string; name: RecordName } | null;
+  noLink: UnlinkedNameCandidate["noLink"];
 }
 
 /** A place in one of a record's texts. */
@@ -61,20 +65,21 @@ export interface Place {
   id: string;
   /** What a dismissal of the place is kept by. */
   hash: string;
+  /** The places of the record that read the same, this one among them. */
+  alike: number;
   text: SourceText;
   start: number;
   end: number;
   sure: boolean;
-  candidates: Candidate[];
+  /** Everyone it may name. Many places share a list. */
+  candidates: readonly Candidate[];
 }
 
-/** Found, but not yet told apart from the other places of the record. */
-interface FoundPlace {
-  text: SourceText;
-  start: number;
-  end: number;
-  sure: boolean;
-  names: RecordName[];
+/** What is known of a list of names that were found together. */
+interface NameList {
+  records: ReadonlySet<string>;
+  /** By the words they were found as. */
+  candidates: Map<string, Candidate[]>;
 }
 
 export const recordKey = (record: { model: string; id: string }) =>
@@ -106,16 +111,18 @@ export function placeAddress(id: string): PlaceAddress | null {
 
 /** Every name of a world's records, ready to be looked for. */
 export class WorldNames {
-  private readonly finder: NameFinder<RecordName>;
+  private readonly finder = new NameFinder<RecordName>();
   private readonly byRecord = new Map<string, RecordName[]>();
   /** The records that answer to a whole name. */
   private readonly byKey = new Map<string, Map<string, ReferenceTarget>>();
+  private readonly lists = new WeakMap<readonly RecordName[], NameList>();
+  private readonly written = new Map<RecordName, string | null>();
 
-  private constructor(
-    names: RecordName[],
-    private readonly prefixes: ProjectPrefixes,
-  ) {
-    for (const name of names) {
+  private constructor(private readonly prefixes: ProjectPrefixes) {}
+
+  private *add(names: RecordName[]): Generator<void, void> {
+    for (const [index, name] of names.entries()) {
+      if (index % 2_000 === 0) yield;
       const own = this.byRecord.get(name.id);
       if (own) own.push(name);
       else this.byRecord.set(name.id, [name]);
@@ -124,12 +131,13 @@ export class WorldNames {
       const records = this.byKey.get(key) ?? new Map();
       this.byKey.set(key, records.set(name.id, name.target));
     }
-    this.finder = new NameFinder(names);
+    yield* this.finder.add(names);
   }
 
   static async load(
     db: Db,
     projectId: string,
+    slices: Slices,
     options: { includeQuests: boolean },
   ): Promise<WorldNames> {
     const [entities, lore, events, quests, prefixes] = await Promise.all([
@@ -201,7 +209,9 @@ export class WorldNames {
     for (const article of lore) add(loreTarget(article), article.title);
     for (const event of events) add(eventTarget(event), event.name);
     for (const quest of quests) add(questTarget(quest), quest.name);
-    return new WorldNames(names, prefixes);
+    const world = new WorldNames(prefixes);
+    await slices.run(world.add(names));
+    return world;
   }
 
   target(record: { model: string; id: string }): ReferenceTarget | null {
@@ -213,49 +223,74 @@ export class WorldNames {
     return new NameFinder(this.byRecord.get(recordKey(record)) ?? []);
   }
 
-  /** The names written in a record's texts, its own left out. */
-  find(source: Source, texts: SourceText[]): FoundPlace[] {
+  /**
+   * The names written in a record's texts, its own left out. Give it every
+   * text of the record, because an id counts the places that read the same.
+   */
+  *find(source: Source, texts: SourceText[]): Generator<void, Place[]> {
     const own = recordKey(source);
-    return texts.flatMap((text) =>
-      text.text
-        ? this.finder
-            .find(text.text)
-            .filter(({ names }) => names.every(({ id }) => id !== own))
-            .map((place) => ({ ...place, text }))
-        : [],
-    );
+    const alike = new Map<string, Place[]>();
+    const places: Place[] = [];
+    for (const text of texts) {
+      if (!text.text) continue;
+      const field = text.sectionId ? text.field : withoutIndex(text.field);
+      const found = yield* this.finder.search(text.text);
+      for (const [index, { names, ...at }] of found.entries()) {
+        if (index % 200 === 199) yield;
+        const list = this.listOf(names);
+        if (list.records.has(own)) continue;
+        const context = placeContext(text.text, at);
+        const hash = hashOf("place", own, field, context);
+        const same = alike.get(hash) ?? [];
+        const place = {
+          ...at,
+          text,
+          hash,
+          id: `${source.model}.${source.id}.${hash}.${same.length}`,
+          alike: 1,
+          candidates: this.candidatesFor(
+            names,
+            text.text.slice(at.start, at.end),
+          ),
+        };
+        same.push(place);
+        alike.set(hash, same);
+        places.push(place);
+      }
+    }
+    for (const same of alike.values()) {
+      for (const place of same) place.alike = same.length;
+    }
+    return places;
   }
 
-  /**
-   * The places with their ids. Give it every place of the record, because an
-   * id counts the places that read the same.
-   */
-  identify(source: Source, found: FoundPlace[]): Place[] {
-    const same = new Map<string, number>();
-    return found.map(({ names, ...place }) => {
-      const field = place.text.sectionId
-        ? place.text.field
-        : withoutIndex(place.text.field);
-      const hash = hashOf(
-        "place",
-        recordKey(source),
-        field,
-        placeContext(place.text.text, place),
-      );
-      const nth = same.get(hash) ?? 0;
-      same.set(hash, nth + 1);
-      const words = place.text.text.slice(place.start, place.end);
-      return {
-        ...place,
-        id: `${source.model}.${source.id}.${hash}.${nth}`,
-        hash,
-        candidates: namesByRecord(names).map((name) => ({
-          target: name.target,
-          name: name.name,
-          link: this.linkTo(name, words),
-        })),
+  private listOf(names: readonly RecordName[]): NameList {
+    let list = this.lists.get(names);
+    if (!list) {
+      list = {
+        records: new Set(names.map(({ id }) => id)),
+        candidates: new Map(),
       };
-    });
+      this.lists.set(names, list);
+    }
+    return list;
+  }
+
+  private candidatesFor(
+    names: readonly RecordName[],
+    words: string,
+  ): Candidate[] {
+    const { candidates } = this.listOf(names);
+    let list = candidates.get(words);
+    if (!list) {
+      list = namesByRecord(names).map((found) => ({
+        target: found.target,
+        found,
+        ...this.linkTo(found, words),
+      }));
+      candidates.set(words, list);
+    }
+    return list;
   }
 
   /** Whether a text already holds a link to the record. */
@@ -275,30 +310,66 @@ export class WorldNames {
    * A link that reads as `words` and names the record alone. It uses the name
    * that was found, or another open name when several records have that one.
    */
-  private linkTo(found: RecordName, words: string): Candidate["link"] {
+  private linkTo(
+    found: RecordName,
+    words: string,
+  ): Pick<Candidate, "link" | "noLink"> {
     const others = (this.byRecord.get(found.id) ?? []).filter(
       (name) => !name.secret && name.name === name.full,
     );
+    let shared = false;
     for (const name of [found, ...others]) {
       const target = this.targetFor(name);
-      if (target === null) continue;
+      if (target === null) {
+        shared ||= isReferenceSafeName(name.full);
+        continue;
+      }
       const text = target === words ? `[[${words}]]` : `[[${target}|${words}]]`;
-      return { text, name };
+      if (readsAs(text, target, words)) {
+        return { link: { text, name }, noLink: null };
+      }
     }
-    return null;
+    return { link: null, noLink: shared ? "shared" : "brackets" };
   }
 
-  private targetFor({ id, target, full }: RecordName): string | null {
-    if (!isReferenceSafeName(full)) return null;
-    for (const written of [full, `${ownPrefix(target)}:${full}`]) {
-      const { key, matcher } = interpret(written, this.prefixes);
-      const named = [...(this.byKey.get(key) ?? [])].filter(([, record]) =>
-        accepts(matcher, record),
-      );
-      if (named.length === 1 && named[0]![0] === id) return written;
+  /** What a link has to say to mean this record alone, by this name. */
+  private targetFor(name: RecordName): string | null {
+    let written = this.written.get(name);
+    if (written === undefined) {
+      const { target, full } = name;
+      written = isReferenceSafeName(full)
+        ? ([full, `${ownPrefix(target)}:${full}`].find((text) =>
+            this.namesOnly(text, name.id),
+          ) ?? null)
+        : null;
+      this.written.set(name, written);
     }
-    return null;
+    return written;
   }
+
+  private namesOnly(written: string, id: string): boolean {
+    const { key, matcher } = interpret(written, this.prefixes);
+    let named = false;
+    for (const [other, record] of this.byKey.get(key) ?? []) {
+      if (!accepts(matcher, record)) continue;
+      if (other !== id) return false;
+      named = true;
+    }
+    return named;
+  }
+}
+
+/** Whether a text is one link, with this target and these words. */
+function readsAs(text: string, target: string, words: string): boolean {
+  const [link, ...others] = parseReferences(text);
+  return (
+    !!link &&
+    !others.length &&
+    link.start === 0 &&
+    link.end === text.length &&
+    link.target === target &&
+    (link.label ?? link.target) === words
+  );
 }
 
 /**
@@ -309,7 +380,7 @@ const withoutIndex = (field: string) =>
   field.startsWith("infobox.") ? baseReferenceField(field) : field;
 
 /** One name for each record, the main one where it has several that match. */
-function namesByRecord(names: RecordName[]): RecordName[] {
+function namesByRecord(names: readonly RecordName[]): RecordName[] {
   const chosen = new Map<string, RecordName>();
   for (const name of names) {
     const other = chosen.get(name.id);
@@ -336,39 +407,59 @@ export class WorldReaders {
     private readonly published: ReadonlySet<string>,
   ) {}
 
-  /** Null when the link tells no one anything they can't see. */
-  warningFor(
+  /** What a link at a place would tell the people who can read the text. */
+  judge(
     source: Source,
     text: SourceText,
-    { target, link }: Candidate,
-  ): UnlinkedNameWarning | null {
-    if (!link) return null;
-    const hiddenFrom = (reader: Visibility): "record" | "name" | null => {
-      // Quests are never on the public wiki, secret or not.
-      if (target.model === "Quest" && reader === this.publicReader) return null;
-      if (reader.hides(target.id)) return "record";
-      const { nameId } = link.name;
-      const hidden = nameId
-        ? reader.hides(nameId)
-        : reader.hidden?.asOf.has(target.id);
-      return hidden ? "name" : null;
-    };
-    const told: [UnlinkedNameReader, "record" | "name"][] = [];
-    if (this.publicReads(source, text)) {
-      const hidden = hiddenFrom(this.publicReader);
-      if (hidden) told.push(["public", hidden]);
-    }
-    if (this.playersRead(source, text)) {
-      const hidden = hiddenFrom(this.player);
-      if (hidden) told.push(["players", hidden]);
-    }
-    if (!told.length) return null;
-    return {
-      hidden: told.some(([, hidden]) => hidden === "record")
-        ? "record"
-        : "name",
-      readers: told.map(([reader]) => reader),
-    };
+    { target, found, link, noLink }: Candidate,
+  ): {
+    link: Candidate["link"];
+    noLink: Candidate["noLink"];
+    warning: UnlinkedNameWarning | null;
+  } {
+    if (!link) return { link, noLink, warning: null };
+    const told: [UnlinkedNameReader, Visibility][] = [];
+    if (this.publicReads(source, text))
+      told.push(["public", this.publicReader]);
+    if (this.playersRead(source, text)) told.push(["players", this.player]);
+    const hidden = told.flatMap(([name, reader]) => {
+      const what = this.hides(reader, target, found);
+      return what ? [{ name, what }] : [];
+    });
+    const warning = hidden.length
+      ? {
+          hidden: hidden.some(({ what }) => what === "record")
+            ? ("record" as const)
+            : ("name" as const),
+          readers: hidden.map(({ name }) => name),
+        }
+      : null;
+    // A link by another name would say whose secret name the words are.
+    const givesAway =
+      link.name !== found &&
+      told.some(
+        ([, reader]) =>
+          found.secret ||
+          this.hides(reader, target, found) === "name" ||
+          this.hides(reader, target, link.name) === "name",
+      );
+    return givesAway
+      ? { link: null, noLink: "hidden", warning }
+      : { link, noLink: null, warning };
+  }
+
+  private hides(
+    reader: Visibility,
+    target: ReferenceTarget,
+    { nameId }: RecordName,
+  ): "record" | "name" | null {
+    // Quests are never on the public wiki, secret or not.
+    if (target.model === "Quest" && reader === this.publicReader) return null;
+    if (reader.hides(target.id)) return "record";
+    const hidden = nameId
+      ? reader.hides(nameId)
+      : reader.hidden?.asOf.has(target.id);
+    return hidden ? "name" : null;
   }
 
   private publicReads({ model, id }: Source, text: SourceText): boolean {

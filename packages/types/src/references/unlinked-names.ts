@@ -10,6 +10,12 @@ export interface UnlinkedRecordRef {
   id: string;
 }
 
+/** A record with texts that names are looked for in. */
+export interface TextRecordRef {
+  model: string;
+  id: string;
+}
+
 /** The readers a link would tell something new. */
 export type UnlinkedNameReader = "public" | "players";
 
@@ -25,8 +31,14 @@ export interface UnlinkedNameCandidate {
   target: ReferenceTarget;
   /** The record's name that was found, as the record has it. */
   name: string;
-  /** What would be written; null when no link can name this record alone. */
+  /** What would be written, or null (see noLink). */
   link: string | null;
+  /**
+   * Why no link can be written: other records have the same names ("shared"),
+   * the name or the words have brackets that break a link ("brackets"), or a
+   * link would say whose secret name the words are ("hidden").
+   */
+  noLink: "shared" | "brackets" | "hidden" | null;
   warning: UnlinkedNameWarning | null;
   /** Set when an author said no: to this place, or to the name everywhere. */
   dismissed: "place" | "name" | null;
@@ -45,21 +57,38 @@ export interface UnlinkedNamePlace {
   words: string;
   after: string;
   sure: boolean;
-  /** More than one when records share the name. */
+  /**
+   * How many places of the text read the same, this one among them. Saying no
+   * to one says no to all of them.
+   */
+  alike: number;
+  /** More than one when records share the name; the first 50. */
   candidates: UnlinkedNameCandidate[];
+  /** Records with the name that `candidates` leaves out. */
+  moreCandidates: number;
+}
+
+interface PlaceCounts {
+  /** The places that "link all" would link. */
+  linkable: number;
+  /** The places that "link all" with `firstInEachText` would link. */
+  linkableFirsts: number;
+  /** Places left out because an author said no to them. */
+  dismissed: number;
 }
 
 /** Response of GET .../references/unlinked/places. */
-export interface UnlinkedNamePlaces {
+export interface UnlinkedNamePlaces extends PlaceCounts {
   /** The first places; `total` counts them all. */
   places: UnlinkedNamePlace[];
   total: number;
   /** How many records' texts they are in. */
   records: number;
-  /** The places that "link all" would link. */
-  linkable: number;
-  /** Places left out because an author said no to them. */
-  dismissed: number;
+  /**
+   * The share of each record that has some of `places`, so a client can put
+   * new counts in for a record that it reads again.
+   */
+  byRecord: (TextRecordRef & PlaceCounts & { total: number })[];
 }
 
 export interface UnlinkedNameCounts {
@@ -89,8 +118,8 @@ export interface LinkUnlinkedNamesRequest {
   all?: {
     /** Only places that name this record. */
     target?: UnlinkedRecordRef;
-    /** Only places in this record's texts. */
-    source?: { model: string; id: string };
+    /** Only places in these records' texts, at most 20 records. */
+    sources?: TextRecordRef[];
     /** A shared name that means the target wherever it is written. */
     sharedName?: string;
     /** One place in each text that has no link to the record yet. */
@@ -102,8 +131,12 @@ export interface LinkUnlinkedNamesResult {
   linked: number;
   /** Chosen places that were no longer there. */
   gone: number;
-  /** Places of the same kind left for another request. */
+  /** Places of the same kind left for other requests. */
   remaining: number;
+  /** The records they are in, for the next requests' `sources`; the first 1,000. */
+  left: TextRecordRef[];
+  /** The records whose texts changed. */
+  changed: TextRecordRef[];
   /** The history entry whose undo takes everything back; null for no change. */
   historyEntryId: string | null;
 }

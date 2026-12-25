@@ -24,15 +24,18 @@ export interface TextSpan {
 /** A place where one of the names is written. */
 export interface FoundName<N extends SearchedName> extends TextSpan {
   sure: boolean;
-  /** The names that are written here: more than one when records share it. */
-  names: N[];
+  /**
+   * The names that are written here: more than one when records share it. Many
+   * places have the same list, so work done for a list can be kept by it.
+   */
+  names: readonly N[];
 }
 
 interface Word extends TextSpan {
   ascii: boolean;
 }
 
-interface Token extends TextSpan {
+interface Token extends Word {
   /** Lower case, without accents. */
   folded: string;
   /** Lower case, with accents in one form. */
@@ -40,8 +43,7 @@ interface Token extends TextSpan {
 }
 
 /** One way a name can be written: as it is, or in the plural. */
-interface Form<N extends SearchedName> {
-  name: N;
+interface Form {
   tokens: { folded: string; exact: string; capital: boolean }[];
   /** What is between the words, and before and after them. */
   gaps: string[];
@@ -53,6 +55,30 @@ interface Form<N extends SearchedName> {
   /** Every word that carries the meaning is a common one. */
   common: boolean;
   short: boolean;
+}
+
+/** Names that are written alike, but for which words have a capital. */
+interface Spelling<N extends SearchedName> {
+  names: N[];
+  /** The names by their capitals, one list for each pattern. */
+  byCapitals: Map<string, { form: Form; names: N[]; things: boolean }>;
+}
+
+/** Names that end at one word, with the same marks before and after them. */
+interface Ending<N extends SearchedName> {
+  lead: string;
+  trail: string;
+  /** By the words with their accents. */
+  own: Map<string, Spelling<N>>;
+  plural: Map<string, Spelling<N>>;
+  /** All of them, for a text that has other accents. */
+  any: Spelling<N>;
+}
+
+/** Names by their words, or by their characters in a script without spaces. */
+interface Branch<V> {
+  next: Map<string, Branch<V>>;
+  ends: V[];
 }
 
 interface Match<N extends SearchedName> extends FoundName<N> {
@@ -75,6 +101,7 @@ const PARTICLES = new Set(
     " ",
   ),
 );
+const LONGEST_PARTICLE = Math.max(...[...PARTICLES].map((p) => p.length));
 /** "Ilsa's", and "Ilsa'd" and the like in dialogue. */
 const ENDINGS = new Set(["s", "d", "ll", "ve", "re", "m"]);
 const ARTICLES = new Set(["the", "a", "an"]);
@@ -92,9 +119,9 @@ function tokenOf(text: string, { start, end, ascii }: Word): Token {
   const word = text.slice(start, end);
   if (ascii) {
     const folded = word.toLowerCase();
-    return { start, end, folded, exact: folded };
+    return { start, end, ascii, folded, exact: folded };
   }
-  return { start, end, folded: fold(word), exact: lower(word) };
+  return { start, end, ascii, folded: fold(word), exact: lower(word) };
 }
 
 const ASCII_WORD = new Uint8Array(128);
@@ -176,8 +203,8 @@ function pluralOf(word: string): string | null {
   return `${word}s`;
 }
 
-function formsOf<N extends SearchedName>(name: N): Form<N>[] {
-  const text = name.name.trim();
+function formsOf(name: string): Form[] {
+  const text = name.trim();
   const words = wordsOf(text);
   if (!words.length) return [];
   const parts = words.map(({ start, end }) => text.slice(start, end));
@@ -185,7 +212,6 @@ function formsOf<N extends SearchedName>(name: N): Form<N>[] {
   const content = parts.length > 1 && ARTICLES.has(folded[0]!) ? 1 : 0;
   const meaning = folded.slice(content);
   const form = {
-    name,
     gaps: words
       .slice(1)
       .map(({ start }, at) => gapKey(text.slice(words[at]!.end, start))),
@@ -205,9 +231,7 @@ function formsOf<N extends SearchedName>(name: N): Form<N>[] {
       exact: lower(part),
       capital: /^\p{Lu}/u.test(part),
     }));
-  const forms: Form<N>[] = [
-    { ...form, tokens: tokensOf(parts), plural: false },
-  ];
+  const forms: Form[] = [{ ...form, tokens: tokensOf(parts), plural: false }];
   const plural = form.trail ? null : pluralOf(parts.at(-1)!);
   if (plural) {
     forms.push({
@@ -219,231 +243,348 @@ function formsOf<N extends SearchedName>(name: N): Form<N>[] {
   return forms;
 }
 
+/** Words or characters read, and names added, before a pause. */
+const STEPS = 2_000;
+
+/** Runs work that can pause to its end without a pause. */
+function atOnce<T>(work: Generator<void, T>): T {
+  let step = work.next();
+  while (!step.done) step = work.next();
+  return step.value;
+}
+
 /** Finds many names at once. Make one for a world and use it for every text. */
 export class NameFinder<N extends SearchedName = SearchedName> {
-  /** Forms of one word, by that word. */
-  private readonly single = new Map<string, Form<N>[]>();
-  /** Forms of several words, by the first two (see pairKey). */
-  private readonly several = new Map<string, Form<N>[]>();
-  /** The first words of the forms in `several`. */
-  private readonly starts = new Set<string>();
-  /** Names in scripts without spaces, by their first character. */
-  private readonly runs = new Map<string, { literal: string; name: N }[]>();
+  /** By word, each with what is between it and the word before. */
+  private readonly words: Branch<Ending<N>> = branch();
+  /** Names in scripts without spaces, by character. */
+  private readonly runs: Branch<{ names: N[] }> = branch();
 
-  constructor(names: readonly N[]) {
+  constructor(names: Iterable<N> = []) {
+    atOnce(this.add(names));
+  }
+
+  /** Adds names. It pauses often, so a caller can let other work run. */
+  *add(names: Iterable<N>): Generator<void, void> {
+    let steps = 0;
     for (const name of names) {
+      if (++steps % STEPS === 0) yield;
       const literal = name.name.trim().normalize("NFC");
       const first = String.fromCodePoint(literal.codePointAt(0) ?? 0x20);
       if (UNSPACED.test(first)) {
-        push(this.runs, first, { literal, name });
+        const { ends } = branchAt(this.runs, literal.split(""));
+        if (ends[0]) ends[0].names.push(name);
+        else ends.push({ names: [name] });
         continue;
       }
-      for (const form of formsOf(name)) {
-        const [first, second] = form.tokens;
-        if (!second) {
-          push(this.single, first!.folded, form);
-          continue;
-        }
-        this.starts.add(first!.folded);
-        push(
-          this.several,
-          pairKey(first!.folded, form.gaps[0]!, second.folded),
-          form,
-        );
-      }
+      for (const form of formsOf(name.name)) this.addForm(name, form);
     }
+  }
+
+  private addForm(name: N, form: Form): void {
+    const { lead, trail, tokens } = form;
+    const { ends } = branchAt(
+      this.words,
+      tokens.map(({ folded }, i) => stepKey(form.gaps[i - 1], folded)),
+    );
+    let ending = ends.find((end) => end.lead === lead && end.trail === trail);
+    if (!ending) {
+      ending = {
+        lead,
+        trail,
+        own: new Map(),
+        plural: new Map(),
+        any: { names: [], byCapitals: new Map() },
+      };
+      ends.push(ending);
+    }
+    const exact = tokens.map((token) => token.exact).join("\n");
+    const spellings = form.plural ? ending.plural : ending.own;
+    let spelling = spellings.get(exact);
+    if (!spelling) {
+      spelling = { names: [], byCapitals: new Map() };
+      spellings.set(exact, spelling);
+    }
+    for (const list of [spelling, ending.any]) addSpelled(list, name, form);
   }
 
   /** The places in `text`, in order. None overlap. */
   find(text: string): FoundName<N>[] {
-    const matches = [...this.matchesOfWords(text), ...this.matchesInRuns(text)];
-    if (!matches.length) return [];
-    // The first to start wins, then the longest, then the closest form.
-    matches.sort(
-      (a, b) => a.start - b.start || b.end - a.end || a.rank - b.rank,
-    );
-    const skipped = unlinkableSpans(text);
+    return atOnce(this.search(text));
+  }
+
+  /** What `find` does. It pauses often, so a caller can let other work run. */
+  *search(text: string): Generator<void, FoundName<N>[]> {
+    const skipped = new Skipped(text);
+    const words = yield* this.matchesOfWords(text, skipped);
+    const runs = yield* this.matchesInRuns(text, skipped);
+    const matches = runs.length
+      ? [...words, ...runs].sort((a, b) => a.start - b.start)
+      : words;
     const found: FoundName<N>[] = [];
     let cursor = 0;
-    let at = 0;
-    for (let i = 0; i < matches.length; i++) {
-      const best = matches[i]!;
-      if (best.start < cursor) continue;
-      while (at < skipped.length && skipped[at]!.end <= best.start) at++;
-      if (at < skipped.length && skipped[at]!.start < best.end) continue;
-      const same = [best];
-      while (
-        matches[i + 1]?.start === best.start &&
-        matches[i + 1]!.end === best.end &&
-        matches[i + 1]!.rank === best.rank
-      ) {
-        same.push(matches[++i]!);
-      }
-      cursor = best.end;
-      found.push({
-        start: best.start,
-        end: best.end,
-        sure: same.every(({ sure }) => sure),
-        names: same.flatMap(({ names }) => names),
-      });
+    for (const { start, end, sure, names } of matches) {
+      if (start < cursor) continue;
+      cursor = end;
+      found.push({ start, end, sure, names });
     }
     return found;
   }
 
-  private matchesOfWords(text: string): Match<N>[] {
+  /** The longest match from each word on, in order. */
+  private *matchesOfWords(
+    text: string,
+    skipped: Skipped,
+  ): Generator<void, Match<N>[]> {
     const matches: Match<N>[] = [];
-    if (!this.single.size && !this.several.size) return matches;
-    const add = (forms: Form<N>[] | undefined, first: Token) => {
-      for (const form of forms ?? []) {
-        const match = matchForm(text, form, first);
-        if (match) matches.push(match);
+    if (!this.words.next.size) return matches;
+    const words = new WordsAhead(text);
+    let steps = 0;
+    for (; words.at(0); words.advance()) {
+      if (++steps % STEPS === 0) yield;
+      // Most words start no name.
+      const first = words.at(0)!;
+      if (first.ascii && !this.words.next.has(first.folded)) continue;
+      let best: Match<N> | null = null;
+      let from = this.words;
+      for (let i = 0; from.next.size; i++) {
+        const word = words.at(i);
+        if (!word) break;
+        if (i > 0 && ++steps % STEPS === 0) yield;
+        const gap = i ? words.gapBefore(i) : undefined;
+        for (const particle of particlesOf(word)) {
+          const folded = word.folded.slice(
+            0,
+            word.folded.length - particle.length,
+          );
+          const { ends } = from.next.get(stepKey(gap, folded)) ?? NOTHING;
+          for (const ending of ends as Ending<N>[]) {
+            const match = matchEnding(text, ending, words, i, folded);
+            if (
+              match &&
+              (!best || isCloser(match, best)) &&
+              !skipped.overlaps(match)
+            ) {
+              best = match;
+            }
+          }
+        }
+        const next = from.next.get(stepKey(gap, word.folded));
+        if (!next) break;
+        from = next;
       }
-    };
-    let next: Word | null;
-    for (let word = nextWord(text, 0); word; word = next) {
-      next = nextWord(text, word.end);
-      const written = text.slice(word.start, word.end);
-      const folded = word.ascii ? written.toLowerCase() : fold(written);
-      // Most words start no name, so nothing else is made for them.
-      for (const key of word.ascii ? [folded] : keysOf(folded)) {
-        const forms = this.single.get(key);
-        if (forms) add(forms, tokenOf(text, word));
-      }
-      if (!next || !this.starts.has(folded)) continue;
-      const gap = gapKey(text.slice(word.end, next.start));
-      for (const key of keysOf(tokenOf(text, next).folded)) {
-        add(this.several.get(pairKey(folded, gap, key)), tokenOf(text, word));
-      }
+      if (best) matches.push(best);
     }
     return matches;
   }
 
-  private *matchesInRuns(text: string): Generator<Match<N>> {
-    if (!this.runs.size) return;
-    for (const { index } of text.matchAll(new RegExp(UNSPACED, "gu"))) {
-      const first = String.fromCodePoint(text.codePointAt(index)!);
-      for (const { literal, name } of this.runs.get(first) ?? []) {
-        if (!text.startsWith(literal, index)) continue;
-        const end = index + literal.length;
-        if (!isRunOfItsOwn(text, literal, index, end)) continue;
-        yield {
-          start: index,
-          end,
-          names: [name],
-          sure: KATAKANA.test(first) || [...literal].length > 2,
-          rank: 0,
-        };
+  /** The longest match from each character of a script without spaces on. */
+  private *matchesInRuns(
+    text: string,
+    skipped: Skipped,
+  ): Generator<void, Match<N>[]> {
+    const matches: Match<N>[] = [];
+    if (!this.runs.next.size || !hasUnspaced(text)) return matches;
+    let steps = 0;
+    for (let start = 0; start < text.length; start++) {
+      if (++steps % STEPS === 0) yield;
+      let from = this.runs.next.get(text[start]!);
+      let best: Match<N> | null = null;
+      for (let end = start + 1; from; end++) {
+        if (++steps % STEPS === 0) yield;
+        const names = from.ends[0]?.names;
+        if (
+          names &&
+          isRunOfItsOwn(text, start, end) &&
+          !skipped.overlaps({ start, end })
+        ) {
+          const literal = text.slice(start, end);
+          const sure = KATAKANA.test(literal[0]!) || [...literal].length > 2;
+          best = { start, end, names, sure, rank: 0 };
+        }
+        from = from.next.get(text[end] ?? "");
       }
+      if (best) matches.push(best);
+    }
+    return matches;
+  }
+}
+
+function branch<V>(): Branch<V> {
+  return { next: new Map(), ends: [] };
+}
+const NOTHING: Branch<never> = branch();
+
+function branchAt<V>(root: Branch<V>, keys: string[]): Branch<V> {
+  let at = root;
+  for (const key of keys) {
+    let next = at.next.get(key);
+    if (!next) {
+      next = branch();
+      at.next.set(key, next);
+    }
+    at = next;
+  }
+  return at;
+}
+
+const stepKey = (gap: string | undefined, folded: string) =>
+  gap === undefined ? folded : `${gap}\n${folded}`;
+
+function addSpelled<N extends SearchedName>(
+  spelling: Spelling<N>,
+  name: N,
+  form: Form,
+): void {
+  spelling.names.push(name);
+  const pattern = form.tokens
+    .map(({ capital }) => (capital ? "A" : "a"))
+    .join("");
+  const alike = spelling.byCapitals.get(pattern);
+  if (alike) {
+    alike.names.push(name);
+    alike.things &&= name.thing;
+  } else {
+    spelling.byCapitals.set(pattern, {
+      form,
+      names: [name],
+      things: name.thing,
+    });
+  }
+}
+
+/** The words of a text from one on, each read once. */
+class WordsAhead {
+  private readonly ahead: Token[] = [];
+  private from = 0;
+  private read = 0;
+
+  constructor(private readonly text: string) {}
+
+  at(index: number): Token | null {
+    while (this.ahead.length - this.from <= index) {
+      const word = nextWord(this.text, this.read);
+      if (!word) return null;
+      this.read = word.end;
+      this.ahead.push(tokenOf(this.text, word));
+    }
+    return this.ahead[this.from + index]!;
+  }
+
+  gapBefore(index: number): string {
+    return gapKey(
+      this.text.slice(this.at(index - 1)!.end, this.at(index)!.start),
+    );
+  }
+
+  advance(): void {
+    this.from++;
+    if (this.from === 1_000) {
+      this.ahead.splice(0, this.from);
+      this.from = 0;
     }
   }
 }
 
-const pairKey = (first: string, gap: string, second: string) =>
-  `${first}\n${gap}\n${second}`;
-
-function push<V>(map: Map<string, V[]>, key: string, value: V): void {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
-}
-
-/** The keys a word can be found under: a Korean one also without a particle. */
-function keysOf(folded: string): string[] {
-  if (!HANGUL.test(folded)) return [folded];
-  const keys = [folded];
-  for (let length = 1; length < folded.length; length++) {
-    if (PARTICLES.has(folded.slice(length))) keys.push(folded.slice(0, length));
+/** The ends a word can be read without: none, and what Korean attaches. */
+function particlesOf({ ascii, folded }: Token): string[] {
+  if (ascii || !HANGUL.test(folded)) return NO_PARTICLE;
+  const ends = [""];
+  const longest = Math.min(LONGEST_PARTICLE, folded.length - 1);
+  for (let length = 1; length <= longest; length++) {
+    const end = folded.slice(-length);
+    if (PARTICLES.has(end) && HANGUL.test(folded.slice(0, -length))) {
+      ends.push(end);
+    }
   }
-  return keys;
+  return ends;
 }
+const NO_PARTICLE = [""];
+
+/** Of two matches from one word on: the first to start, the longest, the closest. */
+const isCloser = <N extends SearchedName>(a: Match<N>, b: Match<N>) =>
+  (a.start - b.start || b.end - a.end || a.rank - b.rank) < 0;
 
 /**
  * Whether a name in a script without spaces isn't a part of a longer word,
  * where that can be told: katakana is written in runs, and a vowel sign
  * belongs to the letter before it.
  */
-function isRunOfItsOwn(
-  text: string,
-  literal: string,
-  start: number,
-  end: number,
-): boolean {
+function isRunOfItsOwn(text: string, start: number, end: number): boolean {
   const before = text[start - 1] ?? "";
   const after = text[end] ?? "";
-  if (KATAKANA.test(literal[0]!) && KATAKANA.test(before)) return false;
-  if (KATAKANA.test(literal.at(-1)!) && KATAKANA.test(after)) return false;
+  if (KATAKANA.test(text[start]!) && KATAKANA.test(before)) return false;
+  if (KATAKANA.test(text[end - 1]!) && KATAKANA.test(after)) return false;
   return !/\p{M}/u.test(after);
 }
 
-function matchForm<N extends SearchedName>(
+/**
+ * The place where names with one ending are written, whose words were found:
+ * those up to `last`, the last one read as `folded`, without a particle.
+ */
+function matchEnding<N extends SearchedName>(
   text: string,
-  form: Form<N>,
-  first: Token,
+  ending: Ending<N>,
+  words: WordsAhead,
+  last: number,
+  folded: string,
 ): Match<N> | null {
-  const { tokens, gaps } = form;
-  let last = first;
-  let end = first.end;
-  let accents = false;
-  let lowered = 0;
-  let capitals = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const wanted = tokens[i]!;
-    let found = first;
-    if (i > 0) {
-      const word = nextWord(text, last.end);
-      if (!word) return null;
-      if (gapKey(text.slice(last.end, word.start)) !== gaps[i - 1]) return null;
-      found = tokenOf(text, word);
-    }
-    end = found.end;
-    if (found.folded !== wanted.folded) {
-      const particle =
-        i === tokens.length - 1 &&
-        HANGUL.test(wanted.folded) &&
-        found.folded.startsWith(wanted.folded) &&
-        PARTICLES.has(found.folded.slice(wanted.folded.length));
-      if (!particle) return null;
-      end = found.start + wanted.folded.length;
-    } else if (found.exact !== wanted.exact) {
-      accents = true;
-    }
-    if (i >= form.content && wanted.capital) {
-      capitals++;
-      if (/^\p{Ll}/u.test(text.slice(found.start, found.start + 2))) lowered++;
-    }
-    last = found;
-  }
-
-  let start = first.start;
-  if (form.lead) {
-    start -= form.lead.length;
-    if (start < 0 || gapKey(text.slice(start, first.start)) !== form.lead) {
+  let { start } = words.at(0)!;
+  let end = words.at(last)!.end;
+  const attached = folded.length < words.at(last)!.folded.length;
+  if (attached) end = words.at(last)!.start + folded.length;
+  const { lead, trail } = ending;
+  if (lead) {
+    start -= lead.length;
+    if (start < 0 || gapKey(text.slice(start, words.at(0)!.start)) !== lead) {
       return null;
     }
   }
-  if (form.trail) {
-    const trail = text.slice(end, end + form.trail.length);
-    if (gapKey(trail) !== form.trail) return null;
-    end += form.trail.length;
+  if (trail) {
+    if (gapKey(text.slice(end, end + trail.length)) !== trail) return null;
+    end += trail.length;
   }
   const edges = edgesOf(text, start, end);
   if (edges === "inside") return null;
 
-  const single = tokens.length - form.content === 1;
-  const inLowerCase = capitals > 0 && lowered === capitals;
-  if (inLowerCase && single && form.common) return null;
-  return {
-    start,
-    end,
-    names: [form.name],
-    sure:
-      edges === "free" &&
-      !accents &&
-      !inLowerCase &&
-      !(single && (form.common || form.short)) &&
-      !(form.plural && (single || !form.name.thing)),
-    rank: accents ? 2 : form.plural ? 1 : 0,
-  };
+  const written = Array.from({ length: last + 1 }, (_, i) => words.at(i)!);
+  const exact = written
+    .map((word, i) => (attached && i === last ? folded : word.exact))
+    .join("\n");
+  const own = ending.own.get(exact);
+  const plural = own ? undefined : ending.plural.get(exact);
+  const spelling = own ?? plural ?? ending.any;
+  const rank = own ? 0 : plural ? 1 : 2;
+
+  const lowered = written.map((word) =>
+    /^\p{Ll}/u.test(text.slice(word.start, word.start + 2)),
+  );
+  let sure = edges === "free" && rank < 2;
+  const fitting: N[][] = [];
+  for (const { form, names, things } of spelling.byCapitals.values()) {
+    const { tokens, content } = form;
+    const single = tokens.length - content === 1;
+    const capitals = lowered.filter(
+      (_, i) => i >= content && tokens[i]!.capital,
+    );
+    const inLowerCase = capitals.length > 0 && capitals.every(Boolean);
+    if (inLowerCase && single && form.common) continue;
+    fitting.push(names);
+    if (
+      inLowerCase ||
+      (single && (form.common || form.short)) ||
+      (form.plural && (single || !things))
+    ) {
+      sure = false;
+    }
+  }
+  if (!fitting.length) return null;
+  const names =
+    fitting.length === spelling.byCapitals.size
+      ? spelling.names
+      : // Only names of one word are left out, and those have two patterns.
+        fitting[0]!;
+  return { start, end, names, sure, rank };
 }
 
 /**
@@ -482,10 +623,13 @@ function edgesOf(
 // next place it could start, so a long hostile text stays linear.
 const HEADING = /^ {0,3}#{1,6}(?:[ \t][^\n]*)?$/gm;
 const UNDERLINED_HEADING = /^[ \t]*[^\s][^\n]*\n {0,3}(?:=+|-+)[ \t]*$/gm;
-const LINK =
-  /!?\[[^[\]\n]{0,1000}\](?:\([^()\n]{0,2000}(?:\([^()\n]{0,500}\)[^()\n]{0,500})?\)|\[[^[\]\n]{0,200}\])/g;
-const LINK_DEFINITION = /^ {0,3}\[[^[\]\n]{1,200}\]:[^\n]*$/gm;
-const BRACKETS = /\[[^[\]\n]{0,1000}\]/g;
+/** Where a link goes: "(address "title")", or "[1]" for a definition. */
+const LINK_END =
+  /\([^()]{0,2000}(?:\([^()]{0,500}\)[^()]{0,500})?\)|\[[^[\]]{0,200}\]/y;
+const LINK_DEFINITION = /^ {0,3}\[(?!\^)[^[\]\n]{1,200}\]:[^\n]*$/gm;
+const FOOTNOTE = /\[\^[^[\]\n]{1,200}\]/g;
+/** A reference with a backslash before it shows its brackets. */
+const ESCAPED_REFERENCE = /\\\[\[[^[\]\n]{0,1000}\]\]/g;
 const TAG = /<[/a-z][^<>\n]{0,2000}>/gi;
 const ADDRESS = /(?:\b[a-z][a-z0-9+.-]{0,20}:\/\/|\bwww\.)[^\s<>]+/gi;
 const EMAIL = /[\w.+-]{1,64}@[\w.-]{1,255}/g;
@@ -500,17 +644,22 @@ function unlinkableSpans(text: string): TextSpan[] {
       spans.push({ start: match.index, end: match.index + match[0].length });
     }
   };
-  if (text.includes("`") || text.includes("~~~")) {
-    for (const [start, end] of codeRanges(text)) spans.push({ start, end });
-  }
+  const code =
+    text.includes("`") || text.includes("~~~") ? codeRanges(text) : [];
+  for (const [start, end] of code) spans.push({ start, end });
+  if (/^(?: {4}| {0,3}\t)/m.test(text)) spans.push(...indentedCode(text));
   if (text.includes("#")) add(HEADING);
   if (/^ {0,3}(?:=|-)/m.test(text)) add(UNDERLINED_HEADING);
-  if (text.includes("](") || text.includes("][")) add(LINK);
-  if (text.includes("]:")) {
+  if (text.includes("]")) {
     const before = spans.length;
-    add(LINK_DEFINITION);
-    // Then "[Ilsa]" alone can be a link too.
-    if (spans.length > before) add(BRACKETS);
+    if (text.includes("]:")) add(LINK_DEFINITION);
+    // With a definition, "[Ilsa]" alone can be a link too.
+    const defined = spans.length > before;
+    if (defined || text.includes("](") || text.includes("][")) {
+      spans.push(...linkSpans(text, code, defined));
+    }
+    if (text.includes("[^")) add(FOOTNOTE);
+    if (text.includes("\\[[")) add(ESCAPED_REFERENCE);
   }
   if (text.includes("<")) {
     add(TAG);
@@ -532,6 +681,108 @@ function unlinkableSpans(text: string): TextSpan[] {
     else merged.push({ ...span });
   }
   return merged;
+}
+
+/**
+ * Links and images with their text, which can hold brackets and line breaks,
+ * but no empty line. `all` takes every pair of brackets for a link.
+ */
+function linkSpans(
+  text: string,
+  code: [number, number][],
+  all: boolean,
+): TextSpan[] {
+  const spans: TextSpan[] = [];
+  let open: number[] = [];
+  let c = 0;
+  for (const { 0: mark, index } of text.matchAll(
+    /\\[^\n]|\n[ \t\r]*(?=\n)|[[\]]/g,
+  )) {
+    while (c < code.length && code[c]![1] <= index) c++;
+    if (c < code.length && code[c]![0] <= index) continue;
+    if (mark[0] === "\n") open = [];
+    else if (mark === "[") open.push(index);
+    else if (mark === "]") {
+      const start = open.pop();
+      if (start === undefined) continue;
+      LINK_END.lastIndex = index + 1;
+      const target = LINK_END.exec(text);
+      if (target) spans.push({ start, end: LINK_END.lastIndex });
+      else if (all) spans.push({ start, end: index + 1 });
+    }
+  }
+  return spans;
+}
+
+/**
+ * Lines that Markdown shows as code because they are indented: four columns
+ * past the text around them, after an empty line. In a list, the text around
+ * them is the list item's.
+ */
+function indentedCode(text: string): TextSpan[] {
+  const spans: TextSpan[] = [];
+  /** Where the text of each open list item starts. */
+  const items: number[] = [];
+  let afterGap = true;
+  for (let start = 0; start < text.length;) {
+    const lineEnd = text.indexOf("\n", start);
+    const end = lineEnd === -1 ? text.length : lineEnd;
+    const line = text.slice(start, end);
+    const indent = indentOf(line);
+    if (!line.trim()) {
+      afterGap = true;
+    } else {
+      // Text that goes on in the next line needs no indent of its own.
+      while (afterGap && items.length && indent < items.at(-1)!) items.pop();
+      const around = items.at(-1) ?? 0;
+      if (afterGap && indent >= around + 4) {
+        // The line after it is code as well, so the gap stays.
+        spans.push({ start, end });
+      } else {
+        const item = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?=[ \t])/.exec(line);
+        if (item) {
+          while (items.length && indent < items.at(-1)!) items.pop();
+          const mark = item[0].trim().length;
+          const space = indentOf(line.slice(item[0].length));
+          items.push(indent + mark + (space > 4 ? 1 : space));
+        }
+        afterGap = /^ {0,3}#{1,6}[ \t]/.test(line);
+      }
+    }
+    start = end + 1;
+  }
+  return spans;
+}
+
+/** The columns before a line's text; a tab goes to the next fourth one. */
+function indentOf(line: string): number {
+  let columns = 0;
+  for (const character of line) {
+    if (character === " ") columns++;
+    else if (character === "\t") columns += 4 - (columns % 4);
+    else break;
+  }
+  return columns;
+}
+
+/** The parts of a text that no link may be written into. */
+class Skipped {
+  private readonly spans: TextSpan[];
+
+  constructor(text: string) {
+    this.spans = unlinkableSpans(text);
+  }
+
+  overlaps({ start, end }: TextSpan): boolean {
+    let low = 0;
+    let high = this.spans.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.spans[middle]!.end <= start) low = middle + 1;
+      else high = middle;
+    }
+    return low < this.spans.length && this.spans[low]!.start < end;
+  }
 }
 
 export interface Sentence {

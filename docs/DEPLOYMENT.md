@@ -323,18 +323,18 @@ a quiet window or create the index `CONCURRENTLY` by hand first.
 
 ### Upgrade notes by release
 
+`prisma migrate deploy` applies every migration listed here. The other steps
+are manual. Migrations follow expand, migrate, contract (see "Database
+migrations" in CLAUDE.md); a release whose migrations can't says so in its
+note and needs a maintenance window.
+
 - **Unreleased, unlinked names:** Expand-only, with no environment variables,
-  backfills, or maintenance window. `20270203000000_unlinked_name_dismissals`
+  backfills, or maintenance window. `20270410000000_unlinked_name_dismissals`
   adds a table. It gives up after waiting 5 seconds for a lock, and then changes
   nothing. If it fails with "canceling statement due to lock timeout", run
-  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270203000000_unlinked_name_dismissals`
+  `pnpm --filter api exec prisma migrate resolve --rolled-back 20270410000000_unlinked_name_dismissals`
   and then the migrations again. The previous release ignores the table, and
   reads and undoes the links as it does any other change.
-  `prisma migrate deploy` applies every migration listed here. The other steps
-  are manual. Migrations follow expand, migrate, contract (see "Database
-  migrations" in CLAUDE.md); a release whose migrations can't says so in its
-  note and needs a maintenance window.
-
 - **0.16.3:** No migrations, environment variables, or backfills.
 - **0.16.2:** No migrations, environment variables, or backfills.
 - **0.16.1:** No migrations, environment variables, or backfills, and no

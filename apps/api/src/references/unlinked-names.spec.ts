@@ -15,6 +15,7 @@ import type {
   UnlinkedNamePlaces,
   UnlinkedNamesSummary,
 } from "@loreum/types";
+import { WORLD_READ_ONLY_MESSAGE } from "../billing/entitlements.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { sectionMarker } from "../sections/section-text";
 import {
@@ -22,7 +23,8 @@ import {
   createAuthenticatedUser,
   createTestApp,
 } from "../test/helpers";
-import { MAX_LINKED_RECORDS } from "./unlinked-names.service";
+import { MAX_LINKED_RECORDS } from "./dto/unlinked-names.dto";
+import { MAX_CANDIDATES } from "./unlinked-names.service";
 
 type Method = "get" | "post" | "patch" | "put" | "delete";
 type Session = { cookie: string; csrfToken: string; userId: string };
@@ -111,7 +113,7 @@ describe("Names written without a link (integration)", () => {
   async function placesIn(model: string, source: Made) {
     const res = await call(
       "get",
-      `/references/unlinked/places?sourceModel=${model}&sourceId=${source.id}`,
+      `/references/unlinked/places?source=${model}:${source.id}`,
     );
     expect(res.status).toBe(200);
     return res.body as UnlinkedNamePlaces;
@@ -171,6 +173,7 @@ describe("Names written without a link (integration)", () => {
             target: { model: "Entity", id: ilsa.id, name: "Ilsa Vane" },
             name: "Ilsa Vane",
             link: "[[Ilsa Vane]]",
+            noLink: null,
             warning: null,
             dismissed: null,
           },
@@ -244,10 +247,7 @@ describe("Names written without a link (integration)", () => {
         "/references/unlinked/places?targetModel=Entity&targetId=nobody",
       ).expect(404);
       await call("get", "/references/unlinked/places").expect(400);
-      await call(
-        "get",
-        "/references/unlinked/places?sourceModel=Tag&sourceId=x",
-      ).expect(400);
+      await call("get", "/references/unlinked/places?source=Tag:x").expect(400);
     });
   });
 
@@ -266,6 +266,10 @@ describe("Names written without a link (integration)", () => {
         linked: 2,
         gone: 0,
         remaining: 0,
+        left: [],
+        changed: expect.arrayContaining(
+          [one, two].map(({ id }) => ({ model: "LoreArticle", id })),
+        ),
         historyEntryId: expect.any(String),
       });
       expect(await contentOf(one)).toBe(
@@ -331,6 +335,8 @@ describe("Names written without a link (integration)", () => {
         linked: 0,
         gone: 0,
         remaining: 0,
+        left: [],
+        changed: [],
         historyEntryId: null,
       });
       await link({ places: [{ id: places[0]!.id, target: entityRef(will) }] });
@@ -342,6 +348,11 @@ describe("Names written without a link (integration)", () => {
       const kael = await entity("CHARACTER", "Kael");
       const one = await article("One", "Kael ran. Kael fell.");
       const two = await article("Two", "[[Kael]] ran. Kael fell.");
+
+      expect(await placesOf(kael)).toMatchObject({
+        linkable: 3,
+        linkableFirsts: 1,
+      });
 
       const result = await link({
         all: { target: entityRef(kael), firstInEachText: true },
@@ -358,7 +369,7 @@ describe("Names written without a link (integration)", () => {
       const one = await article("One", "Kael met Ilsa Vane.");
       const two = await article("Two", "Kael waited.");
 
-      await link({ all: { source: { model: "LoreArticle", id: one.id } } });
+      await link({ all: { sources: [{ model: "LoreArticle", id: one.id }] } });
 
       expect(await contentOf(one)).toBe("[[Kael]] met [[Ilsa Vane]].");
       expect(await contentOf(two)).toBe("Kael waited.");
@@ -453,12 +464,64 @@ describe("Names written without a link (integration)", () => {
         })),
       });
 
-      const first = await link({ all: { target: entityRef(kael) } });
-      const second = await link({ all: { target: entityRef(kael) } });
+      const target = entityRef(kael);
+      const { places } = await placesOf(kael);
+      await call("post", "/references/unlinked/link", {
+        places: places.map(({ id }) => ({ id, target })),
+      }).expect(400);
+
+      const first = await link({ all: { target } });
+      const second = await link({ all: { target, sources: first.left } });
 
       expect(first).toMatchObject({ linked: MAX_LINKED_RECORDS, remaining: 3 });
-      expect(second).toMatchObject({ linked: 3, remaining: 0 });
-    }, 120_000);
+      expect(first.changed).toHaveLength(MAX_LINKED_RECORDS);
+      expect(first.left).toHaveLength(3);
+      expect(second).toMatchObject({ linked: 3, remaining: 0, left: [] });
+      expect((await placesOf(kael)).total).toBe(0);
+    }, 60_000);
+
+    it("offers no link that its brackets would break", async () => {
+      const file = await entity("ITEM", "[REDACTED]");
+      const door = await entity("ITEM", "Door 7]", {
+        names: [{ name: "The Vault Door" }],
+      });
+      const note = await article("One", "Burn the [REDACTED] file. Door 7]");
+
+      const [first] = (await placesOf(file)).places;
+      const [second] = (await placesOf(door)).places;
+
+      for (const place of [first, second]) {
+        expect(place!.candidates).toMatchObject([
+          { link: null, noLink: "brackets" },
+        ]);
+      }
+      expect(
+        await link({
+          places: [{ id: first!.id, target: entityRef(file) }],
+        }),
+      ).toMatchObject({ linked: 0, gone: 1 });
+      expect(await contentOf(note)).toBe("Burn the [REDACTED] file. Door 7]");
+    });
+
+    it("lists the first of many records that share a name, and always the one asked about", async () => {
+      await prisma.entity.createMany({
+        data: Array.from({ length: MAX_CANDIDATES + 10 }, (_, i) => ({
+          projectId,
+          type: "CHARACTER" as const,
+          name: "Guard",
+          slug: `guard-${i}`,
+        })),
+      });
+      const last = await entity("LOCATION", "Guard");
+      const note = await article("One", "Guard fell.");
+
+      const { places } = await placesOf(last);
+
+      expect(places[0]).toMatchObject({ moreCandidates: 10 });
+      expect(places[0]!.candidates).toHaveLength(MAX_CANDIDATES + 1);
+      await link({ places: [{ id: places[0]!.id, target: entityRef(last) }] });
+      expect(await contentOf(note)).toBe("[[Location:Guard|Guard]] fell.");
+    });
 
     it("never changes a record of another world", async () => {
       const kael = await entity("CHARACTER", "Kael");
@@ -501,7 +564,7 @@ describe("Names written without a link (integration)", () => {
         { all: {} },
         { all: { target }, places: [{ id: "x", target }] },
         { places: [{ id: "nonsense", target }] },
-        { all: { source: { model: "Tag", id: "x" } } },
+        { all: { sources: [{ model: "Tag", id: "x" }] } },
       ]) {
         await call("post", "/references/unlinked/link", body).expect(400);
       }
@@ -555,6 +618,43 @@ describe("Names written without a link (integration)", () => {
         ["The Lost Heir", { hidden: "name", readers: ["public", "players"] }],
         ["Kael", null],
       ]);
+    });
+
+    it("never says whose secret name is written where others read it", async () => {
+      const corin = await entity("CHARACTER", "Corin", {
+        names: [{ name: "Wraith", secret: true }],
+      });
+      await entity("CHARACTER", "Wraith");
+      const open = await article("Rumours", "Wraith came at dawn.");
+      const plans = await article("Plans", "Wraith is ours.", { secret: true });
+      const target = entityRef(corin);
+
+      const found = await placesOf(corin, "&sharedName=Wraith");
+      const meant = (source: Made) => {
+        const place = found.places.find((p) => p.source.id === source.id)!;
+        return {
+          id: place.id,
+          ...place.candidates.find((c) => c.target.id === corin.id)!,
+        };
+      };
+
+      expect(meant(open)).toMatchObject({
+        link: null,
+        noLink: "hidden",
+        warning: { hidden: "name", readers: ["public", "players"] },
+      });
+      expect(meant(plans)).toMatchObject({ link: "[[Corin|Wraith]]" });
+      expect(found.linkable).toBe(0);
+      expect(
+        await link({ all: { target, sharedName: "Wraith" } }),
+      ).toMatchObject({ linked: 0 });
+      expect(
+        await link({
+          places: [{ id: meant(open).id, target }],
+          warningsSeen: true,
+        }),
+      ).toMatchObject({ linked: 0, gone: 1 });
+      expect(await contentOf(open)).toBe("Wraith came at dawn.");
     });
 
     it("never suggests a secret name in place of a shared one", async () => {
@@ -718,6 +818,57 @@ describe("Names written without a link (integration)", () => {
         content: "Kael slept badly.",
       }).expect(200);
       expect((await placesOf(kael)).total).toBe(1);
+    });
+
+    it("says how many places read the same, which one no covers", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      await article("Watch", "- Kael\n- Kael\n- Kael\n\nKael slept.");
+      const { places } = await placesOf(kael);
+      expect(places.map(({ alike }) => alike)).toEqual([3, 3, 3, 1]);
+
+      await dismiss({
+        targets: [entityRef(kael)],
+        place: places[1]!.id,
+        dismissed: true,
+      });
+
+      expect(await placesOf(kael)).toMatchObject({ total: 1, dismissed: 3 });
+    });
+
+    it("refuses a record of another world, and any answer in a read-only world", async () => {
+      const kael = await entity("CHARACTER", "Kael");
+      const other = await prisma.project.create({
+        data: { ownerId: owner.userId, name: "Elsewhere", slug: "elsewhere" },
+      });
+      const foreign = await prisma.entity.create({
+        data: {
+          projectId: other.id,
+          type: "CHARACTER",
+          name: "Bram",
+          slug: "bram",
+        },
+      });
+      const no = { name: "Kael", dismissed: true };
+      await call("put", "/references/unlinked/dismissals", {
+        ...no,
+        targets: [entityRef(kael), entityRef(foreign)],
+      }).expect(404);
+
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { readOnlySince: new Date("2026-12-01T00:00:00Z") },
+      });
+      process.env.BILLING_ENABLED = "true";
+      try {
+        const refused = await call("put", "/references/unlinked/dismissals", {
+          ...no,
+          targets: [entityRef(kael)],
+        }).expect(403);
+        expect(refused.body.message).toBe(WORLD_READ_ONLY_MESSAGE);
+      } finally {
+        process.env.BILLING_ENABLED = "false";
+      }
+      expect(await prisma.unlinkedNameDismissal.count()).toBe(0);
     });
 
     it("stops offering a name everywhere, and keeps the record's other names", async () => {

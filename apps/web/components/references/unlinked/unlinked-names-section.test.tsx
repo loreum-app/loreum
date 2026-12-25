@@ -37,7 +37,9 @@ describe("Names without a link on a record's page", () => {
       total: 12,
       records: 12,
       linkable: 0,
+      linkableFirsts: 0,
       dismissed: 0,
+      byRecord: [],
     });
   });
 
@@ -52,7 +54,7 @@ describe("Names without a link on a record's page", () => {
     ).toBeVisible();
     expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
       "/projects/reach/references/unlinked/places?targetModel=Entity&targetId=kael",
-      "/projects/reach/references/unlinked/places?sourceModel=Entity&sourceId=kael",
+      "/projects/reach/references/unlinked/places?source=Entity%3Akael",
     ]);
   });
 
