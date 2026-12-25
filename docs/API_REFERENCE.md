@@ -190,7 +190,7 @@ An Author/GM reads and writes the text with a marker where each section belongs,
 - A section listed with its marker in another field moves there and keeps its grants.
 - A copied marker never moves or shares a section. When a text is saved with the marker of another record's section, of no section, or of a section that is still in another place of the record, the API removes that marker from the text. To move a section to another field, list it with its new `field`, or remove its marker from the old one.
 - A new section without a marker and a section that contains a marker are refused with 400. A record holds up to 100 sections of up to 100,000 characters each, and a request lists up to 200, the ones it deletes included. The API refuses a request body over 2 MB with 413.
-- The text and its sections are saved as one history entry, and undo restores both.
+- The text and its sections are saved as one history entry, and undo restores both. A section that gets its earlier words back is then [shared with nobody](#post-projectsprojectslughistoryidundo---built).
 - While `SECRET_SECTIONS_ENABLED` is off, creating a section is refused with 400.
 
 Everyone else gets plain Markdown without markers or a `sections` field. A section granted to a player is in its place in the text, unless the record is hidden from them. The public wiki never shows a section. A marker with no section, or with the section of another record, shows nothing.
@@ -1716,13 +1716,20 @@ One entry, in the shape above. A player gets 404 for an entry that isn't theirs.
 
 Undoes an entry and returns the new `UNDO` entry. Undoing the first entry of an operation undoes the whole operation. The undo is refused with 409 when a record it would change was changed again afterwards; the message names the change. A player can undo only their own changes to their characters (404 for another person's entry), and their 409 says only that something changed since, without naming a record they may not see. Undoing a change to the world's settings needs admin rights. Undoing an entry that automatic saves extended reverses all of its saves, whoever made them.
 
-The response also has `notices`, one sentence for each thing the undo didn't share with players again. Undoing the delete of a character shares records with that character again, except a record whose sharing was undone since the delete, and a secret section whose words may have changed since. For any other undo `notices` is empty.
+Something secret that a grant can be about (a record, or one of its other names, status changes, or secret sections) is shared with nobody after an undo gives it earlier words back, or brings it back after a delete, until an author shares it again. What it says includes names, texts, pictures, field values, dates, and links to other records; positions, order, colors, and `secrets` don't count. For a secret record it also includes a name, status change, or text that the undo makes no longer secret, and an open relationship of a secret entity. When the undo makes the entity at the other end of a relationship open again, the secret entity keeps its sharing. It keeps its sharing when an undo leaves its words the same; the old name that the undo of a rename puts back in a link doesn't count as other words. Undoing an older change of who knows it doesn't share it again either. A player's own undo leaves all sharing as it is. An undo can't be undone, so nothing but sharing it again brings its sharing back.
+
+The response also has `notices`: sentences that name what the undo left shared with nobody, up to five records in each, and what the undo of a character's delete didn't share with that character again, because sharing it was undone since the delete or its words may have changed.
+
+#### `GET /projects/:projectSlug/history/:id/undo` - Built
+
+What undoing the entry would do now, as `{ notices }`: the sentences the undo would answer with, in the future tense, or an empty list. It changes nothing. An entry that is an undo or can't be undone gets 400, and one already undone 409. A player always gets an empty list.
 
 #### `GET /projects/:projectSlug/history/:id/restore` - Built
 
-What restoring the entry would do now, as `{ sections: { reworded, returning, removed, staying }, otherTexts, exposed }`. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below.
+What restoring the entry would do now, as `{ notices, sections: { removed, staying }, otherTexts, exposed }`. Authors/GMs only. An entry that can't be restored gets the same refusal as the `POST` below.
 
-- `sections` counts the record's secret sections that get the words they had then, that come back after being deleted, that are removed because they were added since, and that stay in the text because the version had them in another one.
+- `notices` says which secret sections the restore would leave shared with nobody, in the sentences of an undo.
+- `sections` counts the record's secret sections that are removed because they were added since, and that stay in the text because the version had them in another one.
 - `otherTexts` lists, as `{ field, label }`, the texts the entry didn't change that lose a section to one it did.
 - `exposed` lists sentences of the restored open text that are in a secret section now. After the restore, everyone who can read the record can read them. Sentences of one or two words are left out.
 
@@ -1730,7 +1737,7 @@ What restoring the entry would do now, as `{ sections: { reworded, returning, re
 
 Puts the texts an entry changed back to the version it left, and returns the new entry. Authors/GMs only; the route takes no body. The restore is a change like any other, so the text it replaces stays in the history and can be undone or restored in turn. Only the texts in `restorableTexts` change; the record's other fields keep their values.
 
-[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change is then shared with nobody, and so is a section that was deleted since. A section whose words stay the same stays shared as it is. A section added since is removed from the text, and one that the version had in another text stays. Undoing the restore brings back the replaced sections and whom they were shared with.
+[Secret sections](#secret-sections) in that version come back with the words they had then. A section whose words change, or that was deleted since, is then shared with nobody until an author shares it again, as after an undo. The response names those sections in `notices`. A section whose words stay the same stays shared as it is. A section added since is removed from the text, and one that the version had in another text stays. Undoing the restore brings back the replaced words by the rules of an undo.
 
 | Status | When                                                                                                                                                                                           |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2001,7 +2008,7 @@ Speaks the Hocuspocus protocol: `room` is the document name and `ticket` the tok
 - `{ type: "unsaved", save, reason, message }` comes in place of "saved" when the text can't be saved as it is: `too_long`, `too_complex`, or `refused`, such as a new secret section over the limit. `message` says it in words for the authors. The server keeps the changes, also after a restart, and the next save that fits holds them. Someone who joins a text that holds such changes gets the message too, with the number of the last save, which can be 0.
 - `{ type: "sections-separated", ids }`: nobody can read these secret sections, though no author decided that. Each is a copy, was pasted from another text, or came back after it was removed and no longer has its readers. Only connections with the mode `edit` get it, when a section is added and on joining. It always lists all of them.
 - A client that sends `{ type: "save-now" }` as a stateless message makes the server save at once, and gets `saving` and `saved` (or `unsaved`) as the answer, also when there was nothing to save. Send it after each sync, because a save that ended while the client was away was not announced to it.
-- `{ type: "changed" }` in a page's room: load the page's data again. It is sent on every joining, because a change can have been missed before, and at most every 2 seconds afterwards.
+- `{ type: "changed" }` in a page's room: load the page's data again. It is sent on every joining, because a change can have been missed before, and at most every 2 seconds afterwards. An author's page can get `texts` with it, the ids of records: only their texts were saved since the last message, so a page that shows none of them has nothing to load.
 - A client in a record's room sends `{ type: "editing", editing }` when it opens or closes one of the record's forms or texts. The people in that room's roster have `editing` accordingly.
 - A client sends `{ type: "sections-seen", ids }` once an author has seen that notice. Until then, or until someone shares the section, the notice is sent again to everyone who joins.
 - In awareness, the server writes `user` and keeps only `cursor` from what a client sends.
@@ -2160,7 +2167,7 @@ History tools. `list_history` is offered to every connection, as `GET .../histor
 | Tool           | Input                                                      | Returns                                                                                                                                                                                                                                                                     |
 | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_history` | `targetModel?`, `targetId?`, `limit?` (max 200), `offset?` | `{ entries, total }`, newest first, as `GET .../history` with `at`, `lastChangedAt`, `actor` (`type`, `label`, and `person`, the name of the person behind the change), `contributors` (names), `summary`, `changes`, `operationId`, `batch`, but without the raw snapshots |
-| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules and conflict messages as `POST .../history/:id/undo`                                                                                                                                                                                             |
+| `undo_change`  | `entryId`                                                  | The UNDO entry; same rules, conflict messages, and `notices` as `POST .../history/:id/undo`                                                                                                                                                                                 |
 
 Quests and conversations, registered while `QUESTS_ENABLED` is on, by the rules in [Quests and conversations](#quests-and-conversations):
 

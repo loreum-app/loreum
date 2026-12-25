@@ -78,6 +78,14 @@ export default function ChangeHistoryDocsPage() {
         people wrote reverses what all of them wrote in it.
       </P>
       <P>
+        When an undo gives something secret its earlier words back, or brings it
+        back after you deleted it, Loreum shares it with nobody until you share
+        it again. This applies to secret sections, secret names and status
+        changes, and whole secret records. Someone may have joined your world or
+        been given a character since those words were written. Loreum tells you
+        what is affected before you confirm and after the undo.
+      </P>
+      <P>
         Undoing the deletion of a character also shares with that character what
         you had shared before. Loreum leaves out a secret section whose words
         may have changed since the deletion, and anything whose sharing you
@@ -98,9 +106,9 @@ export default function ChangeHistoryDocsPage() {
         nobody until you share it again. A section whose words stay the same
         stays shared as it is. A section you added after that version is removed
         from the text, and a section you moved in from another text of the
-        record stays. The confirmation says which of these will happen, and
-        undoing the restore brings back the sections it replaced and whom you
-        shared them with.
+        record stays. The confirmation says which of these will happen. When you
+        undo a restore, the sections that get their words back are shared with
+        nobody too.
       </P>
       <P>
         An older version can have open sentences that you have since moved into

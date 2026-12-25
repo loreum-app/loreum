@@ -135,6 +135,20 @@ function storedBound(row: EntityNameRow, side: BoundSide): StoredBound {
 }
 
 /**
+ * Where a name starts and ends, each on its own: null when that end is open
+ * or can't be placed in this calendar.
+ */
+export function nameBounds(
+  row: EntityNameRow,
+  calendar: StatusCalendar,
+): PeriodMoments {
+  return {
+    start: boundMoment(storedBound(row, "start"), "start", calendar) ?? null,
+    end: boundMoment(storedBound(row, "end"), "end", calendar) ?? null,
+  };
+}
+
+/**
  * A name's period, or null when the name has no period or one of its ends
  * can't be placed in this calendar.
  */

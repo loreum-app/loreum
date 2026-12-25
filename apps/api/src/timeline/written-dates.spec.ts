@@ -286,6 +286,57 @@ describe("Dates written in a world's own calendar (integration)", () => {
     });
   });
 
+  it("doesn't tell the public or a player when something ends after the cutoff", async () => {
+    const lasts = { dateWritten: "1181" };
+    const ends = { dateWritten: "Frostfall 1190" };
+    await event("Long war", { ...lasts, endDateWritten: ends.dateWritten });
+    await call("post", "/timeline/eras", {
+      name: "Age of Salt",
+      startWritten: lasts.dateWritten,
+      endWritten: ends.dateWritten,
+    }).expect(201);
+    for (const name of ["Orrin", "Guild"]) {
+      await call("post", "/entities", {
+        type: "CHARACTER",
+        name,
+        names: [{ name: `${name} the Bold`, start: lasts, end: ends }],
+      }).expect(201);
+    }
+    await call("post", "/relationships", {
+      sourceEntitySlug: "orrin",
+      targetEntitySlug: "guild",
+      label: "Serves",
+      targetLabel: "Served by",
+      start: lasts,
+      end: ends,
+    }).expect(201);
+    await call("put", "/timeline-config", {
+      publicUntil: { dateWritten: "1182" },
+    }).expect(200);
+    const player = await members.join(owner, slug, "PLAYER", "Mira");
+
+    const reads = [
+      ...["/timeline", "/eras", "/relationships", "/entities"].map((path) =>
+        request(app.getHttpServer()).get(`/v1/worlds/${slug}${path}`),
+      ),
+      ...["/timeline", "/timeline/eras", "/relationships", "/entities"].map(
+        (path) => call("get", path, undefined, player),
+      ),
+      call("get", "/entities/orrin-the-bold", undefined, player),
+      call("get", "/history", undefined, player),
+      request(app.getHttpServer()).get(
+        `/v1/worlds/${slug}/entities/orrin-the-bold`,
+      ),
+    ];
+    const answers = await Promise.all(reads);
+
+    expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 200));
+    expect(answers.filter(({ text }) => text.includes("1190"))).toEqual([]);
+    // The author reads the end where the others don't.
+    const own = await call("get", "/timeline").expect(200);
+    expect(own.text).toContain("1190/m3");
+  });
+
   describe("what players know", () => {
     let player: Member;
 

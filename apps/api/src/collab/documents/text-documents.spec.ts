@@ -250,6 +250,22 @@ describe("Storing texts that are written together", () => {
       );
     });
 
+    it("tells an author's open page which text changed", async () => {
+      const tides = await addTides();
+      const page = await blue.tabs.openPage(ravi, slug);
+      const hers = await open(tides);
+
+      typeAfter(hers.document, "comes in", " fast");
+
+      await becomes(text("The tide comes in fast.", "Boats wait."));
+      await eventually(() =>
+        expect(page.notices.at(-1)).toEqual({
+          type: "changed",
+          texts: [tides.id],
+        }),
+      );
+    });
+
     it("leaves the Markdown of the blocks nobody changed as it was written", async () => {
       const written = text("Tides\n=====", "*  one\n*  two", "Last __line__.");
       const hers = await open(await addTides(written));

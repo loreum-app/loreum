@@ -21,6 +21,7 @@ export class CopyKeeper {
   /** Writes and deletes run one after another, or a late write would stay. */
   private last: Promise<unknown> = Promise.resolve();
   private stopped = false;
+  private words: string | undefined;
 
   constructor(
     private readonly document: Doc,
@@ -55,6 +56,7 @@ export class CopyKeeper {
       place: this.place(),
       epoch: this.epoch,
       state: encodeStateAsUpdate(this.document),
+      ...(this.words !== undefined && { words: this.words }),
       at: Date.now(),
     };
     return this.queue(async () => {
@@ -70,9 +72,15 @@ export class CopyKeeper {
   }
 
   /** Marks the copy as one to read only: the server won't take its changes. */
-  neverMerge(): void {
+  neverMerge(): Promise<unknown> {
     this.epoch = null;
-    void this.write();
+    return this.write();
+  }
+
+  /** The same for words that couldn't be written into the document. */
+  keepWords(words: string): Promise<unknown> {
+    this.words = words;
+    return this.neverMerge();
   }
 
   /** Stores nothing more. The copy, if there is one, stays for later. */

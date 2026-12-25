@@ -433,15 +433,15 @@ export class TimelineService {
         "update",
         { newName: dto.name },
       );
-      await assertAsExpected(dto.expected, async () =>
+      const eventNow = async () =>
         this.withDisplayName(
           tx,
           projectId,
           await this.findRow(projectId, id, tx),
           // Only authors write events.
           Visibility.all(),
-        ),
-      );
+        );
+      await assertAsExpected(dto.expected, eventNow, ["entities"]);
 
       const data: Record<string, unknown> = {};
       if (dto.name !== undefined) data.name = dto.name;

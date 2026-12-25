@@ -1,12 +1,20 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { AppConfig } from "../config/app.config";
 import { SharedRedis } from "../redis/shared-redis";
 import type { WrittenEntry } from "../world-access/reveals";
 
-/** The Redis channel that says which records a committed change touched. */
-export const RECORDS_CHANGED_CHANNEL = "loreum:records-changed";
+/**
+ * The Redis channel that says which records a committed change touched. The
+ * processes that share a queue share it, such as both slots of a deploy.
+ */
+export function recordsChangedChannel({
+  queuePrefix,
+}: Pick<AppConfig, "queuePrefix">): string {
+  return `${queuePrefix}:records-changed`;
+}
 
 /**
- * A message on RECORDS_CHANGED_CHANNEL: records of one world that one
+ * A message on the recordsChangedChannel: records of one world that one
  * committed transaction changed, by the model and id their history entries
  * have. It never holds content. The ids can be those of secret records, so a
  * subscriber passes a message on only to people who may know the record.
@@ -14,6 +22,11 @@ export const RECORDS_CHANGED_CHANNEL = "loreum:records-changed";
 export interface RecordsChanged {
   projectId: string;
   records: { model: string; id: string }[];
+  /**
+   * Set when only texts of the records changed, by saves of co-editing, and
+   * nothing that other records show, such as a name or who may read them.
+   */
+  textsOnly?: true;
 }
 
 /**
@@ -25,10 +38,19 @@ export interface RecordsChanged {
 export class RecordChanges {
   private readonly logger = new Logger(RecordChanges.name);
 
-  constructor(private redis: SharedRedis) {}
+  constructor(
+    private redis: SharedRedis,
+    private config: AppConfig,
+  ) {}
 
-  /** Call after the commit, so that a subscriber reads the new state. */
-  announce(written: readonly WrittenEntry[]): void {
+  /**
+   * Call after the commit, so that a subscriber reads the new state.
+   * `autosavedProjects` are the worlds in which a text was saved by itself.
+   */
+  announce(
+    written: readonly WrittenEntry[],
+    autosavedProjects: ReadonlySet<string> = new Set(),
+  ): void {
     if (!this.redis.ready) return;
     const worlds = new Map<string, Map<string, RecordsChanged["records"][0]>>();
     for (const { projectId, targetModel, targetId } of written) {
@@ -43,9 +65,12 @@ export class RecordChanges {
       const message: RecordsChanged = {
         projectId,
         records: [...records.values()],
+        // An automatic save writes one record, and has a transaction of its own.
+        ...(autosavedProjects.has(projectId) &&
+          records.size === 1 && { textsOnly: true }),
       };
       this.redis
-        .publish(RECORDS_CHANGED_CHANNEL, JSON.stringify(message))
+        .publish(recordsChangedChannel(this.config), JSON.stringify(message))
         .catch((error: unknown) =>
           this.logger.warn(
             `Couldn't announce the records changed in world ${projectId}: ${error instanceof Error ? error.message : String(error)}`,

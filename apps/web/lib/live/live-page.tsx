@@ -50,12 +50,21 @@ export function isChangedMeanwhile(error: unknown): error is ApiError {
   );
 }
 
+/** The same refusal, for a page that already shows the newer values. */
+export function changedMeanwhile(): ApiError {
+  return new ApiError(
+    409,
+    { error: "changed_meanwhile" } satisfies Partial<ChangedMeanwhileResponse>,
+    "Someone else changed this since you opened it, so nothing was saved. Check your changes and save again.",
+  );
+}
+
 const NOBODY: CollabPerson[] = [];
 
 /** Joins the rooms while they are given, and says who is in the record's. */
 function useRooms(
   rooms: LiveRooms | null,
-  changed: () => void,
+  changed: (texts?: string[]) => void,
 ): Pick<LivePage, "people" | "beginEditing"> {
   const [people, setPeople] = useState(NOBODY);
   const connection = useRef<LiveConnection | null>(null);
@@ -74,7 +83,7 @@ function useRooms(
     void import("./live-connection").then(({ LiveConnection }) => {
       if (left) return;
       connection.current = new LiveConnection(JSON.parse(key) as LiveRooms, {
-        changed: () => onChanged.current(),
+        changed: (texts) => onChanged.current(texts),
         people: setPeople,
       });
       connection.current.setEditing(editors.current > 0);
@@ -126,7 +135,10 @@ export interface LivePage {
   ) => Promise<R>;
 }
 
-interface LivePageOptions<T> extends Omit<ReloadedPage<T>, "hold" | "id"> {
+interface LivePageOptions<T> extends Omit<
+  ReloadedPage<T>,
+  "hold" | "id" | "showsTexts"
+> {
   /**
    * The page a player has open. Players hear only of these; without it only
    * authors' pages stay up to date.
@@ -157,9 +169,12 @@ export function useLivePage<T>(options: LivePageOptions<T>): LivePage {
     project?.liveUpdates === true && (!isPlayer || page !== undefined);
 
   const [gone, setGone] = useState(false);
-  const latest = useRef({ ...options, id, hold });
+  // The two overviews show names, dates, and summaries.
+  const showsTexts =
+    page?.kind !== "Timeline" && page?.kind !== "Relationships";
+  const latest = useRef({ ...options, id, hold, showsTexts });
   useEffect(() => {
-    latest.current = { ...options, id, hold };
+    latest.current = { ...options, id, hold, showsTexts };
   });
   const reloader = useRef<PageReloader<T> | null>(null);
   useEffect(() => {
@@ -178,7 +193,13 @@ export function useLivePage<T>(options: LivePageOptions<T>): LivePage {
   useEffect(() => {
     if (!hold) void reloader.current?.resume();
   }, [hold]);
-  const changed = useCallback(() => void reloader.current?.changed(), []);
+  const changed = useCallback(
+    (texts?: string[]) =>
+      void (texts
+        ? reloader.current?.textsChanged(texts)
+        : reloader.current?.changed()),
+    [],
+  );
 
   const rooms: LiveRooms | null =
     live && shown !== null

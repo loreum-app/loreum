@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { markerId } from "@loreum/rich-text/section-markers";
-import type { HistoryEntry, RestorePreview } from "@loreum/types";
+import type {
+  HistoryEntry,
+  RestoredEntry,
+  RestorePreview,
+} from "@loreum/types";
 import { Button } from "@loreum/ui/button";
 import {
   Dialog,
@@ -24,8 +28,11 @@ interface RestoreTextDialogProps {
   /** The entry whose texts to restore; null closes the dialog. */
   entry: HistoryEntry | null;
   onClose: () => void;
-  /** Called after the texts were restored, before the dialog closes. */
-  onRestored: () => void;
+  /**
+   * Called after the texts were restored, before the dialog closes, with a
+   * sentence for what is now shared with nobody.
+   */
+  onRestored: (notices: string[]) => void;
 }
 
 /**
@@ -89,8 +96,8 @@ function RestoreTextContent({
     setRestoring(true);
     setError(null);
     try {
-      await api(path, { method: "POST" });
-      onRestored();
+      const { notices } = await api<RestoredEntry>(path, { method: "POST" });
+      onRestored(notices);
       onClose();
     } catch (err) {
       setError(
@@ -119,6 +126,12 @@ function RestoreTextContent({
             {text ? withNamedSections(text) : "Empty"}
           </p>
         </section>
+      ))}
+
+      {preview?.notices.map((notice) => (
+        <p key={notice} className="text-sm font-medium">
+          {notice}
+        </p>
       ))}
 
       {effects.length > 0 && (
@@ -169,23 +182,11 @@ function RestoreTextContent({
   );
 }
 
-/** What a restore does to the secret sections, one sentence for each effect. */
+/** What else a restore does to the secret sections, one sentence each. */
 function sectionEffects({ sections, otherTexts }: RestorePreview): string[] {
-  const { reworded, returning, removed, staying } = sections;
+  const { removed, staying } = sections;
   const count = (n: number) => `${n} secret section${n === 1 ? "" : "s"}`;
   return [
-    ...(reworded
-      ? [
-          reworded === 1
-            ? `${count(1)} gets its earlier words back and will be shared with nobody.`
-            : `${count(reworded)} get their earlier words back and will be shared with nobody.`,
-        ]
-      : []),
-    ...(returning
-      ? [
-          `${count(returning)} deleted since then ${returning === 1 ? "comes" : "come"} back, shared with nobody.`,
-        ]
-      : []),
     ...(removed
       ? [
           `${count(removed)} added since then ${removed === 1 ? "is" : "are"} removed from the text.`,

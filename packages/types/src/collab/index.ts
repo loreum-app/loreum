@@ -156,7 +156,9 @@ export interface CollabPerson {
  *   afterwards when something changed. An author's page hears of every change
  *   in the world. A player's page hears of a change only when what the player
  *   may read of that page is different, so silence and the notice say nothing
- *   about hidden records.
+ *   about hidden records. With `texts`, only texts that are written together
+ *   changed, of the records with these ids: a page that shows none of them has
+ *   nothing to load. Only authors' pages get it.
  */
 export type CollabNotice =
   | { type: "roster"; you: string; people: CollabPerson[] }
@@ -169,7 +171,7 @@ export type CollabNotice =
       message: string;
     }
   | { type: "sections-separated"; ids: string[] }
-  | { type: "changed" };
+  | { type: "changed"; texts?: string[] };
 
 /**
  * What a client sends to a room, as JSON in a Hocuspocus stateless message.

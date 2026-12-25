@@ -16,7 +16,11 @@ import {
 } from "@loreum/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { forgetCopies, keepCopy } from "@/lib/co-editing/kept-copies";
+import {
+  forgetCopies,
+  keepCopy,
+  leftCopies,
+} from "@/lib/co-editing/kept-copies";
 import { SOCKET_TIMES } from "@/lib/co-editing/socket";
 import { writeDraft } from "@/lib/drafts";
 import { MembershipProvider } from "@/lib/membership-context";
@@ -520,6 +524,23 @@ describe("Markdown", () => {
 
     await waitFor(() =>
       expect(server.text).toBe("The **spring** tide turns.\n\nGulls cry."),
+    );
+  });
+
+  it("keeps source that is too complex when its author leaves right after typing it", async () => {
+    show();
+    await openEditor();
+    press("Markdown");
+    fireEvent.change(document.querySelector("textarea.font-mono")!, {
+      target: { value: `${"> ".repeat(400)}deep` },
+    });
+
+    cleanup();
+
+    await waitFor(async () =>
+      expect((await leftCopies("dana")).map(({ words }) => words)).toEqual([
+        `${"> ".repeat(400)}deep`,
+      ]),
     );
   });
 

@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import Redis from "ioredis";
 import {
-  RECORDS_CHANGED_CHANNEL,
+  recordsChangedChannel,
   type RecordsChanged,
 } from "../audit/record-changes";
 import { AppConfig } from "../config/app.config";
@@ -30,6 +30,7 @@ export class CollabBus implements OnModuleDestroy {
   private recordHandler: ((change: RecordsChanged) => void) | null = null;
   private readonly reconnectHandlers = new Set<() => void>();
   private readonly prefix: string;
+  private readonly recordsChannel: string;
   /** A connection that subscribes can do nothing else, so it is separate. */
   private subscriber: Redis | null = null;
 
@@ -38,6 +39,7 @@ export class CollabBus implements OnModuleDestroy {
     private readonly config: AppConfig,
   ) {
     this.prefix = `${config.queuePrefix}:collab:`;
+    this.recordsChannel = recordsChangedChannel(config);
   }
 
   /** Call after the change is committed. Never throws. */
@@ -66,7 +68,7 @@ export class CollabBus implements OnModuleDestroy {
   /** Calls `handler` with the records that each committed change touched. */
   subscribeRecords(handler: (change: RecordsChanged) => void): void {
     this.recordHandler = handler;
-    this.listenTo(RECORDS_CHANGED_CHANNEL);
+    this.listenTo(this.recordsChannel);
   }
 
   /** Calls `handler` when messages may have been missed: Redis is back. */
@@ -98,7 +100,7 @@ export class CollabBus implements OnModuleDestroy {
     });
     subscriber.on("error", () => undefined);
     subscriber.on("message", (channel: string, body: string) => {
-      if (channel === RECORDS_CHANGED_CHANNEL) {
+      if (channel === this.recordsChannel) {
         this.recordHandler?.(JSON.parse(body) as RecordsChanged);
         return;
       }

@@ -54,9 +54,14 @@ describe("Sittings (integration)", () => {
   beforeEach(async () => {
     await cleanDatabase(prisma);
     dana = await fixture.signIn("Dana");
-    ({ slug, id: projectId } = await module
-      .get(ProjectsService)
-      .create(dana.userId, { name: "Saltmere" }));
+    ({ slug, id: projectId } = await module.get(ProjectsService).create(
+      dana.userId,
+      { name: "Saltmere" },
+      // With its creation in the history, as a world made in the app has it.
+      // Without it, an export refuses a cursor while any other database on
+      // the server has an older transaction open.
+      { type: "user", id: dana.userId },
+    ));
     ravi = await fixture.join(dana, slug, "AUTHOR", "Ravi");
     const article = await api(dana, "post", "/lore", {
       title: "Tides",
@@ -336,7 +341,7 @@ describe("Sittings (integration)", () => {
       expect(await storedContent()).toBe("The tide comes in.");
     });
 
-    it("puts back a secret section that a later save of it removed, with who knows it", async () => {
+    it("puts back a secret section that a later save of it removed, shared with nobody", async () => {
       const section = "heir".padEnd(24, "0");
       const marker = `<!-- loreum:section ${section} -->`;
       process.env.SECRET_SECTIONS_ENABLED = "true";
@@ -395,7 +400,7 @@ describe("Sittings (integration)", () => {
         {
           id: section,
           body: "The heir.",
-          knowledgeGrants: [{ audience: "ALL_PLAYERS" }],
+          knowledgeGrants: [],
         },
       ]);
     });

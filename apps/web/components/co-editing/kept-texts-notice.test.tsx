@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import type { MemberRole, MyWorldMembership, Project } from "@loreum/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import {
+  dealWithCopiesOf,
   forgetCopies,
   keepCopy,
   leftCopies,
@@ -18,8 +20,9 @@ import {
 import { MembershipProvider } from "@/lib/membership-context";
 import { ProjectProvider } from "@/lib/project-context";
 import { apiError, stateOf, TIDES } from "@/lib/testing/co-editing-server";
-import { KeptTextsNotice, LostTexts } from "./kept-texts-notice";
+import { KeptTextsNotice, LostTexts, NOTICE_TIMES } from "./kept-texts-notice";
 
+const usualTimes = { ...NOTICE_TIMES };
 const path = vi.hoisted(() => ({ current: "/projects/saltmere" }));
 vi.mock("next/navigation", () => ({ usePathname: () => path.current }));
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -46,6 +49,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  Object.assign(NOTICE_TIMES, usualTimes);
   await forgetCopies("dana");
   await forgetCopies("ravi");
 });
@@ -126,12 +130,35 @@ describe("texts that a closed tab left unsaved", () => {
     expect((await words()).value).toBe("Gulls cry.");
   });
 
-  it("offers the words to copy to an author who is now a player", async () => {
+  it("offers the words on the page of a text that doesn't open any more, and not while an editor has them", async () => {
+    NOTICE_TIMES.ownPageMs = 0;
+    path.current = TIDES.href;
+    await keepCopy(copy());
+    show();
+
+    await screen.findByText(
+      "Your last changes to Tides were not saved, and this page can't save them. Copy the words you need.",
+    );
+    let leave = () => {};
+    act(() => {
+      leave = dealWithCopiesOf(TIDES);
+    });
+    await waitFor(() => expect(notice()).toBeNull());
+    act(() => leave());
+    await waitFor(() => expect(notice()).not.toBeNull());
+  });
+
+  it("shows the words once to an author who is now a player, and deletes them from the browser", async () => {
     await keepCopy(copy());
     show({ role: "PLAYER", coEditingEnabled: undefined });
 
     await screen.findByText(/this page can't save them/);
     expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show the words" }));
+
+    expect((await words()).value).toBe("Gulls cry.");
+    await waitFor(async () => expect(await leftCopies("dana")).toEqual([]));
+    expect((await words()).value).toBe("Gulls cry.");
   });
 
   it("says nothing to another account in the same browser", async () => {

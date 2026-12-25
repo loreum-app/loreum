@@ -12,7 +12,11 @@ import type { Project } from "@loreum/types";
 import { api } from "@/lib/api";
 import { readDraft } from "@/lib/manuscript-draft";
 import { ProjectProvider } from "@/lib/project-context";
-import { CoEditingServer, PageSocket } from "@/lib/testing/co-editing-server";
+import {
+  apiError,
+  CoEditingServer,
+  PageSocket,
+} from "@/lib/testing/co-editing-server";
 // Loaded before the first test, whose time the download would count against.
 import "@/components/co-editing/text-together";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
@@ -22,7 +26,7 @@ vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "dana" } }),
 }));
 
-const params = {
+let params = {
   slug: "reach",
   workSlug: "the-drowned-bell",
   sceneId: "scene-1",
@@ -211,6 +215,64 @@ describe("writing a scene together", () => {
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("a scene read again while the page moves on", () => {
+  afterEach(() => {
+    params = { ...params, sceneId: "scene-1" };
+    vi.unstubAllGlobals();
+  });
+
+  it("doesn't put its text into the next scene", async () => {
+    const server = new CoEditingServer(SAVED_TEXT);
+    server.ticketError = apiError(409, "too_complex");
+    PageSocket.server = server;
+    vi.stubGlobal("WebSocket", PageSocket);
+    let answerLate = () => {};
+    const reads = { "scene-1": 0, "scene-2": 0 };
+    vi.mocked(api).mockImplementation(((url: string, init?: RequestInit) => {
+      if (url.endsWith("/collab/tickets")) return server.api(url, init);
+      if (url.endsWith("/scenes/scene-2")) {
+        reads["scene-2"] += 1;
+        return Promise.resolve({
+          ...scene,
+          id: "scene-2",
+          title: "Ebb",
+          content: "Low water.",
+        });
+      }
+      reads["scene-1"] += 1;
+      return reads["scene-1"] === 1
+        ? Promise.resolve(scene)
+        : new Promise<unknown>((resolve) => {
+            answerLate = () => resolve(scene);
+          });
+    }) as typeof api);
+    const page = () => (
+      <ProjectProvider
+        value={{
+          project: { ...project, coEditingEnabled: true },
+          setProject: () => {},
+        }}
+      >
+        <WriteScenePage />
+      </ProjectProvider>
+    );
+    const { rerender } = render(page());
+    // The text can't be written together, so its form reads the scene again.
+    await waitFor(() => expect(reads["scene-1"]).toBe(2));
+
+    params = { ...params, sceneId: "scene-2" };
+    rerender(page());
+    await screen.findByRole("heading", { name: "Ebb" });
+    await waitFor(() => expect(reads["scene-2"]).toBe(2));
+    const box = await screen.findByRole("textbox", {
+      name: "Manuscript of Ebb",
+    });
+    await act(async () => answerLate());
+
+    expect(box).toHaveTextContent("Low water.");
   });
 });
 

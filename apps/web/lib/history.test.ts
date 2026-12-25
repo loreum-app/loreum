@@ -1,8 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
-import { fetchHistory, undoHistoryEntry } from "./history";
+import { api, ApiError } from "@/lib/api";
+import { fetchHistory, previewUndo, undoHistoryEntry } from "./history";
 
-vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
 
 const dana = { id: "dana", name: "Dana" };
 
@@ -70,7 +73,7 @@ it("asks for one record's page and keeps what the API says of each entry", async
 
 it.each([
   [{ id: "undo", notices: ["Not shared again."] }, ["Not shared again."]],
-  // An API from before 0.17.0.
+  // An API from before the notices.
   [{ id: "undo" }, []],
 ])(
   "undoes an entry and returns what the undo left out",
@@ -83,3 +86,20 @@ it.each([
     ]);
   },
 );
+
+it("asks what an undo would stop sharing", async () => {
+  vi.mocked(api).mockResolvedValue({ notices: ["Shared with nobody."] });
+
+  expect(await previewUndo("saltmere", "one")).toEqual(["Shared with nobody."]);
+  expect(vi.mocked(api).mock.calls).toEqual([
+    ["/projects/saltmere/history/one/undo"],
+  ]);
+});
+
+it("finds nothing to say on an API without the preview, and passes on other failures", async () => {
+  vi.mocked(api).mockRejectedValueOnce(new ApiError(404, null, "Cannot GET"));
+  expect(await previewUndo("saltmere", "one")).toEqual([]);
+
+  vi.mocked(api).mockRejectedValueOnce(new ApiError(500, null, "Try later"));
+  await expect(previewUndo("saltmere", "one")).rejects.toThrow("Try later");
+});

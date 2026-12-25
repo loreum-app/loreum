@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AppConfig } from "../config/app.config";
 import type { SharedRedis } from "../redis/shared-redis";
-import { RECORDS_CHANGED_CHANNEL, RecordChanges } from "./record-changes";
+import { RecordChanges } from "./record-changes";
 
 function redisWith(publish: () => Promise<number>, ready = true) {
   const spy = vi.fn(publish);
   return {
     spy,
-    changes: new RecordChanges({ ready, publish: spy } as never as SharedRedis),
+    changes: new RecordChanges(
+      { ready, publish: spy } as never as SharedRedis,
+      { queuePrefix: "test" } as AppConfig,
+    ),
   };
 }
 
@@ -37,7 +41,7 @@ describe("RecordChanges", () => {
       }),
     ).toEqual([
       [
-        RECORDS_CHANGED_CHANNEL,
+        "test:records-changed",
         {
           projectId: "p1",
           records: [
@@ -47,9 +51,39 @@ describe("RecordChanges", () => {
         },
       ],
       [
-        RECORDS_CHANGED_CHANNEL,
+        "test:records-changed",
         { projectId: "p2", records: [{ model: "Scene", id: "one" }] },
       ],
+    ]);
+  });
+
+  it("says when only a text was saved by itself, and not when other records changed with it", () => {
+    const { changes, spy } = redisWith(async () => 1);
+    const autosaved = new Set(["p1"]);
+
+    changes.announce([entry("p1", "Scene", "one")], autosaved);
+    changes.announce(
+      [entry("p1", "Scene", "one"), entry("p1", "Entity", "kael")],
+      autosaved,
+    );
+
+    expect(
+      spy.mock.calls.map((call) =>
+        JSON.parse((call as unknown[])[1] as string),
+      ),
+    ).toEqual([
+      {
+        projectId: "p1",
+        records: [{ model: "Scene", id: "one" }],
+        textsOnly: true,
+      },
+      {
+        projectId: "p1",
+        records: [
+          { model: "Scene", id: "one" },
+          { model: "Entity", id: "kael" },
+        ],
+      },
     ]);
   });
 

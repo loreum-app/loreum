@@ -1,7 +1,12 @@
 import { BadRequestException } from "@nestjs/common";
 import { slugify } from "../common/utils/slug";
 import type { Tx } from "../audit/record-snapshot";
-import { entityNamesInclude, nameAt, periodOf } from "../entities/entity-names";
+import {
+  entityNamesInclude,
+  nameAt,
+  nameBounds,
+  periodOf,
+} from "../entities/entity-names";
 import { loadEntityLives } from "../entities/entity-life";
 import {
   mayBeAfter,
@@ -213,6 +218,43 @@ export function prepareCutoff(
 }
 
 /**
+ * The owner's opening range for the time sliders of the relationship map and
+ * of maps, ending no later than the cutoff so the slider doesn't show how
+ * far the story runs. A range that starts after the cutoff is left out.
+ */
+export function mapRangeUpTo(
+  range: { start: number; end: number } | null,
+  cutoff: number | null,
+): { start: number; end: number } | null {
+  if (!range || cutoff === null) return range;
+  if (range.start >= cutoff) return null;
+  return { start: range.start, end: Math.min(range.end, cutoff) };
+}
+
+/** A world's calendar settings that say how far its story runs. */
+export interface CalendarReach {
+  timelineEnd: number | null;
+  mapRangeStart: number | null;
+  mapRangeEnd: number | null;
+}
+
+/** The calendar settings as readers with this cutoff see them. */
+export function calendarUpTo(
+  { timelineEnd, mapRangeStart, mapRangeEnd }: CalendarReach,
+  { at }: Pick<StoryCutoff, "at">,
+): CalendarReach {
+  const mapRange =
+    mapRangeStart !== null && mapRangeEnd !== null
+      ? mapRangeUpTo({ start: mapRangeStart, end: mapRangeEnd }, at)
+      : null;
+  return {
+    timelineEnd: timelineEnd === null ? null : Math.min(timelineEnd, at),
+    mapRangeStart: mapRange?.start ?? null,
+    mapRangeEnd: mapRange?.end ?? null,
+  };
+}
+
+/**
  * What the world's cutoff hides, or null when the world has none. Reads the
  * world's dated records once; callers filter their own reads with the sets.
  * With `withoutEventId`, it is what the cutoff would hide once that event was
@@ -314,21 +356,22 @@ export async function loadStoryCutoff(
   }
   for (const name of names) {
     const period = periodOf(name, calendar);
-    if (!period) continue;
-    // An end after the cutoff isn't told, so the name reads as going on. For
-    // when a main name returns, every end counts as it is.
-    const endsLater = isAfter(period.end);
-    const positions = periodPositions(period);
-    if (!name.secret) {
+    if (period && !name.secret) {
       const periods = publicPeriods.get(name.entityId) ?? [];
-      publicPeriods.set(name.entityId, [...periods, positions]);
+      publicPeriods.set(name.entityId, [...periods, periodPositions(period)]);
     }
-    if (isAfter(period.start)) {
+    // Each end by itself: one is hidden though the other can't be placed.
+    const bounds = nameBounds(name, calendar);
+    if (isAfter(bounds.start)) {
       cutoff.names.add(name.id);
       continue;
     }
+    // An end after the cutoff isn't told, so the name reads as going on. For
+    // when a main name returns, every end counts as it is.
+    const endsLater = isAfter(bounds.end);
     if (endsLater) cutoff.openNames.add(name.id);
-    if (name.secret) continue;
+    if (!period || name.secret) continue;
+    const positions = periodPositions(period);
     const list = datedNames.get(name.entityId) ?? [];
     list.push({
       id: name.id,

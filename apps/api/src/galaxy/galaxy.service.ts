@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { hides, showAsOf, shownRelationships } from "../projects/story-cutoff";
+import {
+  hides,
+  mapRangeUpTo,
+  showAsOf,
+  shownRelationships,
+} from "../projects/story-cutoff";
 import type {
   GalaxyEntity,
   GalaxyEvent,
@@ -59,21 +64,6 @@ function clampedRange(
     start: Math.min(range.start, end),
     end: Math.min(range.end, end),
   };
-}
-
-/**
- * The owner's opening range for the time sliders of the relationship map and
- * of maps, ending no later than the wiki's cutoff so the public slider
- * doesn't show how far the story runs. A range that starts after the cutoff
- * is left out.
- */
-export function mapRangeUpTo(
-  range: { start: number; end: number } | null,
-  cutoff: number | null,
-): { start: number; end: number } | null {
-  if (!range || cutoff === null) return range;
-  if (range.start >= cutoff) return null;
-  return { start: range.start, end: Math.min(range.end, cutoff) };
 }
 
 function sortedByName<E extends { name: string }>(entities: E[]): E[] {

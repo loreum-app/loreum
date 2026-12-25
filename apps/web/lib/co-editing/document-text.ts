@@ -22,6 +22,7 @@ import {
   type XmlFragment,
 } from "yjs";
 import { readableText } from "@/lib/text-sections";
+import type { KeptCopy } from "./kept-copies";
 
 /* Reads the words of a shared document, for its author to copy. */
 
@@ -74,11 +75,15 @@ export function wordsOf(document: Doc, model: CollabModel): string {
   }
 }
 
-/** The words of a stored copy. */
-export function wordsInState(state: Uint8Array, model: CollabModel): string {
+function wordsInState(state: Uint8Array, model: CollabModel): string {
   const document = new Doc();
   applyUpdate(document, state);
   return wordsOf(document, model);
+}
+
+/** The words of a copy, as its author had them. */
+export function wordsOfCopy({ words, state, place }: KeptCopy): string {
+  return words ?? wordsInState(state, place.model);
 }
 
 /**

@@ -19,11 +19,13 @@ import { CopyKeeper } from "./copy-keeper";
 import {
   removedWords,
   sectionsIn,
-  wordsInState,
   wordsOf,
+  wordsOfCopy,
 } from "./document-text";
 import {
+  dealWithCopiesOf,
   dropCopy,
+  isSameText,
   leftCopies,
   type KeptCopy,
   type OpenEditor,
@@ -147,6 +149,8 @@ export interface SharedTextState {
    * decided that, until an author says that they have seen it.
    */
   unshared: string[];
+  /** Nothing uses it any more. Whoever wants the text opens it again. */
+  closed: boolean;
 }
 
 export const TIMES = {
@@ -170,6 +174,11 @@ interface Joined extends OpenDocument {
   epoch: string;
   socket: Socket;
   copy: CopyKeeper;
+  /**
+   * Copies of earlier visits that were merged into it, by id. They stay until
+   * the server has saved their words.
+   */
+  merged: string[];
   /** Whether it was synced once, so that it holds the whole text. */
   loaded: boolean;
   /** Counts the changes made in this tab. */
@@ -205,6 +214,7 @@ export class SharedText {
     setAside: [],
     saves: 0,
     unshared: NO_SECTIONS,
+    closed: false,
   };
   private readonly listeners = new Set<() => void>();
   private joined: Joined | null = null;
@@ -220,10 +230,13 @@ export class SharedText {
   private lateTimer: ReturnType<typeof setTimeout> | null = null;
   private late = false;
   private started = false;
-  private closed = false;
   private unwritten: UnwrittenWords | null = null;
   /** While this tab closes a connection itself. */
   private dropping = false;
+  /** Whether the copies of earlier visits were merged or set aside here. */
+  private tookCopies = false;
+  /** Lets the page offer the text's copies again. */
+  private leaveCopies = () => {};
   /** Editors on the page that show it. */
   private viewers = 0;
   /** What is kept in this browser of the words in `state.setAside`, by id. */
@@ -242,6 +255,7 @@ export class SharedText {
   /** Not before an editor shows it, or it would close again at once. */
   private start(): void {
     this.started = true;
+    this.leaveCopies = dealWithCopiesOf(this.at);
     window.addEventListener("online", this.connectNow);
     window.addEventListener("offline", this.wentOffline);
     window.addEventListener("pagehide", this.keepNow);
@@ -251,6 +265,10 @@ export class SharedText {
   }
 
   // ── For the editor ──
+
+  private get closed(): boolean {
+    return this.state.closed;
+  }
 
   get place(): TextPlace {
     return this.at;
@@ -272,6 +290,8 @@ export class SharedText {
 
   /** Shows the text on the page until the returned function is called. */
   view(): () => void {
+    // The page is about to show another one in its place.
+    if (this.closed) return () => {};
     this.viewers += 1;
     if (!this.started) this.start();
     return () => {
@@ -303,6 +323,44 @@ export class SharedText {
     const left = this.unwritten?.write() ?? null;
     if (left === null) this.unwritten = null;
     return left;
+  }
+
+  /**
+   * The same as their editor closes. Words that can't be written are set
+   * aside, for the author may not have been told that yet.
+   */
+  closeWords(): void {
+    const left = this.writeWords();
+    this.unwritten = null;
+    const { joined } = this;
+    if (left !== null && joined) {
+      const keeper: CopyKeeper = new CopyKeeper(
+        joined.document,
+        () => this.place,
+        null,
+        {
+          userId: this.userId,
+          hasUnsavedChanges: () => true,
+          forget: () => this.forget(),
+        },
+        (kept) =>
+          this.update({
+            setAside: this.state.setAside.map((words) =>
+              words.id === keeper.id ? { ...words, kept } : words,
+            ),
+          }),
+      );
+      this.keepers.set(keeper.id, keeper);
+      this.state = {
+        ...this.state,
+        setAside: [
+          ...this.state.setAside,
+          { id: keeper.id, words: left, reason: "too-complex", kept: false },
+        ],
+      };
+      void keeper.keepWords(left);
+    }
+    this.update({});
   }
 
   /**
@@ -511,6 +569,7 @@ export class SharedText {
         editor,
         (kept) => this.update({ kept }),
       ),
+      merged: [],
       loaded: false,
       edits: 0,
       acknowledged: 0,
@@ -696,7 +755,10 @@ export class SharedText {
         joined.answered = true;
         joined.unsaved = notice.type === "unsaved" ? notice.message : null;
         this.restartLateTimer();
-        if (!this.hasUnsavedChanges) joined.copy.clear();
+        if (!this.hasUnsavedChanges) {
+          joined.copy.clear();
+          for (const id of joined.merged.splice(0)) void dropCopy(id);
+        }
         this.update({
           saves: this.state.saves + (notice.type === "saved" ? 1 : 0),
         });
@@ -735,10 +797,8 @@ export class SharedText {
   // ── Copies in this browser, and words set aside ──
 
   private async copiesOfThisText(): Promise<KeptCopy[]> {
-    const { model, id, field } = this.place;
-    return (await leftCopies(this.userId)).filter(
-      ({ place }) =>
-        place.model === model && place.id === id && place.field === field,
+    return (await leftCopies(this.userId)).filter(({ place }) =>
+      isSameText(place, this.place),
     );
   }
 
@@ -748,21 +808,21 @@ export class SharedText {
     for (const copy of copies) {
       if (copy.epoch === joined.epoch && this.state.mode === "edit") {
         applyUpdate(joined.document, copy.state, KEPT_COPY);
-        // Its words must be in this editor's copy before it goes.
-        void joined.copy.write().then(() => {
-          void dropCopy(copy.editor);
-          if (!this.hasUnsavedChanges) joined.copy.clear();
-        });
+        joined.merged.push(copy.editor);
         continue;
       }
-      const words = wordsInState(copy.state, this.place.model);
+      const words = wordsOfCopy(copy);
       this.keepers.set(copy.editor, {
         drop: () => void dropCopy(copy.editor),
         stop: () => {},
       });
       earlier.push({ id: copy.editor, words, reason: "earlier", kept: true });
     }
+    this.tookCopies = true;
     this.update({ setAside: [...this.state.setAside, ...earlier] });
+    // The server can have the words of a merged copy without having saved
+    // them, and only the answer to this says that it has.
+    if (joined.merged.length > 0) this.askToSave();
   }
 
   /**
@@ -820,10 +880,24 @@ export class SharedText {
       copy.drop();
       return;
     }
-    if (!keep) copy.drop();
-    else if (reason === "too-large" || reason === "not-accepted")
-      copy.neverMerge();
-    else void copy.write();
+    // What is kept now has the words of the merged copies too.
+    const dropMerged = () => {
+      for (const id of joined.merged) void dropCopy(id);
+    };
+    if (!keep) {
+      copy.drop();
+      dropMerged();
+    } else {
+      const kept =
+        unwritten !== null
+          ? copy.keepWords(unwritten)
+          : reason === "too-large" || reason === "not-accepted"
+            ? copy.neverMerge()
+            : copy.write();
+      void kept.then(() => {
+        if (this.state.kept) dropMerged();
+      });
+    }
     if (keep) this.keepers.set(copy.id, copy);
     const words = unwritten ?? wordsOf(document, this.place.model);
     this.state = {
@@ -839,6 +913,7 @@ export class SharedText {
     if (this.state.ending || this.closed) return;
     this.attempt += 1;
     this.stopTimers();
+    if (!this.tookCopies) this.leaveCopies();
     if (ending === "other-account") {
       // Whoever reads this page now must not see the text. The copies stay
       // for the account that made them.
@@ -877,7 +952,7 @@ export class SharedText {
       this.askToSave();
       return;
     }
-    this.closed = true;
+    this.state = { ...this.state, closed: true };
     this.attempt += 1;
     this.stopTimers();
     for (const keeper of this.keepers.values()) keeper.stop();
@@ -887,7 +962,9 @@ export class SharedText {
     window.removeEventListener("pagehide", this.keepNow);
     document.removeEventListener("visibilitychange", this.keepNow);
     window.removeEventListener("beforeunload", this.warn);
+    this.leaveCopies();
     this.onClosed();
+    this.update({});
   }
 
   private keepNow = (): void => {

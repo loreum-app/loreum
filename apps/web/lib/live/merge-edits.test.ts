@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { mergeEdits, withValueAt } from "./merge-edits";
 
+describe("a form that is one text with secret sections", () => {
+  it("has one conflict for the whole text", () => {
+    const text = (words: string, body: string) => ({
+      text: words,
+      opened: "",
+      sections: [{ id: "s", body, grantCount: 0 }],
+    });
+    const mine = text("The tide turns.", "Kael lied.");
+    const theirs = text("The tide waits.", "Kael fled.");
+
+    expect(
+      mergeEdits(text("The tide.", "Kael."), mine, theirs).conflicts,
+    ).toEqual([{ path: [], mine, theirs }]);
+  });
+});
+
 describe("mergeEdits", () => {
   const opened = { name: "Kael", summary: "A sailor.", secret: false };
 

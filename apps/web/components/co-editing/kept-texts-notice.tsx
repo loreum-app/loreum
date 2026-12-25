@@ -7,11 +7,13 @@ import { Button, buttonVariants } from "@loreum/ui/button";
 import { api, ApiError } from "@/lib/api";
 import {
   dropCopy,
+  hasEditorFor,
   leftCopies,
   onCopiesChange,
   type KeptCopy,
   type TextPlace,
 } from "@/lib/co-editing/kept-copies";
+import { useMembership } from "@/lib/membership-context";
 import {
   useCanAuthor,
   useProject,
@@ -21,9 +23,9 @@ import { useUnsavedChangesGuard } from "@/lib/unsaved-changes";
 import { WordsPanel } from "./words-panel";
 
 /** Loaded only when there are words to show, because it brings Yjs. */
-async function wordsOfCopy({ state, place }: KeptCopy): Promise<string> {
-  const { wordsInState } = await import("@/lib/co-editing/document-text");
-  return wordsInState(state, place.model);
+async function wordsOf(copy: KeptCopy): Promise<string> {
+  const { wordsOfCopy } = await import("@/lib/co-editing/document-text");
+  return wordsOfCopy(copy);
 }
 
 /** The page of a kept text, under the world's address as it is now. */
@@ -35,9 +37,29 @@ function hrefIn(slug: string, { projectSlug, href }: TextPlace): string {
 }
 
 /**
+ * How long a text's own page has to open it before the page offers its words.
+ * It opens a text with unsaved changes by itself, when it still can.
+ */
+export const NOTICE_TIMES = { ownPageMs: 5000 };
+
+/** Whether the page has been open that long. */
+function useSettled(pathname: string): boolean {
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setSettled(pathname),
+      NOTICE_TIMES.ownPageMs,
+    );
+    return () => clearTimeout(timer);
+  }, [pathname]);
+  return settled === pathname;
+}
+
+/**
  * The open world's texts with changes that this browser kept and no editor is
  * saving. Opening such a text saves them, where texts are written together.
- * Anywhere else, their words are offered to be copied.
+ * Anywhere else, their words are offered to be copied. A player gets them only
+ * once: they can hold secret sections that the player may no longer read.
  */
 export function KeptTextsNotice({ userId }: { userId: string }) {
   const [copies, setCopies] = useState<KeptCopy[]>([]);
@@ -45,6 +67,23 @@ export function KeptTextsNotice({ userId }: { userId: string }) {
   const { project } = useProject();
   const canAuthor = useCanAuthor();
   const canSave = useWritesTogether();
+  const settled = useSettled(pathname);
+  const membership = useMembership();
+  // An author who views the world as a player keeps them.
+  const isPlayer =
+    membership?.role === "PLAYER" && membership.viewingAs == null;
+  const [shownOnce, setShownOnce] = useState<LostText[]>([]);
+  useUnsavedChangesGuard(shownOnce.length > 0);
+
+  const showOnce = async (copy: KeptCopy) => {
+    const text = {
+      id: copy.editor,
+      label: copy.place.label,
+      words: await wordsOf(copy),
+    };
+    setShownOnce((texts) => [...texts, text]);
+    await dropCopy(copy.editor);
+  };
 
   useEffect(() => {
     let stale = false;
@@ -64,9 +103,13 @@ export function KeptTextsNotice({ userId }: { userId: string }) {
   const shown = copies
     .filter(({ place }) => place.projectId === project.id)
     .map((copy) => ({ copy, href: hrefIn(project.slug, copy.place) }))
-    // The page of a text that can be saved opens it by itself.
-    .filter(({ href }) => !canSave || href !== pathname);
-  if (shown.length === 0) return null;
+    .filter(
+      ({ copy, href }) =>
+        !canSave ||
+        (!hasEditorFor(copy.place) && (href !== pathname || settled)),
+    )
+    .filter(({ copy }) => shownOnce.every(({ id }) => id !== copy.editor));
+  if (shown.length === 0 && shownOnce.length === 0) return null;
   return (
     <section
       aria-label="Unsaved texts"
@@ -77,7 +120,19 @@ export function KeptTextsNotice({ userId }: { userId: string }) {
           key={copy.editor}
           copy={copy}
           href={canAuthor && href !== pathname ? href : null}
-          canSave={canSave}
+          // Nothing can merge a copy without an epoch.
+          canSave={canSave && href !== pathname && copy.epoch !== null}
+          showOnce={isPlayer ? showOnce : undefined}
+        />
+      ))}
+      {shownOnce.map(({ id, label, words }) => (
+        <WordsPanel
+          key={id}
+          message={`Your last changes to ${label} were not saved. This is the text as you had it. Nothing else keeps it, so copy what you need before you leave this page.`}
+          words={words}
+          onDismiss={() =>
+            setShownOnce((texts) => texts.filter((text) => text.id !== id))
+          }
         />
       ))}
     </section>
@@ -88,12 +143,15 @@ function KeptText({
   copy,
   href,
   canSave,
+  showOnce,
 }: {
   copy: KeptCopy;
   /** Left out for a page that is open, or that a player doesn't have. */
   href: string | null;
   /** Whether opening the text saves the changes. */
   canSave: boolean;
+  /** Shows the words in another place, and deletes the copy. */
+  showOnce?: (copy: KeptCopy) => Promise<void>;
 }) {
   const [words, setWords] = useState<string | null>(null);
   const { label } = copy.place;
@@ -110,7 +168,9 @@ function KeptText({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void wordsOfCopy(copy).then(setWords)}
+              onClick={() =>
+                void (showOnce ? showOnce(copy) : wordsOf(copy).then(setWords))
+              }
             >
               Show the words
             </Button>
@@ -182,7 +242,7 @@ export function LostTexts({
       for (const copy of await leftCopies(userId)) {
         if (openWorlds.split(" ").includes(copy.place.projectId)) continue;
         if (!(await isRefused(copy.place.projectSlug))) continue;
-        const words = await wordsOfCopy(copy);
+        const words = await wordsOf(copy);
         if (stale) return;
         setTexts((shown) => [
           ...shown.filter(({ id }) => id !== copy.editor),

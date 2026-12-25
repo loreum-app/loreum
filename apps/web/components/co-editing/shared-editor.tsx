@@ -134,18 +134,17 @@ export function SharedEditor({
     timer.current = null;
   };
 
-  // The rest is written when the editor closes. What can't be written was
-  // asked about before (see the guard below).
   useEffect(
     () => () => {
       stopTimer();
-      text.writeWords();
-      text.setUnwritten(null);
+      text.closeWords();
     },
     [text],
   );
 
-  useUnsavedChangesGuard(markdown?.tooComplex === true);
+  useUnsavedChangesGuard(markdown?.tooComplex === true, () =>
+    text.setUnwritten(null),
+  );
 
   const openMarkdown = () => {
     try {

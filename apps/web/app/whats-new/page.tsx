@@ -7,6 +7,16 @@ export const metadata: Metadata = { title: "What's new · Loreum" };
 // Summaries of CHANGELOG.md at the repository root; keep the two in step.
 const releases = [
   {
+    version: "0.16.4",
+    date: "December 2026",
+    title: "Secrets stay hidden after an undo",
+    highlights: [
+      "When an undo brings back something secret or its older words, only you and your co-authors can read it until you share it again",
+      "Undo names the secrets it stops sharing",
+      "What comes after a world's story cutoff stays hidden from readers and players in more places",
+    ],
+  },
+  {
     version: "0.16.3",
     date: "December 2026",
     title: "Names and secrets stay hidden",

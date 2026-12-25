@@ -8,10 +8,11 @@ import type {
   TimelineEvent,
   SecretSectionInput,
 } from "@loreum/types";
-import { api, apiWithHistoryEntry, ApiError } from "@/lib/api";
+import { apiWithHistoryEntry, ApiError } from "@/lib/api";
 import { EVENT_NAMES } from "@/lib/live/event-names";
 import { expectedFor, useLiveUpdates } from "@/lib/live/live-page";
 import { clearRecordDrafts } from "@/lib/drafts";
+import { undoHistoryEntry } from "@/lib/history";
 import { sectionsOf } from "@/lib/text-sections";
 import {
   EMPTY_STACKS,
@@ -57,6 +58,8 @@ export interface ChartNotice {
   message: string;
   tone: "info" | "error";
   action?: { label: string; run: () => void };
+  /** Stays until dismissed, for something the person may need to act on. */
+  lasting?: boolean;
 }
 
 /** What the chart needs to edit a world's timeline. */
@@ -280,6 +283,10 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
             resolve();
           } catch (err) {
             pending.current.delete(eventId);
+            // The page shows the change as saved, and the reload can fail too.
+            // A form would then find nothing left to save.
+            const unchanged = stored.current.get(eventId);
+            if (unchanged) latest.current.onSaved(unchanged);
             // A form merges with what the page shows, so that comes first.
             await latest.current.onReload();
             reject(err);
@@ -344,12 +351,16 @@ export function useTimelineEditor(options: EditorOptions): TimelineEditing {
       const change = stacksRef.current.done.at(-1);
       if (!change) return;
       try {
-        await api(
-          `/projects/${latest.current.projectSlug}/history/${change.historyEntryId}/undo`,
-          { method: "POST" },
+        const notices = await undoHistoryEntry(
+          latest.current.projectSlug,
+          change.historyEntryId,
         );
         setStacks(markUndone);
-        notify({ tone: "info", message: "Undone." });
+        notify({
+          tone: "info",
+          message: ["Undone.", ...notices].join(" "),
+          lasting: notices.length > 0,
+        });
       } catch (err) {
         setStacks(dropLatestDone);
         notify({ tone: "error", message: failure(err, "undo that change") });

@@ -26,6 +26,7 @@ function openPage() {
         ),
       ),
     show: (next) => shown.push(next),
+    showsTexts: true,
     hold: false,
   };
   const reloader = new PageReloader<string>(
@@ -68,6 +69,36 @@ describe("PageReloader", () => {
     await settle();
 
     expect(shown).toEqual(["new"]);
+  });
+
+  it("reads a changed text only when the page shows that record", async () => {
+    const reloader = openPage();
+    page = { ...page, shown: { id: "work-1", scene: "scene-1" } as never };
+
+    void reloader.textsChanged(["lore-1"]);
+    expect(answers).toHaveLength(0);
+    void reloader.textsChanged(["lore-1", "scene-1"]);
+    expect(answers).toHaveLength(1);
+  });
+
+  it("reads no changed text on a page that shows none", () => {
+    const reloader = openPage();
+    page = { ...page, shown: "work-1", showsTexts: false };
+
+    void reloader.textsChanged(["work-1"]);
+
+    expect(answers).toHaveLength(0);
+  });
+
+  it("reads again for any text that changes while the page is being read", async () => {
+    const reloader = openPage();
+
+    void reloader.changed();
+    void reloader.textsChanged(["lore-1"]);
+    answers[0]!("with lore-1 as it was");
+    await settle();
+
+    expect(answers).toHaveLength(2);
   });
 
   it("reads once more after changes that arrive during a read", async () => {

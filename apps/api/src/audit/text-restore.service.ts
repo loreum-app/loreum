@@ -30,6 +30,7 @@ import { fieldLabel } from "./describe-entry";
 import { exposedPassages } from "./exposed-passages";
 import {
   captureRecord,
+  grantKey,
   type LedgerModel,
   recordNoun,
   type RecordSnapshot,
@@ -37,6 +38,7 @@ import {
   type Tx,
 } from "./record-snapshot";
 import { writeRecordTexts } from "./record-texts";
+import { restoredSectionNotices } from "./undo-unsharing";
 import { digestsById, sectionDigests } from "./section-digests";
 import { textsOfVersion } from "./version-texts";
 import { textDigest } from "./view-text";
@@ -57,6 +59,8 @@ interface RestorePlan {
 /** The part of a restore that can touch the record's secret sections. */
 interface SectionPlan {
   model: SectionModel;
+  /** Tells the author what the restore leaves shared with nobody. */
+  notices: (tense: "will" | "did") => string[];
   changes: SectionChanges;
   /** The restored texts, as they are now. */
   replaced: Record<string, string | null>;
@@ -100,11 +104,10 @@ export class TextRestoreService {
    * For authors only: the texts can hold sections no player may know of.
    * Returns the new history entry.
    *
-   * A section whose words change, or that was deleted since, comes back
-   * shared with nobody. Who a grant reaches changes over time (a player joins,
-   * is given a character, or the players' present moves on), so its date
-   * doesn't say who could read the older words. Undoing the restore brings the
-   * replaced words back with whom they were shared.
+   * As after an undo (see planUnsharing), a section that gets other words, or
+   * that was deleted since, is shared with nobody until an author shares it
+   * again. The entry names those sections, so that undoing an older change of
+   * who knew them doesn't share them. The returned `notices` tell the author.
    */
   async restore(projectId: string, entryId: string, actor: AuditContext) {
     // Also refuses an entry the plan no longer keeps.
@@ -113,10 +116,11 @@ export class TextRestoreService {
       entryId,
     );
     const model = targetModel as LedgerModel;
-    const restoredId = await this.ledger.transact(actor, async (tx, ledger) => {
+    const done = await this.ledger.transact(actor, async (tx, ledger) => {
       const before = await ledger.capture(projectId, model, targetId, "update");
       // Read under the record's lock: automatic saves can extend the entry.
       const plan = await this.plan(tx, projectId, entryId, model, before);
+      const unshared = new Set<string>();
       if (plan.sections) {
         const { model, changes } = plan.sections;
         await writeSectionChanges(
@@ -127,6 +131,9 @@ export class TextRestoreService {
         await tx.knowledgeGrant.deleteMany({
           where: { sectionId: { in: reworded(changes) } },
         });
+        for (const sectionId of [...reworded(changes), ...returning(changes)]) {
+          unshared.add(grantKey({ sectionId }));
+        }
       }
       await writeRecordTexts(tx, model, targetId, plan.texts);
       await ledger.record({
@@ -135,10 +142,15 @@ export class TextRestoreService {
         model,
         targetId,
         before,
+        unshared,
       });
-      return ledger.entryIdFor(model, targetId)!;
+      return {
+        id: ledger.entryIdFor(model, targetId)!,
+        notices: plan.sections?.notices("did") ?? [],
+      };
     });
-    return this.ledger.findById(projectId, restoredId);
+    const entry = await this.ledger.findById(projectId, done.id);
+    return { ...entry, notices: done.notices };
   }
 
   /**
@@ -228,8 +240,21 @@ export class TextRestoreService {
       sent,
       stored,
     );
+    const shared = new Set(
+      (snapshot.rows.knowledgeGrant ?? []).map((grant) => grant.sectionId),
+    );
     return {
       model,
+      notices: (tense) =>
+        restoredSectionNotices(
+          { model, targetId: version.targetId },
+          recordRowOf(snapshot),
+          {
+            reworded: reworded(changes).filter((id) => shared.has(id)),
+            returning: returning(changes),
+          },
+          tense,
+        ),
       changes,
       replaced: pickTexts(stored, Object.keys(sent)),
       current,
@@ -245,19 +270,24 @@ function reworded({ updated }: SectionChanges): string[] {
     .map(({ to }) => to.id);
 }
 
+/** The sections that were deleted and come back. */
+function returning({ created }: SectionChanges): string[] {
+  return created.map(({ id }) => id);
+}
+
 function previewOf({ sections }: RestorePlan): RestorePreview {
   if (!sections) {
     return {
-      sections: { reworded: 0, returning: 0, removed: 0, staying: 0 },
+      notices: [],
+      sections: { removed: 0, staying: 0 },
       otherTexts: [],
       exposed: [],
     };
   }
-  const { model, changes, replaced, current, staying } = sections;
+  const { model, notices, changes, replaced, current, staying } = sections;
   return {
+    notices: notices("will"),
     sections: {
-      reworded: reworded(changes).length,
-      returning: changes.created.length,
       removed: changes.deleted.length,
       staying: staying.length,
     },
